@@ -387,6 +387,27 @@ describe('a pane at rest', () => {
     expect(said()).toEqual([]);
   });
 
+  it('takes the words typed there and then the press, though no mod opens it and its tab is off screen by then', async () => {
+    next = drawn(field(1), button(2));
+    attach(true);
+    roster(true);
+    const view = render(<SurfaceSite appSessionId={ID} component="Pane" instanceId="pane" props={{ title: 'Pane' }} client={fake.client} />);
+    await later(0);
+    attach(false);
+    roster(false);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Go' }));
+    view.unmount();
+    let typed!: () => void;
+    instead('session.ui.input', () => new Promise((resolve) => (typed = () => resolve({ ok: true, value: { handled: true, element: 'input', value: null } }))));
+    await wake(drawn(field(3), button(4)));
+    await later(1000);
+    typed();
+    await later(1000);
+    expect(fake.invoked('session.ui.press')).toMatchObject([{ handle: 4 }]);
+    expect(said()).toEqual([]);
+  });
+
   it('that the mod neither opens again nor draws says so', async () => {
     await restPane();
     fireEvent.click(screen.getByRole('button', { name: 'Go' }));

@@ -120,6 +120,14 @@ describe('what a session’s mods drew, over a restart of the app', () => {
     expect(file).toBeNull();
   });
 
+  it('a status line pinned before the start stands for a session that ran on, until its mod says another', async () => {
+    file = JSON.stringify({ version: 1, sites: [], status: [{ plugin: 'g-mod', text: 'old', at: 'x' }, { plugin: 'g-other', text: 'pinned', at: 'x' }] });
+    attach(true);
+    act(() => fake.event('session.eventBatch', { appSessionId: ID, events: [{ id: 'e', sessionId: 's', at: '2026-12-23T00:00:00.000Z', seq: 1, agentId: null, parentToolUseId: null, kind: 'plugin.status', plugin: 'g-mod', text: 'new' } as SessionEvent] }));
+    await later(SAVE_MS);
+    expect(JSON.parse(file!).status.map(({ plugin, text }: { plugin: string; text: string }) => [plugin, text])).toEqual([['g-other', 'pinned'], ['g-mod', 'new']]);
+  });
+
   it('panes too large to keep do not cost the session its band', async () => {
     next = drawn(button(1));
     attach(true);

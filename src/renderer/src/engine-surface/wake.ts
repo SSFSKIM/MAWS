@@ -15,8 +15,8 @@ import { useSessions } from '../stores/sessions';
 import { toast } from '../stores/notices';
 import { pressNodes, type PressNode } from './kept';
 import { usePaneRosters } from './pane-roster';
-import { heldPane, holdPane, useHeldPanes } from './held-panes';
-import { askResting, hookKey, siteKey, useSurfaceAnswers, writeTyped, type SiteAddress } from './registry';
+import { heldPane, holdPane, unopenedProps, useHeldPanes } from './held-panes';
+import { askResting, askUnmounted, retainSite, hookKey, siteKey, useSurfaceAnswers, writeTyped, type SiteAddress } from './registry';
 import { WAKE_COPY } from './copy';
 import type { Press } from './tree';
 
@@ -161,6 +161,8 @@ function look(place: Place): void {
       setTimer(place, 'pane', PANE_BACK_MS, () => { clearTimer(place, 'pane'); if (!paneThere(address) && heldPane(address) !== 'stays') fail(place, gone); });
       holdPane(client, address, address.instanceId);
     }
+    // held here too until nothing waits: its tab may be off screen, and the asking itself ends with the first drawing
+    if (heldPane(address) !== undefined) place.release ??= retainSite(client, address);
     if (heldPane(address) !== 'stays') return;
   }
   if (hooked.get(hookKey(address.appSessionId, address.component)) === false) {
@@ -168,7 +170,7 @@ function look(place: Place): void {
     if (first) say(first, gone);
     return leave(place, place.waiting);
   }
-  if (answer === undefined) return setTimer(place, 'mount', MOUNT_MS, () => { clearTimer(place, 'mount'); if (isLive(address)) place.release ??= askResting(client, address); });
+  if (answer === undefined) return setTimer(place, 'mount', MOUNT_MS, () => { clearTimer(place, 'mount'); if (!isLive(address)) return; place.release ??= askResting(client, address); askUnmounted(address, unopenedProps(address.instanceId)); });
   if (answer.failed !== undefined) return fail(place, answer.failed); // what was typed waits for a drawing still
   if (place.waiting.some((waiting) => again(place, waiting) === null)) return setTimer(place, 'redraw', REDRAW_MS, () => { clearTimer(place, 'redraw'); void send(place); });
   void send(place);

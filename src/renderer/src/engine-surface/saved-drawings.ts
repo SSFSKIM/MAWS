@@ -79,9 +79,8 @@ async function restore(id: AppSessionId): Promise<void> {
   }
   const live = attached(id);
   restoreSites(id, saved.sites, live);
-  if (live) return; // its own mods say the rest
-  restoreStatus(id, saved.status);
-  if (saved.look && !useLooks.getState().looks.has(id)) useLooks.setState(({ looks }) => ({ looks: new Map(looks).set(id, saved.look as Look) }));
+  restoreStatus(id, saved.status, live);
+  if (!live && saved.look && /* a running engine is asked for its own */ !useLooks.getState().looks.has(id)) useLooks.setState(({ looks }) => ({ looks: new Map(looks).set(id, saved.look as Look) }));
 }
 
 /** For a place that shows a session's mods: what they last drew there is read back. */

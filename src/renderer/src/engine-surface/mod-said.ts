@@ -50,11 +50,11 @@ export const forgetSaid = (appSessionId: AppSessionId): void => {
   if (useModSaid.getState().has(appSessionId)) useModSaid.setState((s) => new Map([...s].filter(([id]) => id !== appSessionId)), true);
 };
 
-/** The session's status lines as they are kept across a restart of the app, and as they are read back: a past engine's. */
+/** The session's status lines as they are kept across a restart of the app, and as they are read back: a past engine's, or, of a session that ran on (`live`), its mods' own, each until its mod says another. */
 export const savedStatus = (appSessionId: AppSessionId): { plugin: string; text: string; at: string }[] => [...(useModSaid.getState().get(appSessionId)?.status ?? [])].map(([plugin, { value }]) => ({ plugin, ...value }));
-export function restoreStatus(appSessionId: AppSessionId, lines: readonly { plugin: string; text: string; at: string }[]): void {
-  if (lines.length === 0 || (useModSaid.getState().get(appSessionId)?.status.size ?? 0) > 0) return;
-  change(appSessionId, (said) => ({ ...said, status: new Map(lines.map(({ plugin, text, at }) => [plugin, { value: { text, at }, past: true }])) }));
+export function restoreStatus(appSessionId: AppSessionId, lines: readonly { plugin: string; text: string; at: string }[], live: boolean): void {
+  if (lines.length === 0) return;
+  change(appSessionId, (said) => ({ ...said, status: new Map([...lines.filter(({ plugin }) => !said.status.has(plugin)).map(({ plugin, text, at }) => [plugin, { value: { text, at }, past: !live }] as const), ...said.status]) }));
 }
 
 /** The status lines a running session's transcript holds, which it read whole: they stand for what was heard here. */

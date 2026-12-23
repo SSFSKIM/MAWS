@@ -49,6 +49,9 @@ function look(): void {
   }
 }
 
+/** What such a pane is asked with where nothing on screen says better and it was never drawn. */
+export const unopenedProps = (title: string): Record<string, unknown> => ({ title, isFocused: false, placement: 'dock', view: {} });
+
 export const heldPane = (address: SiteAddress): Held | undefined => useHeldPanes.getState().get(siteKey(address));
 
 /** Asks the session's engine, attached, for a pane no mod has opened there; once for each start of the session. */
@@ -59,7 +62,7 @@ export function holdPane(client: MawsBridge, address: SiteAddress, title: string
     address,
     release: retainSite(client, address),
     timers: [
-      setTimeout(() => askUnmounted(address, { title, isFocused: false, placement: 'dock', view: {} }), MOUNT_MS),
+      setTimeout(() => askUnmounted(address, unopenedProps(title)), MOUNT_MS),
       setTimeout(() => { if (heldPane(address) === 'asked') put(key, 'gone'); }, HELD_ANSWER_MS),
     ],
   });

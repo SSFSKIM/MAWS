@@ -353,8 +353,8 @@ export function savedSites(appSessionId: AppSessionId): SavedSite[] {
 
 /** Drawings read back: at rest where nothing newer stands; with the session's engine attached (`live`), kept aside for when it goes. */
 export function restoreSites(appSessionId: AppSessionId, sites: readonly SavedSite[], live: boolean): void {
-  const { answers, resting, hooked } = useSurfaceAnswers.getState();
-  const rest = new Map(resting);
+  const { answers, hooked } = useSurfaceAnswers.getState();
+  const rest = new Map<string, SiteAnswer>();
   for (const { component, instanceId, tree, viewport, ...said } of sites) {
     const key = siteKey({ appSessionId, component, instanceId });
     const answer: SiteAnswer = { ...said, tree: parsedTree(tree), hooked: true };
@@ -364,9 +364,9 @@ export function restoreSites(appSessionId: AppSessionId, sites: readonly SavedSi
     for (const node of pressNodes(answer.tree)) restedNodes.set(node.press!, node);
     rest.set(key, answer);
   }
-  if (live || rest.size === resting.size) return;
+  if (rest.size === 0) return;
   // no row's drawing is kept, so the calls of a turn stand as MAWS draws them, until an engine says who draws them
-  useSurfaceAnswers.setState((s) => ({ resting: rest, rested: new Set([...s.rested, appSessionId]), hooked: new Map(s.hooked).set(hookKey(appSessionId, 'ToolUse'), false) }));
+  useSurfaceAnswers.setState((s) => ({ resting: new Map([...s.resting, ...[...rest].filter(([key]) => kept.get(key) !== undefined)]), rested: new Set([...s.rested, appSessionId]), hooked: new Map(s.hooked).set(hookKey(appSessionId, 'ToolUse'), false) }));
 }
 
 /** A place retained with nothing on screen to ask for it: asked as it last was, or with these props. One that has asked asks by itself. */
