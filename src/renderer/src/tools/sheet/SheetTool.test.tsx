@@ -732,13 +732,15 @@ describe('the side sheet of a session on another machine', () => {
     // up without the name, main's null for its session: no sheet, no Send, and a view answer after lands nowhere
     act(() => fake.event('sheet.changed', { session: ENGINE, summary: remoteSummary({ seq: 3 }) }, OTHER_MACHINE));
     act(() => forgetSheets(OTHER_MACHINE));
+    act(() => useMachines.getState().applyRoster([studio([])]));
     act(() => fake.event('sheet.changed', { session: ENGINE, summary: null }, OTHER_MACHINE));
     expect(cards()).toEqual([]);
     expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
-    expect(screen.getByText('No open questions')).toBeTruthy();
+    expect(document.querySelector('[data-standing="not-offered"]')?.textContent).toContain('MAWS on Studio does not send them');
     await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)], { cut: '0'.repeat(31) + '3' })));
     expect(cards()).toEqual([]);
     // serving again: listed and read afresh
+    act(() => useMachines.getState().applyRoster([studio(['rl2.sheet'])]));
     act(() => listSheets(OTHER_MACHINE));
     await act(() => fake.reply('sheet.list', { sessions: [remoteSummary({ seq: 4 })], door: NEUTRAL_DOOR }));
     await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)], { cut: '0'.repeat(31) + '4' })));
