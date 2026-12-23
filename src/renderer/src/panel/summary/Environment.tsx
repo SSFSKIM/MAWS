@@ -18,6 +18,8 @@ import { catalogueRoute } from '../../gateway/observed-route'; // P5 O7 M9
 import { machineFor } from '../../ipc/machine';
 import { useCommand } from '../../ipc/query';
 import { NOT_A_REPOSITORY } from '../../sessions/branch-label'; // C4's message (W9: one constant for every reader)
+import { GONE, type Gone } from '../../sessions/gone-folder';
+import { GonePulls, OfferButton } from '../../sessions/GoneFolder';
 import { useSessionControls } from '../../session/controls/controls-for';
 import { entryOf, useGit, type GitEntry } from '../../stores/git';
 import { useLaneAState } from '../../stores/lane-a';
@@ -29,14 +31,14 @@ import { FloatingCard, type CardFold } from './FloatingCard';
 import { PushState } from './PushState';
 import { Row, ToolButton, ToolSummary, useToolSummary } from './Section';
 
-export function Environment({ appSessionId, record, folder, fold }: { appSessionId: AppSessionId; record: SessionRecord; folder: WorkingFolder; fold: CardFold }) {
+export function Environment({ appSessionId, record, folder, gone = null, fold }: { appSessionId: AppSessionId; record: SessionRecord; folder: WorkingFolder; gone?: Gone | null; fold: CardFold }) {
   const directory = folder.path; // the checkout
   const entry = useGit((s) => entryOf(s, machineFor(appSessionId), directory));
   const reviewSummary = useToolSummary('review');
-  const status = entry?.status ?? null;
+  const status = gone === null ? (entry?.status ?? null) : null; // what git last said of a checkout that is gone says nothing now
   const machine = useMachineMark(appSessionId); // P5 O6 M5: where it runs, this Mac's as before, another's by name
   return (
-    <FloatingCard title="Environment" summary={status ? (status.branch ?? SUMMARY_COPY.detached(status.head)) : watchFailure(entry)} {...fold}>
+    <FloatingCard title="Environment" summary={gone !== null ? GONE.title(gone) : status ? (status.branch ?? SUMMARY_COPY.detached(status.head)) : watchFailure(entry)} {...fold}>
       <Row>
         <span className="flex items-center gap-2 text-fg-muted">
           <Icon><path d="M3 11V4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v7M1 11h14l-1 2H2z" /></Icon>
@@ -50,7 +52,16 @@ export function Environment({ appSessionId, record, folder, fold }: { appSession
         </span>
       </Row>
       {/* the launch folder's whole path its tooltip and description, the line taking the keyboard for it (ticket 815) */}
-      {folder.moved && (
+      {gone !== null && (
+        <div data-testid="card-gone" className="flex flex-col gap-1 text-ui-sm text-fg-muted">
+          <p className="m-0 text-ui text-fg">{GONE.title(gone)}</p>
+          {gone.branch !== null && <p className="m-0 truncate" title={gone.branch}>{SUMMARY_COPY.branch(gone.branch)}</p>}
+          <GonePulls appSessionId={appSessionId} record={record} gone={gone} />
+          <p className="m-0 wrap-anywhere">{GONE.runs(gone)}</p>
+          {gone.offer?.here === false && <div><OfferButton appSessionId={appSessionId} gone={gone} /></div>}
+        </div>
+      )}
+      {gone === null && folder.moved && (
         <Tip content={folder.launch} description={folder.launch}>
           <p data-testid="moved-from" tabIndex={0} className="m-0 truncate rounded-sm text-ui-sm text-fg-muted outline-accent focus-visible:outline-2">
             {SUMMARY_COPY.movedFrom(lastSegment(folder.launch))}
@@ -65,9 +76,9 @@ export function Environment({ appSessionId, record, folder, fold }: { appSession
           {reviewSummary ? <ToolSummary toolId="review" appSessionId={appSessionId} component={reviewSummary} /> : <ChangeLine entry={entry!} />}
         </>
       )}
-      <PushState directory={directory} appSessionId={appSessionId} embedded />
+      {gone === null && <PushState directory={directory} appSessionId={appSessionId} embedded />}
       <Row action={<ToolButton toolId="session-info" label={SUMMARY_COPY.sessionInfo} appSessionId={appSessionId} />}>
-        <ModelLine record={record} directory={directory} />
+        <ModelLine record={record} directory={gone?.runsIn ?? directory} />
       </Row>
     </FloatingCard>
   );

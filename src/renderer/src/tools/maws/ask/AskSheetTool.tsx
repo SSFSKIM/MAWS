@@ -12,7 +12,7 @@ import { useStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ASK_SHEET_TOOL_ID } from '@shared/maws/panes';
 import type { AskAnswer, AskQuestion } from '@shared/maws/tools';
-import { workingFolder } from '@shared/sessions/working-folder';
+import { runFolder } from '@shared/sessions/working-folder';
 import { Mark } from '../../../ui/Mark';
 import { ipc } from '../../../ipc/client';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
@@ -200,7 +200,7 @@ function Sheet({ appSessionId, ctx }: { appSessionId: AppSessionId; ctx: PanelTo
   useEffect(() => {
     setTitle(title);
   }, [setTitle, title]);
-  const directory = ctx.session ? workingFolder(ctx.session).path : null;
+  const directory = ctx.session ? runFolder(ctx.session).path : null;
   const held = [...state.asks.values()];
 
   let body: ReactNode;

@@ -40,7 +40,7 @@ import { countLines } from '@shared/composer/pasted-framing';
 import { pastedPlaceholder, replacePasted } from '@shared/composer/pasted-content';
 import { planPromptOpened } from '@shared/engine/host-prompts'; // ticket 733a
 import { locate, type ProjectStore } from './projects';
-import { FolderReads, factsOf, folderColumns } from './folder-facts'; // UX wave U8c-2
+import { FolderReads, factsOf, folderColumns, isThere } from './folder-facts'; // UX wave U8c-2
 import { MawsToolSetSchema, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { PERSON_FACTS_VERSION, PersonFactsSchema, type HeldState, type PersonFacts } from '@shared/triage/facts';
 
@@ -556,7 +556,7 @@ export class SessionStore {
               worktree_branch: location.worktreePath === null ? null : branch,
               // UX wave U8c-2 (§B): beside the columns above, which keep build F's rule, where the session was launched
               // and where its agent is, stamped with the size and mtime this write stores
-              ...folderColumns(summary, location, stored, this.db.scoped('folder-reads', () => new FolderReads())),
+              ...folderColumns(summary, location, stored, this.db.scoped('folder-reads', () => new FolderReads()), existing),
             };
       // Board 940 (§3, "The first prompt and the titles", "The family"): carried across on a continued row
       const carried = existing !== null && this.hasJoined(existing.app_id);
@@ -1096,6 +1096,32 @@ export class SessionStore {
         if (folded.origin === 'discovered') this.projects.hide(folded.id);
       }
       return moved;
+    });
+  }
+
+  // The checkouts that went or came back while nothing was written of their sessions (2026-12-23; U8c's Decision Log 26): a
+  // session's folder is judged at its transcript's next row, which a finished session has none of. Once per start, beside
+  // the refold, the rows whose folder is no longer there, or was gone and is there again, are judged by the same rule from
+  // the summary they hold; every other row costs its folders' realpaths. Answers how many records changed.
+  refreshGoneFolders(): number {
+    return this.db.transaction(() => {
+      const reads = this.db.scoped('folder-reads', () => new FolderReads());
+      const there = (folder: string | null) => folder === null || folder === '' || isThere(folder, reads);
+      let changed = 0;
+      const rows = this.db.all<{ app_id: AppSessionId; directory: string; worktree_path: string | null; newest: string | null; checkout: string | null; cwd: string | null }>(
+        "SELECT app_id, directory, worktree_path, json_extract(summary, '$.newestCwd') AS newest, json_extract(agent_folder, '$.checkout') AS checkout, json_extract(agent_folder, '$.cwd') AS cwd FROM sessions WHERE summary IS NOT NULL AND directory <> ''",
+      );
+      for (const { app_id, directory, worktree_path, newest, checkout, cwd } of rows) {
+        const gone = !there(directory) || !there(worktree_path) || !there(newest) || !there(checkout);
+        if (gone === (cwd === '')) continue;
+        const row = this.row(app_id);
+        const home = { realpath: reads.resolved(directory), worktreePath: worktree_path };
+        const stamp = { size: row.transcript_size ?? 0, mtimeMs: row.transcript_mtime_ms ?? 0 };
+        if (!this.write(row, { ...folderColumns(JSON.parse(row.summary!) as TranscriptSummary, home, stamp, reads, row) })) continue;
+        this.changed(app_id, 'facts');
+        changed += 1;
+      }
+      return changed;
     });
   }
 

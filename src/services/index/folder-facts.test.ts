@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { SessionRecord } from '@shared/graph/session';
-import { workingBranch, workingFolder, workingWorktree } from '@shared/sessions/working-folder';
+import { goneFolder, runFolder, workingBranch, workingFolder, workingWorktree } from '@shared/sessions/working-folder';
 import type { TranscriptSummary } from '@shared/wire/store';
 import { runGit } from '../../../test/support/git-fixture';
 import { gitCheckout, gitWorktree, sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
@@ -56,16 +56,15 @@ describe("the record's two facts", () => {
   };
 
   describe('§B, case by case', () => {
-    it('writes neither column for a summary that does not say where the newest row is, or whose home is gone', () => {
+    it('writes neither column for a summary that does not say where the newest row is', () => {
       const moved = upsert({ directory: at('repo'), relocatedCwd: w1() }); // no newestCwd: an older engine host's summary
       expect(columns(moved)).toEqual({ launch: null, agent: null });
       expect(moved).not.toHaveProperty('launchFolder');
       expect(moved).not.toHaveProperty('agentFolder');
-      expect(columns(upsert({ directory: at('repo'), relocatedCwd: at('gone'), newestCwd: at('gone') }))).toEqual({ launch: null, agent: null });
     });
 
     it('writes neither column when the first row, the home and the newest row name one folder', () => {
-      for (const folder of [at('repo'), w1(), at('plain'), at('gone')]) {
+      for (const folder of [at('repo'), w1(), at('plain')]) {
         expect(columns(upsert({ directory: folder, newestCwd: folder })), folder).toEqual({ launch: null, agent: null });
         expect(columns(upsert({ directory: folder, relocatedCwd: folder, newestCwd: folder })), folder).toEqual({ launch: null, agent: null });
       }
@@ -162,6 +161,89 @@ describe("the record's two facts", () => {
       const back = index.sessions.upsertFromSummary(summary({ sessionId, directory: at('repo'), relocatedCwd: at('repo'), newestCwd: at('repo') })).record;
       expect(columns(back)).toEqual({ launch: null, agent: null });
       expect(workingFolder(back)).toEqual({ path: at('repo'), cwd: at('repo'), launch: at('repo'), moved: false });
+    });
+  });
+
+  // Decision Log 26 (2026-12-23): a checkout that is gone keeps its name, and no other folder answers in its place.
+  describe('a checkout that is gone', () => {
+    const removed = async (name: string, branch: string, path = at(`repo/.claude/worktrees/${name}`)) => {
+      await gitWorktree(at('repo'), path, branch);
+      return { path, remove: () => runGit(at('repo'), ['worktree', 'remove', '--force', path]) };
+    };
+
+    it("stays the session's after the worktree its agent worked in is removed, with the branch git named there", async () => {
+      for (const [name, path] of [['managed', undefined], ['by-hand', at('by-hand')]] as const) {
+        const tree = await removed(name, `feat/${name}`, path);
+        const facts = { sessionId: sessionIdFor(++n), directory: at('repo'), newestCwd: tree.path, gitBranch: 'main' }; // a shell `cd`: the rows still say main
+        expect(goneFolder(index.sessions.upsertFromSummary(summary(facts)).record), name).toBeNull();
+        await tree.remove();
+        for (const size of [200, 300]) { // and at every row after
+          const record = index.sessions.upsertFromSummary(summary({ ...facts, size })).record;
+          expect(record, name).toMatchObject({ directory: at('repo'), worktree: null }); // what the engine resumes in
+          expect(goneFolder(record), name).toEqual({ path: tree.path, branch: `feat/${name}`, worktree: true, runsIn: at('repo') });
+          expect(workingFolder(record), name).toEqual({ path: tree.path, cwd: tree.path, launch: at('repo'), moved: true });
+          expect(workingBranch(record), name).toBe(`feat/${name}`);
+          expect(workingWorktree(record), name).toEqual({ path: tree.path, branch: `feat/${name}` });
+          expect(runFolder(record), name).toEqual({ path: at('repo'), cwd: at('repo') });
+        }
+        const back = index.sessions.upsertFromSummary(summary({ ...facts, newestCwd: at('repo'), size: 400 })).record; // its next message ran in the main checkout
+        expect(goneFolder(back), name).toBeNull();
+        expect(workingFolder(back).path, name).toBe(at('repo'));
+      }
+    });
+
+    it("is known by its path and its rows' branch where the index never saw it stand, and by no branch that may be the main checkout's", () => {
+      const newestCwd = at('repo/.claude/worktrees/never-seen/src');
+      const path = at('repo/.claude/worktrees/never-seen');
+      const seen = (gitBranch: string | null) => goneFolder(upsert({ directory: at('repo'), newestCwd, gitBranch }));
+      expect(seen('feat/x')).toEqual({ path, branch: 'feat/x', worktree: true, runsIn: at('repo') });
+      for (const branch of ['main', 'master', null]) expect(seen(branch), `${branch}`).toEqual({ path, branch: null, worktree: true, runsIn: at('repo') });
+    });
+
+    it('is named where the session itself was filed in it, with nowhere left to run', () => {
+      const path = at('repo/.claude/worktrees/filed');
+      const record = upsert({ directory: `${path}/pkg`, newestCwd: `${path}/pkg`, gitBranch: 'feat/filed' });
+      expect(record).toMatchObject({ directory: `${path}/pkg`, worktree: null, projectId: null });
+      expect(goneFolder(record)).toEqual({ path, branch: 'feat/filed', worktree: true, runsIn: null });
+      expect(runFolder(record).path).toBe(path);
+      const plain = upsert({ directory: at('gone'), newestCwd: at('gone') });
+      expect(goneFolder(plain)).toEqual({ path: at('gone'), branch: 'main', worktree: false, runsIn: null }); // the branch its own rows name
+    });
+
+    it('is gone while only a folder is left at its path, which the main checkout would answer for', async () => {
+      const tree = await removed('left', 'left');
+      const agent = { sessionId: sessionIdFor(++n), directory: at('repo'), newestCwd: tree.path };
+      const filed = { sessionId: sessionIdFor(++n), directory: tree.path, newestCwd: tree.path, gitBranch: 'left' };
+      for (const facts of [agent, filed]) expect(goneFolder(index.sessions.upsertFromSummary(summary(facts)).record)).toBeNull();
+      await tree.remove();
+      mkdirSync(join(tree.path, 'cache'), { recursive: true });
+      for (const facts of [agent, filed]) expect(goneFolder(index.sessions.upsertFromSummary(summary({ ...facts, size: 200 })).record)).toMatchObject({ path: tree.path, branch: 'left' });
+    });
+
+    it('is not: a folder deleted inside a worktree that stands leaves the agent there, one deleted in the main checkout in that', () => {
+      const inside = upsert({ directory: at('repo'), newestCwd: `${w1()}/deleted` });
+      expect(goneFolder(inside)).toBeNull();
+      expect(workingFolder(inside)).toEqual({ path: w1(), cwd: w1(), launch: at('repo'), moved: true });
+      expect(workingFolder(upsert({ directory: at('repo'), newestCwd: at('repo/deleted') }))).toEqual({ path: at('repo'), cwd: at('repo'), launch: at('repo'), moved: false });
+    });
+
+    it('is found at the next start for a session with no row since, once, and forgotten when the folder is there again', async () => {
+      const [agent, filed] = [await removed('ended-a', 'ended-a'), await removed('ended-f', 'ended-f')];
+      const by = index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(++n), directory: at('repo'), newestCwd: agent.path })).record;
+      const home = index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(++n), directory: filed.path, newestCwd: filed.path, gitBranch: 'ended-f' })).record;
+      upsert({ directory: at('repo'), newestCwd: at('repo') });
+      expect(index.sessions.refreshGoneFolders()).toBe(0);
+      await agent.remove();
+      await filed.remove();
+      expect(index.sessions.refreshGoneFolders()).toBe(2);
+      expect(goneFolder(index.sessions.get(by.appId)!)).toEqual({ path: agent.path, branch: 'ended-a', worktree: true, runsIn: at('repo') });
+      expect(goneFolder(index.sessions.get(home.appId)!)).toEqual({ path: filed.path, branch: 'ended-f', worktree: true, runsIn: null });
+      expect(index.sessions.get(home.appId)!.projectId).toBe(home.projectId); // it stays under its project
+      expect(index.sessions.refreshGoneFolders()).toBe(0);
+      await runGit(at('repo'), ['worktree', 'add', '-q', agent.path, 'ended-a']);
+      expect(index.sessions.refreshGoneFolders()).toBe(1);
+      expect(goneFolder(index.sessions.get(by.appId)!)).toBeNull();
+      expect(workingBranch(index.sessions.get(by.appId)!)).toBe('ended-a');
     });
   });
 

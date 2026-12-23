@@ -7,10 +7,16 @@
 // summary: nothing is remembered from an earlier one. What is read of git's files for a folder is shared only within one
 // batch (`FolderReads`, one per index transaction) and dropped at its end, so a worktree made or removed a moment ago is
 // seen at the next pass.
+// 2026-12-23 (that plan's Decision Log 26, on the owner's report): a checkout that is gone keeps its name. Where the folder
+// the session is filed in, or the worktree its newest row names, is no longer there, `agent_folder` holds that checkout
+// with the branch last known for it and an empty `cwd`, which says the folder is gone (`goneFolder`,
+// src/shared/sessions/working-folder.ts), and never the filed folder's in its place. For this alone the row as it was is
+// read too (`Before`): what named the checkout while it stood.
 import type { SessionRecord } from '@shared/graph/session';
 import { branchName } from '@shared/sessions/branch';
+import { managedWorktree } from '@shared/sessions/working-folder';
 import type { TranscriptSummary } from '@shared/wire/store';
-import { checkoutIn, headBranch, locate, repositoryAt, type Location, type Repository } from './projects';
+import { checkoutIn, headBranch, locate, repositoryAt, resolved, type Location, type Repository } from './projects';
 
 export interface FolderColumns {
   launch_folder: string | null; // JSON { folder, size, mtimeMs }
@@ -18,6 +24,13 @@ export interface FolderColumns {
 }
 
 const NONE: FolderColumns = { launch_folder: null, agent_folder: null };
+
+// What the row said before this write: its worktree, and its own `agent_folder` whatever its stamp (it was so once).
+export interface Before {
+  worktree_path: string | null;
+  worktree_branch: string | null;
+  agent_folder?: string | null;
+}
 
 type Sources = { repositoryAt: typeof repositoryAt; headBranch: typeof headBranch; locate: typeof locate };
 
@@ -43,6 +56,10 @@ export class FolderReads {
     return this.once(`locate\0${folder ?? ''}`, () => this.sources.locate(folder));
   }
 
+  resolved(folder: string): string | null {
+    return this.once(`resolved\0${folder}`, () => resolved(folder));
+  }
+
   checkoutIn(launch: string, folder: string): ReturnType<typeof checkoutIn> {
     return this.once(`checkout\0${launch}\0${folder}`, () => checkoutIn(launch, folder, (f) => this.repositoryAt(f)));
   }
@@ -57,18 +74,33 @@ export class FolderReads {
 
 // §B, from the summary's three folders: H, its first row's (`directory`); R, the home its tail names (`relocatedCwd`);
 // C, its newest row's (`newestCwd`). `home` is where `upsertFromSummary` filed the record (`locate(R ?? H)`), and `stamp`
-// the size and mtime the same write stores; `reads` the batch's shared reads (a fresh set, outside one).
-export function folderColumns(summary: TranscriptSummary, home: Location, stamp: { size: number; mtimeMs: number }, reads = new FolderReads()): FolderColumns {
+// the size and mtime the same write stores; `reads` the batch's shared reads (a fresh set, outside one); `before` the row
+// this write replaces, null for a session first seen.
+export function folderColumns(summary: TranscriptSummary, home: Pick<Location, 'realpath' | 'worktreePath'>, stamp: { size: number; mtimeMs: number }, reads = new FolderReads(), before: Before | null = null): FolderColumns {
   const { directory: first, relocatedCwd: relocated, newestCwd: newest } = summary;
-  if (newest === undefined || home.realpath === null) return NONE; // an older producer's summary, or the home is gone
-  if (first === (relocated ?? first) && first === newest) return NONE; // one folder: nothing is read
+  if (newest === undefined) return NONE; // an older producer's summary
+  const gone = (at: Checkout): FolderColumns['agent_folder'] => JSON.stringify({ checkout: at.checkout, cwd: '', branch: at.branch, linked: at.linked, ...stamp });
+  if (home.realpath === null || (home.worktreePath !== null && !standing(home.worktreePath, reads))) {
+    // the folder the engine files the session under is gone: its rows' branch is that checkout's
+    const folder = home.worktreePath ?? relocated ?? first;
+    if (folder === null || folder === '') return NONE;
+    const known = checkoutNamed(folder, before) ?? { checkout: folder, branch: null, linked: false };
+    return { launch_folder: null, agent_folder: gone({ ...known, branch: branchName(summary.gitBranch) ?? known.branch }) };
+  }
+  if (first === (relocated ?? first) && first === newest) return NONE; // one folder: nothing more is read
   const filed = home.worktreePath ?? home.realpath;
   const directory = home.realpath;
   const launch = relocated !== null && relocated !== first ? launchOf(first, directory, reads) ?? filed : filed;
-  // Where the newest row names no checkout of the launch folder's repository (null, gone, elsewhere), the agent is taken
-  // to be in the filed folder's checkout (Decision Log 12): the filed folder itself, but for a home the engine's `/cd` moved
-  // into a plain sub-folder of a checkout, whose checkout is that checkout's root, never the sub-folder
-  const at = (newest === null ? null : reads.checkoutIn(launch, newest)) ?? reads.checkoutIn(launch, directory);
+  const launch_folder = launch === filed ? null : JSON.stringify({ folder: launch, ...stamp });
+  const known = newest === null ? null : worktreeNamed(newest, launch, before, reads);
+  if (known !== null && !standing(known.checkout, reads)) {
+    return { launch_folder, agent_folder: gone({ ...known, branch: known.branch ?? branchLeft(summary, launch, reads) }) };
+  }
+  // Where the newest row names no checkout of the launch folder's repository (null, elsewhere, a deleted sub-folder), the
+  // agent is taken to be in the filed folder's checkout (Decision Log 12): the filed folder itself, but for a home the
+  // engine's `/cd` moved into a plain sub-folder of a checkout, whose checkout is that checkout's root, never the
+  // sub-folder. A deleted folder inside a worktree that stands leaves the agent in that worktree.
+  const at = (newest === null ? null : reads.checkoutIn(launch, newest)) ?? (known === null ? null : reads.checkoutIn(launch, known.checkout)) ?? reads.checkoutIn(launch, directory);
   const agent =
     at === null || (at.checkout === filed && at.cwd === directory)
       ? null
@@ -79,11 +111,61 @@ export function folderColumns(summary: TranscriptSummary, home: Location, stamp:
           branch: at.workTree === null || at.workTree === reads.repositoryAt(directory)?.workTree ? branchName(summary.gitBranch) : reads.headBranch(at.workTree),
           linked: at.linked,
         };
-  return {
-    launch_folder: launch === filed ? null : JSON.stringify({ folder: launch, ...stamp }),
-    agent_folder: agent === null ? null : JSON.stringify({ ...agent, ...stamp }),
-  };
+  return { launch_folder, agent_folder: agent === null ? null : JSON.stringify({ ...agent, ...stamp }) };
 }
+
+interface Checkout {
+  checkout: string;
+  branch: string | null;
+  linked: boolean;
+}
+
+// The linked worktree a folder belongs to by name alone, nothing read there: the one the row had for it, else the one its
+// path says (the engine's own place for them, `<repository>/.claude/worktrees/<name>`); null for any other folder.
+function checkoutNamed(folder: string, before: Before | null): Checkout | null {
+  const agent = parsed(before?.agent_folder);
+  if (typeof agent?.checkout === 'string' && agent.linked === true && within(agent.checkout, folder)) {
+    return { checkout: agent.checkout, branch: typeof agent.branch === 'string' ? branchName(agent.branch) : null, linked: true };
+  }
+  if (typeof before?.worktree_path === 'string' && within(before.worktree_path, folder)) return { checkout: before.worktree_path, branch: branchName(before.worktree_branch), linked: true };
+  const managed = managedWorktree(folder);
+  return managed === null ? null : { checkout: managed.path, branch: null, linked: true };
+}
+
+// The same for the newest row's folder, of the launch folder's repository only: a worktree the row had was admitted as
+// one of its own; one known by its path is judged by the checkout it stood in.
+function worktreeNamed(newest: string, launch: string, before: Before | null, reads: FolderReads): Checkout | null {
+  const known = checkoutNamed(newest, before);
+  if (known === null) return null;
+  const main = managedWorktree(known.checkout)?.main;
+  if (main === undefined) return known;
+  const [there, here] = [reads.repositoryAt(main), reads.repositoryAt(launch)];
+  return there !== null && here !== null && there.commonDir === here.commonDir ? known : null;
+}
+
+// Whether a worktree still stands: its folder resolves, and git there answers for no other work tree. What is left of a
+// removed one (a folder some program made again) lies in the main checkout's, which would answer in its place.
+function standing(checkout: string, reads: FolderReads): boolean {
+  const real = reads.resolved(checkout);
+  return real !== null && (reads.repositoryAt(real)?.workTree ?? real) === real;
+}
+
+/** Whether a folder a row names is there, the worktree its path names still standing. */
+export function isThere(folder: string, reads: FolderReads): boolean {
+  const managed = managedWorktree(folder);
+  return reads.resolved(folder) !== null && (managed === null || standing(managed.path, reads));
+}
+
+// The branch the rows name, for a removed worktree the index never read while it stood. The engine's worktree tool writes
+// the worktree's branch into the rows and a shell `cd` leaves the launch checkout's there, so a branch that may be the
+// launch checkout's (its HEAD's, or a repository's main one) is not claimed for the worktree.
+function branchLeft(summary: TranscriptSummary, launch: string, reads: FolderReads): string | null {
+  const branch = branchName(summary.gitBranch);
+  const workTree = reads.repositoryAt(launch)?.workTree;
+  return branch === 'main' || branch === 'master' || (workTree !== undefined && branch === reads.headBranch(workTree)) ? null : branch;
+}
+
+const within = (root: string, path: string) => path === root || path.startsWith(`${root}/`);
 
 // The first row's folder, located as the index locates a record's folder, when the engine has re-homed the session
 // inside that folder's repository; null when it is gone, in no repository, or in another than the home's (a session the

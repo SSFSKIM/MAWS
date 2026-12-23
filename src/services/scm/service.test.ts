@@ -86,7 +86,7 @@ describe('scm service', () => {
         return `${top}\n${top}/.git\n${top}/.git\n`;
       }
       if (args[0] === 'log') return `${'f'.repeat(40)}\0From the panel\n`;
-      if (args.join(' ') === 'remote -v') return ''; // scm.status: no remote (E11: one `remote -v`)
+      if (args[0] === 'remote') return ''; // scm.status: no remote (E11: one `remote -v`); scm.pr.state asks their names
       throw new Error(`unexpected read: git ${args.join(' ')}`);
     });
     readStatus = vi.fn<ScmServiceDeps['status']>(async (directory) => statusOf(directory));
@@ -700,6 +700,29 @@ describe('scm service', () => {
       } finally {
         spy.mockRestore();
       }
+    });
+
+    // 2026-12-23 (the plan's Decision Log 26): a removed worktree's pull request is asked about by its own branch, from a
+    // checkout that is left, whether the record says it is gone or the disk alone does; everything else of it refuses.
+    it('asks about the branch of a worktree that is gone, never the branch of the checkout it asks from', async () => {
+      const gone = join(repo.root, '.claude/worktrees/gone');
+      const records = {
+        'the record says so': sessionRecord(ID, { directory: repo.root, worktree: null, branch: 'main', agentFolder: { checkout: gone, cwd: '', branch: 'feat/gone', linked: true } }),
+        'the disk says so': sessionRecord(ID, { directory: repo.root, worktree: null, branch: 'main', agentFolder: { checkout: gone, cwd: gone, branch: 'feat/gone', linked: true } }),
+        'the session was filed in it': sessionRecord(ID, { directory: gone, worktree: { path: gone, branch: 'feat/gone' }, branch: 'feat/gone' }),
+      };
+      for (const [name, value] of Object.entries(records)) {
+        view.putRecord(value);
+        const judged: string[] = [];
+        const scm = service();
+        expect(await scm.prState({ appSessionId: ID, refresh: false }, async (folder) => void judged.push(folder)), name).toMatchObject({ branch: 'feat/gone', error: 'no_remote', pr: null });
+        expect(judged, name).toEqual([repo.root]);
+        expect(readStatus, name).not.toHaveBeenCalled();
+        expect(await scm.stage({ appSessionId: ID, paths: ['a.txt'] }).catch(() => 'refused'), name).not.toMatchObject({ ok: true });
+      }
+      view.putRecord(sessionRecord(ID, { directory: '/gone/for/good', worktree: null, agentFolder: { checkout: '/gone/for/good', cwd: '', branch: null, linked: false } }));
+      expect(await service().prState({ appSessionId: ID, refresh: false })).toMatchObject({ branch: null, error: 'not_repository' });
+      expect(mutate).not.toHaveBeenCalled();
     });
 
     it('acts again once the agent is back in the launch folder', async () => {

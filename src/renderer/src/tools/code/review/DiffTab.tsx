@@ -7,7 +7,9 @@ import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 import type { TabRef } from '@shared/ipc/schema/layout';
-import { useWorkingFolder } from '../../../sessions/working-folder';
+import { useShownFolder } from '../../../sessions/gone-folder';
+import { GoneNotice, OfferedFolder } from '../../../sessions/GoneFolder';
+import { useSessions } from '../../../stores/sessions';
 import { useLayout } from '../../../stores/layout';
 import { heldTabs } from '../../../stores/spaces';
 import { REVIEW_COPY } from '../copy';
@@ -75,10 +77,15 @@ function Unavailable({ message, detail }: { message: string; detail: string }) {
 
 export function DiffTab({ tab }: { tab: DiffTabRef }) {
   const ref = parseRef(tab.ref);
-  const directory = useWorkingFolder(tab.appSessionId)?.path || null; // '' is a session with no folder: no checkout
+  const { directory, gone, offered } = useShownFolder(useSessions((s) => s.records.get(tab.appSessionId)));
   if (!ref) return <Unavailable message={REVIEW_COPY.unavailable(REVIEW_COPY.unknownRef)} detail={tab.ref} />;
+  if (gone !== null && directory === null) return <GoneNotice appSessionId={tab.appSessionId} gone={gone} />;
   if (directory === null) return <Unavailable message={REVIEW_COPY.noSession} detail={tab.ref} />;
-  return <DiffTabBody tab={tab} parsed={ref} directory={directory} />;
+  return (
+    <OfferedFolder appSessionId={tab.appSessionId} offered={offered}>
+      <DiffTabBody tab={tab} parsed={ref} directory={directory} />
+    </OfferedFolder>
+  );
 }
 
 // UX wave U8c-2 (M4 decision 5): a change of the session's working folder starts the tab again from its ref there, as

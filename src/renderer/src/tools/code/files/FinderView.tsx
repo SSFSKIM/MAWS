@@ -16,7 +16,6 @@ import { flushSync } from 'react-dom';
 import type { AppSessionId } from '@shared/graph/ids';
 import { shellGeometryOf } from '../../../app/shell-view';
 import { dismissSheet } from '../../../panel/PanelRegion';
-import { useWorkingFolder } from '../../../sessions/working-folder';
 import { useLayout } from '../../../stores/layout';
 import { FILES_COPY } from '../copy';
 import type { Opened } from '../open-file';
@@ -40,9 +39,8 @@ const composing = (event: KeyboardEvent<HTMLInputElement>) => event.nativeEvent.
 // The field and, while it holds text, the list in the tree's place. `tree` draws the session's tree, told whether the list
 // stands in its place (it stays mounted then, and draws nothing). `clicked`: a row's click opened a file (Files' pair of
 // clicks keeps it).
-export function FinderColumn({ appSessionId, tabId, visible, tree, clicked }: { appSessionId: AppSessionId; tabId: string; visible: boolean; tree(searching: boolean): ReactNode; clicked?(path: string, opened: Opened | null): void }) {
+export function FinderColumn({ appSessionId, directory, tabId, visible, tree, clicked }: { appSessionId: AppSessionId; directory: string | null /* the checkout the tree shows */; tabId: string; visible: boolean; tree(searching: boolean): ReactNode; clicked?(path: string, opened: Opened | null): void }) {
   const text = useTreeState((s) => treeOf(s, appSessionId).filter);
-  const directory = useWorkingFolder(appSessionId)?.path ?? null;
   const finder = useFinder(appSessionId, directory, text);
   const searching = text !== '';
   const rows = drawnRows(finder.state);

@@ -10,8 +10,7 @@ import { waitingItem } from '../attention/derive';
 import { glyphFor, listedGlyph } from '../attention/glyph'; // P5 O7 M6: listedGlyph
 import { ipc } from '../ipc/client';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M6
-import { branchLabel } from '../sessions/branch-label';
-import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-2
+import { placeWords } from '../sessions/gone-folder';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { cardActivity, cardFacts } from './derive';
@@ -125,7 +124,7 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
   if (!session) return null;
   const { record, digest, project, held, heldKey, machine, pending, request, glyph, activity, title, summary, facts } = session;
   const tasks = pending.filter((item) => isBoardItem(item.id));
-  const branch = record ? branchLabel(workingBranch(record)) : null;
+  const branch = record ? placeWords(record) : null;
   const link = phaseWords(machine.phase, machine.name);
   // Retire a departing prompt, never replace its buttons under the pointer or inherit the article's keyboard focus.
   const changed = request !== null && (request.id !== target.itemId || request.request.requestId !== target.requestId);

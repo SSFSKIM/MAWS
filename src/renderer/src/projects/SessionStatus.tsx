@@ -7,14 +7,13 @@ import { isBoardItem } from '@shared/attention/board-item';
 import { machineOf } from '@shared/machine/address';
 import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
-import { workingBranch } from '@shared/sessions/working-folder';
 import { phaseWords, useMachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { BoardLine } from '../attention/BoardLine';
 import { ipc } from '../ipc/client';
 import { requestFor } from '../overview/SessionCard';
 import { useSessionControls } from '../session/controls/controls-for';
-import { branchLabel } from '../sessions/branch-label';
+import { placeWords } from '../sessions/gone-folder';
 import { PRIMARY, SECONDARY } from '../sessions/ui';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
@@ -47,7 +46,7 @@ export function SessionStatus({ listing, onClose }: { listing: Listing; onClose(
   const agents = useAgents(id);
   const branch = useSessions((s) => {
     const record = s.records.get(id);
-    return record === undefined ? null : branchLabel(workingBranch(record));
+    return record === undefined ? null : placeWords(record);
   });
   const machine = useMachineMark(id);
   const link = phaseWords(machine.phase, machine.name);
