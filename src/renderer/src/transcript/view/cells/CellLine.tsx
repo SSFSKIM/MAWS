@@ -8,7 +8,7 @@ import { useTranscriptStore, type TranscriptEntry } from '../../../stores/transc
 import type { AppSessionId } from '@shared/graph/ids';
 import { DisclosureBody } from '../../../ui/disclosure';
 import { Tip } from '../../../ui/tip'; // ticket 815
-import { waitingLabel } from '../../model/copy';
+import { MESSAGE, waitingLabel } from '../../model/copy';
 import { blockedLabel } from '../../model/cells';
 import { codePieces, factsOf, failedCall, LONG_LINE_MS, textOf, wordsOfCall, type LinePiece } from '../../model/told';
 import { isBlockedCell, lineNamesWhole, readsApproved, withoutRefusalText, type BlockedState } from '../../model/blocked'; // UX wave U1c
@@ -21,6 +21,7 @@ import { Chevron, LineCounts } from '../rows/parts';
 import { Shimmer } from '../rows/ThinkingLabel';
 import { Facts, GutterMark, Pieces, RunningFor, type GutterName } from '../rows/Told';
 import { CellDetailView } from './CellDetail';
+import { LandedStanding, useOpenLanded } from '../rows/Landed';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
@@ -107,6 +108,8 @@ export function CellLine({ cell: model, turnId, focusable = false, standalone = 
   const counts = !waiting && cell.detail.kind === 'edit' && cell.status === 'done' && !asLabelled(cell) ? cell.detail : null;
   const running = cell.status === 'running' && !waiting && !held && !cell.background;
   const gutter = standalone && !waiting && !running && !asLabelled(cell) ? gutterOf(cell) : null;
+  const landed = standalone && !asLabelled(cell) ? cell.outcome?.landed : undefined;
+  const openLanded = useOpenLanded(landed);
   const toggle = onToggle ?? (() => useTranscriptStore.getState().toggleCell(storeKey, cell.id));
   const head = useRef<HTMLButtonElement>(null);
   // UX wave U3b, landing 2 (decision 27): the line's words, the one computation find searches; (decision 28) drawn whole
@@ -133,16 +136,19 @@ export function CellLine({ cell: model, turnId, focusable = false, standalone = 
     >
       {/* ticket 815: the paths the line acts on are its tip, which the keyboard reaches, one to a line */}
       <Tip content={paths && <span className="whitespace-pre-line">{paths}</span>} description={paths}>
-        <button ref={head} type="button" className="transcript-cell-line" aria-expanded={cell.expanded} onClick={toggle}>
+        <button ref={head} type="button" className="transcript-cell-line" aria-expanded={cell.expanded} onClick={(event) => (openLanded !== null && (event.target as Element).closest('[data-opens]') !== null ? openLanded() : toggle())}>
           {gutter !== null && <GutterMark name={gutter} />}
           <span className="transcript-cell-label" data-find-part={searched ? `line:${cell.id}` : undefined} data-find-clip={`label:${cell.id}`} data-whole={whole ? '' : undefined}>
-            {running ? <Shimmer><Pieces pieces={line.pieces} /></Shimmer> : <Pieces pieces={line.pieces} />}
+            {running ? <Shimmer><Pieces pieces={line.pieces} /></Shimmer> : <Pieces pieces={line.pieces} opens={openLanded !== null} />}
           </span>
           {counts && <LineCounts added={counts.added} removed={counts.removed} />}
           {running ? <RunningFor since={cell.startedAt} /> : !waiting && !held && <Facts facts={factsOf(cell, standalone ? LONG_LINE_MS : undefined)} />}
+          {landed !== undefined && <LandedStanding cell={cell} landed={landed} />}
           <Chevron />
         </button>
       </Tip>
+      {/* the press on its name, for whoever has no pointer */}
+      {openLanded !== null && <button type="button" className="transcript-quiet-button transcript-landed-open" onClick={openLanded} data-find-skip="">{MESSAGE.openNamed(landed!.name)}</button>}
       {standalone && !cell.expanded && <RestThumbnail cell={cell} />}
       {offered !== null && actions.renderBlockedCall!({ cell: model.id, call: offered.call, again: offered.again, grant: offered.grant as 'none' | 'waiting', onLine })}
       <DisclosureBody open={cell.expanded}>

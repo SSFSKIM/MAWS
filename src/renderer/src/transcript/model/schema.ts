@@ -79,7 +79,7 @@ const cellShape = {
   blocked: z.strictObject({ kind: z.enum(['command', 'call']), subject: z.string() }).optional(), // UX wave U1c
   outcome: z.strictObject({
     tests: z.strictObject({ passed: z.number(), failed: z.number() }).optional(), none: z.string().optional(), fine: z.literal(true).optional(), ended: z.string().optional(), found: z.string().optional(), hidden: z.literal(true).optional(), listing: ListingSchema.optional(),
-    landed: z.strictObject({ kind: z.enum(['pr', 'merge', 'auto_merge', 'task', 'push', 'commit']), label: z.string(), name: z.string(), rest: z.string().optional(), url: z.string().optional() }).optional(),
+    landed: z.strictObject({ kind: z.enum(['pr', 'merge', 'auto_merge', 'task', 'push', 'commit']), label: z.string(), name: z.string(), rest: z.string().optional(), url: z.string().optional(), task: z.string().optional() }).optional(),
   }).optional(),
   away: z.literal(true).optional(), repaired: z.literal(true).optional(),
 };

@@ -7,7 +7,9 @@ import { answersNone, commandKind, endsAsking, exitIsItsOwn, printsExit, stepsOf
 
 export interface TestCount { passed: number; failed: number }
 // `label` and `name` are the line's words ("Opened pull request", "#214"); `rest` what follows the name, faint
-export interface Landed { kind: 'pr' | 'merge' | 'auto_merge' | 'task' | 'push' | 'commit'; label: string; name: string; rest?: string; url?: string }
+export interface Landed { kind: 'pr' | 'merge' | 'auto_merge' | 'task' | 'push' | 'commit'; label: string; name: string; rest?: string; url?: string; task?: string /* its number on the board, `t12` */ }
+/** Whether it goes on standing somewhere, as a pull request or a task does: its line is its own, not a part of a run's. */
+export const livesOn = (landed: Landed | undefined): boolean => landed !== undefined && landed.kind !== 'push' && landed.kind !== 'commit';
 export interface Outcome {
   tests?: TestCount;
   landed?: Landed;
@@ -130,6 +132,15 @@ const oneLine = (text: string | null) => (text === null || text.includes('$') ||
 const PUSHED = /^\s*(?:[+*=]\s+)?(?:[0-9a-f]{7,}\.{2,3}[0-9a-f]{7,}|\[new branch\]|\[new tag\])\s+\S+\s+->\s+(\S+)/;
 const COMMITTED = /^\[(\S+)(?: \([^)]*\))? ([0-9a-f]{7,})\] (.+)$/;
 const GIT_FAILED = /^(?:\s*!\s+\[(?:remote )?rejected\].*|error: failed to push .*|CONFLICT \(.*|fatal: .*|error: could not apply .*)$/;
+// The board's own line for a task it took: its number, its class and its title
+const ASSIGNED = /^(t[1-9]\d*) (?:blocking|needed|optional) ("(?:[^"\\]|\\.)*")\s*$/m;
+const unquoted = (text: string): string => {
+  try {
+    return String(JSON.parse(text));
+  } catch {
+    return text.slice(1, -1);
+  }
+};
 const MOVES = new Set(['push', 'merge', 'rebase', 'cherry-pick', 'pull', 'commit', 'revert', 'am', 'switch', 'checkout']);
 
 function landedOf(steps: readonly Step[], text: string): Landed | null {
@@ -141,14 +152,15 @@ function landedOf(steps: readonly Step[], text: string): Landed | null {
     if (url !== undefined && !/already exists/.test(text)) return { kind: 'pr', label: 'Opened pull request', name: `#${url[1]}`, ...(oneLine(flag(create, '--title', '-t')) !== undefined && { rest: oneLine(flag(create, '--title', '-t'))! }), url: url[0] };
   }
   if (gh.some((step) => has(step, 'pr', 'merge'))) {
-    const merged = /[Mm]erged pull request (?:\S*?)#(\d+)/.exec(text);
-    if (merged !== null) return { kind: 'merge', label: 'Merged pull request', name: `#${merged[1]}` };
-    const auto = /[Pp]ull request (?:\S*?)#(\d+) will be (?:automatically )?merged/.exec(text);
-    if (auto !== null) return { kind: 'auto_merge', label: 'Set to merge when checks pass: pull request', name: `#${auto[1]}` };
+    const where = (repository: string, number: string) => (/^[\w.-]+\/[\w.-]+$/.test(repository) ? { url: `https://github.com/${repository}/pull/${number}` } : {});
+    const merged = /[Mm]erged pull request (\S*?)#(\d+)/.exec(text);
+    if (merged !== null) return { kind: 'merge', label: 'Merged pull request', name: `#${merged[2]}`, ...where(merged[1]!, merged[2]!) };
+    const auto = /[Pp]ull request (\S*?)#(\d+) will be (?:automatically )?merged/.exec(text);
+    if (auto !== null) return { kind: 'auto_merge', label: 'Set to merge when checks pass: pull request', name: `#${auto[2]}`, ...where(auto[1]!, auto[2]!) };
   }
   const task = steps.find((step) => program(step) === 'task' && (step.words[1] === 'assign-human' || (step.words[1] === 'assign' && has(step, '--class'))));
-  const title = task === undefined ? undefined : oneLine(flag(task, '--title'));
-  if (title !== undefined) return { kind: 'task', label: 'Put a task on your board:', name: title };
+  const assigned = task === undefined ? null : ASSIGNED.exec(text);
+  if (assigned !== null) return { kind: 'task', label: 'Put a task on your board:', name: oneLine(flag(task!, '--title')) ?? unquoted(assigned[2]!), task: assigned[1]! };
   if (steps.some((step) => program(step) === 'git' && has(step, 'push'))) {
     const pushed = lines.findLast((line) => PUSHED.test(line));
     if (pushed !== undefined) return { kind: 'push', label: 'Pushed', name: PUSHED.exec(pushed)![1]! };

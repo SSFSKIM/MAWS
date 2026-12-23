@@ -12,6 +12,7 @@ import { shortCommand } from './short-command';
 import { doing, past, verbOf } from './inflect';
 import { commandKind } from './shell';
 import { duration } from './time';
+import { livesOn } from './outcome';
 import type { Cell, Fact, LinePiece } from './rows';
 
 export type { Fact, LinePiece } from './rows';
@@ -154,7 +155,7 @@ function foundPieces(cell: Cell, input: Record<string, unknown>, say: Say): Line
 function shellPieces(cell: Cell, command: string, description: string | null, form: Form): LinePiece[] {
   const landed = cell.outcome?.landed;
   // What landed is said in the words of what landed, over the model's: the number is the fact the reader needs
-  if (landed !== undefined && form === 'done' && (description === null || (landed.kind !== 'push' && landed.kind !== 'commit'))) {
+  if (landed !== undefined && form === 'done' && (description === null || livesOn(landed))) {
     return [plain(landed.label), SPACE, name(landed.name), ...(landed.rest === undefined ? [] : [SPACE, plain(landed.rest)])];
   }
   const away = cell.away === true ? [plain(' in the background')] : [];

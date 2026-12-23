@@ -4,6 +4,7 @@
 // count and how many steps there were. The view draws the lines changed itself, in the diff's colours.
 import { stoppedMember } from './classify';
 import { doing } from './inflect';
+import { livesOn } from './outcome';
 import type { Cell, CellId, RowId, TurnOutcome } from './rows';
 import { factsOf, failedCall, LONG_LINE_MS, lowerFirst, rankOf, standingFailure, testsFact, textOf, wordsOfCall, type Fact, type LinePiece } from './told';
 
@@ -26,8 +27,7 @@ function unitsOf(cells: readonly Cell[], peers: readonly string[], tried: boolea
   const files = new Map<string, { unit: Unit; paths: Set<string> }>();
   const said = new Map<string, Unit>();
   for (const cell of cells) {
-    const landed = cell.outcome?.landed;
-    const rank = cell.status === 'stopped' ? 4 : landed !== undefined && landed.kind !== 'push' && landed.kind !== 'commit' ? -1 : rankOf(cell);
+    const rank = cell.status === 'stopped' ? 4 : rankOf(cell);
     const pieces = wordsOfCall(cell, peers, tried);
     const key = cell.status === 'stopped' ? null : fileKey(cell);
     const made = files.get('create');
@@ -109,7 +109,7 @@ export function turnOutcome(cells: readonly Cell[], others: readonly OtherFailur
   const pulls = new Map<string, { name: string; state: 'open' | 'merged'; url?: string }>();
   for (const { outcome } of cells) {
     const landed = outcome?.landed;
-    if (landed === undefined || (landed.kind !== 'pr' && landed.kind !== 'merge' && landed.kind !== 'auto_merge')) continue;
+    if (landed === undefined || !livesOn(landed) || landed.kind === 'task') continue;
     const url = landed.url ?? pulls.get(landed.name)?.url;
     pulls.set(landed.name, { name: landed.name, state: landed.kind === 'merge' ? 'merged' : 'open', ...(url !== undefined && { url }) });
   }

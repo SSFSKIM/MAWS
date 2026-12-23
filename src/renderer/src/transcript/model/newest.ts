@@ -3,6 +3,7 @@
 // asks this of every change of the store.
 import { keysOf, partiesOf } from './message';
 import type { TranscriptState } from './reduce';
+import type { Landed } from './outcome';
 import type { Row } from './rows';
 
 type MessageRow = Extract<Row, { kind: 'agent_message' }>;
@@ -14,16 +15,24 @@ function namingsOf(state: TranscriptState, at: number): readonly Naming[] {
   const rows = state.memo.get(state.order[at]!)?.rows;
   if (rows === undefined) return NONE;
   let held = byRows.get(rows);
-  if (held === undefined) byRows.set(rows, (held = rows.flatMap((row) => (row.kind === 'agent_message' ? [{ id: row.id, at: row.at, out: row.flow === 'out', keys: partiesOf(row).flatMap(keysOf) }] : []))));
+  if (held === undefined) byRows.set(rows, (held = rows.flatMap((row): Naming[] => {
+    if (row.kind === 'agent_message') return [{ id: row.id, at: row.at, out: row.flow === 'out', keys: partiesOf(row).flatMap(keysOf) }];
+    const landed = row.kind === 'cell' && row.outcome?.landed !== undefined ? landedKeyOf(row.outcome.landed) : null;
+    return landed === null ? [] : [{ id: row.id, at: row.at, out: false, keys: [landed] }];
+  })));
   return held;
 }
 
+/** What a pull request or a task a row's call left is known by, apart from every session's name; null for what has no state. */
+export const landedKeyOf = ({ url, task }: Landed): string | null => (url !== undefined ? `pull ${url.toLowerCase()}` : task !== undefined ? `task ${task}` : null);
+
 /** Whether no later row names one of the parties this one does. */
-export function newestNaming(state: TranscriptState, row: MessageRow): boolean {
-  const keys = new Set(partiesOf(row).flatMap(keysOf));
+export const newestNaming = (state: TranscriptState, row: MessageRow): boolean => newestNamingOf(state, row.id, partiesOf(row).flatMap(keysOf));
+export function newestNamingOf(state: TranscriptState, id: string, named: readonly string[]): boolean {
+  const keys = new Set(named);
   for (let at = state.order.length - 1; at >= 0; at -= 1) {
-    const found = namingsOf(state, at).findLast((naming) => naming.id === row.id || naming.keys.some((key) => keys.has(key)));
-    if (found !== undefined) return found.id === row.id;
+    const found = namingsOf(state, at).findLast((naming) => naming.id === id || naming.keys.some((key) => keys.has(key)));
+    if (found !== undefined) return found.id === id;
   }
   return true;
 }

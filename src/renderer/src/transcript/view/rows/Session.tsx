@@ -10,7 +10,7 @@ import { MESSAGE, STANDING } from '../../model/copy';
 import type { MessageParty } from '../../model/rows';
 import { NO_ACTIONS, useActions, useRowSession } from '../context';
 
-export type DotState = KnownState | 'on';
+export type DotState = KnownState | 'on' | 'bad';
 /** How it stands, as one mark: at work, waiting for the person, there, gone. */
 export function StateDot({ state }: { state: DotState }) {
   return <span className="transcript-dot" data-state={state} role={state in STANDING ? 'img' : undefined} aria-label={STANDING[state as KnownState]} data-find-skip="" />;

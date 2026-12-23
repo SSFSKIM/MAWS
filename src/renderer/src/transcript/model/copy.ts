@@ -660,7 +660,7 @@ export const LISTING = {
 // Whether a message got there, said only where it did not or cannot be told
 export const MESSAGE = {
   sending: 'sending', failed: 'not delivered', notStarted: 'not started', unsure: 'not confirmed', held: 'held', unanswered: 'the call was never answered',
-  open: 'Show the whole message', both: 'both working', all: 'all working',
+  openNamed: (name: string) => `Open ${name}`, open: 'Show the whole message', both: 'both working', all: 'all working',
   later: (minutes: number) => (minutes < 60 ? `${minutes} min later` : `${Math.floor(minutes / 60)} h later`),
 } as const;
 

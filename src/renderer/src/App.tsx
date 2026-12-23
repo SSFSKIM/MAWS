@@ -16,6 +16,7 @@ import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
 import { openTaskBoard } from './main/task-board'; // the Task Board's B3 M3
 import { windowBoardTasks } from './task-board-app/session-tasks';
+import { connectLanded } from './known/landed-feed';
 import { linkBoardTasks } from './transcript/view/markdown/task-mentions';
 import { connectRemoteLaneA } from './lane-a/remote-connect'; // P5 O9 M9
 import { connectRemoteLaneB } from './lane-b/remote-connect'; // P5 O7 M2
@@ -334,6 +335,7 @@ export function App() {
     registerPanelTool(askSheetTool);
   }, []);
   useEffect(() => connectAsks(), []);
+  useEffect(() => connectLanded(), []); // tool rows: how a pull request or a task a row names stands now
   // The question sheet's C3 M4: the side sheet beside it, registered once and never unregistered (C8a's rule above), and
   // the one way a person's act shows it (a row's Open, a line of the "Waiting for you" card, a notice, a sidebar row that waits)
   useEffect(() => {

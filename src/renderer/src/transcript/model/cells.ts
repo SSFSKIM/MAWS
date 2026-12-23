@@ -20,7 +20,7 @@ import { listingFact, listingOf } from './listing';
 import { verbOf } from './inflect';
 import { makesSomething } from './told';
 import type { TaskEnd, TurnState } from './reduce';
-import { readShell, reasonOf, type Reading } from './outcome';
+import { livesOn, readShell, reasonOf, type Reading } from './outcome';
 import type { Cell, CellDetail, ChangedFile, Hunk, Spill, ToolCategory, Truncation } from './rows';
 
 type Event<K extends SessionEvent['kind']> = Extract<SessionEvent, { kind: K }>;
@@ -552,7 +552,8 @@ export function cellOf(rec: ToolRecord, turn: TurnContext, expanded: boolean, di
   const away = displayStatus === undefined && sentAway && rec.moved !== true && !rec.backgroundDone && rec.ended === undefined && rec.exited !== true;
   const blocked = classification.denial?.kind === 'automode-blocked' ? blockedCallOf(use.toolName, use.input) : null; // UX wave U1c (Design 3)
   return {
-    id: cellId.tool(use.toolUseId), toolUseId: use.toolUseId, toolName: use.toolName, category, classification, status,
+    id: cellId.tool(use.toolUseId), toolUseId: use.toolUseId, toolName: use.toolName, category, status,
+    classification: ran && livesOn(outcome.landed) ? { ...classification, groupable: false } : classification, // tool rows: a line of its own, whatever run it was made in
     label, ...(doneLabel !== label && { doneLabel }), ...(error !== undefined && { error }), ...(rec.summary ? { summary: rec.summary } : {}), ...(rec.moved === true ? { moved: true } : {}), ...(blocked !== null && { blocked }), paths, startedAt: use.at, endedAt: result?.at ?? null, detail, expanded, agent: null,
     background: result !== null && recordedStatus === 'running', // UX wave U2 (decision 20)
     ...(ran && Object.keys(outcome).length > 0 && { outcome }), ...(away && { away: true as const }),

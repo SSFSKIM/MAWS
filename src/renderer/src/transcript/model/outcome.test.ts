@@ -126,7 +126,9 @@ describe('a shell call', () => {
     expect(readShell('gh pr create --title "Keep rows" --body-file b.md', 'https://github.com/acme/app/pull/214', false)).toEqual({ landed: { kind: 'pr', label: 'Opened pull request', name: '#214', rest: 'Keep rows', url: 'https://github.com/acme/app/pull/214' } });
     expect(readShell('gh pr create --fill', 'a pull request for this branch already exists:\nhttps://github.com/acme/app/pull/9', false)).toEqual({});
     expect(readShell('gh pr merge 9 --auto', '', false)).toEqual({});
-    expect(readShell("task assign-human --class account --title 'Renew the certificate' --body-file - <<'EOF'\nsteps\nEOF", 'ok', false).landed).toEqual({ kind: 'task', label: 'Put a task on your board:', name: 'Renew the certificate' });
+    expect(readShell("task assign-human --class account --title 'Renew the certificate' --body-file - <<'EOF'\nsteps\nEOF", 't12 blocking "Renew the certificate"', false).landed).toEqual({ kind: 'task', label: 'Put a task on your board:', name: 'Renew the certificate', task: 't12' });
+    expect(readShell("task assign-human --class account --title 'Renew the certificate' | tail -1", 'the board is off', false).landed).toBeUndefined();
+    expect(readShell('gh pr merge 9', '✓ Merged pull request acme/app#9 (Keep rows)', false).landed).toEqual({ kind: 'merge', label: 'Merged pull request', name: '#9', url: 'https://github.com/acme/app/pull/9' });
     expect(readShell('git push origin main', 'To x\n   1a2b3c4d..5e6f7a8b  main -> main', false).landed).toEqual({ kind: 'push', label: 'Pushed', name: 'main' });
   });
   it('reads a push git refused behind a pipe as a failure, unless a later one went through', () => {

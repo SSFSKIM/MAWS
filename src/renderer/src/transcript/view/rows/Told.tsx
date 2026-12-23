@@ -9,8 +9,9 @@ import { useTranscriptContext } from '../context';
 import { useWorkingMs } from './parts';
 
 const PIECE_CLASS = { verb: 'transcript-file-verb', target: 'transcript-file-target', reason: 'transcript-reason', name: 'transcript-name', faint: 'transcript-faint' } as const;
-export function Pieces({ pieces }: { pieces: readonly LinePiece[] }) {
-  return <>{pieces.map((piece, i) => (piece.as === 'plain' ? piece.text : piece.as === 'code' ? <code key={i}>{piece.text}</code> : <span key={i} className={PIECE_CLASS[piece.as]}>{piece.text}</span>))}</>;
+/** `opens`: a press on the name is an act of its own, which the line's own press tells apart (`data-opens`). */
+export function Pieces({ pieces, opens = false }: { pieces: readonly LinePiece[]; opens?: boolean }) {
+  return <>{pieces.map((piece, i) => (piece.as === 'plain' ? piece.text : piece.as === 'code' ? <code key={i}>{piece.text}</code> : <span key={i} className={PIECE_CLASS[piece.as]} data-opens={opens && piece.as === 'name' ? '' : undefined}>{piece.text}</span>))}</>;
 }
 
 export function FactText({ children, tone }: { children: ReactNode; tone?: Fact['tone'] }) {
