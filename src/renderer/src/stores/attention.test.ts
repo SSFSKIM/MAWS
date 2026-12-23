@@ -854,16 +854,18 @@ describe('a request id a replacement reuses', () => {
     afterEach(() => off());
     const unconfirmed: CommandResult<'session.answer'> = { ok: false, error: { code: 'internal', message: 'Not confirmed on r1', issues: { refusal: 'answer-unconfirmed' } } };
 
-    it('a failed answer, a draft and a box’s text of the old incarnation are gone at the replacement, which is answered with its own event', async () => {
+    it('a failed answer, a form’s draft and a box’s text of the old incarnation are gone at the replacement, which is answered with its own event', async () => {
       const store = createAttentionStore();
       feed(store, first);
       store.getState().setTextDraft(ID, 'no');
+      store.getState().setElicitationDraft(ID, { name: 'typed for the first' });
       const failed = store.getState().deliver(first, ALLOW, shownFirst.id);
       sent[0]!.settle({ ok: false, error: { code: 'internal', message: 'link down' } });
       expect(await failed).toBe('write_failed');
       feed(store, replacement);
       expect(store.getState().deliveries.has(ID)).toBe(false); // no Retry of the old answer
       expect(store.getState().textDrafts.has(ID)).toBe(false);
+      expect(store.getState().elicitationDrafts.has(ID)).toBe(false);
       const answered = store.getState().deliver(replacement, ALLOW, shownReplacement.id);
       sent[1]!.settle({ ok: true, value: { outcome: 'delivered' } });
       expect(await answered).toBe('delivered');

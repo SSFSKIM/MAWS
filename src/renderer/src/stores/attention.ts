@@ -330,8 +330,9 @@ export function createAttentionStore() {
       const kept = <M extends ReadonlyMap<AttentionId, unknown>>(map: M): M => ([...replaced].some((id) => map.has(id)) ? (new Map([...map].filter(([id]) => !replaced.has(id))) as unknown as M) : map);
       const drafts = kept(state.drafts);
       const textDrafts = kept(state.textDrafts);
+      const elicitationDrafts = kept(state.elicitationDrafts);
       const deliveries = kept(state.deliveries);
-      const base = { requests, unreadable, drafts, textDrafts };
+      const base = { requests, unreadable, drafts, textDrafts, elicitationDrafts };
       const settled = forgetSettled(base, bySession);
       for (const id of reads.keys()) if (!(settled.requests ?? requests).has(id)) reads.delete(id);
       return { ...base, deliveries, ...settled, ...forgetClosedDrafts(base, bySession), ...forgetClosedDeliveries(deliveries, bySession) };
