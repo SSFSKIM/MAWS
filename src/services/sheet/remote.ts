@@ -171,7 +171,7 @@ export async function lookup(service: Pick<SheetService, 'read' | 'resolve'>, se
  */
 export interface SheetBindings {
   ready(): boolean;
-  of(session: string): { appSessionId: string; launchedBy: string | null; engineSessionId?: string | null } | null;
+  of(session: string): { appSessionId: string; launchedBy: string | null; engineSessionId?: string | null; archived?: boolean } | null; // `archived`: the hosted store's H8
 }
 
 type RemoteCommand = 'sheet.view' | 'sheet.lookup' | 'sheet.session' | 'sheet.cards' | 'sheet.cardsBody';

@@ -8,8 +8,8 @@
 //
 // **The stamp** (T6) is made with no spine and no command: the projection's revision, the source's own stamp (the
 // store's file, sminos's delivery receipts, the local date, the wake switch), the store's file as `statNow()` words it, the machine's owners and the
-// sessions' part (each session's id, project, lane and whether a process holds it: what the reader prints of a task's
-// sessions). The sessions' part is sminos's present word only while the link is whole (linked.ts), so a stamp waits for a
+// sessions' part (each session's id, project, lane and whether a process holds it, what the reader prints of a task's
+// sessions, and the MAWS session it is joined to, which a record names of its target). The sessions' part is sminos's present word only while the link is whole (linked.ts), so a stamp waits for a
 // restatement that is open, up to `linkWaitMs`, and is null while not linked: a daemon that started again would otherwise
 // stamp the few sessions restated so far, load the spine and read the board for nothing. In the step in which it answers,
 // it captures what it digested (the store's file, the sessions' part, the owners): **the bound**. The owners are the
@@ -91,7 +91,7 @@ import { waitsOf } from '../store/list';
 import { TaskLink } from './linked';
 
 export type TaskKindDeps = TaskStoreOptions & {
-  records: Pick<Members, 'recordOf' | 'get' | 'sessions' | 'onSeen'>;
+  records: Pick<Members, 'recordOf' | 'get' | 'sessions' | 'appSessionId' | 'onSeen'>;
   /**
    * The machine's owners as the head gives them, by the endpoint's own guarded read (as Fleet View's reader is given it):
    * `stands()` is false, with no await, once the head, its certificates or the org it was read from moved. None: no head.
@@ -259,7 +259,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       .map((session) => {
         const member = records.get(session);
         const record = records.recordOf(session);
-        return [session, member?.project ?? null, record?.lane ?? null, member !== null && !UNHELD.has(member.state)];
+        return [session, member?.project ?? null, record?.lane ?? null, member !== null && !UNHELD.has(member.state), records.appSessionId(session)];
       });
     return JSON.stringify(rows);
   };
@@ -372,7 +372,7 @@ export function taskKind(deps: TaskKindDeps): TaskKind {
       }
       if (task.open && task.blocking && !task.deferred) waiting += 1;
       if (task.more > 0) once(`more:${task.id}`, `endpoint: the store's ${TASK_KIND} record ${task.id} names ${task.files.length + task.more} files; ${task.files.length} are sent`);
-      const record = taskRecord(printed, task, wakes, whole.set);
+      const record = taskRecord(printed, task, wakes, whole.set, records.appSessionId((printed.target as { session: string }).session)); // read, so it names one
       ids.add(task.id);
       if (record.envelope.lapses !== null) lapses.set(task.id, Date.parse(record.envelope.lapses));
       // B9 (J11): `linked` only for an id a `links` record of some task named, of a kind outside the seven; a `files`

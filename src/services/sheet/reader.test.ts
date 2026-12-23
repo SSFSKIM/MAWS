@@ -1,14 +1,14 @@
 // Reading records on the machine that holds them (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §C,
 // M1): the sessions of every record under a home (G1.c), each record read as a verified pair of `state.json` and the
 // inbox's tail, and nothing read from a name that is not a session's or a directory that is not the record's own.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { modelOf } from '@shared/sheet/read';
 import { SheetStateSchema } from '@shared/sheet/model';
 import { UNREADABLE, listRecords, readRecord, recordIo, sheetRoot, type RecordIo } from './reader';
-import { readerModel } from '../../../test/support/sheet-records';
+import { readerModel, seedRecord } from '../../../test/support/sheet-records';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/sheet/set/fixtures');
 const CASES = readdirSync(FIXTURES).sort();
@@ -82,7 +82,7 @@ describe('readRecord', () => {
       for (const side of ['before', 'after'] as const) {
         const want = readerModel(name, side);
         const got = await readRecord(join(FIXTURES, name, side), sessionOf(name));
-        expect(got, `${name} ${side}`).toStrictEqual(want === null ? null : { model: want });
+        expect(got, `${name} ${side}`).toStrictEqual(want === null ? null : { model: want, mark: null });
       }
     }
   });
@@ -305,7 +305,40 @@ describe('readRecord’s verified pair', () => {
     };
     const read = await readRecord(home, session, io);
     expect(tails).toEqual([before.inbox.offset, length]);
-    expect(read).toEqual({ model: modelOf(SheetStateSchema.parse(after), new Uint8Array(), () => true) });
+    expect(read).toEqual({ model: modelOf(SheetStateSchema.parse(after), new Uint8Array(), () => true), mark: null });
     expect(read !== null && 'model' in read && read.model.sent.filter((entry) => entry.state === 'queued')).toEqual([]);
+  });
+});
+
+// The hosted store's H8 (Q1): the mark is of the snapshot itself
+describe('a read’s mark', () => {
+  it('is the nonce, the seq and how far the two files were read, moved with the attempt that verified; null for no nonce or one that is none', async () => {
+    const home = tempDir();
+    const session = seedRecord(home, 'answer-applied');
+    const record = join(home, 'sheet', session);
+    const markOf = async (io?: RecordIo) => {
+      const read = await readRecord(home, session, io);
+      if (read === null || !('model' in read)) throw new Error('no model');
+      return { mark: read.mark, seq: read.model.seq };
+    };
+    expect((await markOf()).mark).toBeNull();
+    writeFileSync(join(record, '.incarnation'), 'not a nonce');
+    expect((await markOf()).mark).toBeNull();
+    const nonce = 'e'.repeat(32);
+    writeFileSync(join(record, '.incarnation'), `${nonce}\n`);
+    writeFileSync(join(record, 'press.jsonl'), 'a line\n');
+    const inbox = statSync(join(record, 'inbox.jsonl')).size;
+    const { mark, seq } = await markOf();
+    expect(mark).toEqual({ nonce, seq, bytes: inbox + 7 });
+    // the inbox grows between the two looks of the first attempt: the mark is the second attempt's, with the line in it
+    let looks = 0;
+    const io: RecordIo = {
+      ...recordIo,
+      async size(path) {
+        if ((looks += 1) === 1) appendFileSync(path, 'another line\n');
+        return recordIo.size(path);
+      },
+    };
+    expect((await markOf(io)).mark).toEqual({ nonce, seq, bytes: inbox + 7 + 13 });
   });
 });

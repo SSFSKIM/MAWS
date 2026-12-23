@@ -16,12 +16,13 @@
 // Types alone from the endpoint module and the protocol package: an unenrolled daemon loads none of that chunk
 // (endpoint-seam.ts's header). The sminos home is the one the daemon finds once for the sheet's watch.
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, existsSync, writeFileSync } from 'node:fs';
 import { lstat, open, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { STORE_FILE_MAX_BYTES } from 'org-protocol';
 import type { QuestionOptions } from '../endpoint/index';
-import { sheetCalm, type QuestionSheetRead, type QuestionSource } from '@shared/sheet/store-source';
+import { sheetCalm, type QuestionIndexed, type QuestionSheetRead, type QuestionSource } from '@shared/sheet/store-source';
+import { keeperOf } from '@shared/sheet/model';
 import { pruneSheetDirectory, recordStamp, recordsListed, sheetRoot } from '../services/sheet/reader';
 import type { SheetStoreCalls } from '../services/sheet/service';
 import type { SpineRoot } from '../services/spine-root';
@@ -103,15 +104,32 @@ async function refBytesAre(path: string, sha256: string, max: number): Promise<b
 
 /** What `readSheets` asks of the spine's sheet service: a record read by its storage session exactly. */
 export type SheetReads = Pick<SheetStoreCalls, 'readStored'>;
+/** The spine's index as `readSheets` asks it (H8): `SpineRoot.sheetBindings`, absent where the spine has none. */
+export type SheetIndex = Pick<NonNullable<SpineRoot['sheetBindings']>, 'ready' | 'of'>;
+
+/** H8: what the index holds of a record's session, its keeper's, else its storage session's, as the service joins a summary; null where it cannot be read. */
+function indexedOf(index: SheetIndex | undefined, keeper: string, storage: string): QuestionIndexed | null {
+  try {
+    if (index?.ready() !== true) return null;
+    for (const session of [keeper, storage]) {
+      const bound = index.of(session);
+      if (bound !== null) return { session, archived: bound.archived === true };
+    }
+    return { session: null, archived: false };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * QS9's read: every record the root lists that is not calm, each by its storage session (`readStored`: the service's
  * last verified model where its files have not moved since, else what a read of this call verifies). Null: the root
  * could not be listed, or a record could not be paired now. A record this build cannot read is answered with the keeper
  * its own state names (null where it names none); one gone between the listing and its read is in no answer (the kind
- * finds the root moved since its stamp, and gives nothing of this read).
+ * finds the root moved since its stamp, and gives nothing of this read). H8: with each model, its read's mark and what
+ * `index` holds of its session.
  */
-export async function readSheets(home: string, service: SheetReads): Promise<QuestionSheetRead[] | null> {
+export async function readSheets(home: string, service: SheetReads, index?: SheetIndex): Promise<QuestionSheetRead[] | null> {
   const listed = await listSheets(home);
   if (listed === null) return null;
   const out: QuestionSheetRead[] = [];
@@ -119,7 +137,7 @@ export async function readSheets(home: string, service: SheetReads): Promise<Que
     const read = await service.readStored(storage);
     if (!read.fresh) return null;
     if (read.is === 'model') {
-      if (!sheetCalm(read.model)) out.push({ storage, is: 'model', model: read.model });
+      if (!sheetCalm(read.model)) out.push({ storage, is: 'model', model: read.model, mark: read.mark, indexed: indexedOf(index, keeperOf(read.model), storage) });
     } else if (read.is === 'unreadable') out.push({ storage, is: 'unreadable', keeper: read.kept?.keeper ?? null, keeperGen: read.kept?.keeperGen ?? 0 });
   }
   return out;
@@ -149,10 +167,10 @@ export function questionSource(spine: Pick<LazySpine, 'ensure'>, home: () => Pro
       return found === null ? null : refIn(found, sha256);
     },
     async read() {
-      const service = (await load())?.sheet;
+      const root = await load();
       const found = await home();
-      if (service === undefined || found === null) return null;
-      return readSheets(found, service).catch(() => null);
+      if (root?.sheet === undefined || found === null) return null;
+      return readSheets(found, root.sheet, root.sheetBindings).catch(() => null);
     },
     // M4: a press's calls, each through the spine's sheet service, a failure answered and never thrown
     async doorSet() {
@@ -185,15 +203,34 @@ export function questionSource(spine: Pick<LazySpine, 'ensure'>, home: () => Pro
  */
 export const QUESTION_STORE_DEFAULT_ON = false;
 
+/** H8: the empty file, in the daemon's own profile directory, that says the question kind was on here once (H3's `STORE_TASKS_MARKER`). */
+export const QUESTION_STORE_MARKER = 'store-questions-was-on';
+
 /**
- * QS2's switch, from the daemon's own environment: `1`, the kind is on; `0`, it is built and off, so the hub drops what
- * it held and a press is `switched-off`; unset (or any other value, said once), `QUESTION_STORE_DEFAULT_ON` decides, and
- * while it is false nothing is handed to the endpoint.
+ * QS2's switch, from the daemon's own environment: `1`, the kind is on, its marker written before the source is handed
+ * over; `0`, it is built and off, so the hub drops what it held and a press is `switched-off`; unset (or any other value,
+ * said once), `QUESTION_STORE_DEFAULT_ON` decides, and while it is false the kind is off where the marker says it was on
+ * here once, and nothing is handed to the endpoint where it was never on. `profile`: the daemon's profile directory.
  */
-export function questionExtras(spine: Pick<LazySpine, 'ensure'>, home: () => Promise<string | null>, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): { question?: QuestionOptions } {
+export function questionExtras(spine: Pick<LazySpine, 'ensure'>, own: { home(): Promise<string | null>; profile: string }, env: Readonly<Record<string, string | undefined>>, log: (line: string) => void): { question?: QuestionOptions } {
   const value = env.MAWS_QUESTION_STORE;
-  if (value !== undefined && value !== '1' && value !== '0') log(`MAWS_QUESTION_STORE is neither 1 nor 0; ${QUESTION_STORE_DEFAULT_ON ? 'the question kind is on' : 'no question kind is given'}, as when it is unset`);
-  const on = value === '1' || value === '0' ? value === '1' : QUESTION_STORE_DEFAULT_ON;
-  if (value !== '0' && !on) return {};
-  return { question: { source: questionSource(spine, home), on } };
+  const said = value === '1' || value === '0';
+  if (value !== undefined && !said) log('MAWS_QUESTION_STORE is neither 1 nor 0; taken as unset');
+  const marker = join(own.profile, QUESTION_STORE_MARKER);
+  let on: boolean;
+  if (said) on = value === '1';
+  else if (QUESTION_STORE_DEFAULT_ON) on = true;
+  else if (existsSync(marker)) on = false;
+  else return {};
+  if (on) {
+    // Fail closed, as the board's kind does: one that synced with no marker would be handed nothing at a later start with
+    // the variable unset, and the hub would keep this machine's last questions, deaf to every removal
+    try {
+      writeFileSync(marker, '', { mode: 0o600 });
+    } catch (error) {
+      log(`the question kind's marker could not be written (${(error as NodeJS.ErrnoException).code ?? 'unknown'}); the kind is off`);
+      on = false;
+    }
+  }
+  return { question: { source: questionSource(spine, () => own.home()), on } };
 }

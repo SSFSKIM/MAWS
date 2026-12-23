@@ -14,7 +14,7 @@ import type { SpineRoot } from '../../src/services/spine-root';
 import { taskSource } from '../../src/mawsd/task-store-seam';
 import { StoreHub } from './store-hub';
 import { daemon, ENROLLED, enrolledState, scratch, sleep, until } from './store-rig';
-import { FakeRecords, member, OWNER, sid } from './fleet-support';
+import { app, FakeRecords, member, OWNER, sid } from './fleet-support';
 import { FakeTaskSource, gate, named, printed } from './task-source';
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -251,6 +251,29 @@ describe('a delivery that writes nothing of the board', () => {
     await sleep(300);
     expect(reads).toBe(2);
     expect(store()).toEqual(before);
+  });
+});
+
+// The hosted store's H8 (Q1): another machine's app draws a blocking task on its target's row, which for a session MAWS
+// runs goes by MAWS's own id
+describe('the MAWS session a task’s target runs as', () => {
+  it('is in the body once the session is joined, follows the join, and is absent for a target MAWS does not run', async () => {
+    const m = await machine();
+    m.records.put(member(1, { state: 'idle', lane: 'B' }));
+    m.records.put(member(2, { state: 'idle' }));
+    m.source.tasks = [printed(1, { asker: sid(1) }), printed(2, { asker: sid(2) })];
+    const { d } = m.start();
+    m.records.link();
+    d.connect();
+    await until(() => heldIds(m.hub).length === 2, 'both tasks');
+    const targets = () => Object.fromEntries(held(m.hub).map((r) => [r.envelope.id, (r.body as TaskBody).targetAppSessionId]));
+    expect(targets()).toEqual({ t1: undefined, t2: undefined });
+    m.records.join(sid(1), app(1));
+    await until(() => targets().t1 === app(1), 'the join');
+    m.records.join(sid(1), app(2));
+    await until(() => targets().t1 === app(2), 'the join moved');
+    expect(targets().t2).toBeUndefined();
+    await d.idle();
   });
 });
 
