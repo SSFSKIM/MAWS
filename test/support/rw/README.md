@@ -395,7 +395,7 @@ refusal is not a queue. New or unknown APIs never earn substitute results.
 
 Run only on the isolated measurement rig after external load admission. For
 local or one-Mac controls set `RW_MODE=isolated`; the direct and relay controls
-use the real channels through two shaped loopback pipes, a local test hub,
+use the real channels through two shaped loopback pipes (20 ms added each way on both quick routes), a local test hub,
 scratch homes and two real actors, not a live account, engine or network.
 A Linux path is refused. For true remote routes use explicit `RW_MODE=paired`
 and the separately staged machine bindings; never select this mode just
@@ -441,7 +441,7 @@ node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUT
 
 - `header.json` says `"version":"rw-small.1"` and names in `hubSite` the one hub the collection uses: the digest that
   is `pair.hub` in both manifests for a [separate test hub](paired.md#a-separate-test-hub), `"staging"` for shared
-  staging, or `"loopback"` for a one-Mac pilot. (`hub` stays the source pin.) A slot whose manifest is staged for
+  staging, or `"loopback"` for a [one-Mac run](#on-one-mac). (`hub` stays the source pin.) A slot whose manifest is staged for
   another hub is refused before it is claimed, and the report refuses a claim made under another `hubSite`.
 - A slot outside the 400 is refused before it is claimed. Every claim carries the header, so
   `assemble`, `freeze`, `compare` and `rw8` refuse this evidence, and `small-report` refuses theirs.
@@ -453,10 +453,11 @@ node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUT
   cell it gives the median and `p95NearWorst` (the 19th of 20 attempts, not a tail estimate) of each
   milestone. A failed or timed-out attempt stays in `n` at X1's charge of at least 60 s and is listed
   in `failed`.
+- A void names what it was: `no quiet admission`, the load, or a harness fault.
 - A started action whose link is down, switched, redialed, silent or not recovered at its end is such a failure, with
-  that `route` beside it. X1 refuses the slot instead. The attempt is written before the checks and
+  that `route` beside it. X1 refuses the slot instead. An attempt that did not succeed is written before the checks and
   teardown after it, so neither can turn it into a void (`cleanup` says when teardown failed as well). Only its load
-  window can, and that needs the host's samples: a lost fixture channel, which would itself take the link down, stays a void.
+  window can, and on two machines that needs the host's samples: a lost fixture channel, which would itself take the link down, stays a void.
 - A load void or a harness fault is in no figure. `invalid` gives its ordinal, the reason, whether the action had
   `started` and, where an attempt was recorded, its outcome, route and violations. Read them, since a void can
   otherwise hide a failure. A cell with a void that started (or whose runner died before it could say) and left no
@@ -464,8 +465,37 @@ node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUT
 - An invalid window voids its own slot: nothing in this run is matched against another cell of it. A
   claimed slot is still never repeated, so a void leaves its cell short and the run `incomplete`.
 - Exit 1 and `incomplete` while any slot is missing or void; exit 2 for evidence that does not belong.
-  Complete paired evidence says `small-measured`, never an X1 verdict. There is no local control, so
-  no excess, target or speedup is judged.
+  Complete paired evidence says `small-measured`, complete one-Mac evidence `one-mac-simulated`, neither an X1
+  verdict. There is no local control, so no excess, target or speedup is judged.
+
+#### On one Mac
+
+The owner's ruling of 2026-12-23 takes this baseline on the mini alone: the app and a second MAWS profile with its own
+private mawsd, over a loopback hub and the shaped routes. The runner makes the collection in its directory on the first
+call and holds every later call to the same sources, build and Mac:
+
+```sh
+# One round, or the next <n>, on the mini. <run> names the collection; the same line goes on where it stopped.
+# rw-small-mini.sh is a copy of scripts/rw-small-mini.sh; the last argument is the queue's own limit.
+~/.local/bin/mini-run --name "<session>: small baseline" --limit 90 --alone -- /bin/bash ~/.local/share/rw-small/rw-small-mini.sh <run> <sha> 1 90
+# Its report so far
+cd ~/Developer/GitHub/MAWS/.claude/worktrees/rw-small-<run> &&
+  node --experimental-strip-types test/support/rw/collect.ts small-report ~/.local/share/rw-small/<run>/evidence
+```
+
+Elsewhere, `scripts/rw-small.sh <dir> --rounds <n> --minutes <n>` runs the same rounds from a built, clean checkout.
+
+- **Round trip.** Both routes are X1's `quick`: 20 ms added each way, so 40 ms a round trip, and 100 Mbit/s. Relay shapes
+  the app's leg to the hub; the host's own leg adds nothing. Five pings before each action confirm it, a slot with one
+  under 39 ms is refused, and the report's `roundTrip` gives what was measured. Opening a connection costs less than on a
+  real network: the pipe answers the TCP handshake itself and there is no TLS.
+- **Name.** The claim and header say `isolated`, `one-mac` and `loopback`, each attempt's `route` hop says `standin`, and
+  the report's `setting` says one Mac and simulated network. A two-machine header refuses all of it.
+- **Load.** The one Mac's quiet admission and Rule B window decide each slot, with the app, the host and the 20
+  sessions all on it.
+- **Exit.** 0 when the rounds are done, or when the time left is under the 17 minutes one slot may take; 1 when a
+  slot was the harness's fault, neither a result nor a loaded Mac; 2 when it could not start. Each slot's Playwright
+  output is in `evidence/logs`, private as the rest.
 
 **Quiet admission is per slot.** One admission cannot cover a run of slots under the current rules, even
 with continuous sampling. Admission has to follow a slot's own setup, and every slot needs a fresh

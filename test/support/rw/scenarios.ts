@@ -7,6 +7,9 @@ export const maxCalibrationAge = 60_000;
 export const deadline = 60_000; // ms per attempt, including the observation after a cut
 export const paths = ['local', 'signed-out', ...['macos', 'linux'].flatMap(os =>
   ['direct', 'relay'].flatMap(route => ['quick', 'impaired'].map(profile => [os, route, profile].join('/'))))];
+// X1's quick and impaired routes: added each way on the selected carrier, on top of whatever latency it has.
+export const addedMs = { quick: 20, impaired: 100 };
+export const roundTripMs = (path: string) => 2 * addedMs[path.endsWith('/impaired') ? 'impaired' : 'quick'];
 
 export type Owner = 'A' | 'B' | 'folder' | 'machine' | 'peer';
 export interface Scene {

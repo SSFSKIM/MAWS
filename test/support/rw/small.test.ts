@@ -1,15 +1,16 @@
 // The small baseline: 400 slots of X1's own cells, under a name of its own.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { admission, assemble, attest, readRig, save, schedule, sidecar, slot } from './collection';
 import { evaluate } from './run';
-import { attempts, roster, smallAttempts, smallRoster, smallVersion, version, type Cell } from './scenarios';
+import { attempts, roster, roundTripMs, smallAttempts, smallRoster, smallVersion, version, type Cell } from './scenarios';
 import { Observation } from './observation';
-import { smallReport, smallSchedule, smallWitness } from './small';
+import { slotEnd, smallReport, smallSchedule, smallWitness } from './small';
+import { owed, runSlots, slotMinutes, stage } from './small-run';
 
 const dirs:string[]=[];
 afterEach(()=>{ for (const dir of dirs.splice(0)) rmSync(dir,{recursive:true,force:true}); });
@@ -172,10 +173,10 @@ test('a started action whose route or recovery failed is a failure charged at 60
   const s=slot(collection,key,1);
   // The writer: the attempt is on disk before anything after it can throw.
   const witness=smallWitness(dir,s);
-  expect(witness.routeFailed()).toBe(false);
+  expect(witness.failed()).toBe(false);
   witness.slot.started();
   witness.slot.witnessed([{...trial(s.cell,1,900),outcome:'failed',violations:['gap']}],'recovery unconfirmed');
-  expect(witness.routeFailed()).toBe(true);
+  expect(witness.failed()).toBe(true);
   witness.unclean();
   expect(witness.facts()).toEqual({started:true,route:'recovery unconfirmed',cleanup:'failed'});
   const claim=admission(s,header,'paired',pins,readRig(dir,header));
@@ -193,6 +194,16 @@ test('a started action whose route or recovery failed is a failure charged at 60
   // A route that failed cannot stand beside a success.
   record(dir,key,3,{more:{started:true,route:'link down'}});
   expect(()=>smallReport(dir,header)).toThrow(/route/);
+});
+
+test('a timeout or failure whose teardown also failed still counts; a success with a failed teardown does not', () => {
+  const dir=staged(), key='B/send:macos/direct/quick';
+  for (const [ordinal,outcome,kept] of [[0,'timeout',true],[1,'failed',true],[2,'ok',false]] as const) {
+    const s=slot(collection,key,ordinal), witness=smallWitness(dir,s);
+    witness.slot.started();
+    witness.slot.witnessed([{...trial(s.cell,ordinal,outcome==='timeout' ? 60_000 : 900),outcome}],null);
+    expect(witness.failed()).toBe(kept);
+  }
 });
 
 test('an action that started and left no outcome withholds its cell\'s figures; one that never started does not', () => {
@@ -264,7 +275,7 @@ test('a trial without its claim, or a claim for another slot, is refused rather 
 });
 
 test('all 400 measured is a small result, never an X1 verdict; one Mac or a stand-in hop never becomes one', () => {
-  for (const [head,verdict] of [[header,'small-measured'],[isolated,'isolated']] as const) {
+  for (const [head,verdict] of [[header,'small-measured'],[isolated,'one-mac-simulated']] as const) {
     const dir=staged(head);
     for (const {key,ordinal} of smallSchedule()) record(dir,key,ordinal,{},undefined,head);
     expect(smallReport(dir,head)).toMatchObject({verdict,measured:400,invalid:0,missing:0});
@@ -293,3 +304,88 @@ test('the operator commands print the plan and the report, and exit 1 while atte
   expect(JSON.parse(report.stdout)).toMatchObject({run:smallVersion,verdict:'incomplete',measured:1});
   expect(collect('small-report',staged(fullHeader)).status).toBe(2);
 },30_000);
+
+test('a one-Mac run names itself and its simulated round trip, complete or not, and joins no two-Mac run', () => {
+  const dir=staged(isolated), key='A/send:macos/relay/quick';
+  const attempt=trial(cellOf(key),0,100);
+  attempt.sender.hops.route='standin';
+  record(dir,key,0,{},attempt,isolated);
+  const report=smallReport(dir,isolated);
+  expect(report).toMatchObject({verdict:'incomplete',setting:expect.stringMatching(/^one Mac, simulated network/),
+    roundTrip:{addedMs:40,measured:{'macos/relay/quick':{n:1,p50:41,worst:41}}}});
+  expect(roundTripMs('macos/direct/quick')).toBe(40);
+  expect(roundTripMs('macos/relay/quick')).toBe(40);
+  expect(smallReport(staged(),header).setting).toMatch(/^two machines/);
+  // The same shards under a two-Mac header, and the attempt alone under a two-Mac claim.
+  expect(()=>smallReport(dir,header)).toThrow(/unmatched/);
+  const two=staged();
+  record(two,key,0,{},attempt);
+  expect(()=>smallReport(two,header)).toThrow(/simulated/);
+});
+
+const seen={...mac,out};
+const own={harness:pin,product:pin,sminos:pin};
+function fresh() {
+  const dir=join(mkdtempSync(join(tmpdir(),'rw-small-')),'evidence');
+  dirs.push(join(dir,'..'));
+  mkdirSync(dir);
+  return dir;
+}
+
+test('the runner stages a directory once, as one Mac, and refuses to go on with another build, source or machine', () => {
+  const dir=fresh();
+  const first=stage(dir,own,seen);
+  expect(first).toMatchObject({version:smallVersion,kind:'isolated',topology:'one-mac',hubSite:'loopback'});
+  expect(stage(dir,own,seen)).toEqual(first);
+  expect(()=>stage(dir,own,{...seen,out:'2'.repeat(64)})).toThrow(/build/);
+  expect(()=>stage(dir,own,{...seen,cores:3})).toThrow(/hardware/);
+  expect(()=>stage(dir,{...own,product:'b'.repeat(40)},seen)).toThrow(/pins/);
+  expect(smallReport(dir,first)).toMatchObject({verdict:'incomplete',measured:0,missing:400});
+});
+
+test('a call takes whole rounds in order, finishing a stopped one first', () => {
+  const dir=fresh(), {collection:mine}=stage(dir,own,seen);
+  expect(owed(dir,mine,1)).toEqual(smallSchedule().slice(0,20));
+  for (const {key,ordinal} of smallSchedule().slice(0,7)) writeFileSync(sidecar(dir,slot(mine,key,ordinal)),'{}');
+  expect(owed(dir,mine,1)).toEqual(smallSchedule().slice(7,20));
+  expect(owed(dir,mine,2)).toEqual(smallSchedule().slice(7,40));
+});
+
+test('no slot starts that the time left cannot finish, and only a harness fault is counted', () => {
+  let now=0;
+  const work=smallSchedule().slice(0,6), ran:string[]=[], said:string[]=[];
+  const run=(ends:{fault:boolean;refused?:boolean}[])=>(item:{key:string})=>{
+    ran.push(item.key);
+    now+=3*60_000;
+    return {line:item.key,refused:false,...ends[ran.length-1]};
+  };
+  const good={fault:false};
+  expect(runSlots(work,{minutes:slotMinutes+4,now:()=>now,say:line=>said.push(line),run:run([good,good])})).toBe(0);
+  expect(ran).toHaveLength(2);
+  expect(said.at(-1)).toMatch(/time limit.*4/);
+  ran.length=0;
+  expect(runSlots(work,{minutes:600,now:()=>now,say:()=>{},run:run([good,{fault:true},good,good,good,good])})).toBe(1);
+  expect(ran).toHaveLength(6);
+  // Refused before its claim: every later slot would be, and none has been used up.
+  ran.length=0;
+  expect(runSlots(work,{minutes:600,now:()=>now,say:()=>{},run:run([good,{fault:true,refused:true}])})).toBe(1);
+  expect(ran).toHaveLength(2);
+});
+
+test('how a slot ended: a failed action and a loaded Mac are results, a slot with neither is the harness\'s fault', () => {
+  const dir=staged(isolated);
+  const end=(key:string,ordinal=0)=>slotEnd(dir,slot(collection,key,ordinal));
+  const keys=smallRoster.map(c=>c.key);
+  expect(end(keys[0])).toEqual({end:'refused before its claim',fault:true,refused:true});
+  record(dir,keys[0],0,{},undefined,isolated);
+  expect(end(keys[0])).toMatchObject({end:'ok',fault:false});
+  record(dir,keys[1],0,{more:{started:true,route:'link down'}},{...trial(cellOf(keys[1]),0,900),outcome:'failed'},isolated);
+  expect(end(keys[1])).toMatchObject({end:'failed, link down',fault:false});
+  record(dir,keys[2],0,{valid:false,load:{...quiet,valid:false}},undefined,isolated);
+  expect(end(keys[2])).toMatchObject({end:'void: load on the Mac',fault:false});
+  for (const [i,more,reason,fault] of [[3,{started:false,quiet:false},'no quiet admission',false],
+    [4,{started:false},'stopped before the last observation',true],[5,{started:true,window},'evidence or cleanup refused',true]] as const) {
+    writeFileSync(sidecar(dir,slot(collection,keys[i],0)),JSON.stringify({valid:false,...more}));
+    expect(end(keys[i])).toMatchObject({end:'void: '+reason,fault});
+  }
+});

@@ -1,9 +1,9 @@
 // Offline planner and joiner. Check an entire exchange before publishing a header.
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { assemble, schedule, sidecar, slot } from './collection.ts';
+import { assemble, schedule } from './collection.ts';
 import { EvidenceError } from './evidence.ts';
-import { smallReport, smallSchedule } from './small.ts';
+import { smallReport, smallSchedule, unclaimed } from './small.ts';
 
 try {
   const [verb,root,header,peer,extra] = process.argv.slice(2);
@@ -15,9 +15,8 @@ try {
     for (const packet of joined) console.log(JSON.stringify(packet));
   } else if (verb==='small-schedule' && !header) {
     // With the evidence directory, what is still unclaimed there: a claimed slot is never run again.
-    const collection = root && JSON.parse(readFileSync(join(root,'header.json'),'utf8')).collection;
-    for (const work of smallSchedule())
-      if (!root || !existsSync(sidecar(root,slot(collection,work.key,work.ordinal)))) console.log(JSON.stringify(work));
+    for (const work of root ? unclaimed(root,JSON.parse(readFileSync(join(root,'header.json'),'utf8')).collection) : smallSchedule())
+      console.log(JSON.stringify(work));
   } else if (verb==='small-report' && root && !header) {
     const report = smallReport(root,JSON.parse(readFileSync(join(root,'header.json'),'utf8')));
     console.log(JSON.stringify(report,null,2));

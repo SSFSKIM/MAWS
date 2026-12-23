@@ -11,7 +11,7 @@ import { machine, runMachine } from './support/rw/machine';
 import { runLocalPeer } from './support/rw/peer-local';
 import { isPeerRpcSlot } from '../test/support/rw/peer-rpc-actor';
 import { runPaired, runPairedRpc } from './support/rw/paired';
-import { beginLoad } from './support/rw/route';
+import { beginLoad, NotQuiet } from './support/rw/route';
 import { smallWitness } from '../test/support/rw/small';
 import { smallVersion } from '../test/support/rw/scenarios';
 
@@ -56,7 +56,10 @@ test('RW1 native slot',async () => {
         if (!actors) throw new Error('missing paired observers');
         peers=pairedLoad(reserved,watch.id,actors);
       }
-      await watch.admit();
+      await watch.admit().catch(error=>{
+        if (error instanceof NotQuiet) small?.unquiet();
+        throw error;
+      });
     },
     endLoad(){ watch.endLoad(); peers?.end(); },
     ...small?.slot,
@@ -71,7 +74,7 @@ test('RW1 native slot',async () => {
         lifecycle ? runMachine(entry) : runNative(entry,journeys));
       if (!small) save(RW_OUTPUT,reserved,attempts);
     } catch (error) {
-      if (small?.routeFailed()) small.unclean(); // the attempt is on disk as a failure; its load window decides below
+      if (small?.failed()) small.unclean(); // the attempt is on disk as a failure; its load window decides below
       else {
         if (!(error instanceof CapabilityMissing)) throw error;
         if (header.baseline!==null) throw new Error('candidate must exercise the native capability',{cause:error});

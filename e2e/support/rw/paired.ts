@@ -27,7 +27,7 @@ import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
 import type { Native } from './native';
 import { journeys, warm } from './journeys';
 import { runNative, type Driver, type Slot } from './rig';
-import { beginPressure, calibrate } from './route';
+import { beginPressure, calibrate, link } from './route';
 
 type Add = (close:()=>Promise<unknown>)=>void;
 type Start = {project:string;cwd:string;proof:string};
@@ -91,24 +91,6 @@ function controls(ask:Ask,claudeConfigDir:string) {
 }
 
 type Role = 'p'|'control'|'responder';
-type Bench = {
-  mark(ref:string):void;
-  transitions(ref:string):{carrier:string|null}[];
-  machines():{ref:string;name:string;state:string;carrier:string|null}[];
-};
-async function link(app:MawsLaunch,m:Client,mark=false) {
-  return app.app.evaluate((_electron,{ref,name,mark})=>{
-    const bench = (globalThis as {__maws_remote_bench?:Bench}).__maws_remote_bench;
-    if (!bench) throw new Error('paired observation seam missing');
-    const machine = bench.machines().find(entry => entry.ref === ref && entry.name === name);
-    if (machine?.state !== 'up') return null;
-    if (mark) bench.mark(ref);
-    const transitions = bench.transitions(ref);
-    return {carrier:machine.carrier,stable:!transitions.length,
-      switched:transitions.some(t=>t.carrier && t.carrier !== machine.carrier)};
-  },{ref:m.pair.ref,name:m.pair.name,mark});
-}
-
 async function openDevice(m:Client,role:Role,host:string,route:NativeRoute,add:Add,hostReady=true) {
   const {address,port,ref} = m.pair;
   const root = join(m.roots.scratch,'run',role);
@@ -138,7 +120,7 @@ async function openDevice(m:Client,role:Role,host:string,route:NativeRoute,add:A
 
 async function ready(app:MawsLaunch,m:Client,route:NativeRoute) {
   await expect.poll(async () => {
-    const seen = await link(app,m,true);
+    const seen = await link(app,m.pair,true);
     return seen?.carrier === (route.direct ? 'direct':'relay') && route.traffic.up > 0 && route.traffic.down > 0;
   },{timeout:60_000,message:'expected paired carrier and traffic'}).toBe(true);
 }
@@ -309,8 +291,8 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
         wire.end(i);
         if (--remaining === 0) {
           final = snapshot();
-          observerLink = link(app,m).catch(() => null);
-          if (second) responderLink = link(second,m).catch(() => null);
+          observerLink = link(app,m.pair).catch(() => null);
+          if (second) responderLink = link(second,m.pair).catch(() => null);
           if (restored) {
             const revision = route.revision;
             const confirm = restored;
