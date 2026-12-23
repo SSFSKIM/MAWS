@@ -8,7 +8,8 @@ import { afterEach, expect, test } from 'vitest';
 import { admission, assemble, attest, readRig, save, schedule, sidecar, slot } from './collection';
 import { evaluate } from './run';
 import { attempts, roster, smallAttempts, smallRoster, smallVersion, version, type Cell } from './scenarios';
-import { smallReport, smallSchedule } from './small';
+import { Observation } from './observation';
+import { smallReport, smallSchedule, smallWitness } from './small';
 
 const dirs:string[]=[];
 afterEach(()=>{ for (const dir of dirs.splice(0)) rmSync(dir,{recursive:true,force:true}); });
@@ -19,8 +20,10 @@ const mac={platform:'macos',arch:'arm64',cpu:'test',cores:8,memory:8192,release:
 const out='1'.repeat(64);
 const rigFile=JSON.stringify({client:mac,targets:{macos:mac},initiators:{},fixture:pin});
 const rig=createHash('sha1').update('blob '+rigFile.length+'\0').update(rigFile).digest('hex');
-const header={version:smallVersion,collection,kind:'hardware',topology:'paired',session:'mod-standin',provider:'replay',
+const fullHeader={version:version as string,collection,kind:'hardware',topology:'paired',session:'mod-standin',provider:'replay',
   maws:pin,mawsd:pin,sminos:pin,oldMaws:pin,oldSminos:pin,hub:pin,harness:pin,rig,load:'valid',baseline:null as string|null};
+const header={...fullHeader,version:smallVersion as string,hubSite:'staging'};
+const isolated={...header,kind:'isolated',topology:'one-mac',hubSite:'loopback'};
 const window={id:'2'.repeat(32),start:120,end:160};
 const quiet={quiet:true,valid:true,swapouts:0,void:false};
 const cellOf=(key:string)=>smallRoster.find(c=>c.key===key)!;
@@ -50,12 +53,12 @@ function trial(cell:Cell,ordinal:number,last:number) {
   };
 }
 
-type Loads={load?:object;target?:object;valid?:boolean};
-function record(dir:string,key:string,ordinal:number,{load=quiet,target=quiet,valid=true}:Loads={},attempt?:object,head=header) {
+type Loads={load?:object;target?:object;valid?:boolean;more?:object};
+function record(dir:string,key:string,ordinal:number,{load=quiet,target=quiet,valid=true,more={started:true}}:Loads={},attempt?:object,head:typeof header=header,hub?:string) {
   const s=slot(collection,key,ordinal);
-  const claim=admission(s,head,head.kind==='hardware'?'paired':'isolated',pins,readRig(dir,head));
+  const claim=admission(s,head,head.kind==='hardware'?'paired':'isolated',{...pins,hub},readRig(dir,head));
   save(dir,s,[attempt ?? trial(s.cell,ordinal,100+ordinal)]);
-  writeFileSync(sidecar(dir,s),JSON.stringify({claim,window,load,valid}));
+  writeFileSync(sidecar(dir,s),JSON.stringify({claim,window,load,valid,...more}));
   writeFileSync(sidecar(dir,s)+'.target',JSON.stringify({collection,key,ordinal,window,target}));
 }
 
@@ -102,7 +105,7 @@ test('a small run admits only its own slots, and neither run can take the other\
   expect(()=>admit('A/send:macos/direct/quick',20)).toThrow(/small/);
   expect(()=>admit('A/steer:macos/direct/quick',0)).toThrow(/small/);
 
-  const full={...header,version};
+  const full=fullHeader;
   const key='A/send:macos/direct/quick';
   record(dir,key,0);
   const s=slot(collection,key,0);
@@ -143,24 +146,111 @@ test('the report gives median and near-worst p95, and keeps every failure and ti
 test('void attempts are listed apart with what they saw, and never enter a percentile', () => {
   const dir=staged(), key='A/cold-long:macos/direct/quick';
   record(dir,key,0);
-  record(dir,key,1,{valid:false,load:{...quiet,valid:false,void:true}},{...trial(cellOf(key),1,60_000),outcome:'timeout'});
+  record(dir,key,1,{valid:false,load:{...quiet,valid:false,void:true}},{...trial(cellOf(key),1,60_000),outcome:'timeout',violations:['gap','gap']});
   record(dir,key,2,{valid:false,target:{...quiet,valid:false,swapouts:4}});
   const stopped=slot(collection,key,3);
   const claim=admission(stopped,header,'paired',pins,readRig(dir,header));
-  writeFileSync(sidecar(dir,stopped),JSON.stringify({claim,valid:false}));
-  writeFileSync(sidecar(dir,slot(collection,key,4)),JSON.stringify({claim:{...claim,ordinal:4},valid:false,window,load:quiet}));
+  writeFileSync(sidecar(dir,stopped),JSON.stringify({claim,valid:false,started:false}));
+  writeFileSync(sidecar(dir,slot(collection,key,4)),JSON.stringify({claim:{...claim,ordinal:4},valid:false,window,load:quiet,started:false}));
   const report=smallReport(dir,header);
   const cell=report.cells.find(c=>c.key===key)!;
   expect(cell.metrics.cold).toEqual({n:1,p50:100,p95NearWorst:100,worst:100});
-  expect(cell.failed).toEqual([]);
+  expect(cell).toMatchObject({failed:[],violations:{},withheld:[]});
   expect(cell.invalid).toEqual([
-    {ordinal:1,reason:'load on the Mac',outcome:'timeout'},
-    {ordinal:2,reason:'load on the host',outcome:'ok'},
-    {ordinal:3,reason:'stopped before the last observation',outcome:null},
-    {ordinal:4,reason:'evidence or cleanup refused',outcome:null},
+    {ordinal:1,reason:'load on the Mac',started:true,outcome:'timeout',violations:{gap:2}},
+    {ordinal:2,reason:'load on the host',started:true,outcome:'ok',violations:{}},
+    {ordinal:3,reason:'stopped before the last observation',started:false,outcome:null,violations:{}},
+    {ordinal:4,reason:'evidence or cleanup refused',started:false,outcome:null,violations:{}},
   ]);
   expect(cell.missing).toEqual(Array.from({length:15},(_,i)=>i+5));
   expect(report).toMatchObject({verdict:'incomplete',invalid:4});
+});
+
+test('a started action whose route or recovery failed is a failure charged at 60 s, whatever its teardown did', () => {
+  const dir=staged(), key='A/short-drop:macos/direct/quick';
+  record(dir,key,0);
+  const s=slot(collection,key,1);
+  // The writer: the attempt is on disk before anything after it can throw.
+  const witness=smallWitness(dir,s);
+  expect(witness.routeFailed()).toBe(false);
+  witness.slot.started();
+  witness.slot.witnessed([{...trial(s.cell,1,900),outcome:'failed',violations:['gap']}],'recovery unconfirmed');
+  expect(witness.routeFailed()).toBe(true);
+  witness.unclean();
+  expect(witness.facts()).toEqual({started:true,route:'recovery unconfirmed',cleanup:'failed'});
+  const claim=admission(s,header,'paired',pins,readRig(dir,header));
+  writeFileSync(sidecar(dir,s),JSON.stringify({claim,window,load:quiet,valid:true,...witness.facts()}));
+  writeFileSync(sidecar(dir,s)+'.target',JSON.stringify({collection,key,ordinal:1,window,target:quiet}));
+  const cell=smallReport(dir,header).cells.find(c=>c.key===key)!;
+  expect(cell).toMatchObject({measured:2,invalid:[],violations:{gap:1},
+    failed:[{ordinal:1,outcome:'failed',route:'recovery unconfirmed',cleanup:'failed'}]});
+  expect(cell.metrics.controllable).toEqual({n:2,p50:100,p95NearWorst:60_000,worst:60_000});
+
+  // The load decides first: the same failure in a void window is listed with its outcome, in no figure.
+  record(dir,key,2,{valid:false,load:{...quiet,valid:false},more:{started:true,route:'link down'}},{...trial(s.cell,2,900),outcome:'failed'});
+  const again=smallReport(dir,header).cells.find(c=>c.key===key)!;
+  expect(again).toMatchObject({measured:2,invalid:[{ordinal:2,reason:'load on the Mac',started:true,outcome:'failed',route:'link down'}]});
+  // A route that failed cannot stand beside a success.
+  record(dir,key,3,{more:{started:true,route:'link down'}});
+  expect(()=>smallReport(dir,header)).toThrow(/route/);
+});
+
+test('an action that started and left no outcome withholds its cell\'s figures; one that never started does not', () => {
+  const dir=staged(), key='B/stop:macos/direct/quick', other='B/stop:macos/relay/quick';
+  const lost=(at:string,ordinal:number,more:object)=>{
+    const s=slot(collection,at,ordinal);
+    writeFileSync(sidecar(dir,s),JSON.stringify({claim:admission(s,header,'paired',pins,readRig(dir,header)),valid:false,...more}));
+  };
+  for (const at of [key,other]) record(dir,at,0);
+  lost(other,1,{started:false});
+  lost(key,1,{started:true,window,load:quiet});
+  lost(key,2,{}); // the runner died before it could say
+  const cells=smallReport(dir,header).cells;
+  expect(cells.find(c=>c.key===other)).toMatchObject({withheld:[],metrics:{displayed:{n:1}}});
+  const cell=cells.find(c=>c.key===key)!;
+  expect(cell).toMatchObject({measured:1,withheld:[1,2],metrics:{},invalid:[{started:true,outcome:null},{started:null,outcome:null}]});
+  expect(cell).not.toHaveProperty('rtt');
+  expect(cell).not.toHaveProperty('host');
+});
+
+test('an attempt whose driver died with its route keeps only what the Mac alone saw, and is a readable failure', () => {
+  const probe={path:'macos/direct/quick',ageMs:0,rtt:[41,41,41,41,41]};
+  for (const [name,marks,kept] of [['A/send',['callback','feedback','receipt'],['callback','feedback']],
+    ['B/short-drop',['controllable'],[]],['A/stop',['callback'],['callback']]] as const) {
+    let now=0;
+    const cell=cellOf(name+':macos/direct/quick');
+    const o=new Observation(collection,cell,0,()=>now);
+    o.start();
+    for (const mark of marks) { now+=50; o.mark(mark); }
+    now=700;
+    const executor=o.lost();
+    const failed=o.finish({...executor,wireBytes:0},{...probe,barrier:o.barrier},'real','failed');
+    expect(failed).toMatchObject({outcome:'failed',violations:[]});
+    expect(failed.sender.marks.map(([mark])=>mark)).toEqual(kept);
+    const dir=staged();
+    record(dir,cell.key,0,{},failed);
+    const read=smallReport(dir,header).cells.find(c=>c.key===cell.key)!;
+    expect(Object.values(read.metrics).at(-1)).toMatchObject({n:1,worst:60_000});
+  }
+});
+
+test('a collection names its one hub: another manifest\'s is refused before the claim, and a mix by the report', () => {
+  const digest='d'.repeat(64), key='A/send:macos/direct/quick';
+  const hub={...header,hubSite:digest};
+  const dir=staged(hub);
+  const admit=(head:object,manifestHub?:string)=>admission(slot(collection,key,0),head,'paired',{...pins,hub:manifestHub},readRig(dir,head));
+  expect(()=>admit(hub,digest)).not.toThrow();
+  for (const other of [undefined,'e'.repeat(64)]) expect(()=>admit(hub,other)).toThrow(/hub/);
+  expect(()=>admit(header,digest)).toThrow(/hub/);
+  expect(()=>admit(header)).not.toThrow();
+  for (const hubSite of [undefined,'','production']) expect(()=>admit({...header,hubSite})).toThrow();
+  // One Mac has its own loopback hub, never a named one.
+  expect(()=>admission(slot(collection,key,0),{...isolated,hubSite:'staging'},'isolated',pins,readRig(dir,isolated))).toThrow(/hub/);
+
+  record(dir,key,0,{},undefined,hub,digest);
+  expect(smallReport(dir,hub)).toMatchObject({hub:digest,measured:1});
+  record(dir,key,1); // the same collection's slot, claimed under a header that said staging
+  expect(()=>smallReport(dir,hub)).toThrow(/unmatched/);
 });
 
 test('a trial without its claim, or a claim for another slot, is refused rather than counted or voided', () => {
@@ -174,7 +264,7 @@ test('a trial without its claim, or a claim for another slot, is refused rather 
 });
 
 test('all 400 measured is a small result, never an X1 verdict; one Mac or a stand-in hop never becomes one', () => {
-  for (const [head,verdict] of [[header,'small-measured'],[{...header,kind:'isolated',topology:'one-mac'},'isolated']] as const) {
+  for (const [head,verdict] of [[header,'small-measured'],[isolated,'isolated']] as const) {
     const dir=staged(head);
     for (const {key,ordinal} of smallSchedule()) record(dir,key,ordinal,{},undefined,head);
     expect(smallReport(dir,head)).toMatchObject({verdict,measured:400,invalid:0,missing:0});
@@ -196,5 +286,5 @@ test('the operator commands print the plan and the report, and exit 1 while atte
   const report=collect('small-report',dir);
   expect(report.status,report.stderr).toBe(1);
   expect(JSON.parse(report.stdout)).toMatchObject({run:smallVersion,verdict:'incomplete',measured:1});
-  expect(collect('small-report',staged({...header,version})).status).toBe(2);
+  expect(collect('small-report',staged(fullHeader)).status).toBe(2);
 },30_000);

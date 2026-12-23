@@ -268,6 +268,19 @@ export function verifyAttempt(path:string,before:Meter,after:Leg,direction:'up'|
   return after.up + after.down - before.up - before.down;
 }
 
+// What the subject's route did between the action and its last observation, or null. `recovered` is given only after a
+// deliberate cut or relaunch, where a new generation is the expected recovery and `false` an unconfirmed one.
+export function routeFailure(path:string,{before,after,link,recovered}:{
+  before:Meter;after:Meter;link:{carrier:string|null;stable:boolean;switched:boolean}|null;recovered?:boolean;
+}) {
+  if (!link) return 'link down';
+  if (link.switched || link.carrier !== path.split('/')[1]) return 'carrier switched';
+  if (recovered === false) return 'recovery unconfirmed';
+  if (recovered === undefined && (!link.stable || after.revision !== before.revision)) return 'redialed';
+  const carried = after.up > before.up && after.down > before.down && (!recovered || after.revision > before.revision);
+  return carried ? null : 'no traffic';
+}
+
 export function verifySettle(path:string,observer:Meter,paint:Leg,responder:Meter,answer:Leg) {
   return verifyAttempt(path,observer,paint,'down') + verifyAttempt(path,responder,answer,'up');
 }

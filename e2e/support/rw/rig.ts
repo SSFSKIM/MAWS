@@ -31,6 +31,9 @@ export type Slot = {
   admit?:(actors?:import('../../../test/support/rw/actor-load').Actors)=>Promise<void>;
   endLoad?:()=>void;
   hardware?:(evidence:{client:Hardware;target?:Hardware;initiator?:Hardware})=>void;
+  // The small run's alone (small.ts): given, a failed route is an attempt's outcome; absent, it is refused as X1 has it.
+  started?:()=>void;
+  witnessed?:(trials:Trial[],route:string|null)=>void;
 };
 
 async function cleanup(steps:(()=>Promise<unknown>)[]) {
@@ -253,6 +256,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       let remaining = stream.length;
       for (const [i,item] of stream.entries()) {
         item.onStart(() => {
+          slot.started?.();
           const probe = sample?.() ?? {path:cell.path,ageMs:0,rtt:[]};
           calibration.set(item.barrier,{...probe,barrier:item.barrier});
           bulk?.trigger();
@@ -275,7 +279,8 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
         for (const item of stream) item.stop();
         wire.audited();
       } finally { if (bulk) await bulk(); }
-      if (cut || (restored && !await confirmed)) throw new Error('unverified post-cut subject');
+      const failure = restored && !await confirmed ? 'recovery unconfirmed' : null;
+      if (cut || (failure && !slot.witnessed)) throw new Error('unverified post-cut subject');
       if (cell.scene.quiet && !bulk) throw new Error('missing concurrent pressure');
       const reports = Array.isArray(returned) ? returned : [returned];
       if (reports.length !== stream.length) throw new Error('incomplete host observations');
@@ -285,8 +290,9 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
         const o = stream[i];
         // Only a local independent observer can supply its own byte count.
         const executor = !remote && 'wireBytes' in host ? host : {...host,wireBytes:await wire.bytes(i)};
-        return o.finish(executor,calibration.get(o.barrier),remote ? 'real' : 'na');
+        return o.finish(executor,calibration.get(o.barrier),remote ? 'real' : 'na',failure ? 'failed' : undefined);
       }));
+      slot.witnessed?.(trials,failure);
       trials.forEach((trial,i)=>timing?.observe(stream[i].startedAt,trial.end));
       timing?.collected();
       return trials;

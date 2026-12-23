@@ -439,9 +439,12 @@ node --experimental-strip-types test/support/rw/collect.ts small-schedule   # 40
 node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUTPUT"
 ```
 
-- `header.json` says `"version":"rw-small.1"`. A slot outside the 400 is then refused before it is
-  claimed. Every claim carries the header, so `assemble`, `freeze`, `compare` and `rw8` refuse this
-  evidence, and `small-report` refuses theirs.
+- `header.json` says `"version":"rw-small.1"` and names in `hubSite` the one hub the collection uses: the digest that
+  is `pair.hub` in both manifests for a [separate test hub](paired.md#a-separate-test-hub), `"staging"` for shared
+  staging, or `"loopback"` for a one-Mac pilot. (`hub` stays the source pin.) A slot whose manifest is staged for
+  another hub is refused before it is claimed, and the report refuses a claim made under another `hubSite`.
+- A slot outside the 400 is refused before it is claimed. Every claim carries the header, so
+  `assemble`, `freeze`, `compare` and `rw8` refuse this evidence, and `small-report` refuses theirs.
 - Run the slots in the printed order: one attempt of every cell per round of 20, the producers
   alternating and the route changing every other slot. Over the 20 rounds each cell takes each place
   in the round once, so drift on a machine is not charged to one cell. A partial run stops best at
@@ -449,9 +452,15 @@ node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUT
 - `small-report` reads `header.json`, `rig.json`, `builds.json` and the shards from that directory. Per
   cell it gives the median and `p95NearWorst` (the 19th of 20 attempts, not a tail estimate) of each
   milestone. A failed or timed-out attempt stays in `n` at X1's charge of at least 60 s and is listed
-  in `failed`. An attempt whose window or evidence was not valid is in no figure: `invalid` gives its
-  ordinal, the reason and, if one was recorded, the outcome. Read those outcomes, since a void can
-  otherwise hide a failure.
+  in `failed`.
+- A started action whose link is down, switched, redialed, silent or not recovered at its end is such a failure, with
+  that `route` beside it. X1 refuses the slot instead. The attempt is written before the checks and
+  teardown after it, so neither can turn it into a void (`cleanup` says when teardown failed as well). Only its load
+  window can, and that needs the host's samples: a lost fixture channel, which would itself take the link down, stays a void.
+- A load void or a harness fault is in no figure. `invalid` gives its ordinal, the reason, whether the action had
+  `started` and, where an attempt was recorded, its outcome, route and violations. Read them, since a void can
+  otherwise hide a failure. A cell with a void that started (or whose runner died before it could say) and left no
+  outcome shows no figures at all: `withheld` lists those ordinals.
 - An invalid window voids its own slot: nothing in this run is matched against another cell of it. A
   claimed slot is still never repeated, so a void leaves its cell short and the run `incomplete`.
 - Exit 1 and `incomplete` while any slot is missing or void; exit 2 for evidence that does not belong.

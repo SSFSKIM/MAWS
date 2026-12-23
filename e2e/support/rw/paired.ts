@@ -16,7 +16,7 @@ import type { DepthReply } from '../../../test/support/rw/depth-paired';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
 import {
   approvedSsh, check, hardware, hardwareSchema, matchPair, pairedAdmission, peerBinding, preflight, requireCoverage,
-  serialControl, verifyAttempt, verifySettle, withCleanup, type Client,
+  routeFailure, serialControl, verifySettle, withCleanup, type Client,
 } from '../../../test/support/rw/paired';
 import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
 import type { Pressure } from '../../../test/support/rw/route-transfer';
@@ -298,6 +298,7 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     await ready(app,m,route);
     for (const [i,item] of stream.entries()) {
       item.onStart(() => {
+        slot.started?.();
         bulk?.trigger();
         probes[i] = {...sample(),barrier:item.barrier};
         origin ??= snapshot();
@@ -322,33 +323,46 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
         }
       });
     }
-    let returned:Executor|Executor[];
+    let returned:Executor|Executor[]|undefined;
+    let died:{error:unknown}|undefined;
     try {
       returned = await driver.run(n);
       stream.forEach(item => item.stop());
       wire.audited();
+    } catch (error) {
+      // After the action this may be the route's doing (a read over a link that went down); its witnesses decide below.
+      if (!slot.witnessed || !stream.every(item => item.started)) throw error;
+      died = {error};
+      stream.forEach(item => item.stop());
+      wire.audited();
     } finally { if (bulk) await bulk(); }
     check(!scene.quiet || bulk);
-    const reports = Array.isArray(returned) ? returned : [returned];
-    check(reports.length === stream.length && origin && final && cuts === restores);
+    check(origin && final && cuts === restores);
     slot.diagnostics?.({wire:await wire.diagnostics(route.wireBytes + (other?.wireBytes ?? 0))});
     const endLink = await observerLink;
-    check(endLink && !endLink.switched);
     const changed = cuts > 0 || launches > 0;
+    let failure:string|null = null;
     if (second) {
+      check(endLink && !endLink.switched);
       const replyLink = await responderLink;
       check(!changed && origin.other && final.other && replyLink && !replyLink.switched);
       verifySettle(cell.path,origin.primary,{...final.primary,...endLink},origin.other,{...final.other,...replyLink});
-    } else if (changed) {
-      if (restored) check(await confirmed);
-      check(matched && endLink.carrier === cell.path.split('/')[1] && final.primary.revision > origin.primary.revision &&
-        final.primary.up > origin.primary.up && final.primary.down > origin.primary.down);
-    } else verifyAttempt(cell.path,origin.primary,{...final.primary,...endLink});
+    } else {
+      check(!changed || matched);
+      failure = routeFailure(cell.path,{before:origin.primary,after:final.primary,link:endLink ?? null,
+        ...(changed && {recovered:!restored || await confirmed === true})});
+      check(!failure || slot.witnessed);
+    }
+    if (died && !failure) throw died.error;
+    const reports = died ? stream.map(item => item.lost()) : Array.isArray(returned) ? returned : [returned!];
+    check(reports.length === stream.length);
     const trials = await Promise.all(reports.map(async (report,i) => {
       const wireBytes = await wire.bytes(i);
-      return stream[i].finish({...report,wireBytes},probes[i],'real');
+      return stream[i].finish({...report,wireBytes},probes[i],'real',failure ? 'failed' : undefined);
     }));
-    check((await target.ask('verify')).barrier === barrier);
+    slot.witnessed?.(trials,failure);
+    // A host that failed with its route has nothing left to verify; its load samples still have to arrive.
+    if (!failure) check((await target.ask('verify')).barrier === barrier);
     trials.forEach((trial,i)=>slot.timing?.observe(stream[i].startedAt,trial.end));
     slot.timing?.collected();
     return trials;

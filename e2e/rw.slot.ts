@@ -12,6 +12,8 @@ import { runLocalPeer } from './support/rw/peer-local';
 import { isPeerRpcSlot } from '../test/support/rw/peer-rpc-actor';
 import { runPaired, runPairedRpc } from './support/rw/paired';
 import { beginLoad } from './support/rw/route';
+import { smallWitness } from '../test/support/rw/small';
+import { smallVersion } from '../test/support/rw/scenarios';
 
 test('RW1 native slot',async () => {
   test.setTimeout(900_000);
@@ -41,6 +43,7 @@ test('RW1 native slot',async () => {
   const watch = loadWindow(()=>beginLoad(peers));
   const timing = phases();
   let verified = false;
+  const small = header.version===smallVersion ? smallWitness(RW_OUTPUT,reserved) : undefined;
   const entry = {
     ...reserved,timing,diagnostics:(d:typeof facts[number])=>{facts.push(d);},
     hardware(observed:unknown) {
@@ -56,6 +59,7 @@ test('RW1 native slot',async () => {
       await watch.admit();
     },
     endLoad(){ watch.endLoad(); peers?.end(); },
+    ...small?.slot,
   };
   const lifecycle = entry.cell.protocol==='machine' && entry.cell.scene.id!=='machine/upload';
   writeFileSync(metadata,JSON.stringify({claim,valid:false}),{flag:'wx',mode:0o600});
@@ -65,13 +69,16 @@ test('RW1 native slot',async () => {
       const attempts = await (entry.cell.sender==='peer' ?
         (fixture ? runPairedRpc(entry,fixture) : runLocalPeer(entry)) : fixture ? runPaired(entry,lifecycle ? {...journeys,run:machine} : journeys,fixture) :
         lifecycle ? runMachine(entry) : runNative(entry,journeys));
-      save(RW_OUTPUT,reserved,attempts);
+      if (!small) save(RW_OUTPUT,reserved,attempts);
     } catch (error) {
-      if (!(error instanceof CapabilityMissing)) throw error;
-      if (header.baseline!==null) throw new Error('candidate must exercise the native capability',{cause:error});
-      // A capability probe need not release an action or produce an end mark.
-      entry.endLoad();
-      absent(RW_OUTPUT,reserved);
+      if (small?.routeFailed()) small.unclean(); // the attempt is on disk as a failure; its load window decides below
+      else {
+        if (!(error instanceof CapabilityMissing)) throw error;
+        if (header.baseline!==null) throw new Error('candidate must exercise the native capability',{cause:error});
+        // A capability probe need not release an action or produce an end mark.
+        entry.endLoad();
+        absent(RW_OUTPUT,reserved);
+      }
     }
     const {load,window} = watch.finish();
     if (peers) saveActorLoad(metadata,await peers.record(window));
@@ -79,6 +86,6 @@ test('RW1 native slot',async () => {
     completed=true;
   } finally {
     const observed=watch.close();
-    writeFileSync(metadata,JSON.stringify({claim,facts,...observed,valid:completed,...(entry.cell.sender==='mac' && {phases:timing.finish()})}),{mode:0o600});
+    writeFileSync(metadata,JSON.stringify({claim,facts,...observed,valid:completed,...small?.facts(),...(entry.cell.sender==='mac' && {phases:timing.finish()})}),{mode:0o600});
   }
 });

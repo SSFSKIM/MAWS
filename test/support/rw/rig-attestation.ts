@@ -35,7 +35,7 @@ export function readRig(dir:string,raw:unknown) {
 }
 
 type Slot = {collection:string;cell:Cell;ordinal:number};
-type Pins = {harness:string;product:string;sminos:string;oldMaws?:string};
+type Pins = {harness:string;product:string;sminos:string;oldMaws?:string;hub?:string};
 type Rig = ReturnType<typeof readRig>;
 
 export function admission(s:Slot,raw:unknown,mode:'isolated'|'paired',pins:Pins,{rig,builds,buildPin}:Rig) {
@@ -49,6 +49,9 @@ export function admission(s:Slot,raw:unknown,mode:'isolated'|'paired',pins:Pins,
   requireEvidence((header.kind==='hardware' && s.cell.path.includes('/')) === (mode==='paired'),'unmatched hardware route');
   requireEvidence(header.version!==smallVersion || smallRoster.some(c=>c.key===s.cell.key && s.ordinal<c.count),
     'slot outside the small baseline');
+  // The pair's digest is what both actors compared, so a slot staged for another hub stops here, before its claim.
+  requireEvidence(header.version!==smallVersion || header.hubSite===(mode==='isolated' ? 'loopback' : pins.hub ?? 'staging'),
+    'slot staged for another hub than its collection names');
   const {scene,path}=s.cell;
   const prior=/\/(upgrade|rollback)$/.test(scene.id) || (scene.id==='B/old-peer' && path==='local');
   if (prior || pins.oldMaws!==undefined)
@@ -97,6 +100,7 @@ export function matchClaim(s:Slot,raw:unknown,rig:Rig,record:unknown) {
   const expected=parsed.success && admission(s,header,paired?'paired':'isolated',{
     harness:header.harness,product:header.maws,sminos:header.sminos,
     oldMaws:parsed.data.claim.hardware.client.oldOut ? header.oldMaws : undefined,
+    hub:header.version===smallVersion && header.hubSite!=='staging' ? header.hubSite : undefined,
   },rig);
   requireEvidence(expected && isDeepStrictEqual((record as {claim:unknown}).claim,expected),'unmatched shard');
   return expected;

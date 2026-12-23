@@ -13,7 +13,11 @@ export const headerSchema = z.strictObject({
   load: z.literal('valid'), baseline: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
 });
 type Header = z.infer<typeof headerSchema>;
-export const smallHeaderSchema = headerSchema.extend({ version: z.literal(smallVersion) });
+// `hubSite`: the one hub its slots use: shared staging, a separate test hub by its file's digest (paired.md), or one
+// Mac's own loopback hub. (`hub` is X1's source pin and says nothing of where a slot ran.)
+export const smallHeaderSchema = headerSchema.extend({
+  version: z.literal(smallVersion), hubSite: z.union([z.enum(['staging', 'loopback']), z.string().regex(/^[0-9a-f]{64}$/)]),
+});
 // What a private slot can be claimed for. The X1 evaluator and assembler take headerSchema alone.
 export const slotHeaderSchema = z.union([headerSchema, smallHeaderSchema]);
 const absent = z.strictObject({ key: z.string(), absent: z.literal('capability-missing') });
