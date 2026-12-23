@@ -1,5 +1,5 @@
 // How the person left each session's tree of agents (./open-agents.ts): its branches and folds, kept across restarts.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, TaskId } from '@shared/graph/ids';
 import { AGENTS_TREE_BRANCHES_MAX, AGENTS_TREE_SESSIONS_MAX, type AgentsTree } from '@shared/ipc/schema/layout';
 import { createOpenAgents, foldsOf, openOf } from './open-agents';
@@ -13,12 +13,15 @@ let answer: (value: unknown) => void;
 const invoke = vi.fn();
 const store = (delay = 0) => createOpenAgents({ invoke: invoke as never }, delay);
 const written = () => invoke.mock.calls.filter(([name]) => name === 'layout.set').map(([, input]) => (input as { value: AgentsTree }).value);
-const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+const settle = () => vi.advanceTimersByTimeAsync(5); // the clock is the test's: a busy machine cannot put the look before the write
 
 beforeEach(() => {
+  vi.useFakeTimers();
   invoke.mockReset();
   invoke.mockImplementation((name: string) => (name === 'layout.get' ? new Promise((resolve) => (answer = (value) => resolve({ ok: true, value: { value } }))) : Promise.resolve({ ok: true })));
 });
+
+afterEach(() => void vi.useRealTimers());
 
 describe('the branches', () => {
   it('a toggle opens a parent and the next closes it, each session on its own', () => {
