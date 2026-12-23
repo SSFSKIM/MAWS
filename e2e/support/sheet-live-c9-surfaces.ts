@@ -1,11 +1,13 @@
 // The question sheet's C9 live scenes (docs/doperpowers/plans/2026-12-06-question-sheet-c9.md, M4, M8, E16), their
 // readers of a surface: the app's side sheet, or a page paired to the same scratch machine, read by the same steps, in
-// both rigs' `[c9-html]` and `[c9-video]` scenes. What those scenes ask, and what they decide without a surface, is
-// e2e/support/sheet-live-c9.ts's, which the unit suite runs; these are Playwright's.
+// both rigs' `[c9-html]` and `[c9-video]` scenes; and the page served by the app's own daemon, for the MAWS rig's
+// `[page-answer]`. What the C9 scenes ask, and what they decide without a surface, is e2e/support/sheet-live-c9.ts's,
+// which the unit suite runs; these are Playwright's.
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { SHEET_WORDS } from '../../src/renderer/src/sheet/copy';
 import { SHEET_MEDIA } from '../../test/support/sheet-files';
 import { frameDrawn, frameReading } from './frame-drawn';
 import { REPO_ROOT } from './launch';
@@ -121,43 +123,20 @@ export interface PageDaemon {
   open(page: Page, session: string): Promise<void>; // the session's sheet, the browser paired first
 }
 
-export async function pageDaemon(s: { root: string; home: string; config: string; sminosHome: string; sminos: string }, own: (what: string, run: () => unknown) => void): Promise<PageDaemon> {
-  const mawsd = join(REPO_ROOT, 'out/main/mawsd.js');
-  if (!existsSync(mawsd) || !existsSync(join(REPO_ROOT, 'out/sheet-page/index.html'))) throw new Error('the page needs out/main/mawsd.js and out/sheet-page/ built (scripts/e2e-build.sh plain; pnpm --filter sheet-page build)');
-  const profile = join(s.root, 'page-profile');
-  mkdirSync(profile, { recursive: true });
-  const env: Record<string, string> = {
-    PATH: process.env.PATH ?? '/usr/bin:/bin',
-    LANG: process.env.LANG ?? 'en_US.UTF-8',
-    HOME: s.home,
-    SHELL: '/bin/sh', // the login shell the daemon captures: the scratch's, never the runner's
-    MAWS_USER_DATA: profile,
-    CLAUDE_CONFIG_DIR: s.config,
-    SMINOS_HOME: s.sminosHome,
-    MAWS_SHEET_PAGE: '1',
-    MAWS_SHEET_PORT: '0',
-    MAWS_E2E: '1',
-    MAWS_ENGINE_REPLAY: '1',
-    MAWS_SMINOS_CLI: s.sminos,
-  };
+const MAWSD = join(REPO_ROOT, 'out/main/mawsd.js');
+/** Refuses before anything is started where the page's daemon or its bundle is not built. */
+function pageBuilt(): void {
+  if (!existsSync(MAWSD) || !existsSync(join(REPO_ROOT, 'out/sheet-page/index.html'))) throw new Error('the page needs out/main/mawsd.js and out/sheet-page/ built (scripts/e2e-build.sh plain; pnpm --filter sheet-page build)');
+}
+
+/** The page a running `mawsd` serves, once it listens: its address, and a browser paired by the code its own command
+ * prints. `env` names the daemon's profile (MAWS_USER_DATA); `ended` answers why it is gone, or null while it runs. */
+async function listeningPage(env: Record<string, string>, ended: () => string | null = () => null): Promise<PageDaemon> {
   const cli = (...args: string[]) =>
-    new Promise<{ code: number; out: string }>((done) => execFile(process.execPath, [mawsd, ...args], { env, timeout: 30_000 }, (error, out) => done({ code: error ? Number((error as { code?: unknown }).code ?? 1) : 0, out })));
-  let output = '';
-  const child = spawn(process.execPath, ['--disable-sigusr1', mawsd, 'run', '--private', '--dir', join(profile, 'mawsd')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-  child.stdout!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
-  child.stderr!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
-  own('the page’s mawsd', async () => {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = new Promise<void>((done) => child.once('exit', () => done()));
-      child.kill('SIGTERM');
-      const late = setTimeout(() => child.kill('SIGKILL'), 10_000);
-      await exited;
-      clearTimeout(late);
-    }
-    await endProfileProcesses(profile);
-  });
+    new Promise<{ code: number; out: string }>((done) => execFile(process.execPath, [MAWSD, ...args], { env, timeout: 30_000 }, (error, out) => done({ code: error ? Number((error as { code?: unknown }).code ?? 1) : 0, out })));
   const url = await until('the page to listen', 60_000, async () => {
-    if (child.exitCode !== null) throw new Error(`the page's mawsd exited ${child.exitCode}: ${output.slice(-2_000)}`);
+    const why = ended();
+    if (why !== null) throw new Error(why);
     const { code, out } = await cli('status', '--json');
     if (code !== 0) return null;
     const page = (JSON.parse(out) as { sheetPage?: { state?: string; url?: string | null } }).sheetPage;
@@ -174,4 +153,63 @@ export async function pageDaemon(s: { root: string; home: string; config: string
       await page.getByRole('banner').waitFor();
     },
   };
+}
+
+/** The page served by the app's own `mawsd` (its launch given MAWS_SHEET_PAGE=1 and MAWS_SHEET_PORT=0), the daemon that
+ * runs the profile's sessions: what a person's browser is paired to. */
+export async function appsPage(s: { home: string; userData: string; config: string; sminosHome: string }): Promise<PageDaemon> {
+  pageBuilt();
+  return listeningPage({ PATH: process.env.PATH ?? '/usr/bin:/bin', LANG: process.env.LANG ?? 'en_US.UTF-8', HOME: s.home, SHELL: '/bin/sh', MAWS_USER_DATA: s.userData, CLAUDE_CONFIG_DIR: s.config, SMINOS_HOME: s.sminosHome, MAWS_E2E: '1' });
+}
+
+/** Records, from now on, each different reading of the page's sheet: its cards (a question's, an outcome's) and its
+ * empty line, as text. An outcome stands on a card only until it is delivered, which a poll can miss. */
+export async function watchSheet(page: Page): Promise<{ seen(): Promise<{ at: string; cards: string[] }[]> }> {
+  await page.evaluate((empty) => {
+    const seen: { at: string; cards: string[] }[] = [];
+    const read = () => {
+      const cards = Array.from(document.querySelectorAll<HTMLElement>('article[data-sheet-question], [data-sheet-outcome]'), (el) => `${el.dataset.sheetOutcome === undefined ? 'question' : 'outcome'} ${el.innerText.replace(/\s+/g, ' ').trim()}`);
+      if (document.body.innerText.includes(empty)) cards.push(empty);
+      if (JSON.stringify(cards) !== JSON.stringify(seen.at(-1)?.cards)) seen.push({ at: new Date().toISOString(), cards });
+    };
+    read();
+    new MutationObserver(read).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true });
+    (globalThis as { __sheetSeen?: unknown }).__sheetSeen = seen;
+  }, SHEET_WORDS.empty);
+  return { seen: () => page.evaluate(() => (globalThis as unknown as { __sheetSeen: { at: string; cards: string[] }[] }).__sheetSeen) };
+}
+
+export async function pageDaemon(s: { root: string; home: string; config: string; sminosHome: string; sminos: string }, own: (what: string, run: () => unknown) => void): Promise<PageDaemon> {
+  pageBuilt();
+  const profile = join(s.root, 'page-profile');
+  mkdirSync(profile, { recursive: true });
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '/usr/bin:/bin',
+    LANG: process.env.LANG ?? 'en_US.UTF-8',
+    HOME: s.home,
+    SHELL: '/bin/sh', // the login shell the daemon captures: the scratch's, never the runner's
+    MAWS_USER_DATA: profile,
+    CLAUDE_CONFIG_DIR: s.config,
+    SMINOS_HOME: s.sminosHome,
+    MAWS_SHEET_PAGE: '1',
+    MAWS_SHEET_PORT: '0',
+    MAWS_E2E: '1',
+    MAWS_ENGINE_REPLAY: '1',
+    MAWS_SMINOS_CLI: s.sminos,
+  };
+  let output = '';
+  const child = spawn(process.execPath, ['--disable-sigusr1', MAWSD, 'run', '--private', '--dir', join(profile, 'mawsd')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
+  child.stderr!.on('data', (chunk: Buffer) => void (output += chunk.toString()));
+  own('the page’s mawsd', async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise<void>((done) => child.once('exit', () => done()));
+      child.kill('SIGTERM');
+      const late = setTimeout(() => child.kill('SIGKILL'), 10_000);
+      await exited;
+      clearTimeout(late);
+    }
+    await endProfileProcesses(profile);
+  });
+  return listeningPage(env, () => (child.exitCode === null ? null : `the page's mawsd exited ${child.exitCode}: ${output.slice(-2_000)}`));
 }
