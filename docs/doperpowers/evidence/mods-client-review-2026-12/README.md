@@ -28,11 +28,11 @@ Proved by tests and not looked at in the app: the text a mod is told while the p
 What a mod still cannot do in MAWS, or does differently:
 
 - Rows added with `$.session.append` are not drawn: the engine gives no desktop client a way to.
-- A pane that only a command opens is not opened again by its mod when the session wakes: a press in it at rest finds no pane, MAWS says so, and the tab closes.
+- A pane whose mod draws nothing in it until its command is run again closes when the session wakes; MAWS says so where it was pressed. Any other pane only a command opens stays and works (since the afternoon of 2026-12-23).
 - A sound plays from the engine itself on macOS, so Undo of a look does not silence it.
 - Two band rows of text alone, from different mods, are hidden together.
 - A hover card in a conversation row is cut at the row; a `Client` scene does not answer the pointer, and a `Shader` shows its still picture.
-- Drawings at rest are lost when the window reloads.
+- After a restart of MAWS, the band, the panes, the status lines and the look of a resting session are there again (since the afternoon of 2026-12-23); a mod's marks on the conversation's rows and its live drawings (`Client`) wait until the session wakes, and text left in a field is not kept.
 
 ## 1. The interface, item by item
 
