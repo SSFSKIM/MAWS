@@ -109,6 +109,20 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
   return cards;
 }
 
+/**
+ * H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6): what a sheet drawn from its Mac's link draws of
+ * this window's own presses still under way at the hub, once the sheet is the link's again: where each stands, and Send
+ * again, which sends the same lines over the link under their own keys; a take back's stands on the card of the answer it
+ * names. A line the link's model shows is drawn as it has it.
+ */
+export function carriedCards(model: Pick<SheetModel, 'session' | 'open' | 'sent' | 'pending'>, presses: readonly StorePress<SheetLine>[], mac: string, live: boolean | null): ReadonlyMap<string, CardPress> {
+  const there = new Set([...model.open.flatMap((question) => question.queued?.key ?? []), ...model.sent.map((entry) => entry.key), ...model.pending.map((outcome) => outcome.key)]);
+  const under = presses.filter((press) => press.lines?.every((line) => !there.has(line.key)) === true);
+  const again = new Map(under.flatMap((press) => (press.standing.state === 'answered' ? [] : (press.lines ?? []).map((line) => [line.kind === 'retract' ? line.target! : line.key, press.key] as const))));
+  const cards = cardPresses(model, { presses: under, settling: new Map(), mac, live });
+  return new Map([...cards].map(([id, card]) => [id, { key: card.key, answer: card.answer, words: card.words, takeBack: false, edit: false, again: again.get(card.key) ?? null }]));
+}
+
 /** The key of a line the presses hold an `applied` verdict for that names question `id`, with the line where the host
  *  holds it. */
 function appliedVerdict(session: string, presses: readonly StorePress<SheetLine>[], id: string): { key: string; line?: SheetLine } | undefined {

@@ -124,6 +124,8 @@ export const SHEET_WORDS = {
     // the card says before it does
     takeBackAll: (n: number) => `This was sent with ${plural(n - 1, 'other answer', 'other answers')}, which ${n === 2 ? 'goes' : 'go'} back with it.`,
     takeBackAllConfirm: 'Take back all', // own
+    againWaits: (mac: string) => `Send again once ${mac} is back.`, // own (H8): a Send over the link that its copy cannot carry as it was answered
+    beside: (mac: string) => `Only ${mac} can take an answer to this one. It can be answered once ${mac} is back.`, // own (H8): a question asked too late to reach the hub
     keepSent: 'Keep', // own: leaves the Send as it waits
     movedOn: 'Open the sheet it moved to', // own (H4's table: the successor linked only where the `fell-back` receipt names it)
     // KS12, H4's table: a line appended to a running session whose last start's step cannot apply a press's line

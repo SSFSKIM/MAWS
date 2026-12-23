@@ -23,6 +23,7 @@
 import { isPressLines, isStoreStub, STORE_CLOCK_MS, STORE_KINDS, type PressFate, type PressLine, type StoreIndexKind, type StoreRead } from '../../../apps/org-protocol/src/index.ts';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import { copiedQuestions, questionsNamed } from '@shared/attention/copied';
+import { questionOfItem } from '@shared/attention/sheet-item';
 import type { StorePress } from '@shared/store-host/host';
 import { StoreClient, StoreRefused } from '@shared/store-client/client';
 import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS } from '@shared/store-client/copy';
@@ -160,7 +161,7 @@ function settledBeside(act: KeptAct, read: StoreRead | undefined, whole: boolean
   if (named.length === 0) return true;
   if (read === undefined) return whole;
   const word = copiedQuestions(read)?.word;
-  return word !== undefined && !word.items.some((item) => named.includes(item.request.requestId));
+  return word !== undefined && !word.items.some((item) => named.includes(questionOfItem(item.id)!.questionId));
 }
 
 /** An index's entry less the records it names, which are the copy's to reconcile by: a window is sent the records. */

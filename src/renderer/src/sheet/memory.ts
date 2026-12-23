@@ -5,6 +5,7 @@
 // and a Send in flight is named by its attempt and settled only against that attempt. `reconcile` is the one place a new
 // model changes it; the acts below are the person's.
 import { isSheetSession, type SheetLine, type SheetModel, type SheetPutResult, type SheetQuestion, type SheetSent, type SheetSentState } from '@shared/sheet/model';
+import { pressable, type SheetShown } from '@shared/sheet/store-host';
 import { hasAnswer, type QuestionDraft } from '@shared/sheet/words';
 import type { Pressed, PressStanding, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
@@ -23,6 +24,9 @@ export interface SentAct {
   // H7: on a store's host, the press its host answered `recorded` or `unknown` with, until the host's presses show it:
   // its question waits meanwhile, so it is not sent again under a new key (`seenPresses` lets it go)
   press?: string;
+  // H8: its line was first tried over a link whose answer never came, so it may be in the record already, or arrive there
+  // later: a Take back of the press that carries it now must also withdraw the line itself
+  tried?: true;
 }
 
 export interface SheetMemory {
@@ -36,10 +40,14 @@ export interface SheetMemory {
   // H7: on a store's host, the verdicts' keys this memory made an act of or whose note the person closed, so that a
   // verdict the hub still holds is folded once (`foldVerdicts`, `closeStoreNote`); absent: none. A door's sheet never sets it.
   folded?: ReadonlySet<string>;
+  // H8: a Send held to be sent again that the copy cannot carry (its question is not there as it was answered), set aside
+  // while the sheet is the store's, so the sheet's other questions can be answered; held again where it can be sent
+  parked?: { attempt: string; lines: readonly SheetLine[]; state: 'failed'; note: string | null };
 }
 
 export const EMPTY_MEMORY: SheetMemory = { drafts: new Map(), seen: new Map(), marked: new Set(), headers: new Map(), acts: [], sending: null };
 
+const NOWHERE: ReadonlySet<string> = new Set();
 const MAX_IMAGES = 8; // an inbox line's bound (the composite's §4.1)
 const withImages = (draft: QuestionDraft, images: readonly string[]): QuestionDraft => {
   const all = [...new Set([...draft.images, ...images])].slice(0, MAX_IMAGES);
@@ -75,8 +83,11 @@ export interface StoreReconcile {
  * H7 (`store`, M4): on a store's sheet an applied line is forgotten at its verdict as well, since a copy never says
  * `delivered` and what follows is drawn from its outcomes alone; `closed` reads the owner's F4 words with the Mac's
  * name; and an act that gains a note keeps its question's header, which the note names once the question is gone.
+ *
+ * H8 (`elsewhere`): the questions this model does not list and the machine's other road does (its link, or its copy at the
+ * hub), which it may be drawn from next: what the person did there is kept.
  */
-export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreReconcile): SheetMemory {
+export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreReconcile, elsewhere: ReadonlySet<string> = NOWHERE): SheetMemory {
   const listed = new Map(model.open.map((question) => [question.id, question]));
   const sent = new Map(model.sent.map((entry) => [entry.key, entry]));
   const drafts = new Map(memory.drafts);
@@ -116,11 +127,12 @@ export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreR
     }
   }
 
-  for (const id of [...drafts.keys()]) if (!listed.has(id)) drafts.delete(id);
-  for (const id of [...seen.keys()]) if (!listed.has(id)) seen.delete(id);
-  for (const id of [...marked]) if (!listed.has(id)) marked.delete(id);
+  const gone = (id: string) => !listed.has(id) && !elsewhere.has(id);
+  for (const id of [...drafts.keys()]) if (gone(id)) drafts.delete(id);
+  for (const id of [...seen.keys()]) if (gone(id)) seen.delete(id);
+  for (const id of [...marked]) if (gone(id)) marked.delete(id);
   const hidden = new Set(model.hidden.map((entry) => entry.id));
-  for (const id of [...headers.keys()]) if (!listed.has(id) && !hidden.has(id)) headers.delete(id);
+  for (const id of [...headers.keys()]) if (gone(id) && !hidden.has(id)) headers.delete(id);
   for (const question of model.open) {
     if (question.header !== undefined && question.header !== '') headers.set(question.id, question.header);
     else headers.delete(question.id); // a revision without a header
@@ -146,6 +158,7 @@ export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreR
     acts: actsChanged ? acts : memory.acts,
     sending: memory.sending,
     ...(memory.folded === undefined ? {} : { folded: memory.folded }),
+    ...(memory.parked === undefined ? {} : { parked: memory.parked }),
   };
 }
 
@@ -172,28 +185,29 @@ export function editDraft(memory: SheetMemory, question: SheetQuestion, next: Qu
  * person saw when they pressed Send), not the draft as it is when the Send is applied: a draft changed in between (an
  * image landed) is not the one sent, and stays a draft when the model shows the answer. One Send holds the memory at a
  * time: a new Send is applied only where none is held, and a Send sent again only over the very hold it was drawn for
- * (`over`, its attempt); otherwise the memory is answered unchanged, and the caller makes no call.
+ * (`over`, its attempt); otherwise the memory is answered unchanged, and the caller makes no call. `tried` (H8): the
+ * lines were sent over the machine's link before, with no answer, and go by another road now.
  */
 export function startSend(
   memory: SheetMemory,
   lines: readonly SheetLine[],
   now: number,
   attempt: string,
-  { drafts, over = null, targets = new Map() }: { drafts: ReadonlyMap<string, QuestionDraft>; over?: string | null; targets?: ReadonlyMap<string, string> },
+  { drafts, over = null, targets = new Map(), tried = false }: { drafts: ReadonlyMap<string, QuestionDraft>; over?: string | null; targets?: ReadonlyMap<string, string>; tried?: boolean },
 ): SheetMemory {
   if ((memory.sending?.attempt ?? null) !== over) return memory; // another Send holds the slot, or the one drawn for is gone
   const acts = [...memory.acts];
   lines.forEach((line, i) => {
     const at = acts.findIndex((act) => act.key === line.key);
     if (at >= 0) {
-      acts[at] = { ...acts[at], state: 'sending', sentAt: now };
+      acts[at] = { ...acts[at], state: 'sending', sentAt: now, ...(tried ? { tried: true as const } : {}) };
       return;
     }
     const next = lines[i + 1];
     const travelsWith = next?.kind === 'answer' ? (next.id ?? null) : null;
     const id = line.kind === 'retract' ? (travelsWith ?? targets.get(line.target ?? '') ?? null) : (line.id ?? null);
     const draft = line.kind === 'answer' && id !== null ? (drafts.get(id) ?? null) : null;
-    acts.push({ key: line.key, kind: line.kind, id, draft, sentAt: now, state: 'sending', note: null });
+    acts.push({ key: line.key, kind: line.kind, id, draft, sentAt: now, state: 'sending', note: null, ...(tried ? { tried: true as const } : {}) });
   });
   return { ...memory, acts, sending: { attempt, lines, state: 'sending', note: null } };
 }
@@ -415,10 +429,52 @@ export function seenPresses(memory: SheetMemory, model: SheetModel, presses: rea
 /** A store's sheet's memory against its model and its host's presses: each act's header kept, each press now shown let
  *  go, what ended, what the verdicts no act holds make, then `reconcile`'s store mode. Answers the same memory when
  *  nothing changed. */
-export function reconcileStore(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now = Date.now()): SheetMemory {
+export function reconcileStore(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now = Date.now(), elsewhere?: ReadonlySet<string>): SheetMemory {
   // headers kept before `reconcile` drops a question that left, and after it lists one newly drawn
-  return withHeaders(reconcile(foldVerdicts(endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac), model, presses, mac, now), model, { mac }));
+  return withHeaders(reconcile(foldVerdicts(endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac), model, presses, mac, now), model, { mac }, elsewhere));
 }
+
+// ---- The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6, "A Send keeps its lines
+// and their keys until it is settled"): one memory of a sheet that is drawn from another Mac's link while that Mac is
+// awake and from its copy at the hub while it is offline. A line keeps its key across the two, so the door applies it once
+// whichever way it comes.
+
+/**
+ * A Send held to be sent again, met by a sheet drawn from the store. Its lines are let go where the copy already shows
+ * every one of them in the record: it arrived. One the copy cannot carry as it was answered is set aside (`parked`) until
+ * it can be, or (`shown` null) until the sheet is the link's again.
+ */
+export function carryHold(memory: SheetMemory, model: SheetModel, shown: SheetShown | null): SheetMemory {
+  const { sending, parked } = memory;
+  if (sending?.state === 'failed' && shown !== null) {
+    const there = keysIn(model);
+    if (sending.lines.every((line) => there.has(line.key))) return { ...memory, sending: null };
+    if (parked === undefined && !pressable(sending.lines, shown)) return { ...memory, sending: null, parked: { ...sending, state: 'failed' } };
+  }
+  if (parked !== undefined && sending === null && (shown === null || pressable(parked.lines, shown))) {
+    const { parked: hold, ...rest } = memory;
+    return { ...rest, sending: hold! };
+  }
+  return memory;
+}
+
+/** The lines a model shows in its record: queued on a question or as a dismissal, or judged. */
+const keysIn = (model: SheetModel): Set<string> =>
+  new Set([...model.open.flatMap((question) => (question.queued === undefined ? [] : [question.queued.key])), ...model.hidden.map((entry) => entry.key), ...model.sent.map((entry) => entry.key), ...model.pending.map((outcome) => outcome.key)]);
+
+/**
+ * The memory of a sheet drawn from a Mac's link, against its model, where presses of its own may still stand at the hub
+ * (`presses`, those of this record): a press taken back when the sheet returned to the link gives its words back to their
+ * field, as any press that ended with nothing appended does, and the rest is the door's `reconcile`.
+ */
+export function reconcileLink(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, elsewhere?: ReadonlySet<string>): SheetMemory {
+  const carried = presses.length === 0 ? memory : endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac);
+  return reconcile(carryHold(carried, model, null), model, undefined, elsewhere);
+}
+
+/** The lines a Take back of a press must withdraw beside it: its answers and dismissals tried over a link before. */
+export const triedLines = (memory: SheetMemory, press: Pick<StorePress<SheetLine>, 'lines'>): string[] =>
+  (press.lines ?? []).flatMap((line) => (line.kind !== 'retract' && memory.acts.some((act) => act.key === line.key && act.tried === true) ? [line.key] : []));
 
 /** The person closed a note on a store's sheet: as `closeNote`, and its key is not noted again for the page's life. */
 export const closeStoreNote = (memory: SheetMemory, key: string): SheetMemory => ({ ...closeNote(memory, key), folded: new Set(memory.folded).add(key) });

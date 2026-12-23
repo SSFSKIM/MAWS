@@ -382,9 +382,12 @@ export function createStoreWaits(deps: StoreWaitsDeps): StoreWaits {
   }
 
   /** A press that only waits at the hub is taken back when its sheet returns to the link: its words go back to their
-   * field, and it must not arrive after them. One the hub cannot be asked of now is asked again when it answers. */
-  function takeBack(machine: MachineRef, of: Of, { press }: Under): void {
+   * field, and it must not arrive after them. One the hub cannot be asked of now is asked again when it answers. A press of
+   * take backs alone is left: it holds no words, and what it withdraws the owner does not want done. */
+  function takeBack(machine: MachineRef, of: Of, { press, act }: Under): void {
     if (press === null || press.standing.state !== 'waiting' || of.cancelling.has(press.key) || store.connection().state !== 'up') return;
+    const lines = press.lines ?? act?.lines ?? [];
+    if (lines.length > 0 && lines.every((line) => line.kind === 'retract')) return;
     of.cancelling.add(press.key);
     void store.cancel(machine, press.key).catch((error: unknown) => {
       of.cancelling.delete(press.key);

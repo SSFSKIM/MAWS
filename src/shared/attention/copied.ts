@@ -10,7 +10,7 @@ import type { CopiedBoard } from '../task-board/copied';
 import { awaited } from '../task-board/presses';
 import type { BoardActLine } from '../task-board/model';
 import type { StorePress } from '../store-host/host';
-import { boardItemsOf } from './board-item';
+import { boardItemsOf, taskOfItem } from './board-item';
 import type { CopyWord } from './offline';
 import { sheetItemsOf } from './sheet-item';
 
@@ -83,8 +83,8 @@ export function copiedBoardItems(records: readonly StoreRead[], { board }: Copie
   );
   const items = [...boardItemsOf(board.board, (session) => session as AppSessionId).values()].flat();
   return {
-    items: items.filter((item) => !away.has(item.request.requestId)).map((item) => {
-      const row = rows.get(item.request.requestId);
+    items: items.filter((item) => !away.has(taskOfItem(item.id)!)).map((item) => {
+      const row = rows.get(taskOfItem(item.id)!);
       return row === undefined ? item : { ...item, appSessionId: row };
     }),
     held,

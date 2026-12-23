@@ -1,6 +1,6 @@
 // A question record as the hub's copy gives it to a reader, for the suites of the hosted store's H8: a body of the kind's
 // own schema with the questions a case names, its envelope and its digest.
-import { recordDigest, type StoreRead } from '../../apps/org-protocol/src/index.ts';
+import { recordDigest, type StoreRead } from 'org-protocol';
 import type { SheetMark, SheetQuestion } from '@shared/sheet/model';
 import { QuestionBodySchema } from '@shared/sheet/store';
 

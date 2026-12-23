@@ -355,6 +355,18 @@ describe('the Mac back', () => {
     expect(l.store.cancelled).toEqual(state === 'waiting' ? ['press-0001'] : []);
   });
 
+  it('leaves a press of take backs alone at the hub: what it withdraws must not be done when it arrives', async () => {
+    const l = lab();
+    l.snapshot(asked(S1, 'q1'));
+    l.copy(S1, { open: ['q1'] });
+    l.offline();
+    l.press('press-0001', S1, [{ v: 1, key: 'line-back-0001', kind: 'retract', target: 'line-q1-0001' }]);
+    l.back(asked(S1, 'q1'));
+    await vi.advanceTimersByTimeAsync(RETURN_HOLD_MS + 2);
+    expect(l.stored()).toEqual([]);
+    expect(l.store.cancelled).toEqual([]);
+  });
+
   it('gives it back at once where the Mac does not list questions among what it sends', () => {
     const l = lab();
     l.snapshot(asked(S1, 'q1'));

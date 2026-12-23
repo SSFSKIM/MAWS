@@ -1,0 +1,230 @@
+// One memory of a sheet drawn from two roads (the hosted store's H8, docs/doperpowers/plans/2026-12-22-hosted-store-h8-
+// app.md, section 6, "A Send keeps its lines and their keys until it is settled"; acceptance 12 and 14): another Mac's
+// link while it is awake, its copy at the hub while it is offline. The store's sheet is drawn as ./store-host.test.tsx
+// draws one, over the fixture host; the link's over the door's fixture host. "studio" is a fixture machine.
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
+import { questionBody, sheetOfRecord } from '@shared/sheet/store';
+import type { QuestionDraft } from '@shared/sheet/words';
+import type { PartCopy } from '@shared/store-host/host';
+import { SHEET_WORDS } from './copy';
+import { EMPTY_MEMORY, type SheetMemory } from './memory';
+import { SessionSheet } from './SessionSheet';
+import { fixtureHost, queuedResult, type RecordingHost } from './test-support/fixture-host';
+import { CLASH, CLASH_REVISED, NOTICES, sheetOf } from './test-support/questions';
+import { storeSheetHost, type FixtureStoreSheetHost } from './test-support/store-host';
+
+const W = SHEET_WORDS.store;
+const STUDIO = { ref: 'studio-0000000000a1', name: 'studio' };
+const COPY = (): PartCopy => ({ listed: new Date().toISOString(), heard: new Date().toISOString(), gone: false, on: true, readOnly: false, set: 4 });
+const digestOf = (id: string, revision: number) => Array.from(`${id}@${revision}`, (c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('').padEnd(64, '0');
+const readOf = (model: SheetModel) => {
+  const body = questionBody(model, model.session, Object.fromEntries(model.open.map((question) => [question.id, digestOf(question.id, question.revision)])));
+  return { envelope: { v: 1 as const, kind: 'question', id: body.session, whose: { of: 'session' as const, session: body.keeper, project: null, owners: [] }, lapses: null, bytes: [] }, body: body as unknown as Record<string, unknown> };
+};
+
+interface Scene {
+  road: 'link' | 'store';
+  link: SheetModel;
+  copy: SheetModel;
+  elsewhere?: ReadonlySet<string>;
+}
+let kept: SheetMemory = EMPTY_MEMORY;
+function Window({ scene, door, host, memory: first }: { scene: Scene; door: RecordingHost; host: FixtureStoreSheetHost; memory: SheetMemory }) {
+  const [memory, setMemory] = useState(first);
+  kept = memory;
+  const common = { memory, onMemory: setMemory, live: null, elsewhere: scene.elsewhere };
+  if (scene.road === 'link') return <SessionSheet {...common} model={scene.link} host={door} carried={{ presses: host.fixture.presses, mac: STUDIO.name }} />;
+  const copied = sheetOfRecord(readOf(scene.copy), host.fixture.presses);
+  if (copied?.is !== 'sheet') throw new Error('no sheet');
+  return <SessionSheet {...common} model={copied.model} shown={copied.shown} settling={copied.settling} presses={host.fixture.presses} host={host} machine={STUDIO} copy={COPY()} />;
+}
+
+const pick = (question: SheetQuestion): QuestionDraft => ({ revision: question.revision, picks: [question.options[0]!.label], text: '', images: [] });
+const drafted = (...questions: SheetQuestion[]): SheetMemory => ({ ...EMPTY_MEMORY, drafts: new Map(questions.map((question) => [question.id, pick(question)])) });
+
+function mount(scene: Scene, options: { memory: SheetMemory; send?: (session: string, lines: SheetLine[]) => Promise<SheetPutResult>; host?: FixtureStoreSheetHost }) {
+  let at = scene;
+  const door = fixtureHost({ send: options.send });
+  const host = options.host ?? storeSheetHost({ by: 'maws' });
+  const surface = () => <Window scene={at} door={door} host={host} memory={options.memory} />;
+  const view = render(surface());
+  const settle = async () => {
+    await act(async () => {});
+    await act(async () => view.rerender(surface()));
+    await act(async () => {});
+  };
+  return {
+    door,
+    host,
+    settle,
+    async to(next: Partial<Scene>) {
+      at = { ...at, ...next };
+      await settle();
+    },
+    async press(root: HTMLElement, name: string | RegExp) {
+      fireEvent.click(within(root).getByRole('button', { name }));
+      await settle();
+    },
+  };
+}
+const cardOf = (id: string) => document.querySelector<HTMLElement>(`[data-sheet-question="${id}"]`)!;
+const has = (root: HTMLElement, name: string | RegExp) => within(root).queryByRole('button', { name }) !== null;
+
+const TWO = sheetOf([CLASH, NOTICES]);
+const LOST = (): Promise<SheetPutResult> => Promise.resolve({ ok: false, why: 'failed', message: 'The link to studio dropped.' });
+const both: Scene = { road: 'link', link: TWO, copy: TWO };
+const queuedOn = (model: SheetModel, line: SheetLine): SheetModel => ({
+  ...model,
+  open: model.open.map((question) => (question.id === line.id ? { ...question, queued: { key: line.key, kind: 'answer' as const, picks: line.picks ?? [], text: line.text ?? '', images: [], revision: line.revision!, by: line.by } } : question)),
+  sent: [...model.sent, { key: line.key, state: 'queued', kind: 'answer', id: line.id! }],
+});
+
+beforeEach(() => {
+  kept = EMPTY_MEMORY;
+});
+afterEach(cleanup);
+
+describe('a Send the link never confirmed, met by the store', () => {
+  it('goes as one press of the same lines under the same keys, and is not offered twice', async () => {
+    const at = mount(both, { memory: drafted(CLASH), send: LOST });
+    await at.press(document.body, 'Send 1 answer');
+    await at.to({ road: 'store' });
+    expect(screen.getByText(SHEET_WORDS.notSent)).toBeTruthy();
+    await at.press(document.body, SHEET_WORDS.sendAgain);
+    expect(at.host.pressed.map((entry) => entry.lines)).toEqual([at.door.sent[0]!.lines]);
+    expect(kept.sending).toBeNull();
+    expect(within(cardOf('q4')).getByText(W.waitingFor('studio'))).toBeTruthy();
+    expect(has(document.body, SHEET_WORDS.sendAgain)).toBe(false);
+  });
+
+  it('is let go, and not offered again, where the copy already shows its line in the record', async () => {
+    const at = mount(both, { memory: drafted(CLASH), send: LOST });
+    await at.press(document.body, 'Send 1 answer');
+    await at.to({ road: 'store', copy: queuedOn(TWO, at.door.sent[0]!.lines[0]!) });
+    expect(kept.sending).toBeNull();
+    expect(kept.drafts.has('q4')).toBe(false);
+    expect(has(document.body, SHEET_WORDS.sendAgain)).toBe(false);
+    expect(within(cardOf('q4')).getByRole('button', { name: SHEET_WORDS.takeBack })).toBeTruthy();
+  });
+
+  it('waits for the link where the copy holds another revision, leaving the sheet’s other question to answer', async () => {
+    const at = mount(both, { memory: drafted(CLASH), send: LOST });
+    await at.press(document.body, 'Send 1 answer');
+    const { lines } = at.door.sent[0]!;
+    await at.to({ road: 'store', copy: sheetOf([CLASH_REVISED, NOTICES]) });
+    expect(screen.getByText(W.againWaits('studio'))).toBeTruthy();
+    expect(has(document.body, SHEET_WORDS.sendAgain)).toBe(false);
+    await at.press(cardOf('q5'), 'Dismiss');
+    expect(at.host.pressed.map((entry) => entry.lines.map((line) => line.id))).toEqual([['q5']]);
+    await at.to({ road: 'link', link: TWO });
+    expect(kept.sending).toMatchObject({ state: 'failed', lines });
+    await at.press(document.querySelector<HTMLElement>('[data-sheet-foot]')!, SHEET_WORDS.sendAgain); // the dismissal's card has its own
+    expect(at.door.sent[1]!.lines).toEqual(lines);
+  });
+
+  it('stays held with its keys where the hub does not take it, since the first try may have arrived', async () => {
+    let refuse = true;
+    const host = storeSheetHost({ by: 'maws', outcome: () => (refuse ? { refused: 'The hub is full.' } : { key: 'press-second' }) });
+    const at = mount(both, { memory: drafted(CLASH), send: LOST, host });
+    await at.press(document.body, 'Send 1 answer');
+    await at.to({ road: 'store' });
+    await at.press(document.body, SHEET_WORDS.sendAgain);
+    expect(kept.sending).toMatchObject({ state: 'failed', note: 'The hub is full.' });
+    refuse = false;
+    await at.press(document.body, SHEET_WORDS.sendAgain);
+    const keys = host.pressed.map((entry) => entry.lines[0]!.key);
+    expect(keys).toEqual([at.door.sent[0]!.lines[0]!.key, at.door.sent[0]!.lines[0]!.key]);
+    expect(kept.sending).toBeNull();
+  });
+
+  it('taken back, also withdraws the first try: a take back of the key tried over the link, and the words return', async () => {
+    const at = mount(both, { memory: drafted(CLASH), send: LOST });
+    await at.press(document.body, 'Send 1 answer');
+    await at.to({ road: 'store' });
+    await at.press(document.body, SHEET_WORDS.sendAgain);
+    await at.press(cardOf('q4'), SHEET_WORDS.takeBack);
+    await at.settle();
+    const first = at.door.sent[0]!.lines[0]!;
+    expect(at.host.fixture.cancelled).toEqual([at.host.fixture.presses[0]!.key]);
+    expect(at.host.pressed[1]!.lines.map(({ kind, target }) => ({ kind, target }))).toEqual([{ kind: 'retract', target: first.key }]);
+    expect(kept.drafts.get('q4')).toEqual(pick(CLASH));
+    expect(within(document.body).getByRole('button', { name: 'Send 1 answer' })).toHaveProperty('disabled', false);
+  });
+
+  it('a Send begun by the store and taken back sends no second press', async () => {
+    const at = mount({ ...both, road: 'store' }, { memory: drafted(CLASH) });
+    await at.press(document.body, 'Send 1 answer');
+    await at.press(cardOf('q4'), SHEET_WORDS.takeBack);
+    expect(at.host.fixture.cancelled).toHaveLength(1);
+    expect(at.host.pressed).toHaveLength(1);
+    expect(kept.drafts.get('q4')).toEqual(pick(CLASH));
+  });
+});
+
+describe('a Send begun by the store, once the sheet is the link’s again', () => {
+  const sent = async () => {
+    const at = mount({ ...both, road: 'store' }, { memory: drafted(CLASH), send: (_session, lines) => Promise.resolve(queuedResult(lines)) });
+    await at.press(document.body, 'Send 1 answer');
+    return { at, press: at.host.fixture.presses[0]! };
+  };
+
+  it('taken back at the hub: its words are in their field', async () => {
+    const { at, press } = await sent();
+    at.host.cancel(press.key);
+    await at.to({ road: 'link' });
+    await at.settle();
+    expect(kept.drafts.get('q4')).toEqual(pick(CLASH));
+    expect(kept.acts).toEqual([]);
+    expect(has(document.body, 'Send 1 answer')).toBe(true);
+  });
+
+  it('handed and held by the Mac: the card says so, and Send again goes over the link under the same key', async () => {
+    const { at, press } = await sent();
+    at.host.fixture.summary({ key: press.key, kind: 'question', record: press.record, recorded: press.recorded!, state: 'handed', parts: 0 });
+    await at.to({ road: 'link' });
+    expect(within(cardOf('q4')).getByText(W.handedTo('studio'))).toBeTruthy();
+    expect(has(cardOf('q4'), SHEET_WORDS.takeBack)).toBe(false);
+    await at.press(cardOf('q4'), SHEET_WORDS.sendAgain);
+    expect(at.door.sent.map((entry) => entry.lines)).toEqual([at.host.pressed[0]!.lines]);
+    // the link's model shows the line: the card is the link's own
+    await at.to({ link: queuedOn(TWO, at.door.sent[0]!.lines[0]!) });
+    expect(within(cardOf('q4')).queryByText(W.handedTo('studio'))).toBeNull();
+    expect(kept.drafts.has('q4')).toBe(false);
+  });
+
+  it('a take back still under way there: the queued answer’s card sends it again over the link', async () => {
+    const line: SheetLine = { v: 1, key: 'line-queued-0001', kind: 'answer', id: 'q4', revision: 1, picks: ['Keep the earlier sailing'], text: '', images: [], by: 'maws' };
+    const queued = queuedOn(TWO, line);
+    const at = mount({ road: 'store', link: queued, copy: queued }, { memory: EMPTY_MEMORY });
+    await at.press(cardOf('q4'), SHEET_WORDS.takeBack);
+    await at.to({ road: 'link' });
+    expect(has(cardOf('q4'), SHEET_WORDS.takeBack)).toBe(false);
+    await at.press(cardOf('q4'), SHEET_WORDS.sendAgain);
+    expect(at.door.sent.map((entry) => entry.lines)).toEqual([at.host.pressed[0]!.lines]);
+  });
+
+  it('in the record: the link’s model draws it queued, once, and nothing is offered again', async () => {
+    const { at, press } = await sent();
+    at.host.fixture.fate({ key: press.key, state: 'answered', at: new Date().toISOString(), receipt: { sheet: 'appended', lines: 1 }, verdicts: {} });
+    await at.to({ road: 'link', link: queuedOn(TWO, at.host.pressed[0]!.lines[0]!) });
+    expect(kept.drafts.has('q4')).toBe(false);
+    expect(has(document.body, SHEET_WORDS.sendAgain)).toBe(false);
+    expect(within(cardOf('q4')).getByRole('button', { name: SHEET_WORDS.takeBack })).toBeTruthy();
+    expect(at.door.sent).toEqual([]);
+  });
+});
+
+describe('what is typed, across the roads (acceptance 14)', () => {
+  it('a draft on a question only the other road lists is kept, and one on a question neither lists is dropped', async () => {
+    const at = mount(both, { memory: drafted(CLASH, NOTICES) });
+    await at.to({ road: 'store', copy: sheetOf([CLASH]), elsewhere: new Set(['q5']) });
+    expect([...kept.drafts.keys()]).toEqual(['q4', 'q5']);
+    await at.to({ road: 'link', elsewhere: undefined });
+    expect([...kept.drafts.keys()]).toEqual(['q4', 'q5']);
+    await at.to({ link: sheetOf([CLASH]) });
+    expect([...kept.drafts.keys()]).toEqual(['q4']);
+  });
+});
