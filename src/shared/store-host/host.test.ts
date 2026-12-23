@@ -2,7 +2,7 @@
 // answered it, so a card can draw each case apart.
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { PressEnd, PressRefusal } from 'org-protocol';
-import { COPY_BEHIND_MS, copyBehind, type PressStanding } from './host';
+import { COPY_BEHIND_MS, copyBehind, unreadSince, type PressStanding } from './host';
 
 /** What a card would draw of a standing: every case named, and the compiler holds that none is left over. */
 function drawn(standing: PressStanding): string {
@@ -71,5 +71,14 @@ describe('copyBehind (S9)', () => {
     expect(copyBehind({ heard: ago(60 * 60_000), reachable: true }, now), 'awake, with nothing to say for an hour').toBe(false);
     expect(copyBehind({ heard: ago(1_000), reachable: { since: ago(60_000) } }, now)).toBe(true);
     expect(copyBehind({ heard: ago(1_000), reachable: { since: null } }, now)).toBe(true);
+  });
+
+  it('holds a copy behind while its machine cannot read the records itself, however well it is reached, as of when it last could', () => {
+    const [listed, since] = [ago(60 * 60_000), ago(5 * 60_000)];
+    expect(copyBehind({ heard: ago(1_000), reachable: true, unread: { since } }, now)).toBe(true);
+    expect(copyBehind({ heard: ago(1_000), unread: { since: null } }, now)).toBe(true);
+    expect(unreadSince({ listed, unread: { since } })).toBe(since);
+    expect(unreadSince({ listed: since, unread: { since: listed } }), 'a list later than it was last heard to read').toBe(since);
+    expect(unreadSince({ listed, unread: { since: null } }), 'not known').toBe(listed);
   });
 });

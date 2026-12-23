@@ -95,7 +95,7 @@ function app(q: QuestionMachine) {
     loaded: Promise.resolve(),
     local: 'this-mac-0000000000',
     files: orgFiles({ userData: mkdtempSync(join(scratch, 'user-data-')), log: () => {} }),
-    links: { linked: () => [], kinds: () => null, onChanged: () => () => {} },
+    links: { linked: () => [], kinds: () => null, unread: () => null, onChanged: () => () => {} },
     emit: () => {},
     fetch: ((url: string, init: RequestInit) => fetch(url, init)) as typeof fetch,
     socket: wsSocket,

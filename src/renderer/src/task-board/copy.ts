@@ -197,6 +197,7 @@ export const BOARD_WORDS = {
   offline: (mac: string) => `${mac} is offline`, // since when is not known
   offlineCopy: (mac: string, age: string | null) => `${mac} is offline · as of ${age === null ? 'just now' : `${age} ago`}`, // on a card of the Mac's
   offlineTasks: (mac: string, age: string | null) => `${mac} is offline · its tasks as of ${age === null ? 'just now' : `${age} ago`}`, // at the list's head, where it speaks of several
+  unreadCopy: (mac: string, age: string | null) => `${mac}’s tasks can’t be read just now · as of ${age === null ? 'just now' : `${age} ago`}`, // the Mac is up and its sminos is away; at the list's head and on a card
   loadingPart: (mac: string) => `Loading ${mac}’s tasks…`, // the hub's records of the Mac not all read yet
   // The hub cannot be used, by its cause: `why` leads the list's line, the card's, and the one before anything was read
   hubWhy: { unreachable: 'The hub can’t be reached', clock: 'This Mac’s clock is off, so the hub takes nothing from it', refused: 'The hub doesn’t accept this Mac’s sign-in' }, // the first is the design's; own: the other two

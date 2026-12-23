@@ -52,11 +52,11 @@ const readOf = (task: BoardTask, set = 11): StoreRead => ({ ...taskRecord(task, 
 const stubOf = (id: string, title: string, blocking: boolean): StoreRead =>
   ({ envelope: { v: 1, kind: 'task', id, whose: { of: 'machine' }, lapses: null, bytes: [], ...(blocking && { notice: { id: 'a'.repeat(32), line: title } }) }, body: { stub: 'too-large', title, state: 'open' }, digest: 'c'.repeat(64) }) as StoreRead;
 
-type Kind = { on?: boolean; readOnly?: boolean; set?: number; loading?: boolean; presses?: CopiedPress[] };
+type Kind = { unread?: { since: string | null }; on?: boolean; readOnly?: boolean; set?: number; loading?: boolean; presses?: CopiedPress[] };
 const machineOf = (ref: string, name: string, kind: Kind | null, more: Partial<WindowMachine> = {}): WindowMachine =>
   ({
     ref, name, store: true, heard: ago(MIN), silent: false, indexed: true,
-    kinds: kind === null ? [] : [{ kind: 'task', status: { on: kind.on ?? true, readOnly: kind.readOnly ?? false, set: kind.set ?? 11 }, listed: ago(5 * 60 * MIN), loading: kind.loading ?? false, presses: kind.presses ?? [] }],
+    kinds: kind === null ? [] : [{ kind: 'task', status: { on: kind.on ?? true, readOnly: kind.readOnly ?? false, set: kind.set ?? 11 }, listed: ago(5 * 60 * MIN), loading: kind.loading ?? false, presses: kind.presses ?? [], ...(kind.unread && { unread: kind.unread }) }],
     ...more,
   }) as WindowMachine;
 const mini = (kind: Kind | null = {}, more: Partial<WindowMachine> = {}) => machineOf(MINI, 'mini', kind, more);
@@ -627,6 +627,28 @@ describe('asleep, hub down, old (section 5)', () => {
     expect(headLines()).toEqual([]);
     act(() => useMachines.getState().applyRoster(roster()));
     expect(headLines()).toEqual([]);
+  });
+
+  it('a Mac awake whose tasks can’t be read there: said with the copy’s age on the list and the card, no word of a running session, an act waits with Take back; gone once they can', async () => {
+    const unread = { unread: { since: ago(5 * MIN) } };
+    await opened(both(unread), { at: { task: 't7', machine: MINI } });
+    const words = 'mini’s tasks can’t be read just now · as of 5m ago';
+    expect(headLines()).toEqual([words]);
+    expect(card()!.querySelector('[data-task-behind]')!.textContent).toBe(words);
+    expect(card()!.textContent).not.toContain('is running');
+    expect(row('t5').querySelector('[data-task-state]')).toBeNull();
+    expect(press('Done').disabled).toBe(false);
+    await changed({ machines: [mini({ ...unread, presses: [pressAt({ state: 'waiting' })] })] });
+    expect(card()!.textContent).toContain('waiting for mini');
+    expect(press('Take back').disabled).toBe(false);
+    await changed({ machines: [mini()] });
+    expect(headLines()).toEqual([]);
+    expect(card()!.querySelector('[data-task-behind]')).toBeNull();
+  });
+
+  it('a Mac that went offline while its tasks could not be read: offline, its tasks as of before that', async () => {
+    await opened(both({ unread: { since: ago(3 * 60 * MIN) } }), { machines: roster({ state: 'down', since: ago(2 * 60 * MIN) }) });
+    expect(headLines()).toEqual(['mini is offline · its tasks as of 3h ago']);
   });
 
   it('a Mac no link of this run has reached is offline since it last called the hub', async () => {

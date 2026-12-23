@@ -76,8 +76,9 @@ export type StoreDeps = {
   files: ActsFiles;
   wake?: Pick<WakeSource, 'onWake'>;
   /** What each Mac says over its link: the kinds it sends, null while no link to it stands; the Macs
-   * there are links to, whatever the hub knows; and that some of it moved. */
-  links: { linked(): readonly string[]; kinds(machine: string): readonly string[] | null; onChanged(listener: () => void): () => void };
+   * there are links to, whatever the hub knows; whether its tasks cannot be read there (its sminos away), and when they
+   * last could (null: not known); and that some of it moved. */
+  links: { linked(): readonly string[]; kinds(machine: string): readonly string[] | null; unread(machine: string): { since: string | null } | null; onChanged(listener: () => void): () => void };
   emit(change: StoreChange): void;
   fetch?: typeof fetch;
   socket?: (url: string, headers: Record<string, string>) => WebSocketLike;
@@ -572,7 +573,8 @@ class Run {
       const { ref, name, store, heard, silent, indexed } = machine;
       const kinds = machine.kinds.map((entry) => {
         const { kind } = entry;
-        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: pressesOf(ref, kind).filter((press) => this.#gives(kind, press)) };
+        const unread = kind === STORE_KINDS.task ? this.deps.links.unread(ref) : null;
+        return { ...standingOf(entry), ...(unread !== null && { unread }), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: pressesOf(ref, kind).filter((press) => this.#gives(kind, press)) };
       });
       return [{ ref, name, store, heard, silent, indexed, kinds }];
     });

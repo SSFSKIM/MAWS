@@ -142,7 +142,7 @@ function standInHub() {
   return { hub, fetch, socket, verdict };
 }
 
-type Rig = ReturnType<typeof standInHub> & { store: Store; session: ReturnType<typeof heldOrgSession>; changes: StoreChange[]; says: { kinds: readonly string[] | null; tell(): void }; clock: { ahead: number }; standing: { is: 'in' | 'out' | 'unknown' } };
+type Rig = ReturnType<typeof standInHub> & { store: Store; session: ReturnType<typeof heldOrgSession>; changes: StoreChange[]; says: { kinds: readonly string[] | null; unread: { since: string | null } | null; tell(): void }; clock: { ahead: number }; standing: { is: 'in' | 'out' | 'unknown' } };
 
 /** The client over `hub`, as one start of the app makes it. */
 function start(over = standInHub(), options: { session?: SignedIn | null; says?: readonly string[] | null; more?: Partial<StoreDeps> } = {}): Rig {
@@ -151,14 +151,14 @@ function start(over = standInHub(), options: { session?: SignedIn | null; says?:
   const clock = { ahead: 0 };
   const standing: Rig['standing'] = { is: 'in' };
   const linked = new Set<() => void>();
-  const says = { kinds: options.says ?? null, tell: () => linked.forEach((listener) => listener()) };
+  const says: Rig['says'] = { kinds: options.says ?? null, unread: null, tell: () => linked.forEach((listener) => listener()) };
   const store = createStore({
     session,
     standing: () => standing.is,
     loaded: Promise.resolve(),
     local: LOCAL,
     files: orgFiles({ userData, log: () => {} }),
-    links: { linked: () => (says.kinds === null ? [] : [STUDIO]), kinds: () => says.kinds, onChanged: (listener) => (linked.add(listener), () => void linked.delete(listener)) },
+    links: { linked: () => (says.kinds === null ? [] : [STUDIO]), kinds: () => says.kinds, unread: () => says.unread, onChanged: (listener) => (linked.add(listener), () => void linked.delete(listener)) },
     emit: (change) => void changes.push(change),
     fetch: over.fetch,
     socket: over.socket,
@@ -1074,4 +1074,20 @@ it('writes no record of another Mac to the disk', async () => {
   const written = onDisk();
   expect(written).toContain('Title of t1');
   expect(written).not.toMatch(/WORDS-OF-THE-AGENT|TITLE-NOT-PRESSED/);
+});
+
+describe('a Mac whose tasks cannot be read there', () => {
+  it('is said so of its tasks alone, to a window that asks and to those that hold it, and no more once they can', async () => {
+    const rig = start(standInHub(), { says: ['task'] });
+    await ready(rig);
+    const unread = () => rig.store.held().machines[0]!.kinds.map((kind) => [kind.kind, kind.unread]);
+    expect(unread()).toEqual([['task', undefined]]);
+    rig.says.unread = { since: AT };
+    rig.says.tell();
+    expect(unread()).toEqual([['task', { since: AT }]]);
+    expect(rig.changes.at(-1)!.machines?.[0]!.kinds[0]!.unread).toEqual({ since: AT });
+    rig.says.unread = null;
+    rig.says.tell();
+    expect(unread()).toEqual([['task', undefined]]);
+  });
 });

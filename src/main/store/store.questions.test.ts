@@ -84,7 +84,7 @@ async function start(over = standInHub(), ahead = 0) {
   const signedIn = { identity: { org: 'org-1', member: '0a1b2c3d4e5f60718293a4b5c6d7e8f9', device: 'mac-1', clientClass: 'native-mac', channelKey: key, build: 't', capabilities: [] }, view: {}, stepUp: {}, hub: { url: 'https://hub.test', headers: async () => ({}) } } as unknown as SignedIn;
   const store = createStore({
     session: heldOrgSession(signedIn), standing: () => 'in', loaded: Promise.resolve(), local: 'm-00000000000local',
-    files: orgFiles({ userData, log: () => {} }), links: { linked: () => [], kinds: () => null, onChanged: () => () => {} },
+    files: orgFiles({ userData, log: () => {} }), links: { linked: () => [], kinds: () => null, unread: () => null, onChanged: () => () => {} },
     emit: () => {}, fetch: over.fetch, socket: over.socket, now: () => Date.now() + ahead, wait: async () => {}, log: () => {},
   });
   open.push(store);
