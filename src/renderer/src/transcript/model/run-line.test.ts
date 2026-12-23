@@ -95,7 +95,7 @@ describe('a failure', () => {
       sh(b, 't1', 'npm test', 'Run the tests', bad, true);
       b.toolUse('t2', 'Bash', { command: 'npm test', description: 'Run the tests', run_in_background: true });
       b.result('t2', 'Command running in background with ID: k2', { structured: { ...BASH_RESULT(''), backgroundTaskId: 'k2' } });
-      b.emit('subagent.finished', { taskId: task('k2'), toolUseId: tool('t2'), status: 'stopped', summary: null, outputFile: null, reason: null });
+      b.emit('subagent.finished', { taskId: task('k2'), status: 'stopped', summary: null, outputFile: null, reason: null });
     });
     expect(outcome(rows).failed).toHaveLength(1);
   });
