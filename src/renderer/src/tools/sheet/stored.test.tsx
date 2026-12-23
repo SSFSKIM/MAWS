@@ -299,8 +299,11 @@ describe('a Send that was not applied is told once', () => {
     }
   });
 
-  it('with an answer this version cannot read: a notice says so, and the question can be answered', async () => {
-    const fate = { key: 'press-0001', state: 'answered' as const, at: ago(0), receipt: { sheet: 'set-adrift' }, verdicts: {} };
+  it.each([
+    ['receipt', { receipt: { sheet: 'set-adrift' }, verdicts: {} }],
+    ['verdict', { receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'line-0001-0001': { verdict: 'put-off', id: 'q1', kind: 'answer', at: ago(0) } } }],
+  ])('with a %s this version cannot read: a notice says so, and the question can be answered, the words in its field', async (_, answer) => {
+    const fate = { key: 'press-0001', state: 'answered' as const, at: ago(0), ...answer };
     await held([questionRead(S, { open: ['q1'] })], { untold: [act1({ fate })] });
     expect(toasts()[0]).toMatch(/^studio replied to your answer from yesterday on “Header q1”, and this version cannot read the reply\.$/);
     await main([asked('q1')], [{ session: S, row: ROW }]);
@@ -310,13 +313,19 @@ describe('a Send that was not applied is told once', () => {
     expect(screen.getByRole('button', { name: 'Send 1 answer' })).toBeTruthy();
   });
 
-  it('waits while notices are held, and is told at the hold’s end', async () => {
+  it('waits while notices are held, and is told at the hold’s end with its words, though its sheet was drawn meanwhile', async () => {
     const release = useNotices.getState().holdToasts();
-    await held([questionRead(S, { open: ['q1'] })], { untold: [act1()] });
+    const fate = { key: 'press-0001', state: 'answered' as const, at: ago(0), receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'line-0001-0001': { verdict: 'stale', id: 'q1', kind: 'answer', at: ago(0), current: 2 } } };
+    await held([questionRead(S, { open: ['q1'] })], { machines: [machine([{ key: 'press-0001', record: S, recorded: ago(MIN), lines: act1().lines, standing: fate, mine: true }])], untold: [act1({ fate })] });
+    await main([asked('q1')], [{ session: S, row: ROW }]);
+    mountTool();
+    await settle();
     expect(fake.invoked('org.store.told')).toEqual([]);
     await act(async () => release());
+    await settle();
     expect(toasts()).toHaveLength(1);
     expect(fake.invoked('org.store.told')).toEqual([{ press: 'press-0001' }]);
+    expect(memoryOf().drafts.get('q1')).toMatchObject({ picks: ['Yes'], text: 'and soon' });
   });
 
   it('is not told again by a window that opens after: neither a notice nor a note', async () => {

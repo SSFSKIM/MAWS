@@ -270,6 +270,9 @@ export type SheetVerdict = z.infer<typeof SheetVerdictSchema>;
 export const SheetSentStateSchema = z.enum(['queued', 'accepted', 'delivered', 'stale', 'closed', 'retracted', 'too-late']);
 export type SheetSentState = z.infer<typeof SheetSentStateSchema>;
 
+/** Whether a line's verdict, as a machine's answer names it, is one this build reads (`SheetVerdictSchema`'s words). */
+export const readsVerdict = (verdict: unknown): boolean => verdict === 'applied' || verdict === 'stale' || verdict === 'closed' || verdict === 'retracted' || verdict === 'too-late';
+
 /**
  * What became of each key the reader knows (I4 step 4): `queued` lines by kind (an answer or a dismissal with its `id`
  * and `cancelled` where a queued retract names it, a retract with its `target`, a `delivered` line with neither), and

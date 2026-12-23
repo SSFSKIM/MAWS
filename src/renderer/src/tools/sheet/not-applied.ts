@@ -8,6 +8,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { readsVerdict } from '@shared/sheet/model';
 import type { StoreUntold } from '@shared/store-client/window';
 import { endWords, recallSend, SHEET_WORDS, unrecallSend, type SentAct } from '../../sheet';
 import { useAttention, storedKey } from '../../stores/attention';
@@ -23,10 +24,9 @@ import { forgetRefused, isKept, keepRefused, QUESTION, refusedPress } from './st
 import { openSheet } from './SheetTool';
 
 const RECEIPTS: readonly unknown[] = ['appended', 'fell-back', 'none'];
-const VERDICTS: readonly unknown[] = ['applied', 'retracted', 'stale', 'closed', 'too-late'];
 /** Whether the Mac answered in words this build does not read. */
 const isUnread = ({ fate }: StoreUntold): boolean =>
-  fate !== null && 'receipt' in fate && (!RECEIPTS.includes(fate.receipt.sheet) || Object.values(fate.verdicts).some(({ verdict }) => !VERDICTS.includes(verdict)));
+  fate !== null && 'receipt' in fate && (!RECEIPTS.includes(fate.receipt.sheet) || Object.values(fate.verdicts).some(({ verdict }) => !readsVerdict(verdict)));
 
 /** Why it was not applied, as a notice away from the sheet says it; null for one taken back, whose words return to their
  * field and which there is nothing to say of. `opened`: when this window began. */
@@ -111,8 +111,7 @@ export function connectSheetRefusals(deps: RefusalDeps = {}): () => void {
       const mine = memory.acts.some((sent) => act.lines.some((line) => line.key === sent.key));
       // One this window did not send, or has forgotten: its words may be nowhere but in main's file.
       const text = sendNotAppliedNotice(act, opened, now());
-      // the sheet may have no note of an answer this build cannot read, so its notice stands whatever is in view
-      const notice = text !== null && (!mine || !isInView(key) || isUnread(act));
+      const notice = text !== null && (!mine || !isInView(key));
       if (notice && useNotices.getState().toastHolds > 0) continue;
       keepRefused(act);
       let recalled: SentAct[] = [];

@@ -33,6 +33,7 @@ import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS, type CopiedPress } from '@s
 import type { KindStanding } from '@shared/store-client/parts';
 import { pressing, refusalWords, type PressAct, type Pressing } from '@shared/store-client/press';
 import type { StoreChange, StoreConnection, StoreHeld, StorePressed, StoreUntold, WindowMachine } from '@shared/store-client/window';
+import { readsVerdict } from '@shared/sheet/model';
 import { questionLine } from '@shared/sheet/store';
 import { receiptOf } from '@shared/task-board/presses';
 import type { BoardActLine } from '@shared/task-board/model';
@@ -122,9 +123,6 @@ export type StoreUploaded = { ok: true; sha256: string } | { ok: false; message:
 type Told = Map<string, string>;
 const at = (machine: string, kind: string) => `${machine}\n${kind}`;
 
-/** The verdicts on a sheet's line this build reads (`SheetVerdictSchema`). */
-const VERDICTS: readonly string[] = ['applied', 'retracted', 'stale', 'closed', 'too-late'];
-
 /** What became of an answered act: `applied`, `refused`, `open` (its Mac has it, and says later what came of it), or
  * `unread`, an answer this build does not read. */
 function endOf(kind: string, act: Pick<KeptAct, 'press' | 'record' | 'lines'>, fate: Extract<PressFate, { state: 'answered' }>): 'applied' | 'refused' | 'open' | 'unread' {
@@ -136,7 +134,7 @@ function endOf(kind: string, act: Pick<KeptAct, 'press' | 'record' | 'lines'>, f
     // One step of the session reads every line of a Send, so its lines are judged together, once each has its verdict.
     const words = act.lines.map((line) => (Object.hasOwn(fate.verdicts, line.key) ? fate.verdicts[line.key]!.verdict : null));
     if (words.includes(null)) return 'open';
-    if (words.some((word) => typeof word !== 'string' || !VERDICTS.includes(word))) return 'unread';
+    if (!words.every(readsVerdict)) return 'unread';
     return words.every((word) => word === 'applied' || word === 'retracted') ? 'applied' : 'refused';
   }
   if (kind !== STORE_KINDS.task) return 'unread';
@@ -528,7 +526,7 @@ class Run {
    * that would tell it, and give its note back, again. One applied always, for its card says which act the copy does not
    * show yet; and one whose lines the hub does not give, whoever pressed it. Every one on a sheet, whose lines are judged
    * each for itself: an applied line beside a refused one still says that its question waits no more, here (./waits.ts)
-   * and on the card, and a window tells none of it that was told (`StorePress.told`). */
+   * and on the card, and a window makes no note of one it does not tell (`StorePress.quiet`). */
   #gives(kind: string, { key, record, lines, standing }: CopiedPress): boolean {
     return kind === STORE_KINDS.question || standing.state !== 'answered' || lines === null || this.untold.has(key) || endOf(kind, { press: key, record: record ?? '', lines }, standing) === 'applied';
   }
