@@ -2,9 +2,11 @@
 // row is the agent's mark, its name, one line of what it does or found, and its time; pressing it opens that agent in
 // the Agents panel, and its arrow opens the agents under it. Nothing moves under the pointer: rows keep the order they
 // started in, one that ends changes its mark in place, and while the pointer is in the card nothing goes behind the count
-// or folds. What the person folded and which branches they opened are the session's, kept while the app runs; the
-// branches are the panel's own set, so both show the same tree.
-import { useId, useMemo, useState, type KeyboardEvent } from 'react';
+// or folds. What the person folded and which branches they opened are the session's, kept across restarts
+// (../../tools/agents/open-agents.ts); the branches are the panel's own set, so both show the same tree. A branch is
+// closed until they open it, and says how many run under it; the heading's own control, or its ⌥-click, opens or closes
+// every branch at once.
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { dateFormats } from '@shared/app/date-format';
 import type { AgentId, AppSessionId, TaskId } from '@shared/graph/ids';
 import { WAITING_TONE_CLASS } from '../../attention/derive';
@@ -13,17 +15,19 @@ import { selectPendingOf, useAttention } from '../../stores/attention';
 import { SUBAGENTS_COPY } from '../../tools/agents/copy';
 import { elapsedOf } from '../../tools/agents/model/elapsed';
 import { agentsRunningUnder, emptyGraph, isEnded, outcomeSummary, rowSecondLine, rowTitle, type TaskGraph, type TaskNode } from '../../tools/agents/model/task-graph';
-import { openOf, useOpenAgents } from '../../tools/agents/open-agents';
+import { foldsOf, openOf, useOpenAgents } from '../../tools/agents/open-agents';
 import { useTaskGraph } from '../../tools/agents/store';
+import { hasAgentsUnder } from '../../tools/agents/subagents/panel-rows';
 import { useHiddenAgents, useModAgentRow } from '../../tools/agents/subagents/mod-row';
 import { agentWaitsOf, outcomeWord, SLOW_TICK_MS, useTicker, type AgentWait } from '../../tools/agents/subagents/shared';
 import { AGENT_TOOL_IDS } from '../../tools/agents/tool-ids';
+import { Mark } from '../../ui/Mark';
 import { Standing } from '../../ui/standing';
 import { Tip } from '../../ui/tip';
 import { CARDS_COPY } from '../copy';
 import { panelHost } from '../host';
 import { agentCounts, agentsStand, cardAgents, firstLevel, foldedAgents, under, type AgentCounts } from './agents-model';
-import { CardFrame, Chevron, Counts, FOCUS, MoreButton, RunMark, useCardChoice, useHeldWhile, type RunState } from './parts';
+import { CardFrame, Chevron, Counts, FOCUS, MoreButton, RunMark, useHeldWhile, type RunState } from './parts';
 import { useSaidAndDone } from './session-transcript';
 
 const COPY = CARDS_COPY.agents;
@@ -68,38 +72,61 @@ export function AgentsCard({ appSessionId }: { appSessionId: AppSessionId }) {
 function Tree({ appSessionId, graph, waits, counts, asked }: { appSessionId: AppSessionId; graph: TaskGraph; waits: ReadonlyMap<string, AgentWait>; counts: AgentCounts; asked: string | null }) {
   const [inside, setInside] = useState(false);
   const goesOn = useHeldWhile(counts.running + counts.waiting > 0, inside);
-  const fold = useCardChoice(appSessionId, 'agents', goesOn);
-  const more = useCardChoice(appSessionId, 'agents-done', false);
+  useEffect(() => void useOpenAgents.getState().load(), []);
+  const kept = useOpenAgents((s) => foldsOf(s, appSessionId));
+  const card = kept.card ?? goesOn;
+  const earlier = kept.earlier ?? false;
   const open = useOpenAgents((s) => openOf(s, appSessionId));
   const hidden = useHiddenAgents(appSessionId, useMemo(() => cardAgents(graph).map((node) => node.taskId), [graph]));
   const first = useMemo(() => firstLevel(graph), [graph]);
   const waiting = useMemo(() => new Set(waits.keys()), [waits]);
   const settled = useHeldWhile(foldedAgents(graph, asked, waiting).join('\n'), inside);
   const behind = useMemo(() => (settled === '' ? NONE : new Set(settled.split('\n') as TaskId[])), [settled]);
-  const now = useTicker(fold.open && counts.running > 0, SLOW_TICK_MS);
+  const now = useTicker(card && counts.running > 0, SLOW_TICK_MS);
   const hiddenOf = (state: 'running' | 'ended') => [...hidden].filter((id) => (graph.tasks.get(id)?.status === 'running') === (state === 'running')).length;
   const running = counts.running - hiddenOf('running');
   const done = counts.done - hiddenOf('ended');
   const props = { appSessionId, graph, waits, open, now, level: 0 };
   const older = first.filter((id) => behind.has(id));
+  const branches = first.some((id) => hasAgentsUnder(graph, id));
+  const anyOpen = first.some((id) => open.has(id));
+  const all = () => {
+    const opens = !card || !anyOpen;
+    useOpenAgents.getState().setAll(appSessionId, opens ? cardAgents(graph).flatMap((node) => (hasAgentsUnder(graph, node.taskId) ? [node.taskId] : [])) : []);
+    if (!card) useOpenAgents.getState().fold(appSessionId, { card: true });
+  };
   return (
     <CardFrame
       title={COPY.title}
       hidden={running + done + counts.waiting + counts.failed <= 0} // a mod hides every one: its rows still ask
       onInside={setInside}
-      fold={fold}
+      fold={{ open: card, onToggle: () => useOpenAgents.getState().fold(appSessionId, { card: !card }), ...(branches && { onAll: all }) }}
+      control={card && branches && <AllBranches open={anyOpen} onClick={all} />}
       right={<Counts parts={[{ n: running, words: COPY.running }, { n: counts.waiting, words: COPY.waiting, tone: 'text-warning' }, { n: counts.failed, words: COPY.failed, tone: 'text-danger' }, { n: done, words: COPY.done }]} />}
     >
       <div onKeyDown={moveInTree}>
         {first.filter((id) => !behind.has(id)).map((id) => <Branch key={id} id={id} {...props} />)}
         {older.length > 0 && (
-          <MoreButton expanded={more.open} onClick={more.onToggle}>
+          <MoreButton expanded={earlier} onClick={() => useOpenAgents.getState().fold(appSessionId, { earlier: !earlier })}>
             {COPY.moreDone(older.length)}
           </MoreButton>
         )}
-        {more.open && older.map((id) => <Branch key={id} id={id} {...props} />)}
+        {earlier && older.map((id) => <Branch key={id} id={id} {...props} />)}
       </div>
     </CardFrame>
+  );
+}
+
+function AllBranches({ open, onClick }: { open: boolean; onClick(): void }) {
+  const words = open ? COPY.closeAll : COPY.openAll;
+  return (
+    <Tip content={words}>
+      <button type="button" data-part="all-branches" aria-label={words} onClick={onClick} className={`grid size-6 shrink-0 place-items-center rounded-md text-fg-muted ${FOCUS} hover:bg-bg-hover hover:text-fg`}>
+        <Mark className="size-3.5">
+          <path d={open ? 'm6 3.5 4 4 4-4M6 16.5l4-4 4 4' : 'm6 7.5 4-4 4 4M6 12.5l4 4 4-4'} />
+        </Mark>
+      </button>
+    </Tip>
   );
 }
 

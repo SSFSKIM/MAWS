@@ -38,6 +38,9 @@ function withLast<V>(map: ReadonlyMap<AppSessionId, V>, id: AppSessionId, value:
   return next.set(id, value);
 }
 
+// The session's folds go last with its branches: the order the sessions are written in, and dropped by, is that of the folds
+const opened = (held: Held, id: AppSessionId, open: ReadonlySet<TaskId>): Held => ({ open: withLast(held.open, id, open), folds: withLast(held.folds, id, foldsOf(held, id)) });
+
 function toStored({ open, folds }: Held): AgentsTree {
   const ids = [...new Set([...folds.keys(), ...open.keys()])];
   const sessions = ids.map((session) => ({ session, open: [...openOf({ open }, session)].slice(-AGENTS_TREE_BRANCHES_MAX), ...foldsOf({ folds }, session) }));
@@ -114,10 +117,10 @@ export function createOpenAgents(client: Pick<MawsBridge, 'invoke'>, delay = AGE
           const next = new Set(openOf(held, id));
           next.delete(taskId);
           if (opens) next.add(taskId);
-          return { open: withLast(held.open, id, next) };
+          return opened(held, id, next);
         });
       },
-      setAll: (id, branches) => act((held) => ({ open: withLast(held.open, id, new Set(branches)) })),
+      setAll: (id, branches) => act((held) => opened(held, id, new Set(branches))),
       fold: (id, folds) => act((held) => ({ folds: withLast(held.folds, id, { ...foldsOf(held, id), ...folds }) })),
     };
   });

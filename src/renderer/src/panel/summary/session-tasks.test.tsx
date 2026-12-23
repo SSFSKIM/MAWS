@@ -8,7 +8,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { boardItemsOf } from '@shared/attention/board-item';
 import type { BoardTask } from '@shared/task-board/model';
 import { item, record, remoteRow, T0 } from '../../../../../test/support/builders';
-import { fakeClient } from '../../../../../test/support/fake-client';
+import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { queryClient } from '../../ipc/query';
@@ -18,7 +18,8 @@ import { useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { useSessions, type ListedSession } from '../../stores/sessions';
 import { resetTaskBoardStore, useTaskBoard } from '../../stores/task-board';
-import { pinTask } from '../../task-board/test-support/pin';
+import { EMPTY_TASK_MEMORY } from '../../task-board';
+import { PIN_LIST, pinTask } from '../../task-board/test-support/pin';
 import { A, B, resetPanelStores } from '../../test-support/panel';
 import { preloadOf } from '../../test-support/preload-of';
 import { Summary } from './Summary';
@@ -34,8 +35,9 @@ const sessions = (...records: [AppSessionId, Partial<SessionRecord>][]) =>
   act(() => useSessions.setState((s) => ({ records: new Map(records.map(([id, over]) => [id, record(id, over)])), recordsVersion: s.recordsVersion + 1 })));
 const mount = (id: AppSessionId = A) => render(<QueryClientProvider client={queryClient}><Summary appSessionId={id} /></QueryClientProvider>);
 const card = () => screen.queryByRole('region', { name: 'Tasks for you' });
-const lines = () => within(card()!).getAllByRole('button').map((button) => button.textContent);
+const lines = () => within(card()!).getAllByRole('button').map((button) => button.textContent).filter((words) => words !== 'Open' && words !== 'Done');
 
+let fake: FakeClient;
 beforeEach(() => {
   resetPanelStores();
   resetTaskBoardStore();
@@ -43,7 +45,8 @@ beforeEach(() => {
   useSessions.setState({ listed: new Map() });
   useLayout.setState({ destination: null });
   sessions([A, { engineSessionId: MINE as SessionId }], [B, { engineSessionId: OTHER as SessionId }]);
-  window.maws = preloadOf(fakeClient({ 'git.unwatch': undefined }));
+  fake = fakeClient({ 'git.unwatch': undefined });
+  window.maws = preloadOf(fake);
 });
 afterEach(() => {
   cleanup();
@@ -68,11 +71,11 @@ describe('what it lists', () => {
     expect(card()).toBeNull();
   });
 
-  it('shows four and says how many more, which opens the Tasks page', () => {
+  it('shows three and says how many more, which opens the Tasks page', () => {
     mount();
     board(...[1, 2, 3, 4, 5, 6].map((n) => task(n)));
-    expect(lines()).toHaveLength(5);
-    fireEvent.click(within(card()!).getByRole('button', { name: /^2 more/ }));
+    expect(lines()).toHaveLength(4);
+    fireEvent.click(within(card()!).getByRole('button', { name: /^3 more/ }));
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: null });
   });
 
@@ -99,6 +102,51 @@ describe('what it lists', () => {
     mount();
     board(...asked);
     expect(lines().map((line) => /^t\d+/.exec(line!)![0])).toEqual(['t2', 't3']);
+  });
+});
+
+describe('Open and Done', () => {
+  // the board read on this link, so an act may go; `now` stands in for the time the block has stood
+  const read = (...tasks: BoardTask[]) =>
+    act(() => useTaskBoard.setState({ state: { on: true, seq: 1, counts: null, why: null, wakesMaws: false }, open: tasks, live: 1, board: { ok: true, board: { ...PIN_LIST, tasks } }, marks: { board: { at: 1, fresh: 1 }, closed: null, tasks: {} } }));
+  const done = () => within(card()!).getByRole<HTMLButtonElement>('button', { name: 'Done' });
+  const acts = () => fake.invoked('taskBoard.act') as { lines: string[] }[];
+
+  it('Open shows the task as its line does', () => {
+    mount();
+    read(task(163));
+    fireEvent.click(within(card()!).getByRole('button', { name: 'Open' }));
+    expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't163' });
+  });
+
+  it('Done sends the Tasks page’s own line once, and says a board that did not take it', async () => {
+    mount();
+    read(task(163, { class: 'needed', revision: 4 }));
+    fireEvent.click(done());
+    expect(acts()).toHaveLength(1);
+    expect(acts()[0]!.lines[0]).toContain('t163');
+    expect(done().disabled, 'while it is out').toBe(true);
+    await act(() => fake.fail('taskBoard.act', 'the board is away', 'internal'));
+    expect(within(card()!).getByRole('alert').textContent).toBe('the board is away');
+    fireEvent.click(within(card()!).getByRole('button', { name: 'Send again' }));
+    expect(acts()[1], 'the same line under the same key').toEqual(acts()[0]);
+  });
+
+  it('offers no Done where the person began a note, nor sends one before the board is read', () => {
+    mount();
+    board(task(163));
+    fireEvent.click(done());
+    expect(acts()).toEqual([]);
+    act(() => useTaskBoard.setState({ memory: { tasks: { t163: { ...EMPTY_TASK_MEMORY, note: 'half a thought' } }, second: [] } }));
+    expect(within(card()!).queryByRole('button', { name: 'Done' })).toBeNull();
+  });
+
+  it('a pointer’s press on a block that has only just come does nothing', () => {
+    mount();
+    read(task(163));
+    fireEvent.pointerDown(done(), { button: 0 });
+    fireEvent.click(done(), { detail: 1 });
+    expect(acts()).toEqual([]);
   });
 });
 

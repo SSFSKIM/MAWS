@@ -151,6 +151,8 @@ export const CARDS_COPY = {
     moreDone: (n: number) => `${n} more done`,
     failedNow: 'Failed',
     under: (n: number) => `+${n}`,
+    openAll: 'Open every branch',
+    closeAll: 'Close every branch',
     couldNot: 'The agents could not be read',
   },
   made: {
