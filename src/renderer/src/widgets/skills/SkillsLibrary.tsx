@@ -75,6 +75,27 @@ export function SkillItem({ row, onOpen, onUse, kindWord = false }: { row: Skill
   const rowNote = useRowNote();
   const noted = row.description !== '';
   const describedBy = noted ? rowNote.id : undefined;
+  const narrow = useNarrowRow();
+  const image = <ItemImage kind="skill" seed={label} iconUrl={null} size="row" />;
+  const name = (
+    <>
+      <Fact fact={invocation === null ? null : `/${invocation}`} data-skill-name className="truncate font-medium text-fg">
+        {label}
+      </Fact>
+      {badge !== null && (
+        <span data-skill-badge className={BADGE}>
+          {badge}
+        </span>
+      )}
+    </>
+  );
+  const use = onUse && invocation !== null && (
+    <UnavailableButton reason={row.unavailable ?? null}>
+      <button type="button" {...ON_HOVER} className={`relative ${SECONDARY}`} onClick={() => onUse(invocation)}>
+        {S.useInChat}
+      </button>
+    </UnavailableButton>
+  );
   return (
     <li
       data-skill-row={row.name}
@@ -88,32 +109,23 @@ export function SkillItem({ row, onOpen, onUse, kindWord = false }: { row: Skill
       }}
     >
       <button type="button" data-row-open aria-label={L.view(label)} aria-describedby={describedBy} className="absolute inset-0 rounded-sm outline-accent -outline-offset-2 focus-visible:outline-2" />
-      <ItemImage kind="skill" seed={label} iconUrl={null} size="row" />
-      <div className="relative flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-center gap-2">
-          <Fact fact={invocation === null ? null : `/${invocation}`} data-skill-name className="truncate font-medium text-fg">
-            {label}
-          </Fact>
-          {badge !== null && (
-            <span data-skill-badge className={BADGE}>
-              {badge}
-            </span>
-          )}
-        </span>
-      </div>
+      {narrow ? (
+        <NarrowRow image={image} name={name} kind={kindWord && <KindWord kind="skill" />} end={use} facts={[]} />
+      ) : (
+        <>
+          {image}
+          <div className="relative flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex min-w-0 items-center gap-2">{name}</span>
+          </div>
+        </>
+      )}
       {noted && (
         <RowNote note={rowNote} className="pl-14">
           {row.description}
         </RowNote>
       )}
-      {onUse && invocation !== null && (
-        <UnavailableButton reason={row.unavailable ?? null}>
-          <button type="button" {...ON_HOVER} className={`relative ${SECONDARY}`} onClick={() => onUse(invocation)}>
-            {S.useInChat}
-          </button>
-        </UnavailableButton>
-      )}
-      {kindWord && (
+      {!narrow && use}
+      {!narrow && kindWord && (
         <>
           <KindWord kind="skill" />
           <NoLastControl />

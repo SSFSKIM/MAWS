@@ -934,6 +934,7 @@ test('all: My items lists the three kinds in one list; Discover’s home has a s
           } else near((await edges(actions().last())).right, row.right, `${at}: the last action's right edge, beside the search`);
         }
         await info.attach(`customize-head-${view === 'My items' ? 'mine' : 'discover'}-all-${width}x${height}.png`, { body: await customizeHead(page).screenshot(), contentType: 'image/png' });
+        if (width === 400 && view === 'My items') await info.attach('customize-page-mine-all-400x820.png', { body: await page.screenshot(), contentType: 'image/png' }); // the rows in one column
       }
     }
   });

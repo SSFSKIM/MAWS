@@ -2475,6 +2475,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     test.setTimeout(300_000);
     const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current' }) });
     const { page } = c;
+    mkdirSync(join(c.repo.root, '.claude/skills/outline-notes'), { recursive: true });
+    writeFileSync(join(c.repo.root, '.claude/skills/outline-notes/SKILL.md'), '---\nname: outline-notes\ndescription: Outlines a page of notes as headings.\n---\nReply with an outline.\n');
     await wideWindows(c);
     const picture = (name: string) => shootThemes(page, (theme) => test.info().outputPath(`${name}-${theme}.png`)).then(async () => {
       for (const theme of ['light', 'dark']) await test.info().attach(`${name}-${theme}`, { path: test.info().outputPath(`${name}-${theme}.png`), contentType: 'image/png' });
@@ -2536,6 +2538,33 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       await picture(`${kind}-narrow`);
       expect(await fits(kind), `${name} fits 420 px`).toBe(true);
     });
+
+    // Customize's rows in one column there: every name whole, what ends a row at its right, a path on one line; wide, the columns
+    const customize = pageTab(page, 'customize');
+    const rows = customize.locator('[data-customize-all] li');
+    await expect(rows).toHaveCount(3); // MAWS's mod, the skill and the repository's connector: no engine runs here to list plugins
+    await expect(rows.locator('[data-narrow-row]')).toHaveCount(3);
+    const drawn = await rows.evaluateAll((items) => items.map((item) => {
+      const end = item.querySelector('[role="switch"], button[aria-label^="Remove "]');
+      const path = item.querySelector('[data-path-line]');
+      return {
+        cut: [...item.querySelectorAll('.font-medium.truncate')].filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent),
+        fromTheRight: end === null ? null : Math.round(item.getBoundingClientRect().right - end.getBoundingClientRect().right),
+        pathHeight: path === null ? null : Math.round(path.getBoundingClientRect().height),
+      };
+    }));
+    expect(drawn.flatMap(({ cut }) => cut), 'no name is cut').toEqual([]);
+    for (const { fromTheRight } of drawn) if (fromTheRight !== null) expect(fromTheRight, 'at the right end').toBeLessThanOrEqual(12);
+    const [pathHeight] = drawn.flatMap(({ pathHeight: height }) => height ?? []);
+    expect(pathHeight, 'the path on one line').toBeLessThan(26);
+    const tab = page.getByRole('tab', { name: 'Customize', exact: true });
+    await tab.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
+    await expect(rows.locator('[data-narrow-row]')).toHaveCount(0);
+    await expect(rows).toHaveCount(3);
+    await picture('customize-wide');
+    await tab.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
     await sideColumn(page).getByRole('tab', { name: 'Tasks for you', exact: true }).click();
     await expect(board.locator('[data-task-card="t2"]')).toBeVisible();
     await expect.poll(() => readFileSync(join(c.maws.userData, 'layout.json'), 'utf8'), { message: 'the tabs are stored on disk', timeout: 15_000 }).toContain('page-customize');
