@@ -11,7 +11,7 @@ import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/mac
 import { sessionEventsOver } from '../../../../../test/support/fake-client'; // perf-under-load M3
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { useTranscriptStore } from '../../stores/transcript';
+import { RETURN_HOLD_MS, RUNNING_HOLD_MS, useTranscriptStore } from '../../stores/transcript';
 import { rowsOf } from '../model/derive';
 import { turnId } from '../model/keys';
 import { applyEvents, createState } from '../model/reduce';
@@ -2619,6 +2619,225 @@ describe('ipcSource over a long transcript\'s window', () => {
     fake.calls[2].answer(page(turns(1, 2)));
     await vi.waitFor(() => expect(seen()).toEqual(ids(disk)));
     store.detach(APP);
+  });
+});
+
+// A resumed session's stream is one launch's: its newest window holds that launch alone, however little it did, and a
+// cursor for the transcript before it. Shown again, the key keeps the rows it drew until the page before the launch is in
+// too, so a return never empties the transcript on its way back to what it showed.
+describe('a return to a session whose newest window is a launch’s few rows', () => {
+  const SEAM = 'history-seam:last' as EventId;
+  const turnsOf = (from: number, to: number) => {
+    const b = builder();
+    for (let n = from; n <= to; n += 1) {
+      b.turn(`u${n}`);
+      b.text(`m${n}`, 0, `Answer ${n}`);
+      b.end([`u${n}`]);
+    }
+    return b.events;
+  };
+  const live = (events: SessionEvent[], launch = 'launch-2') => events.map((event, i) => ({ ...event, id: `${MAIN_APP}:${launch}:${i + 1}:0` as EventId, seq: i + 1 }));
+  const disk = (events: SessionEvent[]) => events.map((event) => ({ ...event, id: `disk:${event.id}` as EventId, seq: null }) as SessionEvent);
+  const answer = (events: SessionEvent[], earlier?: EventId) => ({ ok: true, value: { events, lastSeq: 0, complete: true, ...(earlier && { earlier }) } }) as never;
+  const history = disk(turnsOf(1, 8));
+  const journal = live(turnsOf(9, 9));
+  const entry = () => useTranscriptStore.getState().entries[APP]!;
+  const store = () => useTranscriptStore.getState();
+  const whole = (...events: SessionEvent[][]) => rowsOf(applyEvents(createState(null, null), events.flat())).map((row) => row.id);
+  const shown = () => entry().rows.map((row) => row.id);
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  // The session shown once, with the page before its launch, then left; and every length its rows had from there on
+  async function left(first: SessionEvent[] = journal) {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, APP);
+    const attached = store().attach(APP, source);
+    fake.calls[0]!.answer(answer(first, SEAM));
+    await attached;
+    source.older!.loadOlder();
+    fake.calls[1]!.answer(answer(history));
+    await settle();
+    expect(shown()).toEqual(whole(history, first));
+    store().detach(APP);
+    const before = entry().rows;
+    const lengths: number[] = [];
+    onTestFinished(useTranscriptStore.subscribe((state) => void lengths.push(state.entries[APP]?.rows.length ?? -1)));
+    return { fake, source, before, lengths };
+  }
+
+  it('keeps the rows drawn until the page before the launch is in, and installs both as one', async () => {
+    const { fake, source, before, lengths } = await left();
+    let resolved = false;
+    void store().attach(APP, source).then(() => (resolved = true));
+    fake.calls[2]!.answer(answer(journal, SEAM));
+    await settle();
+    expect(fake.calls[3]!.input).toMatchObject({ before: SEAM });
+    expect(entry()).toMatchObject({ phase: 'hydrating', rows: before });
+    expect(resolved).toBe(false);
+    fake.calls[3]!.answer(answer(history));
+    await settle();
+    expect(entry().phase).toBe('live');
+    expect(resolved).toBe(true);
+    expect(shown()).toEqual(whole(history, journal));
+    expect(Math.min(...lengths)).toBe(before.length);
+    expect(fake.calls).toHaveLength(4); // the page is asked once
+    store().detach(APP);
+  });
+
+  it('what happened meanwhile and what arrives while the page is out are both in, once, where the two forms meet', async () => {
+    const { fake, source } = await left();
+    void store().attach(APP, source);
+    const more = live(turnsOf(9, 11));
+    fake.calls[2]!.answer(answer(more.slice(0, 8), SEAM)); // turn 10 ran while the reader was away
+    await settle();
+    fake.emit('session.eventBatch', batch(more.slice(6))); // turn 11 now, overlapping the window
+    fake.calls[3]!.answer(answer(history));
+    await settle();
+    expect(shown()).toEqual(whole(history, more));
+    expect([...entry().state.seen]).toEqual([...history, ...more].map((event) => event.id));
+    store().detach(APP);
+  });
+
+  it('a session resumed while the reader was away: the rows read from disk stay until the page before the launch is in', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, APP);
+    const attached = store().attach(APP, source);
+    fake.calls[0]!.answer(answer(history));
+    await attached;
+    store().detach(APP);
+    const before = entry().rows;
+    void store().attach(APP, source);
+    fake.calls[1]!.answer(answer(journal, SEAM));
+    await settle();
+    expect(entry().rows).toBe(before);
+    fake.calls[2]!.answer(answer(history));
+    await settle();
+    expect(shown()).toEqual(whole(history, journal));
+    store().detach(APP);
+  });
+
+  it('a turn running at the return waits for a slow page no longer than RUNNING_HOLD_MS, and streams from there', async () => {
+    const { fake, source, before } = await left();
+    void store().attach(APP, source);
+    const running = live(turnsOf(9, 10)).slice(0, 7); // turn 10 has answered and not ended
+    fake.calls[2]!.answer(answer(running, SEAM));
+    await settle();
+    expect(entry().rows).toBe(before);
+    await vi.advanceTimersByTimeAsync(RUNNING_HOLD_MS);
+    expect(entry()).toMatchObject({ phase: 'live', working: true });
+    expect(shown()).toEqual(whole(running));
+    fake.emit('session.eventBatch', batch(live(turnsOf(9, 10)).slice(7)));
+    expect(entry().working).toBe(false);
+    fake.calls[3]!.answer(answer(history)); // the page joins as any older page does
+    await settle();
+    expect(shown()).toEqual(whole(history, live(turnsOf(9, 10))));
+    store().detach(APP);
+  });
+
+  it('a turn that starts while an idle session’s page is out is not held past the same bound', async () => {
+    const { fake, source, before } = await left();
+    void store().attach(APP, source);
+    fake.calls[2]!.answer(answer(journal, SEAM));
+    await vi.advanceTimersByTimeAsync(RUNNING_HOLD_MS + 50);
+    expect(entry().rows).toBe(before); // nothing runs: what is drawn is what there is
+    fake.emit('session.eventBatch', batch(live(turnsOf(9, 10)).slice(4, 6)));
+    await settle();
+    expect(entry()).toMatchObject({ phase: 'live', working: true });
+    store().detach(APP);
+  });
+
+  it('an idle session’s page that does not come in RETURN_HOLD_MS leaves the newest window drawn, as before', async () => {
+    const { fake, source, before } = await left();
+    void store().attach(APP, source);
+    fake.calls[2]!.answer(answer(journal, SEAM));
+    await vi.advanceTimersByTimeAsync(RETURN_HOLD_MS - 1);
+    expect(entry().rows).toBe(before);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(entry().phase).toBe('live');
+    expect(shown()).toEqual(whole(journal));
+    store().detach(APP);
+  });
+
+  it('a page that fails installs the newest window at once, its error on the pager', async () => {
+    const { fake, source } = await left();
+    void store().attach(APP, source);
+    fake.calls[2]!.answer(answer(journal, SEAM));
+    await settle();
+    fake.calls[3]!.answer({ ok: false, error: { code: 'internal', message: 'the disk is gone' } } as never);
+    await settle();
+    expect(entry().phase).toBe('live');
+    expect(shown()).toEqual(whole(journal));
+    expect(source.older!.state.getState().olderFailed).toContain('the disk is gone');
+    store().detach(APP);
+  });
+
+  it('a /clear or another transcript meanwhile (a window with nothing before it) replaces the rows at once', async () => {
+    const { fake, source } = await left();
+    void store().attach(APP, source);
+    const cleared = live(turnsOf(20, 20), 'launch-3');
+    fake.calls[2]!.answer(answer(cleared));
+    await settle();
+    expect(entry().phase).toBe('live');
+    expect(shown()).toEqual(whole(cleared));
+    expect(fake.calls).toHaveLength(3);
+    store().detach(APP);
+  });
+
+  it('a rewind meanwhile into the history before the launch takes its rows away, and a fork’s page replaces them', async () => {
+    const { fake, source } = await left();
+    void store().attach(APP, source);
+    const b = builder();
+    b.emit('boundary.rewind', { targetMessageUuid: uuid('u5'), precedingAssistantUuid: uuid('m4-u0'), prefillText: null });
+    const rewound = [...journal, ...live(b.events, 'launch-2-later')];
+    fake.calls[2]!.answer(answer(rewound, SEAM));
+    await settle();
+    fake.calls[3]!.answer(answer(history));
+    await settle();
+    expect(shown()).toEqual(whole(history, rewound));
+    expect(entry().state.order).toHaveLength(4);
+    store().detach(APP);
+    void store().attach(APP, source);
+    fake.calls[4]!.answer(answer(journal, SEAM));
+    await settle();
+    const forked = disk(turnsOf(1, 3));
+    fake.calls[5]!.answer(answer(forked));
+    await settle();
+    expect(shown()).toEqual(whole(forked, journal));
+    store().detach(APP);
+  });
+
+  it('a window that fills a pane by itself is installed at once, and no page is asked for it', async () => {
+    const { fake, source } = await left(live(turnsOf(9, 40)));
+    void store().attach(APP, source);
+    fake.calls[2]!.answer(answer(live(turnsOf(9, 40)), SEAM));
+    await settle();
+    expect(entry().phase).toBe('live');
+    expect(shown()).toEqual(whole(live(turnsOf(9, 40))));
+    expect(fake.calls).toHaveLength(3);
+    store().detach(APP);
+  });
+
+  it('left again while the page is out: nothing is installed, and the next return starts over', async () => {
+    const { fake, source, before } = await left();
+    const first = store().attach(APP, source);
+    fake.calls[2]!.answer(answer(journal, SEAM));
+    await settle();
+    store().detach(APP);
+    await first;
+    fake.calls[3]!.answer(answer(history));
+    await vi.advanceTimersByTimeAsync(RETURN_HOLD_MS);
+    expect(entry().rows).toBe(before);
+    void store().attach(APP, source);
+    fake.calls[4]!.answer(answer(journal, SEAM));
+    await settle();
+    fake.calls[5]!.answer(answer(history));
+    await settle();
+    expect(shown()).toEqual(whole(history, journal));
+    store().detach(APP);
   });
 });
 
