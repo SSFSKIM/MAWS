@@ -426,12 +426,15 @@ export function createTranscriptStore() {
       attached.attachment = attachment;
       attached.holding?.(); // the wait of the hydration this one replaces is over
       const current = () => attachments.get(key) === attached && attached.attachment === attachment;
-      // Whether the staged state would take rows away that older history the source has not answered yet brings back
+      // Whether the staged state would take rows away that older history the source has not answered yet brings back: it
+      // starts after the oldest turn drawn (a turn's id is its prompt's, whichever form its events come in), and what it
+      // does hold leaves the pane short
       const reachesLess = (next: TranscriptState): boolean => {
-        const drawn = entry(key)?.rows.length ?? 0;
-        if (drawn === 0 || !(attached.source.older?.state.getState().more ?? false)) return false;
-        const rows = rowsOf(next).length;
-        return rows < Math.min(drawn, FILLS_A_PANE);
+        const drawn = entry(key);
+        if (drawn === undefined || drawn.rows.length === 0 || !(attached.source.older?.state.getState().more ?? false)) return false;
+        const oldest = drawn.state.order[0];
+        if (oldest !== undefined && next.order.includes(oldest)) return false;
+        return rowsOf(next).length < Math.min(drawn.rows.length, FILLS_A_PANE);
       };
       // Asks for the older page and settles when the wait is over: the page came (its rebuild hydrates the key again and
       // this hydration is no longer the current one), it failed, or the bound is past.

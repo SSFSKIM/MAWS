@@ -2810,6 +2810,25 @@ describe('a return to a session whose newest window is a launch’s few rows', (
     store().detach(APP);
   });
 
+  it('a window that reaches as far back as what is drawn is installed at once, whatever older history waits', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const fake = fakeClient();
+    const source = ipcSourceOver(fake.client, APP);
+    const attached = store().attach(APP, source);
+    fake.calls[0]!.answer(answer(history, SEAM));
+    await attached;
+    store().detach(APP);
+    void store().attach(APP, source);
+    const shorter = history.filter((event) => !(event.kind === 'assistant.block.complete' && event.messageUuid === uuid('m8-u0')));
+    fake.calls[1]!.answer(answer(shorter, SEAM));
+    await settle();
+    expect(entry().phase).toBe('live');
+    expect(shown()).toEqual(whole(shorter));
+    expect(fake.calls).toHaveLength(2);
+    store().detach(APP);
+  });
+
   it('a window that fills a pane by itself is installed at once, and no page is asked for it', async () => {
     const { fake, source } = await left(live(turnsOf(9, 40)));
     void store().attach(APP, source);
