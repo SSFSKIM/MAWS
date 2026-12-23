@@ -140,7 +140,7 @@ function withFilms(rows: Row[], turnId: TurnId, ui: TranscriptUi | undefined): R
       if (!isPicture(row) && !(row.kind === 'thinking' && !row.live && i > at)) break;
       if (!isPicture(row)) continue;
       for (const between of rows.slice(end, i)) if (between.kind === 'thinking') cells.push(thinkingCell(`cell:${between.id}`, between.text, false, between.at, between.durationMs, between.recordedMs, ui?.expandedCells.has(`cell:${between.id}`) ?? false));
-      cells.push(row);
+      cells.push(cellOfRow(row));
       end = i + 1;
     }
     const first = cells[0];
@@ -163,6 +163,10 @@ export function filmOf(cells: readonly Cell[]): { dataUrl: string; alt: string |
 
 // A standalone cell is a flat `cell` row keyed by its CellId (X3).
 const standaloneRow = (cell: Cell, turnId: TurnId): RowOf<'cell'> => ({ ...cell, id: rowId.cell(cell.id), turnId, at: cell.startedAt, kind: 'cell', classification: { ...cell.classification, startsGroup: false } });
+
+// The call of a row again, for a run made of rows
+const OF_A_ROW = new Set(['turnId', 'at', 'kind', 'runExpanded']);
+const cellOfRow = (row: RowOf<'cell'>): Cell => Object.fromEntries(Object.entries(row).filter(([key]) => !OF_A_ROW.has(key))) as unknown as Cell;
 
 // Board ticket 852: a call alone in its run carries its one line's open state, as a run's row does
 function runOfOneRow(row: RowOf<'cell'>, ui: TranscriptUi | undefined): RowOf<'cell'> {
