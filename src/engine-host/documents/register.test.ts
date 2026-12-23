@@ -297,9 +297,6 @@ describe('a file write that awaited its hash validates again where it writes', (
 });
 
 describe('answers released after the batch they read (Decision Log 33)', () => {
-  // Each read below is taken while another write's rows sit in the open batch.
-  const opened = () => expect(documents!.storage.db.isTransaction).toBe(true);
-
   it('answers a write with the revision it reads only once any batch open at that read commits', async () => {
     const plan = (await call('artifacts.create', { kind: 'document', title: 'Plan' })).artifact;
     // Another writer whose batch opens between the update's commit and its answer's read.

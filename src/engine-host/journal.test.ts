@@ -67,7 +67,6 @@ describe('transport frames and journals', () => {
 
   // P5 O15 M2b (Decision Log 30): whether an engine line's numbers read back from the journal as they were read
   describe('numbersReadBack', () => {
-    const line = (event: string) => `{"type":"stream_event","session_id":"S","parent_tool_use_id":null,"uuid":"u2","event":${event}}`;
     // what the journal does to a value: JSON.parse of the line, written back with JSON.stringify and read again
     const readsBack = (text: string) => {
       const read = JSON.parse(text) as unknown;

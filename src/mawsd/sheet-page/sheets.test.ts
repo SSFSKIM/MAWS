@@ -321,7 +321,6 @@ describe('a video on the body route (C9, Track V)', () => {
     return { ok: true, kind: 'video/mp4', bytes: pages * PAGE, content: content.toString('base64') };
   };
   const ask = (port: number, credential: string) => request(port, 'GET', `/api/sheets/${A}/body?video=${HASH}`, [HOST(port), ['Authorization', `Bearer ${credential}`]]);
-  const head = (port: number, credential: string) => [`GET /api/sheets/${A}/body?video=${HASH} HTTP/1.1`, `Host: sheet.localhost:${port}`, `Authorization: Bearer ${credential}`, 'Connection: close'].join('\r\n') + '\r\n\r\n';
 
   it('answers the type and the length once the first page is read as that type, then every page in order', async () => {
     const port = await listening();

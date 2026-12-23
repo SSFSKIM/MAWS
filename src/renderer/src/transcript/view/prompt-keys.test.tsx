@@ -100,8 +100,6 @@ describe('the prompt chords', () => {
 });
 
 describe('the message arrows', () => {
-  const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
-
   it('do nothing on a message a pointer press focused in the 500 ms before, and act once the focus came later', async () => {
     const { key, pane } = await mounted();
     let now = 1_000;

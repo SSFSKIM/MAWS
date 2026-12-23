@@ -107,10 +107,10 @@ const GET = (path: string) => b64(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nCo
 // ---- The offer rows ---------------------------------------------------------------------------------------------------
 
 describe('the offer rows (§L, M3)', () => {
-  it('`pty.spawn`: an owner’s runs once under the pty host’s ledger; a member without `shell` is `grade`, and a `shell` grant holder needs step-up', async () => {
+  it('`pty.spawn`: an owner’s, with no step-up, runs once under the pty host’s ledger; a member without `shell` is `grade`, and a `shell` grant holder needs step-up', async () => {
     const f = await start();
     const a = await openRemote(f, org.a1, org.A);
-    const spawn = await shellAct(f, a, 'pty.spawn', { appSessionId: 'app-1', label: 't1', cwd: '/work', cols: 80, rows: 24 });
+    const spawn = a.device.action({ machine: f.ref, action: 'pty.spawn', args: { appSessionId: 'app-1', label: 't1', cwd: '/work', cols: 80, rows: 24 } });
     expect(await act(a, spawn)).toBe('ok');
     expect(await done(a, spawn)).toMatchObject({ state: 'done', result: { ptyId: 'pty-1' } });
     // A reseal answers the stored result and runs nothing.

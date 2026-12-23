@@ -8,7 +8,7 @@
 // orphan locate is threads.test.ts (M1). Where this schema differs from S5's (a comment survives a retype to code, S5
 // pitfall 5 fixed in the schema), the expectation is this schema's.
 import { afterEach, describe, expect, it } from 'vitest';
-import { listThreads, refreshAnchors, reopen, resolve } from '../../threads';
+import { listThreads, refreshAnchors, resolve } from '../../threads';
 import {
   BASE_COVER,
   anchorText,

@@ -12,6 +12,7 @@ import { HostCommandError, type AppPresence, type HostEmit, type HostOn } from '
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema';
 import type { ArtifactRefusal } from '@shared/ipc/schema/artifacts';
+import type { commands as ConnectorCommands } from '@shared/ipc/schema/connectors';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ArtifactStoreError, StoreTooNewError } from '../documents/errors';
 import type { ArtifactStore } from '../documents/store';
@@ -23,6 +24,9 @@ import { ConnectorStatusCache } from './provenance'; // P3-HD
 import { DirectCalls } from './direct-calls'; // P3-HD M2
 import { DirectConnectionPool } from './direct-client'; // P3-HD M2
 import { ConfiguredDeliverySources } from './configured-delivery'; // WR 76/78
+
+// The `connectors.*` commands served here: the engine host's, less the plugin runner's three
+type HostConnectorCommand = Exclude<{ [N in keyof typeof ConnectorCommands]: (typeof ConnectorCommands)[N]['owner'] extends 'engine-host' ? N : never }[keyof typeof ConnectorCommands], 'connectors.add' | 'connectors.remove' | 'connectors.addJson'>;
 
 export interface ConnectorsSurfaceDeps {
   sessions: {

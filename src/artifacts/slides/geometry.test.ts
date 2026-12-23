@@ -59,8 +59,6 @@ describe('resizing', () => {
 });
 
 describe('snapping', () => {
-  const lines = slideLines();
-
   it('snaps to a sibling’s edges and centre', () => {
     const sib = box(600, 600, 300, 200);
     const r = snapMove(box(902, 300, 100, 100), { lines: { x: [], y: [] }, siblings: [sib] }, 6);

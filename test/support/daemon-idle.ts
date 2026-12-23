@@ -241,6 +241,8 @@ export function activityDelta(first: ProcessActivity, last: ProcessActivity, tim
   };
 }
 
+const signed = (value: number) => `${value < 0 ? '-' : '+'}${Math.abs(value).toFixed(0)}`;
+
 // The window's recording-only line, printed beside the case's own: the pressure levels its samples read (each level
 // with its count), the paging vm_stat counted from its first sample to its last, and each process's CPU, wakeups and
 // pageins from its first reading to its last. No verdict reads any of it.

@@ -357,7 +357,6 @@ describe('an engine confirm settles at its write', () => {
 // Board ticket 1120: a held item, the join question waiting out its grace for a reload answer. It is quiet (listed
 // nowhere) until its hold ends, then listed pending as any other; its timer ends with it.
 describe('a held item', () => {
-  const answerOne = { kind: 'question' as const, answers: { [(JOIN_ONE.request.input as { questions: { question: string }[] }).questions[0]!.question]: 'Turn it on' } };
   afterEach(() => vi.useRealTimers());
 
   it('is listed nowhere until its hold ends, though it is pending; then it is listed pending', () => {

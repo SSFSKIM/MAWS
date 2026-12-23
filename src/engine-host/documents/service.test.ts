@@ -856,11 +856,6 @@ describe('DocumentService: a suggestion doc’s kind and provenance (parent Deci
 describe('DocumentService: the idle unload (Decision Log 29b)', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }));
   afterEach(() => vi.useRealTimers());
-  // Event-loop turns (the agent replica's ports), since `setTimeout` is faked here.
-  const settle = async (test: () => boolean) => {
-    for (let i = 0; i < 2_000 && !test(); i++) await new Promise((resolve) => setImmediate(resolve));
-    expect(test()).toBe(true);
-  };
 
   it('keeps a document loaded for 60 s after its last connection closes, and a reattach within them gets the same doc', () => {
     make();

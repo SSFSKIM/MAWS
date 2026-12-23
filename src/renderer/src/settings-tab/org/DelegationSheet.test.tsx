@@ -30,8 +30,6 @@ const HASH = 'heldSlotStateHash000000000000000000000000000';
 const HASH2 = 'anotherSlotStateHash0000000000000000000000000';
 const RUN: DelegationRun = { generation: 1, id: ID, hash: HASH };
 const OK: DelegationResult = { ok: true, version: 13, secret: { version: '7', createTime: '2026-10-28T12:00:05.000Z' }, run: RUN, rev: 1 };
-/** A refusal before anything was minted (no run reserved), as main answers it. */
-const refused = (reason: Extract<DelegationResult, { ok: false }>['reason'], detail: string): DelegationResult => ({ ok: false, reason, detail, phase: 'refused', stored: false, run: null, rev: 0 });
 /** A create that signed and holds its slot unsent (`stored`: its code is in the secret, the publish refused), covered by status revision 1. */
 const held = (detail: string, stored = false, run: DelegationRun = RUN): DelegationResult => ({ ok: false, reason: 'unsent', detail, phase: 'held', stored, version: 13, run, rev: 1 });
 /** The status while slot `hash` holds delegation `id` (`held`: its unsent marker stands). */

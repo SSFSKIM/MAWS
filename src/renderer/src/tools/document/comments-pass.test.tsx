@@ -154,9 +154,9 @@ describe('a document’s unsent comment', () => {
 // decision 17, the send's promise held open as the tab closes (comments.test.tsx holds a side thread's)
 describe('a document tab closed during a flight', () => {
   it.each([
-    ['went', 'the thread keeps the message under its mark'],
-    ['refused', 'neither thread nor mark is left'],
-  ] as const)('the send held, then %s: %s; the draft beside it is withdrawn at the close', async (outcome) => {
+    { outcome: 'went', left: 'the thread keeps the message under its mark' },
+    { outcome: 'refused', left: 'neither thread nor mark is left' },
+  ] as const)('the send held, then $outcome: $left; the draft beside it is withdrawn at the close', async ({ outcome }) => {
     const tab = await openTab();
     const sent = await tab.comment('ships quarterly', 'Monthly?');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Send to main' }));
