@@ -86,7 +86,7 @@ async function world(member: Record<string, unknown> = {}): Promise<World> {
   const s = await sminos(f, [laneAMember({ session: E, cwd: git.root, ...member })]);
   return { f, s, git, a: await openRemote(f, org.a1, org.A), b: await openRemote(f, org.b1, org.B) };
 }
-const shared = (grade: 'list' | 'view' | 'converse' | 'approve') => ({ access: 'private', shares: [{ member: org.B, grade }], policyRev: 1 });
+const shared = (grade: 'list' | 'view' | 'converse' | 'approve') => ({ access: 'private' as const, shares: [{ member: org.B, grade }], policyRev: 1 });
 
 /** Every call of the list, with an input its schema takes, naming the terminal session's record. */
 const CALLS: Readonly<Record<string, (root: string) => { input: unknown; checkout?: true }>> = {

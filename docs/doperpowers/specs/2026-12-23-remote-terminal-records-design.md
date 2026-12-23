@@ -72,4 +72,16 @@ The machine has nothing to answer these from, on its own window either: the agen
 - [x] The machine's side: record, placement, feed, artifacts, refusals.
 - [x] The device's side: following tabs, the two ids, the typed reason.
 - [x] The window's side: the sidebar's surfaces read the record.
-- [ ] Review, gates, Outcomes.
+- [x] Review and Outcomes. The gates as they stand are below.
+
+## Outcomes & Retrospective
+
+2026-12-23. Built as designed; no right was widened. What changed on the way:
+
+- **The review found one gap in the rights.** A `checkout` feed opened on a session MAWS runs could be granted again on the terminal that took the session over and stay filed under the old holder, so a share taken back afterwards would not have ended it. A re-check now moves the feed to the record it was granted on, and a change in either lane checks it. The second finding, a record that moves to another engine session between the decision and the read, is closed for the feed and for `session.get`. The other listed reads keep that window, a few asynchronous reads wide: an answer placed on `E` can come from the folder `P` moved to in that instant.
+- **Two tabs can hold one feed**: a tab from before a terminal took the session over, and the terminal's own. It closes with the last.
+- **Session info draws the record's full body** while a record is held, without Refresh, which would start the session. The Browser tool says that a terminal runs the session instead of asking for a feed it would be refused.
+
+As on its own machine: the task list tells its changes while that machine's engine host runs, and is read again when the feed opens.
+
+What was checked, on GitHub: lint, probes and the whole unit suite. The rights table is `test/endpoint/terminal-records.test.ts`, against real git and the real index for the record; the device's side is `src/main/lane-b/remote-terminal.test.ts`; two scenes of `e2e:remote` drive two builds of the app over a relay, one against an endpoint without the capability. No one has yet looked at it between two real machines, which needs this build on both.
