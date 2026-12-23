@@ -283,6 +283,11 @@ test('the operator commands print the plan and the report, and exit 1 while atte
   expect(plan.stdout.trimEnd().split('\n').map(line=>JSON.parse(line))).toEqual(smallSchedule());
   const dir=staged();
   record(dir,'A/send:macos/direct/quick',0);
+  // What a stopped run still owes: every slot not claimed, whatever its claim came to.
+  const owed=collect('small-schedule',dir);
+  expect(owed.status,owed.stderr).toBe(0);
+  expect(owed.stdout.trimEnd().split('\n').map(line=>JSON.parse(line))).toEqual(
+    smallSchedule().filter(work=>work.key!=='A/send:macos/direct/quick' || work.ordinal!==0));
   const report=collect('small-report',dir);
   expect(report.status,report.stderr).toBe(1);
   expect(JSON.parse(report.stdout)).toMatchObject({run:smallVersion,verdict:'incomplete',measured:1});

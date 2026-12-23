@@ -435,7 +435,7 @@ It is its own run, `rw-small.1`. The slot command, private manifests, claims, lo
 checks are the ones above; only these differ:
 
 ```sh
-node --experimental-strip-types test/support/rw/collect.ts small-schedule   # 400 lines of {key,ordinal}, in order
+node --experimental-strip-types test/support/rw/collect.ts small-schedule   # 400 lines of {key,ordinal}, in order; with a directory, those unclaimed in it
 node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUTPUT"
 ```
 
@@ -553,12 +553,12 @@ changes an X1 origin, deadline or denominator.
 
 The pinned builds, installed helpers and immutable fixture corpus are
 reusable. An operator-managed enrollment may outlive a trial **only** if the
-same actor remains entitled and the profile can be reset through supported
-operations without restoring old authority, operation or replay state.
-The current paired runner requires clean, quiescent, independently staged
-profiles before a new slot. It neither re-enrolls them nor implements that
-reset; where provisioning cannot guarantee one, stop and report the gap.
-Never clone enrolled state to simulate multiple devices.
+same actor remains entitled and the reset restores no old authority, operation
+or replay state. The paired runner requires clean, quiescent, independently
+staged profiles before a new slot; [`restage`](paired.md#a-fresh-profile-for-every-slot)
+makes them for the same device and machine from a private master, and refuses
+one the org or its grants have moved past. A peer-RPC slot is still staged by hand.
+Never clone enrolled state to simulate multiple devices, and never run two copies at once.
 
 Pilot setup and reset costs before booking a block. A warm service/link,
 unrelated busy session and fixed background roster are candidates for reuse

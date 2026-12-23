@@ -8,7 +8,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isIPv4, isIPv6 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { canonicalize } from 'org-protocol';
+import { canonicalize, LISTING_GONE } from 'org-protocol';
 import { MachineRefSchema } from '../../../src/shared/machine/ref.ts';
 import { paths } from './scenarios.ts';
 import { verifyPin, type control } from './x2.ts';
@@ -46,14 +46,14 @@ const client = z.strictObject({...base,role:z.literal('client'),alias:z.string()
 const target = z.strictObject({...base,role:z.literal('target'),asInitiator:z.literal(true).optional()});
 export type Client = z.infer<typeof client>;
 export type Target = z.infer<typeof target>;
-type Manifest = Client | Target;
+export type Manifest = Client | Target;
 type Pair = Manifest['pair'];
-type Stage = {host:string;org:{id:string};orgGenesis:string};
+export type Stage = {host:string;org:{id:string};orgGenesis:string};
 
 export function check(ok:unknown):asserts ok {
   if (!ok) throw new Error('paired scratch binding refused');
 }
-function privatePath(file:string,dir=false) {
+export function privatePath(file:string,dir=false) {
   const s = lstatSync(file);
   check(isAbsolute(file) && file === realpathSync(file) && s.uid === process.getuid!() && (s.mode & 0o077) === 0 &&
     (dir ? s.isDirectory() : s.isFile() && s.nlink === 1));
@@ -129,14 +129,27 @@ export function identity(m:Manifest) {
   return m.pair;
 }
 
+// Synchronous org-protocol stateHash on the complete state.
+export const stateDigest = (state:unknown) => createHash('sha256').update(canonicalize(state)).digest('base64url');
+
+// The sessions a machine's earlier slots left listed at the hub (staging.ts carries them), this machine's own only.
+export function liveListings(raw:unknown,org:string,ref:string) {
+  const listings = z.record(z.string(),z.looseObject({record:z.looseObject({body:z.looseObject({
+    org:z.literal(org),machine:z.literal(ref),fields:z.looseObject({state:z.string()}),
+  })})})).parse(raw);
+  return Object.fromEntries(Object.entries(listings).filter(([,{record}]) => record.body.fields.state !== LISTING_GONE));
+}
+
+export type Profile = 'p'|'control'|'responder';
 // Only enrollment/registration at entry: no supervisor, app cache, layout, replay executable or symlinks.
-export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responder'='p') {
+// `root` is the scratch root, or a master snapshot (staging.ts), which is bound to no generation.
+export function checkProfile(m:Manifest,stage:Stage,role:Profile='p',root=m.roots.scratch) {
   try {
-    const {pair,roots} = m;
+    const {pair} = m;
     const actor = identity(m);
-    const p = join(roots.scratch,role);
-    privatePath(roots.scratch,true);
-    check(isDeepStrictEqual(readPrivate(join(roots.scratch,'binding.json')),{generation:pair.generation,role:m.role}));
+    const p = join(root,role);
+    privatePath(root,true);
+    if (root === m.roots.scratch) check(isDeepStrictEqual(readPrivate(join(root,'binding.json')),{generation:pair.generation,role:m.role}));
     privatePath(p,true);
     safeTree(p);
     const hub = 'https://' + stage.host;
@@ -147,10 +160,8 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
       name:z.string(),ref:z.string(),pub:z.string(),owners:z.union([z.literal('org'),z.array(z.string())]),
     }))})});
     const owned = (record:unknown,device?:string) => {
-      // Synchronous org-protocol stateHash on the complete state, before
-      // parsing a subset. The app can advance a stale anchor at startup.
-      const {state} = z.object({state:z.unknown()}).parse(record);
-      check(createHash('sha256').update(canonicalize(state)).digest('base64url') === pair.head);
+      // The complete state, before parsing a subset. The app can advance a stale anchor at startup.
+      check(stateDigest(z.object({state:z.unknown()}).parse(record).state) === pair.head);
       const {machines,members:roster} = members.parse(record).state;
       const owner = roster.find(item => item.id === pair.member);
       check(owner);
@@ -195,7 +206,8 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
       check(isDeepStrictEqual(readdirSync(join(p,'mawsd')),['endpoint']));
       z.object({ref:z.literal(actor.ref)}).parse(readPrivate(join(p,'machine.json')));
       const endpoint = join(p,'mawsd','endpoint');
-      const inert = ['org.json','enrollment.json','machine-key.json','grants.json','legacy.json','policy.json','records-authority.json'];
+      const inert = ['org.json','enrollment.json','machine-key.json','grants.json','legacy.json','policy.json','records-authority.json',
+        'listings.json','notified.json'];
       check(readdirSync(endpoint).every(name => inert.includes(name)));
       const read = (name:string) => readPrivate(join(endpoint,name+'.json'));
       z.object({state:z.literal('org-listed'),hub:z.literal(hub),org:z.literal(org),ref:z.literal(actor.ref),
@@ -212,6 +224,7 @@ export function checkProfile(m:Manifest,stage:Stage,role:'p'|'control'|'responde
       owned(head);
       privatePath(join(endpoint,'machine-key.json'));
       privatePath(join(endpoint,'grants.json'));
+      if (existsSync(join(endpoint,'listings.json'))) liveListings(read('listings'),org,actor.ref);
     }
     return p;
   } catch {

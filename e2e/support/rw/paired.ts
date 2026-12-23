@@ -188,6 +188,7 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     const scratch = join(m.roots.scratch,'run');
     mkdirSync(scratch,{mode:0o700});
     add(async () => rmSync(scratch,{recursive:true,force:true}));
+    writeFileSync(join(scratch,'pid'),String(process.pid),{mode:0o600}); // staging.ts: this slot has not ended
     const target = await remote(m,slot,add,config,org);
     let initiate:Parameters<typeof attachControl>[2];
     const producer = await target.attach(async start => {

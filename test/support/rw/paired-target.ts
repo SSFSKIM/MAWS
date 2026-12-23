@@ -1,4 +1,4 @@
-// Fixed operator-installed process, one slot, one private SSH stdin/stdout.
+// Fixed operator-installed process, one slot or one restage, one private SSH stdin/stdout.
 // There is no listening control service, shell verb or general file operation.
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -27,6 +27,7 @@ import { startPeerRpcMeter } from './peer-rpc-meter';
 import { NativeRoute } from './route';
 import { pressureHost } from './route-transfer';
 import { roster } from './scenarios';
+import { restageTarget } from './staging';
 import { control, fixture, type Binding } from './x2';
 
 declare const __PAIRED_PIN__:string;
@@ -62,6 +63,7 @@ async function start(payload:unknown,add:Add,python:string) {
   const scratch = join(m.roots.scratch,'run');
   mkdirSync(scratch,{mode:0o700});
   add(async () => rmSync(scratch,{recursive:true,force:true}));
+  writeFileSync(join(scratch,'pid'),String(process.pid),{mode:0o600}); // staging.ts: this slot has not ended
   const sminosHome = realpathSync(mkdtempSync('/tmp/mws-'));
   add(async () => rmSync(sminosHome,{recursive:true,force:true}));
   const claudeConfigDir = join(userData,'claude-config');
@@ -321,8 +323,13 @@ export async function serve() {
         const frame = envelope.parse(JSON.parse(line));
         check(frame.id === ++id);
         if (frame.op === 'close') return true;
-        if (!actor) {
-          check(frame.op === 'boot');
+        if (frame.op === 'restage') {
+          check(frame.id === 1);
+          const file = join(process.cwd(),'target.json');
+          check(readManifest(file,'target').pair.harness === __PAIRED_PIN__);
+          reply(restageTarget(file,join(process.cwd(),'maws'),frame.input));
+        } else if (!actor) {
+          check(frame.op === 'boot' && frame.id === 1);
           actor = await start(frame.input,add,python);
           if (actor.rpc) {
             // Leave room for admission, the trigger and X2's durable audit.

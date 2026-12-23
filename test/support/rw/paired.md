@@ -2,6 +2,7 @@
 
 This is a test harness for **already authorized, isolated staging devices**.
 It never signs in, enrolls, repairs or drops a machine, or changes a grant.
+Its one write to a staged profile is a fresh copy for each slot ([below](#a-fresh-profile-for-every-slot)).
 The Mac launches an unpackaged MAWS app. A different Mac or Linux account runs
 the pinned private mawsd, replay engine and X2 producer. SSH is a private
 fixture-control pipe only. No trace, recording, manifest or raw Playwright
@@ -43,7 +44,8 @@ Each target needs read-only access to the system load and swap counters:
   membership. Both actors must see the member as an owner of each selected
   machine. `owners: "org"` covers admins, not every member. A stand-in dev
   session won't work.
-* Each actor needs its own fresh 0700 canonical scratch root, e.g.
+* Each actor needs its own fresh 0700 canonical scratch root (after the first,
+  [`restage`](#a-fresh-profile-for-every-slot) makes them), e.g.
   `/private/tmp/rw-abcdef` on macOS or `/tmp/rw-abcdef` on Linux
   (suffix 6–20 letters, digits, hyphens or underscores). Its 0600
   `binding.json` is exactly `{"generation":"<32 lower hex>","role":"client"}`
@@ -59,7 +61,8 @@ Each target needs read-only access to the system load and swap counters:
     `mawsd/endpoint/` with its org-listed machine, current head and grants.
     Limit endpoint files to `machine-key.json`, `grants.json`, `org.json`,
     `enrollment.json`, `records-authority.json` and optional `legacy.json`
-    and `policy.json`. A fresh enrollment writes the authority marker before
+    and `policy.json`, plus the `listings.json` and `notified.json` that
+    `restage` carries from the slot before. A fresh enrollment writes the authority marker before
     its key and ledger. Keep it intact: its hub, org and recovery key must
     match the enrollment, pinned key and current head.
     Pending provisioning or retirement, sockets, existing hosts and locks
@@ -179,6 +182,71 @@ The profiles are enrolled at that hub: their registration, access, chain and
 endpoint records have to name its origin, org and genesis, as they otherwise
 name staging's. This harness neither creates nor removes the hub.
 
+## A fresh profile for every slot
+
+A slot uses up its profile, and preflight refuses a used one. Enroll once, take
+one private master snapshot per actor, and copy a new scratch root from it
+before every slot:
+
+```sh
+# Once per actor, from its pinned harness checkout, after enrollment and with nothing running over the profile.
+node --experimental-strip-types test/support/rw/restage.ts snapshot client /rig/private/client.json       # Mac client
+node --experimental-strip-types test/support/rw/restage.ts snapshot target "$HOME/.rw-paired/target.json" # target
+# Before every slot, on the client. It restages both actors.
+node --experimental-strip-types test/support/rw/restage.ts restage /rig/private/client.json
+```
+
+`snapshot` copies only the enrollment files out of the manifest's current root
+into `master-<role>/` beside the manifest, with a digest of every name, mode,
+size and byte. No app or daemon is ever given the master: a manifest cannot name
+it as a scratch root. `restage` checks that digest, copies the master into a new
+`/tmp/rw-…` root, writes the binding, runs preflight's own profile checks on the
+copy, then writes `pair.generation` and `roots.scratch` in the manifest. The
+target does the same in its fixed helper, over the runner's SSH channel; the
+command takes no path or program for it. Nothing changes on the client unless
+the target agreed, and a run that stopped between the two is put right by the
+next. The output is counts and fixed reasons, never an account, host or key.
+
+The old root is removed when this tool made it and its slot has ended: no process
+names it, and the runner whose pid it holds is gone. A slot still tearing down is
+given 45 s. An enrolled or hand-staged
+root is left for you to remove.
+
+`restage` stops, exit 1, rather than take an actor back:
+
+* **The org state moved** (or a grant, key or enrollment changed, or the profile
+  was signed out) since the snapshot. It reads this offline, from the profile the
+  last slot left, which holds the newest state that actor took from the hub. A
+  change no slot has seen yet fails the next slot's boot instead, before its
+  action, and the restage after that says why.
+* **A sign-in ends within 25 minutes**, or an admin member's org state is due for
+  its weekly signature, which the app would ask for in every fresh profile.
+* The master changed, a slot still runs, or the two manifests' pairs differ.
+
+Both are put right in the roots the manifests name now, never in the master. For an
+ended sign-in, sign in again with the app over each client profile (`p/` and any
+`control/` and `responder/`), quit it, and take the client's snapshot again with
+`replace` at the end. For a moved org state every profile must first hold the new
+one: a slot that failed at boot moved only the target, so open the app over each
+client profile until it has synced, and quit it. Then take both snapshots again
+with `replace`, which also writes the new `pair.head`.
+
+**What the copies share.** They are the same device and machine to the hub, one
+after another, never at once. What counts forward survives that: the hub draws
+connection generations; channel keys, epochs, nonces and operation ids are random
+per run; listing, endpoint and projects revisions take the clock and stay above
+what the hub shows; every slot has its own sminos store and project, so no signed
+log position is reused; the org state's high-water mark and the grant ledger's
+are in the snapshot, and the refusals above cover their moving. So keep each
+actor's clock from being set back. The one record that has to go forward is the
+target's `listings.json`: the hub keeps a session's listing until this machine
+withdraws it, and the daemon withdraws only what that file names. Without it every
+slot would leave its 20 sessions in the roster of all later ones. `restage`
+carries the live ones, with `notified.json`, and the next slot's daemon withdraws
+them during setup.
+
+A peer-RPC pair (`initiator`) also needs a one-use seat key, so `restage` refuses it.
+
 ## Check a staged profile offline
 
 From each clean harness checkout, supply `client` or `target` and that
@@ -261,16 +329,17 @@ pnpm exec playwright test -c e2e/rw.config.ts -g 'native slot'
 ```
 
 For the [small baseline](README.md#the-small-baseline) the slots come from
-`collect.ts small-schedule` and the header names `rw-small.1`. Between slots
-both actors are staged afresh, which this harness does not do; `restage`
-below stands for the operator's own step. A slot that exits nonzero is
-recorded as void or missing, and the run goes on.
+`collect.ts small-schedule` and the header names `rw-small.1` and its hub. A slot
+that exits nonzero is recorded as void, or missing if it was refused before its
+claim, and the run goes on. A refused `restage` stops the run. After fixing its
+reason start the same commands again: given the evidence directory, the plan holds
+only the slots not claimed yet.
 
 ```sh
 set -e
-node --experimental-strip-types test/support/rw/collect.ts small-schedule >/rig/private/plan.jsonl
+node --experimental-strip-types test/support/rw/collect.ts small-schedule /rig/private/evidence >/rig/private/plan.jsonl
 while IFS= read -r slot <&3; do
-  restage
+  node --experimental-strip-types test/support/rw/restage.ts restage /rig/private/client.json </dev/null
   RW_KEY="$(jq -r .key <<<"$slot")" RW_ORDINAL="$(jq -r .ordinal <<<"$slot")" \
   RW_MODE=paired RW_PAIRED_MANIFEST=/rig/private/client.json \
   RW_COLLECTION=0123456789abcdef0123456789abcdef RW_OUTPUT=/rig/private/evidence \
@@ -285,8 +354,8 @@ setup, measurement, audit and teardown time.
 
 Pilot a fresh `A/lost-reply:linux/relay/quick` separately. Use the actual
 catalog OS and path for each slot. Keep the collection constant across its
-schedule, never reuse a failed ordinal. Re-stage fresh profiles for the next
-slot; the operator owns the enrolled state, not the harness. The fixture
+schedule, never reuse a failed ordinal. Restage before the next
+slot; the operator owns the enrollment and its masters. The fixture
 closes its apps, pressure origin, producer and owned daemon/hosts and removes
 its run directories. On disconnect the SSH helper also stops on EOF or its
 15-minute lifetime (25 minutes for RPC, including post-timeout audit). Treat teardown failure as an invalid run; inspect only
