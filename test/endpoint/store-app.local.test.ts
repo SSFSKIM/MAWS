@@ -178,7 +178,8 @@ describe.skipIf(!existsSync(MAWSD))('the app’s store client on the hub’s loc
     await until(() => task(app, t)?.state === 'done', 'the task done', 60_000);
     await until(() => kept(app)!.acts.length === 0, 'the act forgotten', 60_000);
     expect(app.store.held().untold).toEqual([]);
-    expect(t.acts()).toEqual([`${JSON.stringify(line)}\n`]);
+    const [{ press, ...act }] = t.acts().map((text) => JSON.parse(text) as { press: { at: string } }) as [{ press: { at: string } }];
+    expect([act, new Date(press.at).toISOString()]).toEqual([line, press.at]); // the line, and the time the hub recorded its press (H8's T7)
     expect(task(app, t)!.outcomes).toMatchObject([{ kind: 'done', text: line.text }]);
 
     expect(app.asked.filter((a) => a.includes(own.ref))).toEqual([]);

@@ -87,6 +87,18 @@ describe('cardOf', () => {
     expect(cardOf(reads({ closed: at(11, true), marks: { board: null, closed: mark(1), tasks: {} } }), 't1'), 'a closed task, not current').toMatchObject({ current: false, links: true });
   });
 
+  it('says a line may name the deferral shown (H8’s T7) only from a read that says set 12 and `namesDeferral`, of the open connection’s generation', () => {
+    const at = (set: number, namesDeferral?: true): BoardRead => ({ ok: true, board: { v: 1, seq: 3, set, tasks: [T1] }, ...(namesDeferral && { namesDeferral }) });
+    const marks = { board: mark(1), closed: null, tasks: {} };
+    const fresh = reads({ board: at(12, true), marks });
+    expect(cardOf(fresh, 't1')).toMatchObject({ namesDeferral: true });
+    expect(chosenOf({ ...fresh, taskTrouble: {} }, 't1')).toMatchObject({ namesDeferral: true });
+    expect(cardOf(reads({ board: at(12), marks }), 't1'), 'a daemon of before H8').not.toHaveProperty('namesDeferral');
+    expect(cardOf(reads({ board: at(11, true), marks }), 't1'), 'an older sminos').not.toHaveProperty('namesDeferral');
+    expect(chosenOf({ ...fresh, live: 2, taskTrouble: {} }, 't1'), 'a read of a connection gone').not.toHaveProperty('namesDeferral');
+    expect(cardOf(reads({ tasks: { t1: { ok: true, seq: 4, task: T1, set: 12, namesDeferral: true } }, marks: { board: null, closed: null, tasks: { t1: mark(2) } } }), 't1')).toMatchObject({ namesDeferral: true });
+  });
+
   it('is null where no read carries the task; a read not had, and a task read that found none, carry nothing', () => {
     expect(cardOf(reads({ board: listed(3, [T1]), marks: { board: mark(1), closed: null, tasks: {} } }), 't404')).toBeNull();
     expect(cardOf(reads({ board: UNREAD, closed: UNREAD, tasks: { t1: { ok: true, task: null } } }), 't1')).toBeNull();

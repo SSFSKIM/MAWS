@@ -28,7 +28,7 @@ import { DropdownMenu, Tabs } from 'radix-ui';
 import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 import { copyBehind, type PartCopy, type StoreMachine } from '@shared/store-host/host';
 import { TASK_MARK } from '@shared/task-board/counts';
-import { setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-board/model';
+import { actedAt, setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import { refOfKey } from '@shared/task-board/presses';
 import { BOARD_CLASSES, changedAt, CLOSED_SORTS, OPEN_SORTS, openSortOf, optionsOf, type BoardFilters, type BoardView, type ClosedSort, type OpenSort } from '@shared/task-board/view';
 import { listView, type Heading, type StubRow, type TaskRow } from './list-view';
@@ -336,7 +336,7 @@ function ClosedSecond({ task, now, mac = null }: { task: BoardTask; now: number;
         {joined([task.closed === null ? null : closedHowOf(task.closed), projectOf(task), askerName(task)])}
       </span>
       <span data-task-age="" className="ml-auto flex-none whitespace-nowrap tabular-nums">
-        {joined([W.createdAge(ageOf(task.createdAt, now)), task.closed === null ? null : W.closedAge(ageOf(task.closed.at, now))])}
+        {joined([W.createdAge(ageOf(task.createdAt, now)), task.closed === null ? null : W.closedAge(ageOf(actedAt(task.closed), now))])}
       </span>
     </span>
   );

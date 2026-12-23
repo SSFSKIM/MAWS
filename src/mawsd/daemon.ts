@@ -454,8 +454,8 @@ export async function startDaemon(options: DaemonOptions): Promise<RunningDaemon
     (line) => log(`[task store] ${line}`),
   );
   // The hosted store's H4 (question-seam.ts, QS2): the question kind, over the sheet watch's sminos home, only where
-  // `MAWS_QUESTION_STORE` asks for it (off at landing)
-  const question = questionExtras({ ensure: (reason) => spine.ensure(reason) }, sheetHome, env, log);
+  // `MAWS_QUESTION_STORE` asks for it, or asked for it in this profile once (off at landing)
+  const question = questionExtras({ ensure: (reason) => spine.ensure(reason) }, { home: sheetHome, profile: profileDir }, env, (line) => log(`[question store] ${line}`));
   // The hosted store's H5 (message-seam.ts, MS2): the message kind, only where `MAWS_MESSAGE_STORE` asks for it, or asked
   // for it in this profile once (off at landing)
   const message = messageExtras({ profile: profileDir, spine: { ensure: (reason) => spine.ensure(reason) } }, env, (line) => log(`[message store] ${line}`));

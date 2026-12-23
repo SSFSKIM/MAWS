@@ -2,10 +2,9 @@
 
 `set/` is doperpowers' `sminos/types/tasks/`, the published set of the Task Board (contracts X1, X2, X3 and X6 of
 `docs/doperpowers/specs/2026-11-27-task-board-design.md`), copied whole and byte for byte from the merge commit of
-doperpowers pull request #792, the set's version 11 (the Task Board's B9, M1: a file a task's body or an agent's comment
-links, copied to the board as `tasks/files/<id>.linked`, its record in `links`, and `examples/links.json`, the table of
-the writer's reading; on the Task Board's B10, M1's version 10, what became of a notice, of which MAWS reads nothing yet;
-after B8's versions 8 and 9). The gate's runners have no sminos to read it from. Its own `README.md` says what each
+doperpowers pull request #968, the set's version 12 (the hosted store's H6, doperpowers #723: the time an act was pressed,
+`press`, on a line and on each record the act makes; the deferral a `defer` and an `undefer` were drawn over; and `sminos
+task kept`, of which MAWS reads nothing yet; after B9's version 11, B10's 10 and B8's 8 and 9). The gate's runners have no sminos to read it from. Its own `README.md` says what each
 file is. MAWS's model of the board (`src/shared/task-board/model.ts`), the check of a door line
 (`src/shared/task-board/lines.ts`) and the test's stand-in for the board's verbs (`test/support/fake-sminos-board.mjs`)
 are held to it by tests that walk its directories (`src/shared/task-board/*.test.ts`,
@@ -15,7 +14,7 @@ moves.
 
 | Set | doperpowers merge commit | the release that published it | set version | digest |
 |---|---|---|---|---|
-| `set/` | `12430dd0b32e53d0f2db7a79e6e525b991d61176` (pull request #792) | sminos 1.94.0, task 0.8.0 | 11 | `a39d8ca5b04093714a0038407e6a338de11200299b820c0d28cdf4231ad6cd03` |
+| `set/` | `4aa97b7cb91e54b8098a3f618418030dbd8fd5ad` (pull request #968) | sminos 1.132.0, task 0.8.1 | 12 | `ced5bb212cb806b1c46115e67a35da1d8c39a155635385fac187b0b96b799c74` |
 
 A rig that runs the installed sminos holds it to the set's version (a reader's `set`) and to this digest (its plugin's
 `types/tasks/MANIFEST.json`), never to a plugin's version: a later release may change only help text and ship the same

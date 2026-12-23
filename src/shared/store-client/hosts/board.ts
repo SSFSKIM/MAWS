@@ -12,7 +12,7 @@ import type { AttachedFileLoad } from '@shared/attached-files/host';
 import type { AttachedKind } from '@shared/attached-files/kinds';
 import type { SealedFrameHost } from '@shared/sealed-frame/host';
 import { boardOfCopy, type CopiedBoard } from '@shared/task-board/copied';
-import { BoardActLineSchema, setTakesDefer, setTakesDismiss, setTakesReopen, type BoardActLine } from '@shared/task-board/model';
+import { BoardActLineSchema, setNamesDeferral, setTakesDismiss, setTakesReopen, type BoardActLine } from '@shared/task-board/model';
 import type { PartCopy, StorePress } from '@shared/store-host/host';
 import { TASK_PRESS_ACTS } from '@shared/task-store/acts';
 import type { StoreBoardHost } from '../../../renderer/src/task-board/host';
@@ -89,7 +89,7 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
       return takesAct('reopen', setTakesReopen);
     },
     get takesDefer() {
-      return takesAct('defer', setTakesDefer);
+      return takesAct('defer', setNamesDeferral); // H8's T7: a press waits, so it names the deferral its card showed
     },
     get takesDismiss() {
       return takesAct('dismiss', setTakesDismiss);

@@ -444,6 +444,7 @@ export class Endpoint implements EndpointModule {
               recordOf: (session) => this.rl10.members.recordOf(session),
               get: (session) => this.rl10.members.get(session),
               sessions: () => this.rl10.members.sessions(),
+              appSessionId: (session) => this.rl10.members.appSessionId(session), // H8: the MAWS session a task's target runs as
               onSeen: (listener) => this.rl10.members.onSeen(listener),
             },
             // the guarded read, as Fleet View's reader has it: a head, certificates or org that moved unbinds what was read
@@ -471,8 +472,10 @@ export class Endpoint implements EndpointModule {
               get: (session) => this.rl10.members.get(session),
               recordOf: (session) => this.rl10.members.recordOf(session),
               linked: () => this.rl10.members.linked(),
+              appSessionId: (session) => this.rl10.members.appSessionId(session), // H8: the MAWS session its keeper runs as
               onSeen: (listener) => this.rl10.members.onSeen(listener),
             },
+            kept: { read: () => this.#state?.sheetSessions() ?? null, write: (sheets) => this.#state?.setSheetSessions(sheets) },
             machineOwners: () => this.#ownersRead(),
             // M4: `stage` reads the binding the standing check reads, and a press's lines are stamped by the device's class
             bindings: options.sheetBindings ?? NO_SHEET_BINDINGS,
@@ -1193,7 +1196,11 @@ export class Endpoint implements EndpointModule {
         if (owner === 'machine' && message.name === 'sheet.changed') this.#sheetKeeper(message.payload); // C8 (N21)
         this.calls.event(owner, message); // P5 O7 M6: a record moved under an `each-session` call in flight
         // U9: a lane B session's listing follows its record (archived, its title)
-        if (owner === 'machine' && message.name === 'session.changed') void this.rl10.members.recordChanged((message.payload as { record?: unknown } | null)?.record);
+        if (owner === 'machine' && message.name === 'session.changed') {
+          const record = (message.payload as { record?: unknown } | null)?.record;
+          void this.rl10.members.recordChanged(record);
+          this.#question?.sessionChanged(record); // H8: whether a sheet's session is archived
+        }
         // ticket 851 (R4-6): a prestart's pin hidden, committed or ended: its sminos member held, processed or dropped
         if (owner === 'engine-host' && message.name === 'engine.prestart') this.rl10.members.prestart(message.payload).catch((error: unknown) => log(`endpoint: a prestart's word was not taken: ${(error as Error).message}`));
         // ticket 851 (M4's review, finding 1): the engine host's start-up adoptions ended: the pins its hidden set left out settle

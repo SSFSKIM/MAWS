@@ -200,7 +200,7 @@ describe('taskRecord (T3)', () => {
   });
 
   it('raises the projection for the linked copies a record names, and for every task being a record (T6)', () => {
-    expect(TASK_PROJECTION).toBe(3);
+    expect(TASK_PROJECTION).toBe(4);
   });
 
   it('cuts a blocking task’s title of 200 characters outside the basic plane between characters, in its line and its stub', () => {
