@@ -8,7 +8,7 @@
 // Linux's watch tree and on macOS's FSEvents alike; (g) to (i) drive a watcher by hand and hold the interleaving open
 // through the service's test hook.
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -184,6 +184,19 @@ describe('a transcript the engine moves keeps its readers', { timeout: 30_000 },
     }
   });
 
+  it('(d) after each move fs.subagentsChanged names each of the session’s agents at its new path', async () => {
+    await addParent();
+    const fs = await start();
+    await fs.bind([{ sessionId: PARENT, appSessionId: APP }]);
+    expect((await fs.subagents(APP)).agents.map((agent) => agent.transcriptPath)).toEqual([agentPathAt(HOME)]);
+
+    for (const { from, to, uuid, content } of MOVES) {
+      await move(PARENT, from, to, user(`p-${uuid}`, '5fe8e26b-1f38-4083-8117-f064a4b1dd85', to, content));
+      await expect.poll(() => events('fs.subagentsChanged').at(-1)?.agents.map((agent) => agent.transcriptPath), { timeout: 5_000 }).toEqual([agentPathAt(to)]);
+      expect((await fs.subagents(APP)).agents.map((agent) => agent.transcriptPath)).toEqual([agentPathAt(to)]);
+    }
+  });
+
   // macOS: FSEvents starts its stream after `fs.watch` returns and reports nothing written in its first milliseconds
   // (watcher.ts's header); a move made then is found by the settle rescan alone.
   it.skipIf(process.platform !== 'darwin')('(f) a move made inside the watcher’s settle time, right after the service starts, is still found', async () => {
@@ -328,6 +341,29 @@ describe('a transcript the engine moves keeps its readers', { timeout: 30_000 },
     await fs.scan([]);
     expect(removed()).toEqual([{ sessionId: S1, appSessionId: APP }]);
     expect(fs.state().sessions).toBe(0);
+  });
+
+  it('(n) a follow of a session main knows and the host never listed reads once a look finds its transcript', async () => {
+    const manual = manualWatch();
+    const fs = await start(manual.watch);
+    await fs.bind([{ sessionId: S1, appSessionId: APP }]);
+    expect(await fs.eventsSnapshot(APP, null)).toEqual({ events: [], complete: true }); // follows a transcript not seen yet
+    const at = await fixture.addTranscript(WORKTREE, S1, rowsOf([user('u1', null, WORKTREE, 'one')]));
+    await mkdir(join(fixture.paths.projects, slugOf(HOME)), { recursive: true });
+    const targetListed = deferred();
+    hold = async (point, detail) => {
+      if (point !== 'listing') return;
+      if (detail === slugOf(HOME)) return targetListed.resolve();
+      await targetListed.promise;
+      await sleep(200);
+      await renameFiles(S1, WORKTREE, HOME); // missed by the listing at both ends
+    };
+    const { size, mtimeMs } = statSync(at);
+    await fs.scan([{ sessionId: S1, appSessionId: APP, size, mtimeMs }]);
+    hold = null;
+    expect(removed()).toEqual([]);
+    await expect.poll(() => lastState(APP)?.leafUuid, { timeout: 5_000 }).toBe('u1');
+    expect(locators[0]!()).toBe(transcriptAt(HOME, S1));
   });
 
   it('(o) a move while the agents’ first walk is in flight leaves the agent’s follow and its listing at the new path', async () => {

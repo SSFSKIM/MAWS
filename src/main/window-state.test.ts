@@ -19,6 +19,15 @@ describe('window state validation', () => {
     expect(restoreWindowState(saved(offscreen), [PRIMARY], PRIMARY)).toEqual(saved(CENTRED));
   });
 
+  it('accepts bounds overlapping a display by 64 px and rejects 63', () => {
+    const overlapping = (px: number) => ({ x: PRIMARY.width - px, y: 100, width: 800, height: 600 });
+    expect(restoreWindowState(saved(overlapping(64)), [PRIMARY], PRIMARY).bounds).toEqual(overlapping(64));
+    expect(restoreWindowState(saved(overlapping(63)), [PRIMARY], PRIMARY).bounds).toEqual(CENTRED);
+    const lowEdge = (px: number) => ({ x: 100, y: 25 + 920 - px, width: 800, height: 600 });
+    expect(restoreWindowState(saved(lowEdge(64)), [PRIMARY], PRIMARY).bounds).toEqual(lowEdge(64));
+    expect(restoreWindowState(saved(lowEdge(63)), [PRIMARY], PRIMARY).bounds).toEqual(CENTRED);
+  });
+
   it('keeps the maximized flag when the bounds had to be replaced', () => {
     const offscreen = { x: 5000, y: 3000, width: 1200, height: 800 };
     expect(restoreWindowState(saved(offscreen, { maximized: true }), [PRIMARY], PRIMARY)).toEqual(saved(CENTRED, { maximized: true }));

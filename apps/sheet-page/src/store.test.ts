@@ -169,6 +169,26 @@ describe('a moved conversation’s sheet (C8)', () => {
   const kept = (session: string, keeper: string): SheetSummary => ({ ...summary(session, 1), keeper });
   const keptModel = (seq: number, keeper: string): SheetModel => ({ ...model(seq, X), keeper, keeperGen: 1 });
 
+  it('a tab at the keeper’s address rereads on a change of the storage session, and one at the storage session on a change naming the keeper', async () => {
+    const atY = harness();
+    atY.store.show(Y);
+    atY.store.changed(X, kept(X, Y)); // before any model: the summary's keeper names the address
+    expect(atY.pending.map((read) => read.session)).toEqual([Y, Y]);
+    await atY.answer(0, { ok: true, model: keptModel(1, Y), door: DOOR });
+    await atY.answer(1, { ok: true, model: keptModel(1, Y), door: DOOR });
+    const asked = atY.pending.length;
+    atY.store.changed(X, kept(X, Y)); // a model held: the storage session's change
+    expect(atY.pending.slice(asked).map((read) => read.session)).toEqual([Y]);
+    atY.store.changed(Y, null); // no record under the keeper's own name: nothing to read
+    expect(atY.pending).toHaveLength(asked + 1);
+
+    const atX = harness();
+    atX.store.show(X);
+    await atX.answer(0, { ok: true, model: keptModel(1, Y), door: DOOR });
+    atX.store.changed(X, kept(X, Y));
+    expect(atX.pending.map((read) => read.session)).toEqual([X, X]);
+  });
+
   it('a tab at the successor showing its own record hears the adoption of the storage session’s that comes before the read its removal started answers none', async () => {
     const { store, pending, answer } = harness();
     store.show(Y);

@@ -301,14 +301,17 @@ describe('the relay', () => {
 
   // what was checked against one engine is that engine's: the app sees only the daemon, so it cannot hold a replacement
   // engine's boundary itself (panel scalpel-1#1)
-  it('a peer checked under the session\'s engine is never relayed once that engine is replaced, even while its connect is still retrying', async () => {
+  it.each([
+    ['replaced by another', NEXT_ENGINE],
+    ['gone', null],
+  ])('a peer checked under the session\'s engine is never relayed once that engine is %s, even while its connect is still retrying', async (_, next) => {
     const addon = fakeAddon();
     const { sockets, appDir } = stand({ addon, relayConnectWaitMs: 2000 });
     sockets.target(appDir); // the app's socket for A does not listen yet: the relay's connect retries
     sockets.engineProcess(A, ENGINE);
     const client = engineClient(sockets.ensure(A)!, Buffer.from('OLD_ENGINE'));
     await until(() => addon.peerReads > 0); // checked against ENGINE and let in
-    sockets.engineProcess(A, NEXT_ENGINE);
+    sockets.engineProcess(A, next);
     const app = appSocket(appDir, A);
     await app.listening;
     await until(() => client.closed() || app.heard().length > 0);
