@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
+import { own } from '../../../test/support/rw/leftovers';
 import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
 import { endpointEnv, hardware, outputDigest, preflight, routeFailure, downOnly, type Client, type Hardware } from '../../../test/support/rw/paired';
 import { streamMarkers, type Cell } from '../../../test/support/rw/scenarios';
@@ -111,7 +112,7 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       writeFileSync(join(host.claudeConfigDir,'.claude.json'),JSON.stringify({
         hasCompletedOnboarding:true,projects:{[cwd]:{hasTrustDialogAccepted:true}},
       }));
-      const clientHome = scene ? mkdtempSync('/tmp/mws-') : host.sminosHome;
+      const clientHome = scene ? own(mkdtempSync('/tmp/mws-')) : host.sminosHome;
       if (scene) clean.push(async () => rmSync(clientHome,{recursive:true,force:true}));
       const devOrg = scene && route ? scene.devOrgDir(route.direct) : null;
       let responder: MawsLaunch | undefined;

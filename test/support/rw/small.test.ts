@@ -405,17 +405,19 @@ test('a call takes whole rounds in order, finishing a stopped one first', () => 
 
 type End=Partial<Awaited<ReturnType<Parameters<typeof runSlots>[1]['run']>>>;
 /** A call over the round's first six slots on a clock of its own: 3 minutes a slot, and the Mac's load as `load` has it. */
-async function call(minutes:number,ends:End[],{load=()=>0}:{load?:(now:number)=>number}={}) {
+async function call(minutes:number,ends:End[],{load=()=>0,sweeps=[]}:{load?:(now:number)=>number;sweeps?:{ended?:string[];left?:string[]}[]}={}) {
   let now=0;
   const ran:string[]=[], said:string[]=[];
+  let swept=0;
   const outcome=await runSlots(smallSchedule().slice(0,6),{minutes,now:()=>now,say:line=>{ said.push(line); },
     load:()=>load(now),sleep:async ms=>{ now+=ms; },
+    clear:async()=>({ended:[],left:[],...sweeps[swept++]}),
     run:async item=>{
       ran.push(item.key);
       now+=3*60_000;
-      return {line:item.key,fault:false,refused:false,load:false,...ends[ran.length-1]};
+      return {line:item.key,fault:false,refused:false,load:false,cleanup:false,...ends[ran.length-1]};
     }});
-  return {...outcome,ran:ran.length,said,now};
+  return {...outcome,ran:ran.length,said,now,swept};
 }
 const fault={fault:true}, loaded={load:true};
 
@@ -452,15 +454,47 @@ test('two slots in a row lost to load end the call, and a load void is no answer
   expect(await call(600,[loaded,fault,loaded])).toMatchObject({faults:1,exit:3,ran:3});
 });
 
+test('no slot starts beside what another left running, and a failed cleanup ends the call', async () => {
+  // Asked before the first slot, for a call that was killed, and after each one.
+  expect(await call(600,[])).toMatchObject({exit:0,ran:6,swept:7});
+  const ended=await call(600,[],{sweeps:[{},{ended:['12 mawsd /tmp/mrb-abc123']}]});
+  expect(ended).toMatchObject({exit:0,ran:6});
+  expect(ended.said).toContain('ended what the last slot left running: 12 mawsd /tmp/mrb-abc123');
+  const resumed=await call(600,[],{sweeps:[{left:['12 mawsd /tmp/mrb-abc123']}]});
+  expect(resumed).toMatchObject({faults:0,exit:1,ran:0});
+  expect(resumed.said.at(-1)).toMatch(/stopped: still running from the last slot: 12 mawsd.*6 slots/);
+  expect(await call(600,[],{sweeps:[{},{},{left:['7 zsh /tmp/mrb-abc123']}]})).toMatchObject({exit:1,ran:2});
+  const unclean=await call(600,[{},{cleanup:true}]);
+  expect(unclean).toMatchObject({faults:0,exit:1,ran:2,swept:3});
+  expect(unclean.said.at(-1)).toMatch(/stopped: .*cleanup failed.*4 slots/);
+});
+
+test('a slot measured beside another run\'s processes says so', () => {
+  const dir=staged(isolated), key='A/stop:macos/relay/quick';
+  const facts=smallWitness(dir,slot(collection,key,0),'["41 MAWS /tmp/mws-abc123"]').facts();
+  expect(smallWitness(dir,slot(collection,key,0),'[]').facts()).toEqual({started:false});
+  record(dir,key,0,{more:{...facts,started:true}},undefined,isolated);
+  record(dir,key,1,{},undefined,isolated);
+  record(dir,key,2,{valid:false,more:{...facts,window}},undefined,isolated);
+  const cells=smallReport(dir,isolated).cells;
+  const beside=['41 MAWS /tmp/mws-abc123'];
+  expect(cells.find(c=>c.key===key)).toMatchObject({measured:2,beside:[{ordinal:0,processes:beside},{ordinal:2,processes:beside}]});
+  expect(cells.find(c=>c.key!==key)).toMatchObject({beside:[]});
+});
+
 test('how a slot ended: a failed action and a loaded Mac are results, a slot with neither is the harness\'s fault', () => {
   const dir=staged(isolated);
   const end=(key:string,ordinal=0)=>slotEnd(dir,slot(collection,key,ordinal));
   const keys=smallRoster.map(c=>c.key);
-  expect(end(keys[0])).toEqual({end:'refused before its claim',fault:true,refused:true,load:false});
+  expect(end(keys[0])).toEqual({end:'refused before its claim',fault:true,refused:true,load:false,cleanup:false});
   record(dir,keys[0],0,{},undefined,isolated);
   expect(end(keys[0])).toMatchObject({end:'ok',fault:false,load:false});
   record(dir,keys[1],0,{more:{started:true,route:'link down'}},{...trial(cellOf(keys[1]),0,900),outcome:'failed'},isolated);
   expect(end(keys[1])).toMatchObject({end:'failed, link down',fault:false});
+  record(dir,keys[1],1,{more:{started:true,cleanup:'failed'}},{...trial(cellOf(keys[1]),1,900),outcome:'failed'},isolated);
+  expect(end(keys[1],1)).toMatchObject({end:'failed, cleanup failed',fault:false,cleanup:true});
+  record(dir,keys[1],2,{valid:false,load:{...quiet,valid:false},more:{started:true,cleanup:'failed'}},{...trial(cellOf(keys[1]),2,900),outcome:'failed'},isolated);
+  expect(end(keys[1],2)).toMatchObject({end:'void: load on the Mac, cleanup failed',load:true,cleanup:true});
   record(dir,keys[2],0,{valid:false,load:{...quiet,valid:false}},undefined,isolated);
   expect(end(keys[2])).toMatchObject({end:'void: load on the Mac',fault:false,load:true});
   for (const [i,more,reason,fault] of [[3,{started:false,quiet:false},'no quiet admission',false],

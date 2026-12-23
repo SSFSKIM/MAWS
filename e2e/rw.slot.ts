@@ -43,7 +43,7 @@ test('RW1 native slot',async () => {
   const watch = loadWindow(()=>beginLoad(peers));
   const timing = phases();
   let verified = false;
-  const small = header.version===smallVersion ? smallWitness(RW_OUTPUT,reserved) : undefined;
+  const small = header.version===smallVersion ? smallWitness(RW_OUTPUT,reserved,process.env.RW_BESIDE) : undefined;
   const entry = {
     ...reserved,timing,diagnostics:(d:typeof facts[number])=>{facts.push(d);},
     hardware(observed:unknown) {

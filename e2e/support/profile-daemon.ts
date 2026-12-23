@@ -39,6 +39,7 @@ import { supervisorEnv } from '@shared/host/detached-transport';
 import { reachMachine, type MachineLink } from '../../src/mawsd/machine-client';
 import { writeReplayEngine } from '../../test/support/replay-engine';
 import { writeScratchShellHome } from '../../test/support/shell-home';
+import { own } from '../../test/support/rw/leftovers';
 import { REPO_ROOT } from './launch';
 import { endProfileProcesses } from './processes';
 import { launchEnvironment } from './scratch-env';
@@ -87,7 +88,7 @@ export async function startProfileDaemon(opts: ProfileDaemonOptions): Promise<Pr
   const script = join(root, 'out', 'main', 'mawsd.js');
   expect(existsSync(script), `the build at ${root} has out/main/mawsd.js (scripts/e2e-build.sh plain)`).toBe(true);
   const electron = electronBinary(root);
-  const sminosHome = mkdtempSync('/tmp/mws-'); // short, as launchMaws makes it, so a bridge's socket path fits 103 bytes
+  const sminosHome = own(mkdtempSync('/tmp/mws-')); // short, as launchMaws makes it, so a bridge's socket path fits 103 bytes
   const base: Record<string, string> = { ...launchEnvironment(process.env, userData, sminosHome) };
   const claudeConfigDir = base.CLAUDE_CONFIG_DIR!;
   if (!opts.keepConfigHome) rmSync(claudeConfigDir, { recursive: true, force: true });

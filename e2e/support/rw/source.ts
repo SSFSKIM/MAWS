@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { own } from '../../../test/support/rw/leftovers';
 import { startProducer, verifyPin, type Binding } from '../../../test/support/rw/x2';
 import { REPO_ROOT } from '../launch';
 
@@ -31,7 +32,7 @@ export function scratchHome(root:string, name:string) {
 
 export async function isolated<T>(body:(root:string, input:ReturnType<typeof sources>)=>Promise<T>) {
   const input = sources();
-  const root = realpathSync(mkdtempSync('/tmp/mrb-'));
+  const root = own(realpathSync(mkdtempSync('/tmp/mrb-')));
   const env = { ...process.env };
   try {
     for (const name of Object.keys(process.env)) {

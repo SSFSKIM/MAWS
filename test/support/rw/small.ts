@@ -25,13 +25,15 @@ export const unclaimed=(dir:string,collection:string)=>
 
 const interventions=['retries','stalls','flaps','disruptions','retypes','clicks'] as const;
 const read=(file:string):unknown=>JSON.parse(readFileSync(file,'utf8'));
-type Sidecar={valid?:boolean;window?:unknown;load?:{valid?:boolean};started?:boolean;quiet?:false;route?:string;cleanup?:string;facts?:{reader?:string}[]};
+type Sidecar={valid?:boolean;window?:unknown;load?:{valid?:boolean};started?:boolean;quiet?:false;route?:string;cleanup?:string;beside?:string[];facts?:{reader?:string}[]};
 
 // The writer's half, which X1's slots do not use. A finished attempt is on disk before the checks and the teardown after
 // it can throw. One that did not succeed is the measurement: only its load window can still void it, and a paired
-// window's host samples arrive only while the fixture channel is alive, so a lost channel stays a void.
-export function smallWitness(dir:string,s:ReturnType<typeof slot>) {
-  const facts:{started:boolean;quiet?:false;route?:string;cleanup?:'failed'}={started:false};
+// window's host samples arrive only while the fixture channel is alive, so a lost channel stays a void. `beside` is the
+// one-Mac runner's list of other runs' processes that were there when the slot began.
+export function smallWitness(dir:string,s:ReturnType<typeof slot>,beside='[]') {
+  const others=JSON.parse(beside) as string[];
+  const facts:{started:boolean;quiet?:false;route?:string;cleanup?:'failed';beside?:string[]}={started:false,...(others.length>0 && {beside:others})};
   let failed=false;
   return {
     slot:{
@@ -62,15 +64,16 @@ function why(record:Sidecar,host:{target?:{valid?:boolean}}|null) {
 
 /** How a slot of a one-Mac run ended. A fault is the harness's: neither the product's result nor the Mac's load. */
 export function slotEnd(dir:string,s:ReturnType<typeof slot>) {
-  if (!existsSync(sidecar(dir,s))) return {end:'refused before its claim',fault:true,refused:true,load:false};
+  if (!existsSync(sidecar(dir,s))) return {end:'refused before its claim',fault:true,refused:true,load:false,cleanup:false};
   const record=read(sidecar(dir,s)) as Sidecar;
+  const cleanup=!!record.cleanup, unclean=cleanup && 'cleanup failed';
   if (record.valid!==true) {
     const reason=why(record,null);
     const load=['no quiet admission','load on the Mac'].includes(reason);
-    return {end:'void: '+reason,fault:!load,refused:false,load};
+    return {end:['void: '+reason,unclean].filter(Boolean).join(', '),fault:!load,refused:false,load,cleanup};
   }
   const [{outcome}]=read(pathOf(dir,s)) as [{outcome:string}];
-  return {end:[outcome,record.route].filter(Boolean).join(', '),fault:false,refused:false,load:false};
+  return {end:[outcome,record.route,unclean].filter(Boolean).join(', '),fault:false,refused:false,load:false,cleanup};
 }
 
 const settings={
@@ -88,7 +91,7 @@ export function smallReport(dir:string,raw:unknown) {
   const cells=smallRoster.map(cell=>{
     const run:Attempt[]=[], failed:{ordinal:number;outcome:string;reader?:string;route?:string;cleanup?:string}[]=[], missing:number[]=[];
     const invalid:{ordinal:number;reason:string;started:boolean|null;outcome:string|null;route?:string;violations:Record<string,number>}[]=[];
-    const withheld:number[]=[], readers:string[]=[];
+    const withheld:number[]=[], readers:string[]=[], beside:{ordinal:number;processes:string[]}[]=[];
     const switching=cell.scene.id.endsWith('/switch');
     for (let ordinal=0;ordinal<cell.count;ordinal++) {
       const s=slot(header.collection,cell.key,ordinal);
@@ -106,6 +109,7 @@ export function smallReport(dir:string,raw:unknown) {
       const attempt=trials && readAttempt(cell,ordinal,trials[0],header.collection);
       requireEvidence(!attempt || header.kind!=='hardware' || !Object.values(attempt.hops).includes('standin'),'simulated hop');
       const {started,route,cleanup}=record;
+      if (record.beside) beside.push({ordinal,processes:record.beside});
       requireEvidence(!route || (attempt && attempt.outcome!=='ok'),'failed route without its failed attempt');
       if (record.valid!==true) {
         invalid.push({ordinal,reason:why(record,host),started:started ?? null,outcome:attempt?.outcome ?? null,
@@ -140,7 +144,7 @@ export function smallReport(dir:string,raw:unknown) {
     const all:Partial<ReturnType<typeof figures>> & Pick<ReturnType<typeof figures>,'metrics'>=
       switching && sides.length>1 ? {metrics:{}} : figures(run);
     return {
-      key:cell.key,planned:cell.count,measured:run.length,failed,invalid,missing,withheld,
+      key:cell.key,planned:cell.count,measured:run.length,failed,invalid,missing,withheld,beside,
       ...(switching && {reader,sides:Object.fromEntries(sides.map(side=>[side,figures(run.filter((_,i)=>readers[i]===side))]))}),
       ...all,
     };

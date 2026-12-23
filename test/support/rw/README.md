@@ -502,8 +502,14 @@ Elsewhere, `scripts/rw-small.sh <dir> --rounds <n> --minutes <n>` runs the same 
 - **Load.** The one Mac's quiet admission and Rule B window decide each slot, with the app, the host and the 20
   sessions all on it.
   Before a slot is claimed the runner waits for a load under 5, while that costs no slot.
+- **Leftovers.** A slot that hits its time limit runs no teardown, and its daemons outlive Playwright. So a slot writes
+  each scratch root it makes into `evidence/running`, and before the next one starts the runner ends every process that
+  names one of those roots (or was started with that ledger) and removes them. A process it cannot end stops the
+  call, which says which, and so does a slot whose own cleanup failed (`cleanup failed` in its line). A call killed
+  half-way leaves the ledger, and the next call does this first. Other runs on the Mac use the same `/tmp` prefixes:
+  theirs are never ended, only counted in the slot's line and listed in its cell's `beside`.
 - **Exit.** 0 when the rounds are done, or when the time left is under the 17 minutes one slot may take; 1 when a
-  slot was the harness's fault, neither a result nor a loaded Mac; 2 when it could not start; 3 when the Mac was too
+  slot was the harness's fault, neither a result nor a loaded Mac, or left something behind; 2 when it could not start; 3 when the Mac was too
   loaded: it did not get quiet in the call's time, or two slots were lost to load. Two faults, or two load voids, with no
   result between them end the call, as each uses up a slot. Each slot's Playwright output is in `evidence/logs`,
   private as the rest.

@@ -4,7 +4,7 @@
 // Exit 0 when the rounds are done or the time is up, 1 for a harness fault, 2 when it could not start, 3 for a loaded Mac.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -13,6 +13,7 @@ import { parseArgs } from 'node:util';
 import { QUIET_LOAD_BELOW, QUIET_READ_EVERY_MS } from '../../../e2e/support/quiet.ts';
 import { admission, opened, pathOf, readRig, sidecar, slot, verifyHardware } from './collection.ts';
 import { EvidenceError, requireEvidence } from './evidence.ts';
+import { begin, clear, strangers } from './leftovers.ts';
 import { hardware, outputDigest, type Hardware } from './paired.ts';
 import { smallHeaderSchema } from './run.ts';
 import { smallRoster, smallVersion } from './scenarios.ts';
@@ -53,7 +54,7 @@ export function owed(dir:string,collection:string,rounds:number) {
   return work.filter(w=>next.includes(w.ordinal));
 }
 
-type End={line:string;fault:boolean;refused:boolean;load:boolean};
+type End={line:string;fault:boolean;refused:boolean;load:boolean;cleanup:boolean};
 const system={
   now:()=>performance.now(),
   sleep:async(ms:number)=>{ await wait(ms); },
@@ -61,8 +62,8 @@ const system={
 };
 
 /** Runs the slots there is time for. Exit 0 when they are done or the time is up, 1 for the harness, 3 for the Mac's load. */
-export async function runSlots(work:Work[],{minutes,run,say,now,sleep,load}:{
-  minutes:number;run:(item:Work)=>Promise<End>;say:(line:string)=>void;
+export async function runSlots(work:Work[],{minutes,run,clear,say,now,sleep,load}:{
+  minutes:number;run:(item:Work)=>Promise<End>;clear:()=>Promise<{ended:string[];left:string[]}>;say:(line:string)=>void;
 }&typeof system) {
   const last=now()+(minutes-slotMinutes)*60_000; // the last moment a slot may start
   let faults=0;
@@ -71,6 +72,14 @@ export async function runSlots(work:Work[],{minutes,run,say,now,sleep,load}:{
     say('stopped: '+why+'; '+rest+' '+(rest===1 ? 'slot' : 'slots')+' of this call not started');
     return {faults,exit};
   };
+  // What the last slot started is gone before the next one, or the call ends here: another call's slot too, if it was killed.
+  const leftover=async()=>{
+    const {ended,left}=await clear();
+    if (ended.length) say('ended what the last slot left running: '+ended.join('; '));
+    return left.join('; ');
+  };
+  let left=await leftover();
+  if (left) return stopped(1,'still running from the last slot: '+left,work.length);
   for (const [i,item] of work.entries()) {
     const rest=work.length-i;
     if (now()>last) {
@@ -88,6 +97,9 @@ export async function runSlots(work:Work[],{minutes,run,say,now,sleep,load}:{
     if (end.fault) { faults++; row.fault++; }
     else if (end.load) row.load++;
     else row.fault=row.load=0;
+    left=await leftover();
+    if (left) return stopped(1,'still running from the last slot: '+left,rest-1);
+    if (end.cleanup) return stopped(1,'that slot\'s cleanup failed',rest-1);
     if (end.refused) break; // so would every later one be, and none has been used up
     if (row.fault===2) return stopped(1,'two harness faults in a row',rest-1);
     if (row.load===2) return stopped(3,'the Mac was too loaded for two slots in a row',rest-1);
@@ -97,14 +109,18 @@ export async function runSlots(work:Work[],{minutes,run,say,now,sleep,load}:{
 
 const root=fileURLToPath(new URL('../../..',import.meta.url));
 
-async function runSlot(dir:string,collection:string,{key,ordinal}:Work):Promise<End> {
+async function runSlot(dir:string,ledger:string,collection:string,{key,ordinal}:Work):Promise<End> {
   const s=slot(collection,key,ordinal);
+  const beside=strangers();
+  begin(ledger);
   const log=openSync(join(dir,'logs',key.replace(/[/:]/g,'-')+'-'+ordinal+'.log'),'w',0o600);
   const start=performance.now();
   try {
     spawnSync(join(root,'node_modules/.bin/playwright'),['test','-c','e2e/rw.config.ts','-g','native slot'],{
-      cwd:root,stdio:['ignore',log,log],timeout:(slotMinutes-1)*60_000,
-      env:{...process.env,RW_MODE:'isolated',RW_OUTPUT:dir,RW_COLLECTION:collection,RW_KEY:key,RW_ORDINAL:String(ordinal)},
+      // Past its limit it is killed outright, since this waits for it to go; `clear` then ends what it leaves.
+      cwd:root,stdio:['ignore',log,log],timeout:(slotMinutes-1)*60_000,killSignal:'SIGKILL',
+      env:{...process.env,RW_LEDGER:ledger,RW_BESIDE:JSON.stringify(beside),
+        RW_MODE:'isolated',RW_OUTPUT:dir,RW_COLLECTION:collection,RW_KEY:key,RW_ORDINAL:String(ordinal)},
     });
   } finally { closeSync(log); }
   const {end,...rest}=slotEnd(dir,s);
@@ -112,8 +128,9 @@ async function runSlot(dir:string,collection:string,{key,ordinal}:Work):Promise<
   const seconds=(ms:number)=>(ms/1000).toFixed(1);
   const phases=rest.refused ? [] : Object.entries((read(sidecar(dir,s)) as {phases?:Record<string,number>}).phases ?? {});
   const ping=opened(dir,s) ? ', ping '+read(pathOf(dir,s))[0].probe.rtt.join(' ')+' ms' : '';
+  const others=beside.length ? '; beside '+beside.length+' processes of other runs' : '';
   return {...rest,line:`${key}#${ordinal} ${end}: ${seconds(performance.now()-start)} s (${
-    phases.map(([name,ms])=>name.replace('Ms','')+' '+seconds(ms)).join(', ')})${ping}`};
+    phases.map(([name,ms])=>name.replace('Ms','')+' '+seconds(ms)).join(', ')})${ping}${others}`};
 }
 
 async function main() {
@@ -128,7 +145,8 @@ async function main() {
   const {collection}=stage(dir,{harness,product,sminos},hardware(outputDigest(resolve(RW_PRODUCT_ROOT))));
   const work=owed(dir,collection,rounds);
   console.log(`one Mac, simulated network: ${work.length} slots to run`);
-  const {faults,exit}=await runSlots(work,{...system,minutes,run:item=>runSlot(dir,collection,item),
+  const ledger=join(realpathSync(dir),'running');
+  const {faults,exit}=await runSlots(work,{...system,minutes,run:item=>runSlot(dir,ledger,collection,item),clear:()=>clear(ledger),
     say:line=>console.log(new Date().toISOString().slice(11,19)+'Z '+line)});
   console.log(`${unclaimed(dir,collection).length} of 400 slots still unclaimed, ${faults} harness faults in this call`);
   process.exitCode=exit;
