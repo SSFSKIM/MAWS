@@ -159,6 +159,30 @@ test('a switch\'s cell counts how many found their reader still open, and how ma
   expect(cells.find(c=>c.key==='A/send:macos/relay/quick')).not.toHaveProperty('reader');
 });
 
+test('a switch\'s figures are given per side, never over both, and a failed one says its side', () => {
+  const dir=staged(isolated), key='A/switch:macos/relay/quick';
+  const side=(ordinal:number,reader:string|null,end=100,outcome='ok')=>record(dir,key,ordinal,
+    {more:{started:true,facts:reader ? [{reader}] : []}},{...trial(cellOf(key),ordinal,end),outcome},isolated);
+  const cell=()=>smallReport(dir,isolated).cells.find(c=>c.key===key)!;
+  side(0,'attached',100);
+  side(1,'attached',900,'failed');
+  // One side alone: its figures are the cell's.
+  const alone=cell();
+  expect(alone.metrics.current).toMatchObject({n:2,worst:60_000});
+  expect(alone.sides).toEqual({attached:expect.objectContaining({metrics:alone.metrics,rtt:alone.rtt})});
+  side(2,'detached',300);
+  const both=cell();
+  expect(both).toMatchObject({measured:3,metrics:{},failed:[{ordinal:1,outcome:'failed',reader:'attached'}],
+    sides:{attached:{metrics:{current:{n:2,worst:60_000}}},detached:{metrics:{current:{n:1,p50:300}}}}});
+  for (const figure of ['host','rtt','wireBytes','violations','interventions']) expect(both).not.toHaveProperty(figure);
+  // Neither side's word is a side of its own, and a started attempt of unknown outcome still withholds every figure.
+  side(3,null);
+  expect(Object.keys(cell().sides!).sort()).toEqual(['attached','detached','unknown']);
+  const s=slot(collection,key,4), claim=admission(s,isolated,'isolated',pins,readRig(dir,isolated));
+  writeFileSync(sidecar(dir,s),JSON.stringify({claim,valid:false,started:true}));
+  expect(cell()).toMatchObject({withheld:[4],metrics:{},sides:{attached:{metrics:{}},detached:{metrics:{}}}});
+});
+
 test('void attempts are listed apart with what they saw, and never enter a percentile', () => {
   const dir=staged(), key='A/cold-long:macos/direct/quick';
   record(dir,key,0);

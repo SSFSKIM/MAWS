@@ -85,9 +85,10 @@ export function smallReport(dir:string,raw:unknown) {
   const rig=readRig(dir,header);
   const pings=new Map<string,number[]>();
   const cells=smallRoster.map(cell=>{
-    const run:Attempt[]=[], failed:{ordinal:number;outcome:string;route?:string;cleanup?:string}[]=[], missing:number[]=[];
+    const run:Attempt[]=[], failed:{ordinal:number;outcome:string;reader?:string;route?:string;cleanup?:string}[]=[], missing:number[]=[];
     const invalid:{ordinal:number;reason:string;started:boolean|null;outcome:string|null;route?:string;violations:Record<string,number>}[]=[];
     const withheld:number[]=[], readers:string[]=[];
+    const switching=cell.scene.id.endsWith('/switch');
     for (let ordinal=0;ordinal<cell.count;ordinal++) {
       const s=slot(header.collection,cell.key,ordinal);
       const metadata=sidecar(dir,s);
@@ -115,22 +116,32 @@ export function smallReport(dir:string,raw:unknown) {
       attest(s,header,rig,record,host);
       requireEvidence(attempt,'valid claim without its attempt');
       run.push(attempt);
-      readers.push(record.facts?.find(f=>f.reader)?.reader ?? 'unknown');
-      if (attempt.outcome!=='ok') failed.push({ordinal,outcome:attempt.outcome,...(route && {route}),...(cleanup && {cleanup})});
+      const reader=record.facts?.find(f=>f.reader)?.reader ?? 'unknown';
+      readers.push(reader);
+      if (attempt.outcome!=='ok') failed.push({ordinal,outcome:attempt.outcome,...(switching && {reader}),...(route && {route}),...(cleanup && {cleanup})});
     }
     pings.set(cell.path,[...pings.get(cell.path) ?? [],...run.map(t=>t.rtt)]);
-    const shown=run.length>0 && !withheld.length;
+    const figures=(of:Attempt[])=>{
+      const shown=of.length>0 && !withheld.length;
+      return {
+        metrics:Object.fromEntries((shown ? cell.scene.marks : []).map(name=>{
+          const {n,p50,p95,worst}=stats(of.map(t=>t.elapsed[name]));
+          return [name,{n,p50,p95NearWorst:p95,worst}];
+        })),
+        violations:totals(of.flatMap(t=>t.violations)),
+        interventions:Object.fromEntries(interventions.map(name=>[name,of.reduce((sum,t)=>sum+t.interventions[name],0)])),
+        ...(shown && {host:diagnostics(of,'host'),rtt:stats(of.map(t=>t.rtt)),wireBytes:stats(of.map(t=>t.wireBytes))}),
+      };
+    };
+    // Whether the app still held the session it was switched back to, or had to subscribe again: two different
+    // actions, so a cell that has both gives no figure over the two.
+    const reader=totals(readers), sides=Object.keys(reader);
+    const all:Partial<ReturnType<typeof figures>> & Pick<ReturnType<typeof figures>,'metrics'>=
+      switching && sides.length>1 ? {metrics:{}} : figures(run);
     return {
       key:cell.key,planned:cell.count,measured:run.length,failed,invalid,missing,withheld,
-      metrics:Object.fromEntries((shown ? cell.scene.marks : []).map(name=>{
-        const {n,p50,p95,worst}=stats(run.map(t=>t.elapsed[name]));
-        return [name,{n,p50,p95NearWorst:p95,worst}];
-      })),
-      // Whether the app still held the session it was switched back to, or had to subscribe again.
-      ...(cell.scene.id.endsWith('/switch') && {reader:totals(readers)}),
-      violations:totals(run.flatMap(t=>t.violations)),
-      interventions:Object.fromEntries(interventions.map(name=>[name,run.reduce((sum,t)=>sum+t.interventions[name],0)])),
-      ...(shown && {host:diagnostics(run,'host'),rtt:stats(run.map(t=>t.rtt)),wireBytes:stats(run.map(t=>t.wireBytes))}),
+      ...(switching && {reader,sides:Object.fromEntries(sides.map(side=>[side,figures(run.filter((_,i)=>readers[i]===side))]))}),
+      ...all,
     };
   });
   const paths=[...new Set(smallRoster.map(c=>c.path))];

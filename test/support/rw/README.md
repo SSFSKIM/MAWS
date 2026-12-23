@@ -467,6 +467,8 @@ node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUT
 - A switch's cell counts in `reader` how many attempts found the session still subscribed when switched back to
   (`attached`) and how many had to subscribe again (`detached`). The app decides, not the scene. For A the page and the
   host both have to say so, and a switch on which they differ is void; for B the page's own stream says it.
+  They are different actions: `sides` gives each one's figures, a cell with more than one side has no figure over
+  both, and a switch in `failed` names its `reader`. One that no side was read for is `unknown`, a side of its own.
 - An invalid window voids its own slot: nothing in this run is matched against another cell of it. A
   claimed slot is still never repeated, so a void leaves its cell short and the run `incomplete`.
 - Exit 1 and `incomplete` while any slot is missing or void; exit 2 for evidence that does not belong.
