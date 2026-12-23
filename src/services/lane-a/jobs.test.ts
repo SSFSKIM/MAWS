@@ -477,6 +477,37 @@ describe('an agent that waits on work of its own', () => {
     expect(read([...launched(), queued(waits), queued(finished), delivered(waits)]).subagents[0]).toMatchObject({ status: 'completed' });
   });
 
+  it('the same event said again in the same words is a new one: only its delivery is a copy', () => {
+    const delivered = (prompt: string) => ({ type: 'user', timestamp: at(), origin: { kind: 'task-notification' }, message: { role: 'user', content: prompt } });
+    const again = notice(`<task-id>${A}</task-id>\n<summary>Agent "Check the build" was resumed by the user</summary>\n<note>…</note>`);
+    const green = said('completed', 'Agent "Check the build" finished', STOPPED, 'Green again.');
+    const twice = [...launched(), queued(finished), queued(again), queued(green), queued(again)];
+    expect(read(twice).subagents[0]).toMatchObject({ status: 'running', evidence: 'rows' });
+    expect(read([...twice, delivered(again), queued(finished), delivered(again)]).subagents[0]).toMatchObject({ status: 'completed' });
+    const failed = said('failed', 'Agent "Check the build" failed: no answer', STOPPED);
+    for (const bridge of [null, stoppedInBridge]) {
+      expect(read([...launched(), queued(failed), ...resumedBy(answered), queued(failed)], { bridge }).subagents[0]).toMatchObject({ status: 'failed', evidence: 'rows' });
+    }
+  });
+
+  // B's end is queued in the main transcript and handed over in the file of A, which started it: two files, one word.
+  it('a nested agent’s end delivered in its parent’s file after a message started it again does not end it', () => {
+    const B = 'agentB';
+    const nested = [...metas, meta(B, { toolUseId: 'toolu_B', parentAgentId: A, requestShape: 'background', description: 'Read the log' })];
+    const bridge = [{ agentId: A, running: true }, { agentId: B, running: true }];
+    const ended = notice(`<task-id>${B}</task-id>\n<status>completed</status>\n<summary>Agent "Read the log" finished</summary>`);
+    const start = launched();
+    const started = launch('toolu_B', B, 'Read the log');
+    const end = queued(ended);
+    const resumes = resumedBy({ ...answered, resumedAgentId: B });
+    const delivered = { type: 'attachment', timestamp: at(), attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: ended } };
+    const nestedOf = (main: unknown[], file: unknown[]) => read(main, { metas: nested, bridge, parents: new Map([[A, ledgerOf(file)]]) }).subagents[1];
+    expect(nestedOf([...start, end], [...started, ...resumes, delivered])).toMatchObject({ status: 'running', evidence: 'bridge' });
+    // its next end, in the same words, is one; and the first, handed over with nothing after it, is one too
+    expect(nestedOf([...start, end, queued(ended)], [...started, ...resumes, delivered])).toMatchObject({ status: 'completed', evidence: 'rows' });
+    expect(nestedOf([...start, end], [...started, delivered])).toMatchObject({ status: 'completed', outcome: { at: delivered.timestamp } });
+  });
+
   it('wakes, works, and waits again', () => {
     const main = [...launched(), queued(waits), shellEnds()];
     const first = [...command(), reply('end_turn')];
@@ -513,6 +544,52 @@ describe('an agent that waits on work of its own', () => {
     expect(read(main, over).subagents[0]).toMatchObject({ status: 'running', waiting: { on: [] } }); // it is about to
     expect(read(main, { ...over, idle: true }).subagents[0]).toMatchObject({ status: 'exited', evidence: 'bridge' });
     expect(read([...launched(), queued(waits)], { ...over, idle: true }).subagents[0]).toMatchObject(WAITING); // its command runs, whatever an old record says
+  });
+
+  // The engine's record says since when nothing runs; what it ended then stays over while the session works at other things.
+  it('stays over once the session works again, until something newer is said of it or done by it', () => {
+    const over = { parents: own(...command(), reply('end_turn')) };
+    const main = [...launched(), queued(waits), shellEnds()];
+    const idleAt = at();
+    const OVER = { status: 'exited', evidence: 'bridge' };
+    expect(read(main, over).subagents[0]).toMatchObject({ status: 'running' });
+    expect(read(main, { ...over, idle: true, idleAt }).subagents[0]).toMatchObject(OVER);
+    expect(read(main, { ...over, idle: false, idleAt }).subagents[0]).toMatchObject(OVER);
+    // cut off in a turn, or started again and cut off before its first row
+    const cut = { parents: own(...command()) };
+    const cutAt = at();
+    expect(read(launched(), { ...cut, idle: false, idleAt: cutAt }).subagents[0]).toMatchObject(OVER);
+    const resumed = [...launched(), queued(finished), ...resumedBy(answered)];
+    expect(read(resumed, { idle: false, idleAt: at() }).subagents[0]).toMatchObject(OVER);
+    // a message starts it again; it works in its own transcript; it waits again
+    expect(read([...main, ...resumedBy(answered)], { ...over, idleAt }).subagents[0]).toMatchObject({ status: 'running', evidence: 'rows' });
+    const woken = { type: 'user', timestamp: at(), message: { role: 'user', content: 'The suite is done.' } };
+    expect(read(main, { parents: own(...command(), reply('end_turn'), woken), idleAt }).subagents[0]).toMatchObject({ status: 'running', evidence: 'rows' });
+    expect(read([...main, queued(waits)], { ...over, idleAt }).subagents[0]).toMatchObject({ status: 'running', waiting: { on: [] } });
+  });
+
+  // The word that it waits, handed over after the engine went idle, is the word of before.
+  it('is not brought back by a copy of what was said before', () => {
+    const over = { parents: own(...command(), reply('end_turn')) };
+    const main = [...launched(), queued(waits), shellEnds()];
+    const idleAt = at();
+    const delivered = { type: 'attachment', timestamp: at(), attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: waits } };
+    expect(read([...main, delivered], { ...over, idleAt }).subagents[0]).toMatchObject({ status: 'exited', evidence: 'bridge' });
+  });
+
+  // Nobody waits in the background for a foreground child: it is no work its parent could be woken by.
+  it('waits on its background agents alone, in whatever order they are listed', () => {
+    const [B, C] = ['agentB', 'agentC'];
+    const parent = metas[0];
+    const child = meta(B, { toolUseId: 'toolu_B', parentAgentId: A, requestShape: 'foreground', description: 'Read the log' });
+    const grandchild = meta(C, { toolUseId: 'toolu_C', parentAgentId: B, requestShape: 'background', description: 'Find the test' });
+    const parents = () => new Map([[A, ledgerOf([callRow('toolu_B', 'Agent', { description: 'Read the log' }), reply('end_turn')])], [B, ledgerOf([...launch('toolu_C', C, 'Find the test'), reply('end_turn')])]]);
+    const bridge = [{ agentId: A, running: false }, { agentId: B, running: true }, { agentId: C, running: false }];
+    const main = launched();
+    const orders = [[parent, child, grandchild], [child, parent, grandchild], [grandchild, child, parent], [grandchild, parent, child]];
+    const answers = orders.map((order) => read(main, { metas: order, bridge, parents: parents() }).subagents.map((e) => [e.agentId, e.status, e.evidence, e.waiting?.on]).sort());
+    for (const answer of answers) expect(answer).toEqual(answers[0]);
+    expect(answers[0]).toEqual([[A, 'exited', 'bridge', undefined], [B, 'exited', 'parent', undefined], [C, 'exited', 'bridge', undefined]]);
   });
 
   it('waits on an agent of its own, and that one on another', () => {

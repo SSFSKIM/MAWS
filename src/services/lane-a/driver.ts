@@ -189,6 +189,7 @@ interface Session {
   appId: AppSessionId;
   engine: string;
   idle: boolean; // the engine's record of the holder says that nothing runs in the session
+  idleAt: string | null; // since when it says so, or last did
   holder: string; // the holder, as an origin (`holderOrigin`): a new process holding the same session is probed again
   child: { holder: string; launch: string | null } | null; // U8d: whose agents are held: their stream's probe (the header)
   launches: Map<string, string>; // U8d: the holder each launch of the session is, tied one to one (the header)
@@ -736,6 +737,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       bridge: s.agents,
       origin: () => originOf(s),
       idle: () => s.idle,
+      idleAt: () => s.idleAt,
       ...(listing !== undefined && { listing: () => listing(s.appId) }),
       pollMs: timing.jobsPollMs,
       backoff: () => new Backoff(timing.backoff),
@@ -831,11 +833,18 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
   }
 
   // ---- sessions -------------------------------------------------------------------------------------------------------
+  // Since when the engine's record has the session idle, or last had it: the record's own time, else when this first saw it.
+  function idleSince(hold: SessionHold, before: Pick<Session, 'idle' | 'idleAt'> | null): string | null {
+    if (hold.held?.state !== 'idle') return before?.idleAt ?? null;
+    return hold.held.since ?? (before?.idle === true ? before.idleAt : new Date().toISOString());
+  }
+
   function create(hold: SessionHold & { engineSessionId: string }, holder: string): Session {
     const s: Session = {
       appId: hold.appId,
       engine: hold.engineSessionId,
       idle: hold.held?.state === 'idle',
+      idleAt: idleSince(hold, null),
       holder,
       child: null,
       launches: new Map(),
@@ -1097,8 +1106,10 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
         return;
       }
       const idle = hold.held?.state === 'idle';
-      if (s && s.idle !== idle) {
+      const idleAt = idleSince(hold, s ?? null);
+      if (s && (s.idle !== idle || s.idleAt !== idleAt)) {
         s.idle = idle;
+        s.idleAt = idleAt;
         s.follow?.heldChanged();
       }
       if (s && s.engine === hold.engineSessionId) {

@@ -1021,9 +1021,10 @@ describe('subagents', () => {
     });
 
     it('ends it when its command ended, it never woke, and the engine’s record says that nothing runs', async () => {
-      const held = (state: 'shell' | 'idle') => ({ appId: APP, engineSessionId: ENGINE, holder: terminal, held: { state, since: null, what: null } });
+      const held = (state: 'shell' | 'idle' | 'busy', n: number | null = null) => ({ appId: APP, engineSessionId: ENGINE, holder: terminal, held: { state, since: n === null ? null : at(n), what: null } });
+      const waits = `<task-notification>\n<task-id>${A1}</task-id>\n<status>completed</status>\n<summary>Agent "count the files, part 0001" is waiting on its own background work</summary>\n</task-notification>`;
       const s = await session({
-        main: launched(A1, 1), files: { [A1]: ran('bshell0a1', 2) + reply(3) }, entries: (dir) => [entry(dir, A1)],
+        main: launched(A1, 1) + row({ type: 'queue-operation', operation: 'enqueue', timestamp: at(4), sessionId: ENGINE, content: waits }), files: { [A1]: ran('bshell0a1', 2) + reply(3) }, entries: (dir) => [entry(dir, A1)],
         before: (b) => {
           spawned(b);
           b.agentStopped(A1);
@@ -1033,8 +1034,14 @@ describe('subagents', () => {
       await expect.poll(() => waitOf(s, A1)).toHaveLength(1);
       appendFileSync(s.path, queued('bshell0a1', 'completed', 5));
       await readsPast(s.path, 3);
-      s.h.driver.observe(held('idle'));
+      s.h.driver.observe(held('idle', 6));
       await expect.poll(() => stands(s)).toEqual(['exited/bridge', undefined]);
+      // the session works again, at something else: that says nothing of the agent; a row of its own does
+      s.h.driver.observe(held('busy', 7));
+      await readsPast(s.file(A1), 3);
+      expect(stands(s)).toEqual(['exited/bridge', undefined]);
+      appendFileSync(s.file(A1), told('bshell0a1', 'completed', 8));
+      await expect.poll(() => stands(s)).toEqual(['running/rows', undefined]);
     });
   });
 
