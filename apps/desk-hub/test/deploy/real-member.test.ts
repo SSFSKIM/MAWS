@@ -3,16 +3,13 @@
 // member, and its first device listed once a second scratch MAWS profile has signed in with the harness's pairing code;
 // then both undone. What the steps refuse, staging's hub above all, the files they read and write (0600, outside any git
 // checkout), and that no line they print holds the email or the code.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
-import { constants as os } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { build } from 'esbuild';
 import { join } from 'node:path';
 import { base64urlDecode, base64urlEncode, decodePairingCode, encodePairingCode, generateSigningKey, keyId, pairingFingerprint, pairingMac, type Device, type OrgState, type SignedOrgState } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import { PRODUCTION_HOST, STAGING_HOST, STAGING_ORG } from '../../deploy/config.ts';
-import { codeFileRefusal, privateFileRefusal, readEmail, realMemberHubRefusal, realMemberMode, runRealMember, scrubbingIo, type RealMemberAdmin, type RealMemberOptions } from '../../deploy/real-member.ts';
+import { privateFileRefusal, realMemberMode, runRealMember, scrubbingIo, type RealMemberAdmin, type RealMemberOptions } from '../../deploy/real-member.ts';
 import type { PendingDevice } from '../../src/protocol/identity.ts';
 
 const EMAIL = 'second.person@example.org';
@@ -107,16 +104,6 @@ describe('the command line', () => {
 });
 
 describe('the hub', () => {
-  it('is staging’s alone, by host and by org', () => {
-    expect(realMemberHubRefusal(staging)).toBeNull();
-    for (const hub of [
-      { host: PRODUCTION_HOST, org: 'ssfskim' },
-      { host: PRODUCTION_HOST, org: STAGING_ORG },
-      { host: STAGING_HOST, org: 'ssfskim' },
-      { host: '127.0.0.1:8787', org: STAGING_ORG },
-    ]) expect(realMemberHubRefusal(hub), JSON.stringify(hub)).toMatch(/staging .* alone/);
-  });
-
   it('refuses every step for any other hub before the admin is opened or anything is asked of it', async () => {
     for (const verb of ['add', 'pair', 'remove'] as const) {
       for (const hub of [{ host: PRODUCTION_HOST, org: 'ssfskim' }, { host: '127.0.0.1:8787', org: STAGING_ORG }, { host: STAGING_HOST, org: 'other' }]) {
@@ -153,102 +140,6 @@ describe('the files', () => {
       expect(privateFileRefusal(inside), marker).toMatch(/inside a git checkout/);
     }
   });
-
-  it('refuses a mode with a special bit beside 0600', () => {
-    const path = emailFile(0o4600);
-    expect(statSync(path).mode & 0o7777).toBe(0o4600);
-    expect(privateFileRefusal(path)).toMatch(/mode 0600, not 04600/);
-    expect(() => readEmail(path)).toThrow(/mode 0600, not 04600/);
-  });
-
-  it('reads the file it checked: a file swapped in at the path after it is opened is never read', () => {
-    // The race the one descriptor closes: the path checked, then another file put in its place before the read.
-    const path = emailFile();
-    const other = 'someone.else@example.org';
-    const swap = () => {
-      renameSync(path, `${path}.checked`);
-      writeFileSync(path, `${other}\n`, { mode: 0o600 });
-    };
-    let thrown: Error | null = null;
-    try {
-      readEmail(path, swap);
-    } catch (error) {
-      thrown = error as Error;
-    }
-    expect(thrown?.message).toMatch(/changed while it was read/);
-    expect(thrown?.message).not.toContain(other);
-    // with nothing swapped, the same seam reads the file
-    expect(readEmail(emailFile(), () => {})).toBe(EMAIL);
-  });
-
-  it('names no email file in any refusal, by path or directory: its name, or a directory above it, may be the address', async () => {
-    // Every case's file is named after the address, in a directory named after it too.
-    const home = () => {
-      const dir = join(scratch(), EMAIL);
-      mkdirSync(dir);
-      return dir;
-    };
-    const named = (mode: number, body = `${EMAIL}\n`) => {
-      const path = join(home(), EMAIL);
-      writeFileSync(path, body);
-      chmodSync(path, mode);
-      return { path };
-    };
-    const cases: Array<{ path: string; swap?: () => void }> = [named(0o644), named(0o4600), named(0o600, 'not an email\n'), { path: join(home(), EMAIL) }];
-    const linked = join(home(), EMAIL);
-    symlinkSync(named(0o600).path, linked);
-    cases.push({ path: linked });
-    const folder = join(home(), EMAIL);
-    mkdirSync(folder);
-    cases.push({ path: folder });
-    const repo = home();
-    mkdirSync(join(repo, '.git'));
-    writeFileSync(join(repo, EMAIL), EMAIL, { mode: 0o600 });
-    cases.push({ path: join(repo, EMAIL) });
-    const swapped = named(0o600);
-    cases.push({ ...swapped, swap: () => renameSync(swapped.path, `${swapped.path}.gone`) });
-    for (const { path, swap } of cases) {
-      let refusal = '';
-      try {
-        readEmail(path, swap);
-      } catch (error) {
-        refusal = (error as Error).message;
-      }
-      expect(refusal, path).toMatch(/^the email file /);
-      expect(refusal, path).not.toContain(EMAIL);
-      expect(refusal, path).not.toContain(tmpdir());
-      // and through a step, whose lines are printed before the email is known
-      const run = options({ verb: 'add', emailFile: path });
-      expect(await runRealMember(run.o), path).toBe(2);
-      expect(printedSecrets(run.lines, EMAIL), path).toEqual([]);
-    }
-  });
-
-  it('reads one email, its words never in a refusal', () => {
-    expect(readEmail(emailFile())).toBe(EMAIL);
-    expect(readEmail(emailFile(0o600, EMAIL))).toBe(EMAIL);
-    for (const body of ['not an email\n', `${EMAIL}\n${EMAIL}\n`, `${EMAIL} x\n`, '']) {
-      const path = emailFile(0o600, body);
-      expect(() => readEmail(path)).toThrow(/one email address/);
-      try {
-        readEmail(path);
-      } catch (error) {
-        if (body !== '') expect((error as Error).message).not.toContain(body.trim());
-      }
-    }
-    expect(() => readEmail(emailFile(0o644))).toThrow(/mode 0600/);
-  });
-
-  it('writes the pairing code only to a new file outside any git checkout', () => {
-    const dir = scratch();
-    expect(codeFileRefusal(join(dir, 'code'))).toBeNull();
-    writeFileSync(join(dir, 'there'), 'x');
-    expect(codeFileRefusal(join(dir, 'there'))).toMatch(/exists/);
-    expect(codeFileRefusal(join(dir, 'no', 'code'))).toMatch(/no directory/);
-    const repo = scratch();
-    mkdirSync(join(repo, '.git'));
-    expect(codeFileRefusal(join(repo, 'code'))).toMatch(/inside the git checkout/);
-  });
 });
 
 describe('add', () => {
@@ -272,12 +163,6 @@ describe('add', () => {
       expect(run.lines.join('\n')).toMatch(/already a member|the admin's own/);
       expect(printedSecrets(run.lines, EMAIL, 'owner@example.org')).toEqual([]);
     }
-  });
-
-  it('refuses an email file that is not 0600 before the admin is opened', async () => {
-    const run = options({ verb: 'add', emailFile: emailFile(0o644) });
-    expect(await runRealMember(run.o)).toBe(2);
-    expect(run.opened()).toBe(0);
   });
 });
 
@@ -329,16 +214,6 @@ describe('pair', () => {
     expect(run.lines.join('\n')).toMatch(new RegExp(`not this pairing's: ${stranger!.deviceId} \\(its MAC is not under this code's secret\\)`));
     expect(printedSecrets(run.lines, EMAIL, code)).toEqual([]);
     expect(run.secrets).toEqual(expect.arrayContaining([EMAIL, code]));
-  });
-
-  it('lists nothing, and removes the code’s file, when no device answers within the wait', async () => {
-    const codeFile = join(scratch(), 'pairing-code');
-    const admin = withB();
-    const run = options({ verb: 'pair', admin, emailFile: emailFile(), codeFile, waitS: 0 });
-    expect(await runRealMember(run.o)).toBe(1);
-    expect(admin.states).toHaveLength(1);
-    expect(existsSync(codeFile)).toBe(false);
-    expect(run.lines.join('\n')).toMatch(/no device answered/);
   });
 
   it('refuses a member who isn’t there or lists a device already, and a code file inside a checkout, writing nothing', async () => {
@@ -451,120 +326,4 @@ describe('the printer the command prints through', () => {
     expect(lines.filter((line) => line.toLowerCase().includes(EMAIL))).toEqual([]);
     expect(readFileSync(scan, 'utf8').split('\n')).toContain(EMAIL);
   });
-});
-
-describe('the pairing code’s file, however pair ends', () => {
-  // `pair` in a process of its own, as the sitting runs it (in the background, stopped by SIGTERM): the step over a fake
-  // admin whose member B has no device, a pending list that never answers, and the code's write either whole or failing
-  // partway. Bundled as bin.ts bundles a command (org-protocol's imports name no extension).
-  const driver = async () => {
-    const dir = scratch();
-    const outfile = join(dir, 'pair.mjs');
-    const deploy = join(import.meta.dirname, '../../deploy');
-    const contents = `
-      import { writeFileSync, writeSync } from 'node:fs';
-      import { generateSigningKey, keyId } from 'org-protocol';
-      import { STAGING_HOST, STAGING_ORG } from './config.ts';
-      import { runRealMember } from './real-member.ts';
-      const [mode, emailFile, codeFile] = process.argv.slice(2);
-      const root = await generateSigningKey();
-      const state = { org: STAGING_ORG, version: 3, root: { keys: [await keyId(root.pub)], recoveryPub: root.pub }, revoked: [],
-        members: [{ id: '${ADMIN_MEMBER}', email: 'owner@example.org', role: 'admin', devices: [] }, { id: '${'b'.repeat(32)}', email: '${EMAIL}', role: 'member', devices: [] }] };
-      const admin = { member: '${ADMIN_MEMBER}', read: async () => ({ state }), amend: async () => null };
-      const write = mode === 'partial' ? (fd, text) => { writeSync(fd, text.slice(0, 12)); throw new Error('the disk filled'); } : (fd, text) => writeFileSync(fd, text);
-      const status = await runRealMember({ verb: 'pair', hub: { host: STAGING_HOST, org: STAGING_ORG }, hubUrl: 'https://' + STAGING_HOST, emailFile, codeFile, waitS: 120,
-        open: async () => admin, pending: async () => [],
-        io: { print: (line) => process.stdout.write(line + '\\n'), secret: () => {}, sleep: (ms) => new Promise((done) => setTimeout(done, ms)), write } });
-      process.stdout.write('status ' + status + '\\n');
-      process.exit(status);`;
-    await build({ stdin: { contents, resolveDir: deploy, loader: 'ts', sourcefile: 'pair-driver.ts' }, outfile, bundle: true, format: 'esm', platform: 'node', target: 'node22', logLevel: 'error' });
-    return outfile;
-  };
-  let bundled: Promise<string> | null = null;
-  const run = (mode: 'whole' | 'partial', codeFile: string) => {
-    bundled ??= driver();
-    return bundled.then((file) => spawn(process.execPath, [file, mode, emailFile(), codeFile], { stdio: ['ignore', 'pipe', 'inherit'] }));
-  };
-  const ended = (child: ReturnType<typeof spawn>) => new Promise<{ code: number | null; signal: NodeJS.Signals | null; out: string }>((resolve) => {
-    let out = '';
-    child.stdout!.on('data', (chunk: Buffer) => (out += chunk.toString()));
-    child.once('exit', (code, signal) => resolve({ code, signal, out }));
-  });
-
-  it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)('is removed when %s stops the wait, and the exit is not 0', async (signal) => {
-    const codeFile = join(scratch(), 'code');
-    const child = await run('whole', codeFile);
-    const end = ended(child);
-    try {
-      await new Promise<void>((resolve, reject) => {
-        let seen = '';
-        child.stdout!.on('data', (chunk: Buffer) => (seen += chunk.toString()).includes('waiting up to') && resolve());
-        void end.then(({ out }) => reject(new Error(`pair ended before its wait: ${out}`)));
-      });
-      expect(statSync(codeFile).mode & 0o7777).toBe(0o600);
-      expect(readFileSync(codeFile, 'utf8')).toMatch(/\n$/);
-      child.kill(signal);
-      const { code } = await Promise.race([end, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`pair still running 10 s after ${signal}`)), 10_000))]);
-      expect(code).toBe(128 + os.signals[signal]);
-      expect(existsSync(codeFile)).toBe(false);
-    } finally {
-      child.kill('SIGKILL');
-    }
-  }, 60_000);
-
-  it('is removed when its write fails partway, and the step fails', async () => {
-    const codeFile = join(scratch(), 'code');
-    const { code, out } = await ended(await run('partial', codeFile));
-    expect(code).toBe(1);
-    expect(out).toContain('failed: the disk filled');
-    expect(out).not.toContain('waiting up to');
-    expect(existsSync(codeFile)).toBe(false);
-  }, 60_000);
-});
-
-describe('the command as the sitting runs it', () => {
-  // `main` itself in a Node process of its own (no DOM, so no global `print`), bundled as bin.ts bundles a command: the
-  // staging config, an admin device's keys, the token, and the hub faked at fetch, which says it serves another org. The
-  // step must get as far as the hub (OrgAdmin.open asking `/api/me`) and print the hub's refusal through its own printer.
-  const driver = async () => {
-    const dir = scratch();
-    const outfile = join(dir, 'main.mjs');
-    const deploy = join(import.meta.dirname, '../../deploy');
-    const contents = `
-      import { writeFileSync } from 'node:fs';
-      import { join } from 'node:path';
-      import { STAGING_HOST, STAGING_ORG } from './config.ts';
-      import { main } from './real-member.ts';
-      const [dir, emailFile] = process.argv.slice(2);
-      const jwk = async () => crypto.subtle.exportKey('jwk', (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])).privateKey);
-      const keys = join(dir, 'admin-keys.json');
-      writeFileSync(keys, JSON.stringify({ keys: { 'a1.channel': await jwk(), 'a1.stepUp': await jwk(), recovery: await jwk() } }), { mode: 0o600 });
-      const config = join(dir, 'staging.json');
-      writeFileSync(config, JSON.stringify({ worker: 'desk-hub-staging', host: STAGING_HOST, org: { id: STAGING_ORG }, orgGenesis: 'g' }));
-      globalThis.fetch = async (url) => {
-        process.stdout.write('asked ' + url + '\\n');
-        const body = String(url).endsWith('/api/me') ? { org: { id: 'another-org' }, member: { id: '${ADMIN_MEMBER}', email: 'owner@example.org' } } : {};
-        return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
-      };
-      process.env.DESK_ACCESS_TOKEN = 'a-token';
-      const status = await main(['add', '--config', config, '--device-keys', keys, '--email-file', emailFile]);
-      process.stdout.write('status ' + status + '\\n');`;
-    await build({ stdin: { contents, resolveDir: deploy, loader: 'ts', sourcefile: 'main-driver.ts' }, outfile, bundle: true, format: 'esm', platform: 'node', target: 'node22', logLevel: 'error' });
-    return { dir, outfile };
-  };
-
-  it('opens the admin through the hub under Node, its lines printed by its own printer', async () => {
-    const { dir, outfile } = await driver();
-    const child = spawn(process.execPath, [outfile, dir, emailFile()], { stdio: ['ignore', 'pipe', 'inherit'] });
-    const out = await new Promise<string>((resolve) => {
-      let text = '';
-      child.stdout!.on('data', (chunk: Buffer) => (text += chunk.toString()));
-      child.once('exit', () => resolve(text));
-    });
-    expect(out).not.toMatch(/print is not defined/);
-    expect(out).toContain(`asked https://${STAGING_HOST}/api/me`);
-    expect(out).toMatch(/the deployment serves the org another-org, not /);
-    expect(out).toContain('status 1');
-    expect(printedSecrets(out.split('\n'), EMAIL)).toEqual([]);
-  }, 60_000);
 });

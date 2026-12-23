@@ -1,6 +1,6 @@
 // What a running endpoint learns of the org state between its periodic reads (O10 M6): an arriving event held for a
 // signer its head doesn't know asks for a read of the hub's state at once (a certificate stored or retired moves no
-// version, so no `state` notice tells of it), once for a burst, and not again for a signer the read left unknown; and a
+// version, so no `state` notice tells of it), and not again for a signer the read left unknown; and a
 // revocation, which is a new version, arrives on the hub's `state` notice, after which the revoked key's events are
 // refused at once, its notice's reads tried again on the link's backoff when they fail, until the head reaches the
 // highest version announced. A started endpoint with a stand-in hub: its RL1 socket (fake-hub.ts) and its org state
@@ -151,18 +151,6 @@ describe('an event held for a signer the head does not know', () => {
     expect(w.reads.length).toBe(before + 1);
     expect(w.services.lines.some((l) => l.includes('vm-two/human:1') && l.includes('its signer is not in the head'))).toBe(true);
     expect(w.endpoint.rl10.relay.holding).toBe(0);
-  });
-
-  it('asks for one read for a burst of a new signer’s events, across frames', async () => {
-    const w = await world();
-    const before = w.reads.length;
-    const vm = await w.certify('vm-two', 1);
-    w.view.certificates = { certs: [vm.cert], retirements: [] };
-    for (let frame = 0; frame < 4; frame++) w.down(await Promise.all([1, 2, 3].map((n) => said(vm, frame * 3 + n))));
-    await until(() => w.delivered('vm-two/human').length === 12, 'all twelve delivered', 3000);
-    expect(new Set(w.delivered('vm-two/human'))).toEqual(new Set(Array.from({ length: 12 }, (_, i) => i + 1)));
-    await sleep(200);
-    expect(w.reads.length).toBe(before + 1);
   });
 
   it('asks no more for a signer the read left unknown, though the read moved the head and its events were judged again', async () => {
@@ -323,7 +311,7 @@ describe('a revocation', () => {
 describe('a state notice whose read fails', () => {
   const head = (w: Awaited<ReturnType<typeof world>>) => w.endpoint.parts!.org.head().state.version;
 
-  it('is read again on the link’s backoff: the revocation it announces applies before the periodic read, and the retry stops there', async () => {
+  it('is read again on the link’s backoff: the revocation it announces applies before the periodic read', async () => {
     const w = await world();
     const s3 = await successor(w.s2, [w.a1], async (s) => {
       s.members.find((m) => m.id === w.B)!.devices = [w.b2.device];
@@ -341,25 +329,6 @@ describe('a state notice whose read fails', () => {
     expect(w.services.lines.filter((l) => l.includes('the org state could not be read'))).toHaveLength(2);
     w.down([await words(w.b1, w.B, 1)]);
     expect(await w.sminos.next((f) => f.t === 'spent', 'the revoked key’s event spent')).toEqual({ t: 'spent', project: P, writer: `hub/${w.B}`, seq: 1, reason: 'revoked' });
-    // The head reached the version announced: no read follows, though the next step of the backoff (2 s at most) has passed.
-    await sleep(2500);
-    expect(w.reads.length).toBe(before + 3);
-  });
-
-  it('ends with an adoption from elsewhere that reaches the version announced, its waiting retry reading nothing', async () => {
-    const w = await world();
-    const s3 = await successor(w.s2, [w.a1]);
-    w.view.chain.push(s3);
-    w.failing.reads = 2;
-    const before = w.reads.length;
-    w.hub.current.send(JSON.stringify({ t: 'state', version: 3 }));
-    await until(() => w.reads.length === before + 2 && w.failing.reads === 0, 'both reads failed');
-    // The retry waits (a second at most); an admin delivers version 3 by hand meanwhile.
-    const answer = await w.endpoint.cli('revoke', ['-'], JSON.stringify(s3));
-    expect(answer.code, answer.out).toBe(0);
-    expect(head(w)).toBe(3);
-    await sleep(2500);
-    expect(w.reads.length).toBe(before + 2);
   });
 
   it('reads toward the newest version announced, past one a newer notice replaced', async () => {

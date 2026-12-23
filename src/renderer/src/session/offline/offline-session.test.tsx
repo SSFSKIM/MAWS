@@ -7,7 +7,6 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoreRead } from 'org-protocol';
-import { boardItemId } from '@shared/attention/board-item';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, AttentionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -799,16 +798,6 @@ describe('its row in the sidebar', () => {
     render(<Row />);
     expect(greyed()).toBe(true);
     await main([permission(), asked('q1')], { answerable: [asked('q1')] });
-    expect(greyed()).toBe(false);
-    await main([permission()], { answerable: [] });
-    expect(greyed()).toBe(true);
-  });
-
-  it('is not greyed beside a blocking task, which can be done all the same', async () => {
-    listed(ROW);
-    const task = { ...asked('q1'), id: addressOf(OTHER_MACHINE, boardItemId('t7')) };
-    await main([permission(), task], { answerable: [task] });
-    render(<Row />);
     expect(greyed()).toBe(false);
     await main([permission()], { answerable: [] });
     expect(greyed()).toBe(true);

@@ -3,7 +3,7 @@
 // delivers a state straight to the endpoint (`mawsd endpoint revoke`), which the hub never has; the hub's line then goes
 // on from the version before it with a state of its own at the same version, a sibling of the endpoint's head. Under a
 // transition the org's recovery key signed from the hub's head, that sibling is the recovered line's first state, and
-// the hub's state notice brings the endpoint onto it; with none behind it, it is a fork, and the endpoint keeps its head.
+// the hub's state notice brings the endpoint onto it. With none behind it, it is a fork: org-sync.test.ts holds that.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { base64urlEncode, generateSigningKey, keyId, stateHash, type OrgState, type SignedOrgState, type SigningKey } from 'org-protocol';
@@ -97,23 +97,6 @@ const orgFile = (services: FakeServices) => JSON.parse(fs.readFileSync(join(serv
 const forks = (services: FakeServices) => services.lines.filter((line) => line.startsWith('endpoint: org state refused: fork'));
 
 describe('a state of the hub’s at the endpoint’s head version', () => {
-  it('with no recovery behind it, is a fork: the endpoint keeps its head and its status, and logs the fork', async () => {
-    const { endpoint, services } = await listedEndpoint('recsib-fork');
-    const direct = await delivered(endpoint);
-    const before = endpoint.status();
-    expect(before.stateVersion).toBe(direct.state.version);
-    const onDisk = fs.readFileSync(join(services.machine.stateDir, 'org.json'), 'utf8');
-
-    const sibling = await successor(head, [a1], (s) => void s.projects.push({ id: crypto.randomUUID(), name: 'the hub’s' }));
-    await post(sibling);
-    // The hub's notice at the endpoint's head version has it read the hub.
-    await until(() => forks(services).length > 0, 'the fork refused', 5000);
-    expect(forks(services)[0]).toBe(`endpoint: org state refused: fork (the hub's head at version ${sibling.state.version} is not the endpoint's)`);
-    const after = endpoint.status();
-    expect({ stateVersion: after.stateVersion, headHash: after.headHash, refusing: after.refusing, enrollment: after.enrollment }).toEqual({ stateVersion: before.stateVersion, headHash: before.headHash, refusing: undefined, enrollment: 'org-listed' });
-    expect(fs.readFileSync(join(services.machine.stateDir, 'org.json'), 'utf8')).toBe(onDisk);
-  });
-
   it('under a recovery from the hub’s head, is the recovered line’s first state: the endpoint takes it from its base on the hub’s notice', async () => {
     const { endpoint, services } = await listedEndpoint('recsib-recovered');
     const base = head;

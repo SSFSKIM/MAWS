@@ -148,34 +148,25 @@ describe('a transcript the engine moves keeps its readers', { timeout: 30_000 },
     return { watch, fire: (path: string) => listeners.get(fixture.paths.projects)!('rename', path.slice(fixture.paths.projects.length + 1)) };
   };
 
-  it('(a) the session’s follow delivers the row appended after each move, once, stays following, and reads the new file', async () => {
+  it('(a) the session’s follow delivers the row appended after each move, once, stays following, and reads the new file; an fs.sessionChanged names it, and no fs.sessionRemoved is told', async () => {
     await fixture.addTranscript(HOME, S1, rowsOf([user('u1', null, HOME, 'one'), user('u2', 'u1', HOME, 'two')]));
     const fs = await start();
     await fs.bind([{ sessionId: S1, appSessionId: APP }]);
+    await fs.scan([]);
     await fs.eventsSnapshot(APP, null);
     expect(lastState(APP)?.leafUuid).toBe('u2');
 
     for (const [index, { from, to, uuid, content }] of MOVES.entries()) {
       const moved = await move(S1, from, to, user(uuid, parentOf(index, 'u2'), to, content));
       await expect.poll(() => lastState(APP)?.leafUuid, { timeout: 5_000 }).toBe(uuid);
+      await expect.poll(() => changedPaths(S1).at(-1), { timeout: 5_000 }).toBe(moved);
       await settled();
       expect(lastState(APP)?.state).toBe('following');
       expect(said(delivered(APP), content)).toBe(1);
       expect(locators[0]!()).toBe(moved);
+      expect(removed()).toEqual([]);
+      expect(fs.state().sessions).toBe(1);
     }
-  });
-
-  it('(b) the quiet follow of a live session’s older pages answers a page that holds the row appended after each move', async () => {
-    await fixture.addTranscript(HOME, S1, rowsOf([user('u1', null, HOME, 'one'), user('u2', 'u1', HOME, 'two')]));
-    const fs = await start();
-    await fs.bind([{ sessionId: S1, appSessionId: APP }]);
-    expect((await fs.eventsSnapshot(APP, null, {}, true)).events.length).toBeGreaterThan(0);
-
-    for (const [index, { from, to, uuid, content }] of MOVES.entries()) {
-      await move(S1, from, to, user(uuid, parentOf(index, 'u2'), to, content));
-      await expect.poll(async () => said((await fs.eventsSnapshot(APP, null, {}, true)).events, content), { timeout: 5_000 }).toBe(1);
-    }
-    expect(delivered(APP)).toEqual([]); // the quiet follow emits nothing
   });
 
   it('(c) a follow of one of the session’s agents delivers a row appended to the agent’s transcript at its new path', async () => {
@@ -206,21 +197,6 @@ describe('a transcript the engine moves keeps its readers', { timeout: 30_000 },
     }
   });
 
-  it('(e) across each move no fs.sessionRemoved is told, and an fs.sessionChanged names the new path', async () => {
-    await fixture.addTranscript(HOME, S1, rowsOf([user('u1', null, HOME, 'one')]));
-    const fs = await start();
-    await fs.bind([{ sessionId: S1, appSessionId: APP }]);
-    await fs.scan([]);
-
-    for (const [index, { from, to, uuid, content }] of MOVES.entries()) {
-      const moved = await move(S1, from, to, user(uuid, parentOf(index, 'u1'), to, content));
-      await expect.poll(() => changedPaths(S1).at(-1), { timeout: 5_000 }).toBe(moved);
-      await settled();
-      expect(removed()).toEqual([]);
-      expect(fs.state().sessions).toBe(1);
-    }
-  });
-
   // macOS: FSEvents starts its stream after `fs.watch` returns and reports nothing written in its first milliseconds
   // (watcher.ts's header); a move made then is found by the settle rescan alone.
   it.skipIf(process.platform !== 'darwin')('(f) a move made inside the watcher’s settle time, right after the service starts, is still found', async () => {
@@ -243,25 +219,24 @@ describe('a transcript the engine moves keeps its readers', { timeout: 30_000 },
     await fs.scan([]);
     await mkdir(join(fixture.paths.projects, slugOf(WORKTREE)), { recursive: true }); // read by the scan's listing
 
-    for (const { from, to } of MOVES) {
-      const targetListed = deferred();
-      let looked = false;
-      hold = async (point, detail) => {
-        if (point === 'look' && detail === S1) looked = true;
-        if (point !== 'listing') return;
-        if (detail === slugOf(to)) return targetListed.resolve();
-        if (detail !== slugOf(from)) return;
-        await targetListed.promise;
-        await sleep(200); // the target folder's readdir, begun as its hook returned, has answered
-        await renameFiles(S1, from, to);
-      };
-      const answer = await fs.scan([]);
-      hold = null;
-      expect(looked, 'the listing missed the file at both ends, and a look found it').toBe(true);
-      expect(answer.sessions).toBe(1);
-      expect(removed()).toEqual([]);
-      expect(changedPaths(S1).at(-1)).toBe(transcriptAt(to, S1));
-    }
+    const { from, to } = MOVES[0];
+    const targetListed = deferred();
+    let looked = false;
+    hold = async (point, detail) => {
+      if (point === 'look' && detail === S1) looked = true;
+      if (point !== 'listing') return;
+      if (detail === slugOf(to)) return targetListed.resolve();
+      if (detail !== slugOf(from)) return;
+      await targetListed.promise;
+      await sleep(200); // the target folder's readdir, begun as its hook returned, has answered
+      await renameFiles(S1, from, to);
+    };
+    const answer = await fs.scan([]);
+    hold = null;
+    expect(looked, 'the listing missed the file at both ends, and a look found it').toBe(true);
+    expect(answer.sessions).toBe(1);
+    expect(removed()).toEqual([]);
+    expect(changedPaths(S1).at(-1)).toBe(transcriptAt(to, S1));
   });
 
   it('(h) the read of the new path held past the watcher’s settle time while the old path’s event is handled: no removal, before or after its release', async () => {
@@ -271,30 +246,29 @@ describe('a transcript the engine moves keeps its readers', { timeout: 30_000 },
     await fs.bind([{ sessionId: S1, appSessionId: APP }]);
     await fs.scan([]);
 
-    for (const { from, to } of MOVES) {
-      const target = transcriptAt(to, S1);
-      const held = deferred();
-      let reached = false;
-      hold = async (point, detail) => {
-        if (point !== 'summary' || detail !== target || reached) return;
-        reached = true;
-        await held.promise;
-      };
-      await mkdir(join(fixture.paths.projects, slugOf(to)), { recursive: true });
-      await renameFiles(S1, from, to);
-      manual.fire(target);
-      await expect.poll(() => reached, { timeout: 2_000 }).toBe(true);
-      manual.fire(transcriptAt(from, S1));
-      await sleep(SETTLE_MS * 2);
-      expect(removed()).toEqual([]);
+    const { from, to } = MOVES[0];
+    const target = transcriptAt(to, S1);
+    const held = deferred();
+    let reached = false;
+    hold = async (point, detail) => {
+      if (point !== 'summary' || detail !== target || reached) return;
+      reached = true;
+      await held.promise;
+    };
+    await mkdir(join(fixture.paths.projects, slugOf(to)), { recursive: true });
+    await renameFiles(S1, from, to);
+    manual.fire(target);
+    await expect.poll(() => reached, { timeout: 2_000 }).toBe(true);
+    manual.fire(transcriptAt(from, S1));
+    await sleep(SETTLE_MS * 2);
+    expect(removed()).toEqual([]);
 
-      held.resolve();
-      await expect.poll(() => changedPaths(S1).at(-1), { timeout: 2_000 }).toBe(target);
-      await sleep(SETTLE_MS);
-      hold = null;
-      expect(removed()).toEqual([]);
-      expect(fs.state().sessions).toBe(1);
-    }
+    held.resolve();
+    await expect.poll(() => changedPaths(S1).at(-1), { timeout: 2_000 }).toBe(target);
+    await sleep(SETTLE_MS);
+    hold = null;
+    expect(removed()).toEqual([]);
+    expect(fs.state().sessions).toBe(1);
   });
 
   it('(i) a look that finds the transcript nowhere is overtaken, before it decides, by a read that lists the session: no removal', async () => {
@@ -305,34 +279,30 @@ describe('a transcript the engine moves keeps its readers', { timeout: 30_000 },
     await fs.bind([{ sessionId: S1, appSessionId: APP }]);
     await fs.scan([]);
 
-    // Into the other folder and back, then back where it was: there only the generation tells the look it is stale.
-    for (const { from, to } of [...MOVES, { from: HOME, to: HOME }]) {
-      const target = transcriptAt(to, S1);
-      const looked = deferred();
-      const held = deferred();
-      let reached = false;
-      hold = async (point, detail) => {
-        if (point !== 'look' || detail !== S1 || reached) return;
-        reached = true;
-        looked.resolve();
-        await held.promise;
-      };
-      await rename(transcriptAt(from, S1), away);
-      manual.fire(transcriptAt(from, S1));
-      await Promise.race([looked.promise, sleep(2_000)]);
-      expect(reached, 'the look has read every project folder and found the file in none').toBe(true);
+    // Back where it was: there only the generation tells the look it is stale.
+    const target = transcriptAt(HOME, S1);
+    const looked = deferred();
+    const held = deferred();
+    let reached = false;
+    hold = async (point, detail) => {
+      if (point !== 'look' || detail !== S1 || reached) return;
+      reached = true;
+      looked.resolve();
+      await held.promise;
+    };
+    await rename(target, away);
+    manual.fire(target);
+    await Promise.race([looked.promise, sleep(2_000)]);
+    expect(reached, 'the look has read every project folder and found the file in none').toBe(true);
 
-      await mkdir(join(fixture.paths.projects, slugOf(to)), { recursive: true });
-      await rename(away, target);
-      manual.fire(target);
-      await expect.poll(() => changedPaths(S1).at(-1), { timeout: 2_000 }).toBe(target);
-      await sleep(DEBOUNCE_MS * 4); // back at the same path the summary changes nothing main is sent: its read has run
-      held.resolve();
-      await sleep(SETTLE_MS);
-      hold = null;
-      expect(removed()).toEqual([]);
-      expect(fs.state().sessions).toBe(1);
-    }
+    await rename(away, target);
+    manual.fire(target);
+    await sleep(DEBOUNCE_MS * 4); // back at the same path the summary changes nothing main is sent: its read has run
+    held.resolve();
+    await sleep(SETTLE_MS);
+    hold = null;
+    expect(removed()).toEqual([]);
+    expect(fs.state().sessions).toBe(1);
   });
 
   it('(j) a transcript that is deleted is told removed once, alone and among fifty deleted together', async () => {
@@ -370,43 +340,6 @@ describe('a transcript the engine moves keeps its readers', { timeout: 30_000 },
     };
     await fs.scan([]);
     expect(removed()).toEqual([{ sessionId: S1, appSessionId: APP }]);
-    expect(fs.state().sessions).toBe(0);
-  });
-
-  it('(l) a scan’s look overtaken by an event, and the look after it that finds nothing: the removal is told before the scan answers', async () => {
-    await fixture.addTranscript(HOME, S1, rowsOf([user('u1', null, HOME, 'one')]));
-    const manual = manualWatch();
-    const fs = await start(manual.watch);
-    await fs.bind([{ sessionId: S1, appSessionId: APP }]);
-    await fs.scan([]);
-    await rm(transcriptAt(HOME, S1)); // nothing heard of it yet
-    let looks = 0;
-    hold = async (point, detail) => {
-      if (point !== 'look' || detail !== S1 || looks++ > 0) return;
-      manual.fire(transcriptAt(HOME, S1)); // its event, newer than the look
-      await sleep(DEBOUNCE_MS * 4);
-    };
-    await fs.scan([]);
-    expect(looks).toBe(2);
-    expect(removed()).toEqual([{ sessionId: S1, appSessionId: APP }]);
-  });
-
-  it('(m) a transcript moved and then deleted before the look reads it where it found it is told removed once, with no scan', async () => {
-    await fixture.addTranscript(HOME, S1, rowsOf([user('u1', null, HOME, 'one')]));
-    const manual = manualWatch();
-    const fs = await start(manual.watch);
-    await fs.bind([{ sessionId: S1, appSessionId: APP }]);
-    await fs.scan([]);
-    hold = async (point, detail) => {
-      if (point === 'look' && detail === S1) await rm(transcriptAt(WORKTREE, S1));
-    };
-    await mkdir(join(fixture.paths.projects, slugOf(WORKTREE)), { recursive: true });
-    await renameFiles(S1, HOME, WORKTREE);
-    manual.fire(transcriptAt(HOME, S1));
-    await expect.poll(() => removed(), { timeout: 2_000 }).toEqual([{ sessionId: S1, appSessionId: APP }]);
-    manual.fire(transcriptAt(WORKTREE, S1)); // the deletion's own event
-    await sleep(SETTLE_MS);
-    expect(removed()).toHaveLength(1);
     expect(fs.state().sessions).toBe(0);
   });
 

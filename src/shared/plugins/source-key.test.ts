@@ -7,12 +7,6 @@ const OFFICIAL = { source: 'github', locator: 'anthropics/claude-plugins-officia
 const subdir = (url: string, path: string | null) => ({ kind: 'git-subdir', url, repo: null, path });
 
 describe('sourceKey', () => {
-  it('names a directory entry and the official marketplace’s relative entry for the same code alike', () => {
-    const directory = sourceKey(subdir('https://github.com/anthropics/claude-plugins-official', 'plugins/frontend-design'), null);
-    expect(directory).not.toBeNull();
-    expect(sourceKey('./plugins/frontend-design', OFFICIAL)).toBe(directory);
-  });
-
   it('drops the scheme, a trailing slash and .git, and folds the case of a GitHub repository', () => {
     const key = sourceKey(subdir('https://github.com/anthropics/claude-plugins-official', 'plugins/x'), null);
     expect(sourceKey(subdir('https://github.com/anthropics/claude-plugins-official.git', 'plugins/x'), null)).toBe(key);

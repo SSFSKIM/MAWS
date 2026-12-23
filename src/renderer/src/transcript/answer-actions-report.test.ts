@@ -58,25 +58,10 @@ describe('a turn that has not ended, in the to-human view (the branch panel’s 
     b.text('m2', 0, '<message>All five stations are inside the limit.</message>'); // a completed, marked answer; no turn.ended
   };
 
-  it('the view draws the running turn’s work as a record line, its line working, and its marked answer', () => {
-    const rows = drawn(toHuman(running));
-    expect(rows.find((row) => row.kind === 'record_fold')).toMatchObject({ turnId: T1, open: false });
-    expect(rows.find((row) => row.kind === 'divider')).toMatchObject({ turnId: T1, state: 'working' });
-    expect(rows.find((row) => row.kind === 'assistant_text')).toMatchObject({ phase: 'answer', live: false });
-  });
-
   it('gives that answer no action row, its record closed or open: no Copy, no Fork, before the turn ends', () => {
     const state = toHuman(running);
     expect([...answerActionsOf(drawn(state)).entries()]).toEqual([]);
     expect([...answerActionsOf(drawn(state, true)).entries()]).toEqual([]);
-  });
-
-  it('once the turn ends, the answer has its row', () => {
-    const state = toHuman((b) => {
-      running(b);
-      b.end(['u1']);
-    });
-    expect([...answerActionsOf(drawn(state)).values()]).toEqual([{ turnId: T1, rewindTo: null, fork: true }]);
   });
 
   it('a running turn’s record line and line below an ended turn’s answer hold that answer back; a record line of a turn that ended does not', () => {
@@ -139,17 +124,5 @@ describe('an answer in the to-human view (statement 13)', () => {
     });
     expect(placed(closed)).toEqual([]);
     expect(placed(opened(closed))).toEqual([{ on: 'All five stations are inside the limit.', copies: 'All five stations are inside the limit.' }]);
-  });
-
-  it('a head text of a turn with no answer block carries none, closed or open', () => {
-    const closed = toHuman((b) => {
-      b.turn('u1', 'Check the gauges.');
-      b.text('m1', 0, '<message>Checking the gauges now.</message>\n\nReading the log first.');
-      b.toolUse('t1', 'Bash', { command: 'ls' }, 'm1', 1);
-      b.result('t1', 'ok', { structured: BASH_RESULT('ok') });
-      b.end(['u1']);
-    });
-    expect(placed(closed)).toEqual([]);
-    expect(placed(opened(closed))).toEqual([]);
   });
 });

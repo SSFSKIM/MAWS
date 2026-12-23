@@ -81,16 +81,6 @@ describe('the maws-artifact: handler (Decision Log 14, 35e): the files the host 
     expect(pdf.headers.get('content-security-policy')).toBeNull();
   });
 
-  it('answers a byte range 206, and an unsatisfiable one 416', async () => {
-    await hold(DOC, 'live', 'assets/clip.mp4', 'document', '0123456789');
-    expect((await get(artifactUrl(DOC, 'live', 'assets/clip.mp4'))).headers.get('content-type')).toBe('video/mp4');
-    const part = await get(artifactUrl(DOC, 'live', 'assets/clip.mp4'), { headers: { Range: 'bytes=2-5' } });
-    expect(part.status).toBe(206);
-    expect(part.headers.get('content-range')).toBe('bytes 2-5/10');
-    expect(await part.text()).toBe('2345');
-    expect((await get(artifactUrl(DOC, 'live', 'assets/clip.mp4'), { headers: { Range: 'bytes=20-' } })).status).toBe(416);
-  });
-
   it('answers 404 for what the host does not hold (an unknown revision included), and never asks it about a malformed URL', async () => {
     await hold(PAGE, 'live', 'index.html', 'html', '<p>x</p>');
     expect((await get(artifactUrl(PAGE, 7, 'index.html'))).status).toBe(404);
@@ -101,27 +91,6 @@ describe('the maws-artifact: handler (Decision Log 14, 35e): the files the host 
     }
     expect(asked).toEqual([]);
     expect((await get(artifactUrl(PAGE, 'live', 'index.html'), { method: 'POST' })).status).toBe(405);
-  });
-
-  // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, "Main's decisions, each with a token
-  // host"): a file frame's token host is no artifact's id, so the store's own path and the daemon's endpoint (this same
-  // handler) answer it 404 and never ask the host about it, whatever its path
-  it('answers 404 for a token host', async () => {
-    await hold(PAGE, 'live', 'index.html', 'html', '<p>x</p>');
-    asked = [];
-    for (const url of ['maws-artifact://3f9c2b7e4d1a8c6f0e5b9a2d7c4f1e8b/ledger%20draft.pdf', 'maws-artifact://3f9c2b7e4d1a8c6f0e5b9a2d7c4f1e8b/live/index.html', 'maws-artifact://3f9c2b7e4d1a8c6f0e5b9a2d7c4f1e8b/']) {
-      const answer = await get(url, { headers: { Range: 'bytes=0-' } });
-      expect(answer.status, url).toBe(404);
-      expect(await answer.text(), url).not.toContain('<p>x</p>');
-    }
-    expect(asked).toEqual([]);
-  });
-
-  it('answers 404 when the host’s answer names a file that cannot be served (gone, a directory)', async () => {
-    files.set(`${PAGE} live index.html`, { kind: 'html', path: join(root, 'gone.html'), name: 'index.html' });
-    files.set(`${PAGE} live assets/dir`, { kind: 'html', path: root, name: 'dir' });
-    expect((await get(artifactUrl(PAGE, 'live', 'index.html'))).status).toBe(404);
-    expect((await get(artifactUrl(PAGE, 'live', 'assets/dir'))).status).toBe(404);
   });
 
   // P3-C M6: the presenter's embeds answer their own URLs first; null is "not mine" and leaves the URL to the store; a

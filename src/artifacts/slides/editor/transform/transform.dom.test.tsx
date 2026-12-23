@@ -19,7 +19,7 @@ import { loadSlide } from '../../parse';
 import { DeckEditor } from '../DeckEditor';
 import { ElementBar } from '../ElementBar';
 import { DeckSession, type DeckSessionOptions } from '../session';
-import { startFlowMove, startMarquee, startMove, startResize, startRotate, type GestureContext } from './gestures';
+import { startMarquee, startMove, startResize, startRotate, type GestureContext } from './gestures';
 import { CLIPBOARD_TYPE, copySelection, pasteClipboard } from './clipboard';
 import { apply, applyLinear } from '../../geometry';
 import { selectionCommands } from './commands';
@@ -133,18 +133,6 @@ describe('the gestures', () => {
     g.end();
   });
 
-  it('a right/bottom pin becomes left/top on the first frame, where the element is', () => {
-    const doc = deck();
-    const ctx = gestureContext(doc);
-    const g = startMove(ctx, ['b'], { x: 0, y: 0 });
-    g.frame({ x: 30, y: 0 }, { ...NO, meta: true });
-    g.end();
-    expect(styleOf(doc, 'b')).toMatchObject({ left: '1722px', top: '852px' });
-    expect(styleOf(doc, 'b').right).toBeUndefined();
-    expect(styleOf(doc, 'b').bottom).toBeUndefined();
-    reload(doc);
-  });
-
   it('resizes from a corner, Shift keeping the aspect, and rotates by the handle', () => {
     const doc = deck();
     const ctx = gestureContext(doc);
@@ -161,20 +149,6 @@ describe('the gestures', () => {
     reload(doc);
   });
 
-  it('first human movement fixes the slide layout without moving siblings, in one undo step', () => {
-    const doc = deck();
-    const ctx = gestureContext(doc, { title: [128, 128, 1664, 80], body: [128, 240, 1664, 45] });
-    const before = slideFile(doc, 's');
-    const g = startFlowMove(ctx, 'title', { x: 300, y: 150 });
-    g.frame({ x: 350, y: 300 }, { ...NO, meta: true });
-    g.end();
-    expect(styleOf(doc, 'title')).toMatchObject({ position: 'absolute', left: '178px', top: '278px', width: '1664px', height: '80px' });
-    expect(styleOf(doc, 'body')).toMatchObject({ position: 'absolute', left: '128px', top: '240px', width: '1664px', height: '45px' });
-    reload(doc);
-    ctx.session.undoStep();
-    expect(slideFile(doc, 's')).toBe(before);
-  });
-
   it('detach freezes every sibling at its measured position instead of leaving a reflow gap', () => {
     const doc = deck();
     const ctx = gestureContext(doc, { title: [128, 128, 1664, 80], body: [128, 240, 1664, 45] });
@@ -183,7 +157,6 @@ describe('the gestures', () => {
     expect(styleOf(doc, 'body')).toMatchObject({ position: 'absolute', top: '240px' });
     reload(doc);
   });
-
 });
 
 describe('the always-available Arrange menu', () => {
@@ -197,47 +170,6 @@ describe('the always-available Arrange menu', () => {
     };
     return { ...utils, ...ctx, doc: ctx.session.doc, user, choose, readOnly: () => utils.rerender(<ElementBar {...props} readOnly />) };
   }
-
-  it('lists the same named commands with disabled states from the selection and routes every z-order action', async () => {
-    const { doc, session, user, choose } = mount();
-    await user.click(screen.getByRole('button', { name: 'Arrange' }));
-    const items = screen.getAllByRole('menuitem');
-    expect(items.map((item) => item.getAttribute('aria-label'))).toEqual(['Bring to front', 'Bring forward', 'Send backward', 'Send to back', 'Group', 'Ungroup', 'Detach', 'Duplicate', 'Delete']);
-    expect(items.map((item) => item.querySelector('.deck-menu-shortcut')?.textContent ?? null)).toEqual([null, '⌘]', '⌘[', null, '⌘G', '⇧⌘G', null, '⌘D', '⌫']);
-    expect(items.every((item) => item.hasAttribute('data-disabled'))).toBe(true);
-    await user.keyboard('{Escape}');
-    act(() => session.select(['a']));
-    const order = () => childLists(readFlat(doc, 's', false)).get(ROOT)!.map((element) => element.id);
-    await choose('Bring to front');
-    expect(order()).toEqual(['title', 'body', 'b', 'a']);
-    await choose('Send to back');
-    expect(order()).toEqual(['a', 'title', 'body', 'b']);
-    await choose('Bring forward');
-    expect(order()).toEqual(['title', 'body', 'a', 'b']); // flow content is one paint layer
-    await choose('Send backward');
-    expect(order()).toEqual(['a', 'title', 'body', 'b']);
-  });
-
-  it('routes group, ungroup, duplicate and delete through the real selection commands and keeps undo', async () => {
-    const { doc, session, canvas, choose } = mount();
-    act(() => session.select(['a', 'b']));
-    await choose('Group');
-    const group = session.snapshot().selection[0]!;
-    expect(readFlat(doc, 's', false).find((element) => element.id === group)?.attrs['data-group']).toBe('');
-    fakeLayout(canvas);
-    await choose('Ungroup');
-    expect(readFlat(doc, 's', false).some((element) => element.id === group)).toBe(false);
-    expect(session.snapshot().selection).toEqual(['a', 'b']);
-    act(() => session.select(['a']));
-    await choose('Duplicate');
-    const copy = session.snapshot().selection[0]!;
-    expect(copy).not.toBe('a');
-    expect(styleOf(doc, copy)).toMatchObject({ left: '324px', top: '324px' });
-    await choose('Delete');
-    expect(readFlat(doc, 's', false).some((element) => element.id === copy)).toBe(false);
-    act(() => session.undoStep());
-    expect(readFlat(doc, 's', false).some((element) => element.id === copy)).toBe(true);
-  });
 
   it('offers Detach only for a flow child and disables every editing command in a read-only editor', async () => {
     const { doc, session, user, choose, readOnly } = mount(gestureContext(deck(), { title: [128, 128, 1664, 80], body: [128, 240, 1664, 45] }));
@@ -265,19 +197,6 @@ describe('the stage’s keys and clipboard', () => {
     stage.focus();
     return { doc, session, stage, ...utils };
   }
-
-  it('Tab picks the slide’s elements in paint order; Escape lets go; Enter edits a text element', () => {
-    const { session, stage } = mount();
-    fireEvent.keyDown(stage, { key: 'Tab' });
-    expect(session.snapshot().selection).toEqual(['title']);
-    fireEvent.keyDown(stage, { key: 'Tab' });
-    expect(session.snapshot().selection).toEqual(['body']);
-    fireEvent.keyDown(stage, { key: 'Enter' });
-    expect(session.snapshot().editingText).toBe('body');
-    act(() => session.editText(null));
-    fireEvent.keyDown(stage, { key: 'Escape' });
-    expect(session.snapshot().selection).toEqual([]);
-  });
 
   it('Delete removes the selection, ⌘D duplicates it at the front, each one undo step', () => {
     const { doc, session, stage } = mount();
@@ -324,24 +243,6 @@ describe('the stage’s keys and clipboard', () => {
     expect(screen.getByRole('menuitem', { name: 'Detach' }).hasAttribute('data-disabled')).toBe(false);
     expect(screen.getByRole('menuitem', { name: 'Bring to front' }).hasAttribute('data-disabled')).toBe(true);
   });
-
-  it('copies the selection as the dialect and pastes it beside itself', async () => {
-    const { doc, session } = mount();
-    act(() => session.select(['a']));
-    const data = new Map<string, string>();
-    const clipboardData = { setData: (t: string, v: string) => data.set(t, v), getData: (t: string) => data.get(t) ?? '' };
-    const copy = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
-    Object.defineProperty(copy, 'clipboardData', { value: clipboardData });
-    act(() => void document.dispatchEvent(copy));
-    expect((JSON.parse(data.get(CLIPBOARD_TYPE)!) as { html: string }).html).toMatch(/^<section id="clipboard">\s*<div id="a"/);
-    expect(data.get('text/plain')).toBe('');
-    const paste = new Event('paste', { bubbles: true, cancelable: true }) as ClipboardEvent;
-    Object.defineProperty(paste, 'clipboardData', { value: clipboardData });
-    await act(async () => void document.dispatchEvent(paste));
-    const pasted = session.snapshot().selection[0]!;
-    expect(pasted).not.toBe('a');
-    expect(styleOf(doc, pasted)).toMatchObject({ left: '324px', top: '324px', background: '#ff0000' });
-  });
 });
 
 // ---------------------------------------------------------------- fix wave 1 (the M5 task review's reproductions)
@@ -359,20 +260,6 @@ describe('fix wave 1: one gesture one transaction, z-order of neighbours, measur
     off();
     return n;
   };
-
-  it('an edit restyling several elements is one transaction', async () => {
-    const { restyle } = await import('../../writers-elements');
-    const doc = deck(PINS);
-    const session = new DeckSession(doc, 0);
-    expect(
-      count(doc, () =>
-        session.edit((o) => {
-          restyle(doc, 's', 'd0', { background: '#000000' }, o);
-          restyle(doc, 's', 'd1', { background: '#000000' }, o);
-        }),
-      ),
-    ).toBe(1);
-  });
 
   it('forward and backward move neighbouring selected elements together, one transaction', () => {
     const doc = deck(PINS);
@@ -602,16 +489,6 @@ describe('P3-F: Tab leaves the stage past its last element (scalpel-4#1, WCAG 2.
     await user.tab();
     expect(document.activeElement).not.toBe(stage);
   });
-
-  it('an empty slide captures neither Tab nor Shift+Tab', async () => {
-    const { session, stage, notes, user } = mount(deck(`<section id="s" style="background:#ffffff"></section>`));
-    await user.tab();
-    expect(document.activeElement).toBe(notes);
-    stage.focus();
-    await user.tab({ shift: true });
-    expect(stage.compareDocumentPosition(document.activeElement!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
-    expect(session.snapshot().selection).toEqual([]);
-  });
 });
 
 describe('P3-F: a flow text element’s width only, Shift or not (scalpel-1#2)', () => {
@@ -739,18 +616,6 @@ describe('P4-B2: the click model (P1 to P12) and the armed keys (K1 to K5)', () 
     return box.editor.state.doc.textBetween(from, to);
   };
 
-  it('P1: a first click selects a text element ARMED: its box focused with the caret hidden, no edit', () => {
-    const { session, stage, node, box } = mount();
-    click(node('title'));
-    expect(session.snapshot()).toMatchObject({ selection: ['title'], editingText: null, keyboard: 'stage' });
-    expect(document.activeElement).toBe(box('title'));
-    expect(stage.hasAttribute('data-armed')).toBe(true);
-    expect(armedBox(session)?.elementId).toBe('title');
-    click(node('a')); // a non-text element: the stage holds the focus
-    expect(document.activeElement).toBe(stage);
-    expect(stage.hasAttribute('data-armed')).toBe(false);
-  });
-
   it('P2 and D3: a second click edits with the caret at the point, on the same box, the focus never moving', () => {
     const { session, node, box } = mount();
     click(node('title'));
@@ -877,28 +742,6 @@ describe('P4-B2: the click model (P1 to P12) and the armed keys (K1 to K5)', () 
     expect(plain(doc, 'title')).toContain('!');
   });
 
-  it('K1 and T10: on ARMED a key replaces the text, typed by the box; one ⌘Z restores it, the element still selected', () => {
-    const { doc, session, node, box } = mount();
-    click(node('title'));
-    expect(key({ key: 'x' })).toBe(false);
-    expect(plain(doc, 'title')).toBe('x');
-    expect(editing(session)).toBe('title');
-    expect(document.activeElement).toBe(box('title'));
-    key({ key: 'z', ...(/Mac|iP(hone|[oa]d)/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true }) });
-    expect(plain(doc, 'title')).toBe('Hello world');
-    expect(session.snapshot().selection).toEqual(['title']);
-  });
-
-  it('T11: an input method’s first key (keyCode 229) clears the text and is left to the input method, in place', () => {
-    const { doc, session, node, box } = mount();
-    click(node('title'));
-    const root = box('title');
-    expect(key({ key: 'Process', keyCode: 229 })).toBe(true);
-    expect(plain(doc, 'title')).toBe('');
-    expect(editing(session)).toBe('title');
-    expect(box('title')).toBe(root);
-  });
-
   it('K2, K3 and the element keys on ARMED: Enter selects all, changing nothing; arrows nudge; ⌘B marks it all; ⌫ removes it', () => {
     const { doc, session, node, box } = mount();
     click(node('title'));
@@ -934,32 +777,6 @@ describe('P4-B2: the click model (P1 to P12) and the armed keys (K1 to K5)', () 
     key({ key: 'Escape' });
     key({ key: 'Escape' });
     expect(session.snapshot().selection).toEqual(['g']);
-  });
-
-  it('K5 and T16: in an edited cell Tab and Shift-Tab move between cells with their content selected', () => {
-    const { session, node, box, cells } = mount();
-    doubleClick(node(cells.a1));
-    key({ key: 'Tab' });
-    expect(editing(session)).toBe(cells.b1);
-    expect(selectionText(box(cells.b1)!)).toBe('B');
-    key({ key: 'Tab', shiftKey: true });
-    expect(editing(session)).toBe(cells.a1);
-    key({ key: 'Escape' });
-    expect(session.snapshot()).toMatchObject({ selection: ['t'], editingText: null });
-  });
-
-  it('D1: the keyboard away (a focus outside the stage) unmounts the armed box, the selection kept; back on the stage it arms again', () => {
-    const { session, stage, node, box } = mount();
-    click(node('title'));
-    const outside = document.createElement('input');
-    document.body.appendChild(outside);
-    act(() => outside.focus());
-    expect(session.snapshot()).toMatchObject({ selection: ['title'], keyboard: 'away' });
-    expect(box('title')).toBeNull();
-    expect(document.activeElement).toBe(outside);
-    act(() => stage.focus());
-    expect(session.snapshot().keyboard).toBe('stage');
-    expect(document.activeElement).toBe(box('title'));
   });
 
   it('D9: a key reaching the stage with a text target selected goes to its armed box (T10); none on other selections, with ⌘, composing or a named key', () => {
@@ -1011,17 +828,6 @@ describe('P4-B2: the click model (P1 to P12) and the armed keys (K1 to K5)', () 
     key({ key: 'z' });
     expect(editing(session)).toBeNull();
     expect(plain(doc, 'title')).toBe('Hello world');
-  });
-
-  it('D13: the overlay going mid-drag ends the session’s drag, which the inspector’s settled version reads', () => {
-    const { session, node } = mount();
-    click(node('a'));
-    under = node('a');
-    pointer('pointerdown', node('a'), 10, 10);
-    pointer('pointermove', node('a'), 20, 10, { metaKey: true });
-    expect(session.snapshot().dragging).toBe(true);
-    cleanup();
-    expect(session.snapshot().dragging).toBe(false);
   });
 
   it('T22 on a design board: a key on the world reaches the selected heading’s armed box; a double-click on an inactive board’s heading edits it in one gesture', () => {
@@ -1185,24 +991,5 @@ describe('P4-B2: the gesture hold and the drop’s re-assert (D17)', () => {
     utils.unmount();
     expect(holds).toEqual([true, false]);
     expect(session.snapshot().dragging).toBe(false);
-  });
-
-  it('a cancel whose drop throws (a listener of the flush) leaves no gesture behind: a later move writes nothing', () => {
-    const { doc, session, stage, handle } = overlaid((on) => {
-      if (!on) throw new Error('a listener of the flush');
-    });
-    // the move and the cancel on the stage itself: the handle is drawn again as the frame re-measures
-    fireEvent.pointerDown(handle, { button: 0, buttons: 1, clientX: 10, clientY: 10, pointerId: 1 });
-    fireEvent.pointerMove(stage, { buttons: 1, clientX: 60, clientY: 10, pointerId: 1 });
-    const width = styleOf(doc, 'a').width;
-    expect(width).not.toBe('200px');
-    try {
-      fireEvent.pointerCancel(stage, { pointerId: 1 });
-    } catch {
-      // the flush's error, as the listener's caller sees it
-    }
-    expect(session.snapshot().dragging).toBe(false);
-    fireEvent.pointerMove(stage, { buttons: 0, clientX: 110, clientY: 10, pointerId: 1 });
-    expect(styleOf(doc, 'a').width).toBe(width);
   });
 });

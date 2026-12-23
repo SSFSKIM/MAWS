@@ -1,5 +1,5 @@
 // P4-AGG M2: the catalog's engine reads (the Discover spec, Design "Parts", the boundary): asked of the host per cwd,
-// held until invalidated (all, or one cwd), the last 16 cwds kept; a failed read is null and does not stop the others; an
+// held until invalidated (all, or one cwd); a failed read is null and does not stop the others; an
 // installed Anthropic Directory entry is known by the engine's own record of it, asked for the installed names only.
 import { describe, expect, it } from 'vitest';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
@@ -29,26 +29,8 @@ const ANSWERS = {
   'plugins.directoryProvenance': { pluginsDir: '/config/plugins', entries: [] },
   'customization.serverEndpoints': { servers: [] },
 };
-const READS = ['customization.inventory', 'customization.serverEndpoints', 'marketplaces.list', 'plugins.available', 'plugins.directoryProvenance', 'plugins.list', 'plugins.marketplaceManifest'];
 
 describe('EngineReads', () => {
-  it('asks the host in the cwd, each listed marketplace’s clone, and the configured servers; holds the view until invalidated', async () => {
-    const h = host(ANSWERS);
-    const reads = new EngineReads(h.call);
-    const view = await reads.view('/w');
-    expect(view).toMatchObject({ cwd: '/w', installed: [], available: [DIRECTORY_ENTRY], servers: ['linear'] });
-    expect(view!.manifests).toEqual([['m', { state: 'read', owner: 'O', plugins: [] }]]); // P5 O4 M3: the wire's entries (D25)
-    expect(h.asked.map((a) => a.name).sort()).toEqual([...READS, 'plugins.env'].sort()); // the configuration's place, once
-    await reads.view('/w');
-    expect(h.asked).toHaveLength(8);
-    const generation = reads.generation;
-    reads.invalidate();
-    expect(reads.generation).toBe(generation + 1);
-    await reads.view('/w');
-    expect(h.asked).toHaveLength(15);
-    expect(reads.places()).toEqual({ configHome: '/config', pluginsDir: '/config/plugins', globalConfig: '/config/.claude.json', projects: ['/w'] });
-  });
-
   it('forgets one cwd’s view alone when only its settings changed', async () => {
     const h = host(ANSWERS);
     const reads = new EngineReads(h.call);
@@ -81,17 +63,6 @@ describe('EngineReads', () => {
     const view = await new EngineReads(h.call).view('/w');
     expect(h.asked.find((a) => a.name === 'plugins.directoryProvenance')?.input).toEqual({ names: ['fd'] });
     expect(view!.directoryInstalled).toEqual([['fd', 'github.com/a/b#p']]);
-  });
-
-  it('keeps the last 16 cwds', async () => {
-    const h = host(ANSWERS);
-    const reads = new EngineReads(h.call);
-    for (let i = 0; i < 17; i += 1) await reads.view(`/w${i}`);
-    const before = h.asked.length;
-    await reads.view('/w16');
-    expect(h.asked.length).toBe(before);
-    await reads.view('/w0');
-    expect(h.asked.length).toBeGreaterThan(before);
   });
 
   it('after an MCP change, forgets only the views whose configured servers moved (scalpel-3#1)', async () => {

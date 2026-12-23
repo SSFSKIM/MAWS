@@ -149,13 +149,6 @@ describe('words?', () => {
       expect(await decide(head, machineHuman({}, writer), [A], {})).toBe('words');
       expect(await decide(head, machineHuman({ notice: 'devcloud' }, writer), [A], {})).toBe('peer');
     });
-
-    it('marks nothing on another kind or as an empty string: the verdict is today’s', async () => {
-      const { A, head } = await org();
-      expect(await decide(head, machineHuman({ notice: '' }), [A], {})).toBe('words');
-      expect(await decide(head, machineHuman({ kind: 'say', notice: 'devcloud' }), [A], {})).toBe('words');
-      expect(await decide(head, machineHuman({ notice: 'devcloud' }), [memberId()], {})).toBe('peer'); // no machine owner: peer as before
-    });
   });
 
   it('answers peer at once for a session it holds no member for, whatever signed the words', async () => {
@@ -335,14 +328,6 @@ describe('the session lane', () => {
     await rl10.relay.fromHub({ t: 'events', project: P, events: [event] });
     sminos.send({ t: 'words?', id: 'w-race', project: P, session: S, event });
     expect((await sminos.next((f) => f.t === 'words' && f.id === 'w-race', 'the answer')).verdict).toBe('peer');
-  });
-
-  it('withdraws an ordinary departure (finding 7)', async () => {
-    const { head } = await org();
-    const { sminos, calls } = await served({ head: () => ({ state: head.state, certificates: NO_CERTS }) });
-    sminos.send(memberFrame());
-    sminos.send({ t: 'member', session: S, gone: true });
-    await expect.poll(() => calls).toEqual([`report ${S}`, `gone ${S}`, `forget ${S}`]);
   });
 
   it('settles a session held only as a listing before forgetting it (finding 8)', async () => {

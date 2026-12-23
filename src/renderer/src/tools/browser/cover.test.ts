@@ -1,19 +1,19 @@
 // E4a (Task 3.2): which renderer layers cover a placed pane (Design §3 "Which layers cover"; Decision Log 2), pinned
-// against the real Radix components in happy-dom rather than hand-made wrappers: a Dialog covers while open; a Popover
-// (whose content carries role="dialog" inside its popper wrapper) and a DropdownMenu cover only when the wrapper meets a
-// pane; a Tooltip never; a bare body child follows the intersection rule; so does a toast over the pane. happy-dom lays
-// nothing out, so each layer's rect is given by a `data-rect` marker inside it.
+// against the real Radix components in happy-dom rather than hand-made wrappers: a Popover (whose content carries
+// role="dialog" inside its popper wrapper) covers only when the wrapper meets a pane; a Tooltip never; a bare body child
+// follows the intersection rule; so does a toast over the pane. A modal dialog, a menu and a sheet are
+// e2e/browser.spec.ts's ("the cover"). happy-dom lays nothing out, so each layer's rect is given by a `data-rect` marker
+// inside it.
 import { act, cleanup, render } from '@testing-library/react';
 import { createElement as h, type ReactNode } from 'react';
-import { Dialog, DropdownMenu, Popover, Tooltip } from 'radix-ui';
+import { Popover, Tooltip } from 'radix-ui';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { classifyLayer, watchCoverLayers, type CoverWatch, type PaneRect } from './cover';
+import { watchCoverLayers, type CoverWatch, type PaneRect } from './cover';
 
 const PANE: PaneRect = { x: 100, y: 100, width: 400, height: 300 };
 const RECTS: Record<string, { left: number; top: number; right: number; bottom: number }> = {
   over: { left: 150, top: 150, right: 250, bottom: 250 },
   away: { left: 600, top: 0, right: 700, bottom: 50 },
-  edge: { left: 500, top: 100, right: 560, bottom: 200 }, // touches the pane's right edge, no area in common
 };
 
 function rectFor(element: Element): DOMRect {
@@ -55,26 +55,8 @@ afterEach(() => {
 
 const popover = (open: boolean, rect: string): ReactNode =>
   h(Popover.Root, { open }, h(Popover.Trigger, null, 'chip'), h(Popover.Portal, null, h(Popover.Content, { 'data-rect': rect } as object, 'popover body')));
-const menu = (open: boolean, rect: string): ReactNode =>
-  h(
-    DropdownMenu.Root,
-    { open, modal: false },
-    h(DropdownMenu.Trigger, null, '+'),
-    h(DropdownMenu.Portal, null, h(DropdownMenu.Content, { 'data-rect': rect } as object, h(DropdownMenu.Item, null, 'Browser'))),
-  );
 
 describe('watchCoverLayers', () => {
-  it('a Dialog covers while it is open, wherever it is drawn', async () => {
-    const dialog = (open: boolean) =>
-      h(Dialog.Root, { open }, h(Dialog.Portal, null, h(Dialog.Overlay), h(Dialog.Content, { 'aria-describedby': undefined }, h(Dialog.Title, null, 'Rename'))));
-    const { rerender } = render(dialog(true));
-    await frames();
-    expect(changes).toEqual([true]);
-    rerender(dialog(false));
-    await frames();
-    expect(changes).toEqual([true, false]);
-  });
-
   it('a Popover, role="dialog" inside its popper wrapper, covers only when its wrapper meets a pane', async () => {
     const { rerender } = render(popover(true, 'away'));
     await frames();
@@ -88,17 +70,6 @@ describe('watchCoverLayers', () => {
     rerender(popover(false, 'over'));
     await frames();
     expect(changes).toEqual([true, false]);
-  });
-
-  it('a DropdownMenu likewise: over the pane it covers, beside it it does not', async () => {
-    const { rerender } = render(menu(true, 'edge'));
-    await frames();
-    expect(changes).toEqual([]);
-    rerender(menu(false, 'edge'));
-    await frames();
-    rerender(menu(true, 'over'));
-    await frames();
-    expect(changes).toEqual([true]);
   });
 
   it('a Tooltip never covers, even over the pane', async () => {
@@ -128,34 +99,6 @@ describe('watchCoverLayers', () => {
     await frames();
     expect(changes).toEqual([true]);
     over.remove();
-    await frames();
-    expect(changes).toEqual([true, false]);
-  });
-
-  it('the app root and Radix’s focus guards never cover', () => {
-    const root = Object.assign(document.createElement('div'), { id: 'root' });
-    const guard = document.createElement('span');
-    guard.setAttribute('data-radix-focus-guard', '');
-    expect(classifyLayer(root)).toBe('never');
-    expect(classifyLayer(guard)).toBe('never');
-  });
-
-  it('a toast over the pane covers while it is shown; one elsewhere does not', async () => {
-    const viewport = document.createElement('ol');
-    viewport.setAttribute('data-toast-viewport', '');
-    appRoot().append(viewport); // inside the shell, as in the app
-    watch.refresh(); // found on the next refresh when it mounted after the watch began
-    const elsewhere = document.createElement('li');
-    elsewhere.setAttribute('data-rect', 'away');
-    viewport.append(elsewhere);
-    await frames();
-    expect(changes).toEqual([]);
-    const toast = document.createElement('li');
-    toast.setAttribute('data-rect', 'over');
-    viewport.append(toast);
-    await frames();
-    expect(changes).toEqual([true]);
-    toast.remove();
     await frames();
     expect(changes).toEqual([true, false]);
   });
@@ -192,12 +135,5 @@ describe('watchCoverLayers', () => {
     panes = [PANE];
     watch.refresh();
     expect(changes).toEqual([true]);
-  });
-
-  it('unwatch stops: no layer is heard after it', async () => {
-    watch.unwatch();
-    render(h(Dialog.Root, { open: true }, h(Dialog.Portal, null, h(Dialog.Content, { 'aria-describedby': undefined }, h(Dialog.Title, null, 'Rename')))));
-    await frames();
-    expect(changes).toEqual([]);
   });
 });

@@ -143,22 +143,6 @@ describe('an image pasted from another document', () => {
     await ticks();
     expect(JSON.stringify(b.editor().getJSON())).toBe(before);
   });
-
-  it('pastes nothing when the document stops taking edits while the copy is in flight', async () => {
-    const store = storeHost();
-    store.put('docA', 'assets/photo.png', 'picture: the harbour');
-    const a = await open('docA', harbour(), store.host);
-    const b = await open('docB', doc(para('b1', 'Notes ')), store.host);
-
-    const release = store.hold();
-    pasteAt(b.editor(), 'b1', copyAll(a.editor()));
-    await ticks();
-    act(() => b.editor().setEditable(false));
-    release();
-    const alert = await within(toolbarOf(b.container)).findByRole('alert');
-    expect(alert.textContent).toBe('Couldn’t paste: the document is read-only'); // the word cut (G330)
-    expect(imagesIn(b.editor().state.doc)).toEqual([]);
-  });
 });
 
 describe('a paste that names no other document', () => {

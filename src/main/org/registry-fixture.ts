@@ -10,7 +10,7 @@
 //     `session.projects.addFolder` answers a new project there; any other command for them takes the link as before;
 //   - answers `org.removals.cancel` by dropping that removal and saying `org.projects.changed` with the value left;
 //   - writes each act it answered to `log` as one JSON line, `{name, machine?, input}`, which the spec reads back.
-// The session's `org.changed` and the production rows' `org.rows.changed` are stopped, as the Share fixture stops them,
+// The session's `org.changed` and the production rows' `org.rows.changed` are stopped,
 // and each `org.projects.changed` the production registry says (signed out: none) and each `machines.changed` the
 // production connection manager says (this Mac alone, again at each change of its daemon's link) is followed at once by
 // the seeded value, so the page keeps it whichever reaches it after its read. Nothing is signed or sent. Only a harness

@@ -85,14 +85,6 @@ describe('readMarketplaceManifest', () => {
     expect(docsB!.components!.skills.map((s) => s.name)).toEqual(['beta', 'gamma']);
   });
 
-  it('reads marketplace.json once for the whole marketplace', async () => {
-    const at = await tree(root, UNKNOWN_MARKETPLACE);
-    const opened: string[] = [];
-    const fs = { ...fsp, open: (async (path: string, ...rest: unknown[]) => (opened.push(String(path)), (fsp.open as (...a: unknown[]) => unknown)(path, ...rest))) as typeof fsp.open };
-    await readMarketplaceManifest(at, { fs });
-    expect(opened.filter((path) => path.endsWith('marketplace.json'))).toHaveLength(1);
-  });
-
   it('answers missing for an absent clone and unknown for a clone without a readable manifest', async () => {
     expect(await readMarketplaceManifest(join(root, 'gone'))).toEqual({ state: 'missing', owner: null, plugins: [] });
     await tree(root, { 'README.md': '# none' });

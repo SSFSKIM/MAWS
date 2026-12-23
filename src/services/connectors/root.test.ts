@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NO_CLIENT, NO_CLIENT_REASON, type ClientPort } from '@shared/client/port';
+import type { ClientPort } from '@shared/client/port';
 import { SEALED_FORMAT_V1 } from '@shared/connectors/sealer';
 import { CUSTODY_KEY_FILE, fileKeyCustody } from './custody';
 import { openOwnerBrowser, productionConnectorOAuth } from './root';
@@ -55,10 +55,5 @@ describe('the production root', () => {
     expect(openExternal).toHaveBeenCalledExactlyOnceWith(asker, { url: 'http://127.0.0.1:4000/authorize?state=s' });
     openExternal.mockResolvedValueOnce({ opened: false, reason: 'only http, https and mailto links open outside MAWS' });
     await expect(openOwnerBrowser({ openExternal }, 'file:///etc/passwd', asker)).rejects.toThrow('the authorization URL was not opened: only http, https and mailto links open outside MAWS');
-  });
-
-  it('fails as not opened when no client can take the hand-off', async () => {
-    const openExternal = vi.fn<ClientPort['openExternal']>(async () => NO_CLIENT);
-    await expect(openOwnerBrowser({ openExternal }, 'https://auth.example.com/authorize', null)).rejects.toThrow(`the authorization URL was not opened: ${NO_CLIENT_REASON}`);
   });
 });

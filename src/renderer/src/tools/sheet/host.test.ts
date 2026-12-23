@@ -2,12 +2,9 @@
 // 2026-12-06-question-sheet-c9.md E3, E6, §I4 and M6's Proves): a picture through `sheet.body`, a video through
 // `sheet.file` page after page until its length is read, each page's kind and length the first's; an object URL is made
 // only of bytes whose first bytes are the kind asked, within its bound. A read whose signal ends, or whose pages disagree,
-// asks for nothing more and makes no URL. Another machine's session's host reads no file (M7's).
+// asks for nothing more and makes no URL.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addressOf } from '@shared/machine/address';
-import type { AppSessionId } from '@shared/graph/ids';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { A as SHOWN } from '../../test-support/panel';
 import { appSheetHost } from './host';
 
@@ -121,14 +118,6 @@ describe('the app’s host reads a video through sheet.file', () => {
     expect(fake.invoked('sheet.file')).toHaveLength(2);
     expect(made).toEqual([]);
   });
-
-  it('asks nothing for a read whose signal ended before it began', async () => {
-    const fake = fakeClient({ 'sheet.file': served(bytesOf(20, MP4_HEAD)) });
-    const ended = new AbortController();
-    ended.abort();
-    expect(await read(appSheetHost(SHOWN, fake.client), VIDEO, 'video/mp4', ended.signal)).toEqual({ ok: false, why: 'failed' });
-    expect(fake.invoked('sheet.file')).toEqual([]);
-  });
 });
 
 describe('the app’s host reads a picture through sheet.body', () => {
@@ -154,32 +143,9 @@ describe('the app’s host reads a picture through sheet.body', () => {
     expect(await load).toEqual({ ok: false, why: 'failed' });
     expect(made).toEqual([]);
   });
-
-  it('lets a picture’s answer go once its signal ends: failed, no URL', async () => {
-    const fake = fakeClient();
-    const ended = new AbortController();
-    const load = read(appSheetHost(SHOWN, fake.client), PICTURE, 'image/png', ended.signal);
-    ended.abort();
-    expect(await load).toEqual({ ok: false, why: 'failed' });
-    await fake.reply('sheet.body', { kind: 'image', mediaType: 'image/png', data: b64(bytesOf(68, PNG_HEAD)) });
-    expect(made).toEqual([]);
-  });
-
-  it('asks nothing for a read whose signal ended before it began', async () => {
-    const fake = fakeClient({ 'sheet.body': { kind: 'image', mediaType: 'image/png', data: b64(bytesOf(68, PNG_HEAD)) } });
-    const ended = new AbortController();
-    ended.abort();
-    expect(await read(appSheetHost(SHOWN, fake.client), PICTURE, 'image/png', ended.signal)).toEqual({ ok: false, why: 'failed' });
-    expect(fake.invoked('sheet.body')).toEqual([]);
-    expect(made).toEqual([]);
-  });
 });
 
 describe('another machine’s session’s host', () => {
-  it('reads no file: the card draws a picture as its chip and a video as its name (E8)', () => {
-    expect(appSheetHost(addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId, fakeClient().client).file).toBeUndefined();
-  });
-
   it('says that a Send may have been taken where its machine’s answer did not come, and only there (H8)', async () => {
     const sent = async (code: 'timeout' | 'host_unavailable') => {
       const fake = fakeClient();

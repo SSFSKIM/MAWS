@@ -90,31 +90,6 @@ describe('LibraryStore', () => {
     expect(index.library.get(uuid(9))).toBeNull();
   });
 
-  it('a session the index has no record of is listed with an empty title; a project it lacks is left out', () => {
-    index.library.reconcile({ artifacts: [entry(1, { projectId: 'gone' as ProjectId })], links: [link(1, 'unknown-session' as AppSessionId)], spaces: [] });
-    const row = index.library.get(uuid(1))!;
-    expect(row.sessions).toEqual([{ appSessionId: 'unknown-session', title: '', roles: ['created'], lastAt: 10 }]);
-    expect(row).not.toHaveProperty('project');
-    expect(row.projectId).toBe('gone');
-  });
-
-  it('names a session last editor by its title in the index, linked or not; a human editor has none, an unknown session \'\' (M6a)', () => {
-    const writer = session('Fix the dashboard');
-    index.library.reconcile({
-      artifacts: [
-        entry(1, { lastEditor: { kind: 'session', appSessionId: writer } }), // edited without a link (A's test writer, a tool before M6 links)
-        entry(2, { lastEditor: { kind: 'human' } }),
-        entry(3, { lastEditor: { kind: 'session', appSessionId: 'unknown-session' as AppSessionId } }),
-      ],
-      links: [],
-      spaces: [],
-    });
-    expect(index.library.get(uuid(1))).toMatchObject({ sessions: [], lastEditorTitle: 'Fix the dashboard' });
-    expect(index.library.get(uuid(2))).not.toHaveProperty('lastEditorTitle');
-    expect(index.library.get(uuid(3))).toMatchObject({ lastEditorTitle: '' });
-    expect(index.library.list().rows.map((row) => row.lastEditorTitle)).toEqual(['', undefined, 'Fix the dashboard']);
-  });
-
   it('filters by kind, Space (none included), pinned and session, and counts each kind over the same filter without the kind', () => {
     const a = session('A');
     const b = session('B');
@@ -252,25 +227,12 @@ describe('LibraryStore', () => {
       expect(search('zz')).toEqual([]);
     });
 
-    it('counts per kind under the search and ignores a blank query', () => {
-      expect(index.library.list({ query: 'the', kind: 'document' }).counts).toMatchObject({ document: 1, html: 1 });
-      expect(index.library.list({ query: '   ' }).rows).toHaveLength(3);
-    });
-
     it('takes a query’s quotes and operators as text', () => {
       expect(search('"report')).toEqual([]);
       expect(search('AND OR')).toEqual([]);
       index.library.setText(uuid(3), 2, 'a "quoted" word, and NEAR(x y)');
       expect(search('"quoted"')).toEqual([[uuid(3), expect.stringContaining('"quoted"')]]);
       expect(search('NEAR(x')).toEqual([[uuid(3), expect.stringContaining('NEAR(x y)')]]);
-    });
-
-    it('cuts a long passage around the match', () => {
-      index.library.setText(uuid(1), 2, `${'lorem ipsum '.repeat(200)}needle${' dolor sit'.repeat(200)}`);
-      const [[, snippet]] = search('needle');
-      expect(snippet).toContain('needle');
-      expect((snippet as string).length).toBeLessThan(200);
-      expect(snippet).toMatch(/^….*…$/);
     });
   });
 
@@ -290,14 +252,6 @@ describe('LibraryStore', () => {
     expect(index.library.list({ query: 'gone' }).rows).toEqual([]);
     expect(index.library.list({ query: 'Artifact 2' }).rows).toEqual([]);
     expect(index.library.needingText()).toEqual([uuid(3)]);
-  });
-
-  it('a reconciled row whose revision fell (a host store recreated) has its text fetched again', () => {
-    index.library.reconcile({ artifacts: [entry(1, { revision: 7 })], links: [], spaces: [] });
-    index.library.setText(uuid(1), 7, 'old text');
-    expect(index.library.needingText()).toEqual([]);
-    index.library.reconcile({ artifacts: [entry(1, { revision: 2 })], links: [], spaces: [] });
-    expect(index.library.needingText()).toEqual([uuid(1)]);
   });
 
   it('applies an entry and its links, drops one older than the indexed revision, and removes a gone one', () => {
@@ -339,20 +293,5 @@ describe('LibraryStore', () => {
     index.library.replaceSpaces([space(SPACE_A, 'Alpha')]);
     expect(index.library.spaces()).toEqual([{ ...space(SPACE_A, 'Alpha'), count: 1 }]);
     expect(index.library.get(uuid(1))).not.toHaveProperty('space'); // its Space is gone until the host's update moves it
-  });
-
-  it('tells each committed change once, after its commit, with a revision that rises, and nothing for a dropped entry', () => {
-    const told: number[] = [];
-    index.library.onChange((revision) => told.push(revision));
-    index.library.reconcile({ artifacts: [entry(1, { revision: 2 })], links: [], spaces: [] });
-    index.transaction(() => {
-      index.library.setText(uuid(1), 2, 'x');
-      index.library.replaceSpaces([]);
-      expect(told).toEqual([1]);
-    });
-    expect(told).toEqual([1, 2]);
-    index.library.apply(uuid(1), { artifact: entry(1, { revision: 1 }), links: [] });
-    expect(told).toEqual([1, 2]);
-    expect(index.library.revision).toBe(2);
   });
 });

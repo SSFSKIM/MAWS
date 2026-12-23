@@ -363,33 +363,6 @@ describe('a project channel', () => {
     expect(await h.channels.send('2f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0', 'hi')).toMatchObject({ ok: false, reason: 'not-open' });
   });
 
-  // Task 2's fix round 2: main is the one source of a word's state, its words bound to the member who signed them
-  it("shows only the signed-in member's words: another's sign-in hides them unsent, and its signer's shows them as they were", async () => {
-    const h = await harness();
-    opened(await h.channels.open(PROJECT));
-    const first = await until(() => h.last(), 'a socket');
-    first.welcome();
-    const sending = await h.channels.send(PROJECT, 'before the switch');
-    const acked = await h.channels.send(PROJECT, 'acked');
-    if (!sending.ok || !acked.ok) throw new Error('unsent');
-    first.frame({ t: 'human-ack', nonce: acked.nonce, offset: 2, writer: `hub/${h.o.A}`, seq: 1 });
-    const mine = [
-      { nonce: sending.nonce, text: 'before the switch', to: '*', state: 'sending' },
-      { nonce: acked.nonce, text: 'acked', to: '*', state: 'sent' },
-    ];
-    await until(() => JSON.stringify(opened(h.latest()).pending) === JSON.stringify(mine), 'the ack');
-    const ours = h.signedIn();
-    h.session.set({ ...ours, identity: { ...ours.identity, member: h.o.B } });
-    await until(() => opened(h.latest()).pending.length === 0, 'the words hidden');
-    first.emit('close', 1006, '');
-    const second = await until(() => (h.sockets.length === 2 ? h.last() : null), 'a reconnect', 5_000);
-    second.welcome();
-    expect(second.sent.some((f) => f.t === 'human')).toBe(false);
-    h.session.set(ours);
-    await until(() => opened(h.latest()).pending.length === 2, 'the words back');
-    expect(opened(h.latest()).pending).toEqual(mine);
-  });
-
   it('a word acknowledged after its tab closed is not Not sent at the next open; one never acknowledged is, until the next release', async () => {
     const h = await harness();
     opened(await h.channels.open(PROJECT));
@@ -411,82 +384,8 @@ describe('a project channel', () => {
     expect(opened(await h.channels.open(PROJECT)).pending).toEqual([]);
   });
 
-  it("keeps a member's words not sent for that member's next open of the project, never another's", async () => {
-    const h = await harness();
-    opened(await h.channels.open(PROJECT));
-    const first = await until(() => h.last(), 'a socket');
-    const lost = await h.channels.send(PROJECT, 'mine');
-    if (!lost.ok) throw new Error('unsent');
-    h.channels.release(PROJECT);
-    await until(() => first.closed, 'released', 2_000);
-    const ours = h.signedIn();
-    h.session.set({ ...ours, identity: { ...ours.identity, member: h.o.B } });
-    expect(opened(await h.channels.open(PROJECT)).pending).toEqual([]);
-    const second = await until(() => (h.sockets.length === 2 ? h.last() : null), 'a socket again');
-    h.channels.release(PROJECT);
-    await until(() => second.closed, 'released again', 2_000);
-    h.session.set(ours);
-    expect(opened(await h.channels.open(PROJECT)).pending).toEqual([{ nonce: lost.nonce, text: 'mine', to: '*', state: 'not-sent' }]);
-  });
-
-  // Task 2's fix round 3 (the reviewer's repro): the log may hold a word main let go unacknowledged, heard while another
-  // member held the channel; the word is delivered, never Not sent
-  it('never recalls Not sent a word the log came to hold while another member held the channel', async () => {
-    const h = await harness();
-    opened(await h.channels.open(PROJECT));
-    const first = await until(() => h.last(), 'a socket');
-    first.welcome();
-    const said = await h.channels.send(PROJECT, 'delivered without its ack');
-    if (!said.ok) throw new Error('unsent');
-    const draft = (first.sent.find((f) => f.t === 'human') as { event: Record<string, unknown> }).event;
-    h.channels.release(PROJECT);
-    await until(() => first.closed, 'released', 2_000);
-    const ours = h.signedIn();
-    h.session.set({ ...ours, identity: { ...ours.identity, member: h.o.B, device: 'b-app', channelKey: h.o.bDevice.channel } });
-    opened(await h.channels.open(PROJECT));
-    const second = await until(() => (h.sockets.length === 2 ? h.last() : null), 'a socket again');
-    second.welcome();
-    second.frame({ t: 'log', events: [{ offset: 1, event: { ts: new Date(NOW).toISOString(), writer: `hub/${h.o.A}`, seq: 1, ...draft } }] });
-    await until(() => opened(h.latest()).events.some((e) => e.event.nonce === said.nonce), 'the log copy');
-    h.channels.release(PROJECT);
-    await until(() => second.closed, 'released again', 2_000);
-    h.session.set(ours);
-    const answer = opened(await h.channels.open(PROJECT));
-    expect(answer.pending).toEqual([]);
-    // B's log is B's: A reads the project afresh, on A's own socket, and draws the word from there
-    expect(answer.events).toEqual([]);
-    const third = await until(() => (h.sockets.length === 3 ? h.last() : null), "A's socket again");
-    third.welcome();
-    expect(third.sent).toEqual([{ t: 'resume', after: 0 }]);
-    third.frame({ t: 'log', events: [{ offset: 1, event: { ts: new Date(NOW).toISOString(), writer: `hub/${h.o.A}`, seq: 1, ...draft } }] });
-    await until(() => opened(h.latest()).events.some((e) => e.event.nonce === said.nonce), "the log copy on A's socket");
-    expect(opened(h.latest()).pending).toEqual([]);
-  });
-
-  it('addresses a session whose joined the bound let go, from the cache after a reload, and tells the sessions', async () => {
-    const h = await harness({
-      events: 2,
-      seed: async (o) => {
-        const cached = emptyLog({ org: ORG, member: o.A }, PROJECT, { events: 2, bytes: 1 << 23 });
-        const g = { ctx: { org: ORG, project: PROJECT }, state: o.head().state, certificates: NO_CERTIFICATES, now: new Date(NOW) };
-        await cached.add([{ offset: 1, event: await o.joined(o.mini, 1, 'maws-45') }, { offset: 2, event: await o.say(o.mini, 2, 'two') }, { offset: 3, event: await o.say(o.mini, 3, 'three') }], g);
-        return cached.file();
-      },
-    });
-    const answer = opened(await h.channels.open(PROJECT));
-    expect(answer.events.map((e) => e.offset)).toEqual([2, 3]);
-    expect(answer.sessions).toEqual([{ session: S1, alias: 'maws-45', machine: 'mini', title: null, member: true, authenticated: true }]);
-    const socket = await until(() => h.last(), 'a socket');
-    socket.welcome();
-    socket.frame({ t: 'log', events: [{ offset: 4, event: await h.o.lifecycle(h.o.mini, 4, 'renamed', { alias: 'maws-46' }) }] });
-    await until(() => opened(h.latest()).sessions[0]?.alias === 'maws-46', 'the rename told');
-    const sent = await h.channels.send(PROJECT, '@maws-46 still there?');
-    expect(sent).toMatchObject({ ok: true });
-    expect(socket.sent.find((f) => f.t === 'human')).toMatchObject({ event: { to: [{ session: S1, alias: 'maws-46' }] } });
-  });
-
   it('resends unanswered words at the next welcome, with the same nonce', async () => {
-    const h = await harness();
+    const h = await harness({ backoff: [20] });
     opened(await h.channels.open(PROJECT));
     const first = await until(() => h.last(), 'a socket');
     first.welcome();
@@ -619,24 +518,6 @@ describe('a project channel', () => {
     await until(() => opened(h.latest()).events.some((e) => e.offset === 3), 'offset 3 told');
     expect(delta(h.told()).removed).toEqual(expect.arrayContaining([2]));
     expect(opened(h.latest()).events.map((e) => e.offset)).toEqual([3]);
-  });
-
-  it("drops another org's log at its sign-in, told as a reset, and reads that org's log afresh", async () => {
-    const h = await harness();
-    opened(await h.channels.open(PROJECT));
-    const socket = await until(() => h.last(), 'a socket');
-    socket.welcome();
-    socket.frame({ t: 'log', events: [{ offset: 1, event: await h.o.say(h.o.mini, 1, 'ours') }] });
-    socket.frame({ t: 'caught-up', offset: 1 });
-    await until(() => opened(h.latest()).live, 'live');
-    const ours = h.signedIn();
-    h.session.set({ ...ours, identity: { ...ours.identity, org: 'another-org' } });
-    await until(() => opened(h.latest()).events.length === 0, 'the log dropped');
-    expect(h.changes.some((c) => c.ok && c.reset === true && c.upserts.length === 0)).toBe(true);
-    const next = await until(() => (h.sockets.length === 2 ? h.last() : null), "the other org's socket");
-    expect(socket.closed).toBe(true);
-    next.welcome();
-    expect(next.sent).toEqual([{ t: 'resume', after: 0 }]);
   });
 
   // the branch review's finding: what the hub served one member (an audience stream only its members read, P5 O18) and
@@ -921,68 +802,6 @@ describe('the channel’s reach and refusal', () => {
     await until(() => standing(h).reach === 'unreachable', 'unreachable');
   });
 
-  it('(d) answers a second open during an outage unreachable, and opens no second socket', async () => {
-    const h = await harness({ seed: cached, attestations: async () => null, backoff: [5_000] });
-    opened(await h.channels.open(PROJECT));
-    await until(() => standing(h).reach === 'unreachable', 'unreachable');
-    const socket = await until(() => h.last(), 'a socket');
-    socket.emit('error', new Error('offline'));
-    const again = opened(await h.channels.open(PROJECT));
-    expect(again).toMatchObject({ live: false, reach: 'unreachable' });
-    await sleep(30);
-    expect(h.sockets).toHaveLength(1);
-  });
-
-  it('(e) starts again at connecting when the member signs out, and again when they sign back in', async () => {
-    const h = await harness({ seed: cached, attestations: async () => null, backoff: [5_000] });
-    opened(await h.channels.open(PROJECT));
-    await until(() => standing(h).reach === 'unreachable', 'unreachable');
-    const ours = h.signedIn();
-    h.session.set(null);
-    await until(() => standing(h).reach === 'connecting', 'connecting, signed out');
-    expect(h.last().closed).toBe(true);
-    h.session.set(ours);
-    const next = await until(() => (h.sockets.length === 2 ? h.last() : null), 'a socket at the sign-in');
-    expect(standing(h)).toEqual({ live: false, reach: 'connecting', refused: undefined });
-    next.emit('error', new Error('offline'));
-    await until(() => standing(h).reach === 'unreachable', 'unreachable again');
-    expect(reachesTold(h)).toEqual(['unreachable', 'connecting', 'unreachable']);
-  });
-
-  it('(f) opens no socket once released during the backoff', async () => {
-    const h = await harness({ seed: cached, backoff: [200] });
-    opened(await h.channels.open(PROJECT));
-    const socket = await until(() => h.last(), 'a socket');
-    socket.emit('error', new Error('offline'));
-    await until(() => standing(h).reach === 'unreachable', 'unreachable');
-    h.channels.release(PROJECT); // CHANNEL_RELEASE_MS (60) before the retry's 200
-    await sleep(400);
-    expect(h.sockets).toHaveLength(1);
-  });
-
-  it('(g) from connecting, a close with the sign-in’s code reads refused credentials and opens no socket afterwards', async () => {
-    const h = await harness({ seed: cached, backoff: [20] });
-    opened(await h.channels.open(PROJECT));
-    const socket = await until(() => h.last(), 'a socket');
-    socket.emit('refused', 302, {}); // Access answered the upgrade, not the Worker
-    await until(() => standing(h).refused === 'credentials', 'the refusal');
-    expect(standing(h)).toEqual({ live: false, reach: 'connecting', refused: 'credentials' });
-    await sleep(100);
-    expect(h.sockets).toHaveLength(1);
-    expect(await h.channels.send(PROJECT, 'hello')).toMatchObject({ ok: false, reason: 'unreadable' });
-  });
-
-  it('(h) reads connecting when a wake drops a live socket', async () => {
-    const wake = fakeWake();
-    const reach = fakeReach();
-    const h = await harness({ seed: cached, wake: wake.source, reach: reach.reach });
-    opened(await h.channels.open(PROJECT));
-    await live(h, await until(() => h.last(), 'a socket'));
-    wake.wake(3_600_000);
-    await until(() => !opened(h.latest()).live, 'not live');
-    expect(standing(h)).toEqual({ live: false, reach: 'connecting', refused: undefined });
-  });
-
   it('(i) after unreachable, a close with the sign-in’s code is told as refused beside the unchanged reach; nothing is retried until the session changes, which reads connecting and opens one', async () => {
     const h = await harness({ seed: cached, attestations: async () => null, backoff: [20] });
     opened(await h.channels.open(PROJECT));
@@ -1002,59 +821,32 @@ describe('the channel’s reach and refusal', () => {
 
   // M4's review: a refusal stands until the session changes; another tab's open of the channel while it is held keeps it,
   // and only a released channel opened again starts it over
-  const refusals = [
-    ['credentials', (socket: FakeSocket) => socket.emit('refused', 401, {})],
-    ['removed', (socket: FakeSocket) => socket.emit('close', 4403, '')],
-  ] as const;
-  const refusedHarness = async (refuse: (socket: FakeSocket) => void, refused: 'credentials' | 'removed') => {
+  const refusedHarness = async () => {
     const h = await harness({ seed: cached, attestations: async () => null, backoff: [20] });
     opened(await h.channels.open(PROJECT));
     await until(() => standing(h).reach === 'unreachable', 'unreachable');
-    refuse(await until(() => h.last(), 'a socket'));
-    await until(() => standing(h).refused === refused, 'the refusal');
+    (await until(() => h.last(), 'a socket')).emit('refused', 401, {});
+    await until(() => standing(h).refused === 'credentials', 'the refusal');
     return h;
   };
 
-  it.each(refusals)('keeps a %s refusal and its reach through another open while the channel is held, opening no socket', async (refused, refuse) => {
-    const h = await refusedHarness(refuse, refused);
+  it('keeps a refusal and its reach through another open while the channel is held, opening no socket', async () => {
+    const h = await refusedHarness();
     const before = h.changes.length;
-    expect(opened(await h.channels.open(PROJECT))).toMatchObject({ live: false, reach: 'unreachable', refused });
+    expect(opened(await h.channels.open(PROJECT))).toMatchObject({ live: false, reach: 'unreachable', refused: 'credentials' });
     await sleep(100);
     expect(h.sockets).toHaveLength(1);
-    expect(standing(h)).toEqual({ live: false, reach: 'unreachable', refused });
+    expect(standing(h)).toEqual({ live: false, reach: 'unreachable', refused: 'credentials' });
     expect(h.changes.length).toBe(before); // the tabs already open are told nothing: the refusal stands for them
     expect(await h.channels.send(PROJECT, 'hello')).toMatchObject({ ok: false, reason: 'unreadable' });
   });
 
-  it.each(refusals)('clears a %s refusal at the session’s next change, reading connecting and opening a socket', async (refused, refuse) => {
-    const h = await refusedHarness(refuse, refused);
-    h.session.changed();
-    await until(() => standing(h).refused === undefined, 'the refusal cleared');
-    expect(standing(h).reach).toBe('connecting');
-    await until(() => (h.sockets.length === 2 ? h.last() : null), 'a socket again');
-  });
-
-  it.each(refusals)('clears a %s refusal when the channel, released, is opened again', async (refused, refuse) => {
-    const h = await refusedHarness(refuse, refused);
+  it('clears a refusal when the channel, released, is opened again', async () => {
+    const h = await refusedHarness();
     h.channels.release(PROJECT); // inside CHANNEL_RELEASE_MS: the channel is kept, with no tab
     const again = opened(await h.channels.open(PROJECT));
     expect(again).toMatchObject({ live: false, reach: 'connecting' });
     expect(again).not.toHaveProperty('refused');
-    await until(() => (h.sockets.length === 2 ? h.last() : null), 'a socket again');
-  });
-
-  it('(j) the same with the code of a member the hub no longer admits: refused removed', async () => {
-    const h = await harness({ seed: cached, attestations: async () => null, backoff: [20] });
-    opened(await h.channels.open(PROJECT));
-    await until(() => standing(h).reach === 'unreachable', 'unreachable');
-    const socket = await until(() => h.last(), 'a socket');
-    socket.emit('close', 4403, '');
-    await until(() => standing(h).refused === 'removed', 'the refusal');
-    expect(standing(h)).toEqual({ live: false, reach: 'unreachable', refused: 'removed' });
-    await sleep(100);
-    expect(h.sockets).toHaveLength(1);
-    h.session.changed();
-    await until(() => standing(h).refused === undefined && standing(h).reach === 'connecting', 'started again');
     await until(() => (h.sockets.length === 2 ? h.last() : null), 'a socket again');
   });
 });

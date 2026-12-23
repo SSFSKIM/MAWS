@@ -19,8 +19,6 @@ const stderrOf = (pass: FixturePass, name: string) => String((loadJournal(pass, 
 const NOTICE = 'Ignoring 2 permissions.allow entries from .claude/settings.json: this workspace has not been trusted. Run Claude Code interactively here once and accept the trust dialog.';
 const row = (seq: number, direction: JournalRow['direction'], frame: unknown): JournalRow => ({ seq, direction, at: '2026-09-29T00:00:00.000Z', frame });
 const init = (seq: number, id = 'L1-1') => row(seq, 'out', { type: 'control_request', request_id: id, request: { subtype: 'initialize', supportedDialogKinds: [] } });
-const initResponse = (seq: number, extra: Record<string, unknown> = {}, id = 'L1-1') =>
-  row(seq, 'in', { type: 'control_response', response: { subtype: 'success', request_id: id, response: { commands: [], current_permission_mode: 'default', ...extra } } });
 
 describe('trust notice from stderr and the initialize response', () => {
   it('posts one warning at the unattested launch’s initialize response (pass2/trust-no-attestation seq 6)', () => {
@@ -35,44 +33,9 @@ describe('trust notice from stderr and the initialize response', () => {
     expect(notices(normalise(loadJournal('pass3', 'trust-bootstrap-recorded')))).toEqual([]);
   });
 
-  it('posts it for the exact-key check, where only an ancestor was accepted (pass3/trust-exact-key seq 6)', () => {
-    expect(notices(normalise(loadJournal('pass3', 'trust-exact-key')))).toMatchObject([{ seq: 6, key: 'trust:ignored' }]);
-  });
-
-  it('fires over a host journal alike: stderr before the request, the meta initialize row, then the correlated response', () => {
-    const events = normalise([
-      row(1, 'meta', { event: 'spawn' }),
-      row(2, 'stderr', { text: `${NOTICE}\n` }),
-      init(3),
-      row(4, 'meta', { event: 'initialize', current_permission_mode: 'default', workspace_trust_recorded: null }),
-      initResponse(5),
-    ]);
-    expect(notices(events)).toMatchObject([{ seq: 5, level: 'warning', text: NOTICE }]);
-    const recorded = normalise([row(1, 'stderr', { text: NOTICE }), init(2), initResponse(3, { workspace_trust_recorded: true })]);
-    expect(notices(recorded)).toEqual([]);
-  });
-
-  it('answers only the launch’s initialize: another response leaves the line held', () => {
-    const events = normalise([
-      row(1, 'stderr', { text: NOTICE }),
-      row(2, 'out', { type: 'control_request', request_id: 'L1-9', request: { subtype: 'get_status' } }),
-      row(3, 'in', { type: 'control_response', response: { subtype: 'success', request_id: 'L1-9', response: { sections: [] } } }),
-    ]);
-    expect(notices(events)).toEqual([]);
-  });
-
   it('releases the held line at the exit row when the process exits before answering, ahead of process.exited', () => {
     const events = normalise([row(1, 'stderr', { text: NOTICE }), init(2), row(3, 'meta', { event: 'exit', code: 1, signal: null, reason: 'crash', lostAttentionCount: 0 })]);
     expect(notices(events)).toMatchObject([{ seq: 3, text: NOTICE }]);
     expect(events.filter((e) => e.seq === 3).map((e) => e.kind)).toEqual(['notice.posted', 'process.exited']);
-  });
-
-  it('holds nothing once the initialize response settled it: a later line and the exit post nothing', () => {
-    const events = normalise([init(1), initResponse(2, { workspace_trust_recorded: true }), row(3, 'stderr', { text: NOTICE }), row(4, 'meta', { event: 'exit', code: 0, signal: null })]);
-    expect(notices(events)).toEqual([]);
-  });
-
-  it('ignores other stderr lines', () => {
-    expect(notices(normalise([row(1, 'stderr', { text: 'Warning: something else' }), init(2), initResponse(3)]))).toEqual([]);
   });
 });

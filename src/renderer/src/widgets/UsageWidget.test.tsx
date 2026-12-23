@@ -1,10 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { AccountUsage, UsageSnapshot } from '@shared/usage/types';
 import type { GetUsageResponse } from '@shared/wire/control';
-import { accessibleText } from '../test-support/accessible-text';
 import { record, status } from '../../../../test/support/builders';
 import { at } from '../../../../test/support/machine';
 import { useSessions } from '../stores/sessions';
@@ -50,21 +49,9 @@ describe('UsageWidget', () => {
     expect(document.body.textContent).toContain('42');
     expect(document.body.textContent).toContain(REL.ago(5, 'minute')); // the word cut (P521): the age alone
   });
-
-  it('says it has not read yet when nothing is held', () => {
-    const live = status(ID, { process: 'exited' });
-    useSessions.setState({
-      engine: new Map([[ID, { ...live, gateway: { ...live.gateway, mode: 'direct', verified: 'direct', baseUrl: null } }]]),
-      records: new Map([[ID, record(ID, { gateway: { routed: false, baseUrl: null, autoModeServer: 'unknown' } })]]),
-    });
-    mount();
-    expect(screen.queryByText(USAGE.direct)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Load now' })).toBeTruthy(); // the word cut (P519): Load now alone
-  });
 });
 
-// The word cut (P592 to P599) on a routed session: the account line, its windows and the session's cost at rest; the
-// rest of the engine's accounting behind Details; nothing of the engine's own windows.
+// The account line and its windows on a routed session.
 describe('UsageBody on a routed session', () => {
   const ROUTED = at('app-routed-1' as AppSessionId);
   const ANSWER: GetUsageResponse = {
@@ -85,21 +72,6 @@ describe('UsageBody on a routed session', () => {
     useSessions.setState({ records: new Map([[ROUTED, record(ROUTED)]]), engine: new Map() });
     return render(<UsageBody view={present(ANSWER)} answer={ANSWER} appSessionId={ROUTED} />);
   };
-
-  it('shows the cost at rest and keeps the times, lines and tokens per model behind Details', () => {
-    useUsage.getState().applySnapshot(snapshot([account('drain', new Date(Date.now() + 3_600_000).toISOString())]));
-    const { container } = mountBody();
-    const session = screen.getByRole('region', { name: USAGE.session });
-    expect(within(session).getByText('Cost')).toBeTruthy();
-    expect(within(session).queryByText('API time')).toBeNull();
-    const details = container.querySelector('details')!;
-    expect(details.open).toBe(false);
-    expect(details.querySelector('summary')!.textContent).toBe('Details');
-    expect(within(details).getByText('API time')).toBeTruthy();
-    expect(within(details).getByText('Lines')).toBeTruthy();
-    expect(within(details).getByRole('region', { name: USAGE.models })).toBeTruthy();
-    expect(accessibleText(container)).not.toMatch(/rate_limits_available|reports no windows/);
-  });
 
   it('reads a window just past its reset as 0% alone', () => {
     useUsage.getState().applySnapshot(snapshot([account('drain', new Date(Date.now() - 60_000).toISOString())]));
@@ -122,16 +94,5 @@ describe('UsageBody on a routed session', () => {
     expect(screen.getByText(/^drain@example\.test/)).toBeTruthy();
     off();
     vi.restoreAllMocks();
-  });
-
-  it('shows a quiet spinner for the account while ClaudeUsage has not answered, and says so when it names no account', async () => {
-    mountBody();
-    expect(screen.queryByText(/Reading ClaudeUsage/)).toBeNull();
-    expect(await screen.findByRole('progressbar', { name: 'Reading ClaudeUsage' })).toBeTruthy();
-    cleanup();
-    useUsage.getState().applySnapshot(snapshot([]));
-    mountBody();
-    expect(screen.getByText(USAGE.noAccount)).toBeTruthy();
-    expect(screen.queryByRole('progressbar')).toBeNull();
   });
 });

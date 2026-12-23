@@ -49,17 +49,17 @@ export function parseAlert(title) {
   return match && { machine: match[1], dialog: match[2], since: match[3], source: match[4] };
 }
 
-export const alertLine = ({ machine, dialog, since, source }) => `${machine}: ${dialog} since ${since}${source === undefined ? '' : ` (${source})`}`;
+const alertLine = ({ machine, dialog, since, source }) => `${machine}: ${dialog} since ${since}${source === undefined ? '' : ` (${source})`}`;
 
 // The e2e groups gate.yml's POOL_E2E names, which never take a Mac whatever the lane (Decision Log 72).
-export const poolE2e = (workflow) => words(/^ {2}POOL_E2E: (.*)$/m.exec(workflow)?.[1]);
+const poolE2e = (workflow) => words(/^ {2}POOL_E2E: (.*)$/m.exec(workflow)?.[1]);
 
 // The jobs a run puts on a Mac, resolved as .github/scripts/gate-plan.mjs resolves them (the e2e lane, class 1a's runner,
 // the gate set) and as .github/workflows/gate.yml places them (the plan job on the Mac under GATE_RUNNER=macos; unit:darwin
 // and packaged always on the Mac). `runner`, `class1a` and `gates` are ci-gate.sh's flags, which become the run's
 // trailers; `variables` holds the repository's variables; `offMac` the POOL_E2E groups. Empty when every job goes to
 // Linux or the pool.
-export function macJobs({ gates = '', runner = '', class1a = '', variables = {}, offMac = [] }) {
+function macJobs({ gates = '', runner = '', class1a = '', variables = {}, offMac = [] }) {
   const gateRunner = (variables.GATE_RUNNER ?? '').toLowerCase();
   const class1aRunner = (class1a || gateRunner || 'linux').toLowerCase();
   const lane = (runner || variables.GATE_E2E_RUNNER || (gateRunner === 'pool' ? '' : gateRunner) || 'linux').toLowerCase();
@@ -163,7 +163,7 @@ export function workflowEnv(workflow) {
 // guest carries both), `vm-trial` for [ci-kit-mac-vm-trial] (the trial slot's identity alone), `other` for what needs no Mac
 // (hosted Linux, the pool), and `host` for anything else, which includes the exclusive instances' labels (including
 // ci-kit-mac-home), the shared instances' [ci-kit-mac-shared] and every label set not known here.
-export function runsOn(json) {
+function runsOn(json) {
   const labels = JSON.parse(json);
   if (typeof labels === 'string') return /^ubuntu-[\d.]+$|^ubuntu-slim$|^macos-26$/.test(labels) ? 'other' : 'host';
   if (!Array.isArray(labels)) return 'host';

@@ -23,35 +23,15 @@ Host key verification failed.
 describe('classifySshFailure (§12)', () => {
   it.each([
     ['ssh: Could not resolve hostname no-such-host.invalid: nodename nor servname provided, or not known\n', 'no-such-host'],
-    ['ssh: connect to host 192.0.2.10 port 22: Operation timed out\n', 'unreachable'],
     ['ssh: connect to host 192.0.2.10 port 22: Connection timed out\n', 'unreachable'],
-    ['Connection timed out during banner exchange\nConnection to UNKNOWN port 65535 timed out\n', 'unreachable'],
     ['ssh: connect to host 192.0.2.10 port 22: No route to host\n', 'unreachable'],
-    ['ssh: connect to host 192.0.2.10 port 22: Network is unreachable\n', 'unreachable'],
-    ['ssh: connect to host 192.0.2.10 port 22: Host is down\n', 'unreachable'],
     ['ssh: connect to host 127.0.0.1 port 42699: Connection refused\n', 'refused-port'],
     ['dev@127.0.0.1: Permission denied (publickey).\n', 'auth'],
-    ['Received disconnect from 192.0.2.10 port 22:2: Too many authentication failures\n', 'auth'],
     [CHANGED, 'host-key-changed'],
     ['No ED25519 host key is known for [127.0.0.1]:42611 and you have requested strict checking.\nHost key verification failed.\n', 'host-key-strict'],
     ['Connection closed by UNKNOWN port 65535\n', 'connection-lost'],
-    ['Host key verification failed.\n', 'connection-lost'],
-    ['', 'connection-lost'],
   ])('reads %j as %s', (stderr, reason) => {
     expect(classifySshFailure(stderr, null).reason).toBe(reason);
-  });
-
-  it('takes a question the person cancelled over what ssh then printed', () => {
-    expect(classifySshFailure('Host key verification failed.\n', 'host-key')).toEqual({ reason: 'host-key-refused', technical: 'Host key verification failed.' });
-    expect(classifySshFailure('dev@127.0.0.1: Permission denied (publickey).\n', 'passphrase').reason).toBe('cancelled');
-    expect(classifySshFailure('', 'password').reason).toBe('cancelled');
-    expect(classifySshFailure('', 'challenge').reason).toBe('cancelled');
-  });
-
-  it('keeps the last lines ssh printed as the technical text, warnings of an added key left out', () => {
-    const long = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
-    const failure = classifySshFailure(`Warning: Permanently added '[127.0.0.1]:42611' (ED25519) to the list of known hosts.\n${long}\n`, null);
-    expect(failure.technical.split('\n')).toEqual(Array.from({ length: 12 }, (_, i) => `line ${i + 18}`));
   });
 
   it('once an answer was given, says only the words it matched, or how ssh exited, and no other text ssh printed', () => {

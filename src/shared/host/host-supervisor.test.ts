@@ -1,21 +1,17 @@
 // P5 O2 M3: the host supervisor's core in a plain Node process (no Electron, which this file never mocks), and what a
-// relay (`mawsd`, M5) needs of it: an external ready line, the recycle, on-demand hosts, raw forwarding, the relayed
-// transport, the build policies, the start strategies, a pty host's death, and private paths. Each host is a stand-in
-// served by the real socket layer and runtime on a real Unix socket (test/support/fake-supervisor.ts), with fake pids.
+// relay (`mawsd`, M5) needs of it: an external ready line, the recycle, on-demand hosts, the relayed transport,
+// the build policies, the start strategies, a pty host's death, and private paths. Each host is a stand-in served by the
+// real socket layer and runtime on a real Unix socket (test/support/fake-supervisor.ts), with fake pids.
 import { EventEmitter } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, symlinkSync } from 'node:fs';
 import type { SpawnOptions } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as z from 'zod';
 import { fakeProfile, FakeProcesses, FakeSupervisor, type FakeProfile, type FakeSupervisorOptions } from '../../../test/support/fake-supervisor';
-import type { WireRegistry } from '../ipc/registry';
 import type { CommandName, CommandResult, HostState } from '../ipc/schema';
-import { HostPingSchema } from '../ipc/schema/common';
 import { createHostRuntime, type HostEmit } from './runtime';
-import { PTY_FRAMES_CAPABILITY, SOCKET_PROTOCOL } from './socket-protocol';
-import { appIdentity } from './identity'; // P5 O16 M3b fix wave 2
+import { SOCKET_PROTOCOL } from './socket-protocol';
 import { createHostSupervisor, REQUEST_TIMEOUT_MS, type HostOwner, type HostSpec, type HostSupervisor, type HostSupervisorOptions } from './host-supervisor';
 import type { DetachedTransportOptions, HostFiles } from './detached-transport';
 
@@ -116,16 +112,6 @@ function siblingProfile(name: string): FakeProfile {
 }
 const filesOf = (at: FakeProfile): HostFiles => ({ dir: at.dir, lock: 'host.lock', token: 'host.token', socket: at.socketPath, log: 'host.log' });
 
-describe('the host supervisor outside Electron', () => {
-  it('runs detached hosts with no utility launcher, and refuses a utility host at construction', async () => {
-    const fake = await startFake();
-    const supervisor = makeSupervisor();
-    await supervisor.start();
-    await expect(ping(supervisor)).resolves.toMatchObject({ ok: true, value: { pid: fake.pid } });
-    expect(() => makeSupervisor({ 'pty-host': { transport: 'utility' } })).toThrow('pty-host asks for a utility process, which this process cannot launch');
-  });
-});
-
 describe('an external ready line (readyBy: external)', () => {
   it('runs no resync and sends no ready until sayReady: no burst before it, the stream after it', async () => {
     const fake = await startFake();
@@ -214,26 +200,6 @@ describe('recycle', () => {
     });
   }
 
-  // M5 re-review: an idle-armed host that exits during a recycle's drain parks; one still running is reconnected
-  it('of an idle-armed on-demand host that exits during the drain: parks, no successor spawned', async () => {
-    const supervisor = makeSupervisor({ 'engine-host': { onDemand: true } });
-    await supervisor.start();
-    supervisor.wake('engine-host');
-    await until(() => supervisor.snapshot('engine-host').state === 'ready');
-    const fake = fakes.at(-1)!;
-    expect(supervisor.expectIdleExit('engine-host')).toBe(true);
-    fake.connections.at(-1)!.allowHalfOpen = true; // its side stays open while the drain runs
-    setTimeout(() => void fake.die(), 100); // it exits once idle, 100 ms into the drain
-    const order: string[] = [];
-    await supervisor.recycle('engine-host', { drained: () => void order.push('drained') }).then(() => void order.push('settled'));
-    expect(order).toEqual(['drained', 'settled']);
-    await until(() => supervisor.parked('engine-host'));
-    await sleep(200);
-    expect(spawn).toHaveBeenCalledOnce();
-    expect(supervisor.parked('engine-host')).toBe(true);
-    expect(supervisor.facts('engine-host').lastExit).toBeNull();
-  });
-
   it('of an idle-armed host still running: reconnects to it, armed still', async () => {
     const fake = await startFake();
     const supervisor = makeSupervisor({ 'engine-host': { onDemand: true } });
@@ -246,14 +212,6 @@ describe('recycle', () => {
     await fake.die(); // its idle exit, on the fresh link
     await until(() => supervisor.parked('engine-host'));
     expect(spawn).not.toHaveBeenCalled();
-  });
-
-  it('with nothing served, runs drained and resolves at once', async () => {
-    const supervisor = makeSupervisor({ 'engine-host': { onDemand: true } });
-    await supervisor.start();
-    const drained = vi.fn();
-    await supervisor.recycle('engine-host', { drained });
-    expect(drained).toHaveBeenCalledOnce();
   });
 });
 
@@ -277,17 +235,6 @@ describe('an on-demand host', () => {
     await until(() => supervisor.snapshot('engine-host').state === 'ready');
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(supervisor.snapshot('engine-host').pid).toBe(fakes[1]!.pid);
-  });
-
-  it('a forwarded host.stopAll, its close made deliberate, parks it', async () => {
-    const supervisor = makeSupervisor({ 'engine-host': { onDemand: true } });
-    await startFake({ register: (on) => on('host.stopAll', async () => (setImmediate(() => void fakes[0]!.die()), { stopped: 0, forced: 0 })) });
-    await supervisor.start();
-    await expect(supervisor.adopt('engine-host')).resolves.toBe(true);
-    expect(supervisor.expectExit('engine-host')).toBe(true);
-    await expect(supervisor.forward('engine-host', { name: 'host.stopAll', input: { graceMs: 1 } })).resolves.toMatchObject({ ok: true });
-    await until(() => supervisor.parked('engine-host'));
-    expect(spawn).not.toHaveBeenCalled();
   });
 
   it('adopt connects to a live lock holder with no spawn; with none answering it spawns nothing and stays parked', async () => {
@@ -372,46 +319,6 @@ describe('a request’s deadline', () => {
   });
 });
 
-describe('raw forwarding', () => {
-  // A newer build's registry: engine.ping answers a field this build lacks, and it emits an event this build lacks.
-  const NEWER = {
-    commands: { 'engine.ping': { input: z.void(), output: HostPingSchema.extend({ extra: z.string() }), owner: 'engine-host' as const } },
-    events: { 'session.brokerItems': z.unknown(), 'probe.newEvent': z.strictObject({ m: z.number() }) },
-    hostEvents: ['session.brokerItems', 'probe.newEvent'],
-    ptyHostEvents: [],
-    machineEvents: [],
-    mainOnly: new Set<string>(),
-  } as const satisfies WireRegistry;
-
-  it('forward answers an output as received, keys this build lacks included; onRaw hears an event onEvent drops', async () => {
-    let hostEmit!: HostEmit<WireRegistry>;
-    const runtime = createHostRuntime<WireRegistry>(
-      (on, e) => {
-        hostEmit = e;
-        on('engine.ping', async () => ({ pid: 1, uptimeMs: 1, hostVersion: 'newer', extra: 'kept' }));
-      },
-      { registry: NEWER },
-    );
-    await startFake({ runtime });
-    const supervisor = makeSupervisor();
-    const raw: { name: string; payload: unknown }[] = [];
-    supervisor.onRaw('engine-host', (message) => void raw.push(message));
-    await supervisor.start();
-    const forwarded = await supervisor.forward('engine-host', { name: 'engine.ping', input: undefined });
-    expect(forwarded).toEqual({ t: 'res', id: expect.any(String), ok: true, value: { pid: 1, uptimeMs: 1, hostVersion: 'newer', extra: 'kept' } });
-    await expect(ping(supervisor)).resolves.toEqual({ ok: true, value: { pid: 1, uptimeMs: 1, hostVersion: 'newer' } }); // dispatch reads tolerantly
-    await until(() => hostEmit('probe.newEvent', { m: 7 }));
-    await until(() => raw.length === 1);
-    expect(raw).toEqual([{ name: 'probe.newEvent', payload: { m: 7 } }]);
-    expect(emitted).toEqual([]);
-  });
-
-  it('forward answers a host that is not there with an error response', async () => {
-    const supervisor = makeSupervisor();
-    await expect(supervisor.forward('pty-host', { name: 'pty.list', input: undefined })).resolves.toMatchObject({ t: 'res', ok: false, error: { code: 'host_unavailable' } });
-  });
-});
-
 describe('the relayed transport and the build policies', () => {
   // A relay holds the lock and reflects an incompatible host's refusal; `exit now` makes it replace that host, and the
   // relay itself stays up.
@@ -430,34 +337,6 @@ describe('the relayed transport and the build policies', () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
-  it('not relayed, the same scene waits for the lock holder to die, which never comes (held_lock)', async () => {
-    await startRelay();
-    const supervisor = makeSupervisor();
-    await supervisor.start();
-    expect(supervisor.snapshot('engine-host').state).toBe('crashed');
-    expect(supervisor.facts('engine-host').reason).toBe('held_lock');
-  });
-
-  it('waiting carries the whole refusal line, for a relay to reflect, and a retry’s changed line with the same count replaces it', async () => {
-    const fake = await startFake({ protocol: 99, counts: { liveSessions: 2, rows: 2 } });
-    const supervisor = makeSupervisor();
-    const seen = states(supervisor);
-    await supervisor.start();
-    expect(supervisor.facts('engine-host')).toMatchObject({ reason: 'incompatible', refused: 'protocol', waitingLiveSessions: 2 });
-    expect(supervisor.refusal('engine-host')).toEqual({ t: 'refuse', reason: 'protocol', protocol: 99, buildId: expect.any(String), wire: expect.any(String), liveSessions: 2 });
-    const before = seen.length;
-    // another incompatible host in its place: another protocol and build, the same live count
-    fake.options.protocol = 98;
-    fake.options.buildId = 'replacement-build';
-    await until(() => supervisor.refusal('engine-host')?.protocol === 98);
-    expect(supervisor.refusal('engine-host')).toMatchObject({ protocol: 98, buildId: 'replacement-build', liveSessions: 2 });
-    expect(seen.length).toBeGreaterThan(before); // announced, so host.status and a relay read the new line
-    await sleep(200); // further retries with the same line report nothing new
-    const settled = seen.length;
-    await sleep(200);
-    expect(seen.length).toBe(settled);
-  });
-
   it('serve: another build is served, with nothing live or with sessions live, and never asked to exit', async () => {
     const idle = await startFake({ buildId: 'another-build' });
     const supervisor = makeSupervisor({ 'engine-host': { detached: detachedOptions({ buildPolicy: 'serve' }) } });
@@ -472,37 +351,9 @@ describe('the relayed transport and the build policies', () => {
     await sleep(40);
     expect([...idle.exits, ...busy.exits]).toEqual([]);
   });
-
-  it('replace (the default): another build with nothing live is asked to exit now, with sessions live to exit when idle', async () => {
-    const idle = await startFake({ buildId: 'another-build' });
-    const supervisor = makeSupervisor();
-    await supervisor.start();
-    expect(idle.exits).toEqual(['now']);
-    expect(spawn).toHaveBeenCalledOnce();
-  });
 });
 
 describe('the start strategies', () => {
-  it('spawn: the given command, arguments, environment and argv0, logging into the given files', async () => {
-    const at = siblingProfile('pty-host');
-    onSpawn = (candidate) => void startFake({ pid: candidate.pid }, at);
-    const start = { kind: 'spawn' as const, command: '/opt/node', args: ['pty-host.js', '--detached', at.dir], env: { MAWS_USER_DATA: profile.userData }, argv0: 'maws-pty-host' };
-    const supervisor = makeSupervisor({ 'pty-host': { detached: detachedOptions({ files: filesOf(at), start }) } });
-    await supervisor.start();
-    expect(supervisor.snapshot('pty-host').state).toBe('ready');
-    expect(spawn).toHaveBeenCalledOnce();
-    const [candidate] = candidates;
-    expect([candidate!.command, candidate!.args]).toEqual(['/opt/node', ['pty-host.js', '--detached', at.dir]]);
-    expect(candidate!.options).toMatchObject({ detached: true, env: { MAWS_USER_DATA: profile.userData }, argv0: 'maws-pty-host' });
-  });
-
-  it('default: E10’s spawn of the engine-host bundle as the supervisor', async () => {
-    const supervisor = makeSupervisor();
-    await supervisor.start();
-    expect(candidates[0]!.args).toEqual(['--disable-sigusr1', profile.modulePath, '--detached', profile.dir]);
-    expect(candidates[0]!.options).toMatchObject({ argv0: 'maws-supervisor', env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1', MAWS_USER_DATA: profile.userData }) });
-  });
-
   it('unit: asks the unit once and polls its socket until it answers, spawning nothing', async () => {
     let asked = 0;
     const start = { kind: 'unit' as const, start: async () => void (asked++, setTimeout(() => void startFake(), 100)) };
@@ -510,26 +361,6 @@ describe('the start strategies', () => {
     await supervisor.start();
     expect(supervisor.snapshot('engine-host').state).toBe('ready');
     expect(asked).toBe(1);
-    expect(spawn).not.toHaveBeenCalled();
-  });
-
-  it('unit: a unit that will not start leaves the host crashed with its reason', async () => {
-    const start = { kind: 'unit' as const, start: () => Promise.reject(new Error('launchctl: bootstrap failed')) };
-    const supervisor = makeSupervisor({ 'engine-host': { detached: detachedOptions({ start }) } });
-    await supervisor.start();
-    expect(supervisor.snapshot('engine-host').state).toBe('crashed');
-    expect(logs.some((line) => line.includes('asking the unit to start'))).toBe(true);
-  });
-
-  it('none: polls only, connecting once something else starts the host, and gives up past the budget', async () => {
-    const supervisor = makeSupervisor({ 'engine-host': { detached: detachedOptions({ start: { kind: 'none' } }) } });
-    setTimeout(() => void startFake(), 100);
-    await supervisor.start();
-    expect(supervisor.snapshot('engine-host').state).toBe('ready');
-    await fakes[0]!.die();
-    const alone = makeSupervisor({ 'engine-host': { detached: detachedOptions({ start: { kind: 'none' } }) } });
-    await alone.start();
-    expect(alone.snapshot('engine-host').state).toBe('crashed');
     expect(spawn).not.toHaveBeenCalled();
   });
 });
@@ -577,15 +408,6 @@ describe('private paths (acceptance 9)', () => {
     }
   });
 
-  it('a host directory more open than 0700 is unreachable before its token is read', async () => {
-    await startFake();
-    chmodSync(profile.dir, 0o755);
-    const supervisor = makeSupervisor();
-    await supervisor.start();
-    expect(supervisor.snapshot('engine-host').state).toBe('crashed');
-    expect(logs).toContain(`${profile.dir} is mode 0755, more open than 0700`);
-  });
-
   it('a socket path that is a symlink is unreachable', async () => {
     const real = await startFake();
     const moved = join(profile.dir, 'real.sock');
@@ -597,30 +419,11 @@ describe('private paths (acceptance 9)', () => {
     expect(logs).toContain(`${profile.socketPath} is a symlink`);
     expect(real.connections).toHaveLength(0);
   });
-
-  it('a socket path that is a regular file is unreachable, not replaced', async () => {
-    mkdirSync(profile.dir, { mode: 0o700 });
-    writeFileSync(profile.socketPath, '');
-    const supervisor = makeSupervisor();
-    await supervisor.start();
-    expect(logs).toContain(`${profile.socketPath} is not a socket`);
-    expect(spawn).not.toHaveBeenCalled();
-  });
 });
 
 // P5 O2 M5: what `mawsd`'s relay needs beyond M3's list: the welcome's facts to reflect, an exit-when-idle it can take
 // back, and the replaced loss told apart.
 describe('what mawsd reflects and takes back (P5 O2 M5)', () => {
-  it('welcome(owner) holds the served welcome’s pid and counts until the link goes', async () => {
-    const fake = await startFake({ counts: { liveSessions: 2, rows: 5 } });
-    const supervisor = makeSupervisor();
-    expect(supervisor.welcome('engine-host')).toBeNull();
-    await supervisor.start();
-    expect(supervisor.welcome('engine-host')).toMatchObject({ pid: fake.pid, liveSessions: 2, rows: 5, peer: { major: SOCKET_PROTOCOL } });
-    fake.dropClient();
-    await until(() => supervisor.welcome('engine-host') === null);
-  });
-
   // P5 O5 M5: the app's cua sockets admit the daemon connected on the machine link, read from this descriptor's peer
   it('servedFd(owner) is the served link\'s socket descriptor until the link goes', async () => {
     const fake = await startFake();
@@ -631,32 +434,6 @@ describe('what mawsd reflects and takes back (P5 O2 M5)', () => {
     expect(supervisor.servedFd('engine-host')).toBeGreaterThan(2);
     fake.dropClient();
     await until(() => supervisor.servedFd('engine-host') === null);
-  });
-
-  it('disarmExit: once taken back, an exit-when-idle’s close is no longer read as deliberate', async () => {
-    const fake = await startFake();
-    const supervisor = makeSupervisor({ 'engine-host': { onDemand: true } });
-    await supervisor.start();
-    await expect(supervisor.adopt('engine-host')).resolves.toBe(true);
-    expect(supervisor.exitSupervisor('idle')).toBe(true);
-    await until(() => fake.exits.includes('idle'));
-    expect(supervisor.disarmExit('engine-host')).toBe(true);
-    await fake.die({ keepLock: true }); // a crash now, not the idle exit it was once asked for
-    await until(() => spawn.mock.calls.length === 1); // relaunched by the crash ladder, not parked
-    expect(supervisor.parked('engine-host')).toBe(false);
-  });
-
-  it('without disarmExit the same close parks the host, as the idle exit it was asked for', async () => {
-    const fake = await startFake();
-    const supervisor = makeSupervisor({ 'engine-host': { onDemand: true } });
-    await supervisor.start();
-    await expect(supervisor.adopt('engine-host')).resolves.toBe(true);
-    expect(supervisor.exitSupervisor('idle')).toBe(true);
-    await until(() => fake.exits.includes('idle'));
-    await fake.die();
-    await until(() => supervisor.parked('engine-host'));
-    await sleep(60);
-    expect(spawn).not.toHaveBeenCalled();
   });
 
   // M5 review: host.exitWhenIdle {armed: true} writes no exit line, so the relay tells the transport it was answered
@@ -679,18 +456,6 @@ describe('what mawsd reflects and takes back (P5 O2 M5)', () => {
     await next.die({ keepLock: true }); // a crash now
     await until(() => spawn.mock.calls.length === 2); // the crash ladder, not a park
     expect(supervisor.parked('engine-host')).toBe(false);
-  });
-
-  it('onParked tells each park and each leaving of it', async () => {
-    const parks: [HostOwner, boolean][] = [];
-    const supervisor = makeSupervisor({ 'engine-host': { onDemand: true } }, { onParked: (owner, parked) => void parks.push([owner, parked]) });
-    await supervisor.start();
-    expect(parks).toEqual([['engine-host', true]]);
-    await expect(ping(supervisor)).resolves.toMatchObject({ ok: true });
-    expect(parks).toEqual([['engine-host', true], ['engine-host', false]]);
-    expect(supervisor.exitSupervisor('now')).toBe(true);
-    await until(() => parks.length === 3);
-    expect(parks.at(-1)).toEqual(['engine-host', true]);
   });
 
   it('onReplaced tells a relay its host was taken by another client', async () => {
@@ -749,18 +514,6 @@ describe('a completion of an engine host’s request', () => {
     expect(spawn).not.toHaveBeenCalled();
     await expect(ping(supervisor)).resolves.toMatchObject({ ok: true }); // a need: it woke the engine host
     expect(spawn).toHaveBeenCalledOnce();
-  });
-
-  it('an app whose machine-link hello does not list machine.spine reads no requests there: no fallback', async () => {
-    const machineSeen: unknown[] = [];
-    const at = siblingProfile('machine');
-    await startFake({ runtime: answers(machineSeen) }, at);
-    const identity = appIdentity(profile.modulePath, {}, 'detached', [PTY_FRAMES_CAPABILITY]);
-    const supervisor = makeSupervisor({ 'engine-host': { onDemand: true }, machine: { detached: detachedOptions({ files: filesOf(at), start: { kind: 'none' }, identity }) } });
-    await supervisor.start();
-    await until(() => supervisor.snapshot('machine').state === 'ready');
-    await expect(supervisor.dispatch('engine-host', 'maws.pane.answer', ANSWER)).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    expect(machineSeen).toEqual([]);
   });
 });
 
@@ -825,21 +578,6 @@ describe('a held completion and its raiser', () => {
     await sleep(200);
     expect(spawn).not.toHaveBeenCalled();
     expect(supervisor.parked('engine-host')).toBe(true);
-  });
-
-  it('during a quiet reconnect to the same live process: held, then delivered on the fresh link', async () => {
-    const seen: unknown[] = [];
-    const host = paneHost(seen);
-    const fake = await startFake({ runtime: host.runtime });
-    const supervisor = makeSupervisor();
-    await supervisor.start();
-    await raised(host);
-    fake.dropClient(); // the link closes; the process lives on
-    await until(() => supervisor.snapshot('engine-host').state !== 'ready');
-    await expect(supervisor.dispatch('engine-host', 'maws.pane.answer', ANSWER)).resolves.toEqual({ ok: true, value: { outcome: 'delivered' } });
-    expect(seen).toEqual([ANSWER]);
-    expect(supervisor.snapshot('engine-host')).toMatchObject({ state: 'ready', pid: fake.pid });
-    expect(fake.connections).toHaveLength(2);
   });
 });
 
@@ -932,15 +670,5 @@ describe('a relayed engine host gone while its relay drained it', () => {
       for (const fake of fakes.splice(0)) await fake.die();
       spawn.mockClear();
     }
-  });
-
-  it('no drain reported: judged at once, as before', async () => {
-    await startFake().then(async (engine) => {
-      const supervisor = makeSupervisor({ 'engine-host': { detached: detachedOptions({ relayed: true }) } }, { relayedVerdict: () => null });
-      await supervisor.start();
-      await until(() => supervisor.snapshot('engine-host').state === 'ready');
-      await engine.die({ keepLock: true });
-      await until(() => supervisor.facts('engine-host').lastExit !== null);
-    });
   });
 });

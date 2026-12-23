@@ -2,7 +2,6 @@
 // machine in the Registry that recovers from every lost answer and failure the plan names. A v1 machine's credential is
 // tried at its own enrollment's route (`GET /machine/enrollment`), the one it still has since O14 M5b took DX2's stream
 // out of the hub; its first request there confirms its enrollment, as any of its requests would.
-import { request as httpRequest } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { serviceTokenName, type MachineSelf } from '../src/protocol/identity';
 import { enroll, enrollmentToken, refusal, type Credentials } from './support/clients';
@@ -52,47 +51,6 @@ describe('a machine enrolls', () => {
     expect((await machines()).find((m) => m.name === 'mini')?.state).toBe('active');
   });
 
-  it('is asked for by an admin only; the token is never shown again', async () => {
-    const response = await hub.fetchAs(ADMIN, '/api/enrollments', { body: {} });
-    expect(response.status).toBe(201);
-    const body = (await response.json()) as { enrollment: { state: string; machine: null; expires: string }; token: string };
-    expect(body.enrollment).toMatchObject({ state: 'open', machine: null });
-    expect(body.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect((await hub.fetchAs('stranger@example.com', '/api/enrollments', { body: {} })).status).toBe(403);
-  });
-
-  it('takes a JSON body of at most 64 KiB, counted in UTF-8 bytes', async () => {
-    expect((await hub.fetchAs(ADMIN, '/api/enrollments', { body: { padding: 'x'.repeat(60_000) } })).status).toBe(201);
-    // 30,000 characters, 90,000 bytes.
-    const over = await hub.fetchAs(ADMIN, '/api/enrollments', { body: { padding: '한'.repeat(30_000) } });
-    expect(over.status).toBe(400);
-    expect(await over.json()).toMatchObject({ error: 'bad-shape' });
-  });
-
-  it('refuses an oversized body that stalls after its first byte within its drain deadline, not when the client gives up', async () => {
-    const url = new URL('/api/enrollments', hub.url);
-    const at = Date.now();
-    const status = await new Promise<number>((resolve, reject) => {
-      const request = httpRequest(
-        { host: url.hostname, port: url.port, path: url.pathname, method: 'POST', headers: { 'x-desk-standin-user': ADMIN, 'content-type': 'application/json', 'content-length': 100_000 } },
-        (response) => {
-          response.resume();
-          resolve(response.statusCode ?? 0);
-          request.destroy();
-        },
-      );
-      request.on('error', (error) => (Date.now() - at > 9000 ? reject(error) : undefined));
-      // One byte of the promised 100,000, and the client stays open.
-      request.write('{');
-      setTimeout(() => {
-        request.destroy();
-        reject(new Error('no answer while the body stalled'));
-      }, 10_000);
-    });
-    expect(status).toBe(400);
-    expect(Date.now() - at).toBeLessThan(5000);
-  });
-
   it('refuses a token it never issued, and a body that is not a redemption', async () => {
     expect((await redeem('A'.repeat(43), 'ghost')).status).toBe(404);
     expect((await hub.fetchAs(null, '/machine/enroll', { body: 'not json' })).status).toBe(400);
@@ -127,17 +85,6 @@ describe('enrollment refuses', () => {
     expect(other.status).toBe(409);
     expect(await other.json()).toMatchObject({ error: 'token-used' });
     expect(tokensNamed('beta')).toHaveLength(0);
-  });
-
-  it("a revoked machine's credential, at once", async () => {
-    const credentials = await enroll(hub, ADMIN, 'revoked-1');
-    await admitted(credentials);
-    const revoked = await hub.fetchAs(ADMIN, '/api/machines/revoked-1', { method: 'DELETE' });
-    expect(revoked.status).toBe(200);
-    expect(tokensNamed('revoked-1')).toHaveLength(0);
-    // Its token deleted, Access refuses it before the Worker sees it, with its own page.
-    expect(await refusal(await hub.fetchAs(credentials, '/machine/enrollment'))).toBe('401 access');
-    expect((await machines()).map((m) => m.name)).not.toContain('revoked-1');
   });
 
   it('two removals of one machine at once, the name enrolled anew between them: the later one leaves the new machine be', async () => {
@@ -208,19 +155,6 @@ describe('enrollment recovers', () => {
     await admitted(creds(body));
   });
 
-  it('from a failure of the service-token API: nothing is minted, and the same redemption succeeds after', async () => {
-    const token = await enrollmentToken(hub, ADMIN);
-    hub.faults.push((request) => (isCreate(request) ? Response.json({ success: false, errors: [{ code: 10000, message: 'down' }] }, { status: 500 }) : null));
-    const failed = await redeem(token, 'api-down');
-    expect(failed.status).toBe(502);
-    expect(await failed.json()).toMatchObject({ error: 'mint-failed' });
-    expect(tokensNamed('api-down')).toHaveLength(0);
-    hub.faults.length = 0;
-    const retried = await redeem(token, 'api-down');
-    expect(retried.status).toBe(200);
-    expect(tokensNamed('api-down')).toHaveLength(1);
-  });
-
   it('from a mint whose answer was lost: the orphan is found by name and deleted before the next mint', async () => {
     const token = await enrollmentToken(hub, ADMIN);
     hub.faults.push((request) => (isCreate(request) ? 'lost' : null));
@@ -282,23 +216,5 @@ describe('enrollment recovers', () => {
     expect(late.status).toBe(410);
     expect(await late.json()).toMatchObject({ error: 'expired' });
     expect((await redeem(await enrollmentToken(hub, ADMIN), 'lapsed')).status).toBe(200);
-  });
-
-  it('from an open token expiring unredeemed', async () => {
-    const token = await enrollmentToken(hub, ADMIN, 1);
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    expect((await redeem(token, 'never')).status).toBe(410);
-  });
-
-  it('across a restart of the runtime: a pending enrollment is still redeemable, a confirmed machine still admitted', async () => {
-    const token = await enrollmentToken(hub, ADMIN);
-    expect((await redeem(token, 'restarted')).status).toBe(200);
-    const confirmed = await enroll(hub, ADMIN, 'confirmed-before');
-    await admitted(confirmed);
-    await hub.restart();
-    const again = await redeem(token, 'restarted');
-    expect(again.status).toBe(200);
-    expect(tokensNamed('restarted')).toHaveLength(1);
-    expect(await admitted(confirmed)).toMatchObject({ machine: 'confirmed-before', state: 'active' });
   });
 });

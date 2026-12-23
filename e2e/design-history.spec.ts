@@ -15,13 +15,13 @@
 //   face's text measures as the first face while the live design draws the second; Back to design;
 // - Restore brings the frames, the content and the deleted board back as a new `restore` version, with the banner, a
 //   conversation since the version kept; no console error throughout.
-// The second case: "See N new changes" after an agent's cross-board move between two views, counted once.
+// The "N new changes" pill's count of a cross-board move as one is src/artifacts/design/editor/history.dom.test.tsx's. The second case is one design carried through an app relaunch.
 import { constants, existsSync, mkdtempSync, openSync, closeSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { asAgent, boardsOf, createDesign, DESIGN_FILES, editDesign, elementOf, filesOf, headerAction, ok, openFromLibrary, pinOffset, plain, seamInstalled, seed, threadsOf, toggleComments } from './support/design';
+import { asAgent, boardsOf, DESIGN_FILES, editDesign, elementOf, filesOf, headerAction, ok, openFromLibrary, pinOffset, plain, seamInstalled, seed, threadsOf, toggleComments } from './support/design';
 
 let launch: MawsLaunch | null = null;
 let channel: string | null = null;
@@ -86,15 +86,15 @@ async function settledWidth(world: Locator): Promise<number> {
 }
 
 const ground = 'background:var(--ds-color-bg, #ffffff)';
-const CANVAS = (face: string | null) =>
+const CANVAS = (face: string) =>
   JSON.stringify({
     v: 1,
     title: 'History lab',
-    ...(face && { faces: { brand: { family: 'History Brand', src: face } } }),
+    faces: { brand: { family: 'History Brand', src: face } },
     boards: { phone: { x: 0, y: 0, w: 390, h: 844, title: 'Phone' }, desktop: { x: 490, y: 0, w: 1440, h: 1024, title: 'Desktop' }, spare: { x: 2030, y: 0, w: 800, h: 600, title: 'Spare' } },
     order: ['phone', 'desktop', 'spare'],
   });
-const FILES = (face: string | null): Record<string, string> => ({
+const FILES = (face: string): Record<string, string> => ({
   'project/canvas.json': CANVAS(face),
   'project/boards/phone.html': `<section id="phone" style="${ground}; padding:24px"><h1 id="title" style="color:var(--ds-color-text, #111111)">Launch</h1><p id="lede">Ship the first week.</p></section>`,
   'project/boards/desktop.html': `<section id="desktop" style="${ground}; padding:64px"><h2 id="head" style="color:var(--ds-color-text, #111111)">Overview</h2><p id="gone" style="position:absolute; left:200px; top:500px; width:300px; height:120px; background:#eef2ff">To be cut</p><p id="probe" style="position:absolute; left:64px; top:700px; font-size:96px; font-family:'History Brand', serif">iiiiiiiiiiiiiiii</p></section>`,
@@ -267,38 +267,6 @@ test('history per board: the rail, two versions’ changes in the world and list
     expect(Math.abs((await settledWidth(liveWorld)) - serif)).toBeLessThanOrEqual(serif * 0.02); // the draft's face mapping again
   });
 
-  expect(launch!.consoleErrors()).toEqual([]);
-});
-
-test('See N new changes: an agent’s cross-board move between two views is offered as one new change', async () => {
-  test.setTimeout(120_000);
-  channel = mkdtempSync(join(tmpdir(), 'maws-design-history-'));
-  const page = await ready({ MAWS_DESIGN_HISTORY: channel });
-  const id = await createDesign(page, 'Pill lab', FILES(null));
-
-  // the first view: the design drawn in a main tab records the owner's view (L's onShown, then the rail's markViewed)
-  let tab = await openFromLibrary(page, 'Pill lab', id);
-  await expect.poll(async () => (await ok<{ artifact: { lastViewedAt: number | null } }>(page, 'artifacts.get', { artifactId: id })).artifact.lastViewedAt).not.toBeNull();
-  await expect(tab.locator('.deck-history-pill')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Close Pill lab', exact: true }).click();
-  await expect(tab).toHaveCount(0);
-
-  // between the views the agent moves an element across boards (one removal and one addition to C, one move here)
-  const { moved } = await asAgent(channel, id, { op: 'move', from: 'phone', to: 'desktop', elementId: 'lede' });
-  const versions = await ok<{ versions: { kind: string; actor: { kind: string } }[] }>(page, 'artifacts.versions', { artifactId: id });
-  expect(versions.versions.at(-1)).toEqual(expect.objectContaining({ kind: 'auto', actor: expect.objectContaining({ kind: 'session' }) }));
-
-  tab = await openFromLibrary(page, 'Pill lab', id);
-  const pill = tab.locator('.deck-history-pill');
-  await expect(pill.getByRole('button', { name: '1 new change', exact: true })).toBeVisible(); // the word cut (N201)
-  await pill.getByRole('button', { name: '1 new change', exact: true }).click();
-  const bar = tab.getByRole('toolbar', { name: 'Version preview' });
-  await expect(bar.locator('.deck-history-heading')).toHaveText('Changes since you last looked');
-  await expect(bar.locator('[data-history-count]')).toHaveText('1 change');
-  const mark = tab.getByRole('region', { name: 'Design in this version' }).locator(`[data-history-mark="${moved}"]`);
-  await expect(mark).toHaveAttribute('data-kind', 'moved');
-  await expect(mark).toHaveAttribute('title', /Claude/); // the agent, by the session's title or "Claude"
-  await expect(bar.getByRole('button', { name: 'Restore this version' })).toHaveCount(0); // the live design: nothing to restore
   expect(launch!.consoleErrors()).toEqual([]);
 });
 

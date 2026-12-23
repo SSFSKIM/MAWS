@@ -30,7 +30,7 @@ const WHAT: readonly What[] = ['conversation', 'files', 'both'];
 const NO_ROWS: readonly unknown[] = [];
 
 // The human's own prompts, newest first.
-export function rewindTargets(rows: readonly { kind: string }[]): (UserRow & { messageUuid: MessageUuid })[] {
+function rewindTargets(rows: readonly { kind: string }[]): (UserRow & { messageUuid: MessageUuid })[] {
   return (rows as Row[]).filter((r): r is UserRow & { messageUuid: MessageUuid } => isOwnPrompt(r) && !r.pending).reverse();
 }
 

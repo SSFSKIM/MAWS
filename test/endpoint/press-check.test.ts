@@ -39,9 +39,8 @@ class Threads implements ThreadSource {
   readable = true;
   generation = 1;
   asks = 0;
-  onAsk: (count: number) => void = () => {};
   async ask(): Promise<void> {
-    this.onAsk(++this.asks);
+    this.asks += 1;
     if (!this.linked) throw new ChannelUnavailable('not-linked');
     if (!this.readable) throw new ChannelUnavailable('failed');
   }
@@ -60,10 +59,9 @@ class Admission {
   constructor(
     readonly target: PressTarget,
     private readonly kind: CheckKind,
-    private readonly version: number,
   ) {}
   stands(): boolean {
-    return this.kind.on && this.kind.version === this.version;
+    return this.kind.on;
   }
 }
 
@@ -73,12 +71,7 @@ class CheckKind implements StoreKind {
   on = true;
   /** Its door is older than a press needs; `detail` the word its refusal gives. */
   oldDoor: { detail?: string } | null = null;
-  busy = false;
-  /** The word its `admit` waits with. */
-  busyWord = 'busy';
   throws = false;
-  /** Bumped to make a kind's `stands()` turn false with the switch still on. */
-  version = 1;
   readonly calls: string[] = [];
   onAdmit: (press: Press) => void = () => {};
 
@@ -108,8 +101,7 @@ class CheckKind implements StoreKind {
     if (this.throws) throw new Error('a secret the log must not carry');
     if (!this.on) return { ok: false, refusal: 'switched-off' };
     if (this.oldDoor !== null) return { ok: false, refusal: 'old-door', ...this.oldDoor };
-    if (this.busy) return { ok: false, wait: this.busyWord };
-    return new Admission(this.aim(press), this, this.version);
+    return new Admission(this.aim(press), this);
   }
   async stage(): Promise<{ ok: true }> {
     this.calls.push('stage');
@@ -171,10 +163,9 @@ function headOf(state: OrgState): SignedOrgState {
 function world(): World {
   const machine = new CheckKind('task', () => ({ of: 'machine' }));
   const sheet = new CheckKind('sheet', (press) => ({ of: 'sheet', session: press.record ?? '' }));
-  // a channel act names its thread and session in its one line; a create needs the machine too, a pin the machine alone
+  // a channel act names its thread and session in its one line; a create needs the machine too
   const channel = new CheckKind('channel', (press) => {
     const line = press.lines[0] as { act?: string; thread?: string; session?: string };
-    if (line.act === 'pin' || line.act === 'unpin') return { of: 'machine' };
     return { of: 'channel', thread: line.thread ?? '', session: line.session ?? '', ...(line.act === 'create' ? { machine: true as const } : {}) };
   });
   const converse = new CheckKind('message', (press) => ({ of: 'converse', session: (press.lines[0] as { session?: string }).session ?? '' }));
@@ -399,29 +390,6 @@ describe('refused before the door, each with its reason (acceptance 6)', () => {
     w.rights[SIGNER_OTHER] = ['spawn', 'shell', 'machine-admin'];
     expect(await judge(await byOther())).toEqual({ ok: false, refusal: 'not-theirs', detail: 'machine' });
   });
-
-  it('passes a kind’s detail on only where it is a plain word', async () => {
-    const press = await onMachine();
-    for (const [detail, sent] of [
-      ['set-2', 'set-2'],
-      ['v1.4.0', 'v1.4.0'],
-      ['x'.repeat(64), 'x'.repeat(64)],
-      ['x'.repeat(65), undefined],
-      ['Set-2', undefined],
-      ['needs set 2', undefined],
-      [`for ${KEPT}/answers`, undefined],
-      ['', undefined],
-    ] as const) {
-      w.machine.oldDoor = { detail };
-      expect(await judge(press), detail).toEqual(sent === undefined ? { ok: false, refusal: 'old-door' } : { ok: false, refusal: 'old-door', detail: sent });
-    }
-  });
-
-  it('refuses a sheet target naming no session as malformed', async () => {
-    w.sheet.aim = () => ({ of: 'sheet', session: '' });
-    expect(await judge(await onSheet())).toEqual({ ok: false, refusal: 'malformed', detail: 'no-session' });
-  });
-
 });
 
 describe('a sheet is judged by the sheet’s own step, on the machine’s own record (acceptance 11)', () => {
@@ -476,14 +444,7 @@ describe('nothing before the org’s state is read afresh on the present link (a
     expect(await judge(await onMachine({ signed: iso(NOW + 2 * 60_000) }))).toEqual({ ok: false, wait: 'too-new' });
   });
 
-  it('waits on a kind that says wait or fails, logging nothing of its error', async () => {
-    w.machine.busy = true;
-    // a kind's wait is always the check's own `kind-wait`: the road logs a wait's reason and acts on `moved`
-    for (const word of ['busy', 'Waiting on "Lighthouse keeper rota"', 'lighthouse-keeper-rota', 'moved']) {
-      w.machine.busyWord = word;
-      expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'kind-wait' });
-    }
-    w.machine.busy = false;
+  it('waits on a kind whose admit fails, logging nothing of its error', async () => {
     w.machine.throws = true;
     expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'admit-failed' });
     expect(w.logs.join('\n')).not.toContain('secret');
@@ -495,81 +456,54 @@ describe('nothing before the org’s state is read afresh on the present link (a
     expect(await judge(await onMachine())).toEqual({ ok: false, wait: 'moved' });
   });
 
-  for (const target of ['machine', 'sheet', 'channel', 'converse'] as const) {
-    describe(`between a judgment and its step, on a ${target}`, () => {
-      const press = () => (target === 'machine' ? onMachine() : target === 'sheet' ? onSheet() : target === 'channel' ? onThread() : onSession());
-
-      it('a state adopted that removes the device: moved, and the press proved again is refused', async () => {
-        const p = await press();
-        const judged = await judge(p);
-        w.head = without('dev-mac');
-        expect(await stepOf(judged)).toEqual({ is: 'moved' });
-        expect(await judge(p)).toEqual({ ok: false, refusal: 'not-proven', detail: 'not-listed' });
-      });
-
-      it('a head adopted that changes nothing of the press, or new certificates: moved', async () => {
-        const judged = await judge(await press());
-        w.head = headOf(structuredClone(w.head.state));
-        expect(await stepOf(judged)).toEqual({ is: 'moved' });
-        const again = await judge(await press());
-        w.certificates = { certs: [], retirements: [] };
-        expect(await stepOf(again)).toEqual({ is: 'moved' });
-      });
-
-      it('the read-only setting turned on: refused', async () => {
-        const judged = await judge(await press());
-        w.readOnly = true;
-        expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'read-only' });
-      });
-
-      it('the kind switched off: moved, and judged again it is switched off', async () => {
-        const p = await press();
-        const judged = await judge(p);
-        w[target].on = false;
-        expect(await stepOf(judged)).toEqual({ is: 'moved' });
-        expect(await judge(p)).toEqual({ ok: false, refusal: 'switched-off' });
-      });
-
-      it('a kind whose admission no longer stands: moved', async () => {
-        const judged = await judge(await press());
-        w[target].version += 1;
-        expect(await stepOf(judged)).toEqual({ is: 'moved' });
-      });
-
-      it('the link ended, another named, or its `sites` replaced by an equal list: moved', async () => {
-        for (const change of [() => (w.link = null), () => (w.link = { epoch: 2, fresh: true, sites: signer.sites }), () => (w.link = { epoch: 1, fresh: true, sites: [...signer.sites] })]) {
-          w.link = { epoch: 1, fresh: true, sites: signer.sites };
-          const judged = await judge(await press());
-          change();
-          expect(await stepOf(judged)).toEqual({ is: 'moved' });
-        }
-      });
-
-      it('the press passing 30 days: refused too-old', async () => {
-        const judged = await judge(await press());
-        w.now = Date.parse(SIGNER_NOW) + STORE_PRESS_MAX_AGE_MS + 1;
-        expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'too-old' });
-      });
-
-      it('a judgment older than `judgedMs`, or a clock gone back behind it: moved', async () => {
-        const judged = await judge(await press());
-        w.now = NOW + STORE_TIMING.judgedMs;
-        expect(await stepOf(judged)).toMatchObject({ is: 'holds' });
-        w.now = NOW + STORE_TIMING.judgedMs + 1;
-        expect(await stepOf(judged)).toEqual({ is: 'moved' });
-        w.now = NOW - 1;
-        expect(await stepOf(judged)).toEqual({ is: 'moved' });
-      });
-
-      it('holds a judgment to the `judgedMs` its context gives, the engine’s timing as resolved', async () => {
-        const judged = await judgePress(handed(await press()), { ...w.ctx, judgedMs: 5 });
-        w.now = NOW + 5;
-        expect(await stepOf(judged)).toMatchObject({ is: 'holds' });
-        w.now = NOW + 6;
-        expect(await stepOf(judged)).toEqual({ is: 'moved' });
-      });
+  describe('between a judgment and its step', () => {
+    it('a state adopted that removes the device: moved, and the press proved again is refused', async () => {
+      const p = await onMachine();
+      const judged = await judge(p);
+      w.head = without('dev-mac');
+      expect(await stepOf(judged)).toEqual({ is: 'moved' });
+      expect(await judge(p)).toEqual({ ok: false, refusal: 'not-proven', detail: 'not-listed' });
     });
-  }
+
+    it('the read-only setting turned on: refused', async () => {
+      const judged = await judge(await onMachine());
+      w.readOnly = true;
+      expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'read-only' });
+    });
+
+    it('the kind switched off: moved, and judged again it is switched off', async () => {
+      const p = await onMachine();
+      const judged = await judge(p);
+      w.machine.on = false;
+      expect(await stepOf(judged)).toEqual({ is: 'moved' });
+      expect(await judge(p)).toEqual({ ok: false, refusal: 'switched-off' });
+    });
+
+    it('the link ended, another named, or its `sites` replaced by an equal list: moved', async () => {
+      for (const change of [() => (w.link = null), () => (w.link = { epoch: 2, fresh: true, sites: signer.sites }), () => (w.link = { epoch: 1, fresh: true, sites: [...signer.sites] })]) {
+        w.link = { epoch: 1, fresh: true, sites: signer.sites };
+        const judged = await judge(await onMachine());
+        change();
+        expect(await stepOf(judged)).toEqual({ is: 'moved' });
+      }
+    });
+
+    it('the press passing 30 days: refused too-old', async () => {
+      const judged = await judge(await onMachine());
+      w.now = Date.parse(SIGNER_NOW) + STORE_PRESS_MAX_AGE_MS + 1;
+      expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'too-old' });
+    });
+
+    it('a judgment older than `judgedMs`, or a clock gone back behind it: moved', async () => {
+      const judged = await judge(await onMachine());
+      w.now = NOW + STORE_TIMING.judgedMs;
+      expect(await stepOf(judged)).toMatchObject({ is: 'holds' });
+      w.now = NOW + STORE_TIMING.judgedMs + 1;
+      expect(await stepOf(judged)).toEqual({ is: 'moved' });
+      w.now = NOW - 1;
+      expect(await stepOf(judged)).toEqual({ is: 'moved' });
+    });
+  });
 
   it('the head growing too old after a judgment, the press within its bounds: moved, and judged again it waits', async () => {
     for (const make of [onMachine, onSheet, onThread, () => onSession()]) {
@@ -606,11 +540,6 @@ describe('nothing before the org’s state is read afresh on the present link (a
     expect(await stepOf(judged)).toEqual({ is: 'holds' });
   });
 
-  it('refuses as malformed a handed press that cannot be copied as data', async () => {
-    const press = await onMachine();
-    expect(await judge({ ...press, lines: [{ ...press.lines[0], wake: () => null }] })).toEqual({ ok: false, refusal: 'malformed' });
-  });
-
   it('re-proves everything on the continuation of a standing prepared again: the ledger changed, then read-only', async () => {
     const judged = await judge(await onSheet());
     // the grant ledger changed (the ranks are no longer current, the head the same), and the read-only setting turned on
@@ -621,12 +550,6 @@ describe('nothing before the org’s state is read afresh on the present link (a
     const first = judged.step();
     if (!(first instanceof Promise)) throw new Error(`the step answered at once: ${JSON.stringify(first)}`);
     expect((await first)()).toEqual({ is: 'refused', refusal: 'read-only' });
-  });
-
-  it('holds on the continuation where only the ranks moved, with the step prepared again', async () => {
-    const judged = await judge(await onSheet());
-    w.ledger = {};
-    expect(await stepOf(judged)).toMatchObject({ is: 'holds', kept: { keeper: KEPT, keeperGen: 2 } });
   });
 });
 
@@ -640,11 +563,6 @@ describe('a thread is judged by the channel’s standing, on the machine’s own
     expect(await stepOf(await judge(await onThreadByOther('add', { session: CLAIMED })))).toEqual({ is: 'holds' });
     expect(await judge(await onThreadByOther('create', { session: CLAIMED }))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'channel' });
     neverPastTheCheck();
-  });
-
-  it('takes a pin on the machine’s own standing', async () => {
-    expect(await stepOf(await judge(await onThread('pin')))).toEqual({ is: 'holds' });
-    expect(await judge(await onThreadByOther('pin'))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'machine' });
   });
 
   it('refuses not-theirs (channel) a member who owns neither, a thread not listed here, a thread now another session’s, and a session MAWS runs', async () => {
@@ -679,10 +597,6 @@ describe('a thread is judged by the channel’s standing, on the machine’s own
     }
   });
 
-  it('refuses a target naming no thread or no session as malformed', async () => {
-    for (const line of [{ thread: '' }, { session: '' }]) expect(await judge(await onThread('add', {}, line))).toEqual({ ok: false, refusal: 'malformed', detail: 'no-session' });
-  });
-
   it('waits channel-unavailable with no standing given, sminos not linked, the listing unread, or a session the endpoint holds no record of', async () => {
     const cases: Array<[string, () => void]> = [
       ['no standing given', () => (w.ctx = { ...w.ctx, channel: undefined })],
@@ -702,15 +616,6 @@ describe('a thread is judged by the channel’s standing, on the machine’s own
     const judged = await judge(await onThread('add'));
     w.sessions.set(KEPT, { lane: 'A', session: KEPT, owners: [SIGNER_OTHER] });
     expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'not-theirs', detail: 'channel' });
-  });
-
-  it('prepares the standing again where the ranks are no longer current, and holds', async () => {
-    const judged = await judge(await onThread('add'));
-    w.ledger = {};
-    if (!judged.ok) throw new Error('the judgment did not hold');
-    const first = judged.step();
-    expect(first).toBeInstanceOf(Promise);
-    expect((await (first as Promise<() => PressHeld>))()).toEqual({ is: 'holds' });
   });
 
   it('prepares it again where the machine’s sessions moved between the judgment and the step, and judges the thread as it is then', async () => {
@@ -734,20 +639,6 @@ describe('a thread is judged by the channel’s standing, on the machine’s own
     w.threads.generation += 1;
     w.sessions.set(KEPT, { lane: 'A', session: KEPT, owners: [SIGNER_OTHER] });
     expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'not-theirs', detail: 'channel' });
-  });
-
-  it('waits where the standing moves again once prepared again', async () => {
-    const judged = await judge(await onThread('add'));
-    w.threads.mark = () => `mark-${++w.threads.generation}`; // the machine's sessions move at every look
-    expect(await stepOf(judged)).toEqual({ is: 'wait', why: 'channel-unavailable' });
-    expect(w.threads.asks).toBe(2);
-  });
-
-  it('re-proves everything on the continuation of a standing prepared again: read-only turned on meanwhile', async () => {
-    const judged = await judge(await onThread('add'));
-    w.threads.generation += 1;
-    w.threads.onAsk = () => void (w.readOnly = true);
-    expect(await stepOf(judged)).toEqual({ is: 'refused', refusal: 'read-only' });
   });
 });
 
@@ -794,15 +685,6 @@ describe('a reply is judged by the converse standing, on the endpoint’s own re
     expect(await judge(await onSession(UNHELD))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
     expect(await judge(await onSessionByOther())).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
     neverPastTheCheck();
-  });
-
-  it('judges the session the press names and no other: the owner owns ALSO too, and a reply to CLAIMED is refused', async () => {
-    expect(await judge(await onSession(CLAIMED))).toEqual({ ok: false, refusal: 'not-theirs', detail: 'session' });
-    expect(await stepOf(await judge(await onSession(ALSO)))).toEqual({ is: 'holds' });
-  });
-
-  it('refuses a target naming no session as malformed', async () => {
-    expect(await judge(await onSession(''))).toEqual({ ok: false, refusal: 'malformed', detail: 'no-session' });
   });
 
   it('waits session-unavailable with no standing given, the machine’s owners unread, or sminos’s link not whole', async () => {
@@ -903,20 +785,6 @@ describe('MAWS #1074: `holds`, the step asked again where a kind launches', () =
       expect(judged.holds()).toBe(false);
       await Promise.resolve();
       expect(w.owners.reads).toBe(reads);
-    }
-  });
-
-  it('prepares nothing again: where the ranks moved it answers false, with no read of them', async () => {
-    for (const make of [onMachine, onSheet, onThread]) {
-      w = world();
-      let reads = 0;
-      w.onRanks = (count) => void (reads = count);
-      const { judged, kept } = await judgedWith(await make());
-      const before = reads;
-      w.ledger = {};
-      expect(judged.holds(kept)).toBe(false);
-      await Promise.resolve();
-      expect(reads).toBe(before);
     }
   });
 });

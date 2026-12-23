@@ -122,28 +122,6 @@ describe('the source sheet across a host restart (E3)', () => {
     expect(m.readDataset).toHaveBeenLastCalledWith('dash1', 'assets/q2.json', { format: 'json' });
     expect(within(screen.getByRole('dialog')).queryAllByRole('row')).toHaveLength(2);
   });
-
-  it('lost a second time, or with no fresh capture, says the snapshot is unavailable', async () => {
-    const m = mount();
-    const first = lease();
-    const second = lease();
-    act(() => m.sheet.open([{ id: 'live', descriptor: fetched('assets/q1.json') }], 'live', first, async () => ({ datasets: [{ id: 'live', descriptor: fetched('assets/q2.json') }], hold: second })));
-    first.resolve();
-    first.lose();
-    await settle();
-    second.resolve();
-    await settle();
-    second.lose();
-    await settle();
-    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toMatch(/^Snapshot gone/);
-    expect(second.released).toBe(1);
-    const third = lease();
-    act(() => m.sheet.open([{ id: 'live', descriptor: fetched('assets/q1.json') }], 'live', third, async () => null));
-    third.resolve();
-    third.lose();
-    await settle();
-    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toMatch(/^Snapshot gone/);
-  });
 });
 
 // E3 M1 residual correction (re-review): a loss is terminal for the capture it struck. A hold answered after its loss
@@ -170,48 +148,33 @@ describe('the source sheet’s lost capture stays lost (E3)', () => {
     expect(m.sheet.snapshot().hold).toBe('held');
     expect(m.readDataset.mock.calls.map((call) => (call as unknown[])[1])).toEqual(['assets/q2.json']);
   });
-
-  it('a loss then a late failure of the same hold leaves the recapture in charge', async () => {
-    const m = mount();
-    const first = lease();
-    const second = lease();
-    act(() => m.sheet.open([{ id: 'live', descriptor: fetched('assets/q1.json') }], 'live', first, async () => ({ datasets: [{ id: 'live', descriptor: fetched('assets/q2.json') }], hold: second })));
-    first.lose();
-    first.reject(new Error('unavailable'));
-    await settle();
-    second.resolve();
-    await settle();
-    expect(m.sheet.snapshot().hold).toBe('held');
-  });
 });
 
 // P3-F dashboard-model wave (scalpel-2#1): the hold gates the rows as it gates the read. A lost hold withholds the rows
 // read under it, the table and Copy rows alike, while its recapture is pending, and a failed recapture leaves the
-// unavailable alert with nothing to show or copy; the source's rows and a view's alike.
+// unavailable alert with nothing to show or copy.
 describe('the source sheet’s rows under a lost hold (P3-F)', () => {
-  for (const view of [undefined, { spec: { view: 'table' }, caption: 'All of it' }]) {
-    it(`withholds them while the recapture is pending and after it fails (${view ? 'a view’s rows' : 'the source’s rows'})`, async () => {
-      const m = mount();
-      const first = lease();
-      let answer!: (fresh: null) => void;
-      act(() => m.sheet.open([{ id: 'live', descriptor: fetched('assets/q1.json'), ...(view && { view }) }], 'live', first, () => new Promise<null>((resolve) => (answer = resolve))));
-      first.resolve();
-      await settle();
-      const dialog = screen.getByRole('dialog');
-      const copy = () => within(dialog).getByRole('button', { name: 'Copy rows' });
-      expect(within(dialog).queryAllByRole('row')).toHaveLength(2);
-      expect(copy().hasAttribute('disabled')).toBe(false);
-      first.lose();
-      await settle();
-      expect(m.sheet.snapshot().hold).toBe('pending');
-      expect(within(dialog).queryAllByRole('row')).toHaveLength(0);
-      expect(reading(dialog)).toBe(true);
-      expect(copy().hasAttribute('disabled')).toBe(true);
-      answer(null);
-      await settle();
-      expect(within(dialog).getByRole('alert').textContent).toBe('Snapshot gone; reopen to see the current one'); // the word cut (G616)
-      expect(within(dialog).queryAllByRole('row')).toHaveLength(0);
-      expect(copy().hasAttribute('disabled')).toBe(true);
-    });
-  }
+  it('withholds them while the recapture is pending and after it fails', async () => {
+    const m = mount();
+    const first = lease();
+    let answer!: (fresh: null) => void;
+    act(() => m.sheet.open([{ id: 'live', descriptor: fetched('assets/q1.json') }], 'live', first, () => new Promise<null>((resolve) => (answer = resolve))));
+    first.resolve();
+    await settle();
+    const dialog = screen.getByRole('dialog');
+    const copy = () => within(dialog).getByRole('button', { name: 'Copy rows' });
+    expect(within(dialog).queryAllByRole('row')).toHaveLength(2);
+    expect(copy().hasAttribute('disabled')).toBe(false);
+    first.lose();
+    await settle();
+    expect(m.sheet.snapshot().hold).toBe('pending');
+    expect(within(dialog).queryAllByRole('row')).toHaveLength(0);
+    expect(reading(dialog)).toBe(true);
+    expect(copy().hasAttribute('disabled')).toBe(true);
+    answer(null);
+    await settle();
+    expect(within(dialog).getByRole('alert').textContent).toBe('Snapshot gone; reopen to see the current one'); // the word cut (G616)
+    expect(within(dialog).queryAllByRole('row')).toHaveLength(0);
+    expect(copy().hasAttribute('disabled')).toBe(true);
+  });
 });

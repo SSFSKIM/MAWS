@@ -2,11 +2,11 @@
 // outcome staged for the stand-in door, and records a spec builds from a fixture's own in the scratch home (the pin's
 // copy is never edited): one under another session's name, one whose questions the spec writes. A record's state is
 // replaced as the door replaces it, whole, so a reader never sees half of it.
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixtureSession, SHEET_FIXTURES } from '../../../test/support/sheet-records';
 
-export { fixtureSession, seedRecord, stageOutcome } from '../../../test/support/sheet-records';
+export { fixtureSession, seedRecord } from '../../../test/support/sheet-records';
 
 export const REFERENCES = '5eed0000-0000-4000-8000-000000000019'; // the pin's `references`: two questions, one with three files
 
@@ -86,13 +86,7 @@ export const inboxOf = (home: string, session: string): Record<string, unknown>[
     .filter((line) => line.trim() !== '')
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 };
-export const inboxBytes = (home: string, session: string): string => {
-  const file = join(recordOf(home, session), 'inbox.jsonl');
-  return existsSync(file) ? readFileSync(file, 'utf8') : '';
-};
 export const uploadsOf = (home: string, session: string): string[] => {
   const dir = join(recordOf(home, session), 'uploads');
   return existsSync(dir) ? readdirSync(dir).sort() : [];
 };
-export const removeRecord = (home: string, session: string): void => rmSync(recordOf(home, session), { recursive: true, force: true });
-export const ensureSheetDir = (home: string): void => void mkdirSync(join(home, 'sheet'), { recursive: true });

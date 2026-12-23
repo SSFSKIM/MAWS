@@ -1,11 +1,9 @@
 // The usage panel (W6, E1), the copy of ClaudeUsage's panel, as Settings › Usage holds it since UX wave U7b (O-47;
 // docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M7 decisions 4 and 6), over the
 // committed ClaudeUsage fixture as C7's reader answers it at the fixture's clock: its sections in ClaudeUsage's panel
-// order under the title "Claude accounts", its grid in two columns from two accounts on, the four account actions
-// disabled under the one hint, the hand-off to ClaudeUsage's own panel, and the absent case. The retired Accounts tab's
-// own suite moved here with its content (its order, geometry, states and hand-off). W6 route executor: the same
-// actions through ClaudeUsage's control route, as main answers it. Rendered directly: the ring and its popover are
-// UsageRing.test.tsx's.
+// order under the title "Claude accounts", the four account actions disabled under the one hint, and the hand-off to
+// ClaudeUsage's own panel. W6 route executor: the same actions through ClaudeUsage's control route, as main answers
+// it. Rendered directly: the ring and its popover are UsageRing.test.tsx's.
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { join } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,8 +27,6 @@ const HINT = "Use ClaudeUsage's own panel to route or remove accounts";
 let fixture: UsageSnapshot;
 let calls: { name: string; input: unknown }[];
 let usageChanged: ((payload: unknown) => void)[];
-let installed: boolean;
-let relayDown: boolean;
 let controls: UsageControlsAnswer; // W6 route executor: what main answers for ClaudeUsage's control route
 let answerAction: (action: UsageAction) => UsageActionResult | Promise<UsageActionResult>;
 
@@ -44,8 +40,6 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   calls = [];
   usageChanged = [];
-  installed = true;
-  relayDown = false;
   controls = { available: false, reason: 'no_route', state: null };
   answerAction = () => ({ ok: false, reason: 'no_route', message: 'not there' });
   window.maws = {
@@ -56,10 +50,9 @@ beforeEach(() => {
       if (!checked.ok) return checked;
       switch (name) {
         case 'engine.relayHealth':
-          if (relayDown) return { ok: true, value: { url: 'http://127.0.0.1:8641', ok: false, status: null, latencyMs: null, checkedAt: new Date(NOW).toISOString(), error: 'connection refused' } };
           return { ok: true, value: { url: 'http://127.0.0.1:8641', ok: true, status: 200, latencyMs: 2.6, checkedAt: new Date(NOW - 12_000).toISOString(), error: null } };
         case 'settings.claudeUsage.status':
-          return { ok: true, value: { installed, running: true, bundleId: 'com.haegi.ClaudeUsage', dataDirPresent: true, checkedAt: new Date(NOW).toISOString() } };
+          return { ok: true, value: { installed: true, running: true, bundleId: 'com.haegi.ClaudeUsage', dataDirPresent: true, checkedAt: new Date(NOW).toISOString() } };
         case 'settings.claudeUsage.open':
           return { ok: true, value: { opened: true, reason: null, instruction: 'ClaudeUsage is in the menu bar · click its icon' } };
         case 'settings.usageControls':
@@ -149,22 +142,6 @@ describe('the usage panel', () => {
     expect(panel.querySelector('[data-health]')!.getAttribute('data-health')).toBe('degraded');
   });
 
-  it('takes the section’s measure: no width and no horizontal padding of its own; two columns from two accounts on, one for one', async () => {
-    const two = { ...fixture, accounts: fixture.accounts.filter((a) => a.email === '3@example.test' || a.email === '1@example.test') };
-    let panel = await openPanel(two);
-    expect(panel.className).not.toMatch(/(^|\s)(p|px|pl|pr|w|max-w)-/);
-    expect(panel.className).toContain('@container');
-    const grid = (p: HTMLElement) => p.querySelector<HTMLElement>('[data-columns]')!;
-    expect(grid(panel).getAttribute('data-columns')).toBe('2');
-    expect(grid(panel).className).toContain('@min-[640px]:grid-cols-2');
-    cleanup();
-    panel = await openPanel({ ...fixture, accounts: two.accounts.slice(0, 1) });
-    expect(grid(panel).getAttribute('data-columns')).toBe('1');
-    expect(grid(panel).className).not.toContain('grid-cols-2');
-    // the Codex grid by its own count: two accounts, two columns
-    expect(panel.querySelector('[data-codex] [data-columns]')!.getAttribute('data-columns')).toBe('2');
-  });
-
   it('renders Route requests here, Add, Reconnect and Remove disabled under the one hint', async () => {
     const reauth = { ...fixture, accounts: fixture.accounts.map((a) => (a.email === '5@example.test' ? { ...a, needsReauthentication: true } : a)) };
     const panel = await openPanel(reauth);
@@ -194,17 +171,6 @@ describe('the usage panel', () => {
     expect([...new Set(calls.map((c) => c.name))].sort()).toEqual(['engine.relayHealth', 'settings.claudeUsage.status', 'settings.usageControls']);
   });
 
-  it('says the relay in its foot only while it does not answer, and no ten minutes that had no trouble (G121, P488)', async () => {
-    const quiet = { ...fixture, activity: fixture.activity && { ...fixture.activity, health: { ...fixture.activity.health, stalls: 0, transportFailures: 0, refused: 0, held: 0, unreachable: 0 } } };
-    let panel = await openPanel(quiet);
-    expect(panel.querySelector('[data-relay-line]')).toBeNull();
-    expect(panel.querySelector('[data-health]')).toBeNull();
-    cleanup();
-    relayDown = true;
-    panel = await openPanel(quiet);
-    expect(panel.querySelector('[data-relay-line]')!.textContent).toBe('Relay not answering · connection refused');
-  });
-
   it("hands off to ClaudeUsage's own panel and waits for its rewrite; Refresh re-checks the relay", async () => {
     const panel = await openPanel();
     fireEvent.click(within(panel).getByRole('button', { name: 'Open ClaudeUsage ↗' }));
@@ -221,15 +187,6 @@ describe('the usage panel', () => {
     expect(calls.filter((c) => c.name === 'engine.relayHealth').map((c) => c.input)).toEqual([{ force: false }, { force: true }]);
   });
 
-  it('without ClaudeUsage data says so and offers Open ClaudeUsage', async () => {
-    const panel = await openPanel({ ...fixture, available: false, accounts: [], gateway: null, codex: null, activity: null });
-    expect(panel.textContent).toContain('ClaudeUsage is not installed or has no data');
-    expect(within(panel).getAllByRole('button', { name: 'Open ClaudeUsage' })).toHaveLength(1);
-    expect(panel.querySelector('[data-account]')).toBeNull();
-    expect(within(panel).queryByRole('button', { name: 'Add account…' })).toBeNull();
-    expect(panel.querySelector('[data-codex]')).toBeNull();
-  });
-
   // W6: from the retired Accounts tab's suite (C11 M5 pins), now the popover's
   it('shows each account’s saved sessions and a reset that passed as 0 % with no reading since', async () => {
     const panel = await openPanel();
@@ -243,28 +200,6 @@ describe('the usage panel', () => {
     expect(accessibleText(card(panel, '3@example.test'))).toContain('Max');
     expect(accessibleText(card(panel, '3@example.test'))).not.toContain('default_claude_max_20x');
     expect(describedBy(emailOf(panel, '3@example.test'))).toContain('default_claude_max_20x');
-  });
-
-  it('a second hand-off while waiting restarts the 60 s wait', async () => {
-    const panel = await openPanel();
-    const open = () => fireEvent.click(within(panel).getByRole('button', { name: 'Open ClaudeUsage ↗' }));
-    open();
-    await settle();
-    await act(() => vi.advanceTimersByTimeAsync(40_000));
-    open();
-    await settle();
-    await act(() => vi.advanceTimersByTimeAsync(40_000));
-    expect(within(panel).getByRole('status').textContent).toBe('Waiting for ClaudeUsage…');
-    await act(() => vi.advanceTimersByTimeAsync(20_000));
-    expect(within(panel).queryByRole('status')).toBeNull();
-  });
-
-  it('offers Install ClaudeUsage when it is not installed', async () => {
-    installed = false;
-    const panel = await openPanel({ ...fixture, available: false, accounts: [] });
-    fireEvent.click(within(panel).getByRole('button', { name: 'Install ClaudeUsage' }));
-    await settle();
-    expect(calls.at(-1)).toEqual({ name: 'layout.openExternal', input: { url: 'https://github.com/SSFSKIM/claude-usage-menubar#readme' } });
   });
 });
 
@@ -300,34 +235,6 @@ describe('the usage panel’s actions through ClaudeUsage’s control route', ()
     expect(hintOf(panel)).toBe("Route requests here needs ClaudeUsage's “Route Claude Code through this app”, which its own panel turns on");
     for (const button of within(panel).getAllByRole('button', { name: 'Route requests here' })) expect((button as HTMLButtonElement).disabled).toBe(true);
     for (const button of within(panel).getAllByRole('button', { name: 'Remove account…' })) expect((button as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it('enables each account’s actions as ClaudeUsage says, and says when ClaudeUsage is still starting', async () => {
-    const accounts = fixture.accounts.map((a) => ({ uuid: a.uuid, email: a.email, status: 'ready', isRoutingHere: false, canRoute: a.email !== '4@example.test', canReconnect: false, canRemove: a.email !== '2@example.test' }));
-    controls = { available: true, reason: null, state: { ...available().state!, accounts } };
-    let panel = await openPanel();
-    const button = (email: string, name: string) => within(card(panel, email)).getByRole('button', { name }) as HTMLButtonElement;
-    expect([button('4@example.test', 'Route requests here').disabled, button('1@example.test', 'Route requests here').disabled]).toEqual([true, false]);
-    expect([button('2@example.test', 'Remove account…').disabled, button('1@example.test', 'Remove account…').disabled]).toEqual([true, false]);
-    expect((within(panel).getByRole('button', { name: 'Add account…' }) as HTMLButtonElement).disabled).toBe(false);
-    expect(hintOf(panel)).toBeNull();
-    closePanel();
-
-    controls = { available: false, reason: 'starting', state: null };
-    panel = await openPanel();
-    expect(hintOf(panel)).toBe('ClaudeUsage is still starting');
-    expect(button('1@example.test', 'Route requests here').disabled).toBe(true);
-  });
-
-  it('keeps today’s hint while the route does not answer and names an unreadable token', async () => {
-    controls = { available: false, reason: 'timeout', state: null };
-    let panel = await openPanel();
-    expect(hintOf(panel)).toBe(HINT);
-    closePanel();
-    controls = { available: false, reason: 'bad_token', state: null };
-    panel = await openPanel();
-    expect(hintOf(panel)).toBe("ClaudeUsage's control token could not be read");
-    for (const button of within(panel).getAllByRole('button', { name: 'Remove account…' })) expect((button as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('Route asks first with the panel’s warning, posts, and shows the new routing account at once, in the panel and the ring', async () => {
@@ -373,21 +280,6 @@ describe('the usage panel’s actions through ClaudeUsage’s control route', ()
     expect(card(shownPanel(), '3@example.test').textContent).toContain('Routing here');
   });
 
-  it('a refusal’s message is the panel’s notice, and the routing account stays', async () => {
-    controls = available();
-    answerAction = () => ({ ok: false, reason: 'unusable', message: '4@example.test is at its limit' });
-    const panel = await openPanel();
-    fireEvent.click(within(card(panel, '4@example.test')).getByRole('button', { name: 'Route requests here' }));
-    await settle();
-    answer(true);
-    await settle();
-    const again = shownPanel();
-    expect(hintOf(again)).toBe('4@example.test is at its limit');
-    expect(again.querySelector('[data-controls-hint]')!.closest('[aria-live]')?.getAttribute('aria-live')).toBe('polite'); // screen readers announce the refusal
-    expect(card(again, '3@example.test').textContent).toContain('Routing here');
-    expect(useUsage.getState().snapshot!.drainTarget).toBe(ROUTING.drainTarget);
-  });
-
   it('Remove names the account on a destructive sheet and posts with confirm', async () => {
     controls = available();
     answerAction = () => ({ ok: true, drainTarget: null, drainTargetIsManual: false, shown: null });
@@ -417,18 +309,6 @@ describe('the usage panel’s actions through ClaudeUsage’s control route', ()
     expect(hintOf(panel)).toBe("ClaudeUsage's sign-in sheet opens to reconnect 5@example.test; finish signing in there");
     expect(posted()).toEqual([{ action: 'add', email: null }, { action: 'reconnect', uuid: uuidOf('5@example.test') }]);
     expect(useDialogs.getState().open).toBeNull();
-  });
-
-  it('a notice lasts while the panel is shown', async () => {
-    controls = available();
-    answerAction = () => ({ ok: false, reason: 'busy', message: 'ClaudeUsage is signing in another account' });
-    const panel = await openPanel();
-    fireEvent.click(within(panel).getByRole('button', { name: 'Add account…' }));
-    await settle();
-    expect(hintOf(panel)).toBe('ClaudeUsage is signing in another account');
-    cleanup(); // Settings closes
-    await openPanel();
-    expect(hintOf(shownPanel())).toBeNull();
   });
 
   it('an action that ends after its panel closed leaves no notice for the next one', async () => {

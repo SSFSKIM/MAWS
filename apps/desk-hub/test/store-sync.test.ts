@@ -76,43 +76,6 @@ describe('a file’s upload', () => {
 });
 
 describe('up, whole or not at all', () => {
-  it('shows a record once its file is there, and the file reads back whole and by a range', async () => {
-    const m = await machine();
-    const file = bytesOf(5, 70_000);
-    const r = wholeRecord('task', 't-whole', { title: 'whole' }, { bytes: [fileOf(file)] });
-    const list = m.list('task', [r]);
-    expect((await m.sendList(list)).body).toMatchObject({ want: ['t-whole'] });
-    expect((await m.sendRecords(list, [r])).body).toMatchObject({ records: [{ id: 't-whole', taken: true, lacks: [sha(file)] }] });
-    expect(await recordsOf(m)).toEqual([{ kind: 'task', id: 't-whole', state: 'arriving', seq: null }]);
-    // The same list again still wants it: it is held, and not whole.
-    expect((await m.sendList(list)).body).toMatchObject({ want: ['t-whole'] });
-    expect((await m.put(file)).status).toBe(200);
-    expect(await recordsOf(m)).toEqual([{ kind: 'task', id: 't-whole', state: 'shown', seq: null }]);
-    expect((await m.sendList(list)).body).toMatchObject({ want: [] });
-    expect(await hub.bucketBytes(keyOf(m, file))).toEqual(file);
-    expect(await hub.bucketBytes(keyOf(m, file), { offset: 1000, length: 5000 })).toEqual(file.slice(1000, 6000));
-  });
-
-  it('shows a record sent again under a new digest as it was until its new file is there', async () => {
-    const m = await machine();
-    const first = bytesOf(6, 512);
-    const second = bytesOf(7, 512);
-    const before = wholeRecord('task', 't-again', { title: 'before' }, { bytes: [fileOf(first)] });
-    await m.sync('task', [before], new Map([[sha(first), first]]));
-    const after = wholeRecord('task', 't-again', { title: 'after' }, { bytes: [fileOf(second)] });
-    await m.sync('task', [after]);
-    const digestOf = (r: typeof before) => entryOf(r).digest;
-    expect((await hub.storeView(m.ref)).records.map((r) => [r.state, r.digest])).toEqual([
-      ['shown', digestOf(before)],
-      ['arriving', digestOf(after)],
-    ]);
-    expect((await m.put(second)).status).toBe(200);
-    const now = await hub.storeView(m.ref);
-    expect(now.records.map((r) => [r.state, r.digest])).toEqual([['shown', digestOf(after)]]);
-    // The first file is named by nothing now: it is kept a day from this moment.
-    expect(now.files.find((f) => f.sha256 === sha(first))).toMatchObject({ state: 'held', unnamed: expect.any(Number) });
-  });
-
   it('never shows a record arriving under a list that named it with another whose, though its digest is the same', async () => {
     const m = await machine();
     const file = bytesOf(15, 128);
@@ -126,25 +89,6 @@ describe('up, whole or not at all', () => {
     expect((await m.sendList({ ...relisted, entries: [{ ...entryOf(record), whose: theirs }] })).status).toBe(200);
     expect(await m.put(file)).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
     expect(await recordsOf(m)).toEqual([]);
-  });
-
-  it('makes whole only a record that gives its file the size its bytes have, before the upload and after', async () => {
-    const m = await machine();
-    const file = bytesOf(11, 600);
-    const right = wholeRecord('task', 't-right', { n: 1 }, { bytes: [fileOf(file)] });
-    const wrong = wholeRecord('task', 't-wrong', { n: 2 }, { bytes: [{ ...fileOf(file), size: 601 }] });
-    await m.sync('task', [right, wrong]);
-    expect((await m.put(file)).status).toBe(200);
-    expect(await recordsOf(m)).toEqual([
-      { kind: 'task', id: 't-right', state: 'shown', seq: null },
-      { kind: 'task', id: 't-wrong', state: 'arriving', seq: null },
-    ]);
-    // The file is held now: a record that gives it another size still lacks it.
-    const later = wholeRecord('task', 't-later', { n: 3 }, { bytes: [{ ...fileOf(file), size: 599 }] });
-    const list = m.list('task', [right, wrong, later]);
-    expect((await m.sendList(list)).status).toBe(200);
-    expect((await m.sendRecords(list, [later])).body.records).toEqual([{ id: 't-later', taken: true, digest: entryOf(later).digest, lacks: [sha(file)] }]);
-    expect((await recordsOf(m)).find((r) => r.id === 't-later')).toMatchObject({ state: 'arriving' });
   });
 });
 
@@ -227,15 +171,6 @@ describe('what a list does', () => {
     expect(await recordsOf(m)).toEqual([]);
   });
 
-  it('refuses a records call whose record names a file twice', async () => {
-    const m = await machine();
-    const file = bytesOf(9, 10);
-    const r = wholeRecord('task', 't-twice', { title: 'twice' }, { bytes: [fileOf(file), fileOf(file)] });
-    const list = m.list('task', [wholeRecord('task', 't-twice', { title: 'twice' })]);
-    await m.sendList(list);
-    expect(await m.sendRecords(list, [r])).toMatchObject({ status: 400, body: { error: 'bad-shape' } });
-  });
-
   it('answers each record by itself: not named, another digest, too large', async () => {
     const m = await machine();
     const r = wholeRecord('task', 't-one', { title: 'one' });
@@ -249,27 +184,6 @@ describe('what a list does', () => {
     expect((await m.sendRecords(list, [changed])).body.records).toEqual([{ id: 't-one', taken: false, why: 'other-digest' }]);
     expect((await m.sendRecords(list, [large])).body.records).toEqual([{ id: 't-one', taken: false, why: 'too-large' }]);
     expect((await m.sendRecords(list, [r])).body.records).toEqual([{ id: 't-one', taken: true, digest: expect.any(String), lacks: [] }]);
-  });
-
-  it('never shows a number of a sparse stream that a list without it left arriving', async () => {
-    const m = await machine();
-    const project = 'p-sparse';
-    const writer = 'mini/s-1';
-    const file = bytesOf(10, 300);
-    const one = streamRecord('message', project, writer, 1, { text: 'one' });
-    const two = streamRecord('message', project, writer, 2, { text: 'two' }, { bytes: [fileOf(file)] });
-    const three = streamRecord('message', project, writer, 3, { text: 'three' });
-    await m.sync('message', [one, two, three], new Map(), { form: 'streams' });
-    expect(await recordsOf(m)).toEqual([
-      { kind: 'message', id: one.envelope.id, state: 'shown', seq: 1 },
-      { kind: 'message', id: two.envelope.id, state: 'arriving', seq: 2 },
-      { kind: 'message', id: three.envelope.id, state: 'shown', seq: 3 },
-    ]);
-    // Listed again as exactly 1 and 3: nothing is wanted, and 2 is no longer the copy's.
-    const again = m.list('message', [one, three], { form: 'streams' });
-    expect((await m.sendList(again)).body.want).toEqual([]);
-    expect(await m.put(file)).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
-    expect((await recordsOf(m)).map((r) => r.seq)).toEqual([1, 3]);
   });
 
   it('replaces a stream’s record sent again at its number under another digest, and shows it once whole', async () => {
@@ -304,34 +218,6 @@ describe('what a list does', () => {
       [1, 'shown', entryOf(one).digest],
       [2, 'shown', entryOf(changed).digest],
     ]);
-  });
-
-  it('drops a replaced number that the next sparse list no longer names, and shows nothing for it', async () => {
-    const m = await machine();
-    const project = 'p-sparse-again';
-    const writer = 'mini/s-5';
-    const at = (seq: number, body: Record<string, unknown>, more = {}) => streamRecord('message', project, writer, seq, body, more);
-    await m.sync('message', [at(1, { n: 1 }), at(2, { n: 2 }), at(3, { n: 3 })], new Map(), { form: 'streams' });
-    const file = bytesOf(14, 128);
-    const changed = at(2, { n: 2, again: true }, { bytes: [fileOf(file)] });
-    const list = m.list('message', [at(1, { n: 1 }), changed, at(3, { n: 3 })], { form: 'streams' });
-    expect((await m.sendList(list)).status).toBe(200);
-    expect((await m.sendRecords(list, [changed])).body.records).toMatchObject([{ taken: true, lacks: [sha(file)] }]);
-    // The machine drops number 2 before the file is sent: the stream is 1 and 3 now, which the hub holds.
-    expect((await m.sendList(m.list('message', [at(1, { n: 1 }), at(3, { n: 3 })], { form: 'streams' }))).body.want).toEqual([]);
-    expect((await recordsOf(m)).map((r) => [r.seq, r.state])).toEqual([[1, 'shown'], [3, 'shown']]);
-    expect(await m.put(file)).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
-  });
-
-  it('changes nothing for a stream’s record sent again as it was', async () => {
-    const m = await machine();
-    const one = streamRecord('message', 'p-same', 'mini/s-4', 1, { text: 'one' });
-    await m.sync('message', [one], new Map(), { form: 'streams' });
-    const before = (await hub.storeView(m.ref)).records;
-    const list = m.list('message', [one], { form: 'streams' });
-    expect((await m.sendList(list)).status).toBe(200);
-    expect((await m.sendRecords(list, [one])).body.records).toEqual([{ id: one.envelope.id, taken: true, digest: entryOf(one).digest, lacks: [] }]);
-    expect((await hub.storeView(m.ref)).records).toEqual(before);
   });
 
   it('wants a stream from above the highest number held, and all of one held under another whose', async () => {

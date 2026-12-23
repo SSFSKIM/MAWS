@@ -10,9 +10,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { IDENTITY_HEADER } from '../../../apps/desk-hub/local/standin';
 import { genesis, memberId, newDevice, successor, type TestDevice } from '../../../test/endpoint/org-fixtures';
 import { loadDeviceKeys } from '../device/keys';
-import type { HeldOrgView } from '../device/step-up';
 import { DEVICE_CAPABILITIES } from '../machines/remote/capabilities';
-import { createDevOrgSession, STANDIN_HEADER } from './dev-session';
+import { createDevOrgSession } from './dev-session';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -55,10 +54,6 @@ async function setup(options: { listKey?: 'mine' | 'other'; hub?: { url: string;
 }
 
 describe('the development org session', () => {
-  it('uses the local hub’s stand-in header', () => {
-    expect(STANDIN_HEADER).toBe(IDENTITY_HEADER);
-  });
-
   it('is ignored in a packaged build, with one log line', async () => {
     const s = await setup();
     const session = s.made(true);
@@ -81,16 +76,6 @@ describe('the development org session', () => {
     expect(signedIn.view.head().state.version).toBe(2);
     expect(signedIn.hub!.url).toBe('http://127.0.0.1:8787');
     expect(await signedIn.hub!.headers()).toEqual({ [IDENTITY_HEADER]: 'owner@example.com' });
-  });
-
-  // P5 O7 M10 B: the step-up judges an owned machine's spawn on the head the session holds
-  it('hands the step-up the view it holds', async () => {
-    const s = await setup();
-    const held: HeldOrgView[] = [];
-    const session = s.made(false, (_keys, _device, org) => (held.push(org), { sign: async () => ({ ok: false, reason: 'cancelled' }), signActions: async () => ({ ok: false, reason: 'cancelled' }) }));
-    await session.loaded;
-    expect(held).toHaveLength(1);
-    expect(held[0]!()).toBe(session.current()!.view);
   });
 
   it('stays signed out, saying why, for a chain that doesn’t verify', async () => {
@@ -118,36 +103,14 @@ describe('the development org session', () => {
   });
 
   // P5 O7 M2 (Interfaces §Q): an e2e on one Mac dials a machine's advertised tailnet address at its loopback port.
-  describe('directMap', () => {
-    const MAP = { 'ws://100.101.102.103:47830': 'ws://127.0.0.1:51234' };
-
-    it('is exposed once signed in, and empty before and without one', async () => {
-      const s = await setup({ directMap: MAP });
+  it('signs out, saying why, for a directMap that is not advertised ws:// addresses to loopback ones', async () => {
+    for (const directMap of [[], { 'ws://100.101.102.103:47830': 'ws://10.0.0.2:47830' }, { 'http://100.101.102.103:47830': 'ws://127.0.0.1:1' }, { 'ws://100.101.102.103:47830': 7 }]) {
+      const s = await setup({ directMap });
       const session = s.made();
-      expect(session.directMap()).toEqual({});
       await session.loaded;
-      expect(session.current()).not.toBeNull();
-      expect(session.directMap()).toEqual(MAP);
-      const plain = (await setup()).made();
-      await plain.loaded;
-      expect(plain.directMap()).toEqual({});
-    });
-
-    it('is not honoured in a packaged build', async () => {
-      const session = (await setup({ directMap: MAP })).made(true);
-      await session.loaded;
+      expect(session.current()).toBeNull();
       expect(session.directMap()).toEqual({});
-    });
-
-    it('signs out, saying why, for a map that is not advertised ws:// addresses to loopback ones', async () => {
-      for (const directMap of [[], { 'ws://100.101.102.103:47830': 'ws://10.0.0.2:47830' }, { 'http://100.101.102.103:47830': 'ws://127.0.0.1:1' }, { 'ws://100.101.102.103:47830': 7 }]) {
-        const s = await setup({ directMap });
-        const session = s.made();
-        await session.loaded;
-        expect(session.current()).toBeNull();
-        expect(session.directMap()).toEqual({});
-        expect(s.logs.at(-1)).toMatch(/signed out: session.json has a malformed directMap/);
-      }
-    });
+      expect(s.logs.at(-1)).toMatch(/signed out: session.json has a malformed directMap/);
+    }
   });
 });

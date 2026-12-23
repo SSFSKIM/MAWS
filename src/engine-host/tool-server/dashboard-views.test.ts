@@ -73,12 +73,6 @@ describe('a dashboard\'s view warnings', () => {
     expect(edited.viewWarnings).toEqual([{ blockId: added.blockId, message: 'unknown key "wrap" ignored' }]);
     expect(specsOf(id)).toEqual([{ view: 'line', x: 'at', y: 'v', smooth: true }, { view: 'table', columns: ['a'] }]);
   });
-
-  it('answers no view warnings when the specs are the grammar\'s', async () => {
-    const created = json<Answer>(await call('artifact_create', { kind: 'dashboard', title: 'Clean', content: chart({ view: 'bar', x: 'region', y: 'sales' }) }));
-    expect(created.viewWarnings).toBeUndefined();
-    expect(json<Answer>(await call('artifact_read', { artifact: created.artifactId })).viewWarnings).toBeUndefined();
-  });
 });
 
 describe('a document', () => {

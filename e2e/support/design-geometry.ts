@@ -2,7 +2,7 @@
 // `surfaceEvidence`): whether a node lying outside the editor is chrome at all. The screen-reader-only pattern (a box of
 // at most one pixel clipped to nothing: dnd-kit's live region for the board list's keyboard reordering, Tailwind's
 // sr-only) draws nothing wherever it is placed, so it is an accessibility utility, not chrome; a node with a drawn area,
-// or a one-pixel node not clipped away, is. Free of Playwright, so test/support/design-geometry.test.ts checks it.
+// or a one-pixel node not clipped away, is.
 
 /** A node's box and its computed `clip` and `clip-path`, as the page measured them. */
 export interface NodeDraw {

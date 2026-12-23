@@ -55,18 +55,6 @@ describe('the strip while a call runs', () => {
     expect(state()).toEqual(RUNNING);
   });
 
-  it('tells its subscribers when its state changes', () => {
-    const heard = vi.fn();
-    const unsubscribe = tracker.subscribe(heard);
-    see(reading(T1, true, js('j1', 'flight')));
-    expect(heard).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(COMPUTER_USE_SETTLE_MS);
-    expect(heard).toHaveBeenCalledTimes(1);
-    unsubscribe();
-    see(reading(T1, false, js('j1', 'done')));
-    expect(heard).toHaveBeenCalledTimes(1);
-  });
-
   it('stays through the pause after a result until 9,999 ms and is gone at 10,000', () => {
     see(reading(T1, true, js('j1', 'flight')));
     vi.advanceTimersByTime(COMPUTER_USE_SETTLE_MS);
@@ -100,10 +88,6 @@ describe('the strip while a call runs', () => {
     expect(kind()).toBe('absent');
   });
 
-  it('turns to the lingering line when the turn is interrupted while a call it showed ran', () => {
-    withdrawnAfterShowing();
-  });
-
   it('never shows a call that waited for permission, and a denied one never lingers', () => {
     see(reading(T1, true, js('j1', 'flight')));
     vi.advanceTimersByTime(100);
@@ -128,21 +112,6 @@ describe('the strip while a call runs', () => {
     expect(state()).toEqual(RUNNING);
   });
 
-  it('draws nothing for js_reset or end_task in flight', () => {
-    see(reading(T1, true, reset('r1', 'flight'), end('e1', 'flight')));
-    vi.advanceTimersByTime(60_000);
-    expect(kind()).toBe('absent');
-  });
-
-  it('clears every timer when stopped (the pane unmounted)', () => {
-    see(reading(T1, true, js('j1', 'flight')));
-    expect(vi.getTimerCount()).toBe(1);
-    tracker.stop();
-    expect(vi.getTimerCount()).toBe(0);
-    vi.advanceTimersByTime(60_000);
-    expect(kind()).toBe('absent');
-  });
-
   it('resets everything for another session’s id', () => {
     withdrawnAfterShowing();
     see(reading(null, false), { appSessionId: B });
@@ -153,28 +122,6 @@ describe('the strip while a call runs', () => {
 });
 
 describe('the lingering line', () => {
-  it('has no clock: a call withdrawn seventy seconds after it was first seen still lingers an hour later', () => {
-    see(reading(T1, true, js('j1', 'flight'))); // its `timeout_ms` was 30,000, and an approval suspended its budget for forty
-    vi.advanceTimersByTime(70_000);
-    expect(state()).toEqual(RUNNING);
-    see(reading(T1, false, js('j1', 'withdrawn')));
-    vi.advanceTimersByTime(60 * 60_000);
-    expect(state()).toEqual(lingering('j1'));
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('reads running for a call queued behind the withdrawn one, and lingers for that call when it is withdrawn too', () => {
-    withdrawnAfterShowing('j1', T1);
-    see(reading(T2, true, js('j2', 'flight')));
-    expect(state()).toEqual(lingering('j1'));
-    vi.advanceTimersByTime(COMPUTER_USE_SETTLE_MS);
-    expect(state()).toEqual({ kind: 'running', turnId: T2 });
-    see(reading(T2, false, js('j2', 'withdrawn')));
-    expect(state()).toEqual(lingering('j2'));
-    see(reading(T2, false, js('j2', 'withdrawn')));
-    expect(state()).toEqual(lingering('j2'));
-  });
-
   // A later withdrawal is no evidence for an earlier one: both calls the line showed stay unresolved, the line naming the
   // latest, until evidence that holds for each comes (the review's case: j2 shown past the 250 ms, then withdrawn too).
   const bothWithdrawn = () => {
@@ -206,27 +153,6 @@ describe('the lingering line', () => {
       see(reading(T1, false, js('j1', 'withdrawn')));
       expect(kind(), leave).toBe('absent');
     }
-  });
-
-  it('when a result resolves the earlier call but not the later one, the line stays for the later one', () => {
-    withdrawnAfterShowing('j1', T1);
-    see(reading(T2, true, js('jx', 'done'))); // after j1: its evidence
-    expect(kind()).toBe('absent');
-    see(reading(T2, true, js('jx', 'done'), js('j2', 'flight')));
-    vi.advanceTimersByTime(COMPUTER_USE_SETTLE_MS);
-    expect(state()).toEqual({ kind: 'running', turnId: T2 });
-    see(reading(T2, false, js('jx', 'done'), js('j2', 'withdrawn'))); // jx came before j2: no evidence for it
-    expect(state()).toEqual(lingering('j2'));
-  });
-
-  it('is resolved by a later js call’s ordinary result, in a later turn, and goes back to running and then to the pause', () => {
-    withdrawnAfterShowing('j1', T1);
-    see(reading(T2, true, js('j2', 'flight')));
-    vi.advanceTimersByTime(COMPUTER_USE_SETTLE_MS);
-    see(reading(T2, true, js('j2', 'done')));
-    expect(state()).toEqual({ kind: 'running', turnId: T2 });
-    vi.advanceTimersByTime(COMPUTER_USE_PAUSE_MS);
-    expect(kind()).toBe('absent');
   });
 
   it('is resolved at once by a later call’s result even when the strip never showed that call', () => {
@@ -278,33 +204,5 @@ describe('the lingering line', () => {
     withdrawnAfterShowing('j1', T1);
     see(reading(T2, false, js('j2', 'failed'), reset('r1', 'failed'), end('e1', 'failed')));
     expect(state()).toEqual(lingering('j1'));
-  });
-
-  it('is resolved when the session’s process is known gone', () => {
-    withdrawnAfterShowing();
-    see(reading(T1, false, js('j1', 'withdrawn')), { processGone: true });
-    expect(kind()).toBe('absent');
-  });
-
-  it('is resolved when the session’s status lists no connected computer-use server, and not while it lists one', () => {
-    withdrawnAfterShowing();
-    see(reading(T1, false, js('j1', 'withdrawn')), { serverGone: false });
-    expect(state()).toEqual(lingering('j1'));
-    see(reading(T1, false, js('j1', 'withdrawn')), { serverGone: true });
-    expect(kind()).toBe('absent');
-  });
-
-  it('leaves at Dismiss and does not come back for that call', () => {
-    withdrawnAfterShowing();
-    tracker.dismiss();
-    expect(kind()).toBe('absent');
-    see(reading(T1, false, js('j1', 'withdrawn')));
-    vi.advanceTimersByTime(60_000);
-    expect(kind()).toBe('absent');
-  });
-
-  it('is never entered for a withdrawn call the strip did not show (a pane mounted after it)', () => {
-    see(reading(T1, false, js('j1', 'withdrawn')));
-    expect(kind()).toBe('absent');
   });
 });

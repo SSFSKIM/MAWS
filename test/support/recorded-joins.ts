@@ -30,8 +30,6 @@ export interface RecordedJoin {
 export const PROBE_JOINS = ['u704-end-env-first-1', 'u704-end-env-first-2', 'u704-end-prompt-first-1', 'u704-end-prompt-first-2', 'u704-end-two-envelopes-1', 'u704-end-two-envelopes-2', 'u704-end-image-1', 'u704-end-image-2', 'u704-rewind-1'];
 /** U4b's joins: the live route only (their file is a reduction) and their ask invented. */
 export const U4B_JOINS = ['u4b-env-end-env-first-1', 'u4b-env-end-env-first-2', 'u4b-env-end-prompt-first-1', 'u4b-env-end-prompt-first-2', 'u4b-env-end-env-first-multi-1', 'u4b-env-end-env-first-multi-2', 'u4b-env-two-env-first-1', 'u4b-env-two-env-first-2', 'u4b-env-two-prompt-first-1', 'u4b-env-two-prompt-first-2'];
-/** Probe 1's control: the same two members written once the running call was a task, which the engine did not join. */
-export const PROBE_CONTROLS = ['u704-two-late-env-first-1', 'u704-two-late-env-first-2'];
 
 interface UserFrame {
   type: 'user';

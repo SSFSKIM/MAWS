@@ -48,6 +48,6 @@ export function jobStop(entry: RpcEntry | undefined, running: boolean): JobStop 
 }
 
 /** A failed stop in words, after MAWS's "Couldn't stop it: ": the engine's own message when `TaskStop` erred. */
-export function stopFailureText(failure: RpcError, machine: string): string {
+function stopFailureText(failure: RpcError, machine: string): string {
   return failure.code === 'failed' && failure.message ? failure.message : failureText(failure, machine);
 }

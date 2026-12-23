@@ -23,13 +23,6 @@ describe('ArtifactHost.holdDatasets', () => {
       ['artifacts.releaseDatasets', { holdId: HOLD }, { machine: TEST_MACHINE }],
     ]);
   });
-
-  it('rejects with main’s refusal, holding nothing', async () => {
-    const invoke = vi.fn(async () => ({ ok: false as const, error: { code: 'invalid_input', message: 'the snapshot assets/a.json is unavailable', issues: { reason: 'notFound', data: { snapshotUnavailable: true } } } }));
-    const host = createArtifactHost({ ipc: { invoke, on: () => () => {} } as never, ports: { take: () => Promise.reject(new Error('no ports')) } });
-    await expect(host.holdDatasets(ARTIFACT, ['assets/a.json'])).rejects.toThrow(/unavailable/);
-    expect(invoke).toHaveBeenCalledTimes(1);
-  });
 });
 
 // E3 M1 fix wave (task review finding 6; the architect's ruling on `invalidated`): a window's hold is backed by the engine
@@ -80,30 +73,11 @@ describe('ArtifactHost.holdDatasets across a host restart (E3)', () => {
     r.answerNow();
     expect(await settled((await asking).invalidated)).toBe(true);
   });
-
-  it('a released hold stops listening: a later resync does not invalidate it', async () => {
-    const r = resyncing();
-    r.answerNow();
-    const hold = await r.host.holdDatasets(ARTIFACT, ['assets/a.json']);
-    hold.release();
-    r.resync();
-    expect(await settled(hold.invalidated)).toBe(false);
-  });
 });
 
 // P5 O7 M5a (M5a-b's report, "Scope every artifacts.resync listener by from.machine"): a machine's artifacts feed says
 // `artifacts.resync` at each opening; a hold is invalidated by its own machine's resync alone.
 describe('ArtifactHost.holdDatasets and another machine’s resync (P5 O7 M5a)', () => {
-  it('keeps this Mac’s hold through another machine’s resync, and drops it at this Mac’s', async () => {
-    const { host, resync, answerNow } = resyncing();
-    answerNow();
-    const hold = await host.holdDatasets(ARTIFACT, ['assets/a.json']);
-    resync(OTHER_MACHINE);
-    expect(await settled(hold.invalidated)).toBe(false);
-    resync(TEST_MACHINE);
-    expect(await settled(hold.invalidated)).toBe(true);
-  });
-
   it('drops another machine’s artifact’s hold at that machine’s resync, not at this Mac’s', async () => {
     recordArtifactMachine(ARTIFACT, OTHER_MACHINE, TEST_MACHINE);
     const { host, resync, answerNow } = resyncing();

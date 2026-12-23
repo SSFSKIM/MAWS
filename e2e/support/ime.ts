@@ -8,9 +8,8 @@
 // The trace: what a page sees of keys, compositions, input and focus, recorded by listeners the recorder adds (the
 // window's capture phase first, so each record holds the text before the page's own handlers, and its bubble phase
 // last, for the text after them and whether a handler cancelled the event). A trace recorded on the real Mac with the
-// Korean 2-Set input method (spikes/p4-click-model/cua-live.js, e2e/presentations-ime-live.spec.ts) is a fixture the
-// simulated cases replay (`replayTrace`); `signature` compares what a replay produced with what the input method did.
-import { readFileSync } from 'node:fs';
+// Korean 2-Set input method (spikes/p4-click-model/cua-live.js) is what that input
+// method did; `signature` reads it as the renderer's entry points produced it.
 import type { CDPSession, Page } from '@playwright/test';
 
 /** One 2-Set key: the physical key (US layout), as DOM and macOS name it. */
@@ -132,22 +131,6 @@ export interface TraceEvent {
   defaultPrevented?: boolean;
 }
 
-/** A recorded trace and where it came from. */
-export interface ImeTrace {
-  /** `live-hid` (the real Mac, keys at the HID level) or `cdp-synthetic` (this harness's own steps, a stand-in) */
-  source: 'live-hid' | 'cdp-synthetic';
-  case: string;
-  recordedAt: string;
-  host?: string;
-  macos?: string;
-  inputSource?: string;
-  electron?: string;
-  chrome?: string;
-  mode?: string;
-  notes?: string;
-  events: TraceEvent[];
-}
-
 const TRACED = ['keydown', 'keyup', 'keypress', 'compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'input', 'focusin', 'focusout', 'pointerdown', 'copy', 'cut', 'paste'] as const;
 
 /** Starts recording in the page (the recorder lives on `window.__ime_trace` until stopped). */
@@ -225,16 +208,9 @@ export async function stopTrace(page: Page): Promise<TraceEvent[]> {
   });
 }
 
-export function loadTrace(path: string): ImeTrace {
-  const trace = JSON.parse(readFileSync(path, 'utf8')) as ImeTrace;
-  if (!Array.isArray(trace.events) || (trace.source !== 'live-hid' && trace.source !== 'cdp-synthetic')) throw new Error(`${path} is not an IME trace`);
-  return trace;
-}
-
 /**
- * The trace's events as the renderer's entry points produced them, for comparing a replay with what was recorded:
- * each keydown (its key, keyCode, isComposing), each composition event with its data, each input event's type and
- * data, each focus change. Times, keyups, keypresses and the recorder's text snapshots are left out.
+ * The trace's events as the renderer's entry points produced them: each keydown (its key, keyCode, isComposing),
+ * each composition event with its data, each input event's type and data, each focus change. Times, keyups, keypresses and the recorder's text snapshots are left out.
  */
 export function signature(events: readonly TraceEvent[]): string[] {
   return events.flatMap((e) => {
@@ -244,70 +220,4 @@ export function signature(events: readonly TraceEvent[]): string[] {
     if (e.type === 'focusin' || e.type === 'focusout' || e.type === 'pointerdown') return [`${e.type} ${e.target}`];
     return [];
   });
-}
-
-/**
- * Whether the composition that ends at or after `i` ended inside a key's handling (the input method committed it), not
- * by a press or a focus change since the last key (the composition finished as focus left).
- */
-function committed(events: readonly TraceEvent[], i: number): boolean {
-  let at = i;
-  while (at < events.length && events[at]!.type !== 'compositionend') at++;
-  for (let j = at - 1; j >= 0; j--) {
-    const type = events[j]!.type;
-    if (type === 'keydown') return true;
-    if (type === 'pointerdown' || type === 'focusout') return false;
-  }
-  return false;
-}
-
-/** What a replay could not reproduce from a trace (an event with no CDP entry point), named per event. */
-export interface ReplayReport {
-  calls: string[];
-  skipped: string[];
-}
-
-/**
- * Replays a trace's keys and compositions through `ime`: a keydown with keyCode 229 as the process key; the composition
- * events as `imeSetComposition` with their data; a composition that ended inside a key's handling (a commit) as
- * `insertText`; any other keydown as a raw key with its char; a pointer press as a click at the same place on the
- * slide (`click` maps slide px to the page). A composition that ended with no key (focus moved) ends here only through
- * the replayed press that moved it.
- */
-export async function replayTrace(ime: Ime, trace: ImeTrace, click: (slide: { x: number; y: number }) => Promise<void>): Promise<ReplayReport> {
-  const calls: string[] = [];
-  const skipped: string[] = [];
-  const events = trace.events;
-  for (let i = 0; i < events.length; i++) {
-    const e = events[i]!;
-    if (e.type === 'keydown') {
-      if (e.keyCode === 229) {
-        const key = letterKey(TWO_SET[e.key ?? ''] ?? 'a');
-        await ime.cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: e.key, code: e.code ?? key.code, windowsVirtualKeyCode: 229 });
-        calls.push(`processKey ${e.key}`);
-      } else {
-        const typed = events.slice(i + 1).find((n) => n.type === 'keypress' || n.type === 'keydown' || n.type === 'keyup');
-        const text = typed?.type === 'keypress' && e.key && [...e.key].length === 1 ? e.key : undefined;
-        await ime.rawKey({ key: e.key ?? '', code: e.code ?? '', keyCode: e.keyCode ?? 0, text });
-        calls.push(`rawKey ${e.key}${text ? ' typed' : ''}`);
-      }
-    } else if (e.type === 'compositionupdate') {
-      // a commit's own update (its text set as the composition, then ended, within the key) comes with the commit
-      const next = events.slice(i + 1).find((n) => n.type.startsWith('composition') || n.type === 'keydown');
-      if (next?.type === 'compositionend' && next.data === e.data && committed(events, i)) continue;
-      await ime.compose(e.data ?? '');
-      calls.push(`compose ${e.data}`);
-    } else if (e.type === 'compositionend') {
-      if (committed(events, i)) {
-        await ime.commit(e.data ?? '');
-        calls.push(`commit ${e.data}`);
-      }
-    } else if (e.type === 'pointerdown') {
-      if (e.slide) {
-        await click(e.slide);
-        calls.push(`click ${e.slide.x},${e.slide.y}`);
-      } else skipped.push(`pointerdown at ${e.t} has no slide place`);
-    }
-  }
-  return { calls, skipped };
 }

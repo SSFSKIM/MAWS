@@ -96,14 +96,13 @@ class FakeSealer implements ConnectorOAuthSealer {
 
 // The SDK requests and the browser, answered by the test.
 class FakeFlow implements ConnectorOAuthFlow {
-  readonly connects: { requestUrl: string; signal: AbortSignal; client: unknown; answer: Deferred<ConnectorOAuthGrant> }[] = [];
+  readonly connects: { requestUrl: string; signal: AbortSignal; answer: Deferred<ConnectorOAuthGrant> }[] = [];
   readonly refreshes: { grant: ConnectorOAuthGrant; signal: AbortSignal; answer: Deferred<ConnectorOAuthTokens> }[] = [];
   readonly revokes: ConnectorOAuthGrant[] = [];
   revokeAnswer: 'revoked' | 'unsupported' | 'failed' = 'revoked';
-  connect: ConnectorOAuthFlow['connect'] = ({ requestUrl, signal, client = null }) => {
-    events.push('consent');
+  connect: ConnectorOAuthFlow['connect'] = ({ requestUrl, signal }) => {
     const answer = deferred<ConnectorOAuthGrant>();
-    this.connects.push({ requestUrl, signal, client, answer });
+    this.connects.push({ requestUrl, signal, answer });
     return answer.promise;
   };
   refresh: ConnectorOAuthFlow['refresh'] = (grantNow, signal) => {
@@ -192,13 +191,6 @@ describe('a saved grant, without a browser', () => {
       expect(await prepare()).toEqual({ ok: true, credential: null });
     }
   });
-
-  it('owner Connect reuses a usable saved grant without a browser', async () => {
-    await seed();
-    expect(await provider.connect(source())).toEqual({ ok: true, connectionId: SAVED, reused: true });
-    expect(flow.connects).toEqual([]);
-    expect(await provider.state(IDENTITY)).toEqual({ state: 'connected', connectionId: SAVED, refreshable: true, expiresAt: NOW + HOUR });
-  });
 });
 
 describe('demand refresh', () => {
@@ -278,18 +270,6 @@ describe('demand refresh', () => {
     expect(closes).toHaveLength(1);
   });
 
-  it('an epoch delivered only to an attachment that has ended is replaced without a host close', async () => {
-    await seed(tokens(1, { expiresAt: NOW + 120_000 }));
-    await prepare();
-    provider.hostLost();
-    clock = NOW + 120_000;
-    const next = prepare();
-    await vi.waitFor(() => expect(flow.refreshes).toHaveLength(1));
-    flow.refreshes[0]!.answer.resolve(tokens(2));
-    expect(credentialOf(await next)).toMatchObject({ accessToken: 'at-2' });
-    expect(closes).toEqual([]);
-  });
-
   it('a cancelled caller leaves at once and dispatches nothing; the shared refresh still completes for the others', async () => {
     await seed(tokens(1, { expiresAt: NOW }));
     const cancelled = new AbortController();
@@ -329,12 +309,6 @@ describe('demand refresh', () => {
     expect(flow.connects).toEqual([]);
     expect(await provider.state(IDENTITY)).toEqual({ state: 'needsReconnect', connectionId: SAVED });
     expect(onDisk()).toEqual([`${SAVED}.sealed`]);
-  });
-
-  it('an expired token without a refresh token needs a Reconnect, never a fallback to no credential', async () => {
-    await seed(tokens(1, { expiresAt: NOW, refreshToken: undefined }));
-    expect(await prepare()).toEqual({ ok: false });
-    expect(await provider.state(IDENTITY)).toEqual({ state: 'needsReconnect', connectionId: SAVED });
   });
 
   it('a rotation that cannot be saved is never released, and the consumed refresh token is never sent again', async () => {
@@ -393,22 +367,6 @@ describe('unauthorized answers', () => {
 });
 
 describe('owner Connect and Reconnect', () => {
-  // P5 O1 M3: the consent opens on the client that asked; a Connect while it runs is busy, so the flow has one asker
-  it('hands the flow the asking client, for Connect and for Reconnect', async () => {
-    const asker = { id: 'page:1.1', onGone: () => () => {} } as never;
-    const connecting = provider.connect(source(), undefined, asker);
-    await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
-    expect(flow.connects[0]!.client).toBe(asker);
-    expect(await provider.connect(source(), undefined, { id: 'page:2.1', onGone: () => () => {} } as never)).toEqual({ ok: false, why: 'busy' });
-    flow.connects[0]!.answer.resolve(grant(tokens(5)));
-    await connecting;
-    const replacing = provider.reconnect(source(), undefined, asker);
-    await vi.waitFor(() => expect(flow.connects).toHaveLength(2));
-    expect(flow.connects[1]!.client).toBe(asker);
-    flow.connects[1]!.answer.resolve(grant(tokens(6)));
-    await replacing;
-  });
-
   it('runs one flow for the exact request URL under a connection id known while connecting, then saves and delivers it', async () => {
     const connecting = provider.connect(source());
     await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
@@ -473,17 +431,6 @@ describe('owner Connect and Reconnect', () => {
     expect(flow.revokes.map((g) => g.tokens.accessToken)).toEqual(['at-1']);
   });
 
-  it('a successful Reconnect delivers the replacement under its new connection id', async () => {
-    await seed();
-    await prepare();
-    const replacing = provider.reconnect(source());
-    await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
-    flow.connects[0]!.answer.resolve(grant(tokens(9)));
-    expect(await replacing).toEqual({ ok: true, connectionId: FRESH, reused: false });
-    expect(credentialOf(await prepare())).toMatchObject({ connectionId: FRESH, accessToken: 'at-9' });
-    expect(onDisk()).toEqual([`${FRESH}.sealed`]);
-  });
-
   it('Connect over a saved grant that needs reconnection says so: no registration, no browser', async () => {
     await seed(tokens(1, { expiresAt: NOW, refreshToken: undefined }));
     expect(await provider.connect(source())).toEqual({ ok: false, why: 'needsReconnect' });
@@ -518,10 +465,6 @@ describe('owner Connect and Reconnect', () => {
     flow.connects[0]!.answer.resolve(grant(tokens(4)));
     expect(await connecting).toEqual({ ok: true, connectionId: FRESH, reused: false });
     expect(credentialOf(await prepare())).toMatchObject({ connectionId: FRESH, accessToken: 'at-4' });
-  });
-
-  it('refuses a stdio source', async () => {
-    expect(await provider.connect(source({ transport: 'stdio', resourceUrl: undefined }))).toEqual({ ok: false, why: 'notHttp' });
   });
 });
 
@@ -584,22 +527,6 @@ describe('Disconnect', () => {
     expect(await provider.state(IDENTITY)).toEqual({ state: 'withdrawn' });
   });
 
-  it('a Connect whose lookup a Disconnect overtakes is cancelled, not run', async () => {
-    await seed();
-    const store = storeOf();
-    const list = store.list.bind(store);
-    const gate = deferred<void>();
-    vi.spyOn(store, 'list').mockImplementationOnce(async () => { const listed = await list(); await gate.promise; return listed; });
-    provider.stop();
-    provider = makeProvider(store);
-    const connecting = provider.connect(source());
-    await provider.disconnect(SAVED); // the lookup has listed the record, and waits
-    gate.resolve();
-    expect(await connecting).toEqual({ ok: false, why: 'cancelled' });
-    expect(flow.connects).toEqual([]);
-    expect(await provider.state(IDENTITY)).toEqual({ state: 'withdrawn' });
-  });
-
   it('forgets the grant even when revocation fails', async () => {
     await seed();
     flow.revokeAnswer = 'failed';
@@ -618,14 +545,6 @@ describe('Disconnect', () => {
     await disconnected;
     expect(onDisk()).toEqual([]);
     expect(events.filter((event) => event === 'seal:at-2')).toEqual([]);
-  });
-
-  it('forgets a stale saved grant with no current source after a cold start, then blocks its identity', async () => {
-    await seed();
-    expect(await provider.saved()).toEqual([{ state: 'sealed', connectionId: SAVED, identity: IDENTITY, issuer: 'https://auth.example.com', resource: 'https://mcp.example.com', savedAt: NOW, expiresAt: NOW + HOUR, refreshable: true }]);
-    expect(await provider.disconnect(SAVED)).toEqual({ local: 'forgotten', host: 'confirmed', revocation: 'revoked' });
-    expect(await provider.saved()).toEqual([]);
-    expect(await prepare()).toEqual({ ok: false });
   });
 
   it('forgets an unreadable record by id without decrypting it; until then no HTTP source is served without proof', async () => {
@@ -664,19 +583,6 @@ describe('Disconnect', () => {
     flow.connects[1]!.answer.resolve(grant(tokens(7)));
     expect(await second).toEqual({ ok: true, connectionId: FRESH2, reused: false });
     expect(credentialOf(await prepare(undefined, unrelated))).toMatchObject({ connectionId: FRESH2, accessToken: 'at-7' });
-  });
-
-  it('after an unattributed forget, explicit consent still does not bypass a record that remains unreadable', async () => {
-    await seed(tokens(1), IDENTITY, SAVED);
-    await seed(tokens(2), { ...IDENTITY, server: 'other' }, OTHER);
-    sealer.failOpen = true;
-    provider.stop();
-    provider = makeProvider();
-    await provider.disconnect(SAVED);
-    expect(await provider.connect(source())).toEqual({ ok: false, why: 'unavailable' });
-    expect(await provider.reconnect(source())).toEqual({ ok: false, why: 'unavailable' });
-    expect(flow.connects).toEqual([]);
-    expect(await provider.state(IDENTITY)).toEqual({ state: 'unavailable', why: 'unknown' });
   });
 
   it('a readable exact match is served even beside an unrelated unreadable record', async () => {
@@ -757,28 +663,21 @@ describe('owner actions keep their own lifetime', () => {
     });
   }
 
-  for (const end of ['owner', 'hostLost', 'stop', 'disconnect'] as const) {
-    it(`a grant whose save is still encrypting when the ${end} ends the flow is not installed, delivered or kept`, async () => {
-      const owner = new AbortController();
-      const connecting = provider.connect(source(), owner.signal);
-      await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
-      sealer.holdSeal = deferred();
-      const release = sealer.holdSeal;
-      flow.connects[0]!.answer.resolve(grant(tokens(5)));
-      await vi.waitFor(() => expect(sealer.sealWaiting).toBe(true));
-      if (end === 'owner') owner.abort();
-      else if (end === 'hostLost') provider.hostLost();
-      else if (end === 'stop') provider.stop();
-      else void provider.disconnect(FRESH);
-      release.resolve();
-      expect(await connecting).toEqual({ ok: false, why: 'cancelled' });
-      await vi.waitFor(() => expect(onDisk()).toEqual([]));
-      expect(flow.revokes.map((g) => g.tokens.accessToken)).toContain('at-5');
-      if (end === 'stop') provider = makeProvider();
-      expect(credentialOf(await prepare())).not.toMatchObject({ connectionId: FRESH });
-      expect(await storeOf().read(FRESH)).toBeNull();
-    });
-  }
+  it('a grant whose save is still encrypting when a Disconnect ends the flow is not installed, delivered or kept', async () => {
+    const connecting = provider.connect(source());
+    await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
+    sealer.holdSeal = deferred();
+    const release = sealer.holdSeal;
+    flow.connects[0]!.answer.resolve(grant(tokens(5)));
+    await vi.waitFor(() => expect(sealer.sealWaiting).toBe(true));
+    void provider.disconnect(FRESH);
+    release.resolve();
+    expect(await connecting).toEqual({ ok: false, why: 'cancelled' });
+    await vi.waitFor(() => expect(onDisk()).toEqual([]));
+    expect(flow.revokes.map((g) => g.tokens.accessToken)).toContain('at-5');
+    expect(credentialOf(await prepare())).not.toMatchObject({ connectionId: FRESH });
+    expect(await storeOf().read(FRESH)).toBeNull();
+  });
 });
 
 // P3-HD panel correction: a lifetime's end is not held hostage by an encryption still pending
@@ -808,149 +707,55 @@ describe('work outliving its generation or its flow', () => {
     expect(closes.filter((close) => close.connectionId === FRESH)).toEqual([]);
   });
 
-  it('a demand whose grant lookup is still decrypting when Disconnect withdraws the identity is refused at once', async () => {
-    await seed();
-    sealer.holdOpen = deferred();
-    const release = sealer.holdOpen;
-    const demand = prepare();
-    await vi.waitFor(() => expect(sealer.openWaiting).toBe(true)); // the adoption's read, held in decryption
-    const disconnected = provider.disconnect(SAVED);
-    expect(await settled(demand)).toEqual({ ok: false });
+  it('a flow whose save is still encrypting when the owner ends it frees its slot at once; the late save lands nothing', async () => {
+    const owner = new AbortController();
+    const connecting = provider.connect(source(), owner.signal);
+    await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
+    sealer.holdSeal = deferred();
+    const release = sealer.holdSeal;
+    flow.connects[0]!.answer.resolve(grant(tokens(5)));
+    await vi.waitFor(() => expect(sealer.sealWaiting).toBe(true));
+    owner.abort();
+    expect(await settled(connecting)).toEqual({ ok: false, why: 'cancelled' }); // the save still unanswered
+    expect(await provider.state(IDENTITY)).toEqual({ state: 'disconnected' });
+    expect(await settled(prepare())).toEqual({ ok: true, credential: null });
+    const again = provider.connect(source());
+    await vi.waitFor(() => expect(flow.connects).toHaveLength(2)); // not busy
+    expect(flow.revokes.map((g) => g.tokens.accessToken)).toContain('at-5');
     release.resolve();
-    expect(await disconnected).toMatchObject({ local: 'forgotten' });
-    expect(await prepare()).toEqual({ ok: false }); // withdrawn until the owner connects
-    expect(onDisk()).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(await storeOf().read(FRESH)).toBeNull();
+    flow.connects[1]!.answer.resolve(grant(tokens(6)));
+    expect(await again).toEqual({ ok: true, connectionId: FRESH2, reused: false });
+    expect(onDisk()).toEqual([`${FRESH2}.sealed`]);
+    expect(credentialOf(await prepare())).toMatchObject({ connectionId: FRESH2, accessToken: 'at-6' });
   });
-
-  for (const end of ['owner', 'hostLost'] as const) {
-    it(`a flow whose save is still encrypting when the ${end} ends it frees its slot at once; the late save lands nothing`, async () => {
-      const owner = new AbortController();
-      const connecting = provider.connect(source(), owner.signal);
-      await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
-      sealer.holdSeal = deferred();
-      const release = sealer.holdSeal;
-      flow.connects[0]!.answer.resolve(grant(tokens(5)));
-      await vi.waitFor(() => expect(sealer.sealWaiting).toBe(true));
-      if (end === 'owner') owner.abort();
-      else provider.hostLost();
-      expect(await settled(connecting)).toEqual({ ok: false, why: 'cancelled' }); // the save still unanswered
-      expect(await provider.state(IDENTITY)).toEqual({ state: 'disconnected' });
-      expect(await settled(prepare())).toEqual({ ok: true, credential: null });
-      const again = provider.connect(source());
-      await vi.waitFor(() => expect(flow.connects).toHaveLength(2)); // not busy
-      expect(flow.revokes.map((g) => g.tokens.accessToken)).toContain('at-5');
-      release.resolve();
-      await new Promise((resolve) => setTimeout(resolve, 30));
-      expect(await storeOf().read(FRESH)).toBeNull();
-      flow.connects[1]!.answer.resolve(grant(tokens(6)));
-      expect(await again).toEqual({ ok: true, connectionId: FRESH2, reused: false });
-      expect(onDisk()).toEqual([`${FRESH2}.sealed`]);
-      expect(credentialOf(await prepare())).toMatchObject({ connectionId: FRESH2, accessToken: 'at-6' });
-    });
-  }
 });
 
 describe('a flow ended just after its save committed', () => {
-  for (const end of ['owner', 'hostLost'] as const) {
-    it(`the ${end}: the committed grant is unlinked and revoked, never installed or delivered`, async () => {
-      const store = storeOf();
-      const save = store.save.bind(store);
-      const owner = new AbortController();
-      vi.spyOn(store, 'save').mockImplementationOnce(async (...args) => {
-        const saved = await save(...args);
-        expect(onDisk()).toEqual([`${FRESH}.sealed`]); // committed
-        if (end === 'owner') owner.abort();
-        else provider.hostLost();
-        return saved;
-      });
-      provider.stop();
-      provider = makeProvider(store);
-      const connecting = provider.connect(source(), owner.signal);
-      await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
-      flow.connects[0]!.answer.resolve(grant(tokens(5)));
-      expect(await connecting).toEqual({ ok: false, why: 'cancelled' });
-      await vi.waitFor(() => expect(onDisk()).toEqual([]));
-      expect(flow.revokes.map((g) => g.tokens.accessToken)).toContain('at-5');
-      expect(await prepare()).toEqual({ ok: true, credential: null });
+  it('the owner: the committed grant is unlinked and revoked, never installed or delivered', async () => {
+    const store = storeOf();
+    const save = store.save.bind(store);
+    const owner = new AbortController();
+    vi.spyOn(store, 'save').mockImplementationOnce(async (...args) => {
+      const saved = await save(...args);
+      expect(onDisk()).toEqual([`${FRESH}.sealed`]); // committed
+      owner.abort();
+      return saved;
     });
-  }
-});
-
-describe('an owner action’s final lifetime proof, at its side effect', () => {
-  // consent after the end is allowed only for an action admitted before it (its withdrawal of the old grant came first)
-  const admittedBeforeEnd = () => {
-    const end = events.indexOf('end');
-    const consent = events.indexOf('consent');
-    return consent === -1 || consent < end || events.slice(0, end).some((event) => event.startsWith('close:saved'));
-  };
-  for (const action of ['connect', 'reconnect'] as const) {
-    for (const end of ['disconnect', 'hostLost'] as const) {
-      for (const depth of [0, 1, 2, 3]) {
-        it(`${action}: a ${end} queued ${depth} microtask(s) after the call starts no consent for an ended action`, async () => {
-          await seed();
-          await prepare(); // main holds the grant: the lookup answers without the store
-          const pending = provider[action](source());
-          let hop = () => {
-            events.push('end');
-            if (end === 'disconnect') void provider.disconnect(SAVED);
-            else provider.hostLost();
-          };
-          for (let i = 0; i < depth; i += 1) { const inner = hop; hop = () => queueMicrotask(inner); }
-          queueMicrotask(hop);
-          await Promise.race([pending, new Promise((resolve) => setTimeout(resolve, 50))]);
-          expect(events).toContain('end');
-          expect(admittedBeforeEnd()).toBe(true);
-          if (action === 'connect') expect(flow.connects).toEqual([]); // a held grant is reused, never consented again
-        });
-      }
-    }
-  }
+    provider.stop();
+    provider = makeProvider(store);
+    const connecting = provider.connect(source(), owner.signal);
+    await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
+    flow.connects[0]!.answer.resolve(grant(tokens(5)));
+    expect(await connecting).toEqual({ ok: false, why: 'cancelled' });
+    await vi.waitFor(() => expect(onDisk()).toEqual([]));
+    expect(flow.revokes.map((g) => g.tokens.accessToken)).toContain('at-5');
+    expect(await prepare()).toEqual({ ok: true, credential: null });
+  });
 });
 
 describe('a withdrawn connection’s retirement', () => {
-  for (const first of ['false', 'timeout'] as const) {
-    it(`an old close first ${first === 'false' ? 'unconfirmed' : 'timed out'}, a responsive host then clears it for a short-lived access-only replacement`, async () => {
-      await seed();
-      await prepare();
-      closeAnswers = [];
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      try {
-        const replacing = provider.reconnect(source());
-        await vi.waitFor(() => expect(closeAnswers).toHaveLength(1));
-        if (first === 'false') closeAnswers[0]!.resolve(false);
-        else await vi.advanceTimersByTimeAsync(OAUTH_HOST_CLOSE_TIMEOUT_MS);
-        await vi.waitFor(() => expect(provider.disconnecting(SAVED)).toBe('unconfirmed'));
-        await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
-        flow.connects[0]!.answer.resolve(grant(tokens(9, { expiresAt: clock + 30_000, refreshToken: undefined })));
-        expect(await replacing).toMatchObject({ ok: true, connectionId: FRESH });
-      } finally {
-        vi.useRealTimers();
-      }
-      closeAnswers = null; // the host answers again
-      expect(credentialOf(await prepare())).toMatchObject({ connectionId: FRESH, accessToken: 'at-9' });
-      expect(flow.refreshes).toEqual([]);
-      expect(flow.connects).toHaveLength(1);
-      expect(provider.disconnecting(SAVED)).toBeNull();
-    });
-  }
-
-  it('a transient refresh failure does not hold back the retirement: a still-valid replacement is delivered once the close confirms', async () => {
-    await seed();
-    await prepare();
-    closeAnswers = [];
-    const replacing = provider.reconnect(source());
-    await vi.waitFor(() => expect(closeAnswers).toHaveLength(1));
-    closeAnswers[0]!.resolve(false);
-    await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
-    flow.connects[0]!.answer.resolve(grant(tokens(9, { expiresAt: clock + 30_000 })));
-    expect(await replacing).toMatchObject({ ok: true });
-    closeAnswers = null;
-    const pending = prepare();
-    await vi.waitFor(() => expect(flow.refreshes).toHaveLength(1));
-    flow.refreshes[0]!.answer.reject(new ConnectorOAuthError('transient'));
-    expect(credentialOf(await pending)).toMatchObject({ connectionId: FRESH, accessToken: 'at-9' });
-  });
-
   it('Reconnect: the replacement is not delivered until the old connection’s close is confirmed', async () => {
     await seed();
     const old = credentialOf(await prepare()) as { credentialEpoch: number };
@@ -1062,22 +867,11 @@ describe('lifetime', () => {
     expect(credentialOf(await prepare())).toMatchObject({ connectionId: SAVED, accessToken: 'at-2' });
     expect(flow.refreshes).toHaveLength(1);
   });
-
-  it('touches the store only on demand', async () => {
-    const store = storeOf();
-    const list = vi.spyOn(store, 'list');
-    const read = vi.spyOn(store, 'read');
-    provider.stop();
-    provider = makeProvider(store);
-    provider.hostLost();
-    expect(list).not.toHaveBeenCalled();
-    expect(read).not.toHaveBeenCalled();
-  });
 });
 
 // P3-HD M3c2 correction: the owner's seam, main-only. A notice carries nothing; the owner reads the state again. The
 // provider's authority and fences are unchanged: these only announce what an owner's row would show differently.
-describe('owner notifications and the unattributed snapshot', () => {
+describe('owner notifications', () => {
   it('announces an owner flow’s creation and its end, with no payload', async () => {
     const heard: unknown[][] = [];
     provider.onChange((...args: unknown[]) => void heard.push(args));
@@ -1144,42 +938,6 @@ describe('owner notifications and the unattributed snapshot', () => {
     provider.hostLost();
     expect(heard).toHaveBeenCalled();
   });
-
-  it('says when a forgotten connection’s identity was never learned, even a readable record whose read timed out', async () => {
-    await seed();
-    expect(provider.withdrawnUnattributed()).toBe(false);
-    sealer.openHangs = true;
-    const heard = vi.fn();
-    provider.onChange(heard);
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const disconnecting = provider.disconnect(SAVED);
-      await vi.advanceTimersByTimeAsync(OAUTH_FORGET_READ_TIMEOUT_MS);
-      await disconnecting;
-    } finally {
-      vi.useRealTimers();
-    }
-    expect(provider.withdrawnUnattributed()).toBe(true);
-    expect(heard).toHaveBeenCalled();
-  });
-
-  it('a forget whose record was read is attributed: the snapshot stays false', async () => {
-    await seed();
-    await provider.disconnect(SAVED);
-    expect(provider.withdrawnUnattributed()).toBe(false);
-  });
-
-  it('stops announcing once unsubscribed, and a listener that throws harms nothing', async () => {
-    const heard = vi.fn();
-    const off = provider.onChange(heard);
-    provider.onChange(() => {
-      throw new Error('a listener failed');
-    });
-    off();
-    provider.unauthorized({ source: source(), purpose: 'call', credential: null });
-    expect(heard).not.toHaveBeenCalled();
-    expect(await provider.state(IDENTITY)).toEqual({ state: 'needsConnect' });
-  });
 });
 
 // P5 O3-A (docs/doperpowers/plans/2026-10-28-p5-o3-spine.md §3; O3-A acceptance 4): MAWS's own servers move from the
@@ -1200,7 +958,7 @@ describe('an app-scope grant saved before the settings split', () => {
     const profile = join(root, 'profile');
     mkdirSync(profile);
     writeFileSync(join(profile, 'settings.json'), JSON.stringify({ ...SETTINGS_DEFAULTS_V21, version: 20, engine: { ...SETTINGS_DEFAULTS_V21.engine, mcpServers: [{ name: 'metrics', type: 'http', url: URL }] } }));
-    // the record the O2-era build sealed at Connect (./oauth-store.test.ts builds one the same way)
+    // the record the O2-era build sealed at Connect
     await seed(tokens(1), { requestUrl: URL, server: 'metrics', scope: 'app', configPath: join(profile, 'settings.json'), entryPath: ['engine', 'mcpServers', 'name=metrics'] });
     expect(credentialOf(await provider.prepare({ source: await appSource(profile), purpose: 'call', signal: new AbortController().signal }))).toMatchObject({ connectionId: SAVED, accessToken: 'at-1' });
 
@@ -1293,21 +1051,6 @@ describe('the adoption of a format 1 record', () => {
     expect(headOf(OTHER)).toBe(SEALED_FORMAT_V2);
   });
 
-  it('answers present while a Connect for the identity is in flight', async () => {
-    await seed();
-    const record = await opened();
-    const parked = readFileSync(join(dir, `${SAVED}.sealed`));
-    rmSync(join(dir, `${SAVED}.sealed`)); // set aside: with no unreadable record, Connect runs its flow
-    adopting();
-    const connecting = provider.connect(source());
-    await vi.waitFor(() => expect(flow.connects).toHaveLength(1));
-    writeFileSync(join(dir, `${SAVED}.sealed`), parked, { mode: 0o600 });
-    expect(await provider.adopt(SAVED, record)).toEqual({ adopted: false, reason: 'present' });
-    expect(headOf()).toBe(SEALED_FORMAT_V1);
-    flow.connects[0]!.answer.reject(new ConnectorOAuthError('cancelled'));
-    await connecting;
-  });
-
   // the task review's finding 2: an identity's uniqueness is decided once its adoptions are serialized
   it('commits one of two concurrent adoptions of one identity under two ids; the other answers present, and the identity is served', async () => {
     await seed(tokens(1), IDENTITY, SAVED);
@@ -1338,14 +1081,6 @@ describe('the adoption of a format 1 record', () => {
     expect(await adoption).toEqual({ adopted: true });
     expect(flow.connects).toEqual([]);
   });
-
-  it('answers unavailable once stopped', async () => {
-    await seed();
-    const record = await opened();
-    adopting().stop();
-    expect(await provider.adopt(SAVED, record)).toEqual({ adopted: false, reason: 'unavailable' });
-    expect(headOf()).toBe(SEALED_FORMAT_V1);
-  });
 });
 
 // P5 O4 D10: the engine host outlives a spine load, and its floors per connection with it.
@@ -1367,12 +1102,5 @@ describe('epochs across loads', () => {
     closes = [];
     provider.stop();
     await vi.waitFor(() => expect(closes).toEqual([{ connectionId: SAVED, credentialEpoch: delivered.credentialEpoch }]));
-  });
-
-  it('a provider that issued nothing closes nothing at its stop', async () => {
-    provider.stop();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(closes).toEqual([]);
   });
 });

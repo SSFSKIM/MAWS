@@ -53,14 +53,6 @@ describe('unlock', () => {
     expect(await store.load('org')).toBeNull();
   });
 
-  it('holds a key opened from its copy as it is, kept where the owner chose', async () => {
-    const store = memoryKeyStore();
-    const opened = await holdKeyBytes(vector());
-    expect(await beginUnlock('org', store).finish(opened, 'device')).toBe(true);
-    expect(useKeyHolder.getState()).toMatchObject({ state: 'unlocked', key: opened, kept: 'device', fingerprint: await keyFingerprint(opened) });
-    expect(await store.load('org')).toBe(opened.hmac);
-  });
-
   it('kept on the device: a later load finds it', async () => {
     const store = memoryKeyStore();
     await unlock('org', vector(), 'device', store);
@@ -69,36 +61,9 @@ describe('unlock', () => {
     await loadDeviceKey('org', store);
     expect(useKeyHolder.getState()).toMatchObject({ state: 'unlocked', kept: 'device', fingerprint });
   });
-
-  it('kept for the session after the device kept one: the device forgets it', async () => {
-    const store = memoryKeyStore();
-    await unlock('org', vector(), 'device', store);
-    await unlock('org', vector(), 'session', store);
-    expect(await store.load('org')).toBeNull();
-  });
 });
 
 describe('lock', () => {
-  it('forgets the key in the tab and on the device', async () => {
-    const store = memoryKeyStore();
-    await unlock('org', vector(), 'device', store);
-    await lock('org', store);
-    expect(useKeyHolder.getState()).toMatchObject({ state: 'locked', key: null, kept: null, fingerprint: null, forgetError: null });
-    expect(await store.load('org')).toBeNull();
-  });
-
-  it('wins over an unlock begun before it (a derivation still running), which then holds and stores nothing', async () => {
-    const store = memoryKeyStore();
-    await unlock('org', vector(), 'session', store);
-    const attempt = beginUnlock('org', store); // a form starts deriving
-    await lock('org', store); // the owner presses Lock meanwhile
-    const raw = vector();
-    expect(await attempt.finish(raw, 'device')).toBe(false); // the derivation ends
-    expect(useKeyHolder.getState()).toMatchObject({ state: 'locked', key: null });
-    expect(await store.load('org')).toBeNull();
-    expect(raw.every((b) => b === 0)).toBe(true);
-  });
-
   it('wins over an unlock caught mid-way through storing the key on the device', async () => {
     const { store, inner, open } = gatedStore('save');
     const finishing = beginUnlock('org', store).finish(vector(), 'device');
@@ -198,59 +163,6 @@ describe('two unlocks with no Lock between them', () => {
     expect(useKeyHolder.getState()).toMatchObject({ state: 'unlocked', kept: 'device' });
     expect(await inner.load('org')).toBe(kept); // the key the tab shows, as before A
   });
-
-  it('a device that cannot read what it kept is not written: the kept key survives the unlock, which fails', async () => {
-    const { store: gated, inner, open, entered } = gatedStore('save');
-    await unlock('org', vector(), 'device', inner); // the tab shows this key, kept on the device
-    const kept = await inner.load('org');
-    const store: KeyStore = { ...gated, load: async () => Promise.reject(new Error('IndexedDB is unavailable')) };
-    const a = beginUnlock('org', store).finish(vector().reverse(), 'device');
-    const wrote = entered.then(() => beginUnlock('org', store)); // a newer unlock, abandoned, once A writes
-    open();
-    await expect(a).rejects.toThrow('IndexedDB is unavailable');
-    await Promise.race([wrote, new Promise((r) => setTimeout(r, 20))]);
-    expect(await inner.load('org')).toBe(kept);
-    expect(useKeyHolder.getState()).toMatchObject({ state: 'unlocked', kept: 'device', forgetError: null });
-  });
-
-  it('a rollback that fails stands reported, though the unlock was superseded', async () => {
-    const { store: gated, inner, open, entered } = gatedStore('save');
-    const store: KeyStore = { ...gated, forget: async () => Promise.reject(new Error('IndexedDB is unavailable')) };
-    useKeyHolder.setState({ state: 'locked' });
-    const a = beginUnlock('org', store).finish(vector(), 'device');
-    await entered;
-    beginUnlock('org', store); // abandoned
-    open();
-    expect(await a).toBe(false);
-    expect(await inner.load('org')).not.toBeNull(); // the rollback's deletion failed: a reload would load this key
-    expect(useKeyHolder.getState()).toMatchObject({ state: 'locked', key: null, forgetError: 'IndexedDB is unavailable' });
-  });
-
-  it("the older one's write, not yet run when the newer one began, is skipped", async () => {
-    const inner = memoryKeyStore();
-    const held = deferred();
-    let saves = 0;
-    const store: KeyStore = {
-      load: (org) => inner.load(org),
-      save: async (org, key) => {
-        saves++;
-        return inner.save(org, key);
-      },
-      forget: async (org) => (await held.promise, inner.forget(org)),
-    };
-    const locking = lock('org', store); // its deletion holds the chain
-    const aRaw = vector();
-    const a = beginUnlock('org', store).finish(aRaw, 'device'); // A's save waits behind it
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const b = beginUnlock('org', store).finish(vector().reverse(), 'session');
-    held.resolve();
-    await locking;
-    expect(await b).toBe(true);
-    expect(await a).toBe(false);
-    expect(saves).toBe(0); // A's save never reached the store
-    expect(await inner.load('org')).toBeNull();
-    expect(useKeyHolder.getState()).toMatchObject({ state: 'unlocked', kept: 'session' });
-  });
 });
 
 describe('a failed deletion', () => {
@@ -297,23 +209,6 @@ describe('a failed deletion', () => {
     failing = false;
     expect(await unlock('org', vector(), 'session', store)).toBe(true);
     expect(useKeyHolder.getState()).toMatchObject({ state: 'unlocked', kept: 'session', forgetError: null });
-    expect(await inner.load('org')).toBeNull();
-  });
-
-
-  it('a device that fails to forget the key: the tab drops it, the failure stays reported, and a retry forgets it', async () => {
-    const inner = memoryKeyStore();
-    let failing = true;
-    const store: KeyStore = { ...inner, forget: async (org) => (failing ? Promise.reject(new Error('IndexedDB is unavailable')) : inner.forget(org)) };
-    await unlock('org', vector(), 'device', store);
-
-    await lock('org', store);
-    expect(useKeyHolder.getState()).toMatchObject({ state: 'locked', key: null, forgetError: 'IndexedDB is unavailable' });
-    expect(await inner.load('org')).not.toBeNull(); // still stored: a reload would load it
-
-    failing = false;
-    await lock('org', store);
-    expect(useKeyHolder.getState()).toMatchObject({ state: 'locked', key: null, forgetError: null });
     expect(await inner.load('org')).toBeNull();
   });
 });

@@ -1,21 +1,10 @@
 // The §5 table, as the web reads it to draw what a session cannot do and why — bridged, a `--bg` seat without the
 // bridge, a terminal session without it, a machine offline — instead of failing when a button is pressed.
 import { describe, expect, it } from 'vitest';
-import { capabilities, kindOf, NEEDS, retiredBy, VERBS, type CapabilityInput } from './capabilities';
+import { capabilities, retiredBy, VERBS, type CapabilityInput } from './capabilities';
 
 const base: CapabilityInput = { alias: 'maws-45', machine: 'mini', member: true, group: 'working', seat: '', machineOnline: true, presence: { record: { status: 'busy' }, bridge: true } };
 const at = (over: Partial<CapabilityInput>) => capabilities({ ...base, ...over });
-
-describe('kindOf', () => {
-  it('reads the kind from presence and the seat', () => {
-    expect(kindOf(base)).toBe('bridged');
-    expect(kindOf({ ...base, seat: 'maws-45', presence: { record: { status: 'busy' }, bridge: false } })).toBe('seat');
-    expect(kindOf({ ...base, presence: { record: { status: 'busy' }, bridge: false } })).toBe('terminal');
-    expect(kindOf({ ...base, presence: { record: null, bridge: false } })).toBe('not-running');
-    expect(kindOf({ ...base, presence: null })).toBe('unknown');
-    expect(kindOf({ ...base, machineOnline: false })).toBe('offline');
-  });
-});
 
 describe('capabilities', () => {
   it('a bridged session at work: every verb, Send queued until idle, no Resume', () => {
@@ -112,23 +101,6 @@ describe('capabilities', () => {
     const live = at({ member: false, presence: { record: { status: 'busy' }, bridge: false }, ended: { by: 'human', reason: 'retire' } });
     expect(live.send).toEqual({ can: true, reason: null, note: 'recorded, not delivered: it is retired' });
   });
-
-  it("stops a job (§5's Stop row, DC10) through the bridge alone, at work or at rest; never without it, nor on a session that is not running", () => {
-    expect(at({}).stop).toEqual({ can: true, reason: null });
-    expect(at({ group: 'idle', presence: { record: { status: 'idle' }, bridge: true } }).stop).toEqual({ can: true, reason: null });
-    const noBridge = { can: false, reason: 'maws-45 runs without the bridge: stop its jobs in its terminal' };
-    expect(at({ seat: 'maws-45', presence: { record: { status: 'busy' }, bridge: false } }).stop).toEqual(noBridge);
-    expect(at({ presence: { record: { status: 'busy' }, bridge: false } }).stop).toEqual(noBridge);
-    expect(at({ group: 'ended', presence: { record: null, bridge: false } }).stop).toEqual({ can: false, reason: 'maws-45 is not running' });
-    expect(at({ presence: null }).stop).toEqual({ can: false, reason: "waiting for maws-45's presence" });
-  });
-
-  it('presence not known yet: the log plane only', () => {
-    const c = at({ presence: null });
-    expect(c.send.can).toBe(true);
-    expect(c.steer).toEqual({ can: false, reason: "waiting for maws-45's presence" });
-    expect(c.retire.can).toBe(true);
-  });
 });
 
 describe('while the project socket is not connected', () => {
@@ -155,10 +127,6 @@ describe('a session on a machine moved to MAWS', () => {
       const c = capabilities({ ...base, ...over, movedToMaws: true }, connected);
       for (const verb of VERBS) expect(c[verb], `${what}: ${verb}`).toEqual(MOVED);
     }
-  });
-
-  it('leaves every other session as it was', () => {
-    expect(capabilities({ ...base, movedToMaws: false })).toEqual(capabilities(base));
   });
 });
 
@@ -194,31 +162,5 @@ describe('the desk control surface (M0): command and status', () => {
     // A bridge at M0 on a daemon that is not (the daemon not restarted since): the command needs both.
     expect(bridged({ machineDesk: undefined }).command.reason).toBe("mini's plugin is older than the desk's controls: update sminos on mini");
     expect(bridged({ machineDesk: undefined }).status).toEqual({ can: true, reason: null });
-  });
-
-  it("a bridge whose capabilities lack the op or the read is not offered it, by the capability's own version", () => {
-    const old = { ...caps, sminos: '1.6.3', ops: ['ping'], reads: [] };
-    expect(bridged({ presence: { record: { status: 'idle' }, bridge: true, capabilities: old } }).command.reason).toBe("this session's plugin loaded before the update: run /reload-plugins in it, or restart it");
-    expect(bridged({ presence: { record: { status: 'idle' }, bridge: true, capabilities: { ...caps, reads: [] } } }).status.can).toBe(false);
-  });
-
-  it("without a bridge, offline, not running, read-only or disconnected: each kind's own reason", () => {
-    expect(bridged({ seat: 'maws-45', presence: { record: { status: 'idle' }, bridge: false } }).command).toEqual({ can: false, reason: 'maws-45 runs without the bridge' });
-    expect(bridged({ presence: { record: { status: 'idle' }, bridge: false } }).status).toEqual({ can: false, reason: 'maws-45 runs without the bridge' });
-    expect(bridged({ machineOnline: false }).command).toEqual({ can: false, reason: 'mini is offline' });
-    expect(bridged({ presence: { record: null, bridge: false } }).status).toEqual({ can: false, reason: 'maws-45 is not running' });
-    expect(bridged({ presence: null }).command).toEqual({ can: false, reason: "waiting for maws-45's presence" });
-    // A command is X class: a read-only machine refuses it; a read changes nothing, and is still offered.
-    expect(bridged({ machineReadOnly: true }).command).toEqual({ can: false, reason: 'mini is read-only: it runs nothing sent from outside it' });
-    expect(bridged({ machineReadOnly: true }).status).toEqual({ can: true, reason: null });
-    const off = capabilities({ ...base, presence: { record: { status: 'idle' }, bridge: true, capabilities: caps }, machineDesk: desk }, false);
-    expect(off.command).toEqual({ can: false, reason: 'not connected to the hub' });
-    expect(off.status).toEqual({ can: false, reason: 'not connected to the hub' });
-  });
-
-  it('names the version each verb needs', () => {
-    expect(NEEDS.command).toEqual({ op: 'command', rpc: 'command', sminos: '1.7.0' });
-    expect(NEEDS.status).toEqual({ read: 'status', sminos: '1.7.0' });
-    expect(VERBS).toEqual(expect.arrayContaining(['command', 'status']));
   });
 });

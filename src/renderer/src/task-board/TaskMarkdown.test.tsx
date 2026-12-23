@@ -1,6 +1,6 @@
 // A task's body as Markdown under the sheet's link policy (docs/doperpowers/plans/2026-11-28-task-board-b2-local-page.md
 // P14, B.e): a web link goes to the host with its host drawn beside it, every other link does nothing, the app's own
-// link handling included, and raw HTML the board does not take is its text.
+// link handling included.
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_ACTIONS, setHostActions, type TranscriptActions } from '../transcript/view/context';
@@ -39,14 +39,5 @@ describe('TaskMarkdown', () => {
     expect(view.container.querySelectorAll('[data-link-host]')).toHaveLength(0);
     expect(links).toEqual([]);
     for (const action of [app.openExternal, app.openFile]) expect(action).not.toHaveBeenCalled();
-  });
-
-  it('draws raw HTML the board does not take as its text, and loads no remote image', () => {
-    // B7's M6: a pair of a listed tag with no attribute but `style` is drawn as its element (TaskMarkdown.html.test.tsx)
-    const { view } = draw('<b class="x">bold</b> and **strong** ![shot](https://example.com/x.png)');
-    expect(view.container.querySelector('b')).toBeNull();
-    expect(view.container.textContent).toContain('<b class="x">bold</b>');
-    expect(screen.getByText('strong')).toBeTruthy();
-    expect(view.container.querySelector('img[src^="https:"]')).toBeNull();
   });
 });

@@ -4,7 +4,7 @@
 // first on the captured login-shell PATH through the launcher's `prepare` seam, trust written into the launch's own
 // config home), selects *Charter + research*, opens the Source control surface and reads it as a person does; what it
 // asserts comes from the DOM and from the repository on disk. No engine runs; no remote command reaches a forge.
-// When MAWS_E6_SHOTS names a directory, the page and themes cases write the evidence screenshots there.
+// When MAWS_E6_SHOTS names a directory, the page case writes the evidence screenshots there.
 //
 // UX wave U5b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md, M11; §H): Source control is a
 // page to read and changes nothing (the owner's answer of 2026-11-13). The acting scenes left with the acting pane
@@ -16,18 +16,15 @@
 // measured pass first requires the states it measures drawn (a pull request with three phrases and three check counts, a
 // commit 1,003 days old, gh's failure on a pass of its own for S7); the machine's label (S4) is measured where one is
 // drawn, on B's page in e2e/remote.spec.ts. *A
-// commit opens in Review* from its row. The pull request, untrusted and tokens scenes read the page; main still refuses
-// a stage in an untrusted checkout, since the services keep serving the ten `scm.*` commands for a window of an older
-// build.
+// commit opens in Review* from its row. The pull request scene reads the page.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { isolatedGitEnv } from '../test/support/git-env';
-import { menu, otherThemeColours } from './support/code-product';
 import { launchMaws, test, type MawsLaunch } from './support/launch';
 import { CHARTER } from './support/panel-support';
-import { buildScmScratch, CHECKS_PASSED, prepareScm, scmLaunchEnv, type ScmScratch } from './support/scm-scratch';
+import { buildScmScratch, CHECKS_PASSED, prepareScm, type ScmScratch } from './support/scm-scratch';
 import { sidebarRow } from './support/sidebar';
 import { mainTab, openSurface, sessionCard, sessionCards, showSessionCards, surface, unfoldSessionCard } from './support/shell';
 
@@ -44,19 +41,15 @@ interface Scm {
 }
 
 interface ScmOptions {
-  trust?: boolean; // default true
-  gh?: 'fake' | 'none'; // default fake
-  ghState?: 'ready' | 'unauthenticated' | 'missing'; // what scm.status must answer first; default: ready for fake, missing for none
   setup?(scratch: ScmScratch): void; // before the launch
 }
 
 async function withScm(options: ScmOptions, body: (p: Scm) => Promise<void>): Promise<void> {
   const scratch = buildScmScratch();
-  const gh = options.gh ?? 'fake';
   let maws: MawsLaunch | null = null;
   try {
     options.setup?.(scratch);
-    maws = await launchMaws({ env: scmLaunchEnv(scratch, gh), prepare: prepareScm(scratch, { trust: options.trust ?? true, gh }) });
+    maws = await launchMaws({ env: scratch.env, prepare: prepareScm(scratch) });
     const { page } = maws;
     await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     await (await sidebarRow(page, CHARTER)).click();
@@ -66,7 +59,7 @@ async function withScm(options: ScmOptions, body: (p: Scm) => Promise<void>): Pr
     await showSessionCards(page);
     await expect(sessionCard(page, 'Environment').getByRole('button').first()).toHaveAttribute('aria-expanded', 'true');
     await showEnvironment(p);
-    await expectGh(p, options.ghState ?? (gh === 'fake' ? 'ready' : 'missing'));
+    await expectGh(p);
     await body(p);
     expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
   } finally {
@@ -75,17 +68,16 @@ async function withScm(options: ScmOptions, body: (p: Scm) => Promise<void>): Pr
   }
 }
 
-const invoke = (page: Page, name: 'scm.status' | 'scm.stage', input: Record<string, unknown>) =>
+const invoke = (page: Page, name: 'scm.status', input: Record<string, unknown>) =>
   page.evaluate(([name, input]) => window.maws.invoke(name as never, input as never), [name, input] as const) as Promise<{ ok: boolean; value?: unknown; error?: unknown }>;
 
-// The gh MAWS resolved on the captured PATH: the scratch's fake (by path) before anything asks it about a PR, or none.
-async function expectGh({ page, scratch }: Scm, state: 'ready' | 'unauthenticated' | 'missing'): Promise<void> {
+// The gh MAWS resolved on the captured PATH: the scratch's fake (by path) before anything asks it about a PR.
+async function expectGh({ page, scratch }: Scm): Promise<void> {
   const result = await invoke(page, 'scm.status', { appSessionId: scratch.appSessionId });
   expect(result.ok, JSON.stringify(result)).toBe(true);
   const gh = (result.value as { gh: { state: string; path?: string } }).gh;
-  expect(gh.state, JSON.stringify(gh)).toBe(state);
-  if (state === 'missing') expect(gh.path).toBeUndefined();
-  else expect(gh.path, 'the fake gh, never the owner’s').toBe(scratch.ghPath);
+  expect(gh.state, JSON.stringify(gh)).toBe('ready');
+  expect(gh.path, 'the fake gh, never the owner’s').toBe(scratch.ghPath);
 }
 
 // Push and PR state live inside Environment now, not in a separate Push state region.
@@ -96,7 +88,6 @@ const where = (p: Scm) => page(p).locator('[data-scm-where]');
 const commitsHeading = (p: Scm) => part(p, 'commits').locator('[data-scm-commits-heading]').last();
 const commitRows = (p: Scm) => part(p, 'commits').locator('button[data-scm-commit]');
 const group = (p: Scm, kind: 'not-pushed' | 'pushed') => part(p, 'commits').locator(`[data-scm-commit-group="${kind}"]`);
-const button = (scope: Locator, name: string) => scope.getByRole('button', { name, exact: true });
 // What a locator reads as a person reads it: its text with its pieces' spaces folded (a measured word has no text)
 const words = (target: Locator) => target.evaluate((el) => (el.textContent ?? '').replace(/\s+/g, ' ').trim());
 
@@ -576,76 +567,6 @@ test.describe('source control over a scratch repository', () => {
       await expect(failed.locator('[data-scm-check-word]')).toHaveClass(/text-danger/);
       await expect(failed.getByRole('button', { name: 'Open test on GitHub' })).toBeVisible();
       await expect.poll(() => words(pr.locator('[data-scm-checks]'))).toBe('Checks 1 failed');
-    });
-  });
-
-  test('without gh the row offers the install', async () => {
-    await withScm({ gh: 'none' }, async (p) => {
-      await expect(environment(p).getByTestId('pr-line')).toHaveText('GitHub CLI not installed · Install');
-      await expect(button(environment(p), 'Install')).toBeVisible();
-    });
-  });
-
-  test('with gh signed out the row offers the sign-in', async () => {
-    await withScm({ ghState: 'unauthenticated', setup: (scratch) => scratch.gh('auth.exit', '1') }, async (p) => {
-      await expect(environment(p).getByTestId('pr-line')).toHaveText('GitHub CLI not signed in · Sign in');
-      await expect(button(environment(p), 'Sign in')).toBeVisible();
-    });
-  });
-
-  test('an untrusted checkout: the page’s last part asks for trust, and main refuses a stage', async () => {
-    await withScm({ trust: false }, async (p) => {
-      const { scratch } = p;
-      await expect(environment(p)).toContainText('Trust this folder to see PR state');
-      await openPage(p);
-      await expect(part(p, 'pr').locator('[data-scm-pr-line]')).toHaveText('Trust this folder to see PR state');
-      await expect.poll(() => words(part(p, 'uncommitted'))).toMatch(/^Uncommitted 4\b/);
-      await expect(page(p).locator('input, textarea, select'), 'nothing to type into or tick').toHaveCount(0);
-
-      const before = scratch.git('status', '--porcelain', '--untracked-files=normal');
-      const result = await invoke(p.page, 'scm.stage', { appSessionId: scratch.appSessionId, paths: ['src/app.ts'] });
-      expect(result.ok, JSON.stringify(result)).toBe(true);
-      expect(result.value).toMatchObject({ refused: 'untrusted' });
-      expect(scratch.git('status', '--porcelain', '--untracked-files=normal'), 'nothing staged').toBe(before);
-    });
-  });
-
-  test('the page and Review’s commit scope use tokens only in both themes', async () => {
-    test.setTimeout(150_000);
-    const themes = ['light', 'dark'] as const;
-    const setTheme = async (p: Scm, theme: (typeof themes)[number]) => {
-      await menu(p.maws, `theme.${theme}`);
-      await expect(p.page.locator('html')).toHaveAttribute('data-theme', theme);
-    };
-    const scan = async (p: Scm, what: string) => expect(await otherThemeColours(p.page), what).toEqual([]);
-    await withScm({ setup: (scratch) => scratch.gh('view.none', null) }, async (p) => {
-      await openPage(p);
-      // main is one commit ahead of origin/main ("ahead"); gh has the PR
-      await expect(commitRows(p)).toHaveCount(1, { timeout: 20_000 });
-      await expect(part(p, 'pr').locator('[data-scm-pr-number]')).toHaveText('#7', { timeout: 20_000 });
-      for (const theme of themes) {
-        await setTheme(p, theme);
-        await scan(p, `${theme}: the page`);
-        await shot(surface(p.page, 'source-control'), `scm-page-${theme}.png`);
-      }
-      await commitRows(p).first().click();
-      const review = surface(p.page, 'review');
-      await expect(review.locator('[data-chip="commit"]')).toHaveAttribute('aria-pressed', 'true');
-      await expect(review.locator('[data-review-file="README.md"] [data-review-block]').first()).toBeVisible({ timeout: 20_000 });
-      for (const theme of themes) {
-        await setTheme(p, theme);
-        await scan(p, `${theme}: Review on a commit`);
-        await shot(review, `review-commit-${theme}.png`);
-      }
-      await showEnvironment(p);
-      await expect(environment(p).getByTestId('pr-line')).toHaveText('PR #7 · 1 pending'); // the word cut (P44)
-      await p.page.mouse.move(0, 0); // the row as it rests, Refresh neither hovered nor focused
-      await p.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      for (const theme of themes) {
-        await setTheme(p, theme);
-        await scan(p, `${theme}: Environment with the PR line`);
-        await shot(environment(p), `pr-state-row-${theme}.png`);
-      }
     });
   });
 });

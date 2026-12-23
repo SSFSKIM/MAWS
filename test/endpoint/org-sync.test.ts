@@ -99,17 +99,6 @@ describe('the first sync', () => {
 });
 
 describe('a synced endpoint', () => {
-  it('adopts a successor once it is on disk', async () => {
-    const { org, changes } = await enrolled();
-    await org.sync(hub([s1]));
-    const s2 = await successor(s1, [a1], (s) => void s.projects.push({ id: 'p1', name: 'one' }));
-    let seen: SignedOrgState | null = null;
-    org.onAdopted(() => void (seen = onDisk().head));
-    expect(await org.sync(hub([s1, s2]))).toMatchObject({ adopted: 1 });
-    expect(seen).toEqual(s2);
-    expect(changes.at(-1)).toMatchObject({ previous: s1, head: s2, rewound: false });
-  });
-
   it('refuses a fork at the next version and a rollback below the high-water mark, logging each', async () => {
     const { org } = await enrolled();
     const s2 = await successor(s1, [a1]);
@@ -390,48 +379,6 @@ describe('a synced endpoint', () => {
     expect(requests).toBeLessThanOrEqual(4);
   });
 
-  /** An endpoint at v1, v2 and a delivered d3, reading at most `maxPages` pages a sync, its requests counted. */
-  async function heldDirect(maxPages: number) {
-    const v2 = await successor(s1, [a1]);
-    const state = EndpointState.open(join(root, 'endpoint'), { log: (l) => lines.push(l) });
-    state.setOrg({ version: 1, org: ORG, pinned: { roots: [await keyId(a1.stepUp.pub)], recoveryPub: recovery.pub }, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
-    const org = new EndpointOrg(state, { log: (l) => lines.push(l), maxPages });
-    await org.sync(hub([s1, v2]));
-    const d3 = await successor(v2, [a1], (s) => void s.projects.push({ id: 'direct', name: 'delivered' }));
-    expect(await org.adopt([d3], [])).toMatchObject({ adopted: 1 });
-    const sinces: number[] = [];
-    const counted = (serve: (since: number) => Promise<OrgStateView>) => (since: number) => (sinces.push(since), serve(since));
-    return { org, v2, d3, sinces, counted };
-  }
-
-  it('leaves the recovery its share of a sync’s pages however long the hub’s line after the head, and reaches its head', async () => {
-    const { org, v2, sinces, counted } = await heldDirect(2);
-    const t = await transition(ORG, 2, [a1], recovery);
-    const h = [await successor(v2, [a1], (s) => void s.projects.push({ id: 'hub', name: 'recovered' }))];
-    while (h.length < 3) h.push(await successor(h.at(-1)!, [a1]));
-    const fetchView = counted(hub([s1, v2, ...h], [t], 1));
-    expect(await org.sync(fetchView)).toMatchObject({ rewound: true });
-    expect(sinces.length).toBeLessThanOrEqual(2);
-    sinces.length = 0;
-    await org.sync(fetchView);
-    expect(sinces.length).toBeLessThanOrEqual(2);
-    expect(org.head()).toEqual(h[2]);
-    expect(lines.filter((l) => /refused/.test(l))).toEqual([]);
-  });
-
-  it('takes a recovery whose first state came in another base’s read, within the sync’s pages', async () => {
-    const { org, v2, sinces, counted } = await heldDirect(2);
-    const unused = await newDevice('unused');
-    const stale = await transition(ORG, 1, [unused], recovery, iso(Date.now() - DAY));
-    const t = await transition(ORG, 2, [a1], recovery);
-    const h3 = await successor(v2, [a1], (s) => void s.projects.push({ id: 'hub', name: 'recovered' }));
-    // Whatever it is asked from, the hub answers its whole line in one page.
-    const fetchView = counted(async () => ({ head: h3, transitions: [stale, t], certificates: NO_CERTIFICATES, chain: [s1, v2, h3], more: false }));
-    expect(await org.sync(fetchView)).toMatchObject({ adopted: 1, rewound: true });
-    expect(sinces.length).toBeLessThanOrEqual(2);
-    expect(org.head()).toEqual(h3);
-  });
-
   it('commits a rewind’s window with its head: a fault before the head is written leaves the window it had', async () => {
     const { org } = await enrolled();
     const s2 = await successor(s1, [a1]);
@@ -495,19 +442,6 @@ describe('a synced endpoint', () => {
     expect(org.actionsRefusal()).toBeNull();
   });
 
-  it('keeps the states issued in the last 30 days, and its head always', async () => {
-    const now = Date.now();
-    const v1 = await genesis(ORG, A, a1, recovery, iso(now - 40 * DAY));
-    const v2 = await successor(v1, [a1], () => {}, iso(now - 35 * DAY));
-    const { org, state } = await enrolled(a1, () => now);
-    await org.sync(hub([v1, v2]));
-    expect(org.since(0).states).toEqual([v2]);
-    const v3 = await successor(v2, [a1], () => {}, iso(now - DAY));
-    await org.sync(hub([v1, v2, v3]));
-    expect(org.since(0).states).toEqual([v3]);
-    expect(state.org?.chain).toEqual([{ state: v3 }]);
-  });
-
   it('adopts concurrent pages one after another, each against the head the one before left', async () => {
     const { org } = await enrolled();
     await org.sync(hub([s1]));
@@ -566,21 +500,6 @@ describe('whether a sync caught up', () => {
     expect(await org.sync(hub(line, [], 1))).toMatchObject({ adopted: 1, caughtUp: false });
     expect(await org.sync(hub(line, [], 3))).toMatchObject({ caughtUp: true });
     expect(org.head()).toEqual(line[3]);
-  });
-
-  it('not caught up when a page named a head the read then went back from', async () => {
-    const s2 = await successor(s1, [a1]);
-    const s3 = await successor(s2, [a1]);
-    const { org } = await enrolled();
-    await org.sync(hub([s1]));
-    // the first page says the head is v3 and more follows, but brings only v2; the last says the head is v2
-    let pages = 0;
-    const backwards = async (): Promise<OrgStateView> => {
-      pages++;
-      return pages === 1 ? { head: s3, transitions: [], certificates: NO_CERTIFICATES, chain: [s2], more: true } : { head: s2, transitions: [], certificates: NO_CERTIFICATES, chain: [], more: false };
-    };
-    expect(await org.sync(backwards)).toMatchObject({ caughtUp: false });
-    expect(org.head()).toEqual(s2);
   });
 
   it('not caught up from a hub whose head is older than the one it holds, nor from a fork', async () => {

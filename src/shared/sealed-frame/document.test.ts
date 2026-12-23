@@ -1,7 +1,7 @@
 // The sealed frame's document and its messages (the Task Board's B7, docs/doperpowers/plans/2026-12-02-task-board-b7-
 // files-html.md §36, Y27, Y30; M6's Proves): the block is held byte for byte after the surface's own head, a theme's value
 // is written only in its form, and the parent takes a height or an opening only from the frame's own message.
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FRAME_HEIGHT_MAX, FRAME_HEIGHT_MIN, FRAME_VARS, readHeight, readMessage, sealedDocument, type FrameTheme } from './document';
 
 const THEME: FrameTheme = {
@@ -64,12 +64,76 @@ describe('sealedDocument (§36)', () => {
   });
 });
 
+// The frame's script, run over a stand-in for its window: what it measures, and when the engine tells it anything. A frame
+// out of view is told of its load and nothing after it (Chromium runs no ResizeObserver and no resize event there).
+describe('the frame’s own script (Y30)', () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  function run() {
+    const document = sealedDocument('', THEME, 3);
+    const script = document.slice(document.indexOf('<script>') + '<script>'.length, document.indexOf('</script>'));
+    const frame = { width: 0, height: 0, posts: [] as unknown[], load: () => {}, observed: () => {} };
+    const parent = { postMessage: (data: unknown) => void frame.posts.push(data) };
+    const observer = class {
+      constructor(callback: () => void) {
+        frame.observed = callback;
+      }
+      observe() {}
+    };
+    const listen = (name: string, heard: () => void) => void (name === 'load' && (frame.load = heard));
+    const element = { documentElement: { get clientWidth() { return frame.width; }, getBoundingClientRect: () => ({ height: frame.height }) } };
+    new Function('parent', 'document', 'ResizeObserver', 'addEventListener', script)(parent, element, observer, listen);
+    return frame;
+  }
+  const heights = (frame: { posts: unknown[] }) => frame.posts.map((data) => readHeight(data, 3));
+
+  // the first frame of a new process answers 0 for a while, its width there or not
+  it('out of view, loaded before it is laid out, posts its height once it is', () => {
+    const frame = run();
+    frame.load();
+    vi.advanceTimersByTime(300);
+    frame.width = 640;
+    vi.advanceTimersByTime(1_000);
+    frame.height = 24;
+    vi.advanceTimersByTime(1_000);
+    expect(heights(frame).at(-1)).toBe(24);
+    expect(heights(frame), 'and until then only that it runs').toEqual([0, 24]);
+    expect(vi.getTimerCount(), 'nothing waits once it is laid out').toBe(0);
+  });
+
+  it('out of view, loaded with no width yet, posts its height at its width and not the one its words had one under another', () => {
+    const frame = run();
+    frame.height = 400;
+    frame.load();
+    frame.width = 640;
+    frame.height = 24;
+    vi.advanceTimersByTime(1_000);
+    expect(heights(frame)).toEqual([0, 24]);
+  });
+
+  it('in view, posts each change of its height once, a block that draws nothing its least, and waits on nothing', () => {
+    const frame = run();
+    frame.width = 640;
+    frame.height = 24;
+    frame.observed();
+    frame.load();
+    frame.height = 90;
+    frame.observed();
+    frame.height = 0;
+    frame.observed();
+    expect(heights(frame)).toEqual([24, 90, FRAME_HEIGHT_MIN]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe('readHeight (Y30)', () => {
   it('takes its own frame’s height, held to 16 to 1,200 px', () => {
     expect(readHeight({ sealedFrame: 2, height: 140 }, 2)).toBe(140);
     expect(readHeight({ sealedFrame: 2, height: 140.2 }, 2)).toBe(141);
     expect(readHeight({ sealedFrame: 2, height: 3 }, 2)).toBe(FRAME_HEIGHT_MIN);
-    expect(readHeight({ sealedFrame: 2, height: 0 }, 2)).toBe(FRAME_HEIGHT_MIN);
+    expect(readHeight({ sealedFrame: 2, height: 1 }, 2)).toBe(FRAME_HEIGHT_MIN);
+    expect(readHeight({ sealedFrame: 2, height: 0 }, 2), 'a frame not laid out yet').toBe(0);
     expect(readHeight({ sealedFrame: 2, height: 90_000 }, 2)).toBe(FRAME_HEIGHT_MAX);
     expect(FRAME_HEIGHT_MIN).toBe(16);
     expect(FRAME_HEIGHT_MAX).toBe(1200);

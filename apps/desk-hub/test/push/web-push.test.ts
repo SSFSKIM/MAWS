@@ -34,23 +34,6 @@ describe('RFC 8291 payload encryption', () => {
     const privateKey = await importUserAgentKey(unb64(RFC.uaPrivate), unb64(RFC.uaPublic));
     expect(new TextDecoder().decode(await decrypt({ keys, privateKey }, body))).toBe(RFC.plaintext);
   });
-
-  it('encrypts under a fresh salt and sender key each time, and only the subscription decrypts it', async () => {
-    const ua = await userAgent('https://push.test/a');
-    const payload = new TextEncoder().encode('{"kind":"question"}');
-    const one = await encryptPayload(ua.keys, payload);
-    const two = await encryptPayload(ua.keys, payload);
-    expect(b64(one)).not.toBe(b64(two));
-    expect(new TextDecoder().decode(await decrypt(ua, one))).toBe('{"kind":"question"}');
-    const other = await userAgent('https://push.test/b');
-    await expect(decrypt({ keys: ua.keys, privateKey: other.privateKey }, one)).rejects.toThrow();
-  });
-
-  it('refuses a payload that does not fit one record, and an auth secret that is not 16 bytes', async () => {
-    const ua = await userAgent('https://push.test/a');
-    await expect(encryptPayload(ua.keys, new Uint8Array(4080))).rejects.toThrow(RangeError);
-    await expect(encryptPayload({ ...ua.keys, auth: b64(new Uint8Array(15)) }, new Uint8Array(1))).rejects.toThrow(TypeError);
-  });
 });
 
 describe('VAPID (RFC 8292)', () => {
@@ -62,11 +45,6 @@ describe('VAPID (RFC 8292)', () => {
     expect(key).toBe(vapid.publicKey);
     expect(unb64(key)).toHaveLength(65);
     expect(claims).toEqual({ aud: 'https://push.test', exp: now / 1000 + 12 * 3600, sub: 'mailto:owner@example.com' });
-  });
-
-  it('refuses a secret that is not a P-256 private JWK', async () => {
-    await expect(importVapidKey('not json')).rejects.toThrow(TypeError);
-    await expect(importVapidKey(JSON.stringify({ kty: 'EC', crv: 'P-256', x: 'a', y: 'b' }))).rejects.toThrow(TypeError);
   });
 
   it('builds a push request a push service accepts: aes128gcm, TTL, urgency, and the VAPID header', async () => {

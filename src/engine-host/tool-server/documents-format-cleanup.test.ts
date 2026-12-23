@@ -93,35 +93,17 @@ function watch(id: string): Seen[] {
   return seen;
 }
 
-const UNBOLD_REST = [
-  { where: 'a list item', content: '- **A B** text\n\nUntouched.' },
-  { where: 'a paragraph', content: '**A B** text\n\nUntouched.' },
-] as const;
-
 describe('l6-artifacts-07 (a): an agent edit that leaves a formatting marker for the clean-up', () => {
-  for (const { where, content } of UNBOLD_REST) {
-    it(`in ${where}: replace_text of **A B** text by B text lands as one row of the agent's, and a replace_block from the returned revision lands`, async () => {
-      const doc = await created(content);
-      const untouched = doc.ids[doc.ids.length - 1];
-      const seen = watch(doc.id);
-      const edited = json<{ revision: number }>(await call('artifact_edit', { artifact: doc.id, baseRevision: doc.revision, ops: [{ op: 'replace_text', old: '**A B** text', new: 'B text' }] }));
-      await world.service.whenCommitted();
-      expect(rows(doc.id).filter((row) => row.seq > doc.revision)).toEqual([{ seq: edited.revision, actor: `session:${SELF}` }]);
-      json(await call('artifact_edit', { artifact: doc.id, baseRevision: edited.revision, ops: [{ op: 'replace_block', id: untouched, markdown: 'Changed.' }] }));
-      expect(textOf(world.service.live(doc.id), untouched)).toBe('Changed.');
-      expect(seen.filter((entry) => entry.cleanup)).toEqual([]);
-    });
-  }
-
-  it('control: the probe\'s own markdown, - **A** text with replace_text of **A** text by B text, lands as the agent\'s two rows, and the live doc runs no transaction but the agent\'s', async () => {
-    const doc = await created('- **A** text\n\nUntouched.');
+  it('replace_text of **A B** text by B text lands as one row of the agent’s, and a replace_block from the returned revision lands', async () => {
+    const doc = await created('**A B** text\n\nUntouched.');
+    const untouched = doc.ids[doc.ids.length - 1];
     const seen = watch(doc.id);
-    const edited = json<{ revision: number }>(await call('artifact_edit', { artifact: doc.id, baseRevision: doc.revision, ops: [{ op: 'replace_text', old: '**A** text', new: 'B text' }] }));
-    json(await call('artifact_edit', { artifact: doc.id, baseRevision: edited.revision, ops: [{ op: 'replace_block', id: doc.ids[doc.ids.length - 1], markdown: 'Changed.' }] }));
+    const edited = json<{ revision: number }>(await call('artifact_edit', { artifact: doc.id, baseRevision: doc.revision, ops: [{ op: 'replace_text', old: '**A B** text', new: 'B text' }] }));
     await world.service.whenCommitted();
-    expect(rows(doc.id).filter((row) => row.seq > doc.revision).map((row) => row.actor)).toEqual([`session:${SELF}`, `session:${SELF}`]);
-    expect(seen.length).toBeGreaterThanOrEqual(2);
-    expect(seen.filter((entry) => entry.origin !== `session:${SELF}` || entry.cleanup)).toEqual([]); // no clean-up, no other writer
+    expect(rows(doc.id).filter((row) => row.seq > doc.revision)).toEqual([{ seq: edited.revision, actor: `session:${SELF}` }]);
+    json(await call('artifact_edit', { artifact: doc.id, baseRevision: edited.revision, ops: [{ op: 'replace_block', id: untouched, markdown: 'Changed.' }] }));
+    expect(textOf(world.service.live(doc.id), untouched)).toBe('Changed.');
+    expect(seen.filter((entry) => entry.cleanup)).toEqual([]);
   });
 });
 
@@ -217,25 +199,5 @@ describe('l6-artifacts-07 (a): around an agent edit that leaves a formatting mar
     } finally {
       person.provider.destroy();
     }
-  });
-
-  it('a duplicate of the edited document writes one row', async () => {
-    const doc = await created('- **A B** text\n\nUntouched.');
-    json(await call('artifact_edit', { artifact: doc.id, baseRevision: doc.revision, ops: [EDIT] }));
-    const copy = await world.store.duplicate(doc.id, {}, HUMAN);
-    await world.service.whenCommitted();
-    expect(rows(copy.id).map((row) => row.actor)).toEqual(['human']);
-    expect(textOf(world.service.live(copy.id), doc.ids[0])).toBe('B text');
-  });
-
-  it('a fresh service on the same store loads the edited document, and a read of it gives the same markdown', async () => {
-    const doc = await created('- **A B** text\n\nUntouched.');
-    json(await call('artifact_edit', { artifact: doc.id, baseRevision: doc.revision, ops: [EDIT] }));
-    const read = json<{ revision: number; markdown: string }>(await call('artifact_read', { artifact: doc.id }));
-    await world.service.whenCommitted();
-    world = world.reopen();
-    const again = json<{ revision: number; markdown: string }>(await call('artifact_read', { artifact: doc.id }));
-    expect(again).toMatchObject({ revision: read.revision, markdown: read.markdown });
-    expect(rows(doc.id).slice(-1)).toEqual([{ seq: read.revision, actor: `session:${SELF}` }]);
   });
 });

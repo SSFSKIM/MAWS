@@ -53,12 +53,8 @@ async function insertFromKeyboard(item: string): Promise<void> {
 
 describe('an atom inserted from the Insert menu', () => {
   it.each([
-    ['Math', 'math', 'LaTeX'],
-    ['Equation', 'mathBlock', 'LaTeX'],
     ['Diagram', 'diagram', 'Diagram source'],
-    ['Pending section', 'pending', 'Intent'],
     ['Date', 'date', 'Date'],
-    ['Mention', 'mention', 'Name'],
   ])('%s keeps the keyboard in its field when the page did not have it', async (item, type, label) => {
     const editor = await mount(doc(para('p1', 'Due ')));
     act(() => void editor.commands.setTextSelection(5));

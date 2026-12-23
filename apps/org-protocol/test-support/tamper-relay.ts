@@ -1,6 +1,6 @@
 // In-memory carriers for RL2's suites: `duplexPair`, two ends of one message-oriented link, and `TamperRelay`, a
-// hostile relay in the channel's path (acceptance 3) that flips a byte, drops, repeats or reorders a message, or holds
-// one for a given time. Each message is delivered on a later turn, in order, as a socket delivers it; a close reaches
+// hostile relay in the channel's path (acceptance 3) that flips a byte, or drops, repeats or reorders a
+// message. Each message is delivered on a later turn, in order, as a socket delivers it; a close reaches
 // the other end after every message sent before it. A link's turns are timer turns by default, or microtasks
 // (`turns: 'microtask'`), which leave the receiver's own asynchronous work no room to finish between two deliveries. WebCrypto-free and runtime-neutral, though only suites use it.
 import type { ByteDuplex } from '../src/channel.ts';
@@ -11,9 +11,9 @@ type End = {
   closed: boolean;
 };
 
-/** What to do with one message: flip a byte (a negative index counts from the end), drop it, deliver it twice, deliver
- * it after the message that follows it, or hold it back for `holdMs` while later ones pass. */
-export type Tamper = { flip: number } | 'drop' | 'repeat' | 'reorder' | { holdMs: number };
+/** What to do with one message: flip a byte (a negative index counts from the end), drop it, deliver it twice, or
+ * deliver it after the message that follows it. */
+export type Tamper = { flip: number } | 'drop' | 'repeat' | 'reorder';
 export type Direction = 'to-endpoint' | 'to-device';
 export type Turns = 'timer' | 'microtask';
 
@@ -113,12 +113,9 @@ export class TamperRelay {
       this.reordered[direction] = bytes;
       return;
     }
-    if ('flip' in how) {
-      const altered = Uint8Array.from(bytes);
-      const at = how.flip < 0 ? altered.length + how.flip : how.flip;
-      altered[at] ^= 0x01;
-      return deliver(altered);
-    }
-    setTimeout(() => deliver(bytes), how.holdMs);
+    const altered = Uint8Array.from(bytes);
+    const at = how.flip < 0 ? altered.length + how.flip : how.flip;
+    altered[at] ^= 0x01;
+    deliver(altered);
   }
 }

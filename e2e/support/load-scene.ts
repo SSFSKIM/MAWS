@@ -153,6 +153,7 @@ export interface SceneInput {
   // runtime seam and the per-open CPU hook armed (load-release.ts storeReadingsEnv), in e2e:load-diag's follow-release
   // launch only; every other launch leaves both unarmed
   storeReadings?: boolean;
+  longTranscripts?: boolean; // false: the two long transcripts are not written, for a launch that never builds the load (load-terminals.ts); written by default
 }
 
 // The retention replay's sessions (Design §1): five discovered transcripts in each of eight folders of their own, so each
@@ -186,7 +187,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   const { trustKey } = await trustKeyOf(checkoutReal, createGitRunner({ env: process.env }));
   const projectDir = join(configHome, 'projects', slugOf(checkoutReal));
   mkdirSync(projectDir, { recursive: true });
-  for (const t of LONG_TRANSCRIPTS) writeLoadTranscript(join(projectDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd: checkoutReal });
+  if (o.longTranscripts !== false) for (const t of LONG_TRANSCRIPTS) writeLoadTranscript(join(projectDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd: checkoutReal });
   if (o.diskTranscript) writeLoadTranscript(join(projectDir, `${DISK_TRANSCRIPT.sessionId}.jsonl`), { bytes: DISK_TRANSCRIPT.bytes, sessionId: DISK_TRANSCRIPT.sessionId, cwd: checkoutReal });
   if (o.retention) {
     for (let f = 0; f < RETENTION.folders; f += 1) {
@@ -735,6 +736,22 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   scene.facts.placedBrowserTabs = placed.length;
   scene.facts.placedIntended = placed.length === 1 && placed[0] === intended;
   await page.mouse.move(700, 20);
+}
+
+/**
+ * One session on the stub engine, made in the checkout's project, idle after a two-second reply and shown in its tab: all
+ * the terminals diagnostic needs of a scene (load-terminals.ts), so nothing else in it moves the readings.
+ */
+export async function buildOneSession(scene: Scene): Promise<SceneSession> {
+  const { page, checkout } = scene;
+  const project = value(await invoke(page, 'session.projects.add', { directory: checkout }));
+  const { appSessionId } = value(await invoke(page, 'session.create', { projectId: project.id, location: { kind: 'directory', path: checkout } }));
+  const session: SceneSession = { id: appSessionId, address: await addressed(page, appSessionId), role: 'shown', tab: false, directives: 1 };
+  await start(page, appSessionId, { content: 'load:realistic:2', display: 'load:realistic:2' });
+  scene.sessions = [session];
+  await until(page, appSessionId);
+  await openTab(page, session);
+  return session;
 }
 
 export const engineIdOf = async (page: Page, id: AppSessionId): Promise<string> => {

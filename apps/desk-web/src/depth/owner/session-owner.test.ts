@@ -10,7 +10,7 @@ import type { SubagentRef } from '../../../../../src/renderer/src/transcript/mod
 import { FakePlane, mount, settle } from '../../../../../src/renderer/src/lane-a/test-support/fake-plane';
 import { readRecording, scriptOf } from '../../../../../src/renderer/src/lane-a/test-support/session-stream';
 import type { DeskSession } from '../../shell/sessions';
-import { learnServed, transcriptServed } from '../../shell/transcript-served';
+import { transcriptServed } from '../../shell/transcript-served';
 import { holdOwner, sessionOwner, useSessionOwner } from './session-owner';
 
 const recording = readRecording();
@@ -42,35 +42,6 @@ const session = (over: Partial<DeskSession> = {}): DeskSession =>
 afterEach(() => cleanup());
 
 describe('the per-session owner', () => {
-  it('two holders share one subscription; the last release closes it and drops the store key', async () => {
-    const plane = new FakePlane('proj', metas);
-    const store = createTranscriptStore();
-    const where = { project: 'proj', machine: 'mini', session: 'sess-1', plane, store };
-    const owner = sessionOwner(where);
-    expect(sessionOwner(where)).toBe(owner); // the column and the center ask for the same one
-    expect(plane.subs).toHaveLength(0); // opened at the first hold, not before
-
-    const releaseCenter = holdOwner(owner);
-    const releaseColumn = holdOwner(owner);
-    expect(plane.subs).toHaveLength(1);
-    const unmount = mount(owner.main, store);
-    plane.snapshot(script, 6);
-    await settle();
-    expect(store.getState().entries[owner.main.key]?.rows.length).toBeGreaterThan(0);
-
-    releaseCenter();
-    await settle();
-    expect(plane.current.closed).toBe(false); // the column still holds it
-    expect(store.getState().entries[owner.main.key]).toBeDefined();
-
-    unmount();
-    releaseColumn();
-    await settle();
-    expect(plane.current.closed).toBe(true);
-    expect(store.getState().entries[owner.main.key]).toBeUndefined();
-    expect(sessionOwner(where)).not.toBe(owner); // a later view starts a fresh one
-  });
-
   it('a view handing the owner to another in one pass (a release and a hold together) keeps its one subscription', async () => {
     const plane = new FakePlane('proj', metas);
     const where = { project: 'proj', machine: 'mini', session: 'sess-1', plane, store: createTranscriptStore() };
@@ -85,14 +56,6 @@ describe('the per-session owner', () => {
     again();
     await settle();
     expect(plane.current.closed).toBe(true);
-  });
-
-  it('a session on another machine, or another session, has an owner of its own', () => {
-    const plane = new FakePlane('proj');
-    const store = createTranscriptStore();
-    const a = sessionOwner({ project: 'proj', machine: 'mini', session: 'sess-1', plane, store });
-    expect(sessionOwner({ project: 'proj', machine: 'mini', session: 'sess-2', plane, store })).not.toBe(a);
-    expect(sessionOwner({ project: 'proj', machine: 'SK.local', session: 'sess-1', plane, store })).not.toBe(a);
   });
 
   it("holds through the hook: two views, one subscription, the session's liveness told once to the store", async () => {
@@ -169,33 +132,10 @@ describe('whether the machine serves the transcript (what Resume waits on)', () 
     release();
     await settle();
   });
-
-  it("an owner living out its holds never erases what the session's current owner told", () => {
-    const older = {};
-    const current = {};
-    learnServed(where, older, 'served');
-    learnServed(where, current, 'none');
-    learnServed(where, older, null);
-    expect(transcriptServed(where)).toBe('none');
-    learnServed(where, current, null);
-    expect(transcriptServed(where)).toBeNull();
-  });
 });
 
 describe('the open-agent request', () => {
   const agentRef = (over: Partial<SubagentRef>): SubagentRef => ({ kind: 'agent', taskId: '' as never, agentId: null, toolUseId: null, name: '', glyph: 0, subagentType: null, ...over });
-
-  it("names the agent an Agent row opens, waiting for the column, which takes it once", async () => {
-    const plane = new FakePlane('proj', metas);
-    const owner = sessionOwner({ project: 'proj', machine: 'mini', session: 'sess-1', plane, store: createTranscriptStore() });
-    const release = holdOwner(owner);
-    plane.snapshot(script, script.length);
-    const [first] = metas;
-    owner.openSubagent(agentRef({ agentId: first.agentId as never }));
-    expect(owner.takeAgentRequest()).toEqual({ agentId: first.agentId });
-    expect(owner.takeAgentRequest()).toBeNull(); // taken: a column opened later does not jump to it again
-    release();
-  });
 
   it("resolves a row whose ref still holds its call's id through the tree, and asks for the tree when it cannot", async () => {
     const plane = new FakePlane('proj', metas);

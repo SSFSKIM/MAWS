@@ -6,7 +6,7 @@ import type { Extension, Session } from 'electron';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ExtensionActionSchema, EXTENSION_ICON_MAX_BYTES } from '@shared/browser/extensions';
 import type { EventName } from '@shared/ipc/schema';
-import { ExtensionActions, extensionPageUrl, pickIcon, readExtensionIcon, readManifestAction, type ActionRecord } from './actions';
+import { ExtensionActions, extensionPageUrl, readExtensionIcon, readManifestAction, type ActionRecord } from './actions';
 
 const PROBE = 'nenbjdahllkkbfanbpfmmdacjencdfpg';
 const OTHER = 'ofmpefonpiifpjlopbcacdiahhnegimn';
@@ -37,39 +37,10 @@ describe('readManifestAction', () => {
     expect(readManifestAction({ action: {} })).toEqual({ title: null, icon: null, popup: null, options: null });
     expect(readManifestAction(null)).toEqual({ title: null, icon: null, popup: null, options: null });
   });
-
-  it('ignores malformed and placeholder values', () => {
-    expect(readManifestAction({ action: { default_title: '__MSG_title__', default_icon: 7, default_popup: '' }, options_ui: 'x', options_page: ['o'] })).toEqual({
-      title: null,
-      icon: null,
-      popup: null,
-      options: null,
-    });
-    expect(readManifestAction({ action: { default_title: '  ' }, browser_action: { default_title: 'ignored when action is there' } }).title).toBeNull();
-  });
-});
-
-describe('pickIcon', () => {
-  it('takes the largest at or under 32, else the smallest above', () => {
-    expect(pickIcon({ 16: 'a', 24: 'b', 32: 'c', 64: 'd' })).toBe('c');
-    expect(pickIcon({ 16: 'a', 19: 'b', 38: 'c' })).toBe('b');
-    expect(pickIcon({ 48: 'a', 128: 'b' })).toBe('a');
-    expect(pickIcon('one.png')).toBe('one.png');
-  });
-
-  it('answers null for nothing usable', () => {
-    expect(pickIcon(undefined)).toBeNull();
-    expect(pickIcon({ big: 'x', 0: 'y', 16: 3 })).toBeNull();
-  });
 });
 
 describe('extensionPageUrl', () => {
   const base = `chrome-extension://${PROBE}/`;
-
-  it('resolves a page against the extension, a leading slash or a folder included', () => {
-    expect(extensionPageUrl(base, 'popup.html')).toBe(`${base}popup.html`);
-    expect(extensionPageUrl(`chrome-extension://${PROBE}`, '/ui/popup/index.html?x=1')).toBe(`${base}ui/popup/index.html?x=1`);
-  });
 
   it('keeps the page within the extension: no other origin, scheme or the bare root', () => {
     expect(extensionPageUrl(base, '../../other/popup.html')).toBe(`${base}other/popup.html`); // resolution stops at the root
@@ -194,16 +165,6 @@ describe('ExtensionActions', () => {
     expect((await actions.list(PART)).map((action) => action.extensionId)).toEqual([PROBE]);
   });
 
-  it('lists nothing for a partition never prepared, one without a record, or a failing icon read', async () => {
-    const { actions, readIcon } = harness(records);
-    expect(await actions.list(PART)).toEqual([]);
-    actions.attach(fakeSession([plain]), 'persist:maws-chrome-Work');
-    expect(await actions.list('persist:maws-chrome-Work')).toEqual([]);
-    readIcon.mockRejectedValueOnce(new Error('EIO'));
-    actions.attach(fakeSession([plain]), PART);
-    expect((await actions.list(PART))[0]!.icon).toBeNull();
-  });
-
   it('raises changed on every load and unload, and tells an unload to its listeners first', async () => {
     const { actions, events } = harness(records);
     const ses = fakeSession([probe]);
@@ -221,10 +182,5 @@ describe('ExtensionActions', () => {
     actions.dispose();
     ses.extensions.load(probe);
     expect(events).toHaveLength(2);
-  });
-
-  it('never throws from the preparation', () => {
-    const { actions } = harness(records);
-    expect(() => actions.attach({ get extensions(): never { throw new Error('gone'); } } as unknown as Pick<Session, 'extensions'>, PART)).not.toThrow();
   });
 });

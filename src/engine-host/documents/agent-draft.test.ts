@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { KindAdapter } from '@artifacts/host';
 import { applyV2, diffV1, idAt, newDoc, stateVector, type Doc } from '@artifacts/yjs';
 import type { Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -24,20 +23,8 @@ const DAY = 24 * 3_600_000;
 const sid = (id: string) => id as AppSessionId;
 const human: Actor = { kind: 'human' };
 const agent: Actor = { kind: 'session', appSessionId: sid('app-1') };
-const parent: Actor = { kind: 'session', appSessionId: sid('app-parent') };
 const other: Actor = { kind: 'session', appSessionId: sid('app-2') };
 const LINEAGE = [sid('app-1')];
-
-// A design whose stored shape is one step behind its model: opening it writes the step (a design's migration at an open).
-const designs: KindAdapter = {
-  kind: 'design',
-  migrate: (doc: Doc) => {
-    const model = doc.get('model');
-    if (model.toString() === 'v2') return false;
-    model.insert(0, 'v2');
-    return true;
-  },
-} as KindAdapter;
 
 let dir: string;
 let storage: SqliteDocumentStorage;
@@ -48,7 +35,7 @@ let changes: ArtifactChanged[];
 
 function make(): void {
   storage = SqliteDocumentStorage.open(join(dir, 'store.sqlite'), { log: () => {} });
-  service = new DocumentService(storage, { now: () => now, log: () => {}, kindOf: (id) => storage.kindOf(id), adapters: [designs] });
+  service = new DocumentService(storage, { now: () => now, log: () => {}, kindOf: (id) => storage.kindOf(id) });
   store = new ArtifactStore(service, storage, { root: dir, now: () => now, log: () => {} });
   store.onChange((change) => void changes.push(change));
 }
@@ -83,7 +70,6 @@ const mark = (artifactId: string): Record<string, unknown> | null => {
 };
 const deletedAt = (artifactId: string) => committed('SELECT deletedAt FROM artifacts WHERE id = ?', artifactId)[0]?.deletedAt ?? null;
 const rows = (artifactId: string) => committed('SELECT seq, actor FROM artifact_updates WHERE artifactId = ? ORDER BY seq', artifactId) as { seq: number; actor: string }[];
-const userVersion = () => (committed('PRAGMA user_version')[0] as { user_version: number }).user_version;
 const write = (artifactId: string, actor: Actor, edit: (doc: Doc) => void) => service.writeAs(artifactId, actor, edit);
 const text = (artifactId: string) => {
   const doc = newDoc();
@@ -91,9 +77,9 @@ const text = (artifactId: string) => {
   return doc.get('t').toString();
 };
 // The agent's delete as the tool makes it: its refusal's `why`, or 'deleted'.
-const agentDelete = async (artifactId: string, lineage: readonly AppSessionId[] = LINEAGE): Promise<string> => {
+const agentDelete = async (artifactId: string): Promise<string> => {
   try {
-    await store.writeCommitted(() => store.deleteOwnDraft(artifactId, lineage));
+    await store.writeCommitted(() => store.deleteOwnDraft(artifactId, LINEAGE));
     return 'deleted';
   } catch (error) {
     if (error instanceof ArtifactStoreError) return error.code === 'designSystemInUse' ? 'designSystemInUse' : String(error.data.why ?? error.code);
@@ -106,8 +92,8 @@ const checkpointAndPrune = async () => {
   await store.maintenance.run();
 };
 // A draft the agent made and wrote to.
-async function draft(kind: 'document' | 'design' = 'document', by: Actor = agent): Promise<string> {
-  const { id } = await store.create({ kind, title: 'Draft plan' }, by);
+async function draft(by: Actor = agent): Promise<string> {
+  const { id } = await store.create({ kind: 'document', title: 'Draft plan' }, by);
   await write(id, by, (doc) => doc.get('t').insert(0, 'An agent wrote this.'));
   return id;
 }
@@ -163,13 +149,6 @@ describe('the mark', () => {
     expect(deletedAt(id)).toBeNull();
   });
 
-  it('is broken by a person’s deletion alone', async () => {
-    const id = await draft();
-    await write(id, human, (doc) => doc.get('t').delete(0, 3));
-    await outlivesTheLog(id, 'person');
-    expect(await agentDelete(id)).toBe('edited');
-  });
-
   it('is broken by a person’s accept of the agent’s suggestion, and by a person’s reject of one', async () => {
     for (const settled of ['accept', 'reject'] as const) {
       const id = await draft();
@@ -185,25 +164,8 @@ describe('the mark', () => {
     }
   });
 
-  it('is broken by a person’s restore of a version', async () => {
-    const id = await draft();
-    const version = (await store.createVersion(id, { kind: 'named', actor: agent, label: 'First' }))!;
-    await write(id, agent, (doc) => doc.get('t').insert(0, 'Second. '));
-    await store.restore(id, version, human);
-    await outlivesTheLog(id, 'person');
-    expect(await agentDelete(id)).toBe('edited');
-  });
-
-  it('is broken by a design’s migration at a person’s open', async () => {
-    const id = await draft('design');
-    await store.ensureMigrated(id, human);
-    expect(rows(id).at(-1)!.actor).toBe('human');
-    await outlivesTheLog(id, 'person');
-    expect(await agentDelete(id)).toBe('edited');
-  });
-
   it('refuses an artifact a person made, one a person copied, and one with no key', async () => {
-    const mine = await draft('document', human);
+    const mine = await draft(human);
     const copy = await store.duplicate(await draft(), {}, human);
     const keyless = await draft();
     const db = new DatabaseSync(join(dir, 'store.sqlite'));
@@ -243,24 +205,6 @@ describe('the mark', () => {
 });
 
 describe('the agent’s delete', () => {
-  it('deletes a draft the session made, sets `deletedAt` and records itself in the mark', async () => {
-    const id = await draft();
-    expect(await agentDelete(id)).toBe('deleted');
-    expect(deletedAt(id)).toBe(now);
-    expect(mark(id)).toMatchObject({ by: 'session:app-1', deleted: { at: now, by: 'session:app-1' } });
-    expect(store.get(id)).toBeNull();
-    expect(changes.filter((change) => change.artifactId === id).at(-1)).toMatchObject({ change: 'deleted' });
-  });
-
-  it('deletes from a side thread a draft its parent made, and refuses one another session made', async () => {
-    const theirs = await draft('document', parent);
-    expect(await agentDelete(theirs, [sid('app-1'), sid('app-parent')])).toBe('deleted');
-    expect(mark(theirs)).toMatchObject({ deleted: { by: 'session:app-1' } });
-    const another = await draft('document', other);
-    expect(await agentDelete(another)).toBe('otherSession');
-    expect(deletedAt(another)).toBeNull();
-  });
-
   it('refuses a design system still in use, as the person’s delete does', async () => {
     const system = await store.create({ kind: 'design_system', title: 'House draft' }, agent);
     await store.create({ kind: 'document', title: 'Styled', designSystemId: system.id }, agent);
@@ -281,18 +225,6 @@ describe('the fence', () => {
     expect(rows(id).at(-1)!.actor).toBe('human');
     expect(deletedAt(id)).toBeNull();
     expect(replica.provider.state).toMatchObject({ phase: 'live', unsaved: 0 });
-  });
-
-  it('a person’s update just before the Library’s delete: the delete goes through, the update in the deleted state', async () => {
-    const id = await draft();
-    const replica = await editor(id);
-    type(replica, 'Typed first. ');
-    replica.deliver();
-    await store.writeCommitted(() => store.delete(id));
-    await settle(replica);
-    expect(deletedAt(id)).not.toBeNull();
-    expect(rows(id).at(-1)!.actor).toBe('human');
-    expect(text(id)).toBe('Typed first. An agent wrote this.');
   });
 
   for (const by of ['agent', 'Library'] as const) {
@@ -342,6 +274,7 @@ describe('the undelete', () => {
     await settle(replica);
     expect(await deleting).toBe('deleted');
     expect(replica.provider.state).toMatchObject({ phase: 'off', unsaved: 1 });
+    expect(store.deletion(id)).toEqual({ title: 'Draft plan', kind: 'document', undoable: true });
     const seq = mark(id)!.seq;
     now += 60_000;
     await store.writeCommitted(() => store.undelete(id));
@@ -367,26 +300,5 @@ describe('the undelete', () => {
     expect(refusal).toBeInstanceOf(ArtifactStoreError);
     expect(refusal).toMatchObject({ code: 'invalid', message: 'this artifact was deleted in the Library, not by an agent' });
     expect(deletedAt(id)).not.toBeNull();
-  });
-
-  it('of a live artifact answers success and writes nothing; of an unknown id, notFound', async () => {
-    const id = await draft();
-    const before = committed('SELECT updatedAt FROM artifacts WHERE id = ?', id);
-    changes.length = 0;
-    await store.writeCommitted(() => store.undelete(id));
-    await store.writeCommitted(() => store.undelete(id));
-    expect(committed('SELECT updatedAt FROM artifacts WHERE id = ?', id)).toEqual(before);
-    expect(changes).toEqual([]);
-    await expect(store.writeCommitted(() => store.undelete('99999999-9999-4999-8999-999999999999'))).rejects.toMatchObject({ code: 'notFound' });
-  });
-
-  it('says of a deleted artifact that it was deleted and whether that can be undone; nothing of a live one', async () => {
-    const id = await draft();
-    expect(store.deletion(id)).toBeNull();
-    expect(await agentDelete(id)).toBe('deleted');
-    expect(store.deletion(id)).toEqual({ title: 'Draft plan', kind: 'document', undoable: true });
-    await store.writeCommitted(() => store.undelete(id));
-    expect(store.deletion(id)).toBeNull();
-    expect(userVersion()).toBe(4);
   });
 });

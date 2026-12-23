@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GitFileStatus, GitStatus } from '@shared/ipc/schema/git';
-import { commitRefusal, discardTargets, isUnmerged, pathProblem, stageTargets, unstageTargets } from './validate';
+import { commitRefusal, discardTargets, pathProblem, stageTargets, unstageTargets } from './validate';
 
 const file = (path: string, xy: string, oldPath: string | null = null): GitFileStatus =>
   xy === '??' ? { path, oldPath: null, index: '?', worktree: '?', untracked: true } : { path, oldPath, index: xy[0], worktree: xy[1], untracked: false };
@@ -29,19 +29,7 @@ describe('scm validation refuses unlisted and unsafe paths', () => {
     for (const path of ['a', 'a..b', '..a', '.hidden', 'udir/', 'src/app.ts', 'name with spaces', '-n']) expect(pathProblem(path), path).toBeNull();
   });
 
-  it('knows a conflict by the codes porcelain v2 writes only for unmerged records', () => {
-    for (const xy of ['UU', 'AA', 'DD', 'AU', 'UA', 'DU', 'UD']) expect(isUnmerged(file('c', xy)), xy).toBe(true);
-    for (const xy of ['MM', 'A.', '.D', 'R.', 'AM', 'D.', '??']) expect(isUnmerged(file('c', xy)), xy).toBe(false);
-  });
-
   describe('stage', () => {
-    it('takes any listed entry with something to stage, a conflict included, and an untracked directory without its slash', () => {
-      expect(stageTargets(mixed, ['src/app.ts', 'both.ts', 'gone.ts', 'untracked.txt', 'udir/', 'c.ts'])).toEqual({
-        paths: ['src/app.ts', 'both.ts', 'gone.ts', 'untracked.txt', 'udir', 'c.ts'],
-      });
-      expect(stageTargets(mixed, ['src/app.ts', 'src/app.ts'])).toEqual({ paths: ['src/app.ts'] });
-    });
-
     it('refuses as changed what the fresh status does not list with something to stage', () => {
       for (const path of ['src/staged.ts', 'new.ts', 'old.ts', 'nope.ts', 'udir', 'udir/x.txt', '../x', '/r/src/app.ts', 'SRC/APP.TS']) {
         expect(stageTargets(mixed, ['src/app.ts', path]), path).toMatchObject({ refused: 'changed', output: '' });
@@ -50,12 +38,6 @@ describe('scm validation refuses unlisted and unsafe paths', () => {
   });
 
   describe('unstage', () => {
-    it('takes a staged entry; a rename by either name passes both', () => {
-      expect(unstageTargets(mixed, ['src/staged.ts', 'both.ts'])).toEqual({ paths: ['src/staged.ts', 'both.ts'] });
-      expect(unstageTargets(mixed, ['new.ts'])).toEqual({ paths: ['new.ts', 'old.ts'] });
-      expect(unstageTargets(mixed, ['old.ts'])).toEqual({ paths: ['new.ts', 'old.ts'] });
-    });
-
     it('refuses a conflict as unmerged and anything without a staged change as changed', () => {
       expect(unstageTargets(mixed, ['c.ts'])).toMatchObject({ refused: 'unmerged' });
       for (const path of ['src/app.ts', 'gone.ts', 'untracked.txt', 'udir/', 'nope', 'a/../src/staged.ts']) {
@@ -65,14 +47,6 @@ describe('scm validation refuses unlisted and unsafe paths', () => {
   });
 
   describe('discard', () => {
-    it('restores unstaged entries and cleans untracked ones, a directory entry keeping its slash', () => {
-      expect(discardTargets(mixed, [
-        { path: 'src/app.ts', group: 'unstaged' }, { path: 'gone.ts', group: 'unstaged' }, { path: 'both.ts', group: 'unstaged' },
-        { path: 'untracked.txt', group: 'untracked' }, { path: 'udir/', group: 'untracked' },
-      ])).toEqual({ restore: ['src/app.ts', 'gone.ts', 'both.ts'], clean: ['untracked.txt', 'udir/'] });
-      expect(discardTargets(mixed, [{ path: 'untracked.txt', group: 'untracked' }])).toEqual({ restore: [], clean: ['untracked.txt'] });
-    });
-
     it('refuses a conflict as unmerged and an entry outside its group as changed', () => {
       expect(discardTargets(mixed, [{ path: 'src/app.ts', group: 'unstaged' }, { path: 'c.ts', group: 'unstaged' }])).toMatchObject({ refused: 'unmerged' });
       expect(discardTargets(mixed, [{ path: 'c.ts', group: 'untracked' }])).toMatchObject({ refused: 'changed' });

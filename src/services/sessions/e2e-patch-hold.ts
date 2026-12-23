@@ -8,23 +8,15 @@ import { existsSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { SetupIntentPatch } from '@shared/sessions/intent';
 
-export const INTENT_PATCH_HOLD_MAX_MS = 120_000;
+const INTENT_PATCH_HOLD_MAX_MS = 120_000;
 const HOLD_POLL_MS = 100;
 
-export interface IntentPatchHoldDeps {
-  exists(path: string): boolean;
-  sleep(ms: number): Promise<unknown>;
-  now(): number;
-}
-
-const SYSTEM: IntentPatchHoldDeps = { exists: existsSync, sleep: (ms) => sleep(ms), now: () => Date.now() };
-
-export function intentPatchHoldFor(env: NodeJS.ProcessEnv, deps: IntentPatchHoldDeps = SYSTEM): ((patch: SetupIntentPatch) => Promise<void>) | undefined {
+export function intentPatchHoldFor(env: NodeJS.ProcessEnv): ((patch: SetupIntentPatch) => Promise<void>) | undefined {
   const hold = env.MAWS_E2E === '1' ? env.MAWS_E2E_INTENT_PATCH_HOLD : undefined;
   if (!hold) return undefined;
   return async (patch) => {
     if (patch.mawsTools === undefined) return;
-    const until = deps.now() + INTENT_PATCH_HOLD_MAX_MS;
-    while (deps.exists(hold) && deps.now() < until) await deps.sleep(HOLD_POLL_MS);
+    const until = Date.now() + INTENT_PATCH_HOLD_MAX_MS;
+    while (existsSync(hold) && Date.now() < until) await sleep(HOLD_POLL_MS);
   };
 }

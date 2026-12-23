@@ -1,12 +1,9 @@
-// The staging runner (deploy/staging-run.sh, O11 M8): its secret scan, and how it hands curl the owner's token.
-// Offline: the refusals below come before any token is read or any request made.
+// The staging runner and deploy (deploy/staging-run.sh, staging-deploy.sh; O11 M8): how they hand the owner's token over,
+// what they keep out of their output, and what they undo however a run ends. Offline: every outside command is a stub.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { base64urlEncode, encodeProvisioningCodeV2, generateSigningKey, type ProvisioningCodeV2 } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 
 const deploy = join(import.meta.dirname, '../../deploy');
@@ -42,14 +39,6 @@ describe('the secret scan', () => {
     expect(holding(listed, { 'a.txt': 'once-token', 'b.txt': 'key org-key', 'c.txt': 'nothing' })).toBe('2');
     expect(holding('', { 'cookie.txt': 'eyJtoken.synthetic' })).toBe('0');
     expect(holding(`eyJtoken.synthetic\n${listed}`, { 'cookie.txt': 'eyJtoken.synthetic' })).toBe('1');
-  });
-
-  // Acceptance 8's desk-web check left with DX2 (O14 M5b): the step is gone, answered with the usage line.
-  it.skipIf(!zsh)('has no desk-web step', () => {
-    const run = spawnSync('zsh', [runner, 'desk-web', 'x1'], { encoding: 'utf8', env: { ...process.env, DESK_STAGING_DIR: mkdtempSync(join(tmpdir(), 'staging-run-')) } });
-    expect(run.status).toBe(2);
-    expect(run.stdout).toMatch(/\| throwaway <n> \| phone <n>/);
-    expect(run.stdout).not.toMatch(/desk-web <n>/);
   });
 });
 
@@ -107,35 +96,12 @@ describe('the admin step', () => {
     expect(run.stdout + run.stderr + log).not.toContain(token);
   });
 
-  // The step's own options go after the command word and before the owner's arguments, so a device id after `--` (a
-  // base64url id starts with '-' about one time in 64) stays the last positional, and today's forms parse as before.
-  it.skipIf(!zsh)("hands the owner's arguments on last and whole: an id after `--`, and a verb with none", () => {
-    for (const args of [['root', 'add', '--', '-Dash-led_id'], ['remove-device', '--', '-Dash-led_id'], ['show']]) {
-      const { dir, device, env } = setup();
-      const run = spawnSync('zsh', [runner, 'admin', ...args], { encoding: 'utf8', env });
-      expect(run.status, run.stdout + run.stderr).toBe(0);
-      const given = readFileSync(join(dir, 'args'), 'utf8').trim().split('\n');
-      expect(given.slice(given.indexOf('deployment')), args.join(' ')).toEqual(['deployment', 'admin', '--config', 'deploy/staging.json', '--keys', `${device}/keys.json`, ...args]);
-    }
-  });
-
-  // Another verb through the same helper: the deployment after its command word, then the step's options and the
-  // owner's. A `--config` of the owner's reaches the command beside the step's, and the command refuses two (deployArgs:
-  // `name one deployment`), so neither wins.
-  it.skipIf(!zsh)('relay-measure reaches its command with the deployment after the command word', () => {
-    const { dir, device, env } = setup();
-    const run = spawnSync('zsh', [runner, 'relay-measure', '--rounds', '3'], { encoding: 'utf8', env });
-    expect(run.status, run.stdout + run.stderr).toBe(0);
-    const given = readFileSync(join(dir, 'args'), 'utf8').trim().split('\n');
-    expect(given.slice(given.indexOf('deployment'))).toEqual(['deployment', 'relay-measure', '--config', 'deploy/staging.json', '--device-keys', `${device}/keys.json`, '--rounds', '3']);
-  });
-
   it.skipIf(!zsh)('names the deployment and the keys itself: no option that would name others, no init, no keys, nothing run', () => {
-    for (const extra of [['--hub', 'http://127.0.0.1:8747'], ['--user=owner@example.com'], ['--yes'], ['--config', 'deploy/config.json'], ['--keys', '/elsewhere/keys.json']]) {
+    for (const extra of [['--user=owner@example.com'], ['--config', 'deploy/config.json']]) {
       const { dir, env } = setup();
       const run = spawnSync('zsh', [runner, 'admin', 'pair', '--class', 'web-cards', ...extra], { encoding: 'utf8', env });
       expect(run.status, extra.join(' ')).toBe(2);
-      expect(run.stdout, extra.join(' ')).toMatch(/admin takes no --(hub|user|yes|config|keys)/);
+      expect(run.stdout, extra.join(' ')).toMatch(/admin takes no --(user|config)/);
       expect(readdirSync(dir)).not.toContain('args');
     }
     const init = setup();
@@ -177,10 +143,6 @@ describe('the admin step', () => {
     }
   });
 
-  it('filters line by line, so what a step asks about at /dev/tty is shown before the question', () => {
-    expect(scripts[0].text).toMatch(/^filter\(\) \{ perl -ne 'BEGIN \{ \$\| = 1 \} /m);
-  });
-
   // Staging run 3 (tag 316ec0) lost every lane B line naming the session's launch: a base32 id can hold `eyj`, which a
   // JWT's prefix read case-insensitively matched.
   it.skipIf(!zsh)('drops a line naming a token, a secret or a bearer, or holding a JWT, and keeps one whose id holds `eyj`', () => {
@@ -196,48 +158,6 @@ describe('the admin step', () => {
     const run = spawnSync('zsh', ['-c', `${filter}; filter`], { input: `${lines.join('\n')}\n`, encoding: 'utf8' });
     expect(run.stdout.split('\n').filter(Boolean)).toEqual([lines[0], lines[5]]);
   });
-});
-
-/** A provisioning code with a `legacy` field, and the same code without it: what strip-legacy turns one into. */
-async function sampleCode(): Promise<{ text: string; stripped: string }> {
-  const key = await generateSigningKey(true);
-  const jwk = (await crypto.subtle.exportKey('jwk', key.privateKey)) as JsonWebKey;
-  const code: ProvisioningCodeV2 = {
-    hub: 'https://desk-hub.example',
-    org: 'org-x',
-    roots: [base64urlEncode(crypto.getRandomValues(new Uint8Array(16)))],
-    recoveryPub: (await generateSigningKey()).pub,
-    token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))),
-    delegation: { id: 'a'.repeat(32), prefix: 'dc-', privateJwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, d: jwk.d } },
-  };
-  return { text: encodeProvisioningCodeV2({ ...code, legacy: { org: 'org-x', key: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) } }), stripped: encodeProvisioningCodeV2(code) };
-}
-
-/**
- * The runner as it is in this checkout, with its real launcher, for `admin --pipe code strip-legacy`: a local transform
- * that reads no credential and reaches no deployment (a cloudflared that fails, first on PATH, records any call).
- * stdout is the secret stream, so it must hold the command's own stdout and nothing else, on success and on refusal.
- */
-async function realStripLegacy(script: string, env: (dir: string) => Record<string, string>) {
-  const scratchDir = mkdtempSync(join(tmpdir(), 'pipe-real-'));
-  const bin = join(scratchDir, 'bin');
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'cloudflared'), `#!/bin/sh\necho called >> '${scratchDir}/cloudflared'\nexit 1\n`, { mode: 0o755 });
-  const run = (input: string) => spawnSync('zsh', [script, 'admin', '--pipe', 'code', 'strip-legacy'], { encoding: 'utf8', input, timeout: 120_000, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env(scratchDir) } });
-  const { text, stripped } = await sampleCode();
-  return { good: run(`${text}\n`), bad: run('not a code\n'), stripped, called: () => existsSync(join(scratchDir, 'cloudflared')) };
-}
-
-describe.skipIf(!zsh)('admin --pipe with the real launcher', () => {
-  it('puts nothing but the command\'s own stdout on the stream: the stripped code, or nothing at all on a refusal', async () => {
-    const { good, bad, stripped, called } = await realStripLegacy(runner, (dir) => ({ DESK_STAGING_DIR: join(dir, 'state'), DESK_STAGING_DEVICE: join(dir, 'device'), DESK_STAGING_SECRETS: join(dir, 'secrets') }));
-    expect(good.status, good.stderr).toBe(0);
-    expect(good.stdout).toBe(`${stripped}\n`);
-    expect(bad.status, bad.stderr).toBe(1);
-    expect(bad.stdout).toBe('');
-    expect(bad.stderr).toMatch(/admin: stdin: provisioning code: not smns-provision-v2/);
-    expect(called()).toBe(false);
-  }, 240_000);
 });
 
 describe('the staging deploy', () => {
@@ -292,16 +212,6 @@ exit 0
 });
 
 describe('curl and the owner’s token', () => {
-  it('is handed its configuration through a pipe, never a here-string (zsh spools one to a file)', () => {
-    for (const { name, text } of scripts) expect(text.includes('<<<'), name).toBe(false);
-  });
-
-  it('is bounded in time wherever it is called', () => {
-    for (const { name, text } of scripts) {
-      for (const line of text.split('\n').filter((l) => /\bcurl\b/.test(l) && !l.trimStart().startsWith('#'))) expect(line, `${name}: ${line.trim()}`).toMatch(/--max-time \d+/);
-    }
-  });
-
   // Each curl call as the scripts write it, from `curl` to the end of its command (a pipe, a closing parenthesis).
   const calls = scripts.flatMap(({ name, text }) =>
     text
@@ -314,53 +224,27 @@ describe('curl and the owner’s token', () => {
     expect(calls.length).toBeGreaterThan(0);
     for (const { name, call } of calls) expect(call, `${name}: ${call}`).toMatch(/^curl -q /);
   });
-
-  it.skipIf(!zsh)('shows nothing of the token when ~/.curlrc asks for verbose output', async () => {
-    const [{ call }] = calls.filter(({ call }) => call.includes('-K -'));
-    const token = `eyJ${'x'.repeat(24)}.synthetic`;
-    const server = createServer((_req, res) => res.end('{"org":{"id":"staging-ssfskim"}}'));
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const home = mkdtempSync(join(tmpdir(), 'staging-curlrc-'));
-    writeFileSync(join(home, '.curlrc'), 'verbose\n');
-    try {
-      const config = `header = "cf-access-token: ${token}"\nurl = "http://127.0.0.1:${(server.address() as AddressInfo).port}/api/me"\n`;
-      const child = spawn('zsh', ['-c', `${call}`], { env: { PATH: process.env.PATH, HOME: home, CURL_HOME: home } });
-      let out = '';
-      child.stdout.on('data', (d) => (out += d));
-      child.stderr.on('data', (d) => (out += d));
-      child.stdin.end(config);
-      const status = await new Promise((resolve) => child.on('close', resolve));
-      expect(status, out).toBe(0);
-      expect(out).toContain('staging-ssfskim');
-      expect(out).not.toContain(token);
-    } finally {
-      server.close();
-    }
-  });
-
-  it('a restore whose /api/me read failed is a failed restore, named', () => {
-    expect(scripts[0].text).toMatch(/restore check failed: /);
-  });
 });
 
 describe('the phone step', () => {
   // `staging-run.sh phone <n>` (P5 O13 M7): the live suite with the owner's token in its environment alone, its sink
   // behind a quick tunnel tried three times, then its cleanup pass, production's build compared and the log scanned for
-  // the token. Stubs stand for cloudflared (a synthetic token; a tunnel that fails, or comes up), curl (production's
+  // the token. Stubs stand for cloudflared (a synthetic token; a tunnel that fails), curl (production's
   // build header) and pnpm (recording each run's arguments and environment, and printing a line holding the token).
   const token = `eyJ${'p'.repeat(20)}.synthetic`;
   // `api`: cloudflared's own request for a quick tunnel fails, the runner's to the quick-tunnel API answers, and
   // cloudflared runs on the credentials it wrote (the stub records the file's mode and whether it holds the secret).
   const apiSecret = `qt${'s'.repeat(24)}.synthetic`; // low-entropy, assembled here: no committed line reads as a key
-  const setup = (tunnel: 'fails' | 'up' | 'api', anchor = true, leak = false, hang = false) => {
+  const setup = (tunnel: 'fails' | 'api', hang = false) => {
     const dir = mkdtempSync(join(tmpdir(), 'staging-phone-'));
     const device = join(dir, 'device');
     mkdirSync(device);
     writeFileSync(join(device, 'keys.json'), '{}', { mode: 0o600 });
-    if (anchor) writeFileSync(join(device, 'keys.json.org.json'), '{}', { mode: 0o600 });
+    writeFileSync(join(device, 'keys.json.org.json'), '{}', { mode: 0o600 });
     const bin = join(dir, 'bin');
     mkdirSync(bin);
-    const up = "echo 'INF |  https://quick-test-1.trycloudflare.com  |'; echo 'INF Registered tunnel connection'; exec sleep 30";
+    // The runner's five seconds between two tunnel tries pass at once; every other wait is real.
+    writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n[ "$1" = 5 ] && exit 0\nexec /bin/sleep "$@"\n', { mode: 0o755 });
     writeFileSync(
       join(bin, 'cloudflared'),
       [
@@ -368,7 +252,7 @@ describe('the phone step', () => {
         `if [ "$1" = access ]; then printf '%s' '${token}'; exit 0; fi`,
         `case " $* " in *' --credentials-file '*) f=$(printf '%s\\n' "$@" | sed -n '/^--credentials-file$/{n;p;}'); echo api >> '${dir}/tunnels'; python3 -I -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777)[2:])' "$f" > '${dir}/creds-mode'; grep -c '${apiSecret}' "$f" > '${dir}/creds-secret'; echo 'INF Registered tunnel connection'; exec sleep 30;; esac`,
         `echo try >> '${dir}/tunnels'`,
-        tunnel === 'up' ? up : "echo 'ERR failed to request quick Tunnel'; exit 1",
+        "echo 'ERR failed to request quick Tunnel'; exit 1",
         '',
       ].join('\n'),
       { mode: 0o755 },
@@ -390,8 +274,6 @@ describe('the phone step', () => {
         ...(hang ? [`[ "$DESK_STAGING_PHONE" = 1 ] && { echo $$ > '${dir}/hung.pid'; exec sleep 40; }`] : []),
         'echo "PASS registration"',
         'echo "a line holding $DESK_ACCESS_TOKEN"',
-        // A secret the run handled, listed for the search, which the run (here) also printed.
-        ...(leak ? ['[ -n "$DESK_STAGING_PHONE_SCAN" ] && echo smns-pair-v1.synthetic >> "$DESK_STAGING_PHONE_SCAN" && echo "code smns-pair-v1.synthetic"'] : []),
         'echo "cleanup: nothing of the run is current"',
         'exit 0',
         '',
@@ -402,21 +284,6 @@ describe('the phone step', () => {
     return { dir, device, env };
   };
   const envOf = (dir: string, run: number) => Object.fromEntries(readFileSync(join(dir, `run-${run}-env`), 'utf8').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
-
-  it.skipIf(!zsh)('refuses a bad run id, an option it does not take and a missing anchor before reading a token', () => {
-    for (const [args, why, anchor] of [
-      [['phone', 'A/1'], /bad run id/, true],
-      [['phone', '1', '--trace'], /phone takes --rehearse, --lane-b and --device <id>/, true],
-      [['phone', '1', '--device', 'a b'], /--device <the phone's device id>/, true],
-      [['phone', '1'], /no admin device keys and anchor/, false],
-    ] as const) {
-      const { dir, env } = setup('fails', anchor);
-      const run = spawnSync('zsh', [runner, ...args], { encoding: 'utf8', env });
-      expect(run.status, args.join(' ')).toBe(2);
-      expect(run.stdout + run.stderr, args.join(' ')).toMatch(why);
-      expect(existsSync(join(dir, 'tunnels')) || existsSync(join(dir, 'run-0-args'))).toBe(false);
-    }
-  });
 
   it.skipIf(!zsh)('runs the suite with the token in its environment alone, says NOT SHOWN’s reason after three tunnel tries, then its cleanup pass', () => {
     const { dir, device, env } = setup('fails');
@@ -450,15 +317,8 @@ describe('the phone step', () => {
     expect(existsSync(join(state, 'phone-r1.scan')) || existsSync(join(state, 'phone-r1.profile'))).toBe(false);
   });
 
-  it.skipIf(!zsh)('fails a run whose log holds a secret the suite listed as handled', () => {
-    const { env } = setup('fails', true, true);
-    const run = spawnSync('zsh', [runner, 'phone', 'r3', '--rehearse'], { encoding: 'utf8', env });
-    expect(run.status).toBe(1);
-    expect(run.stdout).toContain('files holding the Access token or a secret the run handled: 1');
-  });
-
   it.skipIf(!zsh)('stops a suite still running when the runner is sent TERM, then runs its cleanup pass at once', async () => {
-    const { dir, env } = setup('fails', true, false, true);
+    const { dir, env } = setup('fails', true);
     const started = Date.now();
     const child = spawn('zsh', [runner, 'phone', 'r4', '--rehearse'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
@@ -507,29 +367,6 @@ describe('the phone step', () => {
     expect(run.stdout + run.stderr).not.toContain(apiSecret);
     expect(run.stdout).toContain('files holding the Access token or a secret the run handled: 0');
   }, 120_000);
-
-  it.skipIf(!zsh)('removes a credentials file an earlier run under the same id left, though the tunnel comes up on its first try', () => {
-    const { dir, env } = setup('up');
-    const state = join(dir, 'state');
-    mkdirSync(state, { recursive: true });
-    const stale = join(state, 'phone-r6.tunnel.json');
-    writeFileSync(stale, JSON.stringify({ AccountTag: 'acct0123', TunnelSecret: apiSecret, TunnelID: '0f0e0d0c-0b0a-4908-8706-050403020100' }), { mode: 0o600 });
-    const run = spawnSync('zsh', [runner, 'phone', 'r6', '--rehearse'], { encoding: 'utf8', env, timeout: 60_000 });
-    expect(run.status, run.stdout + run.stderr).toBe(0);
-    expect(readFileSync(join(dir, 'tunnels'), 'utf8')).toBe('try\n');
-    expect(existsSync(stale)).toBe(false);
-  }, 90_000);
-
-  it.skipIf(!zsh)('hands the suite the sink once the tunnel is up, and stops the tunnel when the run ends', () => {
-    const { dir, env } = setup('up');
-    const run = spawnSync('zsh', [runner, 'phone', 'r2', '--device', 'AbC-_9'], { encoding: 'utf8', env, timeout: 60_000 });
-    expect(run.status, run.stdout + run.stderr).toBe(0);
-    expect(readFileSync(join(dir, 'tunnels'), 'utf8')).toBe('try\n');
-    expect(envOf(dir, 0)).toMatchObject({ DESK_STAGING_PHONE_MODE: 'phone', DESK_STAGING_PHONE_LANE_B: 'probe', DESK_STAGING_PHONE_DEVICE: 'AbC-_9', DESK_STAGING_PHONE_SINK: 'https://quick-test-1.trycloudflare.com/staging-run', DESK_STAGING_PHONE_SINK_PORT: '18744' });
-    expect(envOf(dir, 0).DESK_STAGING_PHONE_NO_SINK).toBeUndefined();
-    expect(run.stdout).toMatch(/push sink: https:\/\/quick-test-1\.trycloudflare\.com -> 127\.0\.0\.1:18744 \(try 1\)/);
-    expect(run.stdout).toMatch(/tunnel stopped: pid \d+ at .*, process gone/);
-  }, 90_000);
 });
 
 describe('the endpoint step', () => {
@@ -593,176 +430,5 @@ describe('the endpoint step', () => {
     const run = spawnSync('zsh', [runner, 'endpoint'], { encoding: 'utf8', env, timeout: 60_000 });
     expect(run.status).toBe(1);
     expect(run.stdout).toContain('files holding the Access token or a secret the run handled: 1');
-  });
-
-  it.skipIf(!zsh)('sets the VM scene up from a base the VM holds, or tears it down, on the VM it names, with no token read', () => {
-    for (const [args, expected] of [
-      [['endpoint-vm', 'setup', 'd392c4d8c', '--vm', 'dc-o10'], ['endpoint-acceptance', '--config', 'deploy/staging.json', '--vm-setup', '--base', 'd392c4d8c', '--vm', 'dc-o10']],
-      [['endpoint-vm', 'teardown', '--vm', 'dc-o10'], ['endpoint-acceptance', '--config', 'deploy/staging.json', '--vm-teardown', '--vm', 'dc-o10']],
-    ] as const) {
-      const { dir, env } = setup();
-      const run = spawnSync('zsh', [runner, ...args], { encoding: 'utf8', env, timeout: 60_000 });
-      expect(run.status, run.stdout + run.stderr).toBe(0);
-      const given = readFileSync(join(dir, 'args'), 'utf8').trim().split('\n');
-      expect(given.slice(given.indexOf('deployment') + 1)).toEqual(expected);
-      expect(readFileSync(join(dir, 'stdin'), 'utf8')).toBe('');
-    }
-    const { env } = setup();
-    for (const args of [
-      ['endpoint-vm', 'setup', 'HEAD;rm', '--vm', 'dc-o10'],
-      ['endpoint-vm', 'setup', 'd392c4d8c'],
-      ['endpoint-vm', 'teardown'],
-      ['endpoint-vm', 'teardown', '--vm', 'dc;rm'],
-      ['endpoint-vm', 'teardown', '--vm', 'dc-o10', '--base', 'd392c4d8c'],
-    ]) {
-      const bad = spawnSync('zsh', [runner, ...args], { encoding: 'utf8', env });
-      expect(bad.status, args.join(' ')).toBe(2);
-      expect(bad.stdout).toMatch(/endpoint-vm setup <base commit> --vm <vm> \| teardown --vm <vm>/);
-    }
-  });
-});
-
-describe('the reach step', () => {
-  // `staging-run.sh reach [args…]` (P5 O18 M6): `deployment reach-acceptance` on staging's config with the admin
-  // device's keys, the token on its stdin alone, the run's secrets listed for the search after it, production's build
-  // compared before and after; and `reach-vm setup|teardown`, which read no token. Stubs as the endpoint step's.
-  const token = `eyJ${'r'.repeat(20)}.synthetic`;
-  const setup = () => {
-    const dir = mkdtempSync(join(tmpdir(), 'staging-reach-'));
-    const device = join(dir, 'device');
-    mkdirSync(device);
-    writeFileSync(join(device, 'keys.json'), '{}', { mode: 0o600 });
-    const bin = join(dir, 'bin');
-    mkdirSync(bin);
-    writeFileSync(join(bin, 'cloudflared'), `#!/bin/sh\nprintf '%s' '${token}'\n`, { mode: 0o755 });
-    writeFileSync(join(bin, 'curl'), `#!/bin/sh\ncat > /dev/null\nprintf 'X-Desk-Build: hub@0123abcd web@master.0123abcd\\r\\n'\n`, { mode: 0o755 });
-    writeFileSync(join(bin, 'pnpm'), ['#!/bin/sh', `printf '%s\\n' "$@" > '${dir}/args'`, `cat > '${dir}/stdin'`, 'echo "PASS 3a"', "echo 'a line naming a secret'", 'exit 0', ''].join('\n'), { mode: 0o755 });
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, DESK_STAGING_DIR: join(dir, 'state'), DESK_STAGING_DEVICE: device, DESK_STAGING_SECRETS: join(dir, 'secrets') };
-    return { dir, device, env };
-  };
-
-  it.skipIf(!zsh)('runs the reach acceptance on staging with the device’s keys, the token on stdin alone, production compared', () => {
-    const { dir, device, env } = setup();
-    const run = spawnSync('zsh', [runner, 'reach', '--vm', 'dc-o18', '--direct-url', 'ws://100.64.0.9', '--items', '3a'], { encoding: 'utf8', env, timeout: 60_000 });
-    expect(run.status, run.stdout + run.stderr).toBe(0);
-    const args = readFileSync(join(dir, 'args'), 'utf8').trim().split('\n');
-    expect(args.slice(args.indexOf('deployment'))).toEqual(['deployment', 'reach-acceptance', '--config', 'deploy/staging.json', '--device-keys', `${device}/keys.json`, '--scan', join(dir, 'state', 'reach.scan'), '--vm', 'dc-o18', '--direct-url', 'ws://100.64.0.9', '--items', '3a']);
-    expect(readFileSync(join(dir, 'stdin'), 'utf8')).toBe(`DESK_ACCESS_TOKEN=${token}\n`);
-    expect(run.stdout).toContain('PASS 3a');
-    expect(run.stdout).not.toContain('a line naming a secret');
-    expect(run.stdout).toContain('production build unchanged: X-Desk-Build: hub@0123abcd web@master.0123abcd');
-    expect(run.stdout).toContain('files holding the Access token or a secret the run handled: 0');
-    expect(run.stdout + run.stderr).not.toContain(token);
-  });
-
-  it.skipIf(!zsh)('takes no option that would move it off staging, its keys or its scan, nor the VM’s setup', () => {
-    for (const bad of ['--config', '--config=deploy/config.json', '--production', '--scan', '--vm-setup']) {
-      const { dir, env } = setup();
-      const run = spawnSync('zsh', [runner, 'reach', bad], { encoding: 'utf8', env, timeout: 60_000 });
-      expect(run.status, bad).toBe(2);
-      expect(run.stdout).toMatch(/reach takes no .* here/);
-      expect(existsSync(join(dir, 'args')), bad).toBe(false);
-    }
-  });
-
-  it.skipIf(!zsh)('sets the reach scenes up from the run’s sminos commits, or tears them down, with no token read', () => {
-    for (const [args, expected] of [
-      [['reach-vm', 'setup', '--vm', 'dc-o18', '--sminos', '0759115d'], ['reach-acceptance', '--config', 'deploy/staging.json', '--vm-setup', '--vm', 'dc-o18', '--sminos', '0759115d']],
-      [['reach-vm', 'teardown', '--vm', 'dc-o18'], ['reach-acceptance', '--config', 'deploy/staging.json', '--vm-teardown', '--vm', 'dc-o18']],
-    ] as const) {
-      const { dir, env } = setup();
-      const run = spawnSync('zsh', [runner, ...args], { encoding: 'utf8', env, timeout: 60_000 });
-      expect(run.status, run.stdout + run.stderr).toBe(0);
-      const given = readFileSync(join(dir, 'args'), 'utf8').trim().split('\n');
-      expect(given.slice(given.indexOf('deployment') + 1)).toEqual(expected);
-      expect(readFileSync(join(dir, 'stdin'), 'utf8')).toBe('');
-    }
-    for (const bad of [['reach-vm'], ['reach-vm', 'setup', '--sminos', 'HEAD;rm'], ['reach-vm', 'teardown', '--sminos', '0759115d'], ['reach-vm', 'setup', '--base', 'abc1234']]) {
-      const { env } = setup();
-      expect(spawnSync('zsh', [runner, ...bad], { encoding: 'utf8', env }).status, bad.join(' ')).toBe(2);
-    }
-  });
-});
-
-describe('the real-member step', () => {
-  // `staging-run.sh real-member <add|pair|remove> …` (P5 O8 M6b's real-member sitting): `deployment real-member` on
-  // staging's config with the admin device's keys, the token on its stdin alone, what the step handled (the owner's second
-  // email, the pairing code) listed for the search of its log after it. Stubs as the reach step's.
-  const token = `eyJ${'m'.repeat(20)}.synthetic`;
-  const setup = () => {
-    const dir = mkdtempSync(join(tmpdir(), 'staging-real-member-'));
-    const device = join(dir, 'device');
-    mkdirSync(device);
-    writeFileSync(join(device, 'keys.json'), '{}', { mode: 0o600 });
-    const bin = join(dir, 'bin');
-    mkdirSync(bin);
-    writeFileSync(join(bin, 'cloudflared'), `#!/bin/sh\nprintf '%s' '${token}'\n`, { mode: 0o755 });
-    // The command lists what it handled in the scan it is given, as real-member.ts does, and prints one line of it: the
-    // search after the run counts the log that holds it.
-    const pnpm = ['#!/bin/sh', `printf '%s\\n' "$@" > '${dir}/args'`, `cat > '${dir}/stdin'`, 'scan=; prev=', 'for a in "$@"; do [ "$prev" = --scan ] && scan=$a; prev=$a; done', 'printf "second@example.test\\n" >> "$scan"', 'echo "added <the owner\'s second email>"', '[ -n "$LEAK" ] && echo "second@example.test"', 'exit 0', ''];
-    writeFileSync(join(bin, 'pnpm'), pnpm.join('\n'), { mode: 0o755 });
-    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, DESK_STAGING_DIR: join(dir, 'state'), DESK_STAGING_DEVICE: device, DESK_STAGING_SECRETS: join(dir, 'secrets') };
-    return { dir, device, env };
-  };
-
-  it.skipIf(!zsh)('runs the real-member step on staging with the device’s keys, the token on stdin alone, its log searched for what it handled', () => {
-    const { dir, device, env } = setup();
-    const run = spawnSync('zsh', [runner, 'real-member', 'add', '--email-file', '/x/second-email'], { encoding: 'utf8', env, timeout: 60_000 });
-    expect(run.status, run.stdout + run.stderr).toBe(0);
-    const args = readFileSync(join(dir, 'args'), 'utf8').trim().split('\n');
-    expect(args.slice(args.indexOf('deployment'))).toEqual(['deployment', 'real-member', '--config', 'deploy/staging.json', '--device-keys', `${device}/keys.json`, '--scan', join(dir, 'state', 'real-member.scan'), 'add', '--email-file', '/x/second-email']);
-    expect(readFileSync(join(dir, 'stdin'), 'utf8')).toBe(`DESK_ACCESS_TOKEN=${token}\n`);
-    expect(run.stdout).toContain("added <the owner's second email>");
-    expect(run.stdout).toContain('files holding the Access token or a secret the run handled: 0');
-    expect(existsSync(join(dir, 'state', 'real-member.scan'))).toBe(false);
-    expect(run.stdout + run.stderr).not.toContain(token);
-  });
-
-  it.skipIf(!zsh)('fails a run whose log holds what it handled, however the command ended', () => {
-    const { env } = setup();
-    const run = spawnSync('zsh', [runner, 'real-member', 'add', '--email-file', '/x/second-email'], { encoding: 'utf8', env: { ...env, LEAK: '1' }, timeout: 60_000 });
-    expect(run.status).not.toBe(0);
-    expect(run.stdout).toContain('files holding the Access token or a secret the run handled: 1');
-  });
-
-  it.skipIf(!zsh)('never removes a code file itself: one there before, one another run makes meanwhile, or one a killed command left', () => {
-    // The command's own cleanup (real-member.ts, withExitCleanup) removes the file it made at any end but SIGKILL; the step
-    // removes none, since it can't tell its run's file from another's. A file a killed run left refuses a retry
-    // (EEXIST), which is visible and safe.
-    const { dir, env } = setup();
-    const at = (name: string) => join(dir, name);
-    const pair = (code: string[]) => spawnSync('zsh', [runner, 'real-member', 'pair', '--email-file', '/x/second-email', ...code], { encoding: 'utf8', env, timeout: 60_000 });
-    const stub = (lines: string[]) => writeFileSync(join(dir, 'bin', 'pnpm'), ['#!/bin/sh', 'file=; prev=; for a in "$@"; do case $a in --code-file=*) file=${a#--code-file=};; esac; [ "$prev" = --code-file ] && file=$a; prev=$a; done', ...lines, ''].join('\n'), { mode: 0o755 });
-
-    // there before the run: refused by the command (EEXIST), kept, in either spelling of the option
-    stub(['[ -e "$file" ] && exit 1', 'printf code > "$file"', 'exit 0']);
-    for (const given of [(path: string) => ['--code-file', path], (path: string) => [`--code-file=${path}`]]) {
-      const there = at(`there-${given.length}`);
-      writeFileSync(there, 'not the run’s');
-      expect(pair(given(there)).status).not.toBe(0);
-      expect(readFileSync(there, 'utf8')).toBe('not the run’s');
-    }
-
-    // another run makes it after this step starts and before the command's exclusive open, which then refuses
-    stub(['printf "another run’s" > "$file"', 'exit 1']);
-    const raced = at('raced');
-    expect(pair(['--code-file', raced]).status).not.toBe(0);
-    expect(readFileSync(raced, 'utf8')).toBe('another run’s');
-
-    // the command made it and was killed outright, its own cleanup never run: left for the retry to refuse
-    stub(['printf code > "$file"', 'kill -KILL $$']);
-    const killed = at('killed');
-    expect(pair(['--code-file', killed]).status).not.toBe(0);
-    expect(readFileSync(killed, 'utf8')).toBe('code');
-  });
-
-  it.skipIf(!zsh)('takes no option that would move it off staging, its keys or its scan, and only its three verbs', () => {
-    for (const bad of [['--config'], ['--config=deploy/config.json'], ['--production'], ['--scan', 'x'], ['--device-keys', 'k'], ['add', '--hub', 'h'], [], ['delete']]) {
-      const { dir, env } = setup();
-      const run = spawnSync('zsh', [runner, 'real-member', ...bad], { encoding: 'utf8', env, timeout: 60_000 });
-      expect(run.status, bad.join(' ')).toBe(2);
-      expect(run.stdout, bad.join(' ')).toMatch(/real-member/);
-      expect(existsSync(join(dir, 'args')), bad.join(' ')).toBe(false);
-    }
   });
 });

@@ -3,9 +3,9 @@
 // turns it about its centre); every gesture reads boxes the overlay measured and returns the boxes or values to write.
 // Written for this model with react-moveable's MIT approach to rotated resizing in mind (the parent's Decision Log 15).
 //
-// - Rotated boxes: corners, bounds, hit tests in the element's own frame.
+// - Rotated boxes: their corners.
 // - Transforms: the rotation read and composed with the element's other transforms in the dialect's order
-//   (translate, rotate, scale, skew; each once), a translate read in px.
+//   (translate, rotate, scale, skew; each once).
 // - Resize from any of eight handles: the pointer's movement taken into the element's own axes, Shift keeping the
 //   aspect, Alt from the centre, the opposite edge or corner held where it is on the slide.
 // - Rotate from the handle: the angle about the centre, Shift by 15°.
@@ -58,23 +58,6 @@ export function corners(b: Box, deg: number): Pt[] {
     const v = turn({ x: p.x - c.x, y: p.y - c.y }, deg);
     return { x: c.x + v.x, y: c.y + v.y };
   });
-}
-
-/** The axis-aligned bounds of a turned box. */
-export function rotatedBounds(b: Box, deg: number): Box {
-  if (deg % 360 === 0) return { ...b };
-  const ps = corners(b, deg);
-  const xs = ps.map((p) => p.x);
-  const ys = ps.map((p) => p.y);
-  const [x, y] = [Math.min(...xs), Math.min(...ys)];
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
-}
-
-/** Whether `p` falls inside the box as it is drawn turned. */
-export function hitTest(b: Box, deg: number, p: Pt): boolean {
-  const c = centreOf(b);
-  const v = turn({ x: p.x - c.x, y: p.y - c.y }, -deg);
-  return Math.abs(v.x) <= b.w / 2 && Math.abs(v.y) <= b.h / 2;
 }
 
 export function intersects(a: Box, b: Box): boolean {
@@ -171,20 +154,6 @@ const lengthOf = (text: string | undefined, size: number): number => {
 export function transformFallback(transform: string | undefined): string | null {
   const m = /^var\(\s*--[A-Za-z0-9_-]+\s*,\s*([\s\S]+)\)$/.exec(transform?.trim() ?? '');
   return m ? m[1]!.trim() : null;
-}
-
-/** The px a transform's translate moves a box of `w` × `h` (a token or calc reads as 0). */
-export function translateOf(transform: string | undefined, w: number, h: number): [number, number] {
-  let [dx, dy] = [0, 0];
-  for (const f of fnsOf(transform)) {
-    if (f.key === 'translate') {
-      const [a, b] = f.args.split(',');
-      dx += lengthOf(a, w);
-      dy += lengthOf(b, h);
-    } else if (f.key === 'translatex') dx += lengthOf(f.args, w);
-    else if (f.key === 'translatey') dy += lengthOf(f.args, h);
-  }
-  return [dx, dy];
 }
 
 // ---------------------------------------------------------------- resize

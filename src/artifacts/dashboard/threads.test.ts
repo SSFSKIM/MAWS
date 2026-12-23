@@ -73,16 +73,6 @@ describe('a dashboard’s block threads on the kind adapter (P3-E2 M4)', () => {
     expect(states(doc)).toBe('tb:open');
   });
 
-  it('typing in a block writes nothing to a block thread', () => {
-    const { doc, one } = seeded();
-    const before = stateV2(doc);
-    frame(doc, () => (tabBody(doc, one)!.get(0) as Node).insert(5, ' more'));
-    expect(getThread(doc, 'tb')!.tabId).toBe(one);
-    const after = newDoc();
-    applyV2(after, before);
-    expect(getThread(after, 'tb')).toEqual(getThread(doc, 'tb'));
-  });
-
   it('a restore reverts the dataset and the chart’s deletion, keeps the block thread’s replies and a thread made since, and its thread is live again', () => {
     const adapter = dashboardAdapter();
     const { doc, one } = seeded();

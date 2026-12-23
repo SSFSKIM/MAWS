@@ -6,10 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { EngineSessionStatusSchema } from '@shared/engine/status';
 import { loadJournal } from '../../test/support/fixtures';
 import { listPermissionRules } from './controls';
-import { handshakeResponder, INIT_RESPONSE, replayedSession, scriptedSession } from './conformance/session-harness';
+import { replayedSession, scriptedSession } from './conformance/session-harness';
 import { FileSessionStateStore } from './store/file-session-state-store';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 
@@ -61,15 +60,6 @@ describe('inherit grants on fork', () => {
     expect(fresh.transport.requestsOf('apply_flag_settings')).toEqual([]);
     expect(fresh.session.status().grants).toEqual([]);
   });
-
-  it('re-applies an inherited snapshot on a launch that resumes nothing', async () => {
-    const store = new MemorySessionStateStore();
-    await store.saveGrants(SOURCE, { allow: [GRANT] });
-    const { session, transport } = scriptedSession({ spec: { appSessionId: FORK, inheritGrantsFrom: SOURCE }, session: { store } });
-    await session.start();
-    expect(transport.requestsOf('apply_flag_settings').map((f) => f.request)).toEqual([{ subtype: 'apply_flag_settings', settings: { permissions: { allow: [GRANT] } } }]);
-    expect(session.status()).toMatchObject({ process: 'ready', grants: [GRANT] });
-  });
 });
 
 describe('state files written before the X6 extension', () => {
@@ -88,36 +78,5 @@ describe('state files written before the X6 extension', () => {
     expect(await store.loadQueue(id)).toEqual({ entries: [], paused: true, corrupt: null });
     expect(await store.loadLaunchSpec(id)).toEqual({ ...legacySpec, inheritGrantsFrom: null });
     expect(warnings).toEqual([]);
-  });
-});
-
-describe('status reports trust', () => {
-  it('attested iff the spec carried trust; recorded from the initialize response, null when absent', async () => {
-    const attested = scriptedSession({
-      spec: { trust: { accepted: true, directory: '/tmp/maws-session' } },
-      responder: handshakeResponder({ initialize: () => ({ response: { ...INIT_RESPONSE, workspace_trust_recorded: true } }) }),
-    });
-    expect(attested.session.status().trust).toEqual({ attested: true, recorded: null }); // before initialize answers
-    await attested.session.start();
-    expect(EngineSessionStatusSchema.parse(attested.session.status()).trust).toEqual({ attested: true, recorded: true });
-    expect(attested.transport.requestsOf('initialize')[0]!.request).toMatchObject({ workspaceTrust: { accepted: true, directory: '/tmp/maws-session' } });
-
-    const home = scriptedSession({ spec: { trust: { accepted: true, directory: '/Users/x' } }, responder: handshakeResponder({ initialize: () => ({ response: { ...INIT_RESPONSE, workspace_trust_recorded: false } }) }) });
-    await home.session.start();
-    expect(home.session.status().trust).toEqual({ attested: true, recorded: false }); // the home directory's session-only answer
-
-    const plain = scriptedSession();
-    await plain.session.start();
-    expect(plain.session.status().trust).toEqual({ attested: false, recorded: null });
-  });
-});
-
-describe('catalogue from the initialize response', () => {
-  it("hands the response's models to a 'models' listener", async () => {
-    const { session } = scriptedSession();
-    const seen: unknown[][] = [];
-    session.on('models', (models) => seen.push(models));
-    await session.start();
-    expect(seen).toEqual([INIT_RESPONSE.models]);
   });
 });

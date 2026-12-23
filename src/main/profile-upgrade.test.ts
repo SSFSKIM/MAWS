@@ -4,8 +4,7 @@
 // on the index's version) and the spine's snapshot of the sessions. Every value and every row is still there with its id
 // and times, nothing re-indexed, and each file holds exactly its owner's data. P5 O15 M1
 // (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): main no longer runs that start (the embedded shape is
-// gone), so the first case calls the services' `openSpineData` directly, as `mawsd`'s spine does; which process owns the
-// data is src/main/profile-upgrade-mawsd.test.ts's.
+// gone), so the first case calls the services' `openSpineData` directly, as `mawsd`'s spine does.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';

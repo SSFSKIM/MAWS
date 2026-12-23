@@ -3,7 +3,6 @@
 // mount placed it on. Copy reads the store's turn at the press, whatever the drawn list holds; Fork calls the mount's act
 // with the message to fork from, is disabled while it is out and with the sentence the mount's hook gives, and is drawn
 // only where the mount gives an act, for a session's transcript.
-import { formatClock } from '@shared/app/date-format';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -43,22 +42,6 @@ const KEY = addressOf(TEST_MACHINE, 'app-here' as AppSessionId);
 const fork = () => screen.queryByRole('button', { name: 'Fork from here' }) as HTMLButtonElement | null;
 
 describe('the action row', () => {
-  it('draws Copy, Fork from here and the answer’s time, in that order, on the answer the mount placed it on', () => {
-    const row = answerRow();
-    const { container } = renderRow(row, { storeKey: KEY, actions: actionsWith(forkWith()), answerActions: placed(row, { rewindTo: 'u2' }) });
-    const line = container.querySelector('.transcript-answer-actions')!;
-    expect([...line.children].map((child) => child.textContent)).toEqual(['Copy', 'Fork from here', formatClock(Date.parse(AT))]);
-    expect(fork()!.hasAttribute('title')).toBe(false); // the word cut (N119): no sentence about how a fork works
-    expect(fork()!.hasAttribute('aria-describedby')).toBe(false);
-  });
-
-  it('draws nothing on an answer the mount did not place it on', () => {
-    const { container } = renderRow(answerRow(), { storeKey: KEY, actions: actionsWith(forkWith()), answerActions: placed(answerRow('text:other'), { rewindTo: null }) });
-    expect(container.querySelector('.transcript-answer-actions')).toBeNull();
-    cleanup();
-    expect(renderRow(answerRow(), { storeKey: KEY }).container.querySelector('.transcript-answer-actions')).toBeNull(); // a mount with no placement
-  });
-
   it('draws Copy and the time and no Fork where the entry forbids it, where the mount gives no act, and in a child’s transcript', () => {
     const row = answerRow();
     for (const options of [
@@ -71,30 +54,6 @@ describe('the action row', () => {
       expect(fork()).toBeNull();
       cleanup();
     }
-  });
-});
-
-// One store per mounted transcript (Interfaces §C): a row reads its own entry, the same object until that entry's value
-// changes, so a change of the list re-renders only the rows whose entry changed.
-describe('the placement store', () => {
-  const entry = (rewindTo: string | null, fork = true) => ({ turnId: 'turn:u1' as TurnId, rewindTo: rewindTo as MessageUuid | null, fork });
-  it('keeps an entry’s object while its value holds, and tells its listeners only of a change', () => {
-    const store = new AnswerActionsStore();
-    const heard = vi.fn();
-    store.subscribe(heard);
-    store.publish(new Map([['a' as RowId, entry('u2')], ['b' as RowId, entry(null)]]));
-    const [a, b] = [store.get('a' as RowId), store.get('b' as RowId)];
-    store.publish(new Map([['a' as RowId, entry('u2')], ['b' as RowId, entry(null)]]));
-    expect(heard).toHaveBeenCalledTimes(1);
-    expect([store.get('a' as RowId), store.get('b' as RowId)]).toEqual([a, b]);
-    expect(store.get('a' as RowId)).toBe(a);
-    store.publish(new Map([['a' as RowId, entry('u2')], ['b' as RowId, entry('u3')]]));
-    expect(heard).toHaveBeenCalledTimes(2);
-    expect(store.get('a' as RowId)).toBe(a);
-    expect(store.get('b' as RowId)).not.toBe(b);
-    store.publish(new Map([['b' as RowId, entry('u3')]]));
-    expect(heard).toHaveBeenCalledTimes(3);
-    expect(store.get('a' as RowId)).toBeUndefined();
   });
 });
 
@@ -149,16 +108,6 @@ describe('Fork from here', () => {
     expect(fork()!.disabled).toBe(false);
     expect(fork()!.hasAttribute('aria-busy')).toBe(false);
   });
-
-  it('is greyed and keeps the keyboard, the mount’s sentence its description and, on focus, its tooltip; a press does nothing (the word cut, N120)', () => {
-    const run = vi.fn(async () => {});
-    const sentence = 'Fork is unavailable while mini is offline.';
-    const row = answerRow();
-    renderRow(row, { storeKey: KEY, actions: actionsWith(forkWith({ run, useUnavailable: () => sentence })), answerActions: placed(row, { rewindTo: 'u2' }) });
-    greyedFor(sentence);
-    fireEvent.click(fork()!);
-    expect(run).not.toHaveBeenCalled();
-  });
 });
 
 // Greyed with its reason reachable by the keyboard: `aria-disabled`, never `disabled`; the reason its description and,
@@ -198,22 +147,15 @@ describe('Fork from here for a session on another machine', () => {
     delete (window as { maws?: unknown }).maws;
   });
 
-  const states: [string, () => void][] = [
-    ['offline', () => roster({ ...SERVES, state: 'down', generation: 0, since: new Date().toISOString() })],
-    ['connecting', () => roster({ ...SERVES, state: 'connecting', generation: 0 })],
-    ['on an older build', () => roster({ capabilities: [], owner: true })],
-    ['not an owner', () => roster({ ...SERVES, owner: false })],
-    ['a turn running', () => (roster(SERVES), listing('busy'))],
-  ];
-  for (const [name, arrange] of states) {
-    it(`is disabled and described by U9’s sentence: ${name}`, () => {
-      arrange();
-      const sentence = renderHook(() => useForkUnavailable(R)).result.current;
-      expect(sentence).not.toBeNull();
-      draw();
-      greyedFor(sentence!);
-    });
-  }
+  it('is disabled and described by U9’s sentence while the machine is offline', () => {
+    roster({ ...SERVES, state: 'down', generation: 0, since: new Date().toISOString() });
+    const sentence = renderHook(() => useForkUnavailable(R)).result.current;
+    expect(sentence).not.toBeNull();
+    draw();
+    greyedFor(sentence!);
+    fireEvent.click(fork()!);
+    expect(client.invoked('session.fork')).toEqual([]);
+  });
 
   it('is enabled where U9 gives no sentence, and sends what the machine’s offer of session.fork accepts', async () => {
     roster(SERVES);

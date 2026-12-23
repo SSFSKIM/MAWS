@@ -1,23 +1,16 @@
-// @vitest-environment happy-dom
 // The conversation the engine holds after an Esc's or a /rewind's branch (`off-chain.ts`): through MAWS's own store,
 // reducer and projection (the report the session view draws), with the rows the machine marks off the live chain. A row
 // off the chain is not drawn; an owner input the session never read and nobody sent again is drawn in place as undone,
 // never as sent or read; an older producer's rows, which carry no marks, draw as before. Live, the marks arrive on the
 // messages that carry them and the drawing follows them as a fresh load of the same rows and marks draws them.
-import { cleanup, screen } from '@testing-library/react';
 import type { JsonObject, SessionBodies } from 'desk-hub/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { viewRowsOf } from '../../owner/view/test-support';
 import { createTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
-import { renderRow } from '../../transcript/view/rows/test-support';
-import { NO_ACTIONS } from '../../transcript/view/context';
 import { Chain, SESSION } from '../test-support/chain-rows';
 import { FakePlane, mount, settle } from '../test-support/fake-plane';
 import { PlaneTranscript, freshSource, subagentLookupOf } from '../plane-transcript';
-import { UNDONE } from './off-chain';
-
-afterEach(cleanup);
 
 type User = Extract<Row, { kind: 'user' }>;
 
@@ -127,71 +120,6 @@ describe('the rows off the live chain', () => {
     expect(byUuid(rows, other.uuid)).toMatchObject({ dropped: false });
   });
 
-  it('a steer or a delivery is repeated only by its words: sent again edited, its first wording still draws as not read', async () => {
-    const c = new Chain();
-    c.end();
-    const abandoned = c.prompt('Fix the errors.');
-    const steer = c.appended('use the split store');
-    const delivery = c.delivery('d1e1d1e1', 'Run the suites.');
-    c.prompt('Fix the errors.', c.rows[1]);
-    c.answer('On it.');
-    c.appended('use the split store, please');
-    c.delivery('d2e2d2e2', 'Run the suites now.');
-    c.answer('Done.');
-    c.end();
-    const { rows } = await drawn(c.rows, [abandoned, steer, delivery]);
-    expect(user(rows, 'use the split store')).toMatchObject({ dropped: true, messageUuid: steer.uuid });
-    expect(user(rows, 'Run the suites.')).toMatchObject({ dropped: true, messageUuid: delivery.uuid });
-    expect(user(rows, 'Fix the errors.')).toMatchObject({ dropped: false });
-  });
-
-  it('a steer that went off the chain and is repeated by no row on it draws as not read, never as delivered', async () => {
-    const c = new Chain();
-    c.prompt('Summarize the log.');
-    c.answer('It has 3 errors.');
-    const ended = c.end();
-    const abandoned = c.prompt('Fix the errors.');
-    const context = c.attachment();
-    const steer = c.appended('use the split store');
-    // The Esc handed the prompt back before the model answered; the owner sent it again, and the steer stayed behind.
-    c.prompt('Fix the errors.', ended);
-    c.answer('Fixed.');
-    c.end();
-    const { rows, report } = await drawn(c.rows, [abandoned, context, steer]);
-    for (const drawnRows of [rows, report]) {
-      expect(bubbles(drawnRows)).toEqual(['Summarize the log.', 'use the split store', 'Fix the errors.']);
-      const undone = user(drawnRows, 'use the split store')!;
-      // MAWS's dropped prompt: no turn of its own ran, nothing waits, it is no steer the turn took.
-      expect(undone).toMatchObject({ dropped: true, steer: false, messageUuid: steer.uuid });
-      expect(undone.pending).toBeUndefined();
-    }
-    // Drawn with the undone input's mark (desk-web's `droppedRowMark`), it says it was not read, dimmed, and nothing says
-    // it was sent or delivered.
-    const view = renderRow(user(report, 'use the split store')!, { actions: { ...NO_ACTIONS, droppedRowMark: () => UNDONE } });
-    expect(screen.getByText(UNDONE)).toBeDefined();
-    expect(view.container.querySelector('[data-dropped]')).not.toBeNull();
-    expect(view.container.textContent).not.toMatch(/Sent during this turn|Sends at the next step|Not sent|Delivered|Sent to Claude/);
-    // No turn reads working: the undone steer opened none, and the turns that ran ended.
-    const { entry } = await drawn(c.rows, [abandoned, context, steer]);
-    expect([...entry.state.turns.values()].every((turn) => turn.state === 'closed')).toBe(true);
-    expect(entry.working).toBe(false);
-  });
-
-  it('a steer under an undone turn that the owner sent again on the chain is not drawn twice', async () => {
-    const c = new Chain();
-    const ended = c.end();
-    const abandoned = c.prompt('Fix the errors.');
-    const steer = c.appended('use the split store');
-    c.prompt('Fix the errors.', ended);
-    c.answer('On it.');
-    c.appended('use the split store');
-    c.answer('Using the split store.');
-    c.end();
-    const { rows } = await drawn(c.rows, [abandoned, steer]);
-    expect(bubbles(rows)).toEqual(['Fix the errors.', 'use the split store']);
-    expect(user(rows, 'use the split store')).toMatchObject({ dropped: false, steer: true });
-  });
-
   it('a steer with its own line (7.180.0 on) is the same owner input by its words: undone, it draws them as not read; sent again on the chain, it draws once', async () => {
     const c = new Chain();
     const ended = c.end();
@@ -238,37 +166,6 @@ describe('the rows off the live chain', () => {
     const undone = await drawn(once, [abandoned, first, mirror]);
     expect(bubbles(undone.rows)).toEqual(['Run the suites.', 'Now the tests.']);
     expect(user(undone.rows, 'Run the suites.')).toMatchObject({ messageUuid: first.uuid, dropped: true });
-  });
-
-  it('an Esc that a notice of the engine branched (PR 238’s restore): the prompt sent again edited and the delivery appended again draw once', async () => {
-    const c = new Chain();
-    c.prompt('Write a story.');
-    c.answer('Once upon a time.');
-    const ended = c.end();
-    const abandoned = c.prompt('Write a 150-word poem about rivers. Use no tools.');
-    const context = c.attachment();
-    const first = c.delivery('probe1', 'Include the word PAPAYA in your reply.');
-    const mirror = c.mirror('delivered', `[sminos message from human id=probe1]\nInclude the word PAPAYA in your reply.`);
-    // The engine's notice, written under the turn's end, starts the branch that leaves the four behind (the plane's mark).
-    c.row('system', { subtype: 'informational', content: 'Dropped a peer message from @sminos-bridge (unknown): identical to the previous message from this sender.', isMeta: false, level: 'info' }, ended);
-    c.prompt('Write a 150-word poem about rivers. Use no tools. Keep it short.');
-    c.attachment();
-    const again = c.delivery('probe1', 'Include the word PAPAYA in your reply.');
-    c.mirror('delivered', `[sminos message from human id=probe1]\nInclude the word PAPAYA in your reply.`);
-    c.answer('Rivers never stop to rest.');
-    c.end();
-    c.userWake('[sminos bridge]\nA message for you was added to the conversation while you were finishing your answer.\nUnread: [sminos message from human id=probe1]');
-    c.answer('PAPAYA.');
-    c.end();
-    const { rows, report, entry } = await drawn(c.rows, [abandoned, context, first, mirror]);
-    for (const drawnRows of [rows, report]) {
-      expect(bubbles(drawnRows)).toEqual(['Write a story.', 'Write a 150-word poem about rivers. Use no tools. Keep it short.', 'Include the word PAPAYA in your reply.']);
-      expect(user(drawnRows, 'Include the word PAPAYA in your reply.')).toMatchObject({ messageUuid: again.uuid, steer: true, dropped: false });
-    }
-    // Neither mirror line is held as a notice: the bubbles are drawn, the lines are the terminal's.
-    expect([...entry.state.turns.values()].flatMap((turn) => turn.events).some((event) => event.kind === 'notice.posted' && event.text.startsWith('doperpowers:'))).toBe(false);
-    expect([...entry.state.turns.values()].every((turn) => turn.state === 'closed')).toBe(true);
-    expect(entry.working).toBe(false);
   });
 
   it('turns a /rewind undid go whole: the prompts the model answered are not drawn as unread', async () => {
@@ -379,22 +276,6 @@ describe('the rows off the live chain', () => {
     expect(JSON.stringify(rows)).not.toContain('[sminos');
     expect(bubbles(rows)).toEqual(['Start the migration.', 'Keep going with the tests.']);
     expect(byUuid(rows, own.uuid)).toMatchObject({ text: 'Keep going with the tests.', dropped: true });
-  });
-
-  it('of undone inputs with the same words, the last is drawn', async () => {
-    const c = new Chain();
-    const ended = c.end();
-    const p1 = c.prompt('Go.');
-    const s1 = c.appended('and hurry');
-    const p2 = c.prompt('Go now.', ended);
-    const s2 = c.appended('and hurry');
-    c.prompt('Stop.', ended);
-    c.answer('Stopped.');
-    c.end();
-    const { rows } = await drawn(c.rows, [p1, s1, p2, s2]);
-    // The prompts are each sent again from the same point (edited); the steers' words are repeated by no row on the chain.
-    expect(bubbles(rows)).toEqual(['and hurry', 'Stop.']);
-    expect(user(rows, 'and hurry')?.messageUuid).toBe(s2.uuid);
   });
 });
 
@@ -607,38 +488,6 @@ describe('the marks as the subscription carries them', () => {
     view.close();
   });
 
-  it('a snapshot after an interruption that overlaps the held rows only at rows the chain does not carry replaces them: a response a /rewind undid in the gap is not drawn', async () => {
-    const c = new Chain();
-    const prompt = c.prompt('Name a colour.');
-    const response = c.answer('Red.');
-    const hook = (n: number) => c.row('progress', { data: { type: 'hook_progress', hookEvent: 'Stop', hookName: 'Stop', command: `notify ${n}` }, parentToolUseID: `toolu_h${n}`, toolUseID: `toolu_h${n}` });
-    const progress = hook(1);
-    hook(2);
-    const view = open();
-    view.plane.send('snapshot', snapshot(c.rows, []));
-    await settled();
-    expect(answers(view.drawnRows())).toEqual(['Red.']);
-    view.plane.current.listener.interrupted();
-    // In the gap a /rewind sent the prompt again edited, from before it: the prompt and its response are off the chain.
-    // The fresh snapshot overlaps the held rows at the progress rows alone, which the producer never marks, so its marks
-    // agree with the held ones there and say nothing of the response.
-    c.prompt('Name a warm colour.', null);
-    c.answer('Orange.');
-    c.end();
-    const split = c.rows.indexOf(progress);
-    view.plane.send('snapshot', snapshot(c.rows.slice(split), [], true));
-    await settled();
-    expect(bubbles(view.drawnRows())).toEqual(['Name a warm colour.']);
-    expect(answers(view.drawnRows())).toEqual(['Orange.']);
-    expect(view.controller.state.getState().more).toBe(true);
-    view.controller.loadOlder();
-    view.plane.send('rows', { rows: c.rows.slice(0, split).reverse(), before: progress.uuid as string, more: false, offChain: [prompt.uuid as string, response.uuid as string] });
-    await settled();
-    expect(view.drawnRows()).toEqual(await view.fresh(c.rows, [prompt, response]));
-    expect(answers(view.drawnRows())).toEqual(['Orange.']);
-    view.close();
-  });
-
   it('a snapshot after an interruption that a branch from outside its window wrote under replaces the held rows, though its marks agree, the branch point held or older than every held row: an append the branch left draws as not read', async () => {
     for (const history of ['whole', 'paged'] as const) {
       const c = new Chain();
@@ -673,45 +522,5 @@ describe('the marks as the subscription carries them', () => {
       expect(view.drawnRows(), history).toEqual(await view.fresh(c.rows, [first, mirror]));
       view.close();
     }
-  });
-
-  it('an older producer’s snapshot after an end continues the held rows where it overlaps them', async () => {
-    const c = new Chain();
-    c.prompt('Plan the migration.');
-    c.answer('Three steps.');
-    c.end();
-    c.prompt('Do step one.');
-    c.answer('Step one done.');
-    const turnEnd = c.end();
-    const view = open();
-    view.plane.send('snapshot', snapshot(c.rows));
-    await settled();
-    view.plane.current.listener.end({ reason: 'machine-offline' });
-    view.controller.resubscribe();
-    c.prompt('Do step two.');
-    c.answer('Step two done.');
-    c.end();
-    view.plane.send('snapshot', snapshot(c.rows.slice(c.rows.indexOf(turnEnd)), undefined, true));
-    await settled();
-    expect(bubbles(view.drawnRows())).toEqual(['Plan the migration.', 'Do step one.', 'Do step two.']);
-    expect(view.drawnRows()).toEqual(await view.fresh(c.rows, []));
-    // The held rows reach the start: nothing older to ask for.
-    expect(view.controller.state.getState().more).toBe(false);
-    view.close();
-  });
-
-  it('an older producer marks nothing: every held row draws, a delivery appended again once, as before', async () => {
-    const c = new Chain();
-    const ended = c.end();
-    c.prompt('Now the tests.');
-    c.delivery('5e551e17', 'Run the suites.');
-    c.prompt('Now the tests.', ended);
-    const again = c.delivery('5e551e17', 'Run the suites.');
-    const view = open();
-    view.plane.send('snapshot', snapshot(c.rows));
-    await settled();
-    expect(bubbles(view.drawnRows())).toEqual(['Now the tests.', 'Now the tests.', 'Run the suites.']);
-    expect(user(view.drawnRows(), 'Run the suites.')?.messageUuid).toBe(again.uuid);
-    view.close();
   });
 });

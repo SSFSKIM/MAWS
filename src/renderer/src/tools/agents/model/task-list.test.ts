@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionId } from '@shared/graph/ids';
 import type { PersistedTask } from '@shared/wire/store';
-import { record, status } from '../../../../../../test/support/builders';
-import { checklistOf, listIdFor, sanitiseListId } from './task-list';
+import { checklistOf, sanitiseListId } from './task-list';
 
 const task = (id: string, taskStatus: PersistedTask['status'], over: Partial<PersistedTask> = {}): PersistedTask => ({
   id, subject: `Task ${id}`, description: '', status: taskStatus, blocks: [], blockedBy: [], ...over,
@@ -13,17 +11,6 @@ describe('task list', () => {
     expect(sanitiseListId('a/b c')).toBe('a-b-c');
     expect(sanitiseListId('team_list-2')).toBe('team_list-2');
     expect(sanitiseListId('../x')).toBe('---x');
-  });
-
-  it('takes a live session’s list from the status, never a guess', () => {
-    expect(listIdFor({ ...status('A'), taskListId: 'sess 1' }, record('A'))).toEqual({ listId: 'sess-1', label: 'list' });
-    expect(listIdFor({ ...status('A'), taskListId: null }, record('A'))).toEqual({ listId: null, reason: 'no id yet' });
-  });
-
-  it('takes a disk-only session’s list from its engine session id, labelled session list', () => {
-    expect(listIdFor(null, record('A', { engineSessionId: 'e1/x' as SessionId }))).toEqual({ listId: 'e1-x', label: 'session list' });
-    expect(listIdFor(null, record('A', { engineSessionId: null }))).toEqual({ listId: null, reason: 'no session' });
-    expect(listIdFor(null, null)).toEqual({ listId: null, reason: 'no session' });
   });
 
   it('orders in-progress before pending, each in id order, and folds the completed ones', () => {

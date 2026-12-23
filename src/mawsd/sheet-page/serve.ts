@@ -277,7 +277,7 @@ export function createSheetPage(options: SheetPageOptions): SheetPage {
   // progress. A response is written in slices (respond.ts), but a slice's write completes only once the kernel takes
   // it, which a full socket allows only when a share of its send buffer is free again (on Linux a third: about a
   // megabyte on loopback). So a reading peer is seen to progress once per that much it takes, not per slice: at 10 s,
-  // about 100 KB/s, a pace no browser on loopback falls below; a test's shorter stallMs must leave its reader that room.
+  // about 100 KB/s, a pace no browser on loopback falls below.
   function watchStalls(): void {
     if (stallTimer !== null) return;
     stallTimer = setInterval(() => {

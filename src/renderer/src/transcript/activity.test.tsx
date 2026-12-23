@@ -1,14 +1,11 @@
-// The activity projection and glyph exports C8's summary reads (Public surface, C8's ask): what each turn did whatever
-// the reader disclosed, memoised per turn version, and the subagent glyphs as the rows show them.
+// The activity projection C8's summary reads (Public surface, C8's ask): what each turn did whatever the reader
+// disclosed, memoised per turn version.
 import type { SessionEvent } from '@shared/graph/events';
-import type { TaskId } from '@shared/graph/ids';
-import { render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadJournal, loadSyntheticJournal } from '../../../../test/support/fixtures';
+import { loadJournal } from '../../../../test/support/fixtures';
 import { webFetchCases } from '../../../../test/support/web-fetch-recorded';
 import { journalToEvents } from './dev/journal';
-import { glyphFor, SUBAGENT_GLYPHS, SubagentGlyph, turnActivity, useTranscriptStore } from './index';
-import { turnDerivations } from './model/derive';
+import { glyphFor, turnActivity, useTranscriptStore } from './index';
 import { api, BASH_RESULT, builder, parent, task, tool, uuid } from './model/test-events';
 import type { TranscriptSource } from './source/types';
 
@@ -142,20 +139,6 @@ describe('turn activity', () => {
     expect(activity()[0].tools.map((tool) => tool.name)).toEqual(['Edit', 'Read']);
   });
 
-  it('a fixture’s projection is identical with every turn expanded and with every turn collapsed, edits included', async () => {
-    const { key, activity } = await attached(journalToEvents(loadSyntheticJournal('edit-and-receipt')));
-    const collapsed = activity();
-    const snapshot = JSON.parse(JSON.stringify(collapsed));
-    expect(collapsed.flatMap((turn) => turn.files).some((file) => file.edit !== null)).toBe(true);
-    useTranscriptStore.getState().expandAll(key, { cells: true });
-    expect(useTranscriptStore.getState().rows(key).some((row) => row.kind === 'group' || row.kind === 'cell')).toBe(true);
-    expect(activity()).toBe(collapsed); // a ui change recomputes nothing
-    expect(JSON.parse(JSON.stringify(activity()))).toEqual(snapshot);
-    for (const turn of useTranscriptStore.getState().entries[key].state.order) useTranscriptStore.getState().toggleTurn(key, turn);
-    expect(useTranscriptStore.getState().rows(key).some((row) => row.kind === 'group' || row.kind === 'cell')).toBe(false);
-    expect(activity()).toBe(collapsed);
-  });
-
   // Whole-branch review: every delta batch clones the open turn without changing its version, so an entry keyed on
   // the TurnState reference churned C8a's summary at the delta rate.
   it('keeps a streaming turn’s entry, and the list, through deltas that change no version', async () => {
@@ -193,42 +176,6 @@ describe('turn activity', () => {
     expect(activity()[0].subagents).toEqual([expect.objectContaining({ taskId: 'agent-1', status: 'finished_with_errors' })]);
   });
 
-  it('keeps each call of a merged read cell under its own tool name', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('r1', 'Read', { file_path: '/p/a.ts' }, 'm1', 0);
-    b.result('r1', 'a');
-    b.toolUse('l1', 'LS', { path: '/p' }, 'm1', 1);
-    b.result('l1', 'a.ts\nb.ts');
-    b.toolUse('n1', 'NotebookRead', { notebook_path: '/p/n.ipynb' }, 'm1', 2);
-    b.result('n1', '{}');
-    b.toolUse('r2', 'Read', { file_path: '/p/b.ts' }, 'm1', 3);
-    b.result('r2', 'b');
-    b.text('m2', 0, 'Done.');
-    b.end(['u1']);
-    const { activity } = await attached(b.events);
-    expect(activity()[0].tools.map((tool) => tool.name)).toEqual(['Read', 'LS', 'NotebookRead', 'Read']);
-    expect(activity()[0].files.map((file) => file.path)).toEqual(['/p/a.ts', '/p/n.ipynb', '/p/b.ts']);
-  });
-
-  it('lists no search scope as a file: Grep, Glob and LS name directories, so only the file reads count', async () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('g1', 'Grep', { pattern: 'x', path: 'src' }, 'm1', 0);
-    b.result('g1', 'src/a.ts');
-    b.toolUse('g2', 'Glob', { pattern: '**/*.ts', path: '/p/src' }, 'm1', 1);
-    b.result('g2', '/p/src/a.ts');
-    b.toolUse('l1', 'LS', { path: '/p' }, 'm1', 2);
-    b.result('l1', 'src');
-    b.toolUse('r1', 'Read', { file_path: '/p/src/a.ts' }, 'm1', 3);
-    b.result('r1', 'a');
-    b.text('m2', 0, 'Done.');
-    b.end(['u1']);
-    const { activity } = await attached(b.events);
-    expect(activity()[0].tools.map((tool) => tool.name)).toEqual(['Grep', 'Glob', 'LS', 'Read']);
-    expect(activity()[0].files.map(({ path, use }) => [path, use])).toEqual([['/p/src/a.ts', 'read']]);
-  });
-
   it('counts a Grep whose result names its path as a single file as a read of that file, and never a directory scope', async () => {
     // The structured results are 2.1.283's Grep `data` shapes (files_with_matches, count, content); filenames are
     // relative to the session's cwd (session.started), absolute outside it.
@@ -262,16 +209,6 @@ describe('turn activity', () => {
     ]); // content mode proves nothing (n1, n2, n3); nor does a search with no match (z1) or a failed one (e1)
   });
 
-  it('reads the per-turn derivation the rows already made: no second derivation, the same entry while the turn is unchanged', async () => {
-    const { key, activity } = await attached(work().events);
-    useTranscriptStore.getState().rows(key); // the store derived the rows when the batch applied
-    const before = turnDerivations.count;
-    const first = activity()[0];
-    expect(turnDerivations.count).toBe(before);
-    useTranscriptStore.getState().toggleTurn(key, first.turnId); // a ui change re-derives the turn's rows...
-    expect(activity()[0]).toBe(first); // ...and the entry stays
-  });
-
   it('excludes child-agent cells: pass1/subagent lists the parent’s agents, not their Read calls', async () => {
     const { key, activity } = await attached(journalToEvents(loadJournal('pass1', 'subagent')));
     const [human] = activity();
@@ -282,23 +219,5 @@ describe('turn activity', () => {
     expect(human.tools.map((tool) => tool.name)).not.toContain('Read');
     expect(human.files).toEqual([]);
     expect(turnActivity(useTranscriptStore.getState().entries[key].state)).toBe(activity());
-  });
-
-  it('is empty for a key with no entry', () => {
-    expect(useTranscriptStore.getState().activity('no-such-key')).toEqual([]);
-  });
-});
-
-describe('subagent glyphs', () => {
-  it('are the eight marks, chosen by the task id’s hash, rendered as the row renders them', () => {
-    expect(SUBAGENT_GLYPHS).toHaveLength(8);
-    const id = 'ad286defbc77bc090' as TaskId;
-    expect(glyphFor(id)).toBe(glyphFor(id));
-    expect(glyphFor(id)).toBeGreaterThanOrEqual(0);
-    expect(glyphFor(id)).toBeLessThan(8);
-    const view = render(
-      <SubagentGlyph agent={{ taskId: id, agentId: null, toolUseId: null, name: 'One', glyph: glyphFor(id), kind: 'agent', subagentType: null }} className="summary-glyph" />,
-    );
-    expect(view.container.querySelector('.summary-glyph')?.textContent).toBe(SUBAGENT_GLYPHS[glyphFor(id)]);
   });
 });

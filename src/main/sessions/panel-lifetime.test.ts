@@ -110,7 +110,7 @@ describe('a session’s chat panels', () => {
     expect(store.list()).toEqual([panelOf('app-bound')]);
   });
 
-  // P5 O15 M1 (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): main-wiring.test.ts's case, on the view
+  // P5 O15 M1 (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): main's former startup-wiring case, on the view
   it('an unstarted chat’s panel is written, outlives its provisional record’s removal while its intent stands, and goes with the intent', () => {
     const store = new LayoutFileStore(file);
     registerChatPanels(store, view, LOCAL);

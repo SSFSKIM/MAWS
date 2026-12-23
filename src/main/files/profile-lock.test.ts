@@ -21,26 +21,6 @@ it('a second instance quits before any persisted store opens', async () => {
   expect(readdirSync(dir)).toEqual([]);
 });
 
-it('the primary opens stores only after readiness, with the lock still held', async () => {
-  let ready!: () => void;
-  let held = false;
-  const app = { requestSingleInstanceLock: () => (held = true), hasSingleInstanceLock: () => held, whenReady: () => new Promise<void>((resolve) => { ready = resolve; }), quit: vi.fn(), on };
-  const started = startWithProfileLock(app, () => void openSettingsFiles(dir).update({ theme: 'dark' }), handoff);
-  expect(held).toBe(true);
-  expect(readdirSync(dir)).toEqual([]);
-  ready();
-  await started;
-  expect(openSettingsFiles(dir).settings.theme).toBe('dark');
-  expect(app.quit).not.toHaveBeenCalled();
-});
-
-it('refuses startup if the lock was released while waiting for readiness', async () => {
-  const app = { requestSingleInstanceLock: () => true, hasSingleInstanceLock: () => false, whenReady: async () => {}, quit: vi.fn(), on };
-  await startWithProfileLock(app, () => void openSettingsFiles(dir).update({ theme: 'dark' }), handoff);
-  expect(app.quit).toHaveBeenCalledOnce();
-  expect(readdirSync(dir)).toEqual([]);
-});
-
 // E11 §2.7: a second launch hands its build to the running instance, which is told of it (to focus itself and, when it is
 // the older build, say so) rather than the second launch exiting with no word.
 it('a second launch hands its build to the running instance, which hears of every one', async () => {

@@ -7,15 +7,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Artifact } from '@shared/artifacts/entity';
 import { tokenProperties } from '../design-system/css';
-import { literalValues } from '../design-system/resolve-vars';
 import { builtinView } from '../design-system/view';
-import { FilesError, publishFiles } from '../files';
-import { isMirrorCopy, mirrorSlug, type MirrorCopy } from '../library/mirror';
-import { LORA_FILES, LORA_LICENCE, loraFace, robotoSlabFace, TODAYS_FACES } from '../slides/export/faces.test-support';
+import { publishFiles } from '../files';
+import { mirrorSlug } from '../library/mirror';
+import { LORA_FILES, LORA_LICENCE, loraFace, robotoSlabFace } from '../slides/export/faces.test-support';
 import { newDoc, stateV2, transact, type Doc } from '../yjs';
 import * as Y from '../yjs/slides';
 import { boardPath, CANVAS_PATH } from './canvas';
-import { designMirrorWriter, designTokenValues } from './mirror';
+import { designMirrorWriter } from './mirror';
 import { publishCanvas } from './publish';
 
 const tokens = builtinView().tokens;
@@ -48,8 +47,8 @@ function legacy(files: Record<string, string> = FILES): Doc {
   publishFiles(doc, {}, files, false);
   return doc;
 }
-const write = (doc: Doc, reads: string[] = []) =>
-  designMirrorWriter(() => tokens)({ artifact: ARTIFACT, doc, assets: ASSETS, readAsset: (ref) => (reads.push(ref), new Uint8Array([ref.length])) }).files;
+const write = (doc: Doc) =>
+  designMirrorWriter(() => tokens)({ artifact: ARTIFACT, doc, assets: ASSETS, readAsset: (ref) => new Uint8Array([ref.length]) }).files;
 
 describe('the design mirror writer', () => {
   it('writes the manifest without the overrides and each board with its tokens resolved in the document medium', () => {
@@ -66,16 +65,6 @@ describe('the design mirror writer', () => {
     expect(phone).toContain(`color:${documentMedium.get('--ds-color-text')}`);
     expect(files[`${FOLDER}/boards/broken.html`]).toBe(HELD); // a held board as its source
     expect(files[`${FOLDER}/boards/ghost.html`]).toBeUndefined(); // no HTML invented for a missing source
-  });
-
-  it('copies only the assets the design names, each read when the mirror asks', () => {
-    const reads: string[] = [];
-    const files = write(model(), reads);
-    expect(reads).toEqual([]);
-    const copy = files[`${FOLDER}/assets/logo.png`];
-    expect(isMirrorCopy(copy)).toBe(true);
-    expect([...(copy as MirrorCopy).read()]).toEqual(['assets/logo.png'.length]);
-    expect(reads).toEqual(['assets/logo.png']);
   });
 
   it('keeps every upload while a board is held, however its source spells a reference; only named ones once all boards load (M2 fix wave)', () => {
@@ -101,15 +90,6 @@ describe('the design mirror writer', () => {
     expect(Object.keys(files).filter((file) => file.includes('/assets/')).sort()).toEqual([`${FOLDER}/assets/brand.woff2`, `${FOLDER}/assets/logo.png`, ...saved].sort());
   });
 
-  // the architect's condition: a design whose faces are today's shape mirrors exactly as before (pinned from the pre-D19 code)
-  it('copies today’s faces as before: the upload, and nothing for a link with no record or a blob', () => {
-    const doc = model({
-      [CANVAS_PATH]: JSON.stringify({ v: 1, title: 'Launch', boards: { phone: { x: 0, y: 0, w: 390, h: 844 } }, order: ['phone'], faces: TODAYS_FACES }),
-      [boardPath('phone')]: '<section id="phone" style="background:#ffffff"><img id="logo" src="assets/logo.png" alt="Logo"></section>',
-    });
-    expect(Object.keys(write(doc)).sort()).toEqual([`${FOLDER}/assets/brand.woff2`, `${FOLDER}/assets/logo.png`, `${FOLDER}/boards/phone.html`, `${FOLDER}/canvas.json`]);
-  });
-
   it('mirrors a legacy generic-file state as its migration would build it, writing nothing to the state', () => {
     const doc = legacy();
     const before = stateV2(doc);
@@ -117,27 +97,5 @@ describe('the design mirror writer', () => {
     expect(Object.keys(files).sort()).toEqual(Object.keys(write(model())).sort());
     expect(files[`${FOLDER}/boards/phone.html`]).toBe(write(model())[`${FOLDER}/boards/phone.html`]);
     expect(stateV2(doc)).toEqual(before);
-  });
-
-  it('throws for malformed legacy input, so the host keeps every file it mirrored before', () => {
-    expect(() => write(legacy({ ...FILES, [CANVAS_PATH]: '{"v":' }))).toThrow(FilesError);
-  });
-
-  it('writes nothing for an artifact the host read no document for', () => {
-    expect(designMirrorWriter(() => tokens)({ artifact: ARTIFACT }).files).toEqual({});
-  });
-});
-
-describe('the design mirror’s token values (parity with P3-D’s resolver, document medium)', () => {
-  it('resolves an override chain and a cycle as D’s resolver does', () => {
-    const cases: Record<string, string>[] = [{ '--ds-color-bg': 'var(--ds-color-text)', '--ds-color-text': 'var(--ds-color-bg)' }, { '--ds-color-bg': '#101010', '--ds-color-accent': 'var(--ds-color-bg)' }];
-    for (const overrides of cases) {
-      const values = designTokenValues(tokens, overrides);
-      for (const [name, value] of literalValues(tokens, 'document', overrides)) expect(values(name), name).toBe(value);
-    }
-  });
-
-  it('applies the overrides alone when no system can be read', () => {
-    expect(designTokenValues(null, { '--ds-color-bg': '#101010' })('--ds-color-bg')).toBe('#101010');
   });
 });

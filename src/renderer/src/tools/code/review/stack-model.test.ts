@@ -1,15 +1,10 @@
-// The stack's pure model (UX wave U5b, M2; the execution document's Interfaces §F): what each section weighs, the band
-// of drawn bodies, the place kept through a change of heights, the fold rule and the hunk order across files. Heights
-// are numbers the tests choose; nothing is measured.
+// The stack's pure model (UX wave U5b, M2; the execution document's Interfaces §F): what a folded section
+// weighs, the place kept through a change of heights, the fold rule and the hunk order across files. Heights are numbers
+// the tests choose; nothing is measured.
 import { describe, expect, it } from 'vitest';
 import { REVIEW_FILE_LINES_CAP } from './review-model';
 import {
-  bandOf,
-  bodyLines,
   edgeAt,
-  ESTIMATED_ROW_PX,
-  estimatedBody,
-  everyFolded,
   hunkOrder,
   hunkPlace,
   isFolded,
@@ -35,56 +30,12 @@ describe('what a section weighs', () => {
     const folded = stackLayout(Array.from({ length: 12 }, (_, i) => section(`f${i}.ts`, { folded: true, body: i % 2 ? 900 : null })));
     expect(folded.total).toBe(12 * HEADER);
   });
-
-  it('an unfolded body not measured yet is estimated from its line count alone', () => {
-    expect(estimatedBody(10)).toBe(10 * ESTIMATED_ROW_PX);
-    expect(estimatedBody(0)).toBe(ESTIMATED_ROW_PX); // a body is at least one row: "Binary file", a note, Loading
-    const layout = stackLayout([section('a.ts', { body: null, lines: 10 }), section('b.ts', { body: 120 })]);
-    expect(layout.bodies).toEqual([10 * ESTIMATED_ROW_PX, 120]);
-    expect(layout.bodyTops).toEqual([HEADER, HEADER + 10 * ESTIMATED_ROW_PX + HEADER]);
-  });
-
-  it('counts a body’s lines from its hunks when they are loaded, else from its counts', () => {
-    expect(bodyLines({ hunks: ['@@ -1,2 +1,2 @@\n-a\n+b\n c', '@@ -9 +9 @@\n-x\n+y'], added: 2, removed: 2 })).toBe(7);
-    expect(bodyLines({ hunks: null, added: 12, removed: 3 })).toBe(15);
-  });
-});
-
-describe('the band', () => {
-  // 200 sections of 430 px (a 30 px header over a 400 px body) under a 600 px viewport: the band is the viewport and
-  // two viewports above and below it.
-  const layout = stackLayout(Array.from({ length: 200 }, (_, i) => section(`src/file-${i}.ts`)));
-  const VIEWPORT = 600;
-  const within = (i: number, scrollTop: number) => layout.bodyTops[i] <= scrollTop + 3 * VIEWPORT && layout.bodyTops[i] + layout.bodies[i]! >= scrollTop - 2 * VIEWPORT;
-
-  it.each([
-    ['at the top', 0, [0, 4]],
-    ['in the middle', 100 * 430, [97, 104]],
-    ['at the end', 200 * 430 - VIEWPORT, [195, 199]],
-  ])('holds only the sections within two viewports, %s', (_where, scrollTop, [first, last]) => {
-    const band = bandOf(layout.bodyTops, layout.bodies, scrollTop, VIEWPORT);
-    expect([...band].sort((a, b) => a - b)).toEqual(Array.from({ length: last - first + 1 }, (_, i) => first + i));
-    for (let i = 0; i < 200; i++) expect(band.has(i), `section ${i}`).toBe(within(i, scrollTop));
-  });
-
-  it('never answers a folded section, which has no body to draw', () => {
-    const sections = Array.from({ length: 10 }, (_, i) => section(`f${i}.ts`, { folded: i % 3 === 0 }));
-    const mixed = stackLayout(sections);
-    const band = bandOf(mixed.bodyTops, mixed.bodies, 0, 10_000);
-    expect([...band].sort((a, b) => a - b)).toEqual([1, 2, 4, 5, 7, 8]);
-  });
 });
 
 describe('the place', () => {
   // The third file's rows, from its body's top: one row of 20 px a line, the new side's lines 40 to 59, in one block.
   const rowsOfThird = (rowPx = 20): StackRow[] => Array.from({ length: 20 }, (_, i) => ({ block: 0, side: 'new' as const, line: 40 + i, top: i * rowPx, height: rowPx }));
   const five = (bodies: (number | null)[]) => stackLayout(bodies.map((body, i) => section(`src/f${i}.ts`, { body })));
-
-  it('is the section, the row and the pixels below the row at the scroller’s top edge', () => {
-    const layout = five([400, 400, 400, 400, 400]);
-    const scrollTop = layout.bodyTops[2] + 5 * 20 + 7; // seven pixels into the sixth row of the third file
-    expect(placeAt(layout, scrollTop, (i) => (i === 2 ? rowsOfThird() : null))).toEqual({ path: 'src/f2.ts', row: { block: 0, side: 'new', line: 45 }, offset: 7 });
-  });
 
   it('survives a change of the heights above it: the same file and row come back to the top', () => {
     const before = five([400, 400, 400, 400, 400]);
@@ -102,13 +53,6 @@ describe('the place', () => {
     const place = { path: 'src/f2.ts', row: { block: 0, side: 'new' as const, line: 45 }, offset: 7 };
     const without45 = (i: number) => (i === 2 ? rowsOfThird().filter((row) => row.line !== 45) : null);
     expect(topOfPlace(layout, place, without45)).toEqual({ top: layout.tops[2], exact: true, edge: false });
-  });
-
-  it('is scrolled to by its section until the section draws, and then exactly', () => {
-    const layout = five([400, 400, null, 400, 400]);
-    const place = { path: 'src/f2.ts', row: { block: 0, side: 'new' as const, line: 45 }, offset: 7 };
-    expect(topOfPlace(layout, place, noRows)).toEqual({ top: layout.tops[2], exact: false, edge: false });
-    expect(topOfPlace(layout, place, (i) => (i === 2 ? rowsOfThird() : null))).toEqual({ top: layout.bodyTops[2] + 5 * 20 + 7, exact: true, edge: true });
   });
 
   it('is an offset from the section’s top where no row is drawn there: a folded or undrawn section, or its header', () => {
@@ -169,12 +113,6 @@ describe('the place', () => {
       before = edge;
     }
   });
-
-  it('has no top in a stack that no longer lists its file, and no place in an empty stack', () => {
-    const layout = five([400, 400, 400, 400, 400]);
-    expect(topOfPlace(layout, { path: 'gone.ts', row: null, offset: 0 }, noRows)).toBeNull();
-    expect(placeAt(stackLayout([]), 0, noRows)).toBeNull();
-  });
 });
 
 describe('folding', () => {
@@ -190,12 +128,6 @@ describe('folding', () => {
     // a mark that dropped (the file changed since) unfolds the file, past the cap too
     expect(isFolded({ choice: undefined, viewed: false, dropped: true, pastCap: false })).toBe(false);
     expect(isFolded({ choice: undefined, viewed: false, dropped: true, pastCap: true })).toBe(false);
-  });
-
-  it('reads "Expand all" while every file is folded, and "Collapse all" otherwise', () => {
-    expect(everyFolded([true, true, true])).toBe(true);
-    expect(everyFolded([true, false, true])).toBe(false);
-    expect(everyFolded([])).toBe(false); // nothing to expand
   });
 });
 

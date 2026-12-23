@@ -1,8 +1,7 @@
 // The transcript index's U-6 (docs/doperpowers/specs/2026-12-12-transcript-index-design.md; the probe
 // scenarios/pass3/ix-u6-rewrite.mjs): its two questions answered from the record's observations, by what the emulated
-// reader saw and by what the row-by-row comparison at each phase's end saw. The probe writes this answer into its record
-// and ix-u6-rewrite.test.mjs derives it again from the observations, so the two cannot drift. Imports nothing that
-// starts an engine, so its reader is tested on a scratch file (ix-u6-rewrite.test.mjs) before a paid run depends on it.
+// reader saw and by what the row-by-row comparison at each phase's end saw. The probe writes this answer into its record.
+// Imports nothing that starts an engine.
 import {closeSync,existsSync,fstatSync,openSync,readFileSync,readSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 

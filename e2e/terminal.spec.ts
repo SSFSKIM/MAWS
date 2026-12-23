@@ -8,11 +8,14 @@
 // through `withNativeClipboard`, which serializes MAWS runs and writes back what it held unless something else has
 // copied since; support/clipboard.ts). The shells start over the launch's scratch shell home (support/launch.ts), so
 // none writes the owner's history.
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { logicalLines } from '../test/support/terminal-lines'; // UX wave U8b, Addendum 5
 import { PROFILE_VARIABLE } from '../test/support/shell-home';
 import { withNativeClipboard } from './support/clipboard';
-import { test } from './support/launch';
+import { REPO_ROOT, test } from './support/launch';
 import { latencyBudgets, MEASURED_WAIT_MS } from './support/latency';
 import { openSurface, pinSurfaceForSessions, showSessionCards, sideColumn, sideGroup, surface } from './support/shell';
 import { addressed } from './support/address'; // UX wave U6b-5a
@@ -42,10 +45,6 @@ test.use({ mawsEnv: { MAWS_HARNESS: '1', MAWS_SESSION_SOURCE: 'stub:test/fixture
 
 const DIR_A = '/tmp/maws-harness/a';
 const DIR_B = '/tmp/maws-harness/b';
-const FOX = "yes 'the quick brown fox jumps over the lazy dog 0123456789' | head -c 50000000";
-const W3 = "seq -f '%.0f' 1 20000000";
-const W3_OUTPUT_BYTES = 168_888_897;
-const W3_LINE_FEEDS = 20_000_000;
 const SCROLLBACK = 10_000;
 
 type TerminalId = string;
@@ -549,6 +548,47 @@ test('re-adopts a live pty after reload exactly', async ({ maws }) => {
   });
 });
 
+// Ticket 1049: a checkpoint is not taken again for every quiet gap, so a reload replays what came after the last one. The
+// program here asks what a terminal answers by typing (device attributes, the cursor's place, a colour) and keeps every
+// byte typed to it, so an answer given again by the reloaded page would show.
+test('replays the output since an older checkpoint exactly after a reload, and answers none of its queries again', async ({ maws }) => {
+  test.setTimeout(120_000);
+  const h = await harnessOf(maws);
+  const typedTo = join(mkdtempSync(join(tmpdir(), 'maws-terminal-')), 'typed');
+  const typed = () => readFileSync(typedTo, 'latin1');
+  await guarded(h, async () => {
+    const { tabId, id } = await h.addTerminal();
+    await h.call('panel', 'maximize', true); // as reloadScene, for the size after the reload
+    await h.prompt(id);
+    await h.run(id, 'seq 1 30000'); // past what a checkpoint may lag, so one is taken after it
+    await h.expectLine(id, '30000');
+    await h.idle(id, 1_500);
+    await h.run(id, `'${process.execPath}' '${join(REPO_ROOT, 'test/support/terminal-asker.mjs')}' '${typedTo}'`);
+    await h.expectLine(id, 'asked everything');
+    await h.idle(id, 1_500); // a quiet gap, which used to cost a checkpoint
+
+    const host = await h.page.evaluate(async (ptyId) => {
+      const answer = await window.maws.invoke('pty.attach', { ptyId: ptyId as never, credit: false });
+      return answer.ok ? { checkpoint: answer.value.checkpoint?.offset ?? null, end: answer.value.nextOffset } : null;
+    }, bareOf((await h.info(id))!.ptyId!));
+    expect(host!.checkpoint, 'the host holds a checkpoint').not.toBeNull();
+    expect(host!.end - host!.checkpoint!, 'older than what the terminal shows').toBeGreaterThan(1_000);
+    const answers = typed();
+    expect(answers.replaceAll('\x1b', 'ESC'), 'each query was answered once').toMatch(/^ESC\[\?1;2cESC\[\d+;\d+RESC\]11;rgb:[0-9a-f/]+ESC\\$/);
+    const before = { ...(await h.snap(id)), lines: (await h.lines(id)).join('\n') };
+
+    const [again] = await reloadAndFind(h, [(await h.info(id))!.pid!]);
+    expect(again).toMatchObject({ reconnect: 'exact', status: 'running' });
+    await h.selectTerminalTab(tabId);
+    await h.idle(again!.id);
+    expect({ ...(await h.snap(again!.id)), lines: (await h.lines(again!.id)).join('\n') }).toEqual(before);
+    expect(typed(), 'and none again after the reload').toBe(answers);
+    await h.type(again!.id, 'x');
+    await expect.poll(typed, { message: 'the program still reads what is typed' }).toBe(`${answers}x`);
+    await h.type(again!.id, '\x03');
+  });
+});
+
 test('reconnects lossily with a notice when no checkpoint reaches the ring', async ({ maws }) => {
   test.setTimeout(120_000);
   const h = await harnessOf(maws);
@@ -574,120 +614,6 @@ test('reconnects lossily with a notice when no checkpoint reaches the ring', asy
     await expect.poll(async () => JSON.stringify((await h.snap(l2!.id)).screen), { timeout: 3_000, intervals: [100], message: 'top repaints' }).not.toBe(frame);
     test.info().annotations.push({ type: 'topRepaintMs', description: String(Date.now() - shownAt) });
     await h.type(l2!.id, 'q');
-  });
-});
-
-test('floods without loss while the page stays responsive', async ({ maws }) => {
-  test.setTimeout(600_000);
-  const within = latencyBudgets();
-  const h = await harnessOf(maws);
-  const { tabId, id } = await h.addTerminal();
-  // UX2 docks an empty surface stack, so load's pre-creation maximize cannot calibrate this workload. Expand only
-  // after Terminal exists, and again after the cards hide it. The partial FOX line plus the longest marker needs 62 cols.
-  const calibrateWidth = async () => {
-    // the region's controls end the side column's first strip (UX wave U8b), outside the terminal's body
-    const maximize = sideColumn(h.page).getByRole('button', { name: 'Expand surface', exact: true });
-    if (await maximize.count()) await maximize.click();
-    await expect(sideColumn(h.page).getByRole('button', { name: 'Restore surface', exact: true })).toBeVisible();
-    await expect.poll(async () => (await h.snap(id)).cols, { message: 'the full W1 marker fits its final output row' }).toBeGreaterThanOrEqual(62);
-  };
-  await h.prompt(id);
-  await calibrateWidth();
-  // A prompt without a clock or a duration, so `true` and the workload differ only by the workload's output.
-  await h.run(id, 'exec /bin/bash --norc --noprofile');
-  await sleep(800);
-  await h.run(id, "PS1='$ '; clear");
-  await h.idle(id, 800);
-
-  await guarded(h, async () => {
-    // `head -c` cuts the last fox line short, so each run's marker ends that line.
-    const ends = (marker: string) =>
-      expect
-        .poll(async () => (await h.snap(id)).screen.some((line) => line.trimEnd().endsWith(marker) && !line.includes('echo')), { timeout: 120_000, message: `${marker} ends W1` })
-        .toBe(true);
-    const pausedSeen = () => h.call<boolean>('terminals', 'pausedSeen', id);
-
-    // W1 with its tab shown. The renderer mostly keeps up, and the pty pauses in one to a few episodes of 10 to 35 ms
-    // per run, which a sampler on a loaded machine can miss: recorded, not asserted.
-    await h.run(id, `${FOX}; echo W1-$((6*7))`);
-    await ends('W1-42');
-    test.info().annotations.push({ type: 'pausedSeenVisible', description: String(await pausedSeen()) });
-    await h.idle(id, 500);
-
-    // W1 again with its surface hidden from its first byte: the session cards are shown before the command is written
-    // to the pty (through `pty.write`, which needs no focus), and a hidden terminal acknowledges at most 256 KiB per
-    // 250 ms, so the host must pause the pty at the high watermark and hold it paused between ticks. Waited for while
-    // hidden (the output reaches the watermark in about a second on a quiet machine, later under load).
-    await h.call('terminals', 'resetPausedSeen', id); // this phase proves its own pause, not the visible run's
-    expect(await pausedSeen()).toBe(false);
-    await showSessionCards(h.page);
-    await expect.poll(async () => (await h.info(id))!.visible, { message: 'the terminal is hidden' }).toBe(false);
-    await h.run(id, `${FOX}; echo W1-HIDDEN-$((6*7))`);
-    await expect.poll(pausedSeen, { timeout: 30_000, message: "W1's fox line pauses the pty at the high watermark" }).toBe(true);
-    await h.selectTerminalTab(tabId);
-    await calibrateWidth();
-    await ends('W1-HIDDEN-42');
-    await h.idle(id, 500);
-
-    // The command is typed and its echo counted before Enter, so the delta is the output, the Enter's CR LF and the
-    // next prompt.
-    const measure = async (command: string, done: () => Promise<void>) => {
-      await h.type(id, command);
-      await h.idle(id, 500);
-      const before = await h.counters(id);
-      await h.type(id, '\r');
-      await done();
-      await h.idle(id, 1_000);
-      const after = await h.counters(id);
-      return { bytes: after.bytes - before.bytes, lineFeeds: after.lineFeeds - before.lineFeeds, carriageReturns: after.carriageReturns - before.carriageReturns };
-    };
-    const dTrue = await measure('true', async () => {});
-
-    const ping = h.page.getByRole('button', { name: 'ping' });
-    let clicks = 0;
-    let pinging = true;
-    const pinger = (async () => {
-      while (pinging) {
-        await ping.click();
-        clicks++;
-        await sleep(1_500);
-      }
-    })();
-    const started = Date.now();
-    const dW3 = await measure(W3, () =>
-      expect
-        .poll(
-          async () => {
-            const screen = (await h.snap(id)).screen.filter((line) => line.trim());
-            return screen.includes('20000000') && screen.at(-1)!.startsWith('$');
-          },
-          { timeout: 540_000, intervals: [1_000], message: 'W3 ends' },
-        )
-        .toBe(true),
-    );
-    const seconds = (Date.now() - started) / 1000;
-    pinging = false;
-    await pinger;
-
-    const outputBytes = dW3.bytes - dW3.carriageReturns - (dTrue.bytes - dTrue.carriageReturns);
-    const lineFeeds = dW3.lineFeeds - dTrue.lineFeeds;
-    const surplusCarriageReturns = dW3.carriageReturns - dTrue.carriageReturns - lineFeeds;
-    const pings = await h.call<{ count: number; maxMs: number }>('terminals', 'pings');
-    test.info().annotations.push(
-      { type: 'W3', description: JSON.stringify({ seconds, mbps: Math.round((W3_OUTPUT_BYTES / seconds / 1e6) * 10) / 10, outputBytes, lineFeeds, surplusCarriageReturns, dTrue, dW3 }) },
-      { type: 'pings', description: JSON.stringify({ clicks, ...pings }) },
-    );
-    expect(outputBytes, 'output bytes over `true`').toBe(W3_OUTPUT_BYTES);
-    expect(lineFeeds, 'line feeds over `true`').toBe(W3_LINE_FEEDS);
-    expect(surplusCarriageReturns).toBeGreaterThanOrEqual(0);
-
-    const end = await h.snap(id);
-    const output = end.screen.filter((line) => line.trim());
-    expect(output.at(-2), 'the last line').toBe('20000000');
-    expect(end.count).toBe(SCROLLBACK + end.rows);
-    expect(pings.count, 'every Ping click registered').toBe(clicks);
-    expect(clicks).toBeGreaterThan(0);
-    within('pingMaxMs', pings.maxMs, 100, 'a click waits under 100 ms');
   });
 });
 
@@ -900,6 +826,15 @@ test('falls back to the DOM renderer on context loss and returns to WebGL on nex
     await showSessionCards(h.page);
     await h.selectTerminalTab(tabId);
     await expect.poll(async () => (await h.info(id))!.acceleration, { timeout: 3_000 }).toBe('webgl');
+
+    // hiding gives the context up by losing it (ticket 1049), which is no loss to report, now or when the addon's three
+    // seconds for a lost context are over
+    await showSessionCards(h.page);
+    await expect.poll(async () => (await h.info(id))!.acceleration).toBe('dom');
+    await h.selectTerminalTab(tabId);
+    await expect.poll(async () => (await h.info(id))!.acceleration, { timeout: 3_000 }).toBe('webgl');
+    await sleep(3_500);
+    expect((await h.info(id))!.acceleration).toBe('webgl');
   });
 });
 

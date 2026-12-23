@@ -9,7 +9,7 @@
 // The test seam: when MAWS_CATALOG_FIXTURES names a directory, `<dir>/<source key>.json` (`{key, recordedAt, pages}`, M1's
 // recordings) answers in place of the network, its pages walked by the same tokens; a missing file is that source failing.
 // Under MAWS_E2E=1 without it, every source fails as offline: the network is never reached, unless MAWS_CATALOG_LIVE=1
-// names the opt-in live smoke (e2e/discover-live.spec.ts, M5), whose walk goes out as it does outside the harness.
+// names an opt-in live run (no spec sets it today), whose walk goes out as it does outside the harness.
 // The icons (icons.ts) are fetched the same three ways: the rule's two icon routes on the network, the fixture
 // directory's `icons/<sha256 of the URL>.<png|svg>` under the seam (a missing file is no icon), none under MAWS_E2E=1
 // but for the live smoke.
@@ -190,7 +190,7 @@ export function isIconUrl(url: string): boolean {
 }
 
 /** An icon's file in the fixture directory's `icons/`: the sha256 of its URL and its extension. */
-export const iconsFixtureName = (url: string): string => `${createHash('sha256').update(url).digest('hex')}${url.endsWith('.svg') ? '.svg' : '.png'}`;
+const iconsFixtureName = (url: string): string => `${createHash('sha256').update(url).digest('hex')}${url.endsWith('.svg') ? '.svg' : '.png'}`;
 
 /** The icons this environment reads: the fixtures, none under the e2e (but the live smoke), else the network through the catalog rule. */
 export function iconGet(env: Record<string, string | undefined>, userAgent: string, get: EgressGet = egressGet(CATALOG_EGRESS)): IconGet {

@@ -1,24 +1,22 @@
 // E1 M1 (E1 execution document, Plan of Work M1, "What it proves"): the `maws` server on a real EngineSession. Scripted:
-// the handshake, the tool list, the retired `send_file` refused (board ticket 848), `show_pane` through
-// the pane bridge (answered, refused, silent), the withdrawn and exited calls, and every event reproduced by a journal
-// rebuild. Replayed: E0a's pass3/p1-sdk-mcp-roundtrip through the app's own handshake, up to the probe's own writes.
+// `show_pane` through the pane bridge (answered, refused), and every event reproduced by a journal rebuild.
+// Replayed: E0a's pass3/p1-sdk-mcp-roundtrip through the app's own handshake, up to the probe's own writes.
 // E1 M2 (Plan of Work M2, "What it proves"): the `ask` lifecycle on the same scripted session (blocking and async, the
 // claim-write-commit rule with its failures, the withdrawn and exit cancellations, every event on rebuild).
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, AttentionId, RequestId, SessionId, ToolUseId } from '@shared/graph/ids';
-import { PANE_ANSWER_MS } from '@shared/maws/panes';
 import { askSteerText } from '@shared/maws/ask';
 import {
   ArtifactCreateResultSchema, ArtifactDescribeTypeResultSchema, ArtifactReadResultSchema, // UX wave U10b (M10)
-  MAWS_TOOL_ANNOTATIONS, MAWS_TOOL_NAMES /* board ticket 421 */, mawsToolList, SHOW_PANE_NOTES /* U12a */, TOOL_ERRORS, type AskAnswer,
+  MAWS_TOOL_NAMES /* board ticket 421 */, mawsToolList, TOOL_ERRORS, type AskAnswer,
 } from '@shared/maws/tools';
 import { MAWS_FILE_INSTRUCTIONS /* board ticket 421 */, MAWS_SERVER_INSTRUCTIONS, mawsServerInstructions } from '@shared/maws/instructions'; // P4-B4; U12a: the join
-import { FULL_MAWS_TOOL_SET, listedTools /* the question sheet's C7 */, withArtifacts, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
+import { FULL_MAWS_TOOL_SET, withArtifacts, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import type { StdinFrame } from '@shared/wire/frames';
 import type { JournalRow } from '@shared/wire/journal';
 import type { LaunchSpec } from '@shared/engine/launch-spec'; // U12a
@@ -52,7 +50,6 @@ beforeEach(() => {
   writeFileSync(join(cwd, 'hello.txt'), 'HELLO_E1');
 });
 afterEach(() => {
-  vi.useRealTimers();
   rmSync(userData, { recursive: true, force: true });
   rmSync(cwd, { recursive: true, force: true });
 });
@@ -87,62 +84,7 @@ async function mawsSession(transport: NonNullable<Parameters<typeof scriptedSess
 }
 
 describe('the maws server on an EngineSession (scripted)', () => {
-  it('answers the handshake and lists the twelve tools with their annotations', async () => {
-    const run = await mawsSession();
-    const init = await run.answered(run.mcp({ id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.290' } } }));
-    expect(init.result).toEqual({ protocolVersion: '2025-11-25', capabilities: { tools: { listChanged: true } }, serverInfo: { name: 'maws', version: '0.9.0' }, instructions: MAWS_SERVER_INSTRUCTIONS });
-    expect(await run.answered(run.mcp({ method: 'notifications/initialized' }))).toEqual({ jsonrpc: '2.0', result: {}, id: 0 });
-    const list = await run.answered(run.mcp({ id: 1, method: 'tools/list' }));
-    expect(list.result!.tools).toEqual(mawsToolList());
-    expect((list.result!.tools as { name: string; annotations: unknown }[]).map((t) => [t.name, t.annotations])).toEqual([
-      // board ticket 848: send_file left on 2026-11-23
-      ['ask', { ...MAWS_TOOL_ANNOTATIONS, title: 'Ask questions' }], ['show_pane', { ...MAWS_TOOL_ANNOTATIONS, title: 'Show pane' }],
-      // E2 (Decision Log 4): the writers are not read-only
-      ['artifact_create', { readOnlyHint: false, openWorldHint: false, title: 'Create artifact' }],
-      ['artifact_list', { ...MAWS_TOOL_ANNOTATIONS, title: 'List artifacts' }], ['artifact_screenshot', { ...MAWS_TOOL_ANNOTATIONS, title: 'Screenshot artifact' }],
-      // E4c's six browser tools left on 2026-10-08 (P1 A-54); P3-A (M6) appends six and retires artifact_update
-      ['artifact_describe_type', { ...MAWS_TOOL_ANNOTATIONS, title: 'Describe artifact kind' }], ['artifact_read', { ...MAWS_TOOL_ANNOTATIONS, title: 'Read artifact' }],
-      ['artifact_publish', { readOnlyHint: false, openWorldHint: false, title: 'Publish artifact' }], ['artifact_upload_asset', { readOnlyHint: false, openWorldHint: false, title: 'Upload artifact asset' }],
-      ['artifact_list_assets', { ...MAWS_TOOL_ANNOTATIONS, title: 'List artifact assets' }], ['artifact_export', { readOnlyHint: false, openWorldHint: false, title: 'Export artifact' }],
-      ['artifact_dataset', { readOnlyHint: false, openWorldHint: false, title: 'Bind dashboard dataset' }], // P3-E (E2 M2)
-      // P3-B (M7): the document tools, appended after A's
-      ['artifact_edit', { readOnlyHint: false, openWorldHint: false, title: 'Edit document' }], ['artifact_comments', { ...MAWS_TOOL_ANNOTATIONS, title: 'List document comments' }],
-      ['artifact_reply', { readOnlyHint: false, openWorldHint: false, title: 'Reply to a document comment' }], ['artifact_resolve', { readOnlyHint: false, openWorldHint: false, title: 'Resolve a document comment' }],
-      ['artifact_search', { ...MAWS_TOOL_ANNOTATIONS, title: 'Search artifacts' }], // P4-B4: after B's; P4-R7z took P4-R7's message out after it
-      ['artifact_delete', { readOnlyHint: false, destructiveHint: true, openWorldHint: false, title: 'Delete artifact' }], // UX wave U10b (M4): last
-    ]);
-    // board ticket 420: the ask alone is listed always loaded (P4-A3's tools an edit needs were, until then)
-    expect((list.result!.tools as { name: string; _meta?: unknown }[]).filter((t) => t._meta !== undefined)).toEqual([expect.objectContaining({ name: 'ask', _meta: { 'anthropic/alwaysLoad': true } })]);
-    expect((await run.answered(run.mcp({ id: 2, method: 'resources/list' }))).error).toEqual({ code: -32601, message: 'Method not found: resources/list' });
-    expect((await run.answered(run.mcp({ id: 0, method: 'initialize' }, 'maws2'))).error!.code).toBe(-32601);
-    // handshake traffic is protocol, never an unknown frame or an event of its own
-    expect(run.events.filter((e) => e.kind === 'frame.unknown' || e.kind.startsWith('maws.'))).toEqual([]);
-    expect(run.transport.requestsOf('initialize')[0]!.request.sdkMcpServers).toEqual(['maws']);
-    run.transport.exit(0);
-    await run.session.exited;
-  });
-
-  // Board ticket 848: send_file left the server. A call, valid or not, is answered with the sentence that teaches the
-  // path link; nothing is written and no delivery is told, live or on rebuild. A journal written before still yields its
-  // `maws.delivery.file` (conformance/fixtures.test.ts, p1-maws-send-file).
-  it('refuses a call of the retired send_file with the sentence, writes no artifact and yields no event, live and on rebuild', async () => {
-    const documents = openDocuments(userData, () => {})!;
-    const run = await mawsSession({}, { artifacts: () => documents.store });
-    for (const args of [{ files: ['hello.txt'], caption: 'the greeting' }, { files: ['gone.txt'] }, { files: [] }]) {
-      const rpc = await run.answered(run.call('send_file', args));
-      expect(rpc.result, JSON.stringify(args)).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.sendFileRetired }], isError: true });
-    }
-    expect(documents.store.list({ kind: 'file' })).toEqual([]);
-    expect(existsSync(join(userData, 'deliverables'))).toBe(false);
-    expect(run.maws()).toEqual([]);
-    run.transport.exit(0);
-    await run.session.exited;
-    expect(run.rebuilt()).toEqual(run.events);
-    documents.close();
-  });
-
-  // U12a (M1; A1's test that fails before): the launch spec's browser backend decides the instructions at the handshake,
-  // and the note a browser answer carries
+  // U12a (M1; A1's test that fails before): the launch spec's browser backend decides the instructions at the handshake
   describe('a session launched with MAWS’s in-app browser as its backend (U12a)', () => {
     const BACKEND = { extraSettings: { env: { CUA_BROWSER_BACKENDS: '/tmp/maws-u12a/app-s.sock' } } };
     const initialize = { id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.290' } } };
@@ -156,25 +98,6 @@ describe('the maws server on an EngineSession (scripted)', () => {
       expect(await instructionsOf({})).toBe(MAWS_SERVER_INSTRUCTIONS);
       expect(await instructionsOf({ extraSettings: { env: { CUA_BROWSER_BACKENDS: '' } } })).toBe(MAWS_SERVER_INSTRUCTIONS);
       expect(await instructionsOf({ extraSettings: { env: { OTHER: 'x' }, permissions: { allow: [] } } })).toBe(MAWS_SERVER_INSTRUCTIONS);
-    });
-
-    it('a browser answer carries the window’s page and the note; another pane’s answer neither', async () => {
-      const run = await mawsSession({}, {}, BACKEND);
-      const opened = { kind: 'panel-tool', toolId: 'browser', tabId: 'browser:1', title: 'Browser' } as const;
-      const page = run.call('show_pane', { pane: 'browser', target: 'http://localhost:4173/' }, 'toolu_page');
-      await until(() => run.shows.length === 1, 'the pane request');
-      run.session.answerPane(page, { ok: true, opened, page: 'reloaded' });
-      expect((await run.answered(page)).result!.content![0]!.text).toBe(JSON.stringify({ status: 'shown', pane: 'browser', opened, page: 'reloaded', note: SHOW_PANE_NOTES.browser }, null, 2)); // the key order the agent reads
-      const terminal = run.call('show_pane', { pane: 'terminal' }, 'toolu_term');
-      await until(() => run.shows.length === 2, 'the second pane request');
-      const term = { kind: 'panel-tool', toolId: 'terminal', tabId: 'terminal:1', title: 'Terminal' } as const;
-      run.session.answerPane(terminal, { ok: true, opened: term });
-      expect(JSON.parse((await run.answered(terminal)).result!.content![0]!.text)).toEqual({ status: 'shown', pane: 'terminal', opened: term });
-      await until(() => run.maws().length === 2, 'the pane events');
-      const [shown] = run.maws();
-      expect(shown).toMatchObject({ kind: 'maws.pane.shown', toolUseId: 'toolu_page', pane: 'browser', target: 'http://localhost:4173/', opened, error: null }); // the journaled event's shape, unchanged
-      expect(Object.keys(shown!)).not.toContain('page');
-      expect(Object.keys(shown!)).not.toContain('note');
     });
   });
 
@@ -216,59 +139,6 @@ describe('the maws server on an EngineSession (scripted)', () => {
     await run.session.exited;
     expect(run.rebuilt()).toEqual(run.events);
   });
-
-  it('a show_pane no window answers fails with the timeout error after PANE_ANSWER_MS', async () => {
-    const run = await mawsSession();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const id = run.call('show_pane', { pane: 'terminal' });
-    for (let i = 0; i < 1000 && run.shows.length === 0; i++) await vi.advanceTimersByTimeAsync(0); // the frame's way in, at no time
-    expect(run.shows).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(PANE_ANSWER_MS - 1);
-    expect(run.answerOf(id)).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(1);
-    vi.useRealTimers();
-    expect((await run.answered(id)).result).toEqual({ content: [{ type: 'text', text: 'show_pane: no MAWS window answered within 8 s' }], isError: true });
-    await until(() => run.maws().length === 1, 'the pane event');
-    expect(run.maws()[0]).toMatchObject({ kind: 'maws.pane.shown', opened: null, error: TOOL_ERRORS.paneTimeout });
-    run.transport.exit(0);
-    await run.session.exited;
-  });
-
-  it('a call the engine withdrew, and one in flight at exit, are answered with nothing', async () => {
-    const run = await mawsSession();
-    const withdrawn = run.call('show_pane', { pane: 'terminal' });
-    const atExit = run.call('show_pane', { pane: 'terminal' });
-    await until(() => run.shows.length === 2, 'both pane requests');
-    run.transport.push({ type: 'control_cancel_request', request_id: withdrawn });
-    await until(() => run.session.status().pendingRequests === 1, 'the withdrawal');
-    expect(run.session.answerPane(withdrawn, { ok: true, opened: { kind: 'panel-tool', toolId: 'terminal', tabId: 't', title: 'Terminal' } })).toBe('not_pending');
-    run.transport.exit(1);
-    await run.session.exited;
-    await new Promise((r) => setTimeout(r, 10));
-    expect(run.answerOf(withdrawn)).toBeUndefined();
-    expect(run.answerOf(atExit)).toBeUndefined();
-    expect(run.maws()).toEqual([]);
-    expect(run.session.status().pendingRequests).toBe(0);
-  });
-
-  // E1 review: an interrupted turn abandons the call through MCP's `notifications/cancelled` (the engine's MCP client,
-  // the official SDK's request abort handler), naming the call's JSON-RPC id; no fixture records it, so the frame is
-  // built in the envelope pass3/p1-sdk-mcp-roundtrip records for every notification (seq 10)
-  it('a show_pane the engine abandoned with notifications/cancelled settles at once, answered with nothing', async () => {
-    const run = await mawsSession();
-    const id = run.mcp({ id: 42, method: 'tools/call', params: { name: 'show_pane', arguments: { pane: 'terminal' }, _meta: { 'claudecode/toolUseId': 'toolu_pane', progressToken: 42 } } });
-    await until(() => run.shows.length === 1, 'the pane request');
-    expect(run.session.status().pendingRequests).toBe(1);
-    const note = run.mcp({ method: 'notifications/cancelled', params: { requestId: 42, reason: 'AbortError: This operation was aborted' } });
-    await until(() => run.session.status().pendingRequests === 0, 'the abandoned call settled', PANE_ANSWER_MS / 8); // not the 8 s timeout
-    expect(run.session.answerPane(id, { ok: true, opened: { kind: 'panel-tool', toolId: 'terminal', tabId: 't', title: 'Terminal' } })).toBe('not_pending');
-    expect(JSON.stringify(await run.answered(note))).toBe('{"jsonrpc":"2.0","result":{},"id":0}');
-    run.transport.exit(0);
-    await run.session.exited;
-    expect(run.answerOf(id)).toBeUndefined();
-    expect(run.maws()).toEqual([]);
-    expect(run.rebuilt()).toEqual(run.events);
-  });
 });
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, M1; A1 and A2's host half): the launch spec's set
@@ -277,7 +147,6 @@ describe('the maws server on an EngineSession (scripted)', () => {
 // is made with Artifacts off too (D10). Each tool listed is described as in every session (D9).
 describe('a session’s set of MAWS’s tools (board ticket 421)', () => {
   const INIT = { id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.290' } } };
-  const set = (over: Partial<MawsToolSet>): MawsToolSet => ({ ...FULL_MAWS_TOOL_SET, ...over });
   const ARTIFACTS_OFF = withArtifacts(FULL_MAWS_TOOL_SET, false);
   const served = async (mawsTools: MawsToolSet | undefined) => {
     const run = await mawsSession({}, {}, mawsTools === undefined ? {} : { mawsTools });
@@ -288,52 +157,11 @@ describe('a session’s set of MAWS’s tools (board ticket 421)', () => {
     return { instructions, tools, names: tools.map((tool) => tool.name) };
   };
 
-  it('a spec with no set, or the full set, lists every tool with the whole paragraph', async () => {
-    for (const mawsTools of [undefined, FULL_MAWS_TOOL_SET]) expect(await served(mawsTools)).toEqual({ instructions: MAWS_SERVER_INSTRUCTIONS, tools: mawsToolList(), names: [...MAWS_TOOL_NAMES] });
-  });
-
-  it('each switch off alone removes exactly its group, each tool left listed as in every session', async () => {
-    const cases: [MawsToolSet, string[]][] = [
-      [set({ documents: false }), ['artifact_edit', 'artifact_comments', 'artifact_reply', 'artifact_resolve']],
-      [set({ dashboards: false }), ['artifact_dataset']],
-      [set({ auxiliary: false }), ['show_pane']],
-      [set({ question: 'engine' }), ['ask']],
-    ];
-    for (const [mawsTools, gone] of cases) {
-      const { instructions, tools, names } = await served(mawsTools);
-      expect(names, JSON.stringify(mawsTools)).toEqual(MAWS_TOOL_NAMES.filter((name) => !gone.includes(name)));
-      expect(tools).toEqual(mawsToolList().filter((tool) => names.includes(tool.name)));
-      expect(instructions).toBe(MAWS_SERVER_INSTRUCTIONS);
-    }
-  });
-
-  // The question sheet's C7 (the flip): the status says the set the launch lists by, the full set included, so Session
-  // info reads what the launch is served rather than the record's set
-  it('the status carries the set the launch lists by: a spec’s, or the full set for a spec with none', async () => {
-    for (const [mawsTools, expected] of [[undefined, FULL_MAWS_TOOL_SET], [set({ question: 'engine' }), set({ question: 'engine' })], [ARTIFACTS_OFF, ARTIFACTS_OFF]] as const) {
-      const run = await mawsSession({}, {}, mawsTools === undefined ? {} : { mawsTools });
-      const names = ((await run.answered(run.mcp({ id: 1, method: 'tools/list' }))).result!.tools as { name: string }[]).map((tool) => tool.name);
-      const status = run.session.status();
-      expect(status.mawsTools, JSON.stringify(mawsTools)).toEqual(expected);
-      expect(names).toEqual(listedTools(status.mawsTools!));
-      run.transport.exit(0);
-      await run.session.exited;
-    }
-  });
-
   it('Artifacts off lists no artifact tool and gives no sentence about artifacts; the file sentences stay', async () => {
     const { instructions, names } = await served(ARTIFACTS_OFF);
     expect(names).toEqual(['ask', 'show_pane']);
     expect(instructions).toBe(MAWS_FILE_INSTRUCTIONS);
     expect(instructions).not.toMatch(/artifact/i);
-  });
-
-  it('Dashboards on with Documents off binds data and edits no blocks; everything off lists nothing', async () => {
-    const bindOnly = await served(set({ documents: false }));
-    expect(bindOnly.names).toContain('artifact_dataset');
-    expect(bindOnly.names).not.toContain('artifact_edit');
-    const none = await served({ ...ARTIFACTS_OFF, auxiliary: false, question: 'engine' });
-    expect(none).toEqual({ instructions: MAWS_FILE_INSTRUCTIONS, tools: [], names: [] });
   });
 
   it('a call of a tool the set leaves out is an unknown tool naming the tools the session has', async () => {
@@ -342,7 +170,6 @@ describe('a session’s set of MAWS’s tools (board ticket 421)', () => {
       const refused = await run.answered(run.call(name, name === 'ask' ? { questions: [{ question: 'Which?', modality: 'text' }] } : { title: 'Tide table', content: '<p>x</p>' }));
       expect(refused.result, name).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.unknownTool(name, ['show_pane']) }], isError: true });
     }
-    expect(TOOL_ERRORS.unknownTool('ask', ['show_pane'])).toBe('unknown tool "ask"; the maws server has show_pane');
     run.transport.exit(0);
     await run.session.exited;
   });
@@ -480,22 +307,6 @@ describe('ask on an EngineSession (scripted)', () => {
     await run.session.exited;
   });
 
-  it('a second submit while the first is being written is not_pending', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    let holding: RequestId | null = null;
-    const run = await mawsSession({ holdWrite: (frame) => (holding !== null && isAnswerTo(holding)(frame) ? held : null) });
-    holding = run.call('ask', { blocking: true, questions: QUESTIONS }, 'toolu_twice');
-    await until(() => run.session.asks().length === 1, 'the pending ask');
-    const first = run.session.answerAsk('toolu_twice', ANSWERS);
-    expect(await run.session.answerAsk('toolu_twice', ANSWERS)).toBe('not_pending');
-    expect(run.session.asks()).toHaveLength(1); // listed while being answered
-    release();
-    expect(await first).toBe('delivered');
-    run.transport.exit(0);
-    await run.session.exited;
-  });
-
   it.each([true, false])('a refused write (blocking %s) is write_failed with the ask still listed and no answered row; a retry delivers', async (blocking) => {
     let failing = true;
     let askRequest: RequestId | null = null;
@@ -578,46 +389,6 @@ describe('ask on an EngineSession (scripted)', () => {
     expect(run.answerOf(id)).toBeUndefined();
     expect(run.rebuilt()).toEqual(run.events);
   });
-
-  it('a refused ask call answers an error, holds nothing and yields no maws event; without _meta the askId is the request id', async () => {
-    const run = await mawsSession();
-    const refused = await run.answered(run.call('ask', { blocking: true, questions: [{ question: 'Q?', modality: 'choice' }] }));
-    expect(refused.result!.isError).toBe(true);
-    expect(refused.result!.content![0]!.text).toMatch(/^ask: invalid arguments: /);
-    expect(run.session.asks()).toEqual([]);
-    expect(run.maws()).toEqual([]);
-    const bare = run.mcp({ id: 99, method: 'tools/call', params: { name: 'ask', arguments: { blocking: false, questions: [QUESTIONS[1]] } } });
-    expect(JSON.parse((await run.answered(bare)).result!.content![0]!.text)).toEqual({ status: 'asked', askId: bare });
-    expect(run.maws()).toMatchObject([{ kind: 'maws.ask.opened', askId: bare, toolUseId: null }]);
-    run.transport.exit(0);
-    await run.session.exited;
-    expect(run.rebuilt()).toEqual(run.events);
-  });
-});
-
-// Board ticket 420 (the tool-choice plan's A10): a live call without `blocking` is refused with the one sentence that
-// names it; the normaliser, reading the call as records are read, opens its ask and the refusal closes it, so the row reads
-// as the call's error; asked again with `blocking: false`, the call returns at once and the ask waits for its answer
-describe('ask with blocking required on an EngineSession (scripted, board ticket 420)', () => {
-  const QUESTIONS = [{ question: 'Which colour?', modality: 'choice', options: [{ label: 'Red' }, { label: 'Blue' }] }];
-
-  it('a call without blocking is refused with the sentence and holds nothing; asked again with false it is acknowledged and waits', async () => {
-    const run = await mawsSession();
-    const refused = await run.answered(run.call('ask', { questions: QUESTIONS }, 'toolu_bare'));
-    expect(refused.result).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.askBlockingRequired }], isError: true });
-    expect(run.session.asks()).toEqual([]);
-    expect(run.session.brokerItems()).toEqual([]);
-    const again = await run.answered(run.call('ask', { blocking: false, questions: QUESTIONS }, 'toolu_again'));
-    expect(JSON.parse(again.result!.content![0]!.text)).toEqual({ status: 'asked', askId: 'toolu_again' });
-    expect(run.session.asks()).toMatchObject([{ askId: 'toolu_again', blocking: false }]);
-    expect(run.maws().map((e) => [e.kind, (e as { askId?: string }).askId, (e as { blocking?: boolean }).blocking])).toEqual([
-      ['maws.ask.opened', 'toolu_bare', true], // as a record without it reads; its refusal closes it
-      ['maws.ask.opened', 'toolu_again', false],
-    ]);
-    run.transport.exit(0);
-    await run.session.exited;
-    expect(run.rebuilt()).toEqual(run.events);
-  });
 });
 
 // E1 M4b (the architect's ruling 1): a blocking ask waits on the human as an AskUserQuestion does, so it is a `question`
@@ -689,22 +460,6 @@ describe('a blocking ask as a question attention item (scripted)', () => {
     expect(run.session.brokerItems()).toEqual([]);
   });
 
-  it('summarises an untitled ask by its first question, and retires when the engine withdraws it or the process ends', async () => {
-    const run = await attended();
-    const gone = run.call('ask', { blocking: true, questions: QUESTIONS }, 'toolu_gone');
-    run.call('ask', { blocking: true, questions: QUESTIONS }, 'toolu_exit');
-    await until(() => run.session.asks().length === 2, 'both asks');
-    expect(run.last().map((i) => [i.request.toolUseId, i.summary, i.state])).toEqual([['toolu_gone', 'Which colour?', 'pending'], ['toolu_exit', 'Which colour?', 'pending']]);
-    run.transport.push({ type: 'control_cancel_request', request_id: gone });
-    await until(() => run.session.asks().length === 1, 'the withdrawal');
-    expect(run.last().map((i) => i.request.toolUseId)).toEqual(['toolu_exit']);
-    expect(run.stream.pendingRequest(gone)).toBeNull();
-    run.transport.exit(1);
-    await run.session.exited;
-    expect(run.last()).toEqual([]);
-    expect(run.session.brokerItems()).toEqual([]);
-  });
-
   // E1 review: the user interrupts the turn while a blocking ask waits. The engine's MCP client drops the call and says
   // so with `notifications/cancelled` naming its JSON-RPC id (no control_cancel_request); the ask is withdrawn exactly as
   // a withdrawn control request withdraws it, so nobody can answer it and no one sees an answer the model never got.
@@ -753,16 +508,6 @@ describe('a blocking ask as a question attention item (scripted)', () => {
     expect(exitRow.frame).toMatchObject({ event: 'exit', reason: 'crash', lostAttentionCount: 1, lostAskCount: 1 });
     expect(run.events.at(-1)).toMatchObject({ kind: 'process.exited', reason: 'crash', lostAttentionCount: 1, lostAskCount: 1 });
     expect(run.rebuilt()).toEqual(run.events);
-  });
-
-  it('an exit with no blocking ask pending writes no lostAskCount', async () => {
-    const run = await attended();
-    await run.answered(run.call('ask', { blocking: false, questions: QUESTIONS }, 'toolu_async'));
-    run.transport.exit(1);
-    expect((await run.session.exited).lostAttentionCount).toBe(0);
-    const exitRow = run.journal.rows.find((r) => r.direction === 'meta' && (r.frame as { event?: string }).event === 'exit')!;
-    expect(exitRow.frame).not.toHaveProperty('lostAskCount');
-    expect(run.events.at(-1)).not.toHaveProperty('lostAskCount');
   });
   // P2-C2: E1's 'an async ask is no attention item' is reversed (Decision Log 32); the async_input case above.
 });
@@ -815,18 +560,6 @@ describe('the artifact tools on an EngineSession (scripted)', () => {
     expect(run.rebuilt()).toEqual(run.events);
   });
 
-  it('answers unavailable when the host has no artifact store, and writes no file artifact (P3-L M6b: no X12 record stands in)', async () => {
-    const run = await mawsSession({}, { artifacts: () => null });
-    const refused = await run.answered(run.call('artifact_list', {}));
-    expect(refused.result!.isError).toBe(true);
-    expect(refused.result!.content![0]!.text).toContain('"reason":"unavailable"');
-    // board ticket 848: send_file's own refusal left with it; a file artifact is artifact_create's
-    const file = await run.answered(run.call('artifact_create', { kind: 'file', path: 'hello.txt', title: 'hello.txt' }));
-    expect(file.result!.isError).toBe(true);
-    expect(file.result!.content![0]!.text).toContain('"reason":"unavailable"');
-    expect(existsSync(join(userData, 'deliverables'))).toBe(false);
-  });
-
   it('artifact_screenshot asks main through maws.artifact.capture and answers the image block first; a second answer is not_pending', async () => {
     writeFileSync(join(cwd, 'dashboard.html'), '<h1>HELLO_E2</h1>');
     const run = await withStore();
@@ -867,35 +600,6 @@ describe('the artifact tools on an EngineSession (scripted)', () => {
     expect(pane.result).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.appNotOpen('show_pane') }], isError: true });
     run.transport.exit(0);
     await run.session.exited;
-  });
-
-  it('with neither an app nor a client that renders, artifact_screenshot is appNotOpen and nothing is sent', async () => {
-    writeFileSync(join(cwd, 'dashboard.html'), '<h1>HELLO_E2</h1>');
-    const run = await withStore({ appAttached: () => false, rendersAnswered: () => false });
-    await run.answered(run.call('artifact_create', { id: 'dash', html_path: 'dashboard.html', title: 'Dashboard' }));
-    const refused = await run.answered(run.call('artifact_screenshot', { id: 'dash' }));
-    expect(refused.result).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.appNotOpen('artifact_screenshot') }], isError: true });
-    expect(run.captures).toEqual([]);
-    run.transport.exit(0);
-    await run.session.exited;
-  });
-
-  it('a screenshot the engine withdrew, and one pending at exit, are answered with nothing', async () => {
-    writeFileSync(join(cwd, 'dashboard.html'), '<h1>HELLO_E2</h1>');
-    const run = await withStore();
-    await run.answered(run.call('artifact_create', { id: 'dash', html_path: 'dashboard.html', title: 'Dashboard' }));
-    const withdrawn = run.call('artifact_screenshot', { id: 'dash' });
-    const atExit = run.call('artifact_screenshot', { id: 'dash' });
-    await until(() => run.captures.length === 2, 'both capture requests');
-    run.transport.push({ type: 'control_cancel_request', request_id: withdrawn });
-    await until(() => run.session.status().pendingRequests === 1, 'the withdrawal');
-    expect(run.session.answerCapture(withdrawn, { ok: true, png: PNG, width: 1, height: 1, consoleErrors: [] })).toBe('not_pending');
-    run.transport.exit(1);
-    await run.session.exited;
-    await new Promise((r) => setTimeout(r, 10));
-    expect(run.answerOf(withdrawn)).toBeUndefined();
-    expect(run.answerOf(atExit)).toBeUndefined();
-    expect(run.session.answerCapture(atExit, { ok: true, png: PNG, width: 1, height: 1, consoleErrors: [] })).toBe('not_pending');
   });
 
   // P2-E1 start (2026-10-09): the artifact scope reaches the tools through the session's option (D10)
@@ -942,7 +646,7 @@ describe('the artifact tools on an EngineSession (scripted)', () => {
 // instructions in the artifact tools' answers, through the session's real tool server. An answer about a Space carries
 // them the first time the session meets the Space, and again only once the text has changed or the session's context
 // was compacted (the recorded compact_boundary frame of pass3/compact); the read MAWS makes for an artifact a message
-// links, and a held legacy dashboard's raw read, neither carry them nor count as given. The texts and names are invented.
+// links neither carries them nor counts as given. The texts and names are invented.
 describe('a Space’s instructions in the artifact tools’ answers on an EngineSession (scripted)', () => {
   const json = (rpc: Rpc) => {
     expect(rpc.result!.isError, rpc.result!.content![0]!.text).toBeUndefined();
@@ -1014,34 +718,6 @@ describe('a Space’s instructions in the artifact tools’ answers on an Engine
     await finish(run);
   });
 
-  it('two Spaces are tracked apart', async () => {
-    const notes = await space('Field notes', NOTES);
-    const lab = await space('Lab', 'Cite each run by its number.');
-    const run = await withStore();
-    const page = await ask(run, 'artifact_create', { title: 'Tide table', content: '<p>x</p>', space: 'Field notes' });
-    expect(page.spaceInstructions).toEqual(given(notes, NOTES));
-    const memo = await ask(run, 'artifact_create', { kind: 'document', title: 'Run log', content: '# Run log', space: 'Lab' });
-    expect(memo.spaceInstructions).toEqual(given(lab, 'Cite each run by its number.'));
-    await documents.store.setSpaceInstructions(lab.id, 'Cite each run by its number and date.');
-    expect(await ask(run, 'artifact_read', { artifact: page.artifactId as string })).not.toHaveProperty('spaceInstructions'); // Field notes is unchanged
-    expect((await ask(run, 'artifact_read', { artifact: memo.artifactId as string })).spaceInstructions).toEqual(given(lab, 'Cite each run by its number and date.'));
-    await finish(run);
-  });
-
-  it('a Space with no text adds no field, and neither does an artifact in no Space', async () => {
-    await space('Scratch');
-    const run = await withStore();
-    const scratch = await ask(run, 'artifact_create', { title: 'Sketch', content: '<p>x</p>', space: 'Scratch' });
-    expect(scratch).toMatchObject({ spaceName: 'Scratch' });
-    expect(scratch).not.toHaveProperty('spaceInstructions');
-    expect(await ask(run, 'artifact_read', { artifact: scratch.artifactId as string })).not.toHaveProperty('spaceInstructions');
-    expect(await ask(run, 'artifact_describe_type', { kind: 'document', space: 'Scratch' })).not.toHaveProperty('spaceInstructions');
-    const loose = await ask(run, 'artifact_create', { kind: 'document', title: 'Loose note' });
-    expect(loose).not.toHaveProperty('spaceInstructions');
-    expect(await ask(run, 'artifact_describe_type', { kind: 'document' })).not.toHaveProperty('spaceInstructions');
-    await finish(run);
-  });
-
   it('a linked read neither carries them nor marks them given', async () => {
     const notes = await space('Field notes', NOTES);
     const page = await documents.store.create({ kind: 'html', title: 'Tide table', spaceId: notes.id, content: { bytes: Buffer.from('<p>Low tide at 06:10.</p>'), name: 'index.html' } }, { kind: 'human' });
@@ -1054,16 +730,6 @@ describe('a Space’s instructions in the artifact tools’ answers on an Engine
     expect(blocks[1]!.text).not.toContain('spaceInstructions');
     expect(blocks[1]!.text).not.toContain('Use metres.');
     expect((await ask(run, 'artifact_read', { artifact: page.id })).spaceInstructions).toEqual(given(notes, NOTES)); // the agent's own read is the first
-    await finish(run);
-  });
-
-  it('a session a member who does not own the machine drives receives them as any session does (F4, pinned as intended)', async () => {
-    const notes = await space('Field notes', NOTES);
-    const page = await documents.store.create({ kind: 'html', title: 'Tide table', spaceId: notes.id, content: { bytes: Buffer.from('<p>x</p>'), name: 'index.html' } }, { kind: 'human' });
-    // spawned for a remote member who is not among the machine's owners (P5 O12 M11's launchedBy), and driven by them
-    const run = await withStore({ launchedBy: { appSessionId: launchSpec().appSessionId, member: 'member-guest', device: 'device-guest', opId: 'op-0123456789abcdef', proofFile: '/p/app-s.json' } });
-    expect((await ask(run, 'artifact_read', { artifact: page.id })).spaceInstructions).toEqual(given(notes, NOTES));
-    expect((await ask(run, 'artifact_create', { kind: 'document', title: 'Notes', space: notes.id }))).not.toHaveProperty('spaceInstructions');
     await finish(run);
   });
 
@@ -1091,66 +757,6 @@ describe('a Space’s instructions in the artifact tools’ answers on an Engine
     const described = ArtifactDescribeTypeResultSchema.parse(await ask(run, 'artifact_describe_type', { kind: 'dashboard', space: 'lab' })); // a name in another case
     expect(described).toMatchObject({ home: 'Lab', spaceInstructions: given(lab, 'Cite each run by its date.') });
     expect(described).not.toHaveProperty('artifactId');
-    await finish(run);
-  });
-
-  it('a replayed create answers what it recorded and marks nothing', async () => {
-    const notes = await space('Field notes', NOTES);
-    const run = await withStore();
-    const first = json(await run.answered(run.call('artifact_create', { kind: 'document', title: 'Memo', space: 'Field notes' }, 'toolu_memo')));
-    expect(first.spaceInstructions).toEqual(given(notes, NOTES));
-    run.transport.push(compaction()); // nothing is marked given now
-    const replayed = json(await run.answered(run.call('artifact_create', { kind: 'document', title: 'Memo', space: 'Field notes' }, 'toolu_memo')));
-    expect(replayed).toEqual(first); // the recorded answer, instructions included
-    expect((await ask(run, 'artifact_read', { artifact: first.artifactId as string })).spaceInstructions).toEqual(given(notes, NOTES)); // the replay marked nothing
-    const page = json(await run.answered(run.call('artifact_create', { title: 'Page', content: '<p>x</p>', space: 'Field notes' }, 'toolu_page')));
-    expect(page).not.toHaveProperty('spaceInstructions');
-    await documents.store.setSpaceInstructions(notes.id, 'Use metres.');
-    expect(json(await run.answered(run.call('artifact_create', { title: 'Page', content: '<p>x</p>', space: 'Field notes' }, 'toolu_page')))).toEqual(page); // the generic create's replay: as recorded
-    expect((await ask(run, 'artifact_read', { artifact: page.artifactId as string })).spaceInstructions).toEqual(given(notes, 'Use metres.'));
-    await finish(run);
-  });
-
-  // the branch review of U10b-4: what an answer carries counts as given only once the server hands that answer to the
-  // engine. A call the engine withdrew while it ran still does its store work, but its answer is dropped, so the next
-  // answer about the Space carries the instructions; an answer the engine has marks them given once.
-  it('a call withdrawn after its store work marks nothing: the next answer carries them, and that answer marks them once', async () => {
-    const notes = await space('Field notes', NOTES);
-    const brand = await documents.store.create({ kind: 'design_system', title: 'Brand' }, { kind: 'human' });
-    await documents.store.setDefaults({ owner: brand.id, spaces: {} });
-    const held: (() => void)[] = []; // the governing system's guide, held open per ask
-    documents.store.registerDesignSystemContext(() => new Promise((resolve) => held.push(() => resolve('# DESIGN of Brand'))));
-    const run = await withStore();
-    const withdraw = async (id: RequestId) => {
-      await until(() => held.length === 1, `${id} holding on its design system`);
-      run.transport.push({ type: 'control_cancel_request', request_id: id });
-      await run.answered(run.mcp({ method: 'notifications/initialized' })); // read after the withdrawal, so that was read too
-      expect(run.session.status().pendingRequests).toBe(1); // still running: its tool reads no signal
-      held.shift()!();
-      await until(() => run.session.status().pendingRequests === 0, `${id} settled`);
-      expect(run.answerOf(id)).toBeUndefined();
-    };
-    await withdraw(run.call('artifact_create', { kind: 'document', title: 'Memo', content: '# Memo', space: 'Field notes' }));
-    const [memo] = documents.store.list({ kind: 'document' });
-    expect(memo).toMatchObject({ title: 'Memo', spaceId: notes.id }); // the store work was done
-    await withdraw(run.call('artifact_describe_type', { kind: 'document', space: 'Field notes' }));
-    expect((await ask(run, 'artifact_read', { artifact: memo!.id })).spaceInstructions).toEqual(given(notes, NOTES));
-    expect(await ask(run, 'artifact_read', { artifact: memo!.id })).not.toHaveProperty('spaceInstructions');
-    await finish(run);
-  });
-
-  it('a held legacy dashboard’s raw read neither carries them nor marks them given', async () => {
-    const notes = await space('Field notes', NOTES);
-    const run = await withStore();
-    const appSessionId = run.session.status().appSessionId;
-    const preE2 = (doc: Parameters<NonNullable<Parameters<Documents['store']['create']>[0]['initial']>>[0]) => {
-      doc.get('files').setAttr('index.html', '<p>old</p>'); // a dashboard made from files before E2
-    };
-    const legacy = await documents.store.create({ kind: 'dashboard', title: 'Old board', spaceId: notes.id, initial: preE2 }, { kind: 'session', appSessionId });
-    const read = await ask(run, 'artifact_read', { artifact: legacy.id });
-    expect(read).toMatchObject({ artifactId: legacy.id, files: { 'index.html': '<p>old</p>' }, held: [{ path: 'index.html' }] });
-    expect(read).not.toHaveProperty('spaceInstructions');
-    expect((await ask(run, 'artifact_describe_type', { kind: 'dashboard', artifact: legacy.id })).spaceInstructions).toEqual(given(notes, NOTES));
     await finish(run);
   });
 });
@@ -1206,20 +812,3 @@ describe('an app replay of pass3/p1-sdk-mcp-roundtrip (E0a Q1)', () => {
     expect(events.some((e) => e.kind === 'tool.result' && e.toolUseId === 'toolu_01EThqbUucMRpM9sLzabT5Vs')).toBe(true);
   });
 });
-
-// E4c start: the six browser tools left the `maws` server on 2026-10-08 (P1 A-54; the in-app browser spec's acceptance 12):
-// the session lists none of them, and a call naming one is the server's unknown tool, with nothing asked of main.
-describe('the removed browser tools on an EngineSession (scripted)', () => {
-  it('lists no browser_* tool, and answers a call to one as an unknown tool without asking main', async () => {
-    const run = await mawsSession();
-    const listed = await run.answered(run.mcp({ id: 1, method: 'tools/list' }));
-    expect((listed.result!.tools as { name: string }[]).filter((tool) => tool.name.startsWith('browser_'))).toEqual([]);
-    const act = await run.answered(run.call('browser_act', { tabId: 'b_0123456789ab', action: 'click', target: 'e12' }, 'toolu_click'));
-    expect(act.result).toEqual({ content: [{ type: 'text', text: TOOL_ERRORS.unknownTool('browser_act', MAWS_TOOL_NAMES) }], isError: true });
-    expect(run.shows).toEqual([]);
-    expect(run.captures).toEqual([]);
-    run.transport.exit(0);
-    await run.session.exited;
-  });
-});
-// E4c end

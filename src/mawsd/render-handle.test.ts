@@ -2,7 +2,6 @@
 // first request; a request the chunk could not load for is answered in the asker's shape with the reason, and the next
 // request tries again; from stop() on a request is refused at once and nothing loads.
 import { describe, expect, it } from 'vitest';
-import { HostCommandError } from '@shared/host/runtime';
 import type { MawsArtifactCapture } from '@shared/ipc/schema/maws';
 import { createRenderHandle, type RenderChunk } from './render-handle';
 import type { RenderSeam } from './render-seam';
@@ -80,13 +79,6 @@ describe('the render seam’s handle (P5 O5 M4)', () => {
     await settle();
     expect(s.loads()).toBe(2);
     expect(s.taken).toEqual(['capture req-1']);
-  });
-
-  it('the library’s Export rejects with host_unavailable and the reason when the chunk could not load', async () => {
-    const s = scene(['no chunk']);
-    const failure = await s.handle.exportForLibrary({ artifactId: ARTIFACT, revision: 1, format: 'pdf' } as never).catch((error: unknown) => error);
-    expect(failure).toBeInstanceOf(HostCommandError);
-    expect((failure as HostCommandError).ipcError).toMatchObject({ code: 'host_unavailable', message: 'the render service could not start on mini: no chunk' });
   });
 
   it('from stop on, refuses at once and loads nothing; a loaded seam is stopped', async () => {

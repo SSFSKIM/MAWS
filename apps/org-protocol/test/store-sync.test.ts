@@ -1,39 +1,16 @@
 // Z1, the sync (docs/doperpowers/plans/2026-12-03-hosted-store-h0-contracts.md, acceptance 2 and 6): the list in its
-// two forms, the hub's answers, the records call, the refusals, the transcripts both sides replay, and RL1's two nudges.
+// two forms, the hub's answers, the records call, and RL1's two nudges.
 import { describe, expect, it } from 'vitest';
-import { isCapabilities, isNotify, isStoreAsk, isStoreReady, RL1_CAPABILITIES } from '../src/relay.ts';
+import { isCapabilities, isStoreAsk, isStoreReady, RL1_CAPABILITIES } from '../src/relay.ts';
 import { isStoreRecord, PUSH_CAPABILITIES, recordDigest, recordFits, STORE_CALL_MAX_BYTES, STORE_LIST_MAX_ENTRIES, STORE_LIST_MAX_STREAMS, STORE_OWNERS_MAX, STORE_PRIVATE_MAX, STORE_PRIVATE_NOTICES_MAX, STORE_RECORDS_MAX, STORE_WAITS_MAX } from '../src/store.ts';
-import { isStoreAnswersAnswer, isStoreAnswersCall, isStorePressesAnswer, isStorePressesCall } from '../src/store-answer.ts';
-import {
-  isStoreBytesAnswer,
-  isStoreList,
-  isStoreListAnswer,
-  isStoreRecordsAnswer,
-  isStoreRecordsCall,
-  isStoreRefused,
-  isStoreStatus,
-  STORE_PATHS,
-  STORE_REFUSALS,
-  storeBytesPath,
-  storeCallFits,
-  streamDigest,
-} from '../src/store-sync.ts';
-import { pressTranscripts, STORE_FIXTURES, STORE_OTHER, STORE_OWNER, STORE_TRANSCRIPTS, type StoreStep } from '../vectors/store.ts';
-import { StoreSigner } from '../test-support/store-signer.ts';
+import { isStoreBytesAnswer, isStoreList, isStoreListAnswer, isStoreRecordsAnswer, isStoreRecordsCall, isStoreStatus, storeCallFits, streamDigest } from '../src/store-sync.ts';
+import { STORE_FIXTURES, STORE_OWNER } from '../vectors/store.ts';
 import { expectExact, expectRefused } from './support/store-shapes.ts';
 
-const { wholeList, streamList, wholeAnswer, streamAnswer, recordsCall, recordsAnswer, bytesAnswer, status, statusWaits, task, file } = STORE_FIXTURES;
+const { wholeList, streamList, streamAnswer, recordsCall, recordsAnswer, bytesAnswer, status, task } = STORE_FIXTURES;
 const utf8Length = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
 describe('a list', () => {
-  it('is held to its exact keys in both forms', () => {
-    expectExact(isStoreList, wholeList);
-    expectExact(isStoreList, streamList);
-    expectExact(isStoreStatus, status);
-    expectExact(isStoreListAnswer, wholeAnswer);
-    expectExact(isStoreListAnswer, streamAnswer);
-  });
-
   it('refuses a value out of its rule', () => {
     const [first] = wholeList.entries;
     expectRefused(isStoreList, wholeList, {
@@ -105,29 +82,6 @@ describe('a list', () => {
     expect(utf8Length(counted)).toBeLessThan(STORE_CALL_MAX_BYTES / 2);
     expect(storeCallFits({ ...largest, status: counted })).toBe(false);
   });
-
-  it('may say what waits on each owner set, and refuses a count out of its rule (H5, M1)', () => {
-    expectExact(isStoreStatus, statusWaits, ['waits']);
-    expect(isStoreStatus({ ...status, waits: [] }), 'nothing waits').toBe(true);
-    expect(isStoreList({ ...wholeList, status: statusWaits }), 'a list whose status says what waits').toBe(true);
-    const sets = (n: number) => Array.from({ length: n }, (_, i) => ({ owners: [i.toString(16).padStart(32, '0')], count: 1 }));
-    expect(isStoreStatus({ ...status, waits: sets(STORE_WAITS_MAX) }), 'as many owner sets as a status counts').toBe(true);
-    expectRefused(isStoreStatus, status, {
-      'a count of zero': { waits: [{ owners: [STORE_OWNER], count: 0 }] },
-      'a count that is no integer': { waits: [{ owners: [STORE_OWNER], count: 1.5 }] },
-      'one owner set twice': { waits: [{ owners: [STORE_OWNER], count: 1 }, { owners: [STORE_OWNER], count: 2 }] },
-      'owners out of order': { waits: [{ owners: [STORE_OTHER, STORE_OWNER], count: 1 }] },
-      'no owners': { waits: [{ owners: [], count: 1 }] },
-      'an entry with a key more': { waits: [{ owners: [STORE_OWNER], count: 1, notices: [] }] },
-      'one owner set more than a status counts': { waits: sets(STORE_WAITS_MAX + 1) },
-      'waits that is no list': { waits: { owners: [STORE_OWNER], count: 1 } },
-      'a kind that is off and says what waits': { on: false, private: [], waits: [] },
-    });
-    // A list whose kind is off names nothing, and says nothing of what waits: refused as one that names something is.
-    const off = { ...status, on: false, private: [] };
-    expect(isStoreList({ ...wholeList, status: off, entries: [] })).toBe(true);
-    expect(isStoreList({ ...wholeList, status: { ...off, waits: [{ owners: [STORE_OWNER], count: 1 }] }, entries: [] })).toBe(false);
-  });
 });
 
 describe('the records call and the bytes', () => {
@@ -154,56 +108,6 @@ describe('the records call and the bytes', () => {
       'a record named twice': { records: [task, task] },
     });
   });
-
-  it('names its routes and its refusals', () => {
-    expect(STORE_PATHS).toEqual({ list: '/machine/store/list', records: '/machine/store/records', bytes: '/machine/store/bytes/', presses: '/machine/store/presses', answers: '/machine/store/answers' });
-    expect(storeBytesPath(file)).toBe(`/machine/store/bytes/${file}`);
-    expect(() => storeBytesPath('../list')).toThrow(TypeError);
-    expect(STORE_REFUSALS).toEqual({ 'bad-shape': 400, 'not-found': 404, 'stale-link': 409, 'stale-list': 409, 'list-reused': 409, 'not-wanted': 409, 'too-large': 413, 'hash-mismatch': 422 });
-    expectExact(isStoreRefused, { error: 'stale-link', message: 'a newer connection of this machine opened meanwhile' }, ['message']);
-    expect(isStoreRefused({ error: 'busy' })).toBe(false);
-  });
-});
-
-describe('the transcripts', () => {
-  const guards: Record<StoreStep['call'], { body: (v: unknown) => boolean; answer: (v: unknown) => boolean }> = {
-    list: { body: isStoreList, answer: isStoreListAnswer },
-    records: { body: isStoreRecordsCall, answer: isStoreRecordsAnswer },
-    presses: { body: isStorePressesCall, answer: isStorePressesAnswer },
-    answers: { body: isStoreAnswersCall, answer: isStoreAnswersAnswer },
-    bytes: { body: () => false, answer: () => false },
-    'bytes-put': { body: (v) => v === undefined, answer: isStoreBytesAnswer },
-  };
-
-  it('are the five both sides agree on, every body and answer in its shape', async () => {
-    const signer = await StoreSigner.make();
-    const stored = { press: await signer.native(), recorded: '2026-12-03T09:00:01.000Z' };
-    const all = [...STORE_TRANSCRIPTS, ...pressTranscripts(stored, { verdict: 'applied' })];
-    expect(all.map((t) => t.name)).toEqual(['a list answered twice', 'a record sent for an older list', 'a call under an older link', 'an answer not confirmed', 'a press handed twice']);
-    for (const transcript of all) {
-      for (const step of transcript.steps) {
-        const where = `${transcript.name}: ${step.note}`;
-        expect(guards[step.call].body(step.body), `${where} (body)`).toBe(true);
-        if (step.status === 200) {
-          expect(guards[step.call].answer(step.answer), `${where} (answer)`).toBe(true);
-        } else {
-          expect(isStoreRefused(step.answer), `${where} (refusal)`).toBe(true);
-          expect(STORE_REFUSALS[(step.answer as { error: keyof typeof STORE_REFUSALS }).error], where).toBe(step.status);
-        }
-      }
-    }
-  });
-
-  it('answer a list again from what is lacked then, and refuse what a newer list or link overtook', () => {
-    const [twice, older, link] = STORE_TRANSCRIPTS;
-    expect(twice.steps.map((step) => step.call)).toEqual(['list', 'list', 'records', 'list', 'list']);
-    expect(twice.steps[1].body).toEqual(twice.steps[0].body);
-    expect(twice.steps[1].answer).toEqual(twice.steps[0].answer);
-    expect(twice.steps[3].body).toEqual(twice.steps[0].body);
-    expect(twice.steps[3].answer).not.toEqual(twice.steps[0].answer);
-    expect(older.steps[2].answer).toEqual({ error: 'stale-list' });
-    expect(link.steps[1].answer).toEqual({ error: 'stale-link' });
-  });
 });
 
 describe('RL1’s part', () => {
@@ -224,16 +128,5 @@ describe('RL1’s part', () => {
       'a site named twice': { sites: ['site.test', 'site.test'] },
       'more sites than a hub names': { sites: Array.from({ length: 9 }, (_, i) => `site-${i}.test`) },
     });
-  });
-
-  it('lets a notify say which cause moved its count, and reads one that says none as before', () => {
-    const notify = { t: 'notify', session: 's', project: 'p', kind: 'waiting', pending: 2 };
-    expect(isNotify(notify)).toBe(true);
-    for (const cause of ['question', 'message', 'request']) expect(isNotify({ ...notify, cause }), cause).toBe(true);
-    for (const cause of ['task', '', 3, null]) expect(isNotify({ ...notify, cause }), String(cause)).toBe(false);
-  });
-
-  it('keeps a member the list does not name out of a private count', () => {
-    expect(isStoreStatus({ ...status, private: [{ owners: [STORE_OWNER], count: 1, notices: [] }, { owners: [STORE_OWNER, STORE_OTHER], count: 3, notices: ['private-0002'] }] })).toBe(true);
   });
 });

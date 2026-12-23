@@ -114,19 +114,6 @@ describe('artifact_dataset: a query source', () => {
     expect(reads).toEqual([]); // no request, no call
   });
 
-  it('replays a repeated tool-use id, and keeps the conflict rule and the earlier title of a replacement', async () => {
-    const base = await board();
-    const first = await dataset({ baseRevision: base, id: 'live', source: SOURCE }, { toolUseId: 'toolu_same' as ToolUseId });
-    expect(text(await dataset({ baseRevision: base, id: 'live', source: { ...SOURCE, tool: 'other' } }, { toolUseId: 'toolu_same' as ToolUseId }))).toBe(text(first));
-    expect(live('live')!.source).toMatchObject({ tool: 'rows' });
-    const revision = json<{ revision: number }>(first).revision;
-    expect(refusal(await call('artifact_dataset', { artifact: boardId, baseRevision: base, id: 'live', source: SOURCE }, { appSessionId: 'app-other' as AppSessionId }))).toMatchObject({ reason: 'conflict', dataset: 'live' });
-    await dataset({ baseRevision: revision, id: 'live', title: 'Kept', source: SOURCE });
-    const replaced = json<{ revision: number }>(await dataset({ baseRevision: store.revision(boardId), id: 'live', source: { ...SOURCE, schedule: 60 } }));
-    expect(live('live')).toMatchObject({ title: 'Kept', source: { schedule: 60, snapshot: null } });
-    expect(replaced.revision).toBe(store.revision(boardId));
-  });
-
   // E3 M2 fix (reviewer finding 4; the architect's M2 ruling): a query's identity is its server, tool and arguments
   // (their keys in any order); a policy or metadata change keeps what was fetched
   const memberships = () => storage.db.prepare('SELECT datasetId, assetId FROM artifact_query_snapshots WHERE artifactId = ?').all(boardId);

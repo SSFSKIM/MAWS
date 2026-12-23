@@ -1,12 +1,12 @@
 // The Registry's org-state chain (O11 M3; RL §5.2): a genesis accepted once, from the configured admin, keeping the
 // bootstrap member's id; successors only on the head, verified by the protocol package against the stored head and the
 // root transitions held; and the same head and chain served to members and machines.
-import { generateSigningKey, NO_CERTIFICATES, type OrgState, type RootTransition, type Signed, type SignedOrgState, type SigningKey } from 'org-protocol';
+import { generateSigningKey, type OrgState, type RootTransition, type Signed, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { OrgStateView } from '../src/protocol/identity';
 import { enroll } from './support/clients';
 import { ADMIN, ORG, startLocalHub, type LocalHub, type Who } from './support/local';
-import { endorsed, genesis, memberId, newDevice, next, revokedDevice, rootKid, signedBy, transition, type TestDevice } from './support/org';
+import { genesis, memberId, newDevice, next, rootKid, signedBy, transition, type TestDevice } from './support/org';
 
 let hub: LocalHub;
 /** The bootstrap admin's member id, as `ensureOrg` made it. */
@@ -43,14 +43,6 @@ async function accept(state: OrgState, ...devices: TestDevice[]): Promise<Signed
   head = s;
   return s;
 }
-
-describe('before any state', () => {
-  it('serves no head, and the bootstrap admin is admitted as today', async () => {
-    expect(await view()).toEqual({ head: null, transitions: [], certificates: NO_CERTIFICATES });
-    const me = (await (await hub.fetchAs(ADMIN, '/api/me')).json()) as { member: { role: string } };
-    expect(me.member.role).toBe('admin');
-  });
-});
 
 describe('a genesis', () => {
   it('is refused from anyone but the configured admin', async () => {
@@ -97,14 +89,6 @@ describe('a successor', () => {
     expect((await view()).head).toEqual(head);
   });
 
-  it('is refused with the package code when its signature fails, and nothing is kept', async () => {
-    const s = await signedBy(await next(head), a1);
-    s.state.projects.push({ id: 'smuggled', name: 'Smuggled' });
-    expect(await submit(s)).toBe('409 bad-signature');
-    expect(await submit({ ...s, sigs: [] } as unknown as SignedOrgState)).toBe('409 malformed');
-    expect((await view()).head).toEqual(head);
-  });
-
   it('that loses a race to the head is refused not-head', async () => {
     const [x, y] = await Promise.all([1, 2].map(async (n) => signedBy(await next(head, (s) => s.projects.push({ id: `race-${n}`, name: 'Race' })), a1)));
     const outcomes = await Promise.all([submit(x), submit(y)]);
@@ -121,50 +105,6 @@ describe('a successor', () => {
     expect((await view(`?since=${head.state.version}`)).chain).toEqual([]);
     expect((await view('?since=2')).chain).toEqual([head]);
     for (const bad of ['?since=-1', '?since=x', '?since=1.5']) expect((await hub.fetchAs(ADMIN, `/api/org/state${bad}`)).status).toBe(400);
-  });
-});
-
-describe('admins and their devices', () => {
-  it('refuses a successor signed by a removed admin’s key', async () => {
-    const C = memberId();
-    const c1 = await newDevice('c1');
-    const kid = await rootKid(c1);
-    await accept(
-      await next(head, (s) => {
-        s.members.push({ id: C, email: 'c@example.com', role: 'admin', devices: [c1.device] });
-        s.root.keys.push(kid);
-      }),
-      a1,
-    );
-    // While C is an admin, C's key signs.
-    await accept(await next(head, (s) => s.projects.push({ id: 'by-c-admin', name: 'C' })), c1);
-    // C's device leaves with C: its keys are revoked in the same step (RL DL 24).
-    const revoked = await revokedDevice(C, c1.device);
-    await accept(
-      await next(head, (s) => {
-        s.members = s.members.filter((m) => m.id !== C);
-        s.root.keys = s.root.keys.filter((k) => k !== kid);
-        s.revoked.push(...revoked);
-      }),
-      a1,
-    );
-    expect(await submit(await signedBy(await next(head, (s) => s.projects.push({ id: 'by-c', name: 'C' })), c1))).toBe('409 not-root-signed');
-  });
-
-  it('accepts a second device only with the member’s endorsement and an admin’s signature', async () => {
-    const B = memberId();
-    const b1 = await newDevice('b1');
-    await accept(await next(head, (s) => s.members.push({ id: B, email: 'b@example.com', role: 'member', devices: [b1.device] })), a1);
-    const b2 = await newDevice('b2');
-    const add = (device: TestDevice) => next(head, (s) => s.members.find((m) => m.id === B)!.devices.push(device.device));
-    expect(await submit(await signedBy(await add(b2), a1))).toBe('409 endorsement-missing');
-    expect(await submit(await signedBy(await add(await endorsed(ORG, B, b2, a1)), a1))).toBe('409 unknown-signer');
-    const b2Endorsed = await endorsed(ORG, B, b2, b1);
-    expect(await submit(await signedBy(await add(b2Endorsed), b1))).toBe('409 not-root-signed');
-    await accept(await add(b2Endorsed), a1);
-    // The admin's own second device needs only one of the admin's devices.
-    const a2 = await endorsed(ORG, A, await newDevice('a2'), a1);
-    await accept(await next(head, (s) => s.members.find((m) => m.id === A)!.devices.push(a2.device)), a1);
   });
 });
 

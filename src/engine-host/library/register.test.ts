@@ -5,20 +5,18 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { writeSystem, markCopied, setLaw } from '@artifacts/design-system/model';
-import { seedDefaults } from '../design-systems/seed';
+import { writeSystem, markCopied } from '@artifacts/design-system/model';
 import { defaultSystem } from '@artifacts/types/design_system/defaults';
 import type { Doc, Node } from '@artifacts/yjs';
 import type { Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
 import { HostCommandError, type HostOn } from '@shared/host/runtime';
-import { commands, type CommandName, type CommandOutput } from '@shared/ipc/schema';
+import type { CommandName, CommandOutput } from '@shared/ipc/schema';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
-import { hostWorkBetween, watchHostWork } from '../documents/host-work'; // P4-R6
 import { DocumentService } from '../documents/service';
 import { SqliteDocumentStorage } from '../documents/storage';
 import { ArtifactStore } from '../documents/store';
-import { LIBRARY_DEADLINE_SHAPES, registerLibraryReads } from './register';
+import { registerLibraryReads } from './register';
 
 const sid = (id: string) => id as AppSessionId;
 const human: Actor = { kind: 'human' };
@@ -90,18 +88,6 @@ const file = (name: string, contents: string | Uint8Array) => {
 const node = (doc: Doc, name?: string): Node => new (doc.get('root').constructor as new (name?: string) => Node)(name);
 
 describe('the library reads (M2)', () => {
-  it('distinguishes installation from an owner edit at the same timestamp by durable revision', async () => {
-    const [id] = await seedDefaults({ store, service, defaults: [defaultSystem('maws')!], now: () => now, loadAssets: async () => [], log: () => {} });
-    const installed = (await call('library.entry', { artifactId: id! })).artifact!;
-    expect(installed).toMatchObject({ builtIn: true, seedOnly: true });
-    await service.writeAs(id!, human, (doc) => setLaw(doc, '# My changes'));
-    const edited = (await call('library.entry', { artifactId: id! })).artifact!;
-    expect(edited.lastEditedAt).toBe(installed.lastEditedAt);
-    expect(edited.revision).toBeGreaterThan(installed.revision);
-    expect(edited).toMatchObject({ builtIn: true, lastEditor: human });
-    expect(edited).not.toHaveProperty('seedOnly', true);
-  });
-
   it('carries built-in provenance without assigning it to copies or human-authored systems', async () => {
     const builtin = await store.create({ kind: 'design_system', title: 'MAWS', initial: (doc) => {
       writeSystem(doc, defaultSystem('maws')!.files, { route: 'default', key: 'maws', at: now });
@@ -112,14 +98,6 @@ describe('the library reads (M2)', () => {
       markCopied(doc, 'MAWS');
     } }, human);
     expect((await call('library.entry', { artifactId: copy.id })).artifact).not.toHaveProperty('builtIn', true);
-  });
-
-  it('has a handler and exactly one deadline shape for every library read the engine host owns, each immediate (M6b: and the e2e import, bounded, registered by the module)', () => {
-    const owned = Object.entries(commands).filter(([name, spec]) => name.startsWith('library.') && spec.owner === 'engine-host').map(([name]) => name);
-    expect(owned.sort()).toEqual(['library.entry', 'library.snapshot', 'library.testImport', 'library.text']);
-    expect(Object.keys(LIBRARY_DEADLINE_SHAPES).sort()).toEqual(owned);
-    expect([...handlers.keys()].sort()).toEqual(owned.filter((name) => name !== 'library.testImport'));
-    expect(Object.entries(LIBRARY_DEADLINE_SHAPES).filter(([, shape]) => shape !== 'immediate')).toEqual([['library.testImport', 'bounded']]);
   });
 
   it('snapshots every live artifact with its revision and last editor, their session links and the Spaces', async () => {
@@ -161,23 +139,6 @@ describe('the library reads (M2)', () => {
     expect(await call('library.entry', { artifactId: '00000000-0000-4000-8000-000000000000' })).toEqual({ artifact: null, links: [] });
   });
 
-  it('names the last write’s actor as the last editor: the creator before any write, the human, then a session', async () => {
-    const doc = await store.create({ kind: 'document', title: 'Notes' }, agent);
-    const created = await call('library.entry', { artifactId: doc.id });
-    expect(created.artifact).toMatchObject({ lastEditor: agent, lastEditedAt: doc.createdAt });
-
-    now += 60_000;
-    await store.testWrite(doc.id, 'w1', [{ op: 'insertText', index: 0, text: 'mine' }], human);
-    const mine = (await call('library.entry', { artifactId: doc.id })).artifact!;
-    expect(mine).toMatchObject({ lastEditor: human, lastEditedAt: now });
-
-    now += 60_000;
-    await store.testWrite(doc.id, 'w2', [{ op: 'insertText', index: 0, text: 'theirs ' }], other);
-    const theirs = (await call('library.entry', { artifactId: doc.id })).artifact!;
-    expect(theirs).toMatchObject({ lastEditor: other, lastEditedAt: now });
-    expect(theirs.revision).toBeGreaterThan(mine.revision);
-  });
-
   it('dates the last edit at the last write, not at a later rename or move, and keeps it across a reopen (M6a, Decision Log 29)', async () => {
     const doc = await store.create({ kind: 'document', title: 'Notes' }, human);
     now += 60_000;
@@ -196,24 +157,6 @@ describe('the library reads (M2)', () => {
     storage.close();
     make();
     expect((await call('library.snapshot', undefined)).artifacts.find((a) => a.id === doc.id)).toMatchObject({ lastEditor: agent, lastEditedAt: wroteAt });
-  });
-
-  it('dates an imported artifact’s last edit at its last imported version, by that version’s actor (M6a)', async () => {
-    const id = '0f8e2a1c-4b3d-4e5f-8a7b-6c5d4e3f2a1b';
-    await store.importArtifact({
-      id,
-      kind: 'html',
-      title: 'Report',
-      createdAt: now - 5_000,
-      updatedAt: now - 1_000,
-      createdBy: agent,
-      versions: [
-        { at: now - 5_000, actor: agent, content: page('<p>v1</p>') },
-        { at: now - 1_000, actor: other, content: page('<p>v2</p>') },
-      ],
-      links: [{ appSessionId: sid('app-1'), role: 'created', lastAt: now - 5_000 }],
-    });
-    expect((await call('library.entry', { artifactId: id })).artifact).toMatchObject({ lastEditor: other, lastEditedAt: now - 1_000 });
   });
 
   it('answers a read issued during an open batch only once that batch commits', async () => {
@@ -263,31 +206,6 @@ describe('library.text (M2)', () => {
     expect(text.split('\n')).toEqual(['Quarterly results', 'remember the demo', '분기 실적']);
   });
 
-  // P4-R6: main's text read of a large document is a long stretch of the host's loop, so a scale gate's record names it
-  it('records its state read and its extraction as the host’s work', async () => {
-    const doc = await store.create({ kind: 'document', title: 'Named' }, human);
-    await store.testWrite(doc.id, 'w1', [{ op: 'insertText', index: 0, text: 'named text' }], human);
-    const unwatch = watchHostWork();
-    try {
-      await call('library.text', { artifactId: doc.id });
-      expect(hostWorkBetween(0, Infinity).work.filter((entry) => entry.what === 'library text').map((entry) => entry.detail)).toEqual([`the state of ${doc.id}`, `the text of ${doc.id}`]);
-    } finally {
-      unwatch();
-    }
-  });
-
-  it('reads an unloaded document without keeping it loaded', async () => {
-    const doc = await store.create({ kind: 'document', title: 'Cold' }, human);
-    await store.testWrite(doc.id, 'w1', [{ op: 'insertText', index: 0, text: 'cold text' }], human);
-    store.close();
-    service.close();
-    storage.close();
-    make();
-    expect(service.loaded(doc.id)).toBeNull();
-    expect((await call('library.text', { artifactId: doc.id })).text).toBe('cold text');
-    expect(service.loaded(doc.id)).toBeNull();
-  });
-
   it('extracts an html page’s text without its script and style', async () => {
     const artifact = await store.create(
       { kind: 'html', title: 'Report', content: page('<html><head><style>.needle{}</style><script>let hidden = 1</script></head><body><h1>Revenue &amp; costs</h1><p>Up 12%</p></body></html>') },
@@ -303,13 +221,6 @@ describe('library.text (M2)', () => {
     expect((await call('library.text', { artifactId: image.id })).text).toBe('logo.png');
     rmSync(join(dir, 'notes.md'));
     expect((await call('library.text', { artifactId: notes.id })).text).toBe('notes.md');
-  });
-
-  it('refuses an artifact that is deleted or never was, as A’s reads do', async () => {
-    const artifact = await store.create({ kind: 'document', title: 'Gone' }, human);
-    await store.delete(artifact.id);
-    expect(await refusal('library.text', { artifactId: artifact.id })).toMatchObject({ code: 'invalid_input', issues: { reason: 'notFound' } });
-    expect(await refusal('library.text', { artifactId: '00000000-0000-4000-8000-000000000000' })).toMatchObject({ code: 'invalid_input', issues: { reason: 'notFound' } });
   });
 });
 

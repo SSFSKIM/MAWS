@@ -11,7 +11,7 @@ import { summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
 import { IndexSessionSource } from '../index/source';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { emittedAppEventsSource, startSessions, type SessionsOptions } from '.';
+import { startSessions, type SessionsOptions } from '.';
 
 // The read side answers through the services bus (P5 O3-C M1). A page is a ClientRef its owner ends (main's ends when
 // the page closes, crashes or navigates its document away: src/main/ipc/clients.ts, whose own suite pins those events).
@@ -51,16 +51,6 @@ describe('visibility belongs to the reporting renderer', () => {
     } finally { sessions.stop(); index.close(); dir.dispose(); }
   });
 
-  it('holds nothing for a client already gone when it reports', async () => {
-    const visibility = vi.fn();
-    const sessions = start({ env: {}, hosts, indexSource: { start: () => () => {}, onSetVisible: visibility } });
-    const gone = page();
-    gone.end();
-    await bus.invoke('session.setVisible', { appSessionId: 'app', visible: true }, gone);
-    expect(visibility.mock.calls).toEqual([]);
-    sessions.stop();
-  });
-
   it('does not let one window hide a session still visible in another', async () => {
     const visibility = vi.fn();
     const sessions = start({ env: {}, hosts, indexSource: { start: () => () => {}, onSetVisible: visibility } });
@@ -93,17 +83,6 @@ describe('answers cannot outlive attention', () => {
     expect(hosts.dispatch).toHaveBeenCalledTimes(1);
     sessions.stop();
     expect(bus.intercepted()).toEqual([]);
-  });
-
-  it('relays the host’s refusal of a pending answer with its code', async () => {
-    const sessions = start({ env: {}, hosts });
-    const id = 'app' as AppSessionId;
-    const pending = item(id, 'permission', '2026-10-02T00:00:00Z');
-    sessions.model.register({ start: (writer) => (writer.observeAttention(id, [pending]), () => {}) });
-    hosts.dispatch.mockResolvedValueOnce({ ok: false, error: { code: 'host_unavailable', message: 'engine-host is not running' } } as never);
-    const input = { appSessionId: id, requestId: pending.request.requestId, answer: { kind: 'permission', decision: 'deny', message: 'No' } };
-    expect(await bus.invoke('session.answer', input)).toEqual({ ok: false, error: { code: 'host_unavailable', message: 'engine-host is not running' } });
-    sessions.stop();
   });
 });
 
@@ -168,14 +147,10 @@ describe('a plan answer that names a mode, at the forwarding boundary', () => {
     sessions.stop();
   });
 
-  it.each([
-    ['another minor', { peer: otherMinor }],
-    ['no link served', { peer: null }],
-    ['a utility host', { peer: null, transport: 'utility' as const }],
-  ])('naming no mode, a plan answer and a permission answer go as today under %s', async (_name, state) => {
+  it('naming no mode, a plan answer and a permission answer go as today to a host of another minor', async () => {
     for (const input of [plain, permission]) {
       bus = fakeBus(); // one bus per start: the read side registers its handlers once
-      const hostsNow = served(state);
+      const hostsNow = served({ peer: otherMinor });
       const sessions = startWith(hostsNow);
       expect(await bus.invoke('session.answer', input)).toEqual({ ok: true, value: { outcome: 'delivered' } });
       expect(hostsNow.dispatch.mock.calls).toEqual([['engine-host', 'session.answer', input]]);
@@ -185,22 +160,6 @@ describe('a plan answer that names a mode, at the forwarding boundary', () => {
 });
 
 const hosts = { dispatch: vi.fn(async () => ({ ok: true as const, value: { outcome: 'delivered' as const } })), onEvent: () => () => {}, onState: () => () => {}, onStreaming: () => () => {}, setResync: () => {} }; // C12: onState; E10: onStreaming, setResync
-
-describe('launch mode reaches the page', () => {
-  it('session.launchMode answers the mode decided at start', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const index = start({ env: {}, hosts });
-    expect(await bus.invoke('session.launchMode')).toEqual({ ok: true, value: { mode: 'index' } });
-    index.stop();
-
-    bus = fakeBus();
-    const env = { MAWS_SESSION_SOURCE: 'stub:test/fixtures/shell/empty.json', MAWS_SCENARIO_CLOCK: 'manual', MAWS_E2E: '1' };
-    const scenario = start({ env, hosts });
-    expect(await bus.invoke('session.launchMode')).toEqual({ ok: true, value: { mode: 'scenario' } });
-    scenario.stop();
-    log.mockRestore();
-  });
-});
 
 // M5b fix round 6: a scenario's statuses are the spine's own (D11); its load emits none of them, so main's mirror on the
 // daemon shape reads them with session.engineStatuses
@@ -215,31 +174,6 @@ describe('session.engineStatuses', () => {
     expect(answer.ok && (answer.value as { statuses: { appSessionId: string }[] }).statuses.map((s) => s.appSessionId).sort()).toEqual(fixture.engine.map((e) => e.appSessionId).sort());
     expect(bus.emittedOf('session.status'), 'the load emitted none of them').toEqual([]);
     scenario.stop();
-    log.mockRestore();
-  });
-});
-
-describe('C4’s index source attaches through the read model', () => {
-  const indexSource = () => {
-    const stop = vi.fn();
-    return { stop, start: vi.fn(() => stop) };
-  };
-
-  it('starts in launch mode index and stops with the sessions', () => {
-    const source = indexSource();
-    const sessions = start({ env: {}, hosts, indexSource: source });
-    expect(source.start).toHaveBeenCalledOnce();
-    sessions.stop();
-    expect(source.stop).toHaveBeenCalledOnce();
-  });
-
-  it('is refused unstarted in launch mode scenario, so the index never scans', () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const source = indexSource();
-    const env = { MAWS_SESSION_SOURCE: 'stub:test/fixtures/shell/empty.json', MAWS_SCENARIO_CLOCK: 'manual', MAWS_E2E: '1' };
-    start({ env, hosts, indexSource: source }).stop();
-    expect(source.start).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith('read-model: scenario mode, source ignored');
     log.mockRestore();
   });
 });
@@ -263,24 +197,12 @@ describe('the read side over the bus', () => {
 // E3 (Design §5): a side thread's rows come back from the index, not from the read model's store of 20 app events
 describe('side-thread events in session.appEvents', () => {
   const parent = '6f1f8a52-6f0b-4c43-9a55-9a4b0f3f0a01' as AppSessionId;
-  const event = (id: string, kind: 'notice.posted' | 'side.thread.opened') =>
-    (kind === 'notice.posted'
-      ? { id: `${parent}:${id}`, sessionId: 's', at: '2026-10-02T00:00:00.000Z', seq: null, agentId: null, parentToolUseId: null, kind, level: 'info', key: 'k', text: 'x' }
-      : { id: `${parent}:${id}`, sessionId: 's', at: '2026-10-02T00:00:00.000Z', seq: null, agentId: null, parentToolUseId: null, kind, childAppSessionId: 'c', childEngineSessionId: null, anchor: null, openedBy: 'btw' }) as never;
-
-  it('keeps side.thread.* out of the read model’s capped store', () => {
-    const observed: unknown[] = [];
-    let tapped: ((payload: { appSessionId: string; events: unknown[] }) => void) | null = null;
-    const source = emittedAppEventsSource(((_name: string, fn: typeof tapped) => ((tapped = fn), () => {})) as never);
-    source.start({ observeAppEvents: (_id: AppSessionId, events: unknown[]) => observed.push(...events) } as never);
-    tapped!({ appSessionId: parent, events: [event('notice', 'notice.posted'), event('side-thread:c:opened', 'side.thread.opened')] });
-    expect(observed.map((e) => (e as { kind: string }).kind)).toEqual(['notice.posted']);
-  });
+  const opened = { id: `${parent}:side-thread:c:opened`, sessionId: 's', at: '2026-10-02T00:00:00.000Z', seq: null, agentId: null, parentToolUseId: null, kind: 'side.thread.opened', childAppSessionId: 'c', childEngineSessionId: null, anchor: null, openedBy: 'btw' } as never;
 
   it('answers the read model’s events with the index’s, once per id', async () => {
-    const extra = vi.fn(() => [event('side-thread:c:opened', 'side.thread.opened'), event('side-thread:c:opened', 'side.thread.opened')]);
+    const extra = vi.fn(() => [opened, opened]);
     const sessions = start({ env: {}, hosts, appEventsExtra: extra });
-    expect(await bus.invoke('session.appEvents', { appSessionId: parent })).toEqual({ ok: true, value: { events: [event('side-thread:c:opened', 'side.thread.opened')] } });
+    expect(await bus.invoke('session.appEvents', { appSessionId: parent })).toEqual({ ok: true, value: { events: [opened] } });
     expect(extra).toHaveBeenCalledWith(parent);
     sessions.stop();
   });

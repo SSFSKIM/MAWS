@@ -16,23 +16,21 @@ const PAGE_WAIT_MS = 1000; // answer progress well before the supervisor's 10 s 
 // its last FINGERPRINT_BYTES before the offset digest to what they did: a rewritten or replaced file fails one of them,
 // and checking costs two small reads however large the transcript is.
 const FINGERPRINT_BYTES = 4096;
-interface Page { text: string; done: boolean; offset?: number; started?: boolean; head?: string; bytesRead?: number }
+interface Page { text: string; done: boolean; offset?: number; started?: boolean; head?: string }
 interface Read { id: string; path: string; size: number; mtimeMs: number; from: number; ino: string; lastProgressAt: number; pending: Promise<Page> | null; resolve?: (page: Page) => void; reject?: (error: Error) => void }
 
-// Digest of a file's first and last FINGERPRINT_BYTES before `offset`, with the bytes it took to read them. It is
+// Digest of a file's first and last FINGERPRINT_BYTES before `offset`. It is
 // stringified into the worker, so it takes what it needs (createHash) as an argument and uses nothing else outside it.
 async function fingerprint(createHash: (algorithm: string) => { update(data: Uint8Array): unknown; digest(encoding: 'hex'): string },
-  file: { read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }> }, offset: number, span: number): Promise<{ digest: string; bytes: number }> {
+  file: { read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }> }, offset: number, span: number): Promise<string> {
   const hash = createHash('sha1');
   const spans = offset <= span ? [[0, offset]] : [[0, span], [offset - span, offset]];
-  let bytes = 0;
   for (const [from, to] of spans) {
     const buffer = Buffer.alloc(to - from);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, from);
     hash.update(buffer.subarray(0, bytesRead));
-    bytes += bytesRead;
   }
-  return { digest: hash.digest('hex'), bytes };
+  return hash.digest('hex');
 }
 
 // One reusable worker per fs service, with backpressure (one page outstanding).
@@ -41,9 +39,7 @@ async function fingerprint(createHash: (algorithm: string) => { update(data: Uin
 // A pass reads lines from byte `from` to the size it was started with and ends at the byte after the last line it
 // consumed: a complete line, or a last line that has no newline yet but already parses (a torn one is left for the next
 // pass, which starts at it). Lines are split on \n alone; a transcript's JSON never holds a raw line break.
-// Exported for the guard that holds the worker's copy of the envelope's reader to the reader's own source (ticket 704,
-// the architect's ruling 6 of 2026-11-16: search-text.test.ts)
-export const WORKER = String.raw`
+const WORKER = String.raw`
 const { parentPort } = require('node:worker_threads');
 const { createHash } = require('node:crypto');
 const PAGE_CHARS = ${PAGE_CHARS};
@@ -91,7 +87,7 @@ function blocksOf(line) {
   return [];
 }
 async function* extract(file, size, from, started, expectHead) {
-  let page = '', first = !started, scanned = 0, consumed = from, readBytes = 0, bytesRead = 0;
+  let page = '', first = !started, scanned = 0, consumed = from, readBytes = 0;
   async function* emit(blocks) {
     for (const block of blocks) {
       const text = (first ? '' : '\n') + block;
@@ -110,16 +106,15 @@ async function* extract(file, size, from, started, expectHead) {
   // Destroying the stream closes the file, so the fingerprint is read before it.
   const finish = async () => {
     // A resumed pass keeps the text before from: if that prefix changed while this pass ran, the text is not the file's.
-    if (expectHead && (await fingerprint(createHash, file, from, FINGERPRINT_BYTES)).digest !== expectHead) throw new Error('Transcript rewritten while indexing');
+    if (expectHead && await fingerprint(createHash, file, from, FINGERPRINT_BYTES) !== expectHead) throw new Error('Transcript rewritten while indexing');
     const head = await fingerprint(createHash, file, consumed, FINGERPRINT_BYTES);
-    return { text: page, offset: consumed, started: !first, head: head.digest, bytesRead: bytesRead + head.bytes };
+    return { text: page, offset: consumed, started: !first, head };
   };
   if (size <= from) return await finish();
   const input = file.createReadStream({ autoClose: false, start: from, end: size - 1 });
   let carry = [], carryLength = 0;
   try {
     for await (const chunk of input) {
-      bytesRead += chunk.length;
       readBytes += chunk.length;
       if (readBytes >= 4 * 1024 * 1024) { parentPort.postMessage({ id, progress: true }); readBytes = 0; }
       let at = 0;
@@ -172,8 +167,6 @@ export class SearchTextReader {
   private worker: Worker | null = null;
   private active: Read | null = null;
   private stopped = false;
-  // Bytes of transcript read by every pass so far, fingerprint reads included: what the incremental pass is tested against.
-  readonly stats = { bytesRead: 0 };
 
   // A first call (no cursor) starts a pass: from byte 0, or from `resume.offset` when the file still agrees with it, and
   // the answer's `from` says which. The last page carries the `checkpoint` the next pass can resume from.
@@ -210,7 +203,6 @@ export class SearchTextReader {
       if (page) {
         active.pending = null;
         if (page.done) this.active = null;
-        this.stats.bytesRead += page.bytesRead ?? 0;
       }
       const checkpoint = page?.done ? { offset: page.offset!, ino: active.ino, head: page.head!, started: page.started! } : undefined;
       return { text: page?.text ?? '', cursor: page?.done ? null : active.id, size: active.size, mtimeMs: active.mtimeMs, from: active.from, ...(checkpoint ? { checkpoint } : {}) };
@@ -218,9 +210,7 @@ export class SearchTextReader {
   }
 
   private async agrees(file: FileHandle, resume: SearchCheckpoint): Promise<boolean> {
-    const head = await fingerprint(createHash, file, resume.offset, FINGERPRINT_BYTES);
-    this.stats.bytesRead += head.bytes;
-    return head.digest === resume.head;
+    return await fingerprint(createHash, file, resume.offset, FINGERPRINT_BYTES) === resume.head;
   }
 
   stop(): void {

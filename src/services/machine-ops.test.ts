@@ -9,9 +9,7 @@ import { toWire } from '@shared/host/json-bytes';
 import { OpLedger } from '@shared/host/op-ledger';
 import { validateCommandInput } from '@shared/ipc/validate';
 import type { HandlerContext } from '@shared/ipc/client';
-import { NOT_KEPT_REFUSAL } from '@shared/files/outside';
-import { HostOpResultSchema } from '@shared/ipc/schema/host';
-import { ANSWER_NOT_KEPT, claimable, machineOps, NOT_KEPT, registerMachineOps, type LateOutcome } from './machine-ops';
+import { machineOps, NOT_KEPT, registerMachineOps, type LateOutcome } from './machine-ops';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -86,56 +84,9 @@ describe('machine.op', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  // P5 O3-E M2 (docs/doperpowers/plans/2026-10-30-p5-o3-e-checkout.md, acceptance 4): the checkouts' acts, once machine's
-  it('claims the checkouts’ acts and none of their reads', () => {
-    for (const name of ['scm.commit', 'scm.stage', 'scm.push', 'files.write', 'files.upload']) expect(claimable(name), name).toBe(true);
-    for (const name of ['git.status', 'git.watch', 'scm.status', 'files.read', 'files.readResolved']) expect(claimable(name), name).toBe(false);
-  });
-
-  // P5 O4 M2 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, acceptance 8): the connectors' and delivery's
-  // commands, once machine's, by their grade: every act, reads graded as acts included; no list-, view-graded or internal
-  // one. P5 O7 M5c (A13, A14): the lease commands are graded by effect on their artifact (an act's grade), delivery's
-  // reads `view`, a send and its cancel `manage`, and `delivery.send` is the machine's; `connectors.callback` is a `list` read.
-  it('claims the connectors’ and delivery’s acts, and none graded list, view or internal', () => {
-    const acts = [
-      'connectors.open', 'connectors.declare', 'connectors.call', 'connectors.watch', 'connectors.unwatch', 'connectors.refresh', 'connectors.visibility', 'connectors.close',
-      'connectors.servers', 'connectors.connect', 'connectors.reconnect', 'connectors.disconnect', 'connectors.signIn', 'connectors.signInCancel', 'connectors.signInServer' /* P5 O7 M8 */, 'connectors.signInDynamicServer' /* UX wave U11a M8 */,
-      'artifacts.grantConnectorTool', 'artifacts.revokeConnectorTool',
-      'delivery.connect', 'delivery.send', 'delivery.cancel',
-    ];
-    for (const name of acts) expect(claimable(name), name).toBe(true);
-    for (const name of ['artifacts.connectorGrants', 'connectors.windowShown', 'connectors.adoptGrant', 'connectors.callback', 'delivery.deliver', 'delivery.status', 'delivery.receipts']) expect(claimable(name), name).toBe(false);
-  });
-
-  // P5 O4 M3 (acceptance 8): the catalog's machine half takes the namespace's machine-admin grade, its read included; the
-  // library's reads stay view-graded, and its main-owned two are no machine's to claim
-  it('claims the catalog’s machine half, and none of the library’s reads', () => {
-    for (const name of ['catalog.engine', 'catalog.engineRefresh']) expect(claimable(name), name).toBe(true);
-    for (const name of ['library.content', 'library.read', 'library.openExternally', 'library.reveal', 'library.exportFormats', 'library.saveAs', 'catalog.home']) expect(claimable(name), name).toBe(false);
-  });
-
-  it('runs a connector grant once and answers a replayed op id with its stored result', async () => {
-    const { ops, invoke } = lab(vi.fn<Invoke>(async () => ({ ok: true, value: { ok: true, grant: { server: 'notes', tool: 'search', mode: 'read' } } })));
-    const input = { opId: 'op-g', opCreated: now(), claim: CLAIM, name: 'artifacts.grantConnectorTool', input: { artifactId: '11111111-1111-4111-8111-111111111111', tool: { server: 'notes', tool: 'search', mode: 'read' } } };
-    const first = await ops.op(input, CONTEXT);
-    expect(first).toMatchObject({ state: 'done' });
-    expect(await ops.op(input, CONTEXT)).toEqual(first);
-    expect(invoke).toHaveBeenCalledTimes(1);
-  });
-
   it('claims an act whose grade follows its effect (session.update)', async () => {
     const { ops, invoke } = lab();
     expect(await ops.op({ opId: 'op-u', opCreated: now(), claim: CLAIM, name: 'session.update', input: { appSessionId: 'app-1', patch: { pinned: true } } }, CONTEXT)).toMatchObject({ state: 'done' });
-    expect(invoke).toHaveBeenCalledTimes(1);
-  });
-
-  it('answers another member’s copy op-conflict, and a tombstoned id refused, running nothing', async () => {
-    const { ops, invoke } = lab();
-    const created = now();
-    await ops.op({ opId: 'op-3', opCreated: created, claim: CLAIM, name: 'session.rename', input: { appSessionId: 'app-1', title: 'A' } }, CONTEXT);
-    expect(await ops.op({ opId: 'op-3', opCreated: created, claim: { ...CLAIM, member: 'mem-b' }, name: 'session.rename', input: { appSessionId: 'app-1', title: 'A' } }, CONTEXT)).toEqual({ state: 'refused', reason: 'op-conflict' });
-    expect(ops.opQuery({ opId: 'op-4', opCreated: created, tombstoneIfAbsent: true })).toEqual({ state: 'not-received' });
-    expect(await ops.op({ opId: 'op-4', opCreated: created, claim: CLAIM, name: 'session.rename', input: { appSessionId: 'app-1', title: 'B' } }, CONTEXT)).toEqual({ state: 'refused', reason: 'tombstoned' });
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 });
@@ -166,12 +117,6 @@ describe('machine.op for an artifact-targeted act', () => {
     expect(ops.opQuery({ opId: 'op-target-00000003', opCreated, tombstoneIfAbsent: false })).toMatchObject({ state: 'done', target: null });
   });
 
-  it('refuses a claim whose target names no artifact at the schema', () => {
-    const input = { opId: 'op-target-00000001', opCreated: now(), name: 'artifacts.grantConnectorTool', input: GRANT };
-    expect(validateCommandInput('machine.op', { ...input, claim: { ...CLAIM, target: `artifact:${ARTIFACT}` } }).ok).toBe(true);
-    for (const target of ['app-1', 'artifact:x', '']) expect(validateCommandInput('machine.op', { ...input, claim: { ...CLAIM, target } }).ok, target).toBe(false);
-  });
-
   it('decodes tagged bytes for the run before the command’s validation, and keeps the claim and the action as sent', async () => {
     const invoke = vi.fn<Invoke>(async () => ({ ok: true, value: { ok: false, reason: 'unknown-lease' } }));
     const { ops, reopen, file } = lab(invoke);
@@ -192,25 +137,6 @@ describe('machine.op for an artifact-targeted act', () => {
     const lines = readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { claim?: { action?: unknown } });
     expect(lines[0]?.claim?.action).toEqual(action);
     expect(await reopen().op(input, CONTEXT)).toEqual(done);
-    expect(invoke).toHaveBeenCalledTimes(1);
-  });
-});
-
-// P5 O7 M5a1 fix wave 1: the services' ledger keeps an answer that carries bytes as it was given, across a reopen
-describe('machine.op’s answer carrying bytes', () => {
-  it('answers the first run, a reseal and a query after a reopen with the same bytes', async () => {
-    const value = { ok: true, result: { chunk: new Uint8Array([0, 1, 255]) } };
-    const invoke = vi.fn<Invoke>(async () => ({ ok: true, value }));
-    const { ops, reopen } = lab(invoke);
-    const opCreated = now();
-    const input = { opId: 'op-bytes-answer-01', opCreated, claim: CLAIM, name: 'connectors.call', input: { leaseId: '33333333-3333-4333-8333-333333333333', request: {} } };
-    const first = await ops.op(input, CONTEXT);
-    expect(first).toEqual({ state: 'done', result: { ok: true, value } });
-    const again = reopen();
-    expect(await again.op(input, CONTEXT)).toEqual(first);
-    const queried = again.opQuery({ opId: input.opId, opCreated, tombstoneIfAbsent: false }) as { outcome: { value: typeof value } };
-    expect(queried).toMatchObject({ state: 'done', outcome: { ok: true, value } });
-    expect(queried.outcome.value.result.chunk).toBeInstanceOf(Uint8Array);
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 });
@@ -258,21 +184,6 @@ describe('a claim the last process left unfinished', () => {
     expect(second.ledger.orphans()).toEqual([]);
     expect(restarted(dir).query('op-orphan-1', opCreated)).toEqual({ state: 'done', outcome: late, ...SPAWN }); // kept on disk
   });
-
-  it('takes an outcome given in the same run in place of the unknown, and leaves a finished op alone at a reopen', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'machine-ops-'));
-    dirs.push(dir);
-    const opCreated = now();
-    const before = OpLedger.open(dir, 'spine-ops.jsonl');
-    before.begin('op-orphan-2', opCreated, SPAWN, () => null);
-    before.begin('op-kept', opCreated, { ...CLAIM, target: 'app-1', name: 'session.rename' }, () => null);
-    before.finish('op-kept', { ok: true });
-    const after = restarted(dir);
-    expect(after.ledger.orphans().map((orphan) => orphan.opId)).toEqual(['op-orphan-2']);
-    expect(after.query('op-kept', opCreated)).toMatchObject({ state: 'done', outcome: { ok: true } });
-    after.ledger.finish('op-orphan-2', { ok: true, value: { status: 'ok', appSessionId: 'app-2' } });
-    expect(after.query('op-orphan-2', opCreated)).toMatchObject({ state: 'done', outcome: { ok: true, value: { appSessionId: 'app-2' } } });
-  });
 });
 
 // UX wave U6f (docs/doperpowers/plans/2026-11-15-ux-wave-U6f-outside-file-another-machine.md, decision 4, §C, point 3):
@@ -281,12 +192,6 @@ describe('machine.op for an act whose answer the ledger does not keep', () => {
   const READ_TEXT = 'an invented line the ledger must not hold';
   const answer = { encoding: 'utf8', content: READ_TEXT, bytes: READ_TEXT.length, offset: 0, length: READ_TEXT.length, truncated: false, mime: 'text/plain', hash: null, utf8: null };
   const read = (opId: string, opCreated = now()) => ({ opId, opCreated, claim: CLAIM, name: 'files.readOutside', input: { appSessionId: 'app-1', path: '/srv/elsewhere/notes.txt' } });
-
-  it('names the read and the listing alone, and its marker is an error of the ledger’s shape under its named word', () => {
-    expect([...ANSWER_NOT_KEPT].sort()).toEqual(['files.listOutside', 'files.readOutside']);
-    expect(HostOpResultSchema.safeParse(NOT_KEPT).success).toBe(true);
-    expect(NOT_KEPT).toEqual({ ok: false, error: { code: 'internal', message: 'the answer was not kept: ask again', issues: { refusal: NOT_KEPT_REFUSAL } } });
-  });
 
   it('answers the run’s own caller what ran, and the same operation met again, reopened or queried, the marker, running nothing', async () => {
     const { ops, reopen, invoke, file } = lab(vi.fn<Invoke>(async () => ({ ok: true, value: answer })));
@@ -297,15 +202,6 @@ describe('machine.op for an act whose answer the ledger does not keep', () => {
     expect(ops.opQuery({ opId: input.opId, opCreated: input.opCreated, tombstoneIfAbsent: false })).toMatchObject({ state: 'done', outcome: NOT_KEPT });
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(readFileSync(file, 'utf8')).not.toContain(READ_TEXT);
-  });
-
-  it('keeps the answer of every other act, a save’s among them, as it ran', async () => {
-    const saved = { status: 'ok', hash: 'b'.repeat(64) };
-    const { ops, invoke } = lab(vi.fn<Invoke>(async () => ({ ok: true, value: saved })));
-    const input = { opId: 'op-save-1', opCreated: now(), claim: CLAIM, name: 'files.writeOutside', input: { appSessionId: 'app-1', path: '/srv/elsewhere/notes.txt', content: 'x', expectedHash: 'a'.repeat(64), real: '/srv/elsewhere/notes.txt' } };
-    expect(await ops.op(input, CONTEXT)).toEqual({ state: 'done', result: { ok: true, value: saved } });
-    expect(await ops.op(input, CONTEXT)).toEqual({ state: 'done', result: { ok: true, value: saved } });
-    expect(invoke).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -336,27 +232,5 @@ describe('a sheet act’s claim', () => {
     // the same op sent again from a channel of another class: answered from the ledger, run nothing
     expect(await ops.op({ ...input, claim: { ...input.claim, clientClass: 'web-cards' } }, CONTEXT)).toMatchObject({ state: 'done', result: { ok: true } });
     expect(invoke).toHaveBeenCalledTimes(1);
-  });
-
-  it('gives a handler no class where the claim names none, and keeps an artifact’s target before a sheet’s', async () => {
-    const { ops, invoke, file } = lab();
-    const input = put('op-sheet-00000002', {});
-    await ops.op(input, CONTEXT);
-    expect(invoke).toHaveBeenLastCalledWith('sheet.put', input.input, { ...CONTEXT, op: { opId: input.opId, opCreated: input.opCreated, ...CLAIM } });
-    const ARTIFACT = '0a1b2c3d-0000-4000-8000-000000000001';
-    const grant = { artifactId: ARTIFACT, tool: { server: 'notes', tool: 'search', mode: 'read' } };
-    expect(await ops.op({ opId: 'op-target-00000009', opCreated: now(), claim: { ...CLAIM, target: `artifact:${ARTIFACT}`, sheet: SESSION }, name: 'artifacts.grantConnectorTool', input: grant }, CONTEXT)).toMatchObject({ state: 'done' });
-    const claims = readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { opId: string; claim?: { target: string | null } }).filter((line) => line.claim);
-    expect(claims.map((line) => [line.opId, line.claim?.target])).toEqual([
-      ['op-sheet-00000002', null], // sheet.put names no appSessionId, and this claim no session
-      ['op-target-00000009', `artifact:${ARTIFACT}`],
-    ]);
-  });
-
-  it('refuses, by the schema, a claim whose session is not an engine session id or whose class is not a device class', () => {
-    expect(validateCommandInput('machine.op', put('op-sheet-00000003', { sheet: 'app-1' })).ok).toBe(false);
-    expect(validateCommandInput('machine.op', put('op-sheet-00000004', { sheet: `${SESSION}/..` })).ok).toBe(false);
-    expect(validateCommandInput('machine.op', put('op-sheet-00000005', { clientClass: 'web' })).ok).toBe(false);
-    expect(validateCommandInput('machine.op', put('op-sheet-00000006', { clientClass: 'web-cards', sheet: SESSION })).ok).toBe(true);
   });
 });

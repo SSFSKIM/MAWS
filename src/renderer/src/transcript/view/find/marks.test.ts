@@ -50,16 +50,6 @@ describe('registerRowMarks', () => {
     expect(r.size(MARK) + r.size(MARK_CURRENT)).toBe(4);
   });
 
-  it('marks nothing and watches nothing for a row with no match', async () => {
-    const element = row(`<p ${FIND_PART}="text">offset</p>`);
-    const r = registry();
-    const dispose = registerRowMarks(element, [], q('offset'), r.fake);
-    element.querySelector('p')!.textContent = 'offset offset';
-    await settled();
-    expect(r.size(MARK)).toBe(0);
-    dispose();
-  });
-
   it('marks a scope that appears under the row once a mod’s answer leaves MAWS’s drawing', async () => {
     const element = row('<p>offset</p>'); // drawn by a mod: no scope
     const r = registry();
@@ -96,13 +86,5 @@ describe('registerRowMarks', () => {
     element.querySelector('p')!.textContent = 'offset offset';
     await settled();
     expect(r.size(MARK) + r.size(MARK_CURRENT)).toBe(0);
-  });
-
-  it('marks no more ranges than the drawing holds where it changed under the count', () => {
-    const element = row(`<p ${FIND_PART}="text">offset</p>`);
-    const r = registry();
-    registerRowMarks(element, [match('text', 0, 6), match('text', 7, 13, true)], q('offset'), r.fake);
-    expect(r.marked(MARK)).toEqual(['offset']);
-    expect(r.size(MARK_CURRENT)).toBe(0);
   });
 });

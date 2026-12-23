@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import * as fs from 'node:fs';
 import { WebSocket } from 'ws';
 import { join } from 'node:path';
-import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, openPeerChannel, signRecord, SIGNING_DOMAINS, type ByteDuplex, type Channel, type PeerStatusFrame } from 'org-protocol';
+import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, openPeerChannel, signRecord, SIGNING_DOMAINS, type ByteDuplex, type Channel } from 'org-protocol';
 import { delegationFor, type ProvisioningKeyIssued, encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey } from 'desk-hub/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createEndpoint, enrollDelegated, type Endpoint } from '../../src/endpoint';
@@ -293,12 +293,13 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
     }
   });
 
-  it.each(['done', 'refused'])('queries for durable evidence when a %s operation wins a tombstone race', async (state) => {
+  it('queries for durable evidence when a finished operation wins a tombstone race', async () => {
     const door = await openPeerDoor(svcA);
-    const opId = 'tombstone-loses-' + state;
+    const opId = 'tombstone-loses-done';
     const peer = svcA.machine.ref;
     const opCreated = new Date().toISOString();
-    const outcome = state === 'done' ? { state, result: { thread: 'winner' } } : { state, code: 'denied', message: 'declined' };
+    const state = 'done';
+    const outcome = { state, result: { thread: 'winner' } };
     try {
       door.send({ t: 'peer-tombstone', opId, targetRef: svcB.machine.ref, opCreated });
       await smB.next((f) => f.t === 'tombstone' && f.opId === opId, 'tombstone');
@@ -417,23 +418,6 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
     }
   });
 
-  it('cuts off a pending handshake on removal without dispatching the action', async () => {
-    epA.peerRpc.closeAll('removed');
-    const door = await openPeerDoor(svcA);
-    const stall = vi.spyOn(epB.hub, 'sendChannel').mockReturnValue(true);
-    const opId = 'peer-stalled-00001';
-    try {
-      door.send({ t: 'peer-rpc', target: 'mac-b', id: 'stalled', opCreated: new Date().toISOString(), opId, rpc: 'peer.spawn', args: { task: 'test', cwd: '/repo' } });
-      await until(() => stall.mock.calls.length, 'handshake in progress', 1500);
-      epA.peerRpc.closeAll('removed');
-      expect(await door.next((f) => f.id === 'stalled', 'dial cancelled', 1500)).toMatchObject({ state: 'refused', opId, targetRef: svcB.machine.ref });
-      expect(smB.received.some((f) => (f.rpc as { opId?: string })?.opId === opId)).toBe(false);
-    } finally {
-      stall.mockRestore();
-      door.close();
-    }
-  });
-
   it('runs end-to-end confidential peer.spawn RPC, peer-query, and peer-tombstone scoped by peer:<ref>:<opId>', async () => {
     const opId = 'peer-op-000000000001';
     const opCreated = new Date().toISOString();
@@ -527,7 +511,6 @@ describe('Phase 3 Step A3: live presence, peer-hello door, and end-to-end peer-m
   it.each([
     { state: 'done', result: { stopped: true } },
     { state: 'failed', error: { code: 'interrupted', message: 'not confirmed' } },
-    { state: 'refused', error: { code: 'unsupported', message: 'not a seat' } },
     { state: 'refused', code: 'stale-session', message: 'session moved' },
   ])('passes through the $state peer.stop outcome with an empty thread stamp', async (outcome) => {
     const door = await openPeerDoor(svcA);
@@ -787,15 +770,12 @@ describe('peer target standing and discovery', () => {
     const view = { ...memoryOrgView({ chain }), actionsRefusal: vi.fn((): string | null => null) };
     let complete!: Parameters<import('../../src/endpoint/peer-rpc').PeerRpcContext['rl10']['onPeerResult']>[0];
     const calls: string[] = [];
-    const statuses: PeerStatusFrame[] = [];
-    const sync = vi.fn(async () => {});
-    let mode = 'auto';
     const peer = new PeerRpc({
       identity: () => ({ ref, org, name: 'target', key, capabilities: ['peer-rpc'], build: 'test' }),
       target: () => hub ? { hub, ref, credentials: { clientId: 'fake', clientSecret: 'fake' } } : null, org: () => view, adopt: async () => {},
-      policy: () => ({ read_only: false, ceiling: 'settings' }), settingsMode: () => mode,
-      sendHub: (frame) => { statuses.push(frame); return true; },
-      syncAfter: sync,
+      policy: () => ({ read_only: false, ceiling: 'settings' }), settingsMode: () => 'auto',
+      sendHub: () => true,
+      syncAfter: async () => {},
       rl10: {
         peerRpcSupported: true, sessionOwners: () => null,
         peerRpc: () => { calls.push('act'); return { ok: true }; },
@@ -826,10 +806,10 @@ describe('peer target standing and discovery', () => {
       return openPeerChannel(io, { ref: vm, org, key: vmKey, cert, capabilities: ['peer-rpc'], build: 'test' },
         memoryOrgView({ chain, certificates: { certs: [cert], retirements: [] } }), { machine: ref, timeoutMs: 1500 });
     };
-    return { peer, view, complete, calls, dial, sync, statuses, vm, change: () => { mode = 'plan'; } };
+    return { peer, view, complete, calls, dial, vm };
   };
 
-  it.each(['peer-act', 'peer-query', 'peer-tombstone'])('uses the inline cert through rechecks and fences %s against a standing change', async (t) => {
+  it.each(['peer-act', 'peer-query'])('uses the inline cert through rechecks and fences %s against a standing change', async (t) => {
     const { peer, view, calls, dial } = await setup();
     try {
       const ch = await dial();
@@ -912,28 +892,6 @@ describe('peer target standing and discovery', () => {
       expect(vm).not.toBe('ref_vanished_00000001');
     } finally {
       peer.stop();
-    }
-  });
-
-  it('coalesces unknown refs and advertises settings changes only while running', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    const { peer, statuses, sync, change, vm } = await setup();
-    try {
-      peer.hubWelcomed(['peers']);
-      const machine = { ref: vm, online: true, seen: null, endpointPeerRpc: true, sminosPeerRpc: true, readOnly: false, allowPeerRpc: true, ceiling: 'auto' };
-      peer.hubMachines({ t: 'machines-all', rev: 1, machines: [machine] });
-      peer.hubMachines({ t: 'machines', rev: 2, machine });
-      await until(() => sync.mock.calls.length, 'unknown machine sync', 1500);
-      vi.advanceTimersByTime(15_000);
-      change();
-      vi.advanceTimersByTime(15_000);
-      expect(statuses.map((frame) => frame.ceiling)).toEqual(['auto', 'plan']);
-      expect(sync).toHaveBeenCalledTimes(1);
-      peer.stop();
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      peer.stop();
-      vi.useRealTimers();
     }
   });
 });

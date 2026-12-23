@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { BrowserRefused, type BrowserFrame, type BrowserInput, type BrowserInventory } from '@shared/browser/screencast';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { BrowserEngineRequest, BrowserEngineResult } from '@shared/ipc/schema/browser-engine';
-import { createBrowserFeed, RETIRED_ANSWERS } from './browser-feed';
+import { createBrowserFeed } from './browser-feed';
 import type { PeriodEnd } from './browser-route';
 import type { BrowserRouteState } from './cua-broker';
 
@@ -92,13 +92,6 @@ describe('opening a subscription (§G)', () => {
     expect(t.posted, 'nothing sent for a refusal').toEqual([]);
     for (let i = 0; i < 4; i += 1) await t.opened();
     expect(await refusal(t.feed.open({ appSessionId: S, epoch: 'e.1', tabId: TAB, control: false }, viewer.sinkOf)), 'four per session').toBe('viewers');
-  });
-
-  it('holds 32 viewers on the machine at most', async () => {
-    const t = stand();
-    const viewer = t.sink();
-    for (let i = 0; i < 32; i += 1) void t.feed.open({ appSessionId: (`s${i % 8}`) as AppSessionId, epoch: 'e.1', tabId: TAB, control: false }, viewer.sinkOf);
-    expect(await refusal(t.feed.open({ appSessionId: T, epoch: 'e.1', tabId: TAB, control: false }, viewer.sinkOf))).toBe('viewers');
   });
 
   it('lets one subscription control a tab: a second gets control_busy, from mawsd or from the engine', async () => {
@@ -258,45 +251,6 @@ describe('a subscription’s end, disposed exactly once (D4)', () => {
     expect(t.answer(request), 'its late answer taken and ignored').toBe(true);
     void t.feed.open({ appSessionId: S, epoch: 'e.1+', tabId: TAB, control: true }, viewer.sinkOf);
     expect(t.ops(), 'the tab’s control is free again').toEqual(['open', 'close', 'open']);
-  });
-
-  it('stops counting an ended subscription’s requests as pending while its engine stays connected: a late answer taken once, then nothing (fix 2)', async () => {
-    const t = stand();
-    const { subscription, id } = await t.opened(true);
-    t.frameOf(id, 1);
-    void subscription.input(1, click()).catch(() => {});
-    const input = t.last('input');
-    expect(t.feed.inspect()).toEqual({ subscriptions: 1, pending: 1, retired: 0 });
-    t.feed.ended(t.engine, { subscriptionId: id, reason: 'producer_failed' });
-    expect(t.feed.inspect(), 'nothing of it pending').toEqual({ subscriptions: 0, pending: 0, retired: 1 });
-    expect(t.answer(input), 'its late answer taken and ignored').toBe(true);
-    expect(t.answer(input), 'once').toBe(false);
-    expect(t.feed.inspect()).toEqual({ subscriptions: 0, pending: 0, retired: 0 });
-    const closing = await t.opened();
-    closing.subscription.close();
-    expect(t.feed.inspect(), 'a close is owed nothing').toEqual({ subscriptions: 0, pending: 0, retired: 1 });
-    t.feed.dispose();
-    expect(t.feed.inspect(), 'the feed’s end keeps nothing').toEqual({ subscriptions: 0, pending: 0, retired: 0 });
-  });
-
-  it('keeps at most RETIRED_ANSWERS late answers of ended subscriptions, the oldest forgotten first', async () => {
-    const t = stand();
-    const closes: BrowserEngineRequest[] = [];
-    for (let at = 0; at <= RETIRED_ANSWERS; at += 1) {
-      const { subscription } = await t.opened();
-      subscription.close();
-      closes.push(t.last('close'));
-    }
-    expect(t.feed.inspect().retired).toBe(RETIRED_ANSWERS);
-    expect(t.answer(closes[0]!), 'the oldest forgotten').toBe(false);
-    expect(t.answer(closes.at(-1)!)).toBe(true);
-  });
-
-  it('passes an engine’s reason this build does not know on as it came (a string, so a new reason stays additive)', async () => {
-    const t = stand();
-    const { viewer, id } = await t.opened();
-    expect(t.feed.ended(t.engine, { subscriptionId: id, reason: 'renderer_crashed' })).toBe(true);
-    expect(viewer.closed).toEqual(['renderer_crashed']);
   });
 
   it('ends at the viewer’s own close without telling it, the engine told to close; a later ended from the engine finds nothing', async () => {

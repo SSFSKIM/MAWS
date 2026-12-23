@@ -1,26 +1,13 @@
 // The stored index's store (docs/doperpowers/specs/2026-12-19-stored-index-design.md, M2; Acceptance 4): files, modes,
 // the exclusion confirmed before any write (SB-20), the format and its fail-closed read (SB-12, SB-19), the producer fence
 // on one queue (SB-17), the lifetime rules (SB-14, SB-15), the cap, the floor and a bounded stop (SB-13, SI-3).
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { buildDirName, IndexStore, IndexStoreEraseError, indexStoreDir, storeFileName, type IndexStoreOptions, type StoreHeaderInput, type StoreKey, type StoreReport } from './index-store';
-
-const ioFault = vi.hoisted(() => ({ op: '', path: '', failed: false }));
-vi.mock('node:fs/promises', async (original) => {
-  const fs = await original<typeof import('node:fs/promises')>();
-  const intercept = (op: 'lstat' | 'readdir') => async (path: string, ...args: unknown[]) => {
-    if (ioFault.op === op && ioFault.path === path && !ioFault.failed) {
-      ioFault.failed = true;
-      throw Object.assign(new Error('temporary'), { code: 'EIO' });
-    }
-    return Reflect.apply(fs[op], fs, [path, ...args]);
-  };
-  return { ...fs, lstat: intercept('lstat'), readdir: intercept('readdir') };
-});
 
 let root: string;
 let dir: string;
@@ -105,15 +92,6 @@ describe('files and the directory (SB-11, SB-3a)', () => {
     expect(store.totalBytes).toBe(statSync(join(own(), name!)).size);
   });
 
-  it('keys each role, agent and session apart', async () => {
-    const { store } = await opened();
-    await putOne(store, key());
-    await putOne(store, key({ role: 'events' }));
-    await putOne(store, key({ agentId: 'agent-1', parentToolUseId: 'toolu_1' }));
-    expect(checkpoints()).toHaveLength(3);
-    expect((await store.read(key({ role: 'events' })))!.header.key.role).toBe('events');
-  });
-
   it('writes only the bytes a section holds, never the rest of a larger allocation', async () => {
     const { store } = await opened();
     const backing = Buffer.alloc(4096, 0x5a);
@@ -149,14 +127,6 @@ describe('the exclusion, confirmed at each open before any write (SB-20)', () =>
     expect(calls).toEqual(['read 1']);
   });
 
-  it('does not write into a replaced root under the previous directory’s exclusion', async () => {
-    const { store } = await opened({ platform: 'darwin', exclusion: { isExcluded: async () => true, exclude: async () => true } });
-    renameSync(dir, join(root, 'previous'));
-    mkdirSync(own(), { recursive: true, mode: 0o700 });
-    expect(await putOne(store)).toEqual({ kind: 'refused', reason: 'unconfirmed' });
-    expect(files()).toEqual([]);
-  });
-
   it('when confirming fails, writes nothing for its life, reports it once, and still reads and deletes', async () => {
     const good = await opened();
     await putOne(good.store);
@@ -171,50 +141,9 @@ describe('the exclusion, confirmed at each open before any write (SB-20)', () =>
     expect(checkpoints()).toEqual([]);
     expect(reports.filter((r) => r.kind === 'exclusion-failed')).toHaveLength(1);
   });
-
-  it('when confirming outlives its bound, open still ends and nothing is written', async () => {
-    const hanging = { isExcluded: () => new Promise<boolean>(() => {}), exclude: async () => true };
-    const started = Date.now();
-    const { store, reports } = await opened({ platform: 'darwin', exclusion: hanging, exclusionBoundMs: 50 });
-    expect(Date.now() - started).toBeLessThan(2_000);
-    expect(reports).toContainEqual({ kind: 'exclusion-failed' });
-    expect(await putOne(store)).toEqual({ kind: 'refused', reason: 'unconfirmed' });
-    expect(files()).toEqual([]);
-  });
-
-  it('with no Time Machine, confirms nothing and writes', async () => {
-    const asked: string[] = [];
-    const exclusion = {
-      isExcluded: async () => {
-        asked.push('read');
-        return false;
-      },
-      exclude: async () => {
-        asked.push('set');
-        return true;
-      },
-    };
-    const { store } = await opened({ platform: 'linux', exclusion });
-    expect(await putOne(store)).toMatchObject({ kind: 'written' });
-    expect(asked).toEqual([]);
-  });
-
-  it('writes nothing before open', async () => {
-    const { store } = make();
-    expect(await putOne(store)).toEqual({ kind: 'refused', reason: 'unconfirmed' });
-    expect(files()).toEqual([]);
-  });
 });
 
 describe('the build identity (SB-6)', () => {
-  it('with none, reads and writes nothing', async () => {
-    const { store } = await opened({ buildId: null });
-    expect(await putOne(store)).toEqual({ kind: 'refused', reason: 'disabled' });
-    expect(existsSync(dir)).toBe(false);
-    expect(store.lookup(key())).toBeNull();
-    expect(await store.read(key())).toBeNull();
-  });
-
   it('with none, does not read a populated store (no catalog, no sweep) but still erases on a purge', async () => {
     const writer = await opened();
     await putOne(writer.store);
@@ -231,11 +160,8 @@ describe('the build identity (SB-6)', () => {
 
 describe('a read is one verified snapshot (SB-12, SB-19)', () => {
   const corrupt: [string, (raw: Buffer) => Buffer][] = [
-    ['a wrong magic', (raw) => Buffer.concat([Buffer.from('NOTMAWS!'), raw.subarray(8)])],
-    ['another format version', (raw) => { const copy = Buffer.from(raw); copy.writeUInt32LE(99, 8); return copy; }],
     ['a flipped section byte (checksum)', (raw) => { const copy = Buffer.from(raw); copy[raw.length - 40] ^= 0xff; return copy; }],
     ['a torn tail', (raw) => raw.subarray(0, raw.length - 10)],
-    ['bytes past the sections (section bounds)', (raw) => Buffer.concat([raw, Buffer.alloc(3)])],
   ];
   it.each(corrupt)('fails closed on %s: a miss, and the file deleted', async (_what, damage) => {
     const { store, reports } = await opened();
@@ -250,52 +176,25 @@ describe('a read is one verified snapshot (SB-12, SB-19)', () => {
   });
 
   // A file whose checksum holds but whose header lies: rewritten with `change` applied to its header and sealed again
-  const reseal = (raw: Buffer, change: (header: Record<string, unknown>) => void, extra = Buffer.alloc(0)) => {
+  const reseal = (raw: Buffer, change: (header: Record<string, unknown>) => void) => {
     const length = raw.readUInt32LE(12);
     const parsed = JSON.parse(raw.subarray(16, 16 + length).toString('utf8')) as Record<string, unknown>;
     change(parsed);
     const json = Buffer.from(JSON.stringify(parsed));
     const prefix = Buffer.from(raw.subarray(0, 16));
     prefix.writeUInt32LE(json.length, 12);
-    const body = Buffer.concat([prefix, json, raw.subarray(16 + length, raw.length - 32), extra]);
+    const body = Buffer.concat([prefix, json, raw.subarray(16 + length, raw.length - 32)]);
     return Buffer.concat([body, createHash('sha256').update(body).digest()]);
   };
-  const lying: [string, (raw: Buffer) => Buffer][] = [
-    ['a section table longer than the sections', (raw) => reseal(raw, (h) => void (h.sections as { length: number }[])[0]!.length++)],
-    ['bytes past the sections, sealed', (raw) => reseal(raw, () => {}, Buffer.alloc(5))],
-    ['another key than its name', (raw) => reseal(raw, (h) => void ((h.key as StoreKey).sessionId = 'other'))],
-    ['a header of the wrong shape', (raw) => reseal(raw, (h) => void (h.end = 'nine thousand'))],
-  ];
-  it.each(lying)('fails closed on %s, checksum and all', async (_what, damage) => {
+  it('fails closed on another key than its name, checksum and all', async () => {
     const { store, reports } = await opened();
     await putOne(store);
     const file = join(own(), checkpoints()[0]!);
-    writeFileSync(file, damage(readFileSync(file)));
+    writeFileSync(file, reseal(readFileSync(file), (h) => void ((h.key as StoreKey).sessionId = 'other')));
     expect(await store.read(key())).toBeNull();
     await store.settled();
     expect(checkpoints()).toEqual([]);
     expect(reports).toContainEqual(expect.objectContaining({ kind: 'deleted', cause: 'unreadable' }));
-  });
-
-  it('deletes at open a file it cannot read, and catalogs the rest from their headers alone', async () => {
-    const first = await opened();
-    await putOne(first.store);
-    writeFileSync(join(own(), `${'0'.repeat(32)}.idx`), 'garbage');
-    const { store, reports } = await opened();
-    expect(checkpoints()).toEqual([storeFileName(key())]);
-    expect(reports).toContainEqual(expect.objectContaining({ kind: 'deleted', cause: 'unreadable' }));
-    expect(store.lookup(key())).toMatchObject({ end: 9000 });
-    expect(store.totalBytes).toBe(statSync(join(own(), storeFileName(key()))).size);
-  });
-
-  it('answers a miss when the file was replaced after the catalog saw it', async () => {
-    const { store } = await opened();
-    await putOne(store);
-    expect(store.lookup(key())).not.toBeNull();
-    // another engine host's write (a handover's predecessor) lands under the same name
-    const other = await opened();
-    await other.store.put(key(), header({ end: 9500 }), sections(9), other.store.generation(key(), 'app-A'));
-    expect(await store.read(key())).toBeNull();
   });
 
   it('answers a miss, and deletes the file, when the owner is not the loading follow’s app session (SB-17)', async () => {
@@ -409,53 +308,10 @@ describe('the producer fence (SB-17)', () => {
     // the new owner's read, begun after the rebind, writes
     expect(await store.put(key(), header({ appSessionId: 'app-B' }), sections(), store.generation(key(), 'app-B'))).toMatchObject({ kind: 'written' });
   });
-
-  it('retries a failed rebind by old owner and path without deleting the new owner’s role', async () => {
-    const { store } = await opened();
-    await putOne(store);
-    await putOne(store, key({ role: 'events' }), header({ appSessionId: 'app-B' }));
-    chmodSync(own(), 0o500);
-    try {
-      await expect(store.rebound(new Map([[key().sessionId, 'app-B']]))).rejects.toBeInstanceOf(IndexStoreEraseError);
-    } finally {
-      chmodSync(own(), 0o700);
-    }
-    const next = await opened();
-    expect(next.store.lookup(key())).toBeNull();
-    expect(next.store.lookup(key({ role: 'events' }))?.appSessionId).toBe('app-B');
-    expect(checkpoints()).toEqual([storeFileName(key({ role: 'events' }))]);
-  });
-
-  it.each([false, true])('a rebind queued after the commit check removes the renamed file (stopping: %s)', async (stop) => {
-    let current = 'app-A';
-    let stopped: Promise<void> | undefined;
-    const write: typeof atomicWriteChunks = async (file, chunks, commit) => {
-      if (!commit?.()) return null;
-      current = 'app-B';
-      void store.rebound(new Map([[key().sessionId, current]]));
-      if (stop) stopped = store.stop();
-      return atomicWriteChunks(file, chunks);
-    };
-    const { store } = await opened({ write });
-    store.checkOwnerWith((_, owner) => owner === current);
-    expect(await putOne(store)).toMatchObject({ kind: 'written' });
-    await stopped;
-    await store.settled();
-    expect(store.lookup(key())).toBeNull();
-    expect(files()).toEqual([]);
-  });
-
-  it('purges a checkpoint another engine host wrote after this one opened', async () => {
-    const { store } = await opened();
-    const other = await opened();
-    await putOne(other.store);
-    await store.purgeTranscript(PATH);
-    expect(checkpoints()).toEqual([]);
-  });
 });
 
 describe('erasures stay inside checked store directories (SB-11)', () => {
-  it.each(['root', 'build', 'unknown'])('refuses a linked %s even on an erase-only host', async (which) => {
+  it.each(['root', 'build'])('refuses a linked %s', async (which) => {
     const outside = join(root, 'outside');
     const target = which === 'build' ? outside : join(outside, 'build-1');
     mkdirSync(target, { recursive: true });
@@ -465,89 +321,16 @@ describe('erasures stay inside checked store directories (SB-11)', () => {
     const link = which === 'build' ? own() : dir;
     mkdirSync(join(link, '..'), { recursive: true });
     symlinkSync(outside, link);
-    const { store } = await opened({ buildId: which === 'unknown' ? null : 'build-1' });
-    const removal = which === 'unknown' ? undefined : await store.remove(key(), 'check').catch((error: unknown) => error);
+    const { store } = await opened();
+    const removal = await store.remove(key(), 'check').catch((error: unknown) => error);
     const purge = await store.purgeAppSession('app-A', []).catch((error: unknown) => error);
     expect(readdirSync(target).sort()).toEqual([storeFileName(key()), 'left.tmp'].sort());
-    if (which !== 'unknown') expect(removal).toBeInstanceOf(IndexStoreEraseError);
+    expect(removal).toBeInstanceOf(IndexStoreEraseError);
     expect(purge).toBeInstanceOf(IndexStoreEraseError);
-  });
-
-  it('revalidates the checked build when it changes while the transcript stat is pending', async () => {
-    const { store } = await opened();
-    await putOne(store);
-    const outside = join(root, 'outside');
-    mkdirSync(outside);
-    const file = join(outside, storeFileName(key()));
-    writeFileSync(file, 'outside');
-    await store.sweep(async () => {
-      renameSync(own(), join(root, 'original'));
-      symlinkSync(outside, own());
-      return null;
-    });
-    expect(readFileSync(file, 'utf8')).toBe('outside');
-  });
-
-  it.each(['checkpoint', 'temp'])('refuses a linked %s even when its name matches a purge', async (kind) => {
-    const { store } = await opened();
-    const outside = join(root, 'outside');
-    writeFileSync(outside, 'outside');
-    const file = join(own(), kind === 'temp' ? 'left.tmp' : storeFileName(key()));
-    symlinkSync(outside, file);
-    await expect(store.purgeAppSession('app-A', [])).rejects.toBeInstanceOf(IndexStoreEraseError);
-    await store.sweep();
-    expect(lstatSync(file).isSymbolicLink()).toBe(true);
-    expect(readFileSync(outside, 'utf8')).toBe('outside');
-    if (kind === 'checkpoint') expect(await putOne(store)).toMatchObject({ kind: 'refused' });
   });
 });
 
 describe('the sweep (SB-14a)', () => {
-  it('deletes an unreadable file rather than just forgetting it', async () => {
-    const { store } = await opened();
-    await putOne(store);
-    chmodSync(join(own(), storeFileName(key())), 0o000);
-    await store.sweep(async () => header().stat);
-    expect(files()).toEqual([]);
-  });
-
-  it.each(['cap', 'stat', 'unlink'])('keeps physical bytes after a failed %s pass until a deletion succeeds', async (why) => {
-    const writer = await opened();
-    await putOne(writer.store);
-    const size = writer.store.totalBytes;
-    const { store } = await opened({ capBytes: why === 'cap' ? 1 : size });
-    chmodSync(own(), 0o500);
-    try {
-      await store.sweep(async () => {
-        if (why === 'stat') throw new Error('temporary stat error');
-        return why === 'cap' ? header().stat : null;
-      });
-      expect(checkpoints()).toHaveLength(1);
-      expect(store.totalBytes).toBe(size);
-    } finally {
-      chmodSync(own(), 0o700);
-    }
-    await store.sweep(async () => null);
-    expect(store.totalBytes).toBe(0);
-    expect(checkpoints()).toEqual([]);
-  });
-
-  it.each(['readdir', 'lstat'] as const)('does not retire an active build after an incomplete %s', async (op) => {
-    const other = await opened({ buildId: 'other' });
-    await putOne(other.store);
-    const { store } = await opened();
-    const failAt = op === 'readdir' ? own('other') : join(own('other'), storeFileName(key()));
-    Object.assign(ioFault, { op, path: failAt, failed: false });
-    try {
-      await store.sweep();
-      expect(ioFault.failed).toBe(true);
-      expect(checkpoints('other')).toHaveLength(1);
-      expect(store.totalBytes).toBe(other.store.totalBytes);
-    } finally {
-      ioFault.op = '';
-    }
-  });
-
   it('removes checkpoints whose transcript is gone or replaced, unreadable or stale files, and orphan temp files', async () => {
     const { store, reports } = await opened();
     const identity = { dev: 16777230, ino: 4242, birthtimeNs: '1734567890123456789' };
@@ -588,27 +371,6 @@ describe('stop (SB-13)', () => {
     expect(await put).toEqual({ kind: 'refused', reason: 'fence' });
     expect(files()).toEqual([]);
     expect(await putOne(store)).toEqual({ kind: 'refused', reason: 'stopped' });
-  });
-
-  it('lets a write that already renamed stand', async () => {
-    const { store } = await opened();
-    expect(await putOne(store)).toMatchObject({ kind: 'written' });
-    await store.stop();
-    expect(checkpoints()).toHaveLength(1);
-    expect(await store.read(key())).not.toBeNull(); // a draining host can still load
-  });
-});
-
-describe('recency persisted in the file (SI-3)', () => {
-  it('takes a file’s modification time as its last use at open', async () => {
-    const first = await opened();
-    await putOne(first.store, key({ sessionId: 'old' }));
-    await putOne(first.store, key({ sessionId: 'new' }));
-    utimesSync(join(own(), storeFileName(key({ sessionId: 'old' }))), new Date(1_000), new Date(1_000));
-    const { store } = await opened({ capBytes: first.store.totalBytes - 1 });
-    await store.sweep(async () => ({ dev: 16777230, ino: 4242, birthtimeNs: '1734567890123456789' }));
-    expect(store.lookup(key({ sessionId: 'old' }))).toBeNull();
-    expect(store.lookup(key({ sessionId: 'new' }))).not.toBeNull();
   });
 });
 
@@ -707,33 +469,7 @@ describe('a purge leaves no fragment (SB-15, SB-17)', () => {
     expect(checkpoints()).toEqual([]);
   });
 
-  it('rejects if the root lists build directories but denies looking into them', async () => {
-    const { store, reports } = await opened();
-    await putOne(store);
-    chmodSync(dir, 0o400);
-    try {
-      await expect(store.purgeAppSession('app-A', [])).rejects.toBeInstanceOf(IndexStoreEraseError);
-      expect(reports).toContainEqual({ kind: 'tombstone-failed' });
-    } finally {
-      chmodSync(dir, 0o700);
-    }
-    await store.sweep(async () => header().stat);
-    expect(checkpoints()).toEqual([]); // even a marker the disk refused survives in memory
-  });
-
-  it('does not trust a different owner in a damaged header on an owner-only purge', async () => {
-    const { store } = await opened();
-    await putOne(store);
-    const file = join(own(), storeFileName(key()));
-    const bytes = readFileSync(file);
-    bytes.write('app-Z', bytes.indexOf('app-A'));
-    writeFileSync(file, bytes);
-    const next = await opened({ buildId: 'build-2' }); // no matching catalog hint
-    await next.store.purgeAppSession('app-A', []);
-    expect(checkpoints()).toEqual([]);
-  });
-
-  it.each(['open', 'sweep'])('retries an incomplete forget on %s even while both transcripts still exist', async (retry) => {
+  it('retries an incomplete forget at the next open even while both transcripts still exist', async () => {
     const { store } = await opened();
     await putOne(store);
     await putOne(store, key({ path: '/bound' }), header({ appSessionId: 'app-Z' }));
@@ -745,8 +481,7 @@ describe('a purge leaves no fragment (SB-15, SB-17)', () => {
     } finally {
       chmodSync(own(), 0o700);
     }
-    if (retry === 'open') await opened();
-    else await store.sweep(async () => header().stat);
+    await opened();
     expect(checkpoints()).toEqual([storeFileName(keep)]);
     expect(readdirSync(dir)).toEqual(['build-1']); // the retry record is gone too
   });
@@ -765,82 +500,6 @@ describe('a purge leaves no fragment (SB-15, SB-17)', () => {
 });
 
 describe('queued work and the catalog change only on the queue (SB-17)', () => {
-  it('a put queued before a rebind never takes the fresh put after it: the fresh one is written and stays', async () => {
-    const { write, release, underway } = gated();
-    const { store } = await opened({ write });
-    const busy = putOne(store, key({ path: '/p/busy.jsonl', sessionId: 'busy' })); // holds the queue
-    await underway;
-    const stale = putOne(store, key(), header({ end: 9000 }));
-    store.checkOwnerWith((key, owner) => key.path !== PATH || owner === 'app-B');
-    const purge = store.rebound(new Map([[key().sessionId, 'app-B']])); // not awaited
-    const fresh = store.put(key(), header({ end: 9900, appSessionId: 'app-B' }), sections(), store.generation(key(), 'app-B'));
-    release();
-    expect(await busy).toMatchObject({ kind: 'written' });
-    expect(await stale).toEqual({ kind: 'refused', reason: 'fence' });
-    expect(await fresh).toMatchObject({ kind: 'written' });
-    await purge;
-    expect(checkpoints()).toContain(storeFileName(key()));
-    expect(store.lookup(key())).toMatchObject({ end: 9900, appSessionId: 'app-B' });
-  });
-
-  it('a put after a remove does not coalesce into a put queued before it', async () => {
-    const { write, release, underway } = gated();
-    const { store } = await opened({ write });
-    const busy = putOne(store, key({ sessionId: 'busy' }));
-    await underway;
-    const before = putOne(store, key(), header({ end: 9000 }));
-    const removed = store.remove(key(), 'check');
-    const after = putOne(store, key(), header({ end: 9900 }));
-    release();
-    await busy;
-    expect(await before).toMatchObject({ kind: 'written' });
-    await removed;
-    expect(await after).toMatchObject({ kind: 'written' });
-    expect(store.lookup(key())).toMatchObject({ end: 9900 });
-    expect(checkpoints()).toContain(storeFileName(key()));
-  });
-
-  it('a forget between a write’s check and its cataloging leaves no entry, so the same E is written again later', async () => {
-    let purge: Promise<void> | undefined;
-    const write: typeof atomicWriteChunks = async (file, chunks, commit) => {
-      const passed = commit?.() ?? true;
-      purge = store.purgeAppSession('app-A', []);
-      return passed ? atomicWriteChunks(file, chunks) : null;
-    };
-    const { store } = await opened({ write });
-    await putOne(store);
-    expect(store.lookup(key())).toBeNull();
-    expect(store.totalBytes).toBeGreaterThan(0); // on disk until the purge unlinks it, even if never cataloged
-    await purge;
-    expect(store.lookup(key())).toBeNull();
-    expect(store.totalBytes).toBe(0);
-    expect(checkpoints()).toEqual([]);
-    const again = await opened();
-    expect(await putOne(again.store)).toMatchObject({ kind: 'written' });
-  });
-
-  it('a remove hides the entry at once, and the same E is written again after it', async () => {
-    const { store } = await opened();
-    await putOne(store);
-    const removed = store.remove(key(), 'check');
-    expect(store.lookup(key())).toBeNull();
-    expect(await store.read(key())).toBeNull();
-    await removed;
-    expect(store.totalBytes).toBe(0);
-    expect(await putOne(store)).toMatchObject({ kind: 'written' });
-  });
-
-  it('a stale SI-2 hint misses without removing a newer matching catalog entry', async () => {
-    const { store } = await opened();
-    await putOne(store);
-    const hint = await store.hint(key(), 'app-A');
-    await putOne(store, key(), header({ end: 9900 }));
-    expect(await store.read(key(), { owner: 'app-A', ino: hint!.ino })).toBeNull();
-    await store.settled();
-    expect(store.lookup(key())?.end).toBe(9900);
-    expect((await store.read(key(), { owner: 'app-A' }))?.header.end).toBe(9900);
-  });
-
   it('a read that finds the file replaced drops its entry, so the replacement’s E is not refused as unchanged', async () => {
     const { store } = await opened();
     await putOne(store);

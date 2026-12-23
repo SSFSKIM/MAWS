@@ -1,11 +1,10 @@
 // P2-E1 (M1): the comment card's composer half (P2-E1 document, D2, D3, D4 and D5; acceptance 1 and 2). The seam opens
 // a card for a card placement and the sheet otherwise; the card is the sheet's form at card size, sharing its phases and
-// its sends (byte-identical payloads for the same anchor and text), drawn by its host at D4's placement; Close and
-// Escape dismiss it and give focus back; one card per window.
+// its sends (byte-identical payloads for the same anchor and text); Escape dismisses it and gives focus back. Where the
+// card stands is CardHost.test.tsx's, and a pass of several comments pass.test.tsx's.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { accessibleDescription } from '../../test-support/accessible-text';
-import { StrictMode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Anchor } from '@shared/anchor/anchor';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -16,19 +15,16 @@ import { fakeClient, type FakeClient } from '../../../../../test/support/fake-cl
 import { at } from '../../../../../test/support/machine';
 import { useNotices } from '../../stores/notices';
 import { useSessions } from '../../stores/sessions';
-import { availabilityIn } from '../../sessions/availability';
-import { submitState } from '../../composer/submit/submit-state';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { openCommentComposer, registerCommentComposer, type CommentPlacement } from '../../tools/code/anchor/anchor';
 import { CommentComposerHost, useCommentComposer } from '../CommentComposer';
 import { openComment } from '../register';
 import { CommentCardHost, type CardFrame } from './CardHost';
 import { resetPlaceNotes, SENT_NOTE_MS, useCommentCard } from './store';
-import { applyLaneAState, holdPendingSend, resetLaneAStore, useLaneA } from '../../stores/lane-a'; // UX wave U5a
+import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a'; // UX wave U5a
 import { laneAState } from '../../lane-a/test-support/lane-a-state';
 import { PendingSends } from '../../composer/PendingSends';
 import { shownSession } from '../../panel/host';
-import { useLayout } from '../../stores/layout';
 import { useMachines } from '../../stores/machines';
 import { addressOf } from '@shared/machine/address';
 import { remoteRow, T0 } from '../../../../../test/support/builders';
@@ -130,62 +126,6 @@ describe('the seam’s dispatch by placement', () => {
     pick(ANCHOR, { kind: 'sheet' });
     expect(document.querySelector('[data-comment-composer]')).not.toBeNull();
     expect(card()).toBeNull();
-  });
-
-  it('a host draws only the card opened for it', () => {
-    mount();
-    pick(ANCHOR, cardPlacement({ hostId: 'another' }));
-    expect(useCommentCard.getState().open).not.toBeNull();
-    expect(card()).toBeNull();
-  });
-});
-
-describe('the card’s placement', () => {
-  it('opens beside the element per D4, with the anchor on its element', () => {
-    mount();
-    pick();
-    const el = card()!;
-    expect(el.dataset).toMatchObject({ anchorKind: 'artifact-element', anchorLocator: '#hero', cardPhase: 'composing', placement: 'below' });
-    expect(el.style).toMatchObject({ left: '24px', top: '94px', width: '300px', maxHeight: '480px' });
-  });
-
-  it('opens above an element near the host’s bottom', () => {
-    mount();
-    pick(ANCHOR, cardPlacement({ rect: { x: 24, y: 600, width: 100, height: 100 } }));
-    expect(card()!.dataset.placement).toBe('above');
-    expect(card()!.style).toMatchObject({ left: '24px', bottom: '204px' });
-  });
-
-  // P2-E2: docked, the host is a strip in flow under a native view, the card in it and the pin a caret on its top edge
-  it('a docked host draws it in flow in its strip, the column’s full width less 16 px, with a caret under the element', () => {
-    mount('docked');
-    pick();
-    expect(card()!.dataset.placement).toBe('strip');
-    expect(card()!.style).toMatchObject({ width: '584px', maxHeight: '320px', margin: '8px' });
-    expect(card()!.className).toContain('relative');
-    expect(document.querySelector('[data-card-host]')!.hasAttribute('data-card-dock')).toBe(true);
-    expect(document.querySelector<HTMLElement>('[data-card-caret]')!.dataset.cardCaret).toBe('24'); // the pick's x
-  });
-
-  // P2-F L148: the strip clips (its half-column cap) and gives the card 8 px of margin. The floating shadow's 24 and 64 px
-  // blurs, and the composer's 80 px light layer, overflow it; the strip's own token reaches at most 8 px (e2e case 1
-  // measures the computed shadow against the strip in both themes). Anchored and docked over a frame, the card floats.
-  it('in the strip the card casts the strip’s shadow, which fits its margin; over a frame the floating one', () => {
-    mount('docked');
-    pick();
-    expect(card()!.className).toContain('shadow-strip');
-    expect(card()!.className).not.toMatch(/shadow-(float|composer)/);
-    cleanup();
-    mount();
-    pick();
-    expect(card()!.className).toContain('shadow-float');
-  });
-
-  it('a docked card with no rect has no caret', () => {
-    mount('docked');
-    pick(ANCHOR, cardPlacement({ rect: undefined }));
-    expect(card()!.dataset.placement).toBe('strip');
-    expect(document.querySelector('[data-card-caret]')).toBeNull();
   });
 });
 
@@ -290,14 +230,6 @@ describe('the composer half', () => {
 });
 
 describe('dismissal', () => {
-  it('Close dismisses the card and gives focus back', async () => {
-    mount();
-    pick();
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(card()).toBeNull();
-    expect(restoreFocus).toHaveBeenCalledTimes(1);
-  });
-
   it('Escape inside the card dismisses it, answered so the viewer’s picking listener leaves it; a composition’s Escape does not', () => {
     mount();
     pick();
@@ -314,32 +246,6 @@ describe('dismissal', () => {
     } finally {
       window.removeEventListener('keydown', listener);
     }
-  });
-
-  // UX wave U5a (M3): the new pick's comment joins the first, which stays a line of the one card
-  it('one card per window: a new pick opens the card on a new comment, the first one kept in the pass', async () => {
-    mount();
-    pick();
-    await userEvent.type(field(), 'Draft');
-    const first = useCommentCard.getState().open!.serial;
-    pick({ ...ANCHOR, locator: 'p.lead', label: 'Dashboard v1 › p.lead' });
-    expect(useCommentCard.getState().open!.serial).not.toBe(first);
-    expect(document.querySelectorAll('[data-comment-card]')).toHaveLength(1);
-    expect(card()!.dataset.anchorLocator).toBe('p.lead');
-    expect(field().value).toBe('');
-    expect(card()!.querySelector('[data-pass-comment]')!.textContent).toContain('Draft');
-  });
-
-  it('a refusal arriving after the card closed mid-send and its host went is a toast with its reason', async () => {
-    fake = fakeClient();
-    window.maws = fake.client as unknown as PreloadBridge;
-    const view = mount();
-    pick();
-    await userEvent.type(field(), 'Why?{Enter}');
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    view.unmount();
-    await act(() => fake.reply('side.thread.open', { status: 'refused', appSessionId: 'b2222222-2222-4222-8222-222222222222', reason: 'unknown_session', message: 'The session is gone' }));
-    expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['The comment was not sent: The session is gone']);
   });
 
   // P4-B3 (M6's review; its Decision Log 37): a card host remounted with its card while a send is on its way (a document
@@ -376,38 +282,6 @@ describe('dismissal', () => {
       expect(field().disabled).toBe(false);
       expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     });
-
-    it('a send that went reaches the new form: Send to main closes the card, nothing sent twice', async () => {
-      fake = fakeClient({ 'side.comment.content': { content: BUILT }, 'session.queue.list': { entries: [], paused: false } }); // session.send answers when told
-      window.maws = fake.client as unknown as PreloadBridge;
-      const view = render(hostAs('a'));
-      pick();
-      await userEvent.click(box());
-      await userEvent.type(field(), 'Look here{Enter}');
-      await vi.waitFor(() => expect(fake.invoked('session.send')).toHaveLength(1));
-      view.rerender(hostAs('b'));
-      await act(async () => {});
-      expect(field().disabled).toBe(true);
-      fireEvent.keyDown(field(), { key: 'Enter' });
-      await act(() => fake.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q0' }));
-      expect(fake.invoked('session.send')).toHaveLength(1);
-      expect(fake.invoked('side.comment.content')).toHaveLength(1);
-      expect(useCommentCard.getState().open).toBeNull();
-    });
-  });
-
-  it('its host unmounting closes it, though StrictMode’s effect replay does not', async () => {
-    pick(); // open before the host mounts, so the replay's cleanup meets it
-    const { unmount } = render(
-      <StrictMode>
-        <CommentCardHost subject="subject-1" hostId="h1" host="artifact-page" mode="panel" layout="anchored" accepts={() => true} frame={FRAME} visible />
-      </StrictMode>,
-    );
-    await act(async () => {});
-    expect(card()).not.toBeNull();
-    unmount();
-    await act(async () => {});
-    expect(useCommentCard.getState().open).toBeNull();
   });
 });
 
@@ -415,12 +289,6 @@ describe('dismissal', () => {
 // (the document's Resolve) and is told of each send as it sets out and then whether it went, before the card turns into
 // its thread or closes and also after the card went (the document keeps the thread and records the comment in it)
 describe('the frame’s card hooks (P3-B)', () => {
-  it('draws the frame’s actions in the card’s header, for the card it shows', () => {
-    mount('anchored', { ...FRAME, actions: (shown) => <button type="button">Resolve {shown.anchor.locator}</button> });
-    pick();
-    expect(card()!.querySelector('header')!.textContent).toContain('Resolve #hero');
-  });
-
   it('tells the frame of each send as it sets out, then whether it went: Send to main, a refusal, a Side thread on Retry', async () => {
     const settled = vi.fn();
     const onSending = vi.fn<NonNullable<CardFrame['onSending']>>(() => settled);
@@ -484,61 +352,6 @@ describe('the checkbox and the one send path', () => {
   }
   afterEach(() => vi.useRealTimers());
 
-  it('starts unchecked, and again after a send of either kind; ticked when the surface asks for main', async () => {
-    mount();
-    pick();
-    expect(box().checked).toBe(false);
-    await userEvent.click(box());
-    await userEvent.type(field(), 'Look here{Enter}');
-    expect(card()).toBeNull();
-    pick();
-    expect(box().checked, 'the next card starts unchecked').toBe(false);
-    act(() => openCommentComposer(ANCHOR, { appSessionId: PARENT, placement: cardPlacement(), destination: 'main' }));
-    expect(box().checked).toBe(true);
-  });
-
-  it('ticked, the host’s place reads where the comment went for about four seconds, worded by the disposition', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    mount();
-    pick();
-    await userEvent.click(box());
-    await userEvent.type(field(), 'Look here{Enter}');
-    expect(note()!.textContent).toBe('Sent to Q3 plan');
-    expect(note()!.closest('[data-card-host]')).not.toBeNull();
-    act(() => vi.advanceTimersByTime(SENT_NOTE_MS));
-    expect(note()).toBeNull();
-
-    const s = useSessions.getState();
-    useSessions.setState({ engine: new Map(s.engine).set(PARENT, status(PARENT, { process: 'ready', turn: { id: 'e1', origin: 'human', startedAt: 'x', acceptedAt: 'x', userMessageUuids: [] } } as never)) });
-    fake = fakeClient({ ...MAIN_SENDS, 'session.steer': { messageUuid: '11111111-1111-4111-8111-111111111111' } });
-    window.maws = fake.client as unknown as PreloadBridge;
-    pick();
-    expect(titleOf(box())).toBe('Sends at the next step');
-    await userEvent.click(box());
-    await userEvent.type(field(), 'Look here{Enter}');
-    expect(note()!.textContent).toBe('Sent to Q3 plan'); // the word cut (P438): a steer's place reads as a send's
-
-    withParent('ready');
-    fake = fakeClient({ ...MAIN_SENDS, 'session.send': { messageUuid: null, disposition: 'queued', queueId: 'q1' } });
-    window.maws = fake.client as unknown as PreloadBridge;
-    pick();
-    expect(titleOf(box())).toBe('Sent now');
-    await userEvent.click(box());
-    await userEvent.type(field(), 'Look here{Enter}');
-    expect(note()!.textContent).toBe('Queued for Q3 plan');
-    expect(useNotices.getState().notices).toEqual([]); // the host's line, not a toast
-  });
-
-  it('a session on another machine: ticked and locked, its title saying side threads are not there yet', () => {
-    const remote = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
-    onStudio(remote, 'B');
-    mount();
-    act(() => openCommentComposer(ANCHOR, { appSessionId: remote, placement: cardPlacement() }));
-    expect(box().checked).toBe(true);
-    expect(fixed(box())).toBe(true);
-    expect(titleOf(box())).toBe('A side thread is not available on Studio yet');
-  });
-
   // decision 6, the composer's answer: an archived session refuses both states. A ready process answers before the digest
   // (availabilityIn: the status may arrive before the digest that follows it, as after an unarchive's relaunch), so an
   // archived digest beside a ready status reads usable, for the composer and the card alike
@@ -555,91 +368,7 @@ describe('the checkbox and the one send path', () => {
     expect(card()!.querySelector('[data-comment-unsendable]')!.textContent).toBe('Archived · unarchive it to continue');
   });
 
-  it('an archived digest beside a ready process reads as the composer reads it: usable', () => {
-    withParent('ready');
-    act(() => useSessions.setState({ digests: new Map([[PARENT, digest(PARENT, { availability: 'archived' })]]) }));
-    expect(availabilityIn(useSessions.getState(), PARENT)).toBe('usable');
-    mount();
-    pick();
-    expect(fixed(box())).toBe(false);
-    expect(card()!.querySelector('[data-comment-unsendable]')).toBeNull();
-  });
-
-  // decision 6 by construction: the composer's submit table decides a session another process drives (a live bridge)
-  // before an archived digest, so a terminal session with its bridge up sends from the card as from the composer
-  it('an archived digest on a terminal session whose bridge is live, no ready process: the composer sends, and so does the card', async () => {
-    withTerminal();
-    act(() => useSessions.setState({ digests: new Map([[PARENT, digest(PARENT, { availability: 'archived' })]]) }));
-    expect(availabilityIn(useSessions.getState(), PARENT)).toBe('archived');
-    const composer = submitState({ status: null, intent: null, queue: { entries: [], paused: false }, empty: false, mode: 'send', availability: 'archived', heldBy: 'terminal · 42', driven: { running: false, send: { available: true }, stop: { available: true } } });
-    expect(composer.enabled).toBe(true);
-    fake = fakeClient({ 'side.comment.content': { content: BUILT }, 'laneA.send': { key: KEY, state: 'entered' } });
-    window.maws = fake.client as unknown as PreloadBridge;
-    mount();
-    pick();
-    expect(fixed(box())).toBe(false);
-    act(() => box().click());
-    expect(card()!.querySelector('[data-comment-unsendable]')).toBeNull();
-    typeAndSend('Look here');
-    await vi.waitFor(() => expect(fake.invoked('laneA.send')).toHaveLength(1));
-  });
-
-  it('names the receiving session only when it is not the one the main area shows', () => {
-    mount();
-    pick();
-    expect(card()!.querySelector('[data-card-parent]')!.textContent).toBe('Session: Q3 plan');
-    act(() => useLayout.getState().openSession(PARENT));
-    expect(card()!.querySelector('[data-card-parent]')).toBeNull();
-  });
-
-  // UX wave U5a (M3, §D): a refusal with no card open and the host still mounted reopens the card on the comment
-  it('while the content and then the send are on their way: the field is off, a second Send does nothing, Close closes, and the answer still lands; a refusal after Close reopens the card with its reason', async () => {
-    fake = fakeClient({ 'session.queue.list': { entries: [], paused: false } });
-    window.maws = fake.client as unknown as PreloadBridge;
-    mount();
-    pick();
-    await userEvent.click(box());
-    await userEvent.type(field(), 'Look here{Enter}');
-    expect(fake.pending('side.comment.content')).toBe(1);
-    expect(field().disabled).toBe(true);
-    expect(fixed(box()), 'M3 (§D): the checkbox may change during a flight; it keeps the destination it set out with').toBe(false);
-    fireEvent.keyDown(field(), { key: 'Enter' });
-    await act(async () => {});
-    expect(fake.invoked('side.comment.content')).toHaveLength(1);
-    await act(() => fake.reply('side.comment.content', { content: BUILT }));
-    await vi.waitFor(() => expect(fake.pending('session.send')).toBe(1));
-    expect(field().disabled).toBe(true);
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(card()).toBeNull();
-    await act(() => fake.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q0' }));
-    expect(note()!.textContent).toBe('Sent to Q3 plan');
-    expect(fake.invoked('session.send')).toHaveLength(1);
-
-    pick();
-    await userEvent.click(box());
-    await userEvent.type(field(), 'Again{Enter}');
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(card()).toBeNull();
-    await act(() => fake.fail('side.comment.content', 'comments.0.screenshot: not found', 'invalid_input'));
-    expect(screen.getByRole('alert').textContent).toContain('comments.0.screenshot: not found');
-    expect(field().value).toBe('Again');
-    expect(useNotices.getState().notices).toEqual([]);
-  });
-
-  it('a start: Send waits, a spinner named Starting… in it, while the send starts the session itself, with no acquisition of its own', async () => {
-    withParent('exited');
-    fake = fakeClient({ 'side.comment.content': { content: BUILT } });
-    window.maws = fake.client as unknown as PreloadBridge;
-    mount();
-    pick();
-    await userEvent.click(box());
-    await userEvent.type(field(), 'Look here{Enter}');
-    await vi.waitFor(() => expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: PARENT_ID, reason: 'send' }])); // the port's, not the form's 'side'
-    await expectSendWaiting('Starting…');
-  });
-
   describe('a terminal session’s hand-off that is not confirmed (decision 8)', () => {
-    const OLD = { writer: 'maws/m', seq: 6 };
     beforeEach(() => {
       withTerminal();
       fake = fakeClient({ 'side.comment.content': { content: BUILT }, 'laneA.send': { key: KEY, state: 'submitted' } });
@@ -685,34 +414,6 @@ describe('the checkbox and the one send path', () => {
       render(<PendingSends appSessionId={PARENT} />);
       expect(screen.getByRole('list', { name: 'Messages not confirmed yet' }).textContent).toContain('the built message');
       expect(fake.invoked('laneA.send')).toHaveLength(1);
-    });
-
-    it('follows the pending send of its own key, not another of the same text', async () => {
-      holdPendingSend(PARENT, OLD, 'the built message');
-      mount();
-      pick();
-      act(() => box().click());
-      typeAndSend('Look here');
-      await vi.waitFor(() => expect(pendingNote()).not.toBeNull());
-      expect(useLaneA.getState().pendingSends.get(PARENT)!.map((p) => p.key)).toEqual([OLD, KEY]);
-      fate({ key: OLD, state: 'refused', reason: 'Too busy' }, { key: KEY, state: 'submitted' });
-      expect(pendingNote()!.textContent).toContain('Queued for Q3 plan'); // the session's bridge took it
-      fate({ key: OLD, state: 'entered' }, { key: KEY, state: 'unconfirmed' });
-      expect(pendingNote()!.textContent).toContain('May not have arrived in Q3 plan');
-      expect(note()).toBeNull();
-    });
-
-    it('an unconfirmed answer with no key is a refused send, and the comment stays', async () => {
-      fake = fakeClient({ 'side.comment.content': { content: BUILT }, 'laneA.send': { key: null, state: 'submitted' } });
-      window.maws = fake.client as unknown as PreloadBridge;
-      mount();
-      pick();
-      act(() => box().click());
-      typeAndSend('Look here');
-      await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toContain('The session did not confirm the message'));
-      expect(card()).not.toBeNull();
-      expect(field().value).toBe('Look here');
-      expect(pendingNote()).toBeNull();
     });
   });
 

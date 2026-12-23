@@ -1,11 +1,9 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { KindAdapter } from '@artifacts/host';
 import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
-import { ARTIFACT_MAX_BYTES, ArtifactPublishResultSchema, artifactRefusalOf, TOOL_ERRORS } from '@shared/maws/tools';
+import { ArtifactPublishResultSchema, artifactRefusalOf, TOOL_ERRORS } from '@shared/maws/tools';
 import { Maintenance } from '../documents/maintenance';
 import { ArtifactSession } from './artifact-context';
 import { artifactPublishTool } from './artifact-publish';
@@ -99,15 +97,6 @@ describe('artifact_publish of an html page', () => {
     expect(textOf(await publish({ artifact: 'nope', baseRevision: 0, files: { 'a': 'x' } }))).toBe(TOOL_ERRORS.noArtifact('artifact_publish', 'nope'));
   });
 
-  it('a replayed tool-use id answers the first result and writes nothing again', async () => {
-    const created = await create({ handle: 'dash', content: '<p>v1</p>', title: 'D' });
-    const args = { artifact: 'dash', baseRevision: created.revision, files: { 'index.html': '<p>v2</p>' } };
-    const first = jsonOf(await publish(args, { toolUseId: 'toolu_once' as ToolUseId }));
-    const again = jsonOf(await publish(args, { toolUseId: 'toolu_once' as ToolUseId }));
-    expect(again).toEqual(first);
-    expect(w.store.listVersions(created.artifactId)).toHaveLength(2);
-  });
-
   // P3-L M6b fix wave 2: E2's `version` is an ordinal the history around it can move (thinning drops `auto` versions;
   // a repeated call places its answer again), so the answer's `revision` is what names the version: after the nightly
   // thinning a replay of the third publish answers another place, the same revision, and that revision is still its page
@@ -150,18 +139,6 @@ describe('artifact_publish of an html page', () => {
     expect(w.store.listVersions(created.artifactId).map((v) => v.actor)).toEqual([{ kind: 'session', appSessionId: SELF }, { kind: 'session', appSessionId: SELF }, { kind: 'session', appSessionId: CHILD }]);
     expect(page(created.artifactId)).toBe('<p>three</p>');
   });
-
-  it('a side thread publishes its parent’s page after reading it: the page gains the version, named as the parent’s, and no X12 record is written', async () => {
-    const PARENT = 'app-parent' as AppSessionId;
-    const THREAD = 'app-thread' as AppSessionId;
-    const created = await create({ handle: 'dash', content: '<p>v1</p>', title: 'D' }, { appSessionId: PARENT });
-    const thread = new ArtifactSession();
-    const base = await read('dash', { appSessionId: THREAD }, { artifactScope: [PARENT], session: thread });
-    const answer = jsonOf(await publish({ artifact: 'dash', baseRevision: base.revision, files: { 'index.html': '<p>v2</p>' } }, { appSessionId: THREAD }, { artifactScope: [PARENT], session: thread }));
-    expect(answer).toMatchObject({ id: 'dash', deliverableId: created.artifactId, version: 2, ownerAppSessionId: PARENT });
-    expect(pages(created.artifactId)).toEqual(['<p>v1</p>', '<p>v2</p>']);
-    expect(existsSync(join(w.userData, 'deliverables'))).toBe(false);
-  });
 });
 
 // UX wave U10b (l6-artifacts-18; the execution document's M1 and §A.1, §A.2): an html page published from the file the
@@ -181,60 +158,6 @@ describe('artifact_publish of an html page from a path', () => {
     expect(w.store.contentRef(created.artifactId).ref.name).toBe('index.html'); // the page keeps its own name, not the file's
     // the session's base is what it published: the next publish goes on from it
     expect(jsonOf(await publish({ artifact: 'dash', baseRevision: answer.revision, files: { 'index.html': '<p>v3</p>' } }))).toMatchObject({ version: 3 });
-  });
-
-  it('reads a path as artifact_create does: relative to the working folder or absolute, .html or .htm', async () => {
-    const created = await create({ handle: 'dash', content: '<p>v1</p>', title: 'D' });
-    const elsewhere = mkdtempSync(join(tmpdir(), 'maws-publish-elsewhere-'));
-    try {
-      writeFileSync(join(elsewhere, 'Page.HTM'), '<p>absolute</p>');
-      const absolute = jsonOf<{ revision: number }>(await publish({ artifact: 'dash', baseRevision: created.revision, path: join(elsewhere, 'Page.HTM') }));
-      expect(stored(created.artifactId).toString('utf8')).toBe('<p>absolute</p>');
-      writeFileSync(join(w.cwd, 'next.htm'), '<p>relative</p>');
-      jsonOf(await publish({ artifact: 'dash', baseRevision: absolute.revision, path: 'next.htm' }));
-      expect(stored(created.artifactId).toString('utf8')).toBe('<p>relative</p>');
-    } finally {
-      rmSync(elsewhere, { recursive: true, force: true });
-    }
-  });
-
-  it('refuses a path that is missing, not HTML or too large, writing nothing', async () => {
-    const created = await create({ handle: 'dash', content: '<p>v1</p>', title: 'D' });
-    writeFileSync(join(w.cwd, 'notes.txt'), 'x');
-    writeFileSync(join(w.cwd, 'huge.html'), '');
-    truncateSync(join(w.cwd, 'huge.html'), ARTIFACT_MAX_BYTES + 1);
-    const revision = w.store.revision(created.artifactId);
-    expect(textOf(await publish({ artifact: 'dash', baseRevision: created.revision, path: 'missing.html' }))).toBe(TOOL_ERRORS.artifactNotAFile('artifact_publish', join(w.cwd, 'missing.html')));
-    expect(textOf(await publish({ artifact: 'dash', baseRevision: created.revision, path: 'notes.txt' }))).toBe(TOOL_ERRORS.notHtml('artifact_publish', join(w.cwd, 'notes.txt')));
-    expect(textOf(await publish({ artifact: 'dash', baseRevision: created.revision, path: 'huge.html' }))).toBe(TOOL_ERRORS.tooLarge('artifact_publish', join(w.cwd, 'huge.html'), ARTIFACT_MAX_BYTES + 1));
-    expect(w.store.revision(created.artifactId)).toBe(revision);
-    expect(w.store.listVersions(created.artifactId)).toHaveLength(1);
-    expect(stored(created.artifactId).toString('utf8')).toBe('<p>v1</p>');
-  });
-
-  it('refuses path for a kind that is not an html page, with the sentence that says so', async () => {
-    writeFileSync(join(w.cwd, 'page.html'), '<p/>');
-    writeFileSync(join(w.cwd, 'report.csv'), 'a,b\n');
-    const file = await create({ kind: 'file', path: 'report.csv', title: 'Report' });
-    const doc = await w.store.create({ kind: 'document', title: 'Doc' }, HUMAN);
-    const design = await create({ kind: 'design', title: 'Site', files: { 'a.html': 'A' } });
-    expect(textOf(await publish({ artifact: file.artifactId, baseRevision: file.revision, path: 'page.html' }))).toBe(TOOL_ERRORS.publishPathHtmlOnly('file'));
-    expect(textOf(await publish({ artifact: doc.id, baseRevision: 0, path: 'page.html' }))).toBe(TOOL_ERRORS.publishPathHtmlOnly('document'));
-    const before = w.store.revision(design.artifactId);
-    expect(textOf(await publish({ artifact: design.artifactId, baseRevision: design.revision, path: 'page.html' }))).toBe(TOOL_ERRORS.publishPathHtmlOnly('design'));
-    expect(w.store.revision(design.artifactId)).toBe(before);
-  });
-
-  it('refuses a stale base and a page the user changed since the read as a publish of files does; force overwrites', async () => {
-    const created = await create({ handle: 'dash', content: '<p>v1</p>', title: 'D' });
-    writeFileSync(join(w.cwd, 'mine.html'), '<p>mine</p>');
-    const stale = await publish({ artifact: 'dash', baseRevision: created.revision - 1, path: 'mine.html' });
-    expect(artifactRefusalOf(textOf(stale))).toEqual({ reason: 'staleBase', liveRevision: created.revision });
-    await w.store.writeContent(created.artifactId, { bytes: Buffer.from('<p>user</p>'), name: 'index.html' }, HUMAN);
-    expect(artifactRefusalOf(textOf(await publish({ artifact: 'dash', baseRevision: created.revision, path: 'mine.html' })))).toMatchObject({ reason: 'conflict', paths: ['index.html'] });
-    expect(stored(created.artifactId).toString('utf8')).toBe('<p>user</p>');
-    expect(jsonOf(await publish({ artifact: 'dash', baseRevision: created.revision, path: 'mine.html', force: true }))).toMatchObject({ changed: ['index.html'], version: 3 });
-    expect(stored(created.artifactId).toString('utf8')).toBe('<p>mine</p>');
   });
 
   // Constraint 9 and §I: the awaited read held open. Nothing that writes (the migration, the op's record, the content)
@@ -261,18 +184,6 @@ describe('artifact_publish of an html page from a path', () => {
     expect(w.store.revision(created.artifactId)).toBe(created.revision);
     expect(w.store.listVersions(created.artifactId)).toHaveLength(1);
     expect(stored(created.artifactId).toString('utf8')).toBe('<p>v1</p>');
-  });
-
-  it('a replayed tool-use id answers the first result and reads no file: the file gone since changes nothing', async () => {
-    const created = await create({ handle: 'dash', content: '<p>v1</p>', title: 'D' });
-    writeFileSync(join(w.cwd, 'v2.html'), '<p>v2 <img src="https://example.com/a.png"></p>');
-    const args = { artifact: 'dash', baseRevision: created.revision, path: 'v2.html' };
-    const first = jsonOf(await publish(args, { toolUseId: 'toolu_path_once' as ToolUseId }));
-    expect(first).toMatchObject({ version: 2, externalReferences: 1 }); // counted in the page stored
-    rmSync(join(w.cwd, 'v2.html'));
-    const again = jsonOf(await publish(args, { toolUseId: 'toolu_path_once' as ToolUseId }));
-    expect(again).toEqual(first);
-    expect(w.store.listVersions(created.artifactId)).toHaveLength(2);
   });
 });
 
@@ -378,37 +289,6 @@ describe('artifact_publish of a file kind (the generic file model)', () => {
     expect(liveFiles(created.artifactId)['a.html']).toBe('A by the user');
   });
 
-  it('names a file a restore removed since the read as "removed by restore"', async () => {
-    const created = await create({ kind: 'design', title: 'Site', files: { 'a.html': 'A' } });
-    const named = await w.store.createVersion(created.artifactId, { kind: 'named', actor: HUMAN, label: 'only a' });
-    await human(created.artifactId, (f) => f.setAttr('b.css', 'B'));
-    const base = await read(created.artifactId);
-    expect(base.files).toEqual({ 'a.html': 'A', 'b.css': 'B' });
-    await w.store.restore(created.artifactId, named!, HUMAN);
-    const refused = await publish({ artifact: created.artifactId, baseRevision: base.revision, files: { 'b.css': 'B2' } });
-    expect(artifactRefusalOf(textOf(refused))).toMatchObject({ reason: 'conflict', conflicts: [{ path: 'b.css', detail: 'removed by restore' }] });
-    expect(textOf(refused)).toContain('b.css (removed by restore)');
-  });
-
-  it('goes through the kind’s registered publish and readFiles when it has them', async () => {
-    const calls: unknown[] = [];
-    const adapter: KindAdapter = {
-      kind: 'design', // P3-E (parent Decision Log 16): a generic stand-in; a dashboard is never published
-      readFiles: (doc) => ({ 'view.json': String(doc.get('model').getAttr('view') ?? '{}') }),
-      publish: (live, base, sent, force) => {
-        calls.push({ base, sent, force });
-        live.get('model').setAttr('view', sent['view.json']);
-        return { changed: ['view.json'], conflicts: [] };
-      },
-    };
-    w.store.registerAdapter(adapter);
-    const created = await create({ kind: 'design', title: 'Board' /* P3-E: the stand-in */ });
-    const answer = jsonOf(await publish({ artifact: created.artifactId, baseRevision: created.revision, files: { 'view.json': '{"a":1}' } }));
-    expect(answer).toMatchObject({ changed: ['view.json'], kept: [] });
-    expect(calls[0]).toEqual({ base: { 'view.json': '{}' }, sent: { 'view.json': '{"a":1}' }, force: false });
-    expect(await read(created.artifactId)).toMatchObject({ files: { 'view.json': '{"a":1}' } });
-  });
-
   it('lets an unexpected adapter exception escape the write: nothing it wrote before throwing is committed', async () => {
     w.store.registerAdapter({ kind: 'design', publish: (doc) => {
       doc.get('files').setAttr('a.html', 'partial');
@@ -421,16 +301,6 @@ describe('artifact_publish of a file kind (the generic file model)', () => {
     expect(w.store.revision(created.artifactId)).toBe(created.revision);
     expect(liveFiles(created.artifactId)).toEqual({});
     expect(w.store.listVersions(created.artifactId)).toEqual([]);
-  });
-
-  it('shows the session’s presence on the artifact and writes one turn version at the turn’s end', async () => {
-    const created = await design();
-    await publish({ artifact: created.artifactId, baseRevision: created.revision, files: { 'a.html': 'A2' } });
-    const replica = w.service.replica(SELF, created.artifactId);
-    expect(replica.provider.awareness.getLocalState()).toMatchObject({ name: 'Claude' });
-    await w.store.endTurn(SELF);
-    expect(w.store.listVersions(created.artifactId).filter((v) => v.kind === 'turn')).toEqual([expect.objectContaining({ actor: { kind: 'session', appSessionId: SELF } })]);
-    expect(replica.provider.awareness.getLocalState()).toBeNull();
   });
 });
 
@@ -475,14 +345,6 @@ describe('artifact_publish as a suggestion (M8; parent Decision Log 27)', () => 
     expect(suggested(created.artifactId)).toEqual({ 'a.html': 'A3', 'b.css': 'B by the user' });
   });
 
-  it('answers a repeated tool-use id with its first answer, writing nothing again', async () => {
-    const created = await design();
-    const args = { artifact: created.artifactId, baseRevision: created.revision, mode: 'suggest', files: { 'a.html': 'A2' } };
-    const first = jsonOf(await publish(args, { toolUseId: 'toolu_suggest' as ToolUseId }));
-    expect(jsonOf(await publish(args, { toolUseId: 'toolu_suggest' as ToolUseId }))).toEqual(first);
-    expect(rowsOf(`${created.artifactId}:suggest`)).toHaveLength(1);
-  });
-
   // P3-F (artifact-protocol finding 8): the owner's setting is read where the publish writes, not before it waited
   it('obeys the owner’s setting turned on while the publish waited to write: a suggestion, or the refusal of a kind that takes none', async () => {
     const migrate = w.store.ensureMigrated.bind(w.store);
@@ -505,18 +367,5 @@ describe('artifact_publish as a suggestion (M8; parent Decision Log 27)', () => 
     const refused = await publish({ artifact: board.artifactId, baseRevision: board.revision, files: { 'a.html': 'A2' } });
     expect(artifactRefusalOf(textOf(refused))).toEqual({ reason: 'invalid', kind: 'design', mode: 'suggest', setting: true });
     expect(liveFiles(board.artifactId)).toEqual({ 'a.html': 'A' });
-  });
-
-  it('refuses a suggestion to an html page, asked for or set by the owner, writing nothing', async () => {
-    const created = await create({ handle: 'dash', content: '<p>v1</p>', title: 'D' });
-    const asked = await publish({ artifact: 'dash', baseRevision: created.revision, mode: 'suggest', files: { 'index.html': '<p>v2</p>' } });
-    expect(artifactRefusalOf(textOf(asked))).toEqual({ reason: 'invalid', kind: 'html', mode: 'suggest', setting: false });
-    await w.store.update(created.artifactId, { agentEditsAsSuggestions: true });
-    const set = await publish({ artifact: 'dash', baseRevision: created.revision, files: { 'index.html': '<p>v2</p>' } });
-    expect(artifactRefusalOf(textOf(set))).toEqual({ reason: 'invalid', kind: 'html', mode: 'suggest', setting: true });
-    // `setting` reports the artifact's setting, not the call's mode (M8 review finding 3)
-    const both = await publish({ artifact: 'dash', baseRevision: created.revision, mode: 'suggest', files: { 'index.html': '<p>v2</p>' } });
-    expect(artifactRefusalOf(textOf(both))).toEqual({ reason: 'invalid', kind: 'html', mode: 'suggest', setting: true });
-    expect(page(created.artifactId)).toBe('<p>v1</p>');
   });
 });

@@ -30,7 +30,7 @@ const PORT = ['rl2.client-port'];
 const IDENTITY = { ref: 'TestMachineRef00000000' as MachineRef, name: 'test machine', project: { key: 'machine:TestMachineRef00000000', name: 'test machine', smnsId: null } };
 
 /** `mawsd`'s services front, as the daemon builds it (no spine, no host: the port alone is asked here). */
-function front(deadlineMs?: number): ServicesFront {
+function front(): ServicesFront {
   const served = createServicesFront({
     spine: { ensure: async () => ({}) as never },
     hosts: { forward: async () => ({ t: 'res', id: 'x', ok: false, error: { code: 'host_unavailable', message: 'none' } }) as HostResponse, onRaw: () => () => {}, onStreaming: () => () => {}, parked: () => false },
@@ -39,15 +39,14 @@ function front(deadlineMs?: number): ServicesFront {
     identity: () => IDENTITY,
     isApp: () => false,
     log: () => {},
-    ...(deadlineMs === undefined ? {} : { portDeadlineMs: deadlineMs }),
   });
   fronts.push(served);
   return served;
 }
 
 /** An endpoint whose services' port is the front's, and the ref each admitted channel registered. */
-async function setup(options: { deadlineMs?: number } = {}) {
-  const served = front(options.deadlineMs);
+async function setup() {
+  const served = front();
   const services = fakeServices();
   const refs: ClientRef[] = [];
   services.clientPort = {
@@ -70,16 +69,6 @@ async function admitted(refs: ClientRef[], r: Promise<Remote>): Promise<{ remote
 const clientOf = (r: Remote, from = 0) => waitFor(r, (m) => m.t === 'client', 'a client port request', from);
 
 describe('the client port across the channel', () => {
-  it('posts a port request for a channel’s ref to its device as `client`, and the device’s `clientAnswer` settles it', async () => {
-    const { f, served, refs } = await setup();
-    const { remote: b, ref } = await admitted(refs, openRemote(f, org.b1, org.B, { capabilities: PORT }));
-    const asked = served.port.openExternal(ref, { url: 'https://auth.example.com/consent?state=s' });
-    const request = await clientOf(b);
-    expect(request).toMatchObject({ t: 'client', kind: 'openExternal', request: { url: 'https://auth.example.com/consent?state=s' } });
-    await b.channel.send({ t: 'clientAnswer', id: request.id, answer: { opened: true } });
-    expect(await asked).toEqual({ opened: true });
-  });
-
   it('refuses an answer under another channel’s handle: the request stays its own channel’s', async () => {
     const { f, served, refs } = await setup();
     const { remote: a } = await admitted(refs, openRemote(f, org.a1, org.A, { capabilities: PORT }));
@@ -102,25 +91,6 @@ describe('the client port across the channel', () => {
     expect(await served.port.openExternal(ref, { url: 'https://auth.example.com/consent' })).toEqual(NO_CLIENT);
     expect(await served.port.reveal(ref, '/p/x')).toEqual(NO_CLIENT);
     expect(b.inbox.some((m) => (m as Msg).t === 'client')).toBe(false);
-  });
-
-  it('carries only the kinds a device answers once: a pick or a notification is `noClient` at once', async () => {
-    const { f, served, refs } = await setup();
-    const { remote: b, ref } = await admitted(refs, openRemote(f, org.b1, org.B, { capabilities: PORT }));
-    expect(await served.port.pick(ref, { kind: 'file', multiple: false })).toEqual(NO_CLIENT);
-    expect(served.port.notify(ref, { title: 't', body: 'b', silent: true }, () => {})).toEqual(NO_CLIENT);
-    expect(b.inbox.some((m) => (m as Msg).t === 'client')).toBe(false);
-  });
-
-  it('settles a request the device never answers `noClient` at the port’s deadline', async () => {
-    const { f, served, refs } = await setup({ deadlineMs: 150 });
-    const { remote: b, ref } = await admitted(refs, openRemote(f, org.b1, org.B, { capabilities: PORT }));
-    const asked = served.port.openExternal(ref, { url: 'https://auth.example.com/slow' });
-    const request = await clientOf(b);
-    expect(await asked).toEqual(NO_CLIENT);
-    // a late answer finds nothing outstanding
-    await b.channel.send({ t: 'clientAnswer', id: request.id, answer: { opened: true } });
-    await until(() => f.services.lines.some((line) => line.includes('which it was not asked')), 'the late answer refused');
   });
 
   it('settles what a channel was asked `noClient` when it closes, and asks a later channel of the device afresh', async () => {

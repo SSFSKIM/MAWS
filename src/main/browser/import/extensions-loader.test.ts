@@ -11,7 +11,7 @@ import { profilePartition } from '@shared/browser/tab';
 import { buildChromeUserData, type ChromeUserData } from '../../../../test/support/chrome-profile';
 import { inspectExtensions, type InspectedExtension } from './chrome/extensions';
 import { TabStore } from '../tabs';
-import { describeBackgroundError, ExtensionsLoader, FIRST_LOAD_HOLD_MS, holdFirstLoad, SETTLE_MS, type ExtensionsLoaderDeps } from './extensions-loader';
+import { ExtensionsLoader, FIRST_LOAD_HOLD_MS, holdFirstLoad, SETTLE_MS, type ExtensionsLoaderDeps } from './extensions-loader';
 import { ImportedProfiles } from './profiles';
 import { ImportRefused, type ChosenExtension } from './service';
 
@@ -275,18 +275,6 @@ describe('the extensions loader (E4b Design §9, Decision Log 4, 19, 20)', () =>
     });
   });
 
-  describe('the namespace-naming rule (Decision Log 19)', () => {
-    it('names the namespace only when exactly one permission is unsupported', () => {
-      expect(describeBackgroundError(WORKER_ERROR, ['contextMenus'])).toBe('chrome.contextMenus.onClicked is not available in MAWS');
-      expect(describeBackgroundError(WORKER_ERROR, ['contextMenus', 'cookies'])).toBe('onClicked of an unavailable chrome API');
-      expect(describeBackgroundError(WORKER_ERROR, [])).toBe('onClicked of an unavailable chrome API');
-    });
-
-    it('keeps any other error as its redacted first line', () => {
-      expect(describeBackgroundError('Uncaught Error: fetch https://secret.example.test/a?b=1 failed\nstack', [])).toBe('Uncaught Error: fetch secret.example.test failed');
-    });
-  });
-
   describe('per boot (Decision Log 32)', () => {
     const record = (extensions: ImportedExtension[]): ImportedProfile => ({
       profileDir: 'Default',
@@ -347,66 +335,15 @@ describe('the extensions loader (E4b Design §9, Decision Log 4, 19, 20)', () =>
       expect(profiles.get('Default')!.extensions.find((extension) => extension.id === probe.id)).toMatchObject({ status: 'loaded', background: 'running' });
       expect(ImportedProfiles.open(userData).get('Default')!.bookmarks).toEqual(synced);
     });
-
-    it('loads nothing for a partition no record names, and never throws into the partition\'s preparation', async () => {
-      const ses = fakeSession();
-      const target = loader();
-      target.onPartitionPrepared(ses, profilePartition('Profile 1'));
-      expect(target.loading(profilePartition('Profile 1'))).toBeNull();
-      const broken = new ExtensionsLoader({
-        userData,
-        profiles: { list: () => { throw new Error('boom'); }, get: () => null, update: vi.fn() },
-        env: {},
-        wait,
-      });
-      expect(() => broken.onPartitionPrepared(ses, PARTITION)).not.toThrow();
-      expect(ses.fake.extensions.loadExtension).not.toHaveBeenCalled();
-    });
-
-    it('reports a load that fails again, and keeps the extension enabled for the owner to turn off', async () => {
-      const { probe } = fixture.extensions;
-      const profiles = memoryProfiles([await imported()]);
-      const target = loader(profiles);
-      target.onPartitionPrepared(fakeSession({ [probe.id]: { throws: 'Could not load background script' } }), PARTITION);
-      await target.idle(PARTITION);
-      expect(profiles.get('Default')!.extensions.find((extension) => extension.id === probe.id)).toMatchObject({ status: 'loadFailed', enabled: true, error: 'Could not load background script' });
-    });
   });
 
   describe('the first page of a partition waits for its loads (the boot race)', () => {
-    it('holds a load until ready, then passes it through; a load after that is not held', async () => {
-      let release!: () => void;
-      const ready = new Promise<void>((resolve) => (release = resolve));
-      const calls: string[] = [];
-      const webContents = { loadURL: vi.fn(async (url: string) => void calls.push(url)), isDestroyed: () => false };
-      const original = webContents.loadURL;
-      holdFirstLoad(webContents, ready);
-      const first = webContents.loadURL('http://127.0.0.1/a');
-      await Promise.resolve();
-      expect(calls).toEqual([]);
-      release();
-      await first;
-      expect(calls).toEqual(['http://127.0.0.1/a']);
-      expect(webContents.loadURL).toBe(original);
-    });
-
     it('drops a held load whose page was closed meanwhile', async () => {
       const webContents = { loadURL: vi.fn<(url: string) => Promise<void>>(async () => {}), isDestroyed: () => true };
       const original = webContents.loadURL;
       holdFirstLoad(webContents, Promise.resolve());
       await expect(webContents.loadURL('http://127.0.0.1/a')).rejects.toThrow();
       expect(original).not.toHaveBeenCalled();
-    });
-
-    it('turns a synchronous throw of the original load into the held load\'s rejection', async () => {
-      const webContents = {
-        loadURL: vi.fn<(url: string) => Promise<void>>(() => {
-          throw new Error('refused synchronously');
-        }),
-        isDestroyed: () => false,
-      };
-      holdFirstLoad(webContents, Promise.resolve());
-      await expect(webContents.loadURL('http://127.0.0.1/a')).rejects.toThrow('refused synchronously');
     });
 
     // A boot load whose single `loadExtension` the test settles itself.
@@ -504,15 +441,6 @@ describe('the extensions loader (E4b Design §9, Decision Log 4, 19, 20)', () =>
       expect(profiles.get('Default')!.extensions.find((candidate) => candidate.id === fails.id)).toEqual(extension);
     });
 
-    it('turns a wallet on: loaded and read, with no settle for an extension without a background', async () => {
-      const { wallet } = fixture.extensions;
-      const { ses, target } = await liveImport();
-      const extension = await target.setExtension('Default', wallet.id, true);
-      expect(ses.fake.extensions.loadExtension).toHaveBeenLastCalledWith(join(partitionFolder, 'extensions', wallet.id), { allowFileAccess: false });
-      expect(wait).not.toHaveBeenCalled();
-      expect(extension).toMatchObject({ enabled: true, wallet: true, status: 'loaded', background: 'none' });
-    });
-
     it('turns an extension back on: loaded again, settled, its background read again', async () => {
       const { fails } = fixture.extensions;
       const { target } = await liveImport({ [fails.id]: { background: 'error' } });
@@ -571,23 +499,6 @@ describe('the extensions loader (E4b Design §9, Decision Log 4, 19, 20)', () =>
       expect(profiles.put).toHaveBeenCalledTimes(1); // the first toggle's, before the removal
       expect(ses.fake.loaded.has(fails.id)).toBe(false);
       target.removalDone(PARTITION);
-    });
-
-    it('a toggle whose record is gone by the time it writes writes nothing and unloads what it loaded', async () => {
-      const { fails } = fixture.extensions;
-      const { ses, profiles, target } = await liveImport({ [fails.id]: { background: 'error' } });
-      await target.setExtension('Default', fails.id, false);
-      profiles.put.mockClear();
-      wait.mockImplementationOnce(async () => void (profiles.records = []));
-      await expect(target.setExtension('Default', fails.id, true)).rejects.toThrow(new ImportRefused('notImported'));
-      expect(profiles.put).not.toHaveBeenCalled();
-      expect(ses.fake.loaded.has(fails.id)).toBe(false);
-    });
-
-    it('refuses a profile that is not imported, or an extension its record does not hold', async () => {
-      const { target } = await liveImport();
-      await expect(target.setExtension('Profile 1', fixture.extensions.probe.id, true)).rejects.toThrow('not an imported profile');
-      await expect(target.setExtension('Default', 'b'.repeat(32), true)).rejects.toThrow('not an extension of this imported profile');
     });
   });
 

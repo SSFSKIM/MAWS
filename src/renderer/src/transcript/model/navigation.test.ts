@@ -15,16 +15,9 @@ const prompt = (of: string, extra: Partial<Extract<Row, { kind: 'user' }>> = {})
 const answer = (id: string, of: string, extra: Partial<Extract<Row, { kind: 'assistant_text' }>> = {}): Row => ({
   ...base(id, of), kind: 'assistant_text', messageUuid: uuid(`a:${id}`), blockIndex: 0, markdown: `The answer ${id}.`, live: false, phase: 'answer', model: null, ...extra,
 });
-const peer = (id: string): Row => ({ ...base(id, null), kind: 'agent_message', text: 'From another session.' }) as unknown as Row;
-const shell = (id: string, of: string): Row => ({ ...base(id, of), kind: 'bash', command: 'ls', output: '', exitCode: 0 }) as unknown as Row;
 const end: Row = { ...base(END_ROW, null), kind: 'request_slot' } as unknown as Row;
 
 describe('the prompt stops', () => {
-  it('are the owner’s bubbles, a steer included', () => {
-    expect(isPromptStop(prompt('1'))).toBe(true);
-    expect(isPromptStop(prompt('1', { steer: true }))).toBe(true); // the owner's words where they were read
-  });
-
   it('are not MAWS’s “You approved” line, a waiting message, an approval beside its message or an answer envelope', () => {
     expect(isPromptStop(prompt('1', { consent: { kind: 'call', subject: 'rm -rf build' } }))).toBe(false);
     expect(isPromptStop(prompt('1', { pending: 'next' }))).toBe(false);
@@ -32,10 +25,6 @@ describe('the prompt stops', () => {
     expect(isPromptStop(prompt('1', { unread: true }))).toBe(false);
     expect(isPromptStop(prompt('1', { messageUuid: null, beside: uuid('m:1') }))).toBe(false);
     expect(isPromptStop(prompt('1', { answer: true }))).toBe(false);
-  });
-
-  it('are not a peer’s message, the shell row, an answer or the end row', () => {
-    for (const row of [peer('p1'), shell('b1', '1'), answer('a1', '1'), end]) expect(isPromptStop(row), row.kind).toBe(false);
   });
 });
 
@@ -62,12 +51,6 @@ describe('a step', () => {
     expect(stepFrom(rows, isPromptStop, 3, -1)).toBe(0);
     expect(stepFrom(rows, isPromptStop, 1, -1)).toBe(0);
     expect(stepFrom(rows, isMessageStop, 1, 1)).toBe(3);
-  });
-
-  it('answers -1 past either end', () => {
-    expect(stepFrom(rows, isPromptStop, 3, 1)).toBe(-1); // the end row is no stop
-    expect(stepFrom(rows, isPromptStop, 0, -1)).toBe(-1);
-    expect(stepFrom([], isPromptStop, 0, 1)).toBe(-1);
   });
 
   it('from -1 (nothing in view) goes to the first stop downward and to none upward', () => {

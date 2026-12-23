@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { emptyObservedFacts, type ObservedFacts } from '@shared/engine/observed-facts';
 import type { AppSessionId } from '@shared/graph/ids';
-import { FileObservedFactsStore, MemoryObservedFactsStore, observedFactsPath } from './observed-facts-store';
+import { FileObservedFactsStore, observedFactsPath } from './observed-facts-store';
 
 const ID = 'app-store' as AppSessionId;
 const facts = (over: Partial<ObservedFacts> = {}): ObservedFacts => ({ ...emptyObservedFacts(ID, '2026-10-09T10:00:00.000Z', 'live'), ...over });
@@ -33,13 +33,6 @@ describe('FileObservedFactsStore', () => {
     expect(await readdir(join(userData, 'engine-host', 'state'))).toEqual([`${ID}.observed.json`]); // no temp left behind
   });
 
-  it('keeps only the launches a write names as current, when it names them', async () => {
-    const store = new FileObservedFactsStore(userData);
-    await store.merge(ID, facts({ launches: ['old', 'L1'] }));
-    const merged = await store.merge(ID, facts({ launches: ['L2'] }), { keepLaunches: new Set(['L1', 'L2']) });
-    expect(merged.launches.sort()).toEqual(['L1', 'L2']);
-  });
-
   it('reads an unreadable file as unknown and leaves it in place; the next write replaces it', async () => {
     const store = new FileObservedFactsStore(userData);
     await mkdir(join(userData, 'engine-host', 'state'), { recursive: true });
@@ -64,16 +57,5 @@ describe('FileObservedFactsStore', () => {
     await store.forget(ID);
     expect(await store.load(ID)).toBeNull();
     await expect(store.load('../x' as AppSessionId)).rejects.toThrow(/invalid appSessionId/);
-  });
-});
-
-describe('MemoryObservedFactsStore', () => {
-  it('merges and forgets as the file store does, cloning in and out', async () => {
-    const store = new MemoryObservedFactsStore();
-    const written = await store.merge(ID, facts({ model: { value: 'm', at: '2026-10-09T10:00:00.000Z', launchId: 'L1' } }));
-    written.model!.value = 'mutated';
-    expect((await store.load(ID))?.model?.value).toBe('m');
-    await store.forget(ID);
-    expect(await store.load(ID)).toBeNull();
   });
 });

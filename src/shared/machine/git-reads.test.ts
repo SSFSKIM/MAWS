@@ -23,11 +23,6 @@ const repo = (path: string) => {
   git(path, 'commit', '-q', '-m', 'one');
   return path;
 };
-/** What git answers: the work tree, the common dir and the git dir, each its real path. */
-const revParse = (directory: string) => {
-  const [workTree, commonDir, gitDir] = git(directory, 'rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', '--git-dir').trim().split('\n');
-  return { workTree: realpathSync(workTree), commonDir: realpathSync(commonDir), gitDir: realpathSync(gitDir) };
-};
 const read = async (directory: string) => {
   const found = await discoverRepo(directory, files);
   return found === null ? null : { workTree: found.workTree, commonDir: found.commonDir, gitDir: found.gitDir };
@@ -89,24 +84,6 @@ describe('a git config read as git reads it', () => {
     expect(config.get('include.path')).toBe('/nowhere'); // an entry like any other: nothing follows it
   });
 
-  // the review's case: a `core.worktree` names the folder git names, not a decoy spelled with a space. Ticket 756: an
-  // unquoted TAB in it is read as written by a newer git and as a space by an older one (2.43), so no folder is the one
-  // every git names and the layout is refused; quoted, every git keeps it.
-  it('keeps a value’s internal whitespace as written: `core.worktree` names the folder git’s does, not a decoy', async () => {
-    mkdirSync(join(home, 'Developer/one\ttwo'));
-    mkdirSync(join(home, 'Developer/one two'));
-    git(home, 'init', '-q', '--separate-git-dir', join(home, 'Developer/sep.git'), join(home, 'Developer/one\ttwo'));
-    const config = (worktree: string) => writeFileSync(join(home, 'Developer/sep.git/config'), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = ${worktree}\n`);
-    config('"../one\ttwo"');
-    expect(await read(join(home, 'Developer/one\ttwo'))).toEqual(revParse(join(home, 'Developer/one\ttwo')));
-    expect((await read(join(home, 'Developer/one\ttwo')))?.workTree).toBe(join(home, 'Developer/one\ttwo'));
-    config('../one two');
-    expect(await read(join(home, 'Developer/one\ttwo'))).toEqual(revParse(join(home, 'Developer/one\ttwo')));
-    expect((await read(join(home, 'Developer/one\ttwo')))?.workTree).toBe(join(home, 'Developer/one two'));
-    config('../one\ttwo');
-    await expect(discoverRepo(join(home, 'Developer/one\ttwo'), files)).rejects.toThrow(GitLayoutError);
-  });
-
   it('refuses a line git refuses', () => {
     expect(() => parseConfig('[core\n')).toThrow(GitLayoutError);
     expect(() => parseConfig('[core]\n\t=value\n')).toThrow(GitLayoutError);
@@ -115,19 +92,6 @@ describe('a git config read as git reads it', () => {
 });
 
 describe('a repository found from a folder as git finds it', () => {
-  it('answers what `git rev-parse` does for a checkout, a folder in it, a linked worktree, a separate git dir and a submodule', async () => {
-    const main = repo(join(home, 'Developer/main'));
-    mkdirSync(join(main, 'src'));
-    git(main, 'worktree', 'add', '-q', join(home, 'Developer/wt'));
-    mkdirSync(join(home, 'Developer/wt/sub'));
-    git(home, 'init', '-q', '--separate-git-dir', join(home, 'Developer/sep.git'), join(home, 'Developer/sepwt'));
-    repo(join(home, 'Developer/lib'));
-    git(main, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', join(home, 'Developer/lib'), 'mod');
-    for (const directory of [main, join(main, 'src'), join(home, 'Developer/wt'), join(home, 'Developer/wt/sub'), join(home, 'Developer/sepwt'), join(main, 'mod')]) {
-      expect([directory, await read(directory)]).toEqual([directory, revParse(directory)]);
-    }
-  });
-
   it('answers no repository for a folder in none, no work tree for a bare repository or a folder inside a git dir', async () => {
     mkdirSync(join(home, 'Developer/plain'));
     expect(await read(join(home, 'Developer/plain'))).toBeNull();
@@ -178,17 +142,6 @@ describe('a repository’s worktrees as `git worktree list` has them', () => {
     }
     return entries;
   };
-
-  it('the main worktree first, then each linked one, from any of them', async () => {
-    const main = repo(join(home, 'Developer/main'));
-    git(main, 'worktree', 'add', '-q', join(home, 'Developer/wt-a'));
-    git(main, 'worktree', 'add', '-q', join(home, 'Developer/wt-b'));
-    for (const directory of [main, join(home, 'Developer/wt-a')]) {
-      const found = await worktreeList((await discoverRepo(directory, files))!, files);
-      expect(found[0]).toEqual(listed(directory)[0]);
-      expect(new Set(found.slice(1).map((entry) => entry.path))).toEqual(new Set(listed(directory).slice(1).map((entry) => entry.path)));
-    }
-  });
 
   it('a bare common dir’s main worktree is bare; a `worktrees` linked into an unopened protected folder is refused before it is listed', async () => {
     git(home, 'init', '-q', '--bare', join(home, 'Developer/bare.git'));

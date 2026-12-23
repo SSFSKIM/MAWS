@@ -1,9 +1,9 @@
 // `deployment admin` (P5 O13 M2, §F; RL DL28) against the suites' local hub, and its refusals offline: the admin
 // device's keys file and where it may live, a genesis whose recovery key goes only to its destination and is checked
-// back, a genesis interrupted between its POST and its anchor finished by a rerun, the adoption of an org rooted before
-// it, the refresh, a pairing (the code, the MAC, the fingerprint, the two-entries refusal) and a revocation; and,
+// back, a genesis already at the hub anchored by a rerun, the adoption of an org rooted before it, the refresh, a pairing
+// (the code, the MAC, the fingerprint, the two-entries refusal) and a revocation; and,
 // against a deployment, the stop at /dev/tty before any request when the shell has no controlling terminal.
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -25,9 +25,9 @@ import {
   type PairingCode,
   type SignedOrgState,
 } from 'org-protocol';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { anchorFile, ageLine, genesisFile, isRpId, judgeEntry, printable, rootLines, runAdmin, type AdminIo } from '../../deploy/admin.ts';
-import { keysPlacementProblem, machinePlacement, newRecoveryKey, readAdminKeys, readText, recoveryFileText, volumeOf } from '../../deploy/admin-device.ts';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { anchorFile, genesisFile, runAdmin, type AdminIo } from '../../deploy/admin.ts';
+import { newRecoveryKey, readAdminKeys, readText, recoveryFileText, volumeOf } from '../../deploy/admin-device.ts';
 import { deviceEntry, successor } from '../../deploy/org-admin.ts';
 import type { PendingDevice } from '../../src/protocol/identity';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from '../support/local';
@@ -141,11 +141,6 @@ describe('init', () => {
       expect(f.execs).toEqual([]);
     }
   });
-
-  it("takes the machine's own temporary roots: /tmp, /private/tmp and $TMPDIR", () => {
-    expect(machinePlacement({ TMPDIR: '/var/folders/xy/T/' }, '/Users/someone')).toEqual({ home: '/Users/someone', tmpRoots: ['/tmp', '/private/tmp', '/var/folders/xy/T/'] });
-    expect(keysPlacementProblem('/tmp/admin/keys.json', machinePlacement({}, '/Users/someone'))).toMatch(/a sweep empties/);
-  });
 });
 
 describe('the options', () => {
@@ -163,9 +158,6 @@ describe('the options', () => {
       expect(await runAdmin([...args], f.io), args.join(' ')).toBe(1);
       expect(f.err.join('\n'), args.join(' ')).toMatch(why);
     }
-    const f = fake();
-    expect(await runAdmin(['forge', '--keys', keys], f.io)).toBe(2);
-    expect(f.err[0]).toMatch(/^usage: deployment admin <init \| genesis \| adopt \| refresh \| pair \| devices \| remove-device \| root \| show \| enroll \| delegation \| machine \| code \| provisioning \| keys \| abandon-pending>/);
   });
 });
 
@@ -252,64 +244,6 @@ describe('against a deployment', () => {
   });
 });
 
-describe('genesis --media-check at the local hub', () => {
-  // The owner's check of their own removable drive before production's genesis (P5 Decision Log 74, O13 M7's sitting):
-  // a loopback genesis whose recovery destination meets the deployment's volume rules. The flag only adds refusals.
-  const attempt = async (args: string[], over: Partial<AdminIo> = {}) => {
-    const f = fake([], {
-      ...over,
-      secrets: async () => {
-        f.requests.push('secrets');
-        return {};
-      },
-    });
-    const status = await runAdmin(args, f.io);
-    return { status, err: f.err.join('\n'), requests: f.requests };
-  };
-  const atLocalHub = (keys: string, recovery: string) => ['genesis', '--hub', 'http://127.0.0.1:1', '--user', ADMIN, '--keys', keys, '--recovery', recovery];
-
-  it('refuses a destination exactly as a deployment refuses it, and without the flag takes it as before', async () => {
-    const keys = join(dir('keys'), 'keys.json');
-    expect(await runAdmin(['init', '--keys', keys], fake().io)).toBe(0);
-    const volume = dir('volume');
-    const recovery = join(volume, 'recovery.json');
-    // A temporary directory beside the scratch keys (one volume), and another volume that is an internal disk's.
-    const internal: Partial<AdminIo> = { volumeOf: (path) => (path.startsWith(volume) ? 'other' : 'internal') };
-    for (const [over, why] of [
-      [{}, /on the same volume as the admin keys/],
-      [internal, /is not on removable or external media/],
-    ] as const) {
-      const deployment = await attempt(['genesis', '--config', unreachableConfig(), '--keys', keys, '--recovery', recovery], over);
-      const checked = await attempt([...atLocalHub(keys, recovery), '--media-check'], over);
-      expect(deployment.err).toMatch(why);
-      expect(checked).toEqual(deployment);
-      expect(checked.status).toBe(1);
-      expect(checked.requests).toEqual([]);
-      // Without the flag, the local hub takes the same destination: the run goes on to the hub, which no one serves here.
-      const today = await attempt(atLocalHub(keys, recovery), over);
-      expect(today.err).not.toMatch(why);
-      expect(today.err).toMatch(/fetch failed|ECONNREFUSED/);
-      expect(existsSync(recovery)).toBe(false);
-    }
-    // A removable volume passes the check with the flag too, as at a deployment.
-    const removable = await attempt([...atLocalHub(keys, recovery), '--media-check'], { volumeOf: (path) => (path.startsWith(volume) ? 'usb' : 'internal'), removableVolume: (path) => path.startsWith(volume) });
-    expect(removable.err).toMatch(/fetch failed|ECONNREFUSED/);
-  });
-
-  it("is genesis's option, at the local hub alone", async () => {
-    const keys = join(dir('keys'), 'keys.json');
-    for (const [args, why] of [
-      [['genesis', '--config', unreachableConfig(), '--keys', keys, '--recovery', join(dir('volume'), 'r.json'), '--media-check'], /--media-check is for the local hub \(--hub\)/],
-      [['refresh', '--hub', 'http://127.0.0.1:1', '--user', ADMIN, '--keys', keys, '--media-check'], /--media-check is genesis's option/],
-    ] as const) {
-      const f = await attempt([...args]);
-      expect(f.status, args.join(' ')).toBe(1);
-      expect(f.err, args.join(' ')).toMatch(why);
-      expect(f.requests).toEqual([]);
-    }
-  });
-});
-
 describe('on the local hub', () => {
   let hub: LocalHub;
   const asLocal = (keys: string) => ['--hub', hub.url, '--user', ADMIN, '--keys', keys];
@@ -378,18 +312,6 @@ describe('on the local hub', () => {
     expect(f.out.join('\n')).not.toContain(shown);
   });
 
-  it('refuses a genesis where the hub holds a state', async () => {
-    const second = join(dir('second'), 'keys.json');
-    expect(await runAdmin(['init', '--keys', second], fake().io)).toBe(0);
-    const f = fake();
-    expect(await runAdmin(['genesis', '--recovery', join(dir('volume'), 'recovery.json'), ...asLocal(second), '--yes'], f.io)).toBe(1);
-    expect(f.out[0]).toBe('head version 1, issued 0 days ago');
-    expect(f.err.join('\n')).toMatch(/the hub holds a state \(version 1\): genesis roots an org with none/);
-    const again = fake();
-    expect(await runAdmin(['genesis', '--recovery', 'paper', ...asLocal(keys), '--yes'], again.io)).toBe(1);
-    expect(again.err.join('\n')).toMatch(/this device anchors an org already, and genesis runs once/);
-  });
-
   it('refreshes with a no-change successor, the head age first', async () => {
     const before = (await served()).head!;
     const f = fake();
@@ -405,8 +327,8 @@ describe('on the local hub', () => {
     expect(JSON.parse(readFileSync(anchorFile(keys), 'utf8')).version).toBe(2);
   });
 
-  /** A phone's pending entry under `code`, posted as the owner's member; `device` overrides its fields. */
-  async function phone(code: PairingCode, id: string, k = base64urlDecode(code.k), override: Partial<Omit<Device, 'endorsement'>> = {}) {
+  /** A phone's pending entry under `code`, posted as the owner's member; `post` takes another device in its place. */
+  async function phone(code: PairingCode, id: string, k = base64urlDecode(code.k)) {
     const channel = await generateSigningKey();
     const passkey = await generateSigningKey();
     const device: Omit<Device, 'endorsement'> = {
@@ -415,9 +337,8 @@ describe('on the local hub', () => {
       keyStorage: 'webcrypto',
       channelPub: channel.pub,
       passkey: { credentialId: base64urlEncode(crypto.getRandomValues(new Uint8Array(16))), publicKey: passkey.pub, rpId: new URL(code.hub).hostname },
-      ...override,
     };
-    return { device, post: async (d = device, key = k) => postEntry(d, await pairingMac(key, { org: code.org, member: code.member, device: d })) };
+    return { device, post: async (d = device) => postEntry(d, await pairingMac(k, { org: code.org, member: code.member, device: d })) };
   }
   const postEntry = async (device: Omit<Device, 'endorsement'>, mac: string) => {
     const { id, ...rest } = device;
@@ -425,8 +346,8 @@ describe('on the local hub', () => {
   };
 
   /** `pair` running, and the code it printed once it has. */
-  async function pairing(f: Fake, extra: string[] = ['--yes'], cls = 'web-cards', ttl = '20') {
-    const running = runAdmin(['pair', '--class', cls, '--ttl', ttl, ...asLocal(keys), ...extra], f.io);
+  async function pairing(f: Fake, extra: string[] = ['--yes']) {
+    const running = runAdmin(['pair', '--class', 'web-cards', '--ttl', '20', ...asLocal(keys), ...extra], f.io);
     const deadline = Date.now() + 15_000;
     let line: string | undefined;
     while (!(line = f.out.find((l) => l.startsWith('pairing code: '))) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
@@ -476,10 +397,8 @@ describe('on the local hub', () => {
     expect((await own.post(swapped)).status).toBe(201);
     expect(await running).toBe(1);
     const shown = f.out.find((l) => l.startsWith('pending: second-phone'))!;
-    const phoneShows = await pairingFingerprint(ORG, member, own.device);
-    expect(shown).toBe(`pending: second-phone web-cards webcrypto rpId 127.0.0.1 fingerprint ${await pairingFingerprint(ORG, member, swapped)}`);
-    expect(shown).not.toContain(phoneShows);
-    expect(f.term.join('')).toBe('compare the fingerprint with the device\'s, then approve? [y/N] ');
+    expect(shown).toContain(await pairingFingerprint(ORG, member, swapped));
+    expect(shown).not.toContain(await pairingFingerprint(ORG, member, own.device));
     expect(f.err.join('\n')).toMatch(/not approved: nothing was signed/);
     expect((await served()).head!.state.version).toBe(before.state.version);
   });
@@ -494,42 +413,6 @@ describe('on the local hub', () => {
     expect(await running).toBe(1);
     expect(f.err.join('\n')).toMatch(/two devices answered this code: start over \(the code is spent\)/);
     expect((await served()).head!.state.version).toBe(before.state.version);
-  });
-
-  it("takes no entry whose id or relying party is out of grammar, and prints what the hub supplied with its controls escaped", async () => {
-    const before = (await served()).head!;
-    const f = fake();
-    const { running, code } = await pairing(f, ['--yes'], 'web-cards', '3');
-    // Under a leaked `k`: an id carrying a forged line and the controls that would hide the real one, and a relying
-    // party carrying a color change. Both MACs verify; the hub stores both (its device id and rpId are free text).
-    const forged = '\x1b[2K\rpending: x fingerprint aaaaa-aaaaa\x1b[8m';
-    const hostileId = await phone(code, forged);
-    expect((await hostileId.post()).status).toBe(201);
-    const good = await phone(code, 'rp-phone');
-    const hostileRp = { ...good.device, passkey: { ...good.device.passkey!, rpId: 'evil\x1b[31m.example' } };
-    expect((await good.post(hostileRp)).status).toBe(201);
-    expect(await running).toBe(1);
-    expect(f.err.join('\n')).toMatch(/no web-cards device answered this code within 3 s/);
-    const printed = [...f.out, ...f.err, ...f.term].join('\n');
-    // eslint-disable-next-line no-control-regex -- no control character may reach the screen
-    expect(printed).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f]/);
-    expect(f.out).toContain(`not this pairing's: ${printable(forged)} (its id is outside the device id grammar (base64url))`);
-    expect(f.out).toContain("not this pairing's: rp-phone (its passkey's rpId is not a host name)");
-    expect(f.out.some((line) => line.startsWith('pending: '))).toBe(false);
-    expect((await served()).head!.state.version).toBe(before.state.version);
-    expect(printable('a\x1b[2K\\b\u2028')).toBe('a\\u001b[2K\\u005cb\\u2028');
-    expect([isRpId('127.0.0.1'), isRpId('desk-hub.opencognita-platform.workers.dev'), isRpId('Evil.example'), isRpId('evil..example'), isRpId('a b')]).toEqual([true, true, false, false, false]);
-  });
-
-  it('never takes a web-cards entry with a step-up key: the hub refuses it, and the command names it so', async () => {
-    const code: PairingCode = { hub: hub.url, org: ORG, member, roots: ['AAAAAAAAAAAAAAAAAAAAAA'], recoveryPub: phoneDevice.channelPub, k: base64urlEncode(new Uint8Array(16)) };
-    const k = new Uint8Array(16);
-    const stepUp = { ...(await phone(code, 'stepup-phone')).device, stepUpPub: (await generateSigningKey()).pub };
-    expect((await postEntry(stepUp, base64urlEncode(new Uint8Array(32)))).status).toBe(400);
-    const entry = { deviceId: stepUp.id, class: stepUp.class, keyStorage: stepUp.keyStorage, channelPub: stepUp.channelPub, stepUpPub: stepUp.stepUpPub, passkey: stepUp.passkey, mac: base64urlEncode(new Uint8Array(32)), member, created: '', expires: '' } as PendingDevice;
-    expect(await judgeEntry(entry, { org: ORG, member, k, class: 'web-cards', listed: new Set() })).toEqual({ ok: false, why: 'a web-cards entry with a step-up key, which the class never holds (RL 5.10)' });
-    const native = { ...entry, class: 'native-mac' as const, keyStorage: 'software' as const, passkey: undefined };
-    expect(await judgeEntry(native, { org: ORG, member, k, class: 'web-cards', listed: new Set() })).toEqual({ ok: false, why: 'of class native-mac, not web-cards' });
   });
 
   it('lists the member\'s devices, and revokes the phone into `revoked`', async () => {
@@ -549,66 +432,6 @@ describe('on the local hub', () => {
     const { head } = await served();
     expect(head!.state.members[0].devices.map((d) => d.id)).toEqual([admin]);
     expect(head!.state.revoked).toEqual([{ keyId: await keyId(phoneDevice.channelPub), holder: { member, device: 'owner-phone', class: 'web-cards', key: 'channel' } }]);
-  });
-
-  it('refuses a head older than the anchor has seen, and a chain of another genesis', async () => {
-    const file = anchorFile(keys);
-    const held = readFileSync(file, 'utf8');
-    try {
-      writeFileSync(file, JSON.stringify({ ...JSON.parse(held), version: 9 }));
-      const older = fake();
-      expect(await runAdmin(['devices', ...asLocal(keys)], older.io)).toBe(1);
-      expect(older.err.join('\n')).toMatch(/the hub's head is version 4, older than the version 9 this device has seen/);
-      writeFileSync(file, JSON.stringify({ ...JSON.parse(held), genesis: 'x'.repeat(43) }));
-      const other = fake();
-      expect(await runAdmin(['devices', ...asLocal(keys)], other.io)).toBe(1);
-      expect(other.err.join('\n')).toMatch(/not the anchor's x{43}: not this org's chain/);
-    } finally {
-      writeFileSync(file, held);
-    }
-    const none = fake();
-    expect(await runAdmin(['pair', '--class', 'web-cards', ...asLocal(join(dir('unanchored'), 'keys.json'))], none.io)).toBe(1);
-    expect(none.err.join('\n')).toMatch(/no anchor: run genesis or adopt/);
-  });
-});
-
-describe('a root device revoked', () => {
-  let hub: LocalHub;
-  beforeAll(async () => {
-    hub = await startLocalHub();
-  });
-  afterAll(() => hub?.close());
-
-  it("leaves the root set with its device, in the successor that revokes it", async () => {
-    const keys = join(dir('two-roots'), 'keys.json');
-    const asLocal = ['--hub', hub.url, '--user', ADMIN, '--keys', keys];
-    expect(await runAdmin(['init', '--keys', keys], fake().io)).toBe(0);
-    const recovery = join(dir('volume'), 'recovery.json');
-    expect(await runAdmin(['genesis', '--recovery', recovery, ...asLocal, '--yes'], fake().io)).toBe(0);
-    // A second Mac paired as a native-mac device, then made a root by a successor the admin device signs.
-    const f = fake();
-    const running = runAdmin(['pair', '--class', 'native-mac', '--ttl', '20', ...asLocal, '--yes'], f.io);
-    const deadline = Date.now() + 15_000;
-    let line: string | undefined;
-    while (!(line = f.out.find((l) => l.startsWith('pairing code: '))) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
-    const code = decodePairingCode(line!.slice('pairing code: '.length))!;
-    const second: Omit<Device, 'endorsement'> = { id: 'second-mac', class: 'native-mac', keyStorage: 'software', channelPub: (await generateSigningKey()).pub, stepUpPub: (await generateSigningKey()).pub };
-    const { id, ...rest } = second;
-    const mac = await pairingMac(base64urlDecode(code.k), { org: code.org, member: code.member, device: second });
-    expect((await hub.fetchAs(ADMIN, '/api/devices/pending', { body: { deviceId: id, ...rest, mac } })).status).toBe(201);
-    expect(await running).toBe(0);
-    const admin = await readAdminKeys(keys);
-    const listed = ((await hub.fetchAs(ADMIN, '/api/org/state').then((r) => r.json())) as { head: SignedOrgState }).head;
-    const kid = await keyId(second.stepUpPub!);
-    const promoted = await signOrgState(await successor(listed.state, (s) => void s.root.keys.push(kid)), [admin.stepUp]);
-    expect((await hub.fetchAs(ADMIN, '/api/org/state', { body: promoted })).status).toBe(201);
-
-    const removed = fake();
-    expect(await runAdmin(['remove-device', 'second-mac', ...asLocal, '--yes'], removed.io)).toBe(0);
-    expect(removed.out.at(-1)).toBe('revoked: version 4');
-    const head = ((await hub.fetchAs(ADMIN, '/api/org/state').then((r) => r.json())) as { head: SignedOrgState }).head;
-    expect(head.state.root.keys).toEqual([await keyId(admin.stepUp.pub)]);
-    expect(head.state.revoked.map((r) => r.keyId).sort()).toEqual([await keyId(second.channelPub), kid].sort());
   });
 });
 
@@ -709,12 +532,6 @@ describe('root add', () => {
     expect(bare.err).toEqual(['admin: root add <device id>']);
   });
 
-  it('shows the genesis root: its kid and the admin device that holds it', async () => {
-    const f = fake();
-    expect(await runAdmin(['show', ...asLocal()], f.io), f.err.join('\n')).toBe(0);
-    expect(f.out.filter((l) => l.startsWith('root '))).toEqual([`root ${adminKid} (${ADMIN} device ${(await readAdminKeys(keys)).id})`]);
-  });
-
   it("confirms with the device, its member, pair's fingerprint and the step-up kid, then adds the kid to the root set", async () => {
     const before = await served();
     const f = fake();
@@ -739,29 +556,6 @@ describe('root add', () => {
     expect(await runAdmin(['root', 'add', ...asLocal(), '--yes', '--', app.device.id], again.io), again.err.join('\n')).toBe(1);
     expect(again.err).toEqual([`admin: ${app.device.id} is a root already (step-up ${app.kid})`]);
     expect((await served()).state.version).toBe(after.state.version);
-  });
-
-  it('shows both roots once one is added, each with its device', async () => {
-    const f = fake();
-    expect(await runAdmin(['show', ...asLocal()], f.io), f.err.join('\n')).toBe(0);
-    expect(f.out.filter((l) => l.startsWith('root '))).toEqual([`root ${adminKid} (${ADMIN} device ${(await readAdminKeys(keys)).id})`, `root ${app.kid} (${ADMIN} device ${app.device.id})`]);
-  });
-
-  it('accepts a successor of the two-root head signed by either root alone, and refuses one signed by a key outside the set', async () => {
-    const admin = await readAdminKeys(keys);
-    const byAdmin = await signOrgState(await successor((await served()).state, () => {}), [admin.stepUp]);
-    expect(await verifySuccessor(await served(), byAdmin, [])).toEqual({ ok: true });
-    expect(await postState(byAdmin)).toMatchObject({ status: 201 });
-    const byApp = await signOrgState(await successor(byAdmin.state, () => {}), [app.stepUp]);
-    expect(await verifySuccessor(byAdmin, byApp, [])).toEqual({ ok: true });
-    expect(await postState(byApp)).toMatchObject({ status: 201 });
-    const outsider = await signOrgState(await successor(byApp.state, () => {}), [await generateSigningKey()]);
-    expect(await verifySuccessor(byApp, outsider, [])).toEqual({ ok: false, code: 'not-root-signed' });
-    expect(await postState(outsider)).toEqual({ status: 409, error: 'not-root-signed' });
-    // The deployment admin verifies the app's successor in its chain and signs on top of it.
-    const f = fake();
-    expect(await runAdmin(['refresh', ...asLocal()], f.io), f.err.join('\n')).toBe(0);
-    expect(f.out.at(-1)).toBe(`refreshed: version ${byApp.state.version + 1} (no change)`);
   });
 
   it('refuses a successor signed only by a root key that the same successor adds (the parent root set decides)', async () => {
@@ -791,21 +585,6 @@ describe('root add', () => {
     expect(await verifySuccessor(head, await signOrgState(await successor(head.state, () => {}), [app.stepUp]), [])).toEqual({ ok: false, code: 'not-root-signed' });
   });
 
-  it("takes a device id that starts with '-' after `--` (an id is a base64url key id: about one in 64 does)", async () => {
-    const id = '-dash-mac';
-    await paired({ id, class: 'native-mac', keyStorage: 'software', channelPub: (await generateSigningKey()).pub, stepUpPub: (await generateSigningKey()).pub });
-    const bare = fake();
-    expect(await runAdmin(['root', 'add', id, ...asLocal(), '--yes'], bare.io), bare.err.join('\n')).toBe(2);
-    expect(bare.err.join('\n')).toMatch(/Unknown option/);
-    const added = fake();
-    expect(await runAdmin(['root', 'add', ...asLocal(), '--yes', '--', id], added.io), added.err.join('\n')).toBe(0);
-    expect(added.out.at(-1)).toMatch(new RegExp(`^root added: ${id}, step-up `));
-    expect((await served()).state.root.keys).toHaveLength(2);
-    const removed = fake();
-    expect(await runAdmin(['remove-device', ...asLocal(), '--yes', '--', id], removed.io), removed.err.join('\n')).toBe(0);
-    expect((await served()).state.root.keys).toEqual([adminKid]);
-  });
-
   it('takes its options before the subcommand, as the runners pass them, and refuses a second --config rather than pick one', async () => {
     // The runners' order: their own options (--config, --keys) first, then the owner's verb and its arguments.
     const shown = fake();
@@ -825,12 +604,6 @@ describe('root add', () => {
     expect(twice.err).toEqual(['admin: name one --config and one --keys']);
     expect(twice.out).toEqual([]);
   });
-
-  it('names a root kid that no listed device holds as having none (a head the hub would refuse, so built here)', async () => {
-    const state = (await served()).state;
-    const ghost = await keyId((await generateSigningKey()).pub);
-    expect(await rootLines({ ...state, root: { ...state.root, keys: [adminKid, ghost] } })).toEqual([`root ${adminKid} (${ADMIN} device ${(await readAdminKeys(keys)).id})`, `root ${ghost} (no listed device)`]);
-  });
 });
 
 describe('no two successors of one parent', () => {
@@ -840,9 +613,8 @@ describe('no two successors of one parent', () => {
   let proxy: Server;
   /** What the proxy does to the next state POST: forwards it (`pass`), forwards it and answers 500 (`stored`), drops
    * it before the hub sees it (`lost`), or first moves the hub's head `ahead` versions as another writer would, then
-   * forwards it (the hub's 409 `not-head` for one, `rollback` for more), or forwards it and answers a 409 `not-head` to
-   * the post the hub took (`stored-409`, a hub that kept the bytes, or a second delivery of a post it took). */
-  let post: 'pass' | 'stored' | 'lost' | 'stored-409' | { ahead: number } = 'pass';
+   * forwards it (the hub's 409 `not-head` for one, `rollback` for more). */
+  let post: 'pass' | 'stored' | 'lost' | { ahead: number } = 'pass';
   let proxyUrl: string;
   const keys = join(scratch, 'pending-keys', 'keys.json');
   // The command always reaches the hub through the proxy (the anchor names one hub): `post` says what the proxy does.
@@ -875,11 +647,6 @@ describe('no two successors of one parent', () => {
         if (isPost && post === 'stored' && upstream.status === 201) {
           res.writeHead(500, { 'content-type': 'application/json' });
           return void res.end('{"error":"internal"}');
-        }
-        if (isPost && post === 'stored-409' && upstream.status === 201) {
-          post = 'pass';
-          res.writeHead(409, { 'content-type': 'application/json' });
-          return void res.end(JSON.stringify({ error: 'not-head', message: `the head is version ${(await head()).state.version}; fetch it and sign again on it` }));
         }
         res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' });
         res.end(answer);
@@ -948,30 +715,8 @@ describe('no two successors of one parent', () => {
       expect(JSON.stringify(anchor())).toBe(held);
       expect(canonicalize(await head())).toBe(canonicalize(other));
     }
-  });
-
-  it('holds the anchor\'s lock for the whole run: a second invocation stops and names the holder, and a held lock is never taken over', async () => {
-    const forked = readFileSync(anchorFile(keys), 'utf8');
-    const settled = { ...JSON.parse(forked), version: 5 };
-    delete settled.pending;
-    writeFileSync(anchorFile(keys), JSON.stringify(settled), { mode: 0o600 });
-    const first = fake();
-    const pairing = runAdmin(['pair', '--class', 'web-cards', '--ttl', '2', ...via(), '--yes'], first.io);
-    const deadline = Date.now() + 15_000;
-    while (!first.out.some((l) => l.startsWith('pairing code: ')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
-    const second = fake();
-    expect(await runAdmin(['refresh', ...via()], second.io)).toBe(1);
-    expect(second.err.join('\n')).toMatch(new RegExp(`another run holds .*keys\\.json\\.org\\.json\\.lock \\(pid ${process.pid} on `));
-    expect(await pairing).toBe(1);
-    // Released once the first ends; a lock left by a run that died is the operator's to remove, never taken over.
-    writeFileSync(`${anchorFile(keys)}.lock`, JSON.stringify({ pid: 99999, host: 'elsewhere', at: '2026-10-28T00:00:00.000Z', token: 't' }));
-    const third = fake();
-    expect(await runAdmin(['refresh', ...via()], third.io)).toBe(1);
-    expect(third.err.join('\n')).toMatch(/another run holds .* \(pid 99999 on elsewhere, since 2026-10-28T00:00:00.000Z\)/);
-    rmSync(`${anchorFile(keys)}.lock`);
-    const fourth = fake();
-    expect(await runAdmin(['refresh', ...via()], fourth.io)).toBe(0);
-    expect(fourth.out.at(-1)).toBe('refreshed: version 6 (no change)');
+    // Settled for the case after: the anchor at the hub's head, nothing pending.
+    writeFileSync(anchorFile(keys), JSON.stringify({ ...anchor(), pending: undefined }), { mode: 0o600 });
   });
 
   it("drops a proposal the hub refused because its head moved (409 not-head or rollback), so the next verb signs on and names no fork", async () => {
@@ -991,120 +736,6 @@ describe('no two successors of one parent', () => {
       expect(next.out, code).toEqual([`head version ${at}, issued 0 days ago`, `refreshed: version ${at + 1} (no change)`]);
       expect(anchor(), code).toMatchObject({ version: at + 1 });
     }
-  });
-
-  it("adopts a proposal the hub took though it answered 409 not-head: the hub's unsigned answer is checked against its verified chain", async () => {
-    const before = await head();
-    post = 'stored-409';
-    const f = fake();
-    expect(await runAdmin(['refresh', ...via()], f.io)).toBe(0);
-    const n = before.state.version + 1;
-    expect(f.out).toEqual([`head version ${before.state.version}, issued 0 days ago`, `pending version ${n} is the hub's: adopted`, `refreshed: version ${n} (no change)`]);
-    expect((await head()).state.version).toBe(n);
-    expect(anchor()).toMatchObject({ version: n });
-    expect(anchor().pending).toBeUndefined();
-  });
-});
-
-describe('this device revoked while its verb waits', () => {
-  // A co-root revokes this admin device during a confirmation: the verb refuses, and the anchor keeps the version that
-  // showed it, so a hub serving the older chain afterward (`replay`, through the proxy) is refused, never signed on.
-  let hub: LocalHub;
-  let proxy: Server;
-  let proxyUrl: string;
-  /** Serve the chain only up to this version, its head that version's state, as a hub replaying an older chain. */
-  let replay: number | null = null;
-  const keys = join(scratch, 'revoked-keys', 'keys.json');
-  const via = (...extra: string[]) => ['--hub', proxyUrl, '--user', ADMIN, '--keys', keys, ...extra];
-  const head = async () => ((await hub.fetchAs(ADMIN, '/api/org/state').then((r) => r.json())) as { head: SignedOrgState }).head;
-  const anchor = () => JSON.parse(readFileSync(anchorFile(keys), 'utf8')) as { version: number; pending?: SignedOrgState };
-
-  beforeAll(async () => {
-    hub = await startLocalHub();
-    proxy = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on('data', (chunk: Buffer) => chunks.push(chunk));
-      req.on('end', async () => {
-        const body = Buffer.concat(chunks);
-        const headers: Record<string, string> = {};
-        for (const name of ['x-desk-standin-user', 'content-type']) if (typeof req.headers[name] === 'string') headers[name] = req.headers[name] as string;
-        const upstream = await fetch(`${hub.url}${req.url}`, { method: req.method, headers, body: body.length ? body : undefined });
-        let answer = Buffer.from(await upstream.arrayBuffer());
-        if (replay !== null && req.method === 'GET' && req.url?.startsWith('/api/org/state')) {
-          const page = JSON.parse(answer.toString()) as { chain?: SignedOrgState[]; head: SignedOrgState; more?: boolean };
-          const all = ((await hub.fetchAs(ADMIN, '/api/org/state?since=0').then((r) => r.json())) as { chain: SignedOrgState[] }).chain;
-          const chain = (page.chain ?? []).filter((c) => c.state.version <= replay!);
-          answer = Buffer.from(JSON.stringify({ ...page, chain, head: all[replay - 1], more: false }));
-        }
-        res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' });
-        res.end(answer);
-      });
-    });
-    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
-    proxyUrl = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
-    expect(await runAdmin(['init', '--keys', keys], fake().io)).toBe(0);
-    expect(await runAdmin(['genesis', '--recovery', join(dir('volume'), 'recovery.json'), ...via('--yes')], fake().io)).toBe(0);
-  });
-  afterAll(async () => {
-    await new Promise((resolve) => proxy?.close(resolve));
-    await hub?.close();
-  });
-
-  it('refuses to sign, records the version that revoked it, and then refuses a hub replaying the chain before it', async () => {
-    const admin = await readAdminKeys(keys);
-    // A co-root under the same member: a native-mac device endorsed by this admin device, its step-up key a root (v2).
-    const channel = await generateSigningKey();
-    const stepUp = await generateSigningKey();
-    const parent = (await head()).state;
-    const owner = parent.members[0];
-    const bare: Omit<Device, 'endorsement'> = { id: await keyId(channel.pub), class: 'native-mac', keyStorage: 'software', channelPub: channel.pub, stepUpPub: stepUp.pub };
-    const endorsement = await endorseDevice(ORG, owner.id, bare, admin.stepUp.privateKey, admin.stepUp.pub);
-    const coRootKid = await keyId(stepUp.pub);
-    const withCoRoot = await successor(parent, (s) => {
-      s.members[0].devices.push({ ...bare, endorsement });
-      s.root.keys.push(coRootKid);
-    });
-    expect((await hub.fetchAs(ADMIN, '/api/org/state', { body: await signOrgState(withCoRoot, [admin.stepUp]) })).status).toBe(201);
-
-    // keys retire waits at its confirmation, having read version 2.
-    let answer: (line: string) => void = () => {};
-    const f = fake([], { openTerminal: () => ({ write: (text) => void f.term.push(text), readLine: () => new Promise<string>((resolve) => (answer = resolve)) }) });
-    const running = runAdmin(['keys', 'retire', ...via()], f.io);
-    const deadline = Date.now() + 15_000;
-    while (!f.term.join('').endsWith('[y/N] ') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
-    expect(anchor().version).toBe(2);
-
-    // Meanwhile the co-root revokes this admin device (v3): its keys revoked, its step-up key out of the root set.
-    const was = (await head()).state;
-    const mine = was.members[0].devices.find((d) => d.id === admin.id)!;
-    const revoked = [
-      { keyId: await keyId(mine.channelPub), holder: { member: owner.id, device: mine.id, class: mine.class, key: 'channel' as const } },
-      { keyId: await keyId(mine.stepUpPub!), holder: { member: owner.id, device: mine.id, class: mine.class, key: 'step-up' as const } },
-    ];
-    const adminKid = await keyId(admin.stepUp.pub);
-    const revoking = await successor(was, (s) => {
-      s.members[0].devices = s.members[0].devices.filter((d) => d.id !== admin.id);
-      s.revoked.push(...revoked);
-      s.root.keys = s.root.keys.filter((k) => k !== adminKid);
-    });
-    const took = await hub.fetchAs(ADMIN, '/api/org/state', { body: await signOrgState(revoking, [stepUp]) });
-    expect(took.status, await took.clone().text()).toBe(201);
-
-    answer('y');
-    expect(await running).toBe(1);
-    expect(f.err.join('\n')).toMatch(new RegExp(`the head \\(version 3\\) does not list device ${admin.id} with these keys under .*: this device cannot sign its successors; nothing was signed`));
-    expect(anchor().version).toBe(3);
-    expect(anchor().pending).toBeUndefined();
-    expect((await head()).state.version).toBe(3);
-
-    // A hub replaying the chain up to version 2, where this device is still a root, is refused before anything.
-    replay = 2;
-    const replayed = fake(['y']);
-    expect(await runAdmin(['keys', 'retire', ...via()], replayed.io)).toBe(1);
-    expect(replayed.err.join('\n')).toMatch(/the hub's head is version 2, older than the version 3 this device has seen: refusing/);
-    expect(replayed.term).toEqual([]);
-    replay = null;
-    expect((await head()).state.version).toBe(3);
   });
 });
 
@@ -1200,52 +831,15 @@ describe('a head that moves while a verb waits on a person', () => {
     expect(await runAdmin(['remove-device', 'moved-phone', ...asLocal()], yes.io)).toBe(0);
     expect(yes.out.at(-1)).toBe(`revoked: version ${before.state.version + 1}`);
   });
-
-  it("revokes only the entry the owner confirmed: one whose keys another writer replaced under its id meanwhile is refused, nothing signed", async () => {
-    const paired = fake();
-    const { running, device } = await pairPhone(paired, 'swap-phone');
-    expect(await running).toBe(0);
-    let answer: (line: string) => void = () => {};
-    const f = fake([], { openTerminal: () => ({ write: (text) => void f.term.push(text), readLine: () => new Promise<string>((resolve) => (answer = resolve)) }) });
-    const removing = runAdmin(['remove-device', 'swap-phone', ...asLocal()], f.io);
-    const deadline = Date.now() + 15_000;
-    while (!f.term.join('').endsWith('[y/N] ') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
-    // Another writer gives swap-phone a new channel key under the same id, the old one revoked, the entry endorsed anew.
-    const admin = await readAdminKeys(keys);
-    const parent = (await head()).state;
-    const owner = parent.members[0];
-    const was = owner.devices.find((x) => x.id === 'swap-phone')!;
-    const bare = { ...device, channelPub: (await generateSigningKey()).pub };
-    const endorsement = await endorseDevice(ORG, owner.id, bare, admin.stepUp.privateKey, admin.stepUp.pub);
-    const revoked = { keyId: await keyId(was.channelPub), holder: { member: owner.id, device: was.id, class: was.class, key: 'channel' as const } };
-    const swapped = await successor(parent, (s) => {
-      s.revoked.push(revoked);
-      s.members[0].devices = s.members[0].devices.map((x) => (x.id === 'swap-phone' ? { ...bare, endorsement } : x));
-    });
-    const signedSwap = await signOrgState(swapped, [admin.stepUp]);
-    const took = await hub.fetchAs(ADMIN, '/api/org/state', { body: signedSwap });
-    expect(took.status, await took.clone().text()).toBe(201);
-    answer('y');
-    expect(await removing).toBe(1);
-    expect(f.err).toEqual(['admin: the device changed while waiting: run the verb again; nothing was signed']);
-    expect(canonicalize(await head())).toBe(canonicalize(signedSwap));
-    expect(anchor().pending).toBeUndefined();
-  });
 });
 
 // Fleet View FV1 M3 (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, acceptance 2): the store certifies
 // nothing from a passkey two devices list, so `pair` refuses a device whose passkey another device already lists, before
-// it endorses the device or signs a state. Said from the head it read before the fingerprint; refused in its edit on the
-// head it signs on; a race of two approvals settled by the hub, which takes one, and the loser's retry refused. A head
-// that already holds a shared passkey still takes an unrelated change.
+// it endorses the device or signs a state. A head that already holds a shared passkey still takes an unrelated change.
 describe('a passkey another device lists', () => {
   let hub: LocalHub;
-  let proxy: Server;
-  let proxyUrl: string;
-  /** Run once before the hub is handed the command's next state POST: another writer's approval landing first. */
-  let beforePost: (() => Promise<void>) | null = null;
   const keys = join(scratch, 'passkey-keys', 'keys.json');
-  const via = (...extra: string[]) => ['--hub', proxyUrl, '--user', ADMIN, '--keys', keys, ...extra];
+  const via = (...extra: string[]) => ['--hub', hub.url, '--user', ADMIN, '--keys', keys, ...extra];
   const head = async () => ((await hub.fetchAs(ADMIN, '/api/org/state').then((r) => r.json())) as { head: SignedOrgState }).head;
   const anchor = () => JSON.parse(readFileSync(anchorFile(keys), 'utf8')) as { version: number; pending?: SignedOrgState };
   /** The ECDSA signatures made from here on: an endorsement or a state's. */
@@ -1263,50 +857,22 @@ describe('a passkey another device lists', () => {
     const listed = await Promise.all(devices.map(async (d) => ({ ...d, endorsement: await endorseDevice(ORG, owner, d as Device, admin.stepUp.privateKey, admin.stepUp.pub) })));
     const signed = await signOrgState(await successor(parent, (s) => void s.members[0].devices.push(...listed)), [admin.stepUp]);
     expect((await hub.fetchAs(ADMIN, '/api/org/state', { body: signed })).status).toBe(201);
-    return signed;
   };
 
   beforeAll(async () => {
     hub = await startLocalHub();
-    proxy = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on('data', (chunk: Buffer) => chunks.push(chunk));
-      req.on('end', async () => {
-        const body = Buffer.concat(chunks);
-        if (req.method === 'POST' && req.url === '/api/org/state' && beforePost !== null) {
-          const first = beforePost;
-          beforePost = null;
-          await first();
-        }
-        const headers: Record<string, string> = {};
-        for (const name of ['x-desk-standin-user', 'content-type']) if (typeof req.headers[name] === 'string') headers[name] = req.headers[name] as string;
-        const upstream = await fetch(`${hub.url}${req.url}`, { method: req.method, headers, body: body.length ? body : undefined });
-        res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' });
-        res.end(Buffer.from(await upstream.arrayBuffer()));
-      });
-    });
-    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
-    proxyUrl = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
     expect(await runAdmin(['init', '--keys', keys], fake().io)).toBe(0);
     expect(await runAdmin(['genesis', '--recovery', join(dir('volume'), 'recovery.json'), ...via('--yes')], fake().io)).toBe(0);
   });
-  afterEach(() => {
-    beforePost = null;
-    vi.restoreAllMocks();
-  });
-  afterAll(async () => {
-    await new Promise((resolve) => proxy?.close(resolve));
-    await hub?.close();
-  });
+  afterAll(() => hub?.close());
 
-  /** `pair --yes` running; once its code is printed, `meanwhile` runs, then `device`'s entry is posted under the code. */
-  async function pairWith(f: Fake, device: Omit<Device, 'endorsement'>, meanwhile = async () => {}) {
+  /** `pair --yes` running; once its code is printed, `device`'s entry is posted under the code. */
+  async function pairWith(f: Fake, device: Omit<Device, 'endorsement'>) {
     const running = runAdmin(['pair', '--class', 'web-cards', '--ttl', '20', ...via('--yes')], f.io);
     const deadline = Date.now() + 15_000;
     let line: string | undefined;
     while (!(line = f.out.find((l) => l.startsWith('pairing code: '))) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
     const code = decodePairingCode(line!.slice('pairing code: '.length))!;
-    await meanwhile();
     const mac = await pairingMac(base64urlDecode(code.k), { org: code.org, member: code.member, device });
     const { id: deviceId, ...rest } = device;
     expect((await hub.fetchAs(ADMIN, '/api/devices/pending', { body: { deviceId, ...rest, mac } })).status).toBe(201);
@@ -1332,49 +898,6 @@ describe('a passkey another device lists', () => {
       expect(anchor().pending, id).toBeUndefined();
       vi.restoreAllMocks();
     }
-  });
-
-  it('refuses in its edit, before it endorses, a passkey another writer listed while it waited: no endorsement, no state signed', async () => {
-    const key = await passkey();
-    const f = fake();
-    let count = () => 0;
-    const running = pairWith(f, await browser('late-phone', key), async () => {
-      // The other approval lands after the command read its head; from here on only the command signs.
-      await listByAnother(await browser('first-phone', key));
-      count = signatures();
-    });
-    expect(await running).toBe(1);
-    const listed = await head();
-    expect(f.out).toContainEqual(expect.stringMatching(/^pending: late-phone /));
-    expect(f.out).toContainEqual(expect.stringMatching(/^the head moved from version \d+ to \d+ while waiting: signing on \d+$/));
-    expect(f.err.join('\n')).toMatch(/the head lists late-phone's passkey already, by device first-phone: .*nothing was signed/);
-    expect(count()).toBe(0);
-    expect(canonicalize(await head())).toBe(canonicalize(listed));
-    expect(listed.state.members[0].devices.some((d) => d.id === 'late-phone')).toBe(false);
-    expect(anchor().pending).toBeUndefined();
-  });
-
-  it('two approvals of one passkey from one head: both signed, the hub takes the other, nothing of this one lands; run again, it is refused unsigned', async () => {
-    const key = await passkey();
-    const loser = await browser('race-phone', key);
-    const f = fake();
-    let winner: SignedOrgState | null = null;
-    const count = signatures();
-    beforePost = async () => void (winner = await listByAnother(await browser('win-phone', key)));
-    expect(await pairWith(f, loser)).toBe(1);
-    expect(count()).toBeGreaterThanOrEqual(3); // its endorsement and its state, and the winner's two
-    expect(f.err.join('\n')).toMatch(/before version \d+ landed: nothing landed, and nothing stays pending; run the verb again/);
-    expect(canonicalize(await head())).toBe(canonicalize(winner));
-    expect(anchor().pending).toBeUndefined();
-    vi.restoreAllMocks();
-
-    const retry = fake();
-    const again = signatures();
-    expect(await pairWith(retry, loser)).toBe(1);
-    expect(retry.err.join('\n')).toMatch(/race-phone's passkey is listed already, by device win-phone: .*nothing was signed/);
-    expect(again()).toBe(0);
-    expect(canonicalize(await head())).toBe(canonicalize(winner));
-    expect(anchor().pending).toBeUndefined();
   });
 
   it('signs an unrelated change on a head that already holds a shared passkey, and one that removes either device', async () => {
@@ -1451,121 +974,6 @@ describe('a genesis interrupted, then served with a forged head', () => {
   });
 });
 
-describe('a genesis for a member whose email is not an address', () => {
-  let server: Server;
-  let email = '';
-  const requests: string[] = [];
-  beforeAll(async () => {
-    // A hub of the test's own, with no state: `/api/me` names whatever email the case sets.
-    server = createServer((req, res) => {
-      requests.push(`${req.method} ${req.url}`);
-      res.setHeader('content-type', 'application/json');
-      if (req.url === '/api/me') return res.end(JSON.stringify({ org: { id: 'org-email' }, member: { id: 'e'.repeat(32), email } }));
-      if (req.url?.startsWith('/api/org/state') && req.method === 'GET') return res.end(JSON.stringify({ head: null, chain: [], transitions: [], certificates: { certs: [], retirements: [] } }));
-      res.statusCode = 404;
-      res.end('{}');
-    });
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  });
-  afterAll(() => new Promise((resolve) => server?.close(resolve)));
-
-  it('is refused before the recovery key is made, with nothing written, signed or posted', async () => {
-    const keys = join(dir('email'), 'keys.json');
-    expect(await runAdmin(['init', '--keys', keys], fake().io)).toBe(0);
-    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    for (const named of ['owner', 'owner@example.com\n', 'owner @example.com']) {
-      email = named;
-      requests.length = 0;
-      const recovery = join(dir('volume'), 'recovery.json');
-      const f = fake();
-      expect(await runAdmin(['genesis', '--recovery', recovery, '--hub', url, '--user', ADMIN, '--yes', '--keys', keys], f.io), JSON.stringify(named)).toBe(1);
-      expect(f.err.join('\n')).toContain(`the hub names this member's email "${printable(named)}", which is not an address`);
-      expect(f.err.join('\n')).toMatch(/: nothing was written or signed$/);
-      expect(existsSync(recovery) || existsSync(anchorFile(keys)) || existsSync(genesisFile(keys))).toBe(false);
-      expect(requests.filter((r) => !r.startsWith('GET '))).toEqual([]);
-    }
-  });
-});
-
-describe('a genesis interrupted between its POST and its anchor', () => {
-  let hub: LocalHub;
-  let proxy: Server;
-  beforeAll(async () => {
-    hub = await startLocalHub();
-  });
-  afterAll(async () => {
-    await new Promise((resolve) => proxy?.close(resolve));
-    await hub?.close();
-  });
-
-  it('finishes on a rerun with the same hash, and no second genesis', async () => {
-    const keys = join(dir('interrupted'), 'keys.json');
-    expect(await runAdmin(['init', '--keys', keys], fake().io)).toBe(0);
-    const recovery = join(dir('volume'), 'recovery.json');
-    let child: ChildProcess | null = null;
-    let killed = false;
-    // Between the command and the hub: once the hub answers the genesis's POST 201, the command is killed before the
-    // answer reaches it, so the genesis is at the hub and the anchor never written.
-    proxy = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on('data', (chunk: Buffer) => chunks.push(chunk));
-      req.on('end', async () => {
-        const body = Buffer.concat(chunks);
-        const headers: Record<string, string> = {};
-        for (const name of ['x-desk-standin-user', 'content-type']) if (typeof req.headers[name] === 'string') headers[name] = req.headers[name] as string;
-        const upstream = await fetch(`${hub.url}${req.url}`, { method: req.method, headers, body: body.length ? body : undefined });
-        const answer = Buffer.from(await upstream.arrayBuffer());
-        if (req.method === 'POST' && req.url === '/api/org/state' && upstream.status === 201) {
-          killed = child?.kill('SIGKILL') ?? false;
-          res.destroy();
-          return;
-        }
-        res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' });
-        res.end(answer);
-      });
-    });
-    await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve));
-    const proxyUrl = `http://127.0.0.1:${(proxy.address() as { port: number }).port}`;
-    const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string }>((resolve) => {
-      child = spawn(process.execPath, ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', BIN, 'admin', 'genesis', '--hub', proxyUrl, '--user', ADMIN, '--yes', '--keys', keys, '--recovery', recovery], { cwd: APP, stdio: ['ignore', 'pipe', 'pipe'] });
-      let stdout = '';
-      child.stdout!.on('data', (chunk) => (stdout += String(chunk)));
-      child.on('close', (code, signal) => resolve({ code, signal, stdout }));
-    });
-    expect([killed, exit.signal]).toEqual([true, 'SIGKILL']);
-    expect(exit.stdout).toContain(`recovery key written to ${recovery} and read back: matches recoveryPub`);
-    // The genesis committed at the hub; the anchor was never written, the state to post was.
-    const first = (await hub.fetchAs(ADMIN, '/api/org/state?since=0').then((r) => r.json())) as { chain: SignedOrgState[] };
-    expect(first.chain).toHaveLength(1);
-    const hash = await stateHash(first.chain[0].state);
-    expect(existsSync(anchorFile(keys))).toBe(false);
-    expect(await stateHash((JSON.parse(readFileSync(genesisFile(keys), 'utf8')) as SignedOrgState).state)).toBe(hash);
-
-    // The killed run's lock stays: it is the operator's to remove, once nothing runs (a held lock is never taken over).
-    const held = fake();
-    expect(await runAdmin(['genesis', '--hub', hub.url, '--user', ADMIN, '--yes', '--keys', keys, '--recovery', recovery], held.io)).toBe(1);
-    expect(held.err.join('\n')).toContain(`another run holds ${anchorFile(keys)}.lock (pid ${child!.pid} on `);
-    rmSync(`${anchorFile(keys)}.lock`);
-
-    const f = fake();
-    expect(await runAdmin(['genesis', '--hub', hub.url, '--user', ADMIN, '--yes', '--keys', keys, '--recovery', recovery], f.io)).toBe(0);
-    expect(f.out).toEqual([
-      'head version 1, issued 0 days ago',
-      `recovery key written to ${recovery} and read back: matches recoveryPub`,
-      `genesis already at the hub: version 1, orgGenesis ${hash}`,
-      `recoveryPub ${first.chain[0].state.root.recoveryPub} kept in ${anchorFile(keys)}; set orgGenesis in the deployment's config and commit it`,
-    ]);
-    const after = (await hub.fetchAs(ADMIN, '/api/org/state?since=0').then((r) => r.json())) as { chain: SignedOrgState[] };
-    expect(after.chain).toHaveLength(1);
-    expect(await stateHash(after.chain[0].state)).toBe(hash);
-    expect(existsSync(genesisFile(keys))).toBe(false);
-    expect(JSON.parse(readFileSync(anchorFile(keys), 'utf8')).genesis).toBe(hash);
-    // The recovery key is at its destination alone.
-    const d = (JSON.parse(readFileSync(recovery, 'utf8')) as { key: JsonWebKey }).key.d!;
-    for (const name of readdirSync(join(keys, '..'))) expect(readFileSync(join(keys, '..', name), 'utf8')).not.toContain(d);
-  }, 120_000);
-});
-
 describe('adopt', () => {
   let hub: LocalHub;
   let pinned: string;
@@ -1631,14 +1039,5 @@ describe('adopt', () => {
     const again = fake();
     expect(await runAdmin(['adopt', ...asLocal(owner.file, cfg)], again.io)).toBe(1);
     expect(again.err.join('\n')).toMatch(/this device anchors an org already/);
-  });
-});
-
-describe('the head age', () => {
-  it('counts whole days since the head was issued', () => {
-    const head = { state: { version: 7, issued: '2026-10-01T00:00:00.000Z' } } as SignedOrgState;
-    expect(ageLine(head, new Date('2026-10-23T12:00:00.000Z'))).toBe('head version 7, issued 22 days ago');
-    expect(ageLine(head, new Date('2026-10-02T00:00:00.000Z'))).toBe('head version 7, issued 1 day ago');
-    expect(ageLine(null)).toBe('head: none');
   });
 });

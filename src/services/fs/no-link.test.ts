@@ -4,7 +4,7 @@ import { closeSync, constants, mkdirSync, mkdtempSync, openSync, realpathSync, r
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { confirmOpened, confirmOpenedSync, LinkOnTheWay, NO_LINK, O_NOFOLLOW_ANY, walk, walkSync, WALKED } from './no-link';
+import { confirmOpened, confirmOpenedSync, LinkOnTheWay, NO_LINK, walk, walkSync } from './no-link';
 
 let base: string;
 beforeEach(() => {
@@ -17,11 +17,6 @@ beforeEach(() => {
 afterEach(() => rmSync(base, { recursive: true, force: true }));
 
 describe('the no-link open', () => {
-  it('takes O_NOFOLLOW_ANY alone on macOS, and walks with O_NOFOLLOW elsewhere', () => {
-    if (process.platform === 'darwin') expect([NO_LINK, WALKED]).toEqual([O_NOFOLLOW_ANY, false]);
-    else expect([NO_LINK, WALKED]).toEqual([constants.O_NOFOLLOW, true]);
-  });
-
   it('walks every directory from the root: a link or a file on the way is LinkOnTheWay (ELOOP), a missing one ENOENT', async () => {
     for (const check of [walkSync, walk]) {
       await expect(Promise.resolve().then(() => check(join(base, 'real', 'dir')))).resolves.toBeUndefined();

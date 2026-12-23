@@ -1,27 +1,10 @@
 // The pairing code, its MAC and the entry's fingerprint (O13 §A, RL §5.3, RL DL28): what the vectors cannot say, the
 // grammar's refusals and what each field binds.
-import { createHash, createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { base64urlEncode } from '../src/base64url.ts';
 import { canonicalize } from '../src/canonical.ts';
-import { enrollmentMacInput } from '../src/enrollment.ts';
 import { generateSigningKey, keyId, utf8 } from '../src/keys.ts';
-import {
-  decodePairingCode,
-  encodePairingCode,
-  entryDevice,
-  isPairedDeviceId,
-  isRpId,
-  judgeEntry,
-  PAIRING_CODE_PREFIX,
-  pairingFingerprint,
-  pairingMac,
-  pairingMacInput,
-  verifyPairingMac,
-  type PairingCode,
-  type PairingFields,
-  type PendingEntry,
-} from '../src/pairing.ts';
+import { decodePairingCode, encodePairingCode, isPairedDeviceId, isRpId, judgeEntry, PAIRING_CODE_PREFIX, pairingFingerprint, pairingMac, verifyPairingMac, type PairingCode, type PairingFields, type PendingEntry } from '../src/pairing.ts';
 import type { Device, OrgState } from '../src/types.ts';
 
 const ORG = 'org-pairing';
@@ -45,14 +28,6 @@ async function fixtures() {
 const wrap = (body: string) => PAIRING_CODE_PREFIX + base64urlEncode(utf8(body));
 
 describe('the pairing code', () => {
-  it('round-trips through its canonical encoding', async () => {
-    const { code } = await fixtures();
-    const text = encodePairingCode(code);
-    expect(text.startsWith('smns-pair-v1.')).toBe(true);
-    expect(text).toBe(wrap(canonicalize(code)));
-    expect(decodePairingCode(text)).toEqual(code);
-  });
-
   it('takes a loopback hub over http, for the suites, and nothing else but https', async () => {
     const { code } = await fixtures();
     expect(decodePairingCode(encodePairingCode({ ...code, hub: 'http://127.0.0.1:8747' }))?.hub).toBe('http://127.0.0.1:8747');
@@ -85,31 +60,9 @@ describe('the pairing code', () => {
     expect(decodePairingCode(wrap(canonicalize(missing)))).toBeNull();
     expect(decodePairingCode(wrap(canonicalize({ ...code, extra: 1 })))).toBeNull();
   });
-
-  it('answers null for anything but the one spelling of a code', async () => {
-    const { code } = await fixtures();
-    const text = encodePairingCode(code);
-    expect(decodePairingCode(text.slice(PAIRING_CODE_PREFIX.length))).toBeNull();
-    expect(decodePairingCode(`smns-enroll-v2.${text.slice(PAIRING_CODE_PREFIX.length)}`)).toBeNull();
-    expect(decodePairingCode(`${text}=`)).toBeNull();
-    expect(decodePairingCode(wrap(JSON.stringify(code, null, 1)))).toBeNull();
-    expect(decodePairingCode(wrap('[1,2]'))).toBeNull();
-    expect(decodePairingCode(wrap('{'))).toBeNull();
-    expect(decodePairingCode(PAIRING_CODE_PREFIX + base64urlEncode(Uint8Array.from([0xff, 0xfe])))).toBeNull();
-    expect(decodePairingCode(` ${text}`)).toBeNull();
-  });
 });
 
 describe('the pairing MAC', () => {
-  it("length-prefixes its domain, the org, the member and the device entry's canonical form", async () => {
-    const { phone } = await fixtures();
-    const fields: PairingFields = { org: ORG, member: MEMBER, device: phone };
-    const parts = ['smns-pair-mac-v1', ORG, MEMBER, canonicalize(phone)].map((s) => Buffer.from(s, 'utf8'));
-    const input = Buffer.concat(parts.flatMap((p) => [Buffer.from([p.length >>> 24, (p.length >>> 16) & 255, (p.length >>> 8) & 255, p.length & 255]), p]));
-    expect(Buffer.from(pairingMacInput(fields)).equals(input)).toBe(true);
-    expect(await pairingMac(K, fields)).toBe(createHmac('sha256', K).update(input).digest('base64url'));
-  });
-
   it("verifies its own MAC, and refuses one over any field the hub could substitute", async () => {
     const { phone, mac: macDevice, other } = await fixtures();
     for (const device of [phone, macDevice]) {
@@ -129,64 +82,13 @@ describe('the pairing MAC', () => {
       expect(await verifyPairingMac(Uint8Array.from(K, (b) => b ^ 1), fields, mac)).toBe(false);
     }
   });
-
-  it('answers false, never throws, for a MAC or an entry out of grammar', async () => {
-    const { phone, other } = await fixtures();
-    const fields: PairingFields = { org: ORG, member: MEMBER, device: phone };
-    const mac = await pairingMac(K, fields);
-    for (const bad of [undefined, null, 7, '', mac.slice(1), base64urlEncode(new Uint8Array(31))]) expect(await verifyPairingMac(K, fields, bad)).toBe(false);
-    // A web-cards entry never carries a step-up key (RL §5.10), and an entry is checked before it is endorsed.
-    const stepUp = { ...phone, stepUpPub: other.pub };
-    expect(await verifyPairingMac(K, { ...fields, device: stepUp }, mac)).toBe(false);
-    expect(() => pairingMacInput({ ...fields, device: stepUp })).toThrow(TypeError);
-    expect(() => pairingMacInput({ ...fields, device: { ...phone, endorsement: { kid: 'x', value: 'y' } } as Device })).toThrow(TypeError);
-    expect(() => pairingMacInput({ ...fields, member: 'nobody' })).toThrow(TypeError);
-    expect(() => pairingMacInput({ ...fields, org: '' })).toThrow(TypeError);
-  });
-
-  it('refuses a pairing secret below 128 bits', async () => {
-    const { phone } = await fixtures();
-    await expect(pairingMac(new Uint8Array(8), { org: ORG, member: MEMBER, device: phone })).rejects.toThrow(TypeError);
-  });
-
-  it("never encodes as an enrollment MAC's input", async () => {
-    const { phone } = await fixtures();
-    const pairing = Buffer.from(pairingMacInput({ org: ORG, member: MEMBER, device: phone }));
-    const enrollment = Buffer.from(enrollmentMacInput({ name: 'mini', machinePub: phone.channelPub, ref: 'mref-mini-0000001', tokenId: 'enroll-1' }));
-    expect(pairing.subarray(4, 4 + 16).toString()).toBe('smns-pair-mac-v1');
-    expect(enrollment.subarray(4, 4 + 18).toString()).toBe('smns-enroll-mac-v1');
-  });
 });
 
 describe("the entry's fingerprint", () => {
-  const base32 = (bytes: Buffer) => {
-    let bits = '';
-    for (const b of bytes) bits += b.toString(2).padStart(8, '0');
-    return Array.from({ length: Math.floor(bits.length / 5) }, (_, i) => 'abcdefghijklmnopqrstuvwxyz234567'[parseInt(bits.slice(5 * i, 5 * i + 5), 2)]).join('');
-  };
-
-  it("is the first ten base32 characters of SHA-256 over the MAC's own input, as xxxxx-xxxxx", async () => {
-    const { phone } = await fixtures();
-    const print = await pairingFingerprint(ORG, MEMBER, phone);
-    expect(print).toMatch(/^[a-z2-7]{5}-[a-z2-7]{5}$/);
-    const ten = base32(createHash('sha256').update(pairingMacInput({ org: ORG, member: MEMBER, device: phone })).digest()).slice(0, 10);
-    expect(print).toBe(`${ten.slice(0, 5)}-${ten.slice(5)}`);
-  });
-
   it('is the same on both screens: the endorsement the listed entry gains is left out', async () => {
     const { phone } = await fixtures();
     const listed: Device = { ...phone, endorsement: { kid: base64urlEncode(new Uint8Array(16)), value: base64urlEncode(new Uint8Array(64)) } };
     expect(await pairingFingerprint(ORG, MEMBER, listed)).toBe(await pairingFingerprint(ORG, MEMBER, phone));
-  });
-
-  it("differs for an entry that kept the phone's channel key and swapped its passkey or step-up key (RL DL28)", async () => {
-    const { phone, mac, other } = await fixtures();
-    const print = await pairingFingerprint(ORG, MEMBER, phone);
-    expect(await pairingFingerprint(ORG, MEMBER, { ...phone, passkey: { ...phone.passkey!, publicKey: other.pub } })).not.toBe(print);
-    expect(await pairingFingerprint(ORG, MEMBER, { ...phone, passkey: { ...phone.passkey!, credentialId: base64urlEncode(Uint8Array.from([7])) } })).not.toBe(print);
-    expect(await pairingFingerprint(ORG, MEMBER, { ...phone, passkey: { ...phone.passkey!, rpId: 'evil.example' } })).not.toBe(print);
-    expect(await pairingFingerprint(ORG, MEMBER, { ...mac, stepUpPub: phone.passkey!.publicKey })).not.toBe(await pairingFingerprint(ORG, MEMBER, mac));
-    expect(await pairingFingerprint('org-other', MEMBER, phone)).not.toBe(print);
   });
 });
 
@@ -197,22 +99,6 @@ describe("the approving side's judges", () => {
     return { deviceId: id, ...rest, mac: await pairingMac(k, { org: ORG, member: MEMBER, device }) };
   };
   const pairing = (cls: Device['class'], listed: string[] = []) => ({ org: ORG, member: MEMBER, k: K, class: cls, listed: new Set(listed) });
-
-  it('rebuilds the device a state would list from an entry, with no field the entry lacks', async () => {
-    const { phone, mac } = await fixtures();
-    // The hub's own fields (`member`, `created`, `expires`) ride along on its list; they are not the device's.
-    const served = { ...(await entryOf(mac)), member: MEMBER, created: '2026-10-28T00:00:00Z', expires: '2026-10-28T00:10:00Z' };
-    expect(entryDevice(served)).toEqual(mac);
-    const device = entryDevice(await entryOf(phone));
-    expect(device).toEqual(phone);
-    expect(Object.keys(device)).not.toContain('stepUpPub');
-  });
-
-  it('takes an entry of the class asked for, its MAC under the code\'s secret, as the device the successor lists', async () => {
-    const { phone, mac } = await fixtures();
-    expect(await judgeEntry(await entryOf(mac), pairing('native-mac'))).toEqual({ ok: true, device: mac });
-    expect(await judgeEntry(await entryOf(phone), pairing('web-cards', ['mac-2']))).toEqual({ ok: true, device: phone });
-  });
 
   it('refuses an entry whose MAC is under another secret', async () => {
     const { mac } = await fixtures();

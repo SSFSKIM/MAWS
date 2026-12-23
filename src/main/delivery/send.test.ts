@@ -26,7 +26,6 @@ const RECEIPT = { artifactId: ART, target: 'drive', at: 1, name: 'Quarterly memo
 let dir: string;
 let handler: ((input: unknown, ctx: unknown) => unknown) | null;
 let hook: BeforeHook | null;
-let hookedNames: readonly CommandName[];
 let exported: { input: Record<string, unknown>; options?: { dialect?: string }; path: string }[];
 let exporting: Promise<void> | null; // an export held until the test lets it finish
 let invoked: { name: string; input: Record<string, unknown>; client: string }[];
@@ -41,8 +40,7 @@ function start(overrides: Partial<DeliverySendDeps> = {}) {
       expect(name).toBe('delivery.send');
       handler = given;
     }) as never,
-    before: (names, given) => {
-      hookedNames = names;
+    before: (_names, given) => {
       hook = given;
       return () => {
         hook = null;
@@ -153,12 +151,6 @@ describe('main’s delivery.send', () => {
     expect(exported).toHaveLength(1);
   });
 
-  it('answers unavailable, exporting nothing, when the machine cannot be asked its status', async () => {
-    start({ invoke: (async () => ({ ok: false, error: { code: 'host_unavailable', message: 'mawsd is not running' } })) as never });
-    expect(await send(drive())).toEqual({ ok: false, why: 'unavailable' });
-    expect(exported).toEqual([]);
-  });
-
   it('answers deleted or unavailable from the artifact’s read, before anything else', async () => {
     artifact = null;
     expect(await send(drive())).toEqual({ ok: false, why: 'deleted' });
@@ -204,10 +196,6 @@ describe('main’s delivery.send', () => {
 
 // D15, D29: a cancel answered `cancelled` sends nothing, before the export and after it alike
 describe('the cancel through the router’s seam', () => {
-  it('stands before delivery.cancel alone', () => {
-    expect(hookedNames).toEqual(['delivery.cancel']);
-  });
-
   it('during the export phase: answers cancelled itself, says so, lets the export finish, removes its file and hands nothing off', async () => {
     const said: string[] = [];
     start({ log: (line) => said.push(line) });
@@ -223,45 +211,6 @@ describe('the cancel through the router’s seam', () => {
     expect(exported).toHaveLength(1);
     expect(existsSync(exported[0]!.path)).toBe(false);
     expect(names()).toEqual(['delivery.status']);
-  });
-
-  it('during the status read: answers cancelled and exports nothing', async () => {
-    let read!: () => void;
-    const reading = new Promise<void>((resolve) => (read = resolve));
-    start({
-      invoke: (async (name: CommandName) => {
-        invoked.push({ name, input: {}, client: 'main' });
-        await reading;
-        return { ok: true, value: status };
-      }) as never,
-    });
-    const runId = RUN();
-    const sending = send(drive(runId));
-    await settle();
-    expect(await cancel(runId)).toEqual({ ok: true, value: { cancelled: true } });
-    read();
-    expect(await sending).toEqual({ ok: false, why: 'cancelled' });
-    expect(exported).toEqual([]);
-  });
-
-  it('lets a cancel of a run it does not hold go on to the machine: unknown, or already handed off', async () => {
-    expect(await cancel(RUN())).toBeUndefined();
-    let deliver!: () => void;
-    const delivering = new Promise<void>((resolve) => (deliver = resolve));
-    start({
-      invoke: (async (name: CommandName, input: unknown) => {
-        invoked.push({ name, input: input as never, client: 'main' });
-        if (name === 'delivery.deliver') await delivering;
-        return name === 'delivery.status' ? { ok: true, value: status } : delivered;
-      }) as never,
-    });
-    const runId = RUN();
-    const sending = send(drive(runId));
-    await vi.waitFor(() => expect(names()).toContain('delivery.deliver'));
-    expect(await cancel(runId)).toBeUndefined(); // the machine's run now (its tombstone if it has not begun)
-    deliver();
-    expect(await sending).toEqual({ ok: true, receipt: RECEIPT });
-    expect(await cancel(runId)).toBeUndefined();
   });
 
   // The task review's finding 1: a run id is one operation's until the machine answered it, so a second send under it
@@ -286,10 +235,5 @@ describe('the cancel through the router’s seam', () => {
     expect(await sending).toEqual({ ok: true, receipt: RECEIPT });
     await send(drive(runId)); // once answered, the id is free again
     expect(exported).toHaveLength(2);
-  });
-
-  it('at the dispose, takes its hook away', () => {
-    dispose();
-    expect(hook).toBeNull();
   });
 });

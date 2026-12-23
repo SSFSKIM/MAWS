@@ -8,7 +8,7 @@ import { DAEMON_ROW, SPINE_ROW } from './copy';
 
 const ROW = DAEMON_ROW;
 
-export function describeDaemon(status: HostStatus | null): string {
+function describeDaemon(status: HostStatus | null): string {
   if (!status) return ROW.unknown;
   const d = status.daemon;
   if (d === null) return [ROW.label, ROW.connecting].join(' · ');
@@ -21,7 +21,7 @@ const dotOf = (status: HostStatus | null): string => (status === null ? 'bg-fg-f
 
 // P5 O3-A (docs/doperpowers/plans/2026-10-28-p5-o3-spine.md §2): a run refused the spine (another live process holds the
 // profile's spine.lock) says so beside the daemon row, naming the holder; nothing shows while this run holds the lock.
-export function describeSpine(status: HostStatus | null): string | null {
+function describeSpine(status: HostStatus | null): string | null {
   const refused = status?.spineRefused ?? null;
   return refused === null ? null : [SPINE_ROW.label, SPINE_ROW.refused(refused)].join(' · ');
 }

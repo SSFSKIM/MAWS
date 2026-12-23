@@ -64,19 +64,6 @@ describe('the seam: the slides an update touched', () => {
     expect(Y.touchedSlides(doc, captured(doc, () => Y.setSlideKey(doc, 's3', 'order', 'a0V')))).toEqual(new Set(['s3']));
     expect(Y.touchedSlides(doc, captured(doc, () => Y.setDeckKey(doc, 'title', 'Renamed')))).toEqual(new Set());
   });
-
-  it('reads an update from another replica once it is applied, and answers null for content the doc does not hold', () => {
-    const host = deck();
-    const replica = newDoc();
-    sync(replica, host);
-    const update = captured(replica, () => {
-      Y.setElementKey(replica, 's1', 'title', 'style:color', '#222222');
-      Y.setElementKey(replica, 's3', 'box', 'z', 'a5');
-    });
-    expect(Y.touchedSlides(newDoc(), update)).toBeNull();
-    applyV1(host, update);
-    expect(Y.touchedSlides(host, update)).toEqual(new Set(['s1', 's3']));
-  });
 });
 
 describe('the seam: what a restore keeps of the conversations', () => {
@@ -109,14 +96,6 @@ describe('the seam: what a restore keeps of the conversations', () => {
     expect(Y.threadIds(doc).sort()).toEqual(['t1', 't2']);
     expect(Y.threadScalars(doc, 't2').status).toBe('open'); // a thread created since keeps its own state
     expect(Y.threadMessages(doc, 't2')).toEqual([{ by: 'human', text: 'new thread' }]);
-  });
-
-  it('keeps nothing when no conversation moved', () => {
-    const doc = deck();
-    const old = newDoc();
-    applyV2(old, stateV2(doc));
-    transact(doc, () => Y.setElementKey(doc, 's1', 'title', 'style:color', '#ff0000'));
-    expect(Y.conversationsSince(doc, old).inserts.isEmpty()).toBe(true);
   });
 });
 

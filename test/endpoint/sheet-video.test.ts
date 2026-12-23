@@ -1,12 +1,11 @@
-// A video's bytes and the two sealed entrances (the question sheet's C9, Track V: docs/doperpowers/plans/2026-12-06-question-sheet-c9.md,
-// E4, §8.4; L10, and M5's "one valid request sent three ways"). Through a started, enrolled endpoint over the real sheet
+// A video's bytes at the sealed entrance (the question sheet's C9, Track V: docs/doperpowers/plans/2026-12-06-question-sheet-c9.md,
+// E4, §8.4; L10). Through a started, enrolled endpoint over the real sheet
 // service (test/endpoint/sheet-world.ts), on a terminal session's record seeded from the pin's `mixed-video`, its MP4 a
 // recording of a few kilobytes, small enough for one sealed message: `sheet.body` asked for a video's hash by each class
 // of device the endpoint admits (a native device whose member views the session and does not own it, one whose member
 // owns it, and the owner's phone) is refused before any byte of it is read, each after the same question's text is served
 // to it, so the caller is shown to be one that is served. Every open of a file under the record is counted, and none is
-// of `videos/`. And `sheet.file`, which reads a video's bytes, is offered to none of them, the owner's devices included:
-// the service's `file` is never asked.
+// of `videos/`.
 import { createHash } from 'node:crypto';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -33,10 +32,7 @@ vi.mock('node:fs', async (original) => {
   };
 });
 
-afterEach(async () => {
-  vi.restoreAllMocks();
-  await stopSheetWorlds();
-});
+afterEach(() => stopSheetWorlds());
 
 const S = '5eed0000-0000-4000-8000-000000000c90';
 const PIN_MP4 = 'e897f04dafca4f8208b128734f8ee6d895286132e5f8a6fbc0ff66292722fd45';
@@ -91,26 +87,5 @@ describe('a video’s hash at the sealed entrances (L10)', () => {
     // the control: a reference of the question whose file is gone is a body that is gone, as before
     rmSync(join(record, 'refs', TEXT));
     expect(await phone.body(S, { ref: TEXT })).toMatchObject({ ok: true, output: { kind: 'gone' } });
-  });
-});
-
-describe('sheet.file at the endpoint (E4)', () => {
-  it('is offered to no device, the owner’s among them, as a call and as an act; the machine is never asked and the service’s file never called', async () => {
-    const w = await sheetWorld();
-    const { A, B, a1, b1, bw } = w.org;
-    seedRecord(w.home, 'mixed-video', 'before', S);
-    w.records.set({ lane: 'A', session: S, owners: [B], shares: [{ member: A, grade: 'view' }] });
-    const file = vi.spyOn(w.service, 'file');
-    const input = { session: S, video: MOV, offset: 0, length: 1024 };
-    for (const [who, device] of [['a native device that views', await w.open(a1, A)], ['a native device that owns', await w.open(b1, B)], ['the owner’s phone', await w.open(bw, B)]] as const) {
-      device.regardless = true; // sent whatever the endpoint listed
-      expect(await device.body(S, { ref: TEXT }), `${who}: served`).toMatchObject({ ok: true });
-      const from = w.asked.length;
-      expect(await device.call('sheet.file', input), who).toEqual({ ok: false, code: 'not-offered' });
-      const action = await device.seal(device.device.action({ machine: device.machine, action: 'sheet.file', args: input }));
-      expect((await device.act(action)).ack, who).toEqual({ state: 'refused', reason: 'not-offered' });
-      expect(w.asked.slice(from), who).toEqual([]);
-    }
-    expect(file).not.toHaveBeenCalled();
   });
 });

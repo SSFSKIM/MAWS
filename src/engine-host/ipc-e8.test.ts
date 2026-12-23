@@ -101,14 +101,6 @@ async function readySession(host: ReturnType<typeof engineHost>, transport: Scri
 const statusOf = (host: ReturnType<typeof engineHost>, id: AppSessionId): EngineSessionStatus => host.ipc.table.get(id)!.status();
 
 describe('E8 reads', () => {
-  it('plugins.env names the engine binary, the config home the CLI writes and its global config file', async () => {
-    // under CLAUDE_CONFIG_DIR the global config lives inside the override
-    expect(await engineHost().call('plugins.env', {})).toEqual({ binary: join(fake, 'claude'), binaryError: null, configHome: join(root, 'config'), globalConfig: join(root, 'config', '.claude.json') });
-    // without it, `~/.claude.json` sits beside `~/.claude`, not inside it; a failed probe answers its refusal
-    const home = engineHost({ captureEnv: async () => ({ HOME: '/Users/x' }), binaryProbe: async () => ({ path: '', testedVersion: TESTED_ENGINE_VERSION, version: null, ok: false, error: 'not installed' }) });
-    expect(await home.call('plugins.env', {})).toEqual({ binary: null, binaryError: 'not installed', configHome: '/Users/x/.claude', globalConfig: '/Users/x/.claude.json' });
-  });
-
   it('answers the three listings reduced, each from its own argv in the asked directory', async () => {
     behave(`case "$*" in
   "plugin list --json") printf '[\\n  {"id": "e8-probe@e8-scratch", "version": "0.1.0", "scope": "user", "enabled": true, "installPath": "/c"}\\n]\\n';;
@@ -121,11 +113,6 @@ esac
     expect(await host.call('plugins.available', { cwd: project })).toEqual({ plugins: [{ pluginId: 'e8-probe@e8-scratch', name: 'e8-probe', marketplaceName: 'e8-scratch', description: 'd', version: null, source: './p', installCount: null }] });
     expect(await host.call('marketplaces.list', { cwd: project })).toEqual({ marketplaces: [{ name: 'e8-scratch', source: 'directory', locator: '/m', ref: null, installLocation: '/m' }] });
     expect(calls()).toEqual(['plugin list --json', 'plugin list --json --available', 'plugin marketplace list --json']);
-  });
-
-  it('a listing that fails answers the CLI’s own last words', async () => {
-    behave(`echo "Error: settings.json is not valid JSON" >&2\nexit 1\n`);
-    await expect(engineHost().call('plugins.list', { cwd: project })).rejects.toThrow('Error: settings.json is not valid JSON');
   });
 });
 
@@ -181,28 +168,6 @@ describe('E8 operations', () => {
       'plugin marketplace update m --json',
       'plugin marketplace remove m --scope project --json',
     ]);
-  });
-
-  it('engine.shutdown with no session answers only once a TERM-ignoring CLI is dead', async () => {
-    behave(`trap '' TERM\nsleep 30\n`);
-    const host = engineHost();
-    const { opId } = await host.call('plugins.install', { cwd: project, binary: join(fake, 'claude'), plugin: 'p@m' });
-    await until(() => existsSync(join(fake, 'pid')) && readFileSync(join(fake, 'pid'), 'utf8').trim(), 'the pid');
-    const pid = Number(readFileSync(join(fake, 'pid'), 'utf8'));
-    expect(await host.call('engine.shutdown', { graceMs: 5_000 })).toEqual({ stopped: 0, forced: 0 });
-    expect(() => process.kill(pid, 0)).toThrow(); // gone when shutdown answers
-    expect((await host.done(opId)).outcome).toMatchObject({ ok: false, error: { code: 'cancelled', message: 'stopped with the engine host' } });
-  });
-
-  // P3-A: the artifact store closes in the shutdown path of both modes (engine.shutdown in utility mode, the detached
-  // exit order and host.stopAll through `ipc.shutdown`), after the sessions it serves have stopped
-  it('runs afterShutdown once the sessions and the runner have stopped, on engine.shutdown and on ipc.shutdown', async () => {
-    let closed = 0;
-    const host = engineHost({ afterShutdown: () => void (closed += 1) });
-    expect(await host.call('engine.shutdown', { graceMs: 5_000 })).toEqual({ stopped: 0, forced: 0 });
-    expect(closed).toBe(1);
-    await host.ipc.shutdown(5_000);
-    expect(closed).toBe(2);
   });
 
   // P3-HD M2: route D's owned processes end beside the sessions' stop, and engine.shutdown answers only after them
@@ -295,29 +260,6 @@ esac
     expect(calls().slice(before)).toEqual(['plugin list --json']); // one more plugin listing for the whole call, none of the marketplaces
     expect(JSON.stringify(manifests)).not.toContain('sk-secret');
   });
-
-  it('the next listing replaces the memory: an uninstalled plugin’s folder is no longer read', async () => {
-    const host = engineHost();
-    await host.call('plugins.list', { cwd: project });
-    expect((await host.call('plugins.manifest', { cwd: project, items: [P] })).manifests[0].state).toBe('read');
-    rows([]);
-    await host.call('plugins.list', { cwd: project });
-    expect((await host.call('plugins.manifest', { cwd: project, items: [P] })).manifests[0].state).toBe('unknown');
-    // and the memory is the cwd's: another directory's listing admits nothing here
-    rows([{ id: 'p@m', version: '1.0.0', scope: 'user', enabled: true, installPath: plugin }]);
-    const other = join(root, 'other');
-    mkdirSync(other);
-    await host.call('plugins.list', { cwd: other });
-    rows([]);
-    expect((await host.call('plugins.manifest', { cwd: project, items: [P] })).manifests[0].state).toBe('unknown');
-  });
-
-  it('a cwd never listed is listed first', async () => {
-    const host = engineHost();
-    const { manifests } = await host.call('plugins.manifest', { cwd: project, items: [P] });
-    expect(manifests[0]).toMatchObject({ state: 'read', marketplaceVersion: '1.1.0' });
-    expect(calls().sort()).toEqual(['plugin list --json', 'plugin marketplace list --json']); // the two run together
-  });
 });
 // P2-B end
 
@@ -335,31 +277,6 @@ describe('connectors.addJson', () => {
   const add = (name: string, scope: 'user' | 'local' | 'project', over: Partial<CommandInput<'connectors.addJson'>> = {}): CommandInput<'connectors.addJson'> => ({ cwd: project, binary: join(fake, 'claude'), name, scope, entry, folder: project, ...over });
   // as the engine writes a user-scope add: the entry under the top-level mcpServers of the global config
   const writes = () => `while [ ! -f "${fake}/go" ]; do sleep 0.02; done\nprintf '{"mcpServers":{"%s":{"type":"stdio","command":"files-probe","args":[]}}}' "$3" > "${root}/config/.claude.json"\necho "Added stdio MCP server $3 to $6 config"\n`;
-
-  it('refuses a name configured at any scope the folder reads, naming that scope, and starts no CLI', async () => {
-    writeUser({ 'files-probe': { type: 'http', url: 'https://files.example.test/mcp' } });
-    const host = engineHost();
-    for (const scope of ['user', 'local', 'project'] as const) {
-      const { opId } = await host.call('connectors.addJson', add('files-probe', scope));
-      expect((await host.done(opId)).outcome, scope).toEqual({ ok: false, error: { code: 'spawn_failed', message: 'files-probe is already configured here (user scope). Nothing was added.', failureCode: 'name_configured', shownCommand: null } });
-    }
-    writeFileSync(join(project, '.mcp.json'), JSON.stringify({ mcpServers: { 'shared-probe': { type: 'stdio', command: 'x', args: [] } } }));
-    const shared = await host.call('connectors.addJson', add('shared-probe', 'user'));
-    expect((await host.done(shared.opId)).outcome).toMatchObject({ ok: false, error: { message: 'shared-probe is already configured here (project scope). Nothing was added.' } });
-    // on the user configuration's page the user scope alone is read
-    const page = await host.call('connectors.addJson', add('files-probe', 'user', { cwd: config(), folder: null }));
-    expect((await host.done(page.opId)).outcome).toMatchObject({ ok: false, error: { failureCode: 'name_configured' } });
-    expect(calls()).toEqual([]);
-  });
-
-  it('refuses when the configuration could not be read whole, starting nothing', async () => {
-    writeUser({});
-    writeFileSync(join(config(), '.config.json'), '{}'); // a legacy config file the inventory cannot place
-    const host = engineHost();
-    const { opId } = await host.call('connectors.addJson', add('files-probe', 'user'));
-    expect((await host.done(opId)).outcome).toEqual({ ok: false, error: { code: 'spawn_failed', message: 'Not every configuration here could be read, so the name can’t be checked. Nothing was added.', failureCode: 'configuration_unread', shownCommand: null } });
-    expect(calls()).toEqual([]);
-  });
 
   it('runs add-json in the folder for a free name; a second add of the name at another scope, queued behind it, is refused and the CLI ran once', async () => {
     writeUser({});

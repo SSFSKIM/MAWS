@@ -1,9 +1,8 @@
 // The O17 footprint fix's zod patch (patches/zod@4.6.5.patch, pnpm-workspace.yaml's patchedDependencies), checked where
 // zod is installed and where the packaged app ships it: requiring zod's CommonJS entries and parsing with a schema loads
 // no non-English locale, the English messages read as the unpatched package gave them, and reading `locales` still
-// loads them. One script for both places: test/zod-locales.test.ts runs it under Node over the repository's
-// node_modules, and e2e/supervisor-packaged.spec.ts under the packaged binary as Node, as mawsd and the engine host run,
-// over app.asar's (electron-builder copies the installed tree, so the app ships what the install patched).
+// loads them. test/zod-locales.test.ts runs it under Node over the repository's node_modules, which
+// electron-builder copies into the app.
 import { execFileSync } from 'node:child_process';
 
 export interface ZodLocales {

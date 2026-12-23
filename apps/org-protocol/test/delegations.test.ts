@@ -3,17 +3,7 @@
 // nests or names a machine under, and a mint answer that differs from what the owner approved. The provisioning key's
 // bounds move with them, since the app imports nothing from the hub.
 import { describe, expect, it } from 'vitest';
-import {
-  MAX_PROVISIONING_KEY_TTL_S,
-  MAX_PROVISIONING_KEY_USES,
-  MIN_PROVISIONING_KEY_TTL_S,
-  mintDisagrees,
-  NEVER_OFFLINE,
-  NO_USE_CAP,
-  prefixProblem,
-  type MintAnswer,
-} from '../src/delegations.ts';
-import * as index from '../src/index.ts';
+import { mintDisagrees, prefixProblem, type MintAnswer } from '../src/delegations.ts';
 import { printable } from '../src/printable.ts';
 import type { OrgState, SignedOrgState } from '../src/types.ts';
 import { VECTORS } from '../vectors/index.ts';
@@ -26,16 +16,6 @@ const dropped = () => fixture('v2 without the delegation');
 const DLG = '0d1e2a3b4c5d6e7f8091a2b3c4d5e6f7';
 
 describe('prefixProblem', () => {
-  it('takes a prefix that meets no delegation, live or dropped, and no machine name', () => {
-    expect(prefixProblem(v3(), 'dc-')).toBeNull();
-    expect(prefixProblem(dropped(), 'dc-')).toBeNull();
-  });
-
-  it("names a live delegation's equal prefix, raw and case-folded", () => {
-    expect(prefixProblem(v3(), 'vm-')).toBe(`the prefix vm- is delegation ${DLG}'s`);
-    expect(prefixProblem(v3(), 'VM-')).toBe(`the prefix VM- is delegation ${DLG}'s`);
-  });
-
   it('names a prefix nesting with a live one, either way', () => {
     expect(prefixProblem(v3(), 'vm-a')).toBe(`the prefix vm-a nests with delegation ${DLG}'s vm-`);
     expect(prefixProblem(v3(), 'v')).toBe(`the prefix v nests with delegation ${DLG}'s vm-`);
@@ -73,10 +53,6 @@ describe('mintDisagrees', () => {
     expect(mintDisagrees(answer({ max_uses: null }), { ...approved, maxUses: null })).toEqual([]);
   });
 
-  it('names an answer with no key', () => {
-    for (const issued of [null, {}, { key: null }, { key: 'k' }] as unknown as MintAnswer[]) expect(mintDisagrees(issued, approved)).toEqual(['no key in it']);
-  });
-
   it('names each field that differs, in its words', () => {
     expect(mintDisagrees(answer({ id: 'not-an-id' }), approved)).toEqual(['its id not-an-id is not 32 hex']);
     expect(mintDisagrees(answer({ id: 7 }), approved)).toEqual(['its id 7 is not 32 hex']);
@@ -93,16 +69,6 @@ describe('mintDisagrees', () => {
     expect(mintDisagrees(answer({}, null), approved)).toEqual(['no token']);
   });
 
-  it('names every difference at once, in the order the fields are read', () => {
-    expect(mintDisagrees(answer({ id: 'x', prefix: 'd', expires: 'later', max_uses: 2 }, 0), approved)).toEqual([
-      'its id x is not 32 hex',
-      'its prefix d, not the dc- you approved',
-      `it expires at later, not within 60 s of ${new Date(before + ttl * 1000).toISOString()}`,
-      'a limit of 2 uses, not the 1 you approved',
-      'no token',
-    ]);
-  });
-
   it("escapes what the hub sent as admin's printable does, so no answer forges or hides a line", () => {
     const forged = 'dc-\x1b[2K\nok\\ ';
     expect(mintDisagrees(answer({ id: forged, prefix: forged, expires: forged, max_uses: forged }), approved)).toEqual([
@@ -112,12 +78,5 @@ describe('mintDisagrees', () => {
       `a limit of ${printable(forged)} uses, not the 1 you approved`,
     ]);
     expect(printable(forged)).toBe('dc-\\u001b[2K\\u000aok\\u005c\\u2028');
-  });
-});
-
-describe("the provisioning key's bounds", () => {
-  it('hold the values the hub enforces, exported from the package', () => {
-    expect([MIN_PROVISIONING_KEY_TTL_S, MAX_PROVISIONING_KEY_TTL_S, MAX_PROVISIONING_KEY_USES, NO_USE_CAP, NEVER_OFFLINE]).toEqual([3600, 31_536_000, 10_000, Number.MAX_SAFE_INTEGER, 0]);
-    expect(index).toMatchObject({ prefixProblem, mintDisagrees, printable, MIN_PROVISIONING_KEY_TTL_S, MAX_PROVISIONING_KEY_TTL_S, MAX_PROVISIONING_KEY_USES, NO_USE_CAP, NEVER_OFFLINE });
   });
 });

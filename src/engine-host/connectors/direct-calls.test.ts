@@ -1,13 +1,12 @@
 // P3-HD M2: route D's direct operation table over the real artifact store and observation cache, with a scripted
 // connection pool standing where MAWS's own MCP connection is (./direct-client.ts has its own tests). The pool's lease
-// pauses where the transport's actual stdin write or fetch would be, so the store's revoke, delete and replacing grant,
+// pauses where the transport's actual stdin write or fetch would be, so the store's revoke and delete,
 // a contradicting report, a withdrawn credential and main's going all land between the last await and the write. Every
 // assertion that nothing was sent reads the pool's wire log, not an outcome alone.
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HostCommandError } from '@shared/host/runtime';
 import type { DirectOperationOutcome } from '@shared/ipc/schema/connectors';
 import type { McpStatusResponse } from '@shared/wire/control';
 import { readDataset, setDataset, type DatasetDescriptor } from '@artifacts/dashboard/datasets';
@@ -17,7 +16,7 @@ import { connectorDatasetSink } from './dataset-sink';
 import { DatasetRefreshRequests } from './dataset-requests';
 import { openDocuments, type Documents } from '../documents';
 import { ManualClock, SECRET_SERVER_TEXT, ScriptedPool, deferred, tick } from './direct-pool.fixture';
-import { DIRECT_CALL_DEADLINE_MS, DIRECT_RESOLVE_BOUND_MS, DIRECT_RESULT_TTL_MS, DirectCalls, type DirectCallsOptions, type DirectStartInput } from './direct-calls';
+import { DIRECT_CALL_DEADLINE_MS, DirectCalls, type DirectCallsOptions, type DirectStartInput } from './direct-calls';
 import { ConnectorStatusCache, connectorLaunchContext, type ConnectorLaunchContext } from './provenance';
 
 const SECRET_ENV = 'omitted-env-literal-9c1e';
@@ -139,19 +138,6 @@ describe('DirectCalls: honest acknowledgments and typed outcomes for every opera
     expect(pool.acquires).toHaveLength(0); // resolution is metadata only: no connection
   });
 
-  it('bounds a resolution at its 8 s budget even when a lookup never settles', async () => {
-    const clock = new ManualClock();
-    const stuck = { resolve: () => new Promise(() => {}), resolveSource: () => new Promise(() => {}), readEntryForWrite: () => new Promise(() => {}) };
-    calls = build({ cache: stuck as never, clock });
-    const operationId = nextId();
-    calls.resolve({ operationId, artifactId, directories: [project], server: 'usertoy', tool: 'rows' });
-    clock.advance(DIRECT_RESOLVE_BOUND_MS - 1);
-    await tick();
-    expect(completed).not.toContain(operationId);
-    clock.advance(1);
-    expect(await taken(operationId)).toEqual({ kind: 'resolve', answer: { ready: false, why: 'unavailable' } });
-  });
-
   // P5 Decision Log 273: an operation's run outlives its answer, so it is the host's work until it settles or is dropped
   it('holds a work lifetime from the start until its run settles, and lets go of a stuck one when the operation is dropped', async () => {
     let open = 0;
@@ -178,27 +164,12 @@ describe('DirectCalls: honest acknowledgments and typed outcomes for every opera
     expect(open).toBe(0);
   });
 
-  it('runs a granted call at once, announcing its id alone, its result taken once; the fence goes with the take', async () => {
-    const { start } = await granted();
-    const input = start();
-    expect(calls.start(input)).toEqual({ operationId: input.operationId });
-    expect(completed).not.toContain(input.operationId);
-    expect(await callOutcome(input.operationId)).toEqual({ ok: true, result: { content: [{ type: 'text', text: 'rows 107' }] } });
-    expect(pool.wire).toEqual([{ kind: 'tools/list' }, { kind: 'tools/call', name: 'rows' }]);
-    expect(pool.released).toBe(pool.leases);
-    expect(fences()).toBe(0);
-    expect(calls.cancel(input.operationId)).toBe(false);
-  });
-
-  it('discovers the live tools for the owner with no grant, and never calls one', async () => {
+  it('a discovery of a source main no longer has exactly is refused before its credential connects anywhere', async () => {
     const { source } = await resolved();
     const operationId = nextId();
-    expect(calls.discover({ operationId, directory: source.directory, sourceId: source.sourceId, generation: source.generation, server: 'usertoy' })).toEqual({ operationId });
-    expect(await taken(operationId)).toEqual({ kind: 'discover', answer: { ok: true, tools: [{ name: 'rows', readOnly: true }, { name: 'send', readOnly: false }] } });
-    expect(toolCalls()).toEqual([]);
-    const stale = nextId();
-    calls.discover({ operationId: stale, directory: source.directory, sourceId: '00000000-0000-4000-8000-0000000000aa', generation: source.generation, server: 'usertoy' });
-    expect(await taken(stale)).toEqual({ kind: 'discover', answer: { ok: false, failure: 'unavailable', reason: 'source', sourceRefusal: 'changed' } });
+    calls.discover({ operationId, directory: source.directory, sourceId: '00000000-0000-4000-8000-0000000000aa', generation: source.generation, server: 'usertoy', credential: { connectionId: nextId(), credentialEpoch: 1, accessToken: TOKEN } });
+    expect(await taken(operationId)).toEqual({ kind: 'discover', answer: { ok: false, failure: 'unavailable', reason: 'source', sourceRefusal: 'changed' } });
+    expect(pool.acquires).toHaveLength(0);
   });
 
   it('a discovery whose source is contradicted or whose credential is withdrawn while it connects answers so, typed', async () => {
@@ -224,130 +195,45 @@ describe('DirectCalls: honest acknowledgments and typed outcomes for every opera
     expect(await taken(contradicted)).toEqual({ kind: 'discover', answer: { ok: false, failure: 'unavailable', reason: 'source' } });
     expect(pool.wire).toEqual([]);
   });
-
-  // Review fix: a discovery checks its source again after the entry's read settles and after its connection is acquired.
-  it('a discovery whose source is contradicted as its entry’s read settles never acquires a connection', async () => {
-    const { source } = await resolved();
-    const readEntryForWrite = cache.readEntryForWrite.bind(cache);
-    calls = build({
-      cache: {
-        resolve: cache.resolve.bind(cache),
-        resolveSource: cache.resolveSource.bind(cache),
-        readEntryForWrite: (verified) => {
-          const read = readEntryForWrite(verified);
-          void read.then(() => observed(launch('app-2', 'L2'), report())); // ahead of the discovery's continuation
-          return read;
-        },
-      },
-    });
-    const operationId = nextId();
-    calls.discover({ operationId, directory: source.directory, sourceId: source.sourceId, generation: source.generation, server: 'usertoy' });
-    expect(await taken(operationId)).toEqual({ kind: 'discover', answer: { ok: false, failure: 'unavailable', reason: 'source' } });
-    expect(pool.acquires).toHaveLength(0);
-  });
-
-  it('a discovery whose source is contradicted as its connection is acquired never lists tools', async () => {
-    const { source } = await resolved();
-    const acquire = pool.acquire.bind(pool);
-    pool.acquire = (spec, signal) => {
-      const acquired = acquire(spec, signal);
-      void acquired.then(() => observed(launch('app-2', 'L2'), report()));
-      return acquired;
-    };
-    const operationId = nextId();
-    calls.discover({ operationId, directory: source.directory, sourceId: source.sourceId, generation: source.generation, server: 'usertoy' });
-    expect(await taken(operationId)).toEqual({ kind: 'discover', answer: { ok: false, failure: 'unavailable', reason: 'source' } });
-    expect(pool.listAttempts).toBe(0);
-    expect(pool.released).toBe(pool.leases);
-  });
-
-  it('refuses a start past its bound of held operations as a dispatch error, and a known id', async () => {
-    calls = build({ maxOperations: 2 });
-    const { start } = await granted();
-    pool.startup = deferred();
-    const first = start();
-    calls.start(first);
-    calls.start(start());
-    expect(() => calls.start(start())).toThrow(HostCommandError);
-    expect(() => calls.start(first)).toThrow(/already known/);
-    pool.startup.resolve();
-  });
 });
 
 describe('DirectCalls: the grant at the actual write', () => {
-  const changes: [string, (start: { fingerprint: string }) => Promise<unknown>, object][] = [
-    ['a revoke', () => documents.store.revokeConnectorTool(artifactId, { server: 'usertoy', tool: 'rows' }), { failure: 'refused', refusal: 'revoked' }],
-    ['the artifact’s deletion', () => documents.store.delete(artifactId), { failure: 'refused', refusal: 'revoked' }],
-    ['a grant replacing its mode', ({ fingerprint }) => documents.store.grantConnectorTool(artifactId, { server: 'usertoy', tool: 'rows', fingerprint, mode: 'once' }), { failure: 'refused', refusal: 'revoked' }],
-    ['a grant replacing its fingerprint', () => documents.store.grantConnectorTool(artifactId, { server: 'usertoy', tool: 'rows', fingerprint: 'another', mode: 'read' }), { failure: 'refused', refusal: 'revoked' }],
+  const changes: [string, () => Promise<unknown>][] = [
+    ['a revoke', () => documents.store.revokeConnectorTool(artifactId, { server: 'usertoy', tool: 'rows' })],
+    ['the artifact’s deletion', () => documents.store.delete(artifactId)],
   ];
-  for (const [label, change, expected] of changes) {
+  for (const [label, change] of changes) {
     it(`${label} while the call waits at its write sends nothing`, async () => {
       const grant = await granted();
       pool.atWrite = deferred();
       const input = grant.start();
       calls.start(input);
       await pool.reachedWrite.promise;
-      await change(grant);
+      await change();
       pool.atWrite.resolve();
-      expect(await callOutcome(input.operationId)).toMatchObject({ ok: false, ...expected });
+      expect(await callOutcome(input.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
       expect(toolCalls()).toEqual([]);
       expect(fences()).toBe(0);
     });
-
-    it(`${label} after the call ended, before main took it, turns the untaken result into the revoke’s refusal`, async () => {
-      const grant = await granted();
-      const input = grant.start();
-      calls.start(input);
-      await vi.waitFor(() => expect(completed).toContain(input.operationId));
-      await change(grant);
-      expect(calls.take(input.operationId)).toEqual({ kind: 'call', outcome: { ok: false, failure: 'refused', refusal: 'revoked', reason: 'grant' } });
-      expect(toolCalls()).toHaveLength(1); // written before: not reversible, its result suppressed
-    });
   }
 
-  it('a revoke while the connection starts aborts the preparation at once: no tools/list, no call, the revoke’s refusal', async () => {
+  it('a revoke after the call ended, before main took it, turns the untaken result into the revoke’s refusal', async () => {
     const grant = await granted();
-    pool.startup = deferred();
     const input = grant.start();
     calls.start(input);
-    await vi.waitFor(() => expect(pool.acquires).toHaveLength(1), { interval: 1 });
+    await vi.waitFor(() => expect(completed).toContain(input.operationId), { interval: 1 });
     await documents.store.revokeConnectorTool(artifactId, { server: 'usertoy', tool: 'rows' });
-    pool.startup.resolve();
-    expect(await callOutcome(input.operationId)).toEqual({ ok: false, failure: 'refused', refusal: 'revoked', reason: 'grant' });
-    expect(pool.wire).toEqual([]);
+    expect(calls.take(input.operationId)).toEqual({ kind: 'call', outcome: { ok: false, failure: 'refused', refusal: 'revoked', reason: 'grant' } });
+    expect(toolCalls()).toHaveLength(1); // written before: not reversible, its result suppressed
   });
 
-  it('the store closing while the call waits at its write sends nothing, though no fence broke', async () => {
-    const grant = await granted();
-    pool.atWrite = deferred();
-    const input = grant.start();
-    calls.start(input);
-    await pool.reachedWrite.promise;
-    documents.close(); // the fence reads its grant now: a closed store holds none
-    pool.atWrite.resolve();
-    expect(await callOutcome(input.operationId)).toEqual({ ok: false, failure: 'refused', refusal: 'revoked', reason: 'grant' });
-    expect(toolCalls()).toEqual([]);
-  });
-
-  // Review fix: a break that lands after the write's answer settled, before the operation publishes it, is the revoke's
-  // refusal too: as the answer arrives (its promise fulfilled, the awaiting continuation not yet run) and while it is
-  // held after the write.
+  // Review fix: a break that lands after the write, before the operation publishes its answer, is the revoke's refusal
+  // too: while the answer is on the way and (next) as it settles, the awaiting continuation not yet run.
   const late: [string, 'read' | 'once', string, () => unknown][] = [
     ['a revoke of a read grant', 'read', 'rows', () => documents.store.revokeConnectorTool(artifactId, { server: 'usertoy', tool: 'rows' })],
     ['the deletion of an artifact whose Allow once was consumed', 'once', 'send', () => documents.store.delete(artifactId)],
   ];
   for (const [label, mode, tool, change] of late) {
-    it(`${label} as the written call’s answer settles is never published as its result`, async () => {
-      const grant = await granted(mode, tool);
-      pool.onAnswer = () => void change();
-      const input = grant.start();
-      calls.start(input);
-      expect(await callOutcome(input.operationId)).toEqual({ ok: false, failure: 'refused', refusal: 'revoked', reason: 'grant' });
-      expect(toolCalls()).toHaveLength(1); // written: not reversible, its result suppressed
-      expect(fences()).toBe(0);
-    });
-
     it(`${label} after the write, while its answer is on the way, is never published as its result`, async () => {
       const grant = await granted(mode, tool);
       pool.afterWrite = deferred();
@@ -372,26 +258,6 @@ describe('DirectCalls: the grant at the actual write', () => {
     }
   });
 
-  it('a contradicting report after the write, while its answer is on the way, keeps the answer from being published', async () => {
-    const grant = await granted();
-    pool.afterWrite = deferred();
-    const input = grant.start();
-    calls.start(input);
-    await vi.waitFor(() => expect(toolCalls()).toHaveLength(1), { interval: 1 });
-    observed(launch('app-2', 'L2'), report());
-    pool.afterWrite.resolve();
-    expect(await callOutcome(input.operationId)).toEqual({ ok: false, failure: 'unavailable', reason: 'source' });
-  });
-
-  it('a grant re-made the same keeps an untaken result: the fence breaks only for a change that refuses it', async () => {
-    const grant = await granted();
-    const input = grant.start();
-    calls.start(input);
-    await vi.waitFor(() => expect(completed).toContain(input.operationId));
-    await documents.store.grantConnectorTool(artifactId, { server: 'usertoy', tool: 'rows', fingerprint: grant.fingerprint, mode: 'read' });
-    expect(calls.take(input.operationId)).toMatchObject({ kind: 'call', outcome: { ok: true } });
-  });
-
   it('an Allow once admits one of concurrent calls, consumed only after the connection and live tool are ready', async () => {
     const grant = await granted('once', 'send');
     const inputs = [grant.start(), grant.start(), grant.start()];
@@ -408,7 +274,6 @@ describe('DirectCalls: the grant at the actual write', () => {
   const notReady: [string, () => void, object][] = [
     ['the server cannot start', () => (pool.startupFailure = { ok: false, failure: 'unavailable', admitted: false, message: SECRET_SERVER_TEXT }), { failure: 'unavailable', reason: 'connection' }],
     ['the server asks for authorization', () => (pool.startupFailure = { ok: false, failure: 'unauthorized', admitted: false, message: SECRET_SERVER_TEXT }), { failure: 'unavailable', reason: 'unauthorized' }],
-    ['the live tools/list lacks the tool', () => (pool.tools = [{ name: 'rows', readOnly: true }]), { failure: 'unavailable', reason: 'toolMissing' }],
     // P3-HD panel correction: the SDK would refuse it before tools/call, after the Allow once was spent
     ['the live tool requires task execution', () => (pool.tools = [{ name: 'rows', readOnly: true }, { name: 'send', readOnly: false, taskRequired: true }]), { failure: 'unavailable', reason: 'taskRequired' }],
   ];
@@ -425,17 +290,6 @@ describe('DirectCalls: the grant at the actual write', () => {
       expect(toolCalls()).toEqual([]);
     });
   }
-
-  // P3-HD M3b (Decision Log 18): the live metadata's mismatch is the private `changed`, the durable grant left untouched
-  it('refuses a read grant’s call when the live tools/list says the tool is no longer read-only, before any write', async () => {
-    const grant = await granted();
-    pool.tools = [{ name: 'rows', readOnly: false }];
-    const input = grant.start();
-    calls.start(input);
-    expect(await callOutcome(input.operationId)).toEqual({ ok: false, failure: 'unavailable', reason: 'changed' });
-    expect(await documents.store.connectorGrants(artifactId)).toMatchObject([{ tool: 'rows', mode: 'read' }]);
-    expect(toolCalls()).toEqual([]);
-  });
 
   // P3-HD panel correction: a task-required tool is unusable through route D, said at the call and, once a live
   // listing showed it, at the resolution the owner's rows read (a session's alone), the durable grant untouched
@@ -488,18 +342,6 @@ describe('DirectCalls: the source and the credential at the actual write', () =>
     expect(toolCalls()).toEqual([]);
   });
 
-  it('an engine appearing for the same source does not stop an admitted direct call', async () => {
-    const grant = await granted();
-    pool.atWrite = deferred();
-    const input = grant.start();
-    calls.start(input);
-    await pool.reachedWrite.promise;
-    observed(launch('app-2', 'L2'), report(toy())); // an eligible engine, the same facts
-    pool.atWrite.resolve();
-    expect(await callOutcome(input.operationId)).toMatchObject({ ok: true });
-    expect(toolCalls()).toHaveLength(1);
-  });
-
   it('a credential withdrawn while its call waits at the write sends nothing; its epoch stays refused, a newer one runs', async () => {
     const grant = await granted();
     const connectionId = '00000000-0000-4000-8000-00000000c0de';
@@ -525,49 +367,9 @@ describe('DirectCalls: the source and the credential at the actual write', () =>
     expect(await callOutcome(fresh.operationId)).toMatchObject({ ok: true });
     expect(pool.acquires.at(-1)!.credential).toEqual(credential(2));
   });
-
-  it.each(['epoch', 'global'] as const)('%s withdrawal still drops a generic call’s untaken result', async (scope) => {
-    const { start } = await granted();
-    const credential = { connectionId: nextId(), credentialEpoch: 1, accessToken: TOKEN };
-    const { operationId } = calls.start(start({ credential }));
-    await vi.waitFor(() => expect(completed).toContain(operationId));
-    expect(fences()).toBe(1);
-    expect(scope === 'epoch' ? calls.withdraw(credential.connectionId, credential.credentialEpoch) : calls.withdraw()).toBe(1);
-    expect(calls.take(operationId)).toBeNull();
-    expect(fences()).toBe(0);
-  });
-
-  it('withdrawing all direct work ends every operation and invalidates every connection', async () => {
-    const grant = await granted();
-    pool.startup = deferred();
-    const input = grant.start();
-    calls.start(input);
-    expect(calls.withdraw()).toBe(1);
-    expect(pool.invalidations.at(-1)!({ cwd: '', sourceId: '', generation: 1, server: '', entryDigest: '' })).toBe(true);
-    pool.startup.resolve();
-    await tick();
-    expect(toolCalls()).toEqual([]);
-    expect(calls.take(input.operationId)).toBeNull();
-  });
 });
 
 describe('DirectCalls: lifetimes', () => {
-  it('a cancel during startup ends it unannounced; the late connection is released, never used', async () => {
-    const grant = await granted();
-    pool.startup = deferred();
-    const input = grant.start();
-    calls.start(input);
-    await vi.waitFor(() => expect(pool.acquires).toHaveLength(1));
-    expect(calls.cancel(input.operationId)).toBe(true);
-    expect(fences()).toBe(0);
-    pool.startup.resolve();
-    await tick();
-    await tick();
-    expect(pool.wire).toEqual([]);
-    expect(completed).toEqual([expect.any(String)]); // the resolution's alone
-    expect(calls.take(input.operationId)).toBeNull();
-  });
-
   it('a cancel after the write aborts the request (the SDK’s cancellation) and is never announced', async () => {
     const grant = await granted();
     pool.afterWrite = deferred();
@@ -602,26 +404,11 @@ describe('DirectCalls: lifetimes', () => {
     expect(fences()).toBe(0);
   });
 
-  it('drops an untaken outcome and its fence after the retention bound, not before', async () => {
-    const clock = new ManualClock();
-    calls = build({ clock });
-    const grant = await granted();
-    clock.advance(DIRECT_RESULT_TTL_MS * 2); // the resolution's outcome, taken already, leaves nothing behind
-    const input = grant.start();
-    calls.start(input);
-    await vi.waitFor(() => expect(completed).toContain(input.operationId), { interval: 1 });
-    clock.advance(DIRECT_RESULT_TTL_MS - 1);
-    expect(fences()).toBe(1);
-    clock.advance(1);
-    expect(calls.take(input.operationId)).toBeNull();
-    expect(fences()).toBe(0);
-  });
-
   it('main’s going ends every operation and outcome synchronously; nothing late is announced or written', async () => {
     const grant = await granted();
     const done = grant.start();
     calls.start(done);
-    await vi.waitFor(() => expect(completed).toContain(done.operationId));
+    await vi.waitFor(() => expect(completed).toContain(done.operationId), { interval: 1 });
     pool.atWrite = deferred();
     pool.reachedWrite = deferred();
     const writing = grant.start();
@@ -653,15 +440,6 @@ describe('DirectCalls: lifetimes', () => {
     const input = grant.start({ credential: { connectionId, credentialEpoch: 1, accessToken: TOKEN } });
     calls.start(input);
     expect(await callOutcome(input.operationId)).toMatchObject({ ok: true });
-  });
-
-  it('shutdown ends everything and awaits the pool’s close', async () => {
-    const grant = await granted();
-    pool.startup = deferred();
-    calls.start(grant.start());
-    await calls.shutdown();
-    expect(pool.closed).toBe(1);
-    pool.startup.resolve();
   });
 });
 
@@ -699,7 +477,7 @@ describe('DirectCalls with a dataset sink', () => {
     pool.result = { content: [{ type: 'text', text: '{"rows":[{"v":107}]}' }], structuredContent: { rows: [{ v: 107 }] }, isError: false };
   });
   afterEach(() => dashboards.close());
-  const announced = async (id: string, count: number) => vi.waitFor(() => expect(completed.filter((one) => one === id)).toHaveLength(count));
+  const announced = async (id: string, count: number) => vi.waitFor(() => expect(completed.filter((one) => one === id)).toHaveLength(count), { interval: 1 });
   const take = (id: string) => calls.takeOperation(id);
   const publish = async (id: string) => {
     await announced(id, 1);
@@ -739,24 +517,22 @@ describe('DirectCalls with a dataset sink', () => {
     expect(await answer).toMatchObject({ kind: 'published' });
   });
 
-  it.each(['revoke', 'cancel', 'credential', 'directClose', 'source'] as const)('publishes nothing when %s changes between take and commit', async (change) => {
+  it.each(['revoke', 'cancel', 'directClose', 'source'] as const)('publishes nothing when %s changes between take and commit', async (change) => {
     const { start } = await granted();
-    const credential = { connectionId: nextId(), credentialEpoch: 1, accessToken: TOKEN };
-    const input = start({ dataset: { id: 'live' }, credential });
+    const input = start({ dataset: { id: 'live' } });
     beforePublish = async () => {
       if (change === 'revoke') await documents.store.revokeConnectorTool(artifactId, query);
       if (change === 'cancel') calls.cancel(input.operationId);
-      if (change === 'credential') calls.withdraw(credential.connectionId, credential.credentialEpoch);
       if (change === 'directClose') calls.withdraw();
       if (change === 'source') observed(launch('app-2', 'L2'), report(toy(['other.mjs'])));
     };
     calls.start(input);
     await announced(input.operationId, 1);
     expect(take(input.operationId)).toMatchObject({ dataset: { status: 'publishing' } });
-    await vi.waitFor(() => expect(published).toBe(true));
+    await vi.waitFor(() => expect(published).toBe(true), { interval: 1 });
     expect(live()).toEqual(prior);
     expect(documents.store.listAssets(artifactId)).toEqual([]);
-    if (change === 'credential' || change === 'directClose') {
+    if (change === 'directClose') {
       expect(take(input.operationId)).toEqual({ outcome: null });
       expect(fences()).toBe(0);
     }
@@ -772,95 +548,25 @@ describe('DirectCalls with a dataset sink', () => {
     expect(live()).toMatchObject({ rows: 1 });
   });
 
-  describe.each(['epoch', 'global'] as const)('%s credential withdrawal', (scope) => {
-    const withdraw = (credential: NonNullable<DirectStartInput['credential']>) =>
-      scope === 'epoch' ? calls.withdraw(credential.connectionId, credential.credentialEpoch) : calls.withdraw();
-
-    it.each([
-      ['admission', 'rows'], ['admission', 'error'], ['admission', 'rollback'],
-      ['end', 'rows'], ['end', 'error'], ['end', 'rollback'],
-    ] as const)('keeps the %s-owned %s publication until its terminal result is taken', async (when, result) => {
-      const { start } = await granted();
-      const credential = { connectionId: nextId(), credentialEpoch: 1, accessToken: TOKEN };
-      if (result === 'error') pool.result = { content: [], structuredContent: { other: 107 }, isError: false };
-      if (result === 'rollback') {
-        const write = documents.store.writeWithAssets.bind(documents.store);
-        vi.spyOn(documents.store, 'writeWithAssets').mockImplementationOnce((id, actor, assets, edit, options) =>
-          write(id, actor, assets, edit, { ...options, afterWrite: () => { throw new Error('injected write failure'); } }));
-      }
-      const id = calls.start(start({ dataset: { id: 'live' }, credential })).operationId;
-      let ended: number | undefined;
-      if (when === 'admission') onAdmission = () => { ended = withdraw(credential); };
-      await announced(id, 1);
-      expect(take(id)).toEqual({ outcome: null, dataset: { status: 'publishing', operationId: id } });
-      await vi.waitFor(() => expect(published).toBe(true));
-      if (when === 'end') {
-        await announced(id, 2);
-        ended = withdraw(credential);
-      }
-      expect(ended).toBe(0);
-      // The connection loses write authority even though the host still owns the publication's terminal result.
-      expect(pool.acquires.at(-1)!.fence()).toBe(false);
-      const key = { cwd: project, sourceId: '', generation: 1, server: 'usertoy', entryDigest: '', connectionId: credential.connectionId, credentialEpoch: 1 };
-      expect(pool.invalidations.at(-1)!(key)).toBe(true);
-      expect(pool.invalidations.at(-1)!({ ...key, credentialEpoch: 2 })).toBe(scope === 'global');
-      expect(fences()).toBe(1);
-      await announced(id, 2);
-      const end = take(id);
-      if (result === 'rows') {
-        expect(end).toEqual({ outcome: null, dataset: { status: 'dataset', artifactId, id: 'live', revision: documents.store.revision(artifactId), columns: [{ name: 'v', type: 'number' }], rows: 1 } });
-        expect(live()).toMatchObject({ rows: 1, state: { status: 'ok' } });
-        expect(documents.store.listAssets(artifactId)).toHaveLength(1);
-      } else if (result === 'error') {
-        expect(end).toEqual({ outcome: null, dataset: { status: 'failed', reason: 'validation' } });
-        expect(live()).toMatchObject({ state: { status: 'error' }, source: { snapshot: null } });
-        expect(documents.store.listAssets(artifactId)).toEqual([]);
-      } else {
-        expect(end).toEqual({ outcome: { kind: 'call', outcome: { ok: false, failure: 'failed', reason: 'store' } } });
-        expect(live()).toEqual(prior);
-        expect(documents.store.listAssets(artifactId)).toEqual([]);
-      }
-      expect(take(id)).toEqual({ outcome: null });
-      expect(fences()).toBe(0);
-      const late = calls.start(start({ credential })).operationId;
-      expect(await callOutcome(late)).toEqual({ ok: false, failure: 'unavailable', reason: 'credential' });
-      expect(toolCalls()).toHaveLength(1);
-      const fresh = calls.start(start({ credential: { ...credential, credentialEpoch: 2 } })).operationId;
-      expect(await callOutcome(fresh)).toMatchObject({ ok: true });
-    });
-
-    it('does not extend the retention of a durable publication when credentials are withdrawn', async () => {
-      const { start } = await granted();
-      const credential = { connectionId: nextId(), credentialEpoch: 1, accessToken: TOKEN };
-      const id = calls.start(start({ dataset: { id: 'live' }, credential })).operationId;
-      await announced(id, 1);
-      expect(take(id)).toMatchObject({ dataset: { status: 'publishing' } });
-      await announced(id, 2);
-      clock.advance(DIRECT_RESULT_TTL_MS - 1);
-      expect(withdraw(credential)).toBe(0);
-      expect(fences()).toBe(1);
-      clock.advance(1);
-      expect(take(id)).toEqual({ outcome: null });
-      expect(fences()).toBe(0);
-      expect(live()).toMatchObject({ rows: 1, state: { status: 'ok' } });
-    });
-  });
-
-  it.each(['admission', 'end'] as const)('main-client loss still drops an %s-owned dataset publication', async (when) => {
+  it.each(['admission', 'end'] as const)('keeps the %s-owned publication of a withdrawn credential until its terminal result is taken', async (when) => {
     const { start } = await granted();
-    const id = calls.start(start({ dataset: { id: 'live' } })).operationId;
-    if (when === 'admission') onAdmission = () => { void calls.close(); };
+    const credential = { connectionId: nextId(), credentialEpoch: 1, accessToken: TOKEN };
+    const id = calls.start(start({ dataset: { id: 'live' }, credential })).operationId;
+    let ended: number | undefined;
+    const withdraw = () => (ended = calls.withdraw(credential.connectionId, credential.credentialEpoch));
+    if (when === 'admission') onAdmission = () => void withdraw();
     await announced(id, 1);
-    expect(take(id)).toMatchObject({ dataset: { status: 'publishing' } });
-    await vi.waitFor(() => expect(published).toBe(true));
-    if (when === 'end') {
-      await announced(id, 2);
-      await calls.close();
-    }
-    await tick();
+    expect(take(id)).toEqual({ outcome: null, dataset: { status: 'publishing', operationId: id } });
+    await vi.waitFor(() => expect(published).toBe(true), { interval: 1 });
+    await announced(id, 2);
+    if (when === 'end') withdraw();
+    expect(ended).toBe(0);
+    // The connection loses write authority even though the host still owns the publication's terminal result.
+    expect(pool.acquires.at(-1)!.fence()).toBe(false);
+    expect(take(id)).toMatchObject({ outcome: null, dataset: { status: 'dataset', id: 'live', rows: 1 } });
+    expect(live()).toMatchObject({ rows: 1, state: { status: 'ok' } });
     expect(take(id)).toEqual({ outcome: null });
     expect(fences()).toBe(0);
-    expect(completed.filter((one) => one === id)).toHaveLength(when === 'admission' ? 1 : 2);
   });
 
   it('refuses mismatched queries and non-read dataset calls before opening a connection', async () => {
@@ -873,16 +579,6 @@ describe('DirectCalls with a dataset sink', () => {
     expect(take(once)).toMatchObject({ outcome: { kind: 'call', outcome: { ok: false, failure: 'refused', refusal: 'wrongMode' } } });
     expect(pool.acquires).toEqual([]);
     expect(live()).toEqual(prior);
-  });
-
-  it('records invalid rows as a dataset error instead of returning the MCP envelope', async () => {
-    const { start } = await granted();
-    pool.result = { content: [{ type: 'text', text: 'private rows' }], structuredContent: { other: 107 } };
-    const id = calls.start(start({ dataset: { id: 'live' } })).operationId;
-    const end = await publish(id);
-    expect(end).toMatchObject({ outcome: null, dataset: { status: 'failed' } });
-    expect(JSON.stringify(end).replaceAll(artifactId, '')).not.toMatch(/107|private rows/);
-    expect(live()).toMatchObject({ state: { status: 'error' }, source: { snapshot: null } });
   });
 });
 

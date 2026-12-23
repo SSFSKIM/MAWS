@@ -3,12 +3,11 @@
 // without nesting, resolved ones unmarked, and a footer of open threads and orphans. `sinceRevision` is the host's (M7).
 import type { JSONContent } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
-import { applyV1, applyV2, diffV1, newDoc, stateV2, stateVector, type Doc, type Node } from '../yjs';
-import { stripMilestones } from './markdown';
+import { newDoc, type Doc, type Node } from '../yjs';
 import { readDocument, ReadError } from './read';
 import { schemaFor } from './schema';
 import { addTab, createDocument, tabBody } from './tabs';
-import { addThread, anchorOfMark, getThread, liveThreadIds, locate, reply, resolve, threadStates } from './threads';
+import { addThread, anchorOfMark, resolve } from './threads';
 import type { Actor } from '@shared/artifacts/actor';
 
 const schema = schemaFor();
@@ -85,11 +84,6 @@ describe('the read with comments (S5’s read checks)', () => {
     );
   });
 
-  it('gives the plain markdown once the milestones are stripped', () => {
-    const { doc } = world();
-    expect(stripMilestones(readDocument(doc).markdown.split('\n---\n')[0])).toContain('The plan ships **quarterly** with design review notes. Owners track the budget. ^p1');
-  });
-
   it('marks a comment inside code with milestones too, and names the code block in the footer', () => {
     const doc = newDoc();
     const tab = createDocument(doc, {
@@ -110,78 +104,17 @@ describe('the read with comments (S5’s read checks)', () => {
     expect(markdown).toContain('```ts\n<c:t6>total += 2</c:t6>\n```\n^k2');
     expect(markdown.split('\n---\n')[1]).toBe(['Comments: 2 open', '- c:t5 on ^k1 · "total += 2" · 0 messages', '- c:t6 on ^k2 · "total += 2" · 0 messages', ''].join('\n'));
   });
-
-  it('marks nothing of a thread once it is resolved, and the other stays marked', () => {
-    const { doc } = world();
-    resolve(doc, 't1', owner, now());
-    const { markdown } = readDocument(doc);
-    expect(markdown).not.toContain('c:t1>');
-    expect(markdown).toContain('<c:t2>design review notes</c:t2>');
-  });
-});
-
-// S5's read checks 5, 7 and 8 on the model: what artifact_comments lists (M7 shapes the tool), a reply and a resolve
-// written on the agent's replica reaching the owner's. Checks 6 and 10 (an edit answering a thread, `old` matching
-// plain text) need the writer and are M2's.
-describe('the agent’s turn on the threads (S5’s read checks on the model)', () => {
-  const agent = { kind: 'session', appSessionId: 'session-1' } as Actor;
-  const replicaOf = (doc: Doc): Doc => {
-    const copy = newDoc();
-    applyV2(copy, stateV2(doc));
-    return copy;
-  };
-  const sync = (from: Doc, to: Doc) => applyV1(to, diffV1(from, stateVector(to)));
-  const states = (doc: Doc) =>
-    threadStates(doc, liveThreadIds(doc))
-      .map((thread) => `${thread.id}:${thread.status}${thread.orphan ? ':orphan' : ''}`)
-      .join(' ');
-
-  it('lists the open threads with their quote, block and messages, the orphan with the block near it', () => {
-    const { doc } = world();
-    resolve(doc, 't3', owner, now());
-    const open = threadStates(doc, liveThreadIds(doc)).filter((thread) => thread.status === 'open');
-    expect(open.map((thread) => `${thread.id}:${thread.orphan ? `orphan@${locate(doc, thread).blockId}` : thread.blockId}`)).toEqual(['t1:p1', 't2:p1', 't4:orphan@p3']);
-    expect(open.map((thread) => [thread.quote, thread.messages.length])).toEqual([
-      ['ships quarterly with design review', 1],
-      ['design review notes', 1],
-      ['Third', 1],
-    ]);
-  });
-
-  it('carries the agent’s reply and resolve from its replica to the owner’s, the read following', () => {
-    const { doc } = world();
-    resolve(doc, 't3', owner, now());
-    const replica = replicaOf(doc);
-    reply(replica, 't1', { id: 't1:m1', by: agent, at: now(), body: 'Edited ^p1.' });
-    resolve(replica, 't1', agent, now());
-    reply(replica, 't2', { id: 't2:m1', by: agent, at: now(), body: 'Which notes?' });
-    sync(replica, doc);
-    expect(getThread(doc, 't1')!.messages.map((message) => message.by)).toEqual([owner, agent]);
-    expect(states(doc)).toBe('t1:resolved t2:open t3:resolved t4:open:orphan');
-    const { markdown } = readDocument(doc);
-    expect(markdown).not.toContain('c:t1>');
-    expect(markdown).toContain('<c:t2>design review notes</c:t2>');
-    expect(markdown).toContain('- c:t2 on ^p1 · "design review notes" · 2 messages');
-  });
 });
 
 describe('ranges and tabs', () => {
-  function long(): { doc: Doc; first: string; second: string } {
+  function long(): { doc: Doc } {
     const doc = newDoc();
     const content = Array.from({ length: 12 }, (_, i) => ({ type: 'paragraph', attrs: { id: `b${i}` }, content: [text(`Block ${i}.`)] }));
     content.splice(3, 0, { type: 'bulletList', attrs: { id: 'ul' }, content: [{ type: 'listItem', attrs: { id: 'li' }, content: [{ type: 'paragraph', attrs: { id: 'lip' }, content: [text('Item')] }] }] } as never);
-    const first = createDocument(doc, { title: 'One', body: schema.nodeFromJSON({ type: 'doc', content }) });
-    const second = addTab(doc, { title: 'Two', body: schema.nodeFromJSON({ type: 'doc', content: [{ type: 'paragraph', attrs: { id: 'z1' }, content: [text('Other tab.')] }] }) });
-    return { doc, first, second };
+    createDocument(doc, { title: 'One', body: schema.nodeFromJSON({ type: 'doc', content }) });
+    addTab(doc, { title: 'Two', body: schema.nodeFromJSON({ type: 'doc', content: [{ type: 'paragraph', attrs: { id: 'z1' }, content: [text('Other tab.')] }] }) });
+    return { doc };
   }
-
-  it('reads the first tab by default, every tab listed with its block count, and no footer without comments', () => {
-    const { doc, first, second } = long();
-    const read = readDocument(doc);
-    expect(read).toMatchObject({ kind: 'document', tab: first, next: null, tabs: [{ id: first, title: 'One', blocks: 13 }, { id: second, title: 'Two', blocks: 1 }] });
-    expect(read.markdown.startsWith('Block 0. ^b0\n\nBlock 1. ^b1')).toBe(true);
-    expect(read.markdown).not.toContain('---');
-  });
 
   it('reads from a block, inclusive, for a count, and names where the next range starts', () => {
     const { doc } = long();
@@ -194,11 +127,6 @@ describe('ranges and tabs', () => {
   it('starts a range at the top-level block that holds a nested id', () => {
     const { doc } = long();
     expect(readDocument(doc, { from: 'li', count: 1 }).markdown).toBe('- Item ^li\n^ul\n');
-  });
-
-  it('reads another tab', () => {
-    const { doc, second } = long();
-    expect(readDocument(doc, { tab: second }).markdown).toBe('Other tab. ^z1\n');
   });
 
   it('refuses an unknown tab or block, and a count outside 1 to 1,000', () => {

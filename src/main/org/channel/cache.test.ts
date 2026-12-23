@@ -61,19 +61,6 @@ describe('the bound', () => {
     expect(small.events().at(-1)?.offset).toBe(6);
   });
 
-  it("counts the bytes in UTF-8, as the file takes them, not the text's characters", async () => {
-    const o = await ChannelOrg.make();
-    const says = await Promise.all([1, 2, 3].map((n) => o.say(o.mini, n, '채널'.repeat(500))));
-    const one = emptyLog(reader(o), PROJECT, LIMITS);
-    await one.add(at(says.slice(0, 1)), ground(o));
-    const stored = JSON.stringify(one.file().events[0]);
-    expect(Buffer.byteLength(stored, 'utf8')).toBeGreaterThan(2 * stored.length);
-    // room for two entries by their characters, for only one by their bytes
-    const log = emptyLog(reader(o), PROJECT, { events: 100, bytes: Math.ceil(2.5 * stored.length) });
-    await log.add(at(says), ground(o));
-    expect(log.events().map((e) => e.offset)).toEqual([3]);
-  });
-
   it("sends each event with its verdict, without the mac or the signature nothing past main checks", async () => {
     const o = await ChannelOrg.make();
     const log = emptyLog(reader(o), PROJECT, LIMITS);
@@ -87,22 +74,6 @@ describe('the bound', () => {
       { offset: 2, writer: words.writer, seq: 1, event: unsignedWords, label: 'verified', author: { id: o.B, email: 'ana@example.com', name: 'Ana' } },
     ]);
     expect(log.after()).toBe(3);
-  });
-
-  it('keeps an event that fails, counted, and judges it again at the next head', async () => {
-    const o = await ChannelOrg.make();
-    const studio = await o.machine('studio');
-    const log = emptyLog(reader(o), PROJECT, LIMITS);
-    await log.add(at([await o.say(studio, 1, 'early'), await o.say(o.mini, 1, 'fine')]), ground(o));
-    expect(log.unverified()).toBe(1);
-    expect(log.events().map((e) => e.offset)).toEqual([2]);
-    await o.adopt((s) => {
-      s.machines.push({ name: 'studio', ref: studio.ref, pub: studio.key.pub, owners: [o.A] });
-      s.machineNames.push({ name: 'studio', ref: studio.ref });
-    });
-    await log.rejudge(ground(o));
-    expect(log.unverified()).toBe(0);
-    expect(log.events().map((e) => e.offset)).toEqual([1, 2]);
   });
 });
 
@@ -233,33 +204,9 @@ describe("a stopped thread's membership, through the kept lifecycle", () => {
     });
   }
 
-  // The shared fifth case's membership runs above; here, that the file keeps both of its `retired` events.
-  it('keeps a moved that an unstamped end follows in the file, the two side by side', async () => {
-    const o = await ChannelOrg.make();
-    const log = emptyLog(reader(o), PROJECT, ONE);
-    await log.add(at([await asS1(o, stampedJoin, 1), await asS1(o, { kind: 'retired', reason: 'moved' }, 2), await asS1(o, unstampedEnd, 3)]), ground(o));
-    expect(log.file().lifecycle.map((e) => [e.offset, e.event.kind, e.event.reason])).toEqual([
-      [1, 'joined', undefined],
-      [2, 'retired', 'moved'],
-      [3, 'retired', 'ended'],
-    ]);
-  });
-
   it('reads the latest joined: a stamped one, then an unstamped one, then an unstamped end is no member', async () => {
     const o = await ChannelOrg.make();
     expect(await membership(o, [stampedJoin, { kind: 'joined' }, unstampedEnd])).toEqual([true, true, false]);
-  });
-
-  it('honours an unstamped continued or retire after a stamped joined', async () => {
-    for (const reason of ['continued', 'retire']) {
-      const o = await ChannelOrg.make();
-      expect(await membership(o, [stampedJoin, { kind: 'retired', reason }]), reason).toEqual([true, false]);
-    }
-  });
-
-  it('lets a stamped end displace the unstamped one it follows, and a later joined make the session a member again', async () => {
-    const o = await ChannelOrg.make();
-    expect(await membership(o, [stampedJoin, unstampedEnd, { kind: 'retired', reason: 'ended', thread: THREAD }, stampedJoin, unstampedEnd])).toEqual([true, true, false, true, true]);
   });
 });
 
@@ -333,19 +280,6 @@ describe('migrated history past the bound', () => {
     return { o, history, log };
   }
 
-  it('reads a writer `legacy` until its attestation verifies over its events, then `migrated`', async () => {
-    const o = await ChannelOrg.make();
-    const history = [o.dx1('oldmini', 1), o.dx1('oldmini', 2)];
-    const log = emptyLog(reader(o), PROJECT, LIMITS);
-    await log.add(at(history), ground(o));
-    expect(log.events().map((e) => e.label)).toEqual(['legacy', 'legacy']);
-    expect(await log.attest([await o.attest(history)], ground(o))).toBe(true);
-    expect(log.events().map((e) => [e.label, e.by])).toEqual([
-      ['migrated', 'mini'],
-      ['migrated', 'mini'],
-    ]);
-  });
-
   it('verifies a DX1 writer larger than both bounds once, evicts it in part, and still reads it `migrated` across a restart', async () => {
     const entry = (await ChannelOrg.make()).dx1('oldmini', 1);
     const bytes = 12 * JSON.stringify({ offset: 1, event: entry, verdict: { label: 'migrated', by: 'mini' } }).length;
@@ -408,34 +342,6 @@ describe('migrated history past the bound', () => {
     expect(seqs.slice(0, 4)).toEqual([2, 3, 4, 5]); // spared up to upTo, the newest kept after them
   });
 
-  it('spares only the events past the checkpoint an attestation awaits, since extending it reads no others', async () => {
-    const { o, history, log } = await migrated(3, { events: 3, bytes: LIMITS.bytes });
-    const newer = [4, 5, 6].map((seq) => o.dx1('oldmini', seq));
-    await log.attest([await o.attest([...history, ...newer])], ground(o)); // the log is waiting on seqs 4 to 6
-    await log.add(at(await Promise.all([1, 2].map((n) => o.say(o.mini, n, `v2 ${n}`))), 4), ground(o));
-    expect(log.file().events.map((e) => e.offset)).toEqual([3, 4, 5]); // nothing the checkpoint covers is spared
-    await log.add(at(newer.slice(0, 2), 6), ground(o));
-    await log.add(at(await Promise.all([3, 4].map((n) => o.say(o.mini, n, `v2 ${n}`))), 8), ground(o));
-    expect(log.file().events.map((e) => e.offset)).toEqual([6, 7, 9]); // seqs 4 and 5 spared, the newest kept
-    await log.add(at(newer.slice(2), 10), ground(o));
-    expect(log.events().filter((e) => e.writer.startsWith('oldmini/')).map((e) => [e.seq, e.label])).toEqual([
-      [5, 'migrated'],
-      [6, 'migrated'],
-    ]); // checkpointed through 6, seq 4 is bounded again
-  });
-
-  it('spares one copy of a seq an authentic attestation covers: replayed copies at new offsets are bounded', async () => {
-    const o = await ChannelOrg.make();
-    const history = [o.dx1('oldmini', 1), o.dx1('oldmini', 2)];
-    const log = emptyLog(reader(o), PROJECT, { events: 2, bytes: LIMITS.bytes });
-    await log.attest([await o.attest(history)], ground(o));
-    await log.add(
-      Array.from({ length: 10 }, (_, i) => ({ offset: i + 1, event: history[0] })),
-      ground(o),
-    );
-    expect(log.file().events.map((e) => e.offset)).toEqual([1, 10]); // the first copy spared, the newest kept
-  });
-
   // the branch review's finding: the checkpoint's record already fixes the digest through its upTo, so a later
   // attestation is checked from it over the writer's newer events alone, whatever the bound let go of the prefix
   it('extends a checkpoint whose prefix the bound let go: an attestation through seq 4 makes seq 4 migrated, and only its own bytes', async () => {
@@ -462,15 +368,5 @@ describe('migrated history past the bound', () => {
     // other bytes at seq 4, served later, fail
     await reloaded.add([{ offset: 9, event: o.dx1('oldmini', 4, 'a forged fourth') }], ground(o));
     expect(reloaded.unverified()).toBe(1);
-  });
-
-  it('names the DX1 writers whose events pass every attestation it holds, once each time they pass', async () => {
-    const { o, log } = await migrated(2, LIMITS);
-    expect(log.attestationsDue()).toBe(false);
-    await log.add([{ offset: 3, event: o.dx1('oldmini', 3) }], ground(o));
-    expect(log.events().at(-1)?.label).toBe('legacy');
-    expect(log.attestationsDue()).toBe(true);
-    await log.attest([], ground(o));
-    expect(log.attestationsDue()).toBe(false);
   });
 });

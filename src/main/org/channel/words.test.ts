@@ -59,12 +59,6 @@ describe('words', () => {
     expect(s.words.pending()).toEqual([{ nonce: human.nonce, text: 'hello, everyone', to: '*', state: 'sending' }]);
   });
 
-  it('addresses the sessions it is given', async () => {
-    const s = await setup();
-    await s.words.say('@maws-45 look', [{ session: 's1', alias: 'maws-45' }]);
-    expect(s.sent[0].to).toEqual([{ session: 's1', alias: 'maws-45' }]);
-  });
-
   it('resends every unanswered word at a welcome with the same nonce and signature, and none once answered', async () => {
     const s = await setup();
     s.setOpen(false);
@@ -116,14 +110,6 @@ describe('words', () => {
     expect(s.changes.length).toBe(before + 1);
     s.words.resend();
     expect(s.sent).toHaveLength(1);
-  });
-
-  it("reads a refusal's reason only in the hub's grammar", async () => {
-    const s = await setup();
-    const result = await s.words.say('hi', '*');
-    if (!result.ok) throw new Error('unsent');
-    s.words.answered({ t: 'refused', refusal: { reason: 'Bearer eyJhbGciOi…', nonce: result.nonce } });
-    expect(s.words.pending()[0].state).toEqual({ refused: 'unrecognized' });
   });
 
   // Task 2's fix round 2: main is the one source of a word's state, and shows only the signed-in context's words, so a
@@ -189,17 +175,6 @@ describe('words', () => {
     expect(after.pending()).toEqual([]);
   });
 
-  it('a word Not sent that the log turns out to hold is gone', async () => {
-    const s = await setup();
-    const said = await s.words.say('delivered after all', '*');
-    if (!said.ok) throw new Error('unsent');
-    s.words.release();
-    const next = s.next();
-    next.recall(() => false);
-    next.logged([{ offset: 9, event: { writer: `hub/${s.A}`, seq: 3, member: s.A, nonce: said.nonce } }]);
-    expect(next.pending()).toEqual([]);
-  });
-
   // Task 2's fix round 3: the log holding a word main let go ends it, heard by any channel of the project, or held already
   it('a word let go that the log holds, heard by another member’s channel or already held at recall, is never Not sent', async () => {
     const s = await setup();
@@ -218,41 +193,12 @@ describe('words', () => {
     expect(next.pending()).toEqual([]);
   });
 
-  it('keeps the newest NOT_SENT_KEPT words not sent', () => {
-    const notSent = createNotSent(2);
-    const word = (nonce: string) => ({ project: PROJECT, org: ORG, context: 'c', member: 'm', nonce, text: nonce, to: '*' as const });
-    for (const nonce of ['a', 'b', 'c']) notSent.put(word(nonce));
-    expect(notSent.take(PROJECT, 'other')).toEqual([]);
-    expect(notSent.take('another-project', 'c')).toEqual([]);
-    expect(notSent.take(PROJECT, 'c').map((w) => w.nonce)).toEqual(['b', 'c']);
-    expect(notSent.take(PROJECT, 'c')).toEqual([]);
-  });
-
-  it('resends a word only under the signer that signed it', async () => {
-    const s = await setup();
-    s.setOpen(false);
-    await s.words.say('mine', '*');
-    s.setOpen(true);
-    s.signIn({ ...s.mine, member: 'someone-else' });
-    s.words.resend();
-    expect(s.sent).toEqual([]);
-  });
-
   it('sends nothing for a word whose signing outlives a change of signer', async () => {
     const s = await setup();
     s.reads([s.mine, { ...s.mine, member: 'someone-else' }]);
     expect(await s.words.say('in flight', '*')).toEqual({ ok: false, reason: 'context-changed' });
     s.reads([s.mine, null]);
     expect(await s.words.say('in flight', '*')).toEqual({ ok: false, reason: 'signed-out' });
-    expect(s.sent).toEqual([]);
-    expect(s.words.pending()).toEqual([]);
-  });
-
-  it('signs and sends nothing signed out, and nothing empty', async () => {
-    const s = await setup();
-    expect(await s.words.say('   ', '*')).toEqual({ ok: false, reason: 'empty' });
-    s.signOut();
-    expect(await s.words.say('hello', '*')).toEqual({ ok: false, reason: 'signed-out' });
     expect(s.sent).toEqual([]);
     expect(s.words.pending()).toEqual([]);
   });

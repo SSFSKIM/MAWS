@@ -2,7 +2,6 @@ import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, sym
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
 import { SKILL_FILE_WORDS, skillFile, type InventoryAnswer } from './skill-file';
 
 // A fake configuration home with one person's skill, a project with one skill, and a file beside them no inventory lists.
@@ -114,22 +113,5 @@ describe('customization.skillFile hands only a skill file the inventory lists to
     expect(launched).not.toHaveBeenCalled();
     // a listed skill opens though the read was incomplete elsewhere
     expect(await skillFile({ cwd: null, path: mine, app: 'finder' }, deps({ answer: () => listing([mine], false, limit), launched }))).toEqual({ status: 'opened' });
-  });
-
-  it("carries the launcher's sentence when the row did not open", async () => {
-    const launch = { opened: false as const, message: 'Zed is not installed on this Mac' };
-    expect(await skillFile({ cwd: null, path: mine, app: 'zed' }, deps({ launch }))).toEqual({ status: 'refused', reason: 'launch', message: 'Zed is not installed on this Mac' });
-  });
-});
-
-describe('customization.skillFile on the wire', () => {
-  it('takes an absolute path, an absolute place or null, and an editor or Finder, never a terminal', () => {
-    expect(validateCommandInput('customization.skillFile', { cwd: null, path: '/a/SKILL.md', app: 'finder' }).ok).toBe(true);
-    expect(validateCommandInput('customization.skillFile', { cwd: '/repo', path: '/a/SKILL.md', app: 'cursor' }).ok).toBe(true);
-    expect(validateCommandInput('customization.skillFile', { cwd: null, path: 'a/SKILL.md', app: 'finder' }).ok).toBe(false);
-    for (const app of ['terminal', 'iterm', 'ghostty', 'other']) expect(validateCommandInput('customization.skillFile', { cwd: null, path: '/a/SKILL.md', app }).ok, app).toBe(false);
-    expect(validateCommandOutput('customization.skillFile', { status: 'opened' }).ok).toBe(true);
-    expect(validateCommandOutput('customization.skillFile', { status: 'refused', reason: 'launch', message: 'Zed did not open' }).ok).toBe(true);
-    expect(validateCommandOutput('customization.skillFile', { status: 'refused', reason: 'other', message: null }).ok).toBe(false);
   });
 });

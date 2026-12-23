@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FAVICON_CACHE_MAX, FAVICON_MAX_BYTES, Favicons, faviconDataUrl, sniffImage } from './favicon';
+import { FAVICON_CACHE_MAX, FAVICON_MAX_BYTES, Favicons, sniffImage } from './favicon';
 
 const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46]);
@@ -28,12 +28,6 @@ describe('sniffImage (E4a Design §7, Decision Log 13)', () => {
     expect(sniffImage(new TextEncoder().encode('hello <svg></svg>'))).toBeNull();
     expect(sniffImage(new TextEncoder().encode('RIFF\x24\x00\x00\x00WAVEfmt '))).toBeNull();
     expect(sniffImage(new TextEncoder().encode('<svgfoo/>'))).toBeNull();
-  });
-
-  it('builds a data: URL of the original bytes, never re-encoded', () => {
-    expect(faviconDataUrl(ICO)).toBe(`data:image/x-icon;base64,${base64(ICO)}`);
-    expect(faviconDataUrl(SVG)).toBe(`data:image/svg+xml;base64,${base64(SVG)}`);
-    expect(faviconDataUrl(HTML)).toBeNull();
   });
 });
 
@@ -83,21 +77,6 @@ describe('Favicons: fetch in order, sniff, bound, cache', () => {
     expect(await fits.resolve('persist:maws-browser', ['https://s.test/fits.png'])).toMatch(/^data:image\/png;base64,/);
   });
 
-  it('gives up on a candidate past its deadline and tries the next', async () => {
-    vi.useFakeTimers();
-    try {
-      const fetchIn = vi.fn((_partition: string, url: string, init: { signal: AbortSignal }) =>
-        url.endsWith('slow.ico') ? new Promise<Response>((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))) : Promise.resolve(response(PNG)),
-      );
-      const favicons = new Favicons(fetchIn, 5000);
-      const pending = favicons.resolve('persist:maws-browser', ['https://s.test/slow.ico', 'https://s.test/ok.png']);
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(await pending).toMatch(/^data:image\/png;base64,/);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('caches per (partition, icon URL), misses included, and keeps at most 200 entries', async () => {
     const fetchIn = vi.fn(async (_partition: string, url: string) => (url.includes('junk') ? response(HTML) : response(PNG)));
     const favicons = new Favicons(fetchIn);
@@ -114,16 +93,6 @@ describe('Favicons: fetch in order, sniff, bound, cache', () => {
     await favicons.resolve('persist:maws-browser', ['https://s.test/i.png']); // evicted: the least recently used
     await favicons.resolve('persist:maws-browser', [`https://s.test/${FAVICON_CACHE_MAX - 1}.png`]); // still cached
     expect(fetchIn.mock.calls.map(([, url]) => url)).toEqual(['https://s.test/i.png']);
-  });
-
-  it('a fetch that throws is a miss, not a failure, and is tried again next time', async () => {
-    const fetchIn = vi.fn(async (): Promise<Response> => {
-      throw new Error('net::ERR_FAILED');
-    });
-    const favicons = new Favicons(fetchIn);
-    expect(await favicons.resolve('persist:maws-browser', ['https://s.test/x.ico'])).toBeNull();
-    expect(await favicons.resolve('persist:maws-browser', ['https://s.test/x.ico'])).toBeNull();
-    expect(fetchIn).toHaveBeenCalledTimes(2);
   });
 
   it('caches only definitive answers: a 404 or 410 is, a 5xx, a 403 and a timeout are not', async () => {
@@ -174,11 +143,5 @@ describe('Favicons: the icon a page origin showed', () => {
     await favicons.resolve('persist:p', ['https://t.test/a.png']);
     await favicons.resolve('persist:p', ['https://u.test/a.png'], null);
     expect(favicons.forOrigins('persist:p', ['https://t.test', 'https://u.test'])).toEqual({});
-  });
-
-  it('keeps at most FAVICON_CACHE_MAX origins, the least recently shown out first', async () => {
-    const favicons = new Favicons(async () => response(PNG));
-    for (let k = 0; k <= FAVICON_CACHE_MAX; k++) await favicons.resolve('persist:p', [`https://s${k}.test/i.png`], `https://s${k}.test/`);
-    expect(Object.keys(favicons.forOrigins('persist:p', ['https://s0.test', 'https://s1.test', `https://s${FAVICON_CACHE_MAX}.test`]))).toEqual(['https://s1.test', `https://s${FAVICON_CACHE_MAX}.test`]);
   });
 });

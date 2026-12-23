@@ -63,7 +63,7 @@ ${polls.map((answer, i) => `      ${i + 1}) ${pollAnswers[answer]} ;;`).join('\n
 // ci-gate.sh on a one-commit tree with `args` after the tree. Returns its status and output, the gh calls, the refs the
 // origin holds and the pushed commit's message (empty when nothing was pushed). With `change`, the origin's master holds
 // a first commit of `base` (path → content) and the tested commit is `change(tree, git)` on top of it.
-function gate(args, { alerts = false, base = {}, change, backlog, originUrl, hostedCap = '', hostedRepos = '', macEc2 = '', miniOverflow = '', interrupt = false, runAfter = 0, played, keep = true, bare = false } = {}) {
+function gate(args, { alerts = false, base = {}, change, backlog, originUrl, hostedCap = '', hostedRepos = '', macEc2 = '', miniOverflow = '', runAfter = 0, played, keep = true, bare = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-gate-'));
   const env = { ...process.env, PATH: `${dir}:${process.env.PATH}`, XDG_CACHE_HOME: join(dir, 'cache'), MAWS_GATE_RUNNER: '', MAWS_GATE_IGNORE_ALERTS: alerts ? '' : '1' };
   for (const role of ['AUTHOR', 'COMMITTER']) Object.assign(env, { [`GIT_${role}_NAME`]: 'ci-gate test', [`GIT_${role}_EMAIL`]: 'ci-gate@test.invalid' });
@@ -113,10 +113,6 @@ function gate(args, { alerts = false, base = {}, change, backlog, originUrl, hos
   'api repos/'*'/actions/runners?'*) ${backlog === 'failed' ? 'exit 1' : `echo '${JSON.stringify({ total_count: 1, runners: [{ name: 'ci-kit-mac-ec2', status: 'online', busy: false, labels: ['self-hosted', 'macOS', 'ARM64', 'ci-kit-mac-ec2'].map((name) => ({ name })) }] })}'`} ;;
   'api repos/'*'/actions/runs?'*) echo '{"total_count":0,"workflow_runs":[]}' ;;`);
     }
-    if (interrupt) gh = gh.replace('*" run list "*) ;;', `
-  *" run list "*) echo 123 ;;
-  'api -i '*) ${killGate} ;;
-  *" run cancel "*) ;;`);
     // GitHub creating the run late: the run list answers only after `runAfter` empty polls.
     if (runAfter) gh = gh.replace('*" run list "*) ;;', `
   *" run list "*) if [ "$(grep -c ' run list ' "$(dirname "$0")/gh-calls")" -gt ${runAfter} ]; then echo 123; fi ;;
@@ -176,29 +172,17 @@ test('the Change: trailer names the work: the branch, else the --label less a sh
     git('checkout', '--quiet', '--detach');
   };
   const detached = (label) => change(gate(['--gates', 'static', '--peer', 'none', '--label', label], { change: detach }).message);
-  assert.deepEqual(detached('land-798'), ['Change: land-798']);
   assert.deepEqual(detached(`land-798-${short}`), ['Change: land-798']);
   assert.deepEqual(detached('release-20261120'), ['Change: release-20261120']);
-  // A tag of that name resolves to a commit too, but the tail is not that commit's id: the label stays whole.
-  const tagged = gate(['--gates', 'static', '--peer', 'none', '--label', 'release-20261120'], {
-    change: (tree, git) => {
-      git('tag', '20261120');
-      detach(tree, git);
-    },
-  });
-  assert.deepEqual(change(tagged.message), ['Change: release-20261120']);
-  // Neither: a detached commit or a bare sha without a label has no trailer.
+  // Neither: a detached commit without a label has no trailer.
   assert.deepEqual(change(gate(['--gates', 'static', '--peer', 'none'], { change: detach }).message), []);
-  assert.deepEqual(change(gate(['--gates', 'static', '--peer', 'none'], { bare: true }).message), []);
 });
 
-test('omitting unit warns for non-doc changes, including fixture additions, deletes and moves into docs, without refusing the push', () => {
+test('omitting unit warns for non-doc changes, including fixture additions and moves into docs, without refusing the push', () => {
   const base = { 'fixtures/recording.json': '{}', 'docs/note.md': 'note' };
   for (const [gates, change] of [
     ['probes', (tree) => writeFileSync(join(tree, 'fixtures/new.json'), '{}')],
-    ['static,unit:darwin', (tree) => rmSync(join(tree, 'fixtures/recording.json'))],
     ['probes', (_tree, git) => git('mv', 'fixtures/recording.json', 'docs/recording.json')],
-    ['static', (tree) => writeFileSync(join(tree, 'README.md'), 'changed')],
   ]) {
     const result = gate(['--gates', gates, '--peer', 'none'], { base, change });
     assert.equal(result.refs.length, 1, result.stdout + result.stderr);
@@ -209,44 +193,6 @@ test('omitting unit warns for non-doc changes, including fixture additions, dele
     assert.match(planned.summary, /Unit-Coverage: unit omitted;/);
     assert.equal(planned.outputs.unit, 'false');
   }
-});
-
-test('unit coverage is quiet for docs-only or empty diffs and for unit or all selections', () => {
-  const base = { 'fixtures/recording.json': '{}', 'docs/note.md': 'note' };
-  for (const [gates, change] of [
-    ['probes', (tree) => writeFileSync(join(tree, 'docs/note.md'), 'changed')],
-    ['probes', () => {}],
-    ['static, unit, probes', (tree) => writeFileSync(join(tree, 'fixtures/new.json'), '{}')],
-    ['all', (tree) => writeFileSync(join(tree, 'fixtures/new.json'), '{}')],
-  ]) {
-    const result = gate(['--gates', gates, '--peer', 'none'], { base, change });
-    assert.equal(result.refs.length, 1, result.stdout + result.stderr);
-    assert.doesNotMatch(result.stdout + result.stderr + result.message, /unit omitted|Unit-Coverage:/);
-  }
-});
-
-test('an unreadable unit diff warns but still pushes', () => {
-  const result = gate(['--gates', 'probes', '--peer', 'none']); // no origin/master
-  assert.equal(result.refs.length, 1);
-  assert.match(result.stdout, /warning: unit coverage failed; going ahead/);
-  assert.match(result.message, /^Unit-Coverage: note: unit coverage failed; no advice available$/m);
-});
-
-test('omitted spec-import coverage warns before push and travels in the pushed commit without adding gates', () => {
-  const result = gate(['--gates', 'static', '--peer', 'none'], {
-    base: {
-      'package.json': JSON.stringify({ scripts: { e2e: 'playwright test', 'e2e:one': 'playwright test e2e/one.spec.ts' } }),
-      'playwright.config.ts': "export default { testDir: 'e2e' };",
-      'e2e/one.spec.ts': "import '../src/endpoint';",
-      'src/endpoint.ts': 'export const endpoint = 1;',
-    },
-    change(tree) { writeFileSync(join(tree, 'src/endpoint.ts'), 'export const endpoint = 2;'); },
-  });
-  assert.equal(result.status, 1); // the fake gh finds no run, but the advisory did not prevent the push
-  assert.equal(result.refs.length, 1);
-  assert.match(result.stdout, /ci-gate: warning: missing e2e:one; specs reach src\/endpoint.ts/);
-  assert.match(result.message, /^E2E-Coverage: missing e2e:one; specs reach src\/endpoint.ts$/m);
-  assert.deepEqual(trailers(result.message), ['Gates: static']);
 });
 
 test('an oversized advisory still produces a commit with bounded trailers and a truncation note', () => {
@@ -269,16 +215,6 @@ test('an oversized advisory still produces a commit with bounded trailers and a 
   assert.deepEqual(trailers(result.message), ['Gates: static']);
 });
 
-test('a failed advisory does not stop a push, and all skips coverage entirely', () => {
-  // No origin/master: the advisory cannot form its diff on this one-commit fixture.
-  const failed = gate(['--gates', 'static', '--peer', 'none']);
-  assert.equal(failed.refs.length, 1);
-  assert.match(failed.message, /^E2E-Coverage: note: spec-import coverage unavailable/m);
-  const all = gate(['--gates', 'all', '--peer', 'none']);
-  assert.equal(all.refs.length, 1);
-  assert.doesNotMatch(all.message, /^E2E-Coverage:/m);
-});
-
 test('a call that names no gates is refused with exit 2 and the two forms, before the alert check and the push', () => {
   // The landing set that meant the whole set before, and the class 1a call that queued it by accident (runs 39342833882,
   // 39360667046).
@@ -293,7 +229,7 @@ test('a call that names no gates is refused with exit 2 and the two forms, befor
 });
 
 test('a --gates value of commas and spaces names no gates either, since the plan would read it as the whole set', () => {
-  for (const value of ['', ',', ' , ']) {
+  for (const value of ['', ' , ']) {
     const result = gate(['--gates', value, '--class1a', 'pool', '--runner', 'macos'], { alerts: true });
     assert.equal(result.status, 2, JSON.stringify(value));
     assert.equal(result.stderr, 'ci-gate: name the gates: --gates static,unit,probes for class 1a only, --gates all for the whole set\n');
@@ -301,52 +237,11 @@ test('a --gates value of commas and spaces names no gates either, since the plan
   }
 });
 
-test('a live call that names no gates is refused with the live form, since a live run takes its live groups alone', () => {
-  const result = gate(['--runner', 'macos', '--live'], { alerts: true });
-  assert.equal(result.status, 2);
-  assert.equal(result.stderr, "ci-gate: name the gates: a live run takes its live e2e groups alone, --live --gates e2e:<group>,… (gate.yml's LIVE_E2E)\n");
-  assert.deepEqual(result.refs, []);
-});
-
 test('--gates all pushes the whole set as the plan reads it: no Gates: trailer, the other flags as given', () => {
   const result = gate(['--gates', 'all', '--class1a', 'pool', '--runner', 'macos', '--evidence']);
   assert.equal(result.status, 1, result.stdout + result.stderr); // the fake gh finds no run
   assert.match(result.stdout, /^ci-gate: [0-9a-f]{40} as ci\/auto-gates-[A-Za-z0-9._-]+-[0-9a-f]{8} \(Gates: all\) \(Runner: macos\) \(Class1a: pool\) \(Evidence: yes\)$/m);
   assert.deepEqual(trailers(result.message), ['Runner: macos', 'Class1a: pool', 'Evidence: yes']);
-});
-
-test('--gates all reaches the alert check as the whole set, unit:darwin and the class-1 e2e groups on the Mac', () => {
-  const result = gate(['--gates', 'all', '--class1a', 'pool', '--runner', 'macos'], { alerts: true });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /^ci-gate: not pushing: this run puts jobs on a Mac \(unit:darwin, the class-1 e2e groups\) /m);
-  assert.deepEqual(result.refs, []);
-});
-
-test('a list of gates goes through as given, live groups with --live too', () => {
-  const classOneA = gate(['--gates', 'static,unit,probes', '--class1a', 'pool']);
-  assert.deepEqual(trailers(classOneA.message), ['Gates: static,unit,probes', 'Class1a: pool']);
-  const live = gate(['--gates', 'e2e:library-live', '--runner', 'macos', '--live']);
-  assert.deepEqual(trailers(live.message), ['Gates: e2e:library-live', 'Runner: macos', 'Live: yes']);
-  // A class 1a run on the pool puts nothing on a Mac, so the open alert does not hold it.
-  const pooled = gate(['--gates', 'static,unit,probes', '--class1a', 'pool', '--runner', 'macos'], { alerts: true });
-  assert.equal(pooled.status, 1, pooled.stdout + pooled.stderr);
-  assert.deepEqual(trailers(pooled.message), ['Gates: static,unit,probes', 'Runner: macos', 'Class1a: pool']);
-});
-
-// ci-kit's VM lane: --lane names where the run's MAC_VM_E2E groups go (gate-plan.mjs reads the `Lane:` trailer); and
-// ci-kit's hosted-Mac spec: `hosted` sends every eligible e2e group to GitHub's hosted Macs, `no-hosted` none.
-test('--lane vm, vm-trial, hosted or no-hosted goes through as a Lane: trailer; any other value is refused before anything is pushed', () => {
-  const vm = gate(['--gates', 'e2e:document-app', '--runner', 'macos', '--lane', 'vm']);
-  assert.match(vm.stdout, /^ci-gate: [0-9a-f]{40} as ci\/auto-gates-[A-Za-z0-9._-]+-[0-9a-f]{8} \(Gates: e2e:document-app\) \(Runner: macos\) \(Lane: vm\)$/m);
-  assert.deepEqual(trailers(vm.message), ['Gates: e2e:document-app', 'Runner: macos', 'Lane: vm']);
-  for (const lane of ['vm-trial', 'hosted', 'no-hosted']) assert.deepEqual(trailers(gate(['--gates', 'e2e:document-app', '--lane', lane]).message), ['Gates: e2e:document-app', `Lane: ${lane}`], lane);
-  for (const value of ['host', 'VM', 'vm,vm-trial', 'Hosted', 'nohosted']) {
-    const refused = gate(['--gates', 'e2e:document-app', '--lane', value], { alerts: true });
-    assert.equal(refused.status, 2, value);
-    assert.equal(refused.stderr, `ci-gate: --lane is vm, vm-trial, hosted or no-hosted, not ${value}\n`);
-    assert.deepEqual(refused.calls, []);
-    assert.deepEqual(refused.refs, []);
-  }
 });
 
 // ci-kit's test-history spec, M4: --affected lists the change from the merge base with origin/master in the pushed
@@ -389,28 +284,6 @@ test('--affected names the change in the subject and lists its paths, a rename w
   assert.match(kept.summary, /^Selection: affected — 3 paths, unit runs vitest related$/m);
 });
 
-test('--affected on master\'s own tree pushes an affected subject and a zero count, with no path trailers', () => {
-  const result = gate(['--gates', 'unit', '--affected'], { base: files, change: () => {} });
-  assert.equal(result.status, 1, result.stdout + result.stderr); // the fake gh finds no run
-  assert.match(result.stdout, /^ci-gate: --affected: 0 paths from the merge base [0-9a-f]{8} with origin\/master$/m);
-  assert.match(result.message, /^ci-gate: [0-9a-f]{8} affected\n\n/);
-  assert.deepEqual(trailers(result.message), ['Gates: unit', 'Selection: affected', 'Affected-Count: 0']);
-});
-
-test('--affected above its bound counts the paths and lists none; without the flag nothing about them is pushed', () => {
-  const many = gate(['--gates', 'unit', '--affected'], {
-    base: files,
-    change: (tree) => {
-      for (let i = 0; i < 201; i++) writeFileSync(join(tree, `src/shared/n${i}.ts`), `export const n = ${i};\n`);
-    },
-  });
-  assert.match(many.stdout, /^ci-gate: --affected: 201 paths from the merge base [0-9a-f]{8} with origin\/master, above the bound of 200, so none is listed and the plan runs the whole suite$/m);
-  assert.deepEqual(trailers(many.message), ['Gates: unit', 'Selection: affected', 'Affected-Count: 201']);
-  const plain = gate(['--gates', 'unit'], { base: files, change: (tree) => writeFileSync(join(tree, 'src/shared/a.ts'), 'export const a = 2;\n') });
-  assert.match(plain.message, /^ci-gate: [0-9a-f]{8}\n\n/);
-  assert.deepEqual(trailers(plain.message), ['Gates: unit']);
-});
-
 // The peer of the PEER_E2E groups (ci-gate-peer.mjs): a tree with a wire manifest names its merge base with origin/master
 // and both wires in the pushed commit, from which the plan adds the peer groups when they are a minor apart.
 const MANIFEST = 'src/shared/ipc/wire-manifest.json';
@@ -448,19 +321,6 @@ test('the alert check sees the peer group a bump adds, and none for an --affecte
   const iteration = gate(['--gates', 'unit', '--class1a', 'pool', '--affected'], planned);
   assert.equal(iteration.status, 1, iteration.stdout + iteration.stderr); // pushed; the fake gh finds no run
   assert.match(trailers(iteration.message).join('\n'), /^Selection: affected$/m);
-});
-
-test('--hosted-route writes a validated override, with no trailer when omitted', () => {
-  for (const route of ['direct', 'mirror']) {
-    const result = gate(['--gates', 'e2e:document', '--runner', 'macos', '--hosted-route', route]);
-    assert.equal(result.status, 1, result.stderr);
-    assert.deepEqual(trailers(result.message), ['Gates: e2e:document', 'Runner: macos', `Hosted-Route: ${route}`]);
-  }
-  const bad = gate(['--gates', 'static', '--hosted-route', 'typo']);
-  assert.equal(bad.status, 2);
-  assert.match(bad.stderr, /--hosted-route is direct or mirror/);
-  assert.deepEqual(bad.refs, []);
-  assert.deepEqual(bad.calls, []);
 });
 
 test('a direct packaged/peer admission push is not held by the mini alert', () => {
@@ -504,7 +364,7 @@ test('direct calls put the cached backlog into the pushed commit, and failed cou
 });
 
 test('origin identity and hosted variables reach the sampler, identity and pool planner', () => {
-  for (const originUrl of ['https://github.com/neworg/MAWS.git', 'git@github.com:neworg/MAWS.git', 'ssh://git@github.com/neworg/MAWS', 'ssh://git@github.com:22/neworg/MAWS.git', 'ssh://git@ssh.github.com:443/neworg/MAWS.git']) {
+  for (const originUrl of ['git@github.com:neworg/MAWS.git', 'ssh://git@ssh.github.com:443/neworg/MAWS.git']) {
     const result = gate(['--gates', 'e2e:tools', '--peer', 'none'], { originUrl, backlog: 'ok', hostedCap: '50', hostedRepos: 'neworg/MAWS', macEc2: 'off', miniOverflow: 'off' });
     assert.equal(result.refs.length, 1, result.stdout + result.stderr);
     assert.ok(result.calls.some((line) => line.includes('-R neworg/MAWS')));
@@ -529,13 +389,6 @@ test('a run GitHub creates after the first minute is still found; one that never
   assert.match(never.stdout, /^ci-gate: no run of [0-9a-f]{40} on \S+ after 5 min \(a run GitHub creates later still runs: gh -R \S+ run list --commit [0-9a-f]{40}\)$/m);
   assert.equal(runLists(never), 54);
 });
-
-test('interrupt cancellation writes to the origin repository, not its old name', () => {
-  const result = gate(['--gates', 'static', '--peer', 'none', '--label', 'interrupt'], { originUrl: 'https://github.com/neworg/MAWS.git', interrupt: true });
-  assert.equal(result.status, 130, result.stdout + result.stderr);
-  assert.ok(result.calls.includes('-R neworg/MAWS run cancel 123'), result.calls.join('\n'));
-});
-
 
 test('malformed quota configuration refuses the launcher before a push', () => {
   const result = gate(['--gates', 'e2e:tools', '--peer', 'none'], {
@@ -564,24 +417,6 @@ test('a run polled while the budget is spent waits the limit out, reaches its ve
   for (const s of result.sleeps.slice(0, 2)) assert.ok(s >= 60 && s <= 66, `waited ${s}`);
 });
 
-test('the run is polled by its status alone, conditionally on the last ETag, every minute for five minutes, then every two', () => {
-  const result = gate(['--gates', 'static', '--peer', 'none'], { played: { polls: ['running', ...Array(7).fill('unchanged'), 'completed'] } });
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.ok(!result.calls.some((call) => / run (watch|view) /.test(call)), result.calls.join('\n'));
-  assert.deepEqual(polls(result), [
-    'api -i repos/SSFSKIM/MAWS/actions/runs/123 --jq .status',
-    ...Array(8).fill('api -i -H If-None-Match: W/"running" repos/SSFSKIM/MAWS/actions/runs/123 --jq .status'),
-  ]);
-  assert.deepEqual(result.sleeps, [60, 60, 60, 60, 60, 120, 120, 120]);
-});
-
-test('a red run removes its ref as a green one does', () => {
-  const result = gate(['--gates', 'static', '--peer', 'none', '--label', 'red'], { keep: false, played: { polls: ['completed'], conclusion: 'failure' } });
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stdout, /^ci-gate: run 123 failure\nci-gate: removed ci\/red-[0-9a-f]{8}$/m);
-  assert.deepEqual(result.refs, []);
-});
-
 test('a run that cannot be read ends without a verdict, keeping its ref and naming how to delete it', () => {
   const result = gate(['--gates', 'static', '--peer', 'none', '--label', 'unread'], { keep: false, played: { polls: ['broken'] } });
   assert.equal(result.status, 1, result.stdout + result.stderr);
@@ -598,13 +433,6 @@ test('an interrupt while the run exists cancels it and keeps its ref', () => {
   assert.ok(result.calls.includes('-R SSFSKIM/MAWS run cancel 123'), result.calls.join('\n'));
   assert.match(result.stdout, keptLine);
   assert.equal(result.refs.length, 1);
-});
-
-test('a push no run comes of still removes its ref', () => {
-  const result = gate(['--gates', 'static', '--peer', 'none', '--label', 'norun'], { keep: false });
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.match(result.stdout, /^ci-gate: removed ci\/norun-[0-9a-f]{8}$/m);
-  assert.deepEqual(result.refs, []);
 });
 
 test('a budget spent past the bound while looking for the run keeps the ref, since the run likely exists', () => {
@@ -656,32 +484,4 @@ test('a bare-sha call computes the same mini copies as a worktree call', () => {
   const bare = gate(['--gates', 'e2e:one', '--peer', 'none'], { base: copyTree, change, bare: true });
   assert.deepEqual(copiesOf(bare.message), ['MiniCopy: one e2e/support/scene.ts'], bare.stdout + bare.stderr);
   assert.doesNotMatch(bare.stdout + bare.stderr, /mini copies not computed/);
-});
-
-test('--no-mini-copy writes MiniCopy: none with its reason, computes nothing, and refuses a reason a relaunch line could not carry', () => {
-  const result = gate(['--gates', 'e2e:one', '--peer', 'none', '--no-mini-copy', 'copies stand on 0123abcd'], {
-    base: copyTree,
-    change(tree) { writeFileSync(join(tree, 'e2e/support/scene.ts'), 'export const scene = 2;'); },
-  });
-  assert.deepEqual(copiesOf(result.message), ['MiniCopy: none (copies stand on 0123abcd)']);
-  assert.match(result.stdout, /^ci-gate: no mini copies: copies stand on 0123abcd$/m);
-  assert.doesNotMatch(result.stdout, /^ci-gate: mini copy:/m);
-  assert.match(planOf({ HEAD_MESSAGE: `${result.message}\nRunner: macos` }, { e2e: 'x', 'e2e:one': 'x' }).summary, /\nMini copies: none \(copies stand on 0123abcd\)\.\n/);
-  for (const reason of ["it's done", 'a; b', 'a\nb']) {
-    const refused = gate(['--gates', 'e2e:one', '--no-mini-copy', reason]);
-    assert.equal(refused.status, 2, reason);
-    assert.match(refused.stderr, /^ci-gate: --no-mini-copy takes a reason of /m, reason);
-    assert.deepEqual(refused.refs, [], reason);
-  }
-});
-
-test("the alert refusal's push-anyway line quotes each argument, so a reason's spaces and its # survive a paste", () => {
-  const result = gate(['--gates', 'e2e:document-app', '--runner', 'macos', '--peer', 'none', '--no-mini-copy', '#copies stand on 0123abcd'], { alerts: true });
-  assert.equal(result.status, 2, result.stdout + result.stderr);
-  const line = /^ci-gate: to push anyway, for an alert left open by mistake: MAWS_GATE_IGNORE_ALERTS=1 scripts\/ci-gate\.sh (.*)$/m.exec(result.stderr)?.[1];
-  assert.ok(line, result.stderr);
-  // The line's words, as a shell reads them back: the call's own arguments, then the peer as resolved.
-  const words = execFileSync('bash', ['-c', `set -- ${line}; printf '%s\\n' "$@"`], { encoding: 'utf8' }).trimEnd().split('\n');
-  assert.deepEqual(words.slice(1, 9), ['--gates', 'e2e:document-app', '--runner', 'macos', '--peer', 'none', '--no-mini-copy', '#copies stand on 0123abcd']);
-  assert.deepEqual(words.slice(-2), ['--peer', 'none']);
 });

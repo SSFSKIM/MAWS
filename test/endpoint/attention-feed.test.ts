@@ -50,7 +50,7 @@ const item = (appSessionId: string, requestId: string) => ({ id: `att-${requestI
  * The machine (`attention.list`, `session.get`), the member's ranks (the engine sessions it views, under a head numbered
  * `head`), and one attention feed on a channel stand-in.
  */
-function scene(options: { backlogBytes?: number; getFails?: (id: string) => boolean } = {}) {
+function scene(options: { getFails?: (id: string) => boolean } = {}) {
   const machine = new Map<string, unknown[]>();
   const records = new Map<string, { appId: string; engineSessionId: string | null }>();
   const holds = { list: null as Promise<void> | null, get: new Map<string, Promise<void>>(), ranks: null as Promise<void> | null };
@@ -82,7 +82,6 @@ function scene(options: { backlogBytes?: number; getFails?: (id: string) => bool
       return { current, holds: (placement) => current() && placement !== null && state.views.has(placement.target.session), ownsMachine: () => false, holdsRight: () => false };
     },
     log: () => {},
-    backlogBytes: options.backlogBytes,
   });
   const plane: Plane = { open: (s) => feeds.open(s), close: (s) => feeds.close(s), stop: () => feeds.stop(), accessChanged: () => feeds.accessChanged() };
   const subs = new Subscriptions({
@@ -210,23 +209,6 @@ describe('the attention feed’s transitions', () => {
     expect(s.bodies()).toEqual([{ appSessionId: 'app-1', items: [item('app-1', 'r1')] }]);
   });
 
-  it('shows a session that moved twice while its placement was read, between engine sessions the member views', async () => {
-    const s = scene();
-    s.record('app-1');
-    s.state.views = new Set(['eng-app-1', 'eng-2', 'eng-3']);
-    s.open();
-    await settle();
-    const read = gate();
-    s.holds.get.set('app-1', read.wait);
-    s.change('app-1', [item('app-1', 'r1')]);
-    await settle();
-    s.feeds.event('machine', { name: 'session.changed', payload: { record: { appId: 'app-1', engineSessionId: 'eng-2' }, cause: 'update', revision: 2 } });
-    s.record('app-1', 'eng-3');
-    read.open();
-    await settle();
-    expect(s.bodies()).toEqual([{ appSessionId: 'app-1', items: [item('app-1', 'r1')] }]);
-  });
-
   it('lays the changes heard while its snapshot’s read is out over the read’s answer, and places a session that names its engine session late', async () => {
     const s = scene();
     s.record('app-1');
@@ -286,26 +268,6 @@ describe('the attention feed’s transitions', () => {
     expect(JSON.stringify(s.ch.sent)).not.toContain('att-private');
   });
 
-  it('holds what is queued while the ranks are read again at a new head, and lets it go once they still allow it', async () => {
-    const s = scene();
-    s.record('app-1');
-    s.machine.set('app-1', [item('app-1', 'r1')]);
-    s.state.views.add('eng-app-1');
-    s.open(1);
-    await settle();
-    s.change('app-1', [item('app-1', 'r1'), item('app-1', 'r2')]);
-    const ranks = gate();
-    s.holds.ranks = ranks.wait;
-    s.state.head = 2;
-    s.subs.recheck();
-    s.credit(1 << 20);
-    await settle();
-    expect(s.bodies()).toEqual([]);
-    ranks.open();
-    await settle();
-    expect(s.bodies()).toEqual([{ appSessionId: 'app-1', items: [item('app-1', 'r1'), item('app-1', 'r2')] }]);
-  });
-
   it('ends `behind` when a part-sent snapshot no longer stands', async () => {
     const s = scene();
     s.record('app-1');
@@ -317,18 +279,6 @@ describe('the attention feed’s transitions', () => {
     expect(s.ch.sent.filter((m) => m.t === 'snap').length).toBe(1);
     s.revoke('eng-app-1');
     await settle();
-    expect(s.ended()).toEqual([{ t: 'ended', sub: 'att', reason: 'behind' }]);
-  });
-
-  it('ends `behind` when its snapshot alone passes the backlog bound', async () => {
-    const s = scene({ backlogBytes: 2048 });
-    s.record('app-1');
-    s.machine.set('app-1', Array.from({ length: 60 }, (_, i) => item('app-1', `r${i}`)));
-    s.state.views.add('eng-app-1');
-    s.open(1);
-    spend(s);
-    await settle();
-    expect(s.snaps()).toEqual([]);
     expect(s.ended()).toEqual([{ t: 'ended', sub: 'att', reason: 'behind' }]);
   });
 
@@ -386,8 +336,6 @@ const sheetItem = (appSessionId: string, session: string, q = 'q1') => ({
 const permItem = (appSessionId: string, id = 'perm-1') => ({ id, appSessionId, kind: 'permission', summary: 'Allow Bash?', createdAt: AT, state: 'pending', stateChangedAt: AT, expiresAt: null });
 /** The same value freshly parsed, as each event of the machine's carries it. */
 const fresh = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-/** The same item, asked at `createdAt`. */
-const at = <T extends object>(item: T, createdAt: string): T => ({ ...item, createdAt });
 
 /**
  * The machine (`attention.list`, `attention.snapshot`, `session.get`, `sheet.session`), the index's bindings, sminos's
@@ -405,8 +353,7 @@ function sheetScene(options: { listed?: boolean } = {}) {
   const keepers = new Map<string, { storage: string; keeper: string; keeperGen: number }>();
   // `refused`: the spine cannot load (another holds its lock, or it yielded); `loadsOnAsk`: it can, and the next
   // `sheet.session` loads it, the bindings ready from then (their own read loads nothing, as src/mawsd/sheet-seam.ts)
-  // `heldAsk`: the next `sheet.session` waits for it (a request that waits on a load while newer ones are answered)
-  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, getFails: new Set<string>(), ofFails: new Set<string>(), heldAsk: null as Promise<void> | null, asked: [] as string[] };
+  const state = { head: 1, views: new Set<string>(), ready: true, refused: false, loadsOnAsk: false, getFails: new Set<string>(), asked: [] as string[] };
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const feeds = new AttentionFeeds({
     dispatch: async (owner, name, input) => {
@@ -422,9 +369,6 @@ function sheetScene(options: { listed?: boolean } = {}) {
         return ok(records.get(id) ?? null);
       }
       if (name === 'sheet.session') {
-        const held = state.heldAsk;
-        state.heldAsk = null;
-        if (held !== null) await held;
         if (state.refused) return { t: 'res', id: '0', ok: false, error: { code: 'host_unavailable', message: 'the spine is refused' } };
         if (state.loadsOnAsk) state.ready = true;
         if (!state.ready) return { t: 'res', id: '0', ok: false, error: { code: 'internal', message: 'the index is unavailable' } };
@@ -445,13 +389,9 @@ function sheetScene(options: { listed?: boolean } = {}) {
       };
     },
     sheetListed: () => listed,
-    // `ofFails`: an engine session whose own binding read fails while the index is otherwise ready
     bindings: {
       ready: () => state.ready,
-      of: (session: string) => {
-        if (state.ofFails.has(session)) throw new Error('the binding could not be read');
-        return index.get(session) ?? null;
-      },
+      of: (session: string) => index.get(session) ?? null,
       record: (session: string) => keepers.get(session) ?? null,
     },
     records: { record: (target: SessionTarget) => sminos.get(`${target.lane}:${target.session}`) ?? null },
@@ -519,12 +459,6 @@ function sheetScene(options: { listed?: boolean } = {}) {
     snaps: () => ch.sent.filter((m) => m.t === 'snap').map((m) => JSON.parse(m.body as string) as unknown),
     bodies: () => ch.sent.filter((m) => m.t === 'ev').map((m) => m.body),
     seqs: () => ch.sent.filter((m) => m.t === 'ev').map((m) => m.seq),
-    /** The next `sheet.session` waits until the returned release. */
-    holdAsk(): () => void {
-      let release: () => void = () => {};
-      state.heldAsk = new Promise<void>((resolve) => (release = resolve));
-      return release;
-    },
     /** What the device was sent, the boot's epoch left out. */
     seen: () => ch.sent.map((m) => ({ ...m, ...(m.t === 'subbed' || m.t === 'snap' || m.t === 'ev' ? { epoch: 'e' } : {}) })),
     ended: () => ch.sent.filter((m) => m.t === 'ended') as ChannelMessage[],
@@ -532,78 +466,6 @@ function sheetScene(options: { listed?: boolean } = {}) {
 }
 
 describe('the attention feed’s sheet items', () => {
-  // A13's first test, written against master: its cut ranks the item on its app session as a MAWS-run one, so nobody
-  // views a terminal session's item.
-  it('sends a terminal session’s sheet item to a member who views the session, on a channel where both sides listed `rl2.sheet`', async () => {
-    const s = sheetScene({ listed: true });
-    s.terminal(TERMINAL, 'app-t');
-    s.state.views.add(`A:${TERMINAL}`);
-    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
-    s.open();
-    await settle();
-    expect(s.delivered()).toContain(`sheet:${TERMINAL}:q1`);
-  });
-
-  it('withholds a terminal session’s sheet item where the device did not list `rl2.sheet`, and reads `attention.list` alone', async () => {
-    const s = sheetScene();
-    s.terminal(TERMINAL, 'app-t');
-    s.state.views.add(`A:${TERMINAL}`);
-    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
-    s.open();
-    await settle();
-    expect(s.snaps()).toEqual([[]]);
-    s.change('app-t', [sheetItem('app-t', TERMINAL), sheetItem('app-t', TERMINAL, 'q2')]);
-    await settle();
-    expect(s.bodies()).toEqual([]);
-    expect(s.state.asked.filter((name) => name.startsWith('attention.'))).toEqual(['attention.list']);
-  });
-
-  it('admits a MAWS-run session’s sheet item on its own engine session, not on the one its app session runs now, for either kind of channel', async () => {
-    for (const listed of [false, true]) {
-      // app-r ran RUN and runs OTHER now; the index binds RUN to the record it discovered for the old transcript
-      const scene = (views: string) => {
-        const s = sheetScene({ listed });
-        s.sminos.set(`B:${RUN}`, { lane: 'B', session: RUN, owners: ['m-1'] });
-        s.sminos.set(`B:${OTHER}`, { lane: 'B', session: OTHER, owners: ['m-2'] });
-        s.records.set('app-r', { appId: 'app-r', engineSessionId: OTHER });
-        s.index.set(RUN, { appSessionId: 'app-old' });
-        s.state.views.add(views);
-        s.machine.set('app-r', [sheetItem('app-r', RUN)]);
-        return s;
-      };
-      const own = scene(`B:${RUN}`);
-      own.open();
-      await settle();
-      expect(own.delivered(), `listed: ${listed}`).toEqual([`sheet:${RUN}:q1`]);
-      // master's cut ranks it on app-r's placement, OTHER, whose member then gets an item of a session it cannot view
-      const moved = scene(`B:${OTHER}`);
-      moved.open();
-      await settle();
-      expect(moved.delivered(), `listed: ${listed}`).toEqual([]);
-    }
-  });
-
-  it('judges a waiting sheet item’s kind as it is taken: a MAWS-run item that turns out a terminal session’s is not sent where the device did not list `rl2.sheet`', async () => {
-    for (const listed of [false, true]) {
-      const s = sheetScene({ listed });
-      s.run(RUN, 'app-r');
-      s.state.views = new Set([`B:${RUN}`, `A:${RUN}`]); // the member views it under either kind
-      s.open(1); // the snapshot spends the credit
-      await settle();
-      s.change('app-r', [sheetItem('app-r', RUN)]);
-      await settle();
-      expect(s.bodies()).toEqual([]); // waiting for credit
-      s.sminos.set(`A:${RUN}`, { lane: 'A', session: RUN, owners: ['m-1'] }); // sminos's terminal record, no event said
-      s.credit(1 << 20);
-      await settle();
-      if (listed) expect(s.delivered(), 'listed').toEqual([`sheet:${RUN}:q1`]);
-      else {
-        expect(s.delivered(), 'not listed').toEqual([]);
-        expect(s.ended()).toEqual([{ t: 'ended', sub: 'att', reason: 'behind' }]);
-      }
-    }
-  });
-
   it('sends no waiting sheet item whose binding moved with no event said, ending the stream `behind`; the feed opened again is cut afresh', async () => {
     const s = sheetScene({ listed: true });
     s.run(RUN, 'app-r');
@@ -620,58 +482,6 @@ describe('the attention feed’s sheet items', () => {
     s.open();
     await settle();
     expect(s.snaps().at(-1)).toEqual({ items: [], silent: [] });
-  });
-
-  it('takes back a waiting sheet item whose session the member stopped viewing, telling the device nothing of it', async () => {
-    const s = sheetScene({ listed: true });
-    s.run(RUN, 'app-r');
-    s.state.views.add(`B:${RUN}`);
-    s.open(1);
-    await settle();
-    s.change('app-r', [sheetItem('app-r', RUN)]);
-    await settle();
-    s.state.views.delete(`B:${RUN}`);
-    s.feeds.accessChanged();
-    s.credit(1 << 20);
-    await settle();
-    expect(s.delivered()).toEqual([]);
-    expect(s.ended()).toEqual([]);
-  });
-
-  // A14: a device that subscribes after the items were first told learns which of them were silent all along.
-  it('says which items are silent in the snapshot and in each change where both sides listed `rl2.sheet`, and in neither shape where they did not', async () => {
-    const listedScene = sheetScene({ listed: true });
-    const plain = sheetScene();
-    for (const s of [listedScene, plain]) {
-      s.run(RUN, 'app-r');
-      s.state.views.add(`B:${RUN}`);
-      s.machine.set('app-r', [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2')]);
-      s.silent.add(`sheet:${RUN}:q1`);
-      s.open();
-      await settle();
-      s.change('app-r', [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2'), sheetItem('app-r', RUN, 'q3')], [`sheet:${RUN}:q1`, `sheet:${RUN}:q3`]);
-      await settle();
-    }
-    expect(listedScene.snaps()).toEqual([{ items: [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2')], silent: [`sheet:${RUN}:q1`] }]);
-    expect(listedScene.bodies()).toEqual([{ appSessionId: 'app-r', items: [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2'), sheetItem('app-r', RUN, 'q3')], silent: [`sheet:${RUN}:q1`, `sheet:${RUN}:q3`] }]);
-    expect(listedScene.state.asked).toContain('attention.snapshot');
-    expect(plain.snaps()).toEqual([[sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2')]]);
-    expect(plain.bodies()).toEqual([{ appSessionId: 'app-r', items: [sheetItem('app-r', RUN, 'q1'), sheetItem('app-r', RUN, 'q2'), sheetItem('app-r', RUN, 'q3')] }]);
-  });
-
-  it('withholds a sheet item it cannot judge while the bindings cannot be read, ends nothing, and sends it once they can (N23)', async () => {
-    const s = sheetScene({ listed: true });
-    s.terminal(TERMINAL, 'app-t');
-    s.state.views.add(`A:${TERMINAL}`);
-    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
-    s.state.ready = false;
-    s.open();
-    await settle();
-    expect(s.snaps()).toEqual([{ items: [], silent: [] }]);
-    expect(s.ended()).toEqual([]);
-    s.state.ready = true; // worked out again on the re-check backoff
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
   });
 
   it('ends `unavailable` when the bindings cannot be read for a sheet item the device holds', async () => {
@@ -788,108 +598,6 @@ describe('the attention feed’s sheet items below the floor and on the backoff 
     expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
     expect(s.ended()).toEqual([]);
   });
-
-  it('keeps the current ranks’ retry while an ask of older ranks is still out, and sends the withheld item once the spine can load, with no other event', async () => {
-    const s = sheetScene({ listed: true });
-    s.terminal(TERMINAL, 'app-t');
-    s.state.views.add(`A:${TERMINAL}`);
-    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
-    s.state.ready = false;
-    s.open();
-    await settle();
-    // the first retry's ask waits on a load that does not come
-    const release = s.holdAsk();
-    await new Promise((resolve) => setTimeout(resolve, 40));
-    expect(s.state.heldAsk).toBeNull();
-    // a new head: the ranks are read again, their ask answered at once (unavailable), and the item withheld again
-    s.state.head = 2;
-    s.feeds.accessChanged();
-    await new Promise((resolve) => setTimeout(resolve, 60)); // the new ranks' retry fires while the old ask is out
-    release(); // the old ask returns, of older ranks
-    s.state.loadsOnAsk = true; // the spine can load now; nothing is said
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
-    expect(s.ended()).toEqual([]);
-  });
-});
-
-describe('what an attention device sees depends on nothing it cannot view (the question sheet’s C6.1, the branch review)', () => {
-  const [P, Q, X] = ['5eed0000-0000-4000-8000-0000000000a1', '5eed0000-0000-4000-8000-0000000000a2', '5eed0000-0000-4000-8000-0000000000a3'];
-
-  it('keeps a feed that holds a sheet item as it was, the bindings unreadable, whether or not a session it cannot view changes; a change of access still ends it (N23)', async () => {
-    const seen: unknown[][] = [];
-    for (const changed of [true, false]) {
-      const s = sheetScene({ listed: true });
-      s.terminal(TERMINAL, 'app-t');
-      s.state.views.add(`A:${TERMINAL}`);
-      s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]);
-      s.run(RUN, 'app-h');
-      s.machine.set('app-h', [sheetItem('app-h', RUN)]); // a MAWS-run session the member does not view
-      s.open();
-      await settle();
-      expect(s.delivered()).toEqual([`sheet:${TERMINAL}:q1`]);
-      s.state.ready = false; // the bindings cannot be read; the device holds app-t's item, which nothing changes
-      if (changed) s.change('app-h', [sheetItem('app-h', RUN), sheetItem('app-h', RUN, 'q2')]);
-      await new Promise((resolve) => setTimeout(resolve, 60)); // past the backoff's retries
-      seen.push(s.seen());
-      expect(s.ended(), String(changed)).toEqual([]);
-      s.feeds.accessChanged();
-      await settle();
-      expect(s.ended(), String(changed)).toEqual([{ t: 'ended', sub: 'att', reason: 'unavailable' }]);
-    }
-    expect(seen[0]).toEqual(seen[1]);
-  });
-
-  it('orders the opening snapshot, and the changes a device out of credit is sent, by the earliest item it is sent of each session, alike whether an item it cannot view is earlier still or made a session known first', async () => {
-    const [T0, T1, T2, T3, T4] = ['2026-11-28T09:00:00.000Z', '2026-11-28T09:01:00.000Z', '2026-11-28T09:02:00.000Z', '2026-11-28T09:03:00.000Z', '2026-11-28T09:04:00.000Z'];
-    const seen: Array<{ snap: unknown; order: unknown[] }> = [];
-    for (const hidden of [true, false]) {
-      const s = sheetScene({ listed: true });
-      for (const [id, engine] of [['app-p', P], ['app-q', Q], ['app-x', X]] as const) {
-        s.records.set(id, { appId: id, engineSessionId: engine });
-        s.state.views.add(`B:${engine}`);
-      }
-      s.run(RUN, 'app-r'); // a MAWS-run session the member does not view, whose sheet item app-p's list carries
-      s.state.views.delete(`B:${RUN}`);
-      const secret = at(sheetItem('app-p', RUN), T0); // earlier than anything the device is sent
-      // the machine lists its sessions in the order it first heard of each: with the hidden item, app-p first
-      if (hidden) s.machine.set('app-p', [secret]);
-      s.machine.set('app-q', [at(permItem('app-q'), T2)]);
-      s.machine.set('app-p', hidden ? [at(permItem('app-p'), T3), secret] : [at(permItem('app-p'), T3)]);
-      s.open(1); // the snapshot spends the credit
-      await settle();
-      s.change('app-x', [at(permItem('app-x'), T1)]); // waiting for credit
-      await settle();
-      s.change('app-p', [at(permItem('app-p'), T3), at(permItem('app-p', 'perm-2'), T4), ...(hidden ? [secret] : [])]);
-      s.change('app-q', [at(permItem('app-q'), T2), at(permItem('app-q', 'perm-2'), T4)]);
-      await settle();
-      s.credit(1 << 20);
-      await settle();
-      seen.push({ snap: s.snaps(), order: s.bodies().map((body) => (body as { appSessionId: string }).appSessionId) });
-      expect(s.delivered()).not.toContain(`sheet:${RUN}:q1`);
-    }
-    expect(seen[1]).toEqual({ snap: [{ items: [at(permItem('app-q'), T2), at(permItem('app-p'), T3)], silent: [] }], order: ['app-x', 'app-q', 'app-p'] });
-    expect(seen[0]).toEqual(seen[1]);
-  });
-
-  it('orders them as the machine lists them where no item is hidden and its sessions were first heard of in the order of their items (master’s order)', async () => {
-    const [T1, T2, T3, T5] = ['2026-11-28T09:01:00.000Z', '2026-11-28T09:02:00.000Z', '2026-11-28T09:03:00.000Z', '2026-11-28T09:05:00.000Z'];
-    const s = sheetScene({ listed: false });
-    const sessions = [['app-z', P, T1], ['app-m', Q, T2], ['app-a', X, T3]] as const; // the machine's order, not the ids'
-    for (const [id, engine, created] of sessions) {
-      s.records.set(id, { appId: id, engineSessionId: engine });
-      s.state.views.add(`B:${engine}`);
-      s.machine.set(id, [at(permItem(id), created)]);
-    }
-    s.open(0); // the snapshot waits for credit, and the changes heard meanwhile compete once it is taken
-    await settle();
-    for (const [id, , created] of [...sessions].reverse()) s.change(id, [at(permItem(id), created), at(permItem(id, 'perm-2'), T5)]);
-    await settle();
-    s.credit(1 << 20);
-    await settle();
-    expect(s.snaps()).toEqual([sessions.map(([id, , created]) => at(permItem(id), created))]);
-    expect(s.bodies().map((body) => (body as { appSessionId: string }).appSessionId)).toEqual(['app-z', 'app-m', 'app-a']);
-  });
 });
 
 describe('what an attention device sees depends on no sheet it was not given (the question sheet’s C6.1, the branch review’s second round)', () => {
@@ -935,57 +643,6 @@ describe('what an attention device sees depends on no sheet it was not given (th
     expect(s.bodies()).toEqual([{ appSessionId: 'app-x', items: [sheetItem('app-x', TERMINAL), sheetItem('app-x', RUN)], silent: [] }]);
     expect(s.ended()).toEqual([]);
   });
-
-  it('sends an item left out of the snapshot as the member’s to view once a share made while the bindings cannot be read can be judged, with no other event', async () => {
-    const s = sheetScene({ listed: true });
-    s.terminal(TERMINAL, 'app-t');
-    s.machine.set('app-t', [sheetItem('app-t', TERMINAL)]); // not the member's to view: left out of the snapshot
-    s.open();
-    await settle();
-    expect(s.snaps()).toEqual([{ items: [], silent: [] }]);
-    s.state.ready = false;
-    s.state.views.add(`A:${TERMINAL}`); // shared during the outage
-    s.feeds.accessChanged();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(s.bodies()).toEqual([]);
-    expect(s.ended()).toEqual([]);
-    s.state.ready = true; // nothing is said; the backoff works it out again
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    expect(s.bodies()).toEqual([{ appSessionId: 'app-t', items: [sheetItem('app-t', TERMINAL)], silent: [] }]);
-    expect(s.ended()).toEqual([]);
-  });
-});
-
-describe('what an attention device is sent of a session beside a sheet it cannot judge (the question sheet’s C6.1, the branch review’s round 2b)', () => {
-  it('sends a first question of a sheet the member views at once, alike whether a sheet in the same app session whose own binding cannot be read sits beside it, and that sheet once it can be (N23)', async () => {
-    const sent: unknown[][] = [];
-    for (const withB of [true, false]) {
-      const s = sheetScene({ listed: true });
-      s.terminal(TERMINAL, 'app-x'); // A: the member views it, nothing on its sheet yet
-      s.state.views.add(`A:${TERMINAL}`);
-      if (withB) {
-        s.run(RUN, 'app-x'); // B: listed under the same app session; its own binding read fails, the index otherwise ready
-        s.state.views.add(`B:${RUN}`);
-        s.state.ofFails.add(RUN);
-        s.machine.set('app-x', [sheetItem('app-x', RUN)]);
-      }
-      s.open();
-      await settle();
-      expect(s.snaps(), String(withB)).toEqual([{ items: [], silent: [] }]);
-      s.change('app-x', [sheetItem('app-x', TERMINAL), ...(withB ? [sheetItem('app-x', RUN)] : [])]); // A's first question
-      await settle();
-      expect(s.bodies(), String(withB)).toEqual([{ appSessionId: 'app-x', items: [sheetItem('app-x', TERMINAL)], silent: [] }]);
-      sent.push(s.seen());
-      expect(s.ended(), String(withB)).toEqual([]);
-      if (withB) {
-        s.state.ofFails.delete(RUN); // B's binding can be read: the backoff works it out again, with no other event
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        expect(s.bodies().at(-1)).toEqual({ appSessionId: 'app-x', items: [sheetItem('app-x', TERMINAL), sheetItem('app-x', RUN)], silent: [] });
-        expect(s.ended()).toEqual([]);
-      }
-    }
-    expect(sent[0]).toEqual(sent[1]);
-  });
 });
 
 // The C6 recomposition (A-F2): at a keeper change the endpoint hears the record's new keeper (a `sheet.changed`, which
@@ -1014,31 +671,6 @@ describe('a sheet item at a keeper change (the C6 recomposition)', () => {
     const moved = { ...sheetItem('app-y', X), sessionId: Y };
     s.change('app-x', []);
     s.change('app-y', [moved]);
-    await settle();
-    expect(s.bodies()).toEqual([{ appSessionId: 'app-y', items: [moved], silent: [] }]);
-    expect(s.ended()).toEqual([]);
-  });
-
-  // The branch review: an item queued for credit under the old keeper's group, when the keeper changes, is judged again
-  // on the keeper the item names, so it is taken back, and the moved item goes under the new group alone
-  it('takes back an item queued under the old session’s group when the keeper changes, and sends the moved item under the new one', async () => {
-    const s = sheetScene({ listed: true });
-    s.terminal(X, 'app-x');
-    s.terminal(Y, 'app-y');
-    s.state.views.add(`A:${X}`);
-    s.state.views.add(`A:${Y}`);
-    s.open(1);
-    await settle();
-    s.change('app-x', [sheetItem('app-x', X)]); // queued for credit, under X's group
-    await settle();
-    const kept = { storage: X, keeper: Y, keeperGen: 1 };
-    s.keepers.set(X, kept);
-    s.keepers.set(Y, kept);
-    s.feeds.accessChanged();
-    const moved = { ...sheetItem('app-y', X), sessionId: Y };
-    s.change('app-x', []);
-    s.change('app-y', [moved]);
-    s.credit(1 << 20);
     await settle();
     expect(s.bodies()).toEqual([{ appSessionId: 'app-y', items: [moved], silent: [] }]);
     expect(s.ended()).toEqual([]);

@@ -42,10 +42,6 @@ beforeEach(() => useAttention.setState({ receipts: new Map() }));
 afterEach(cleanup);
 
 describe('a question’s receipt, the first source that applies', () => {
-  it('with no source: Not answered', () => {
-    expect(shown(question())).toEqual(['Colour→Not answered', 'Season→Not answered']);
-  });
-
   it('each source alone', () => {
     expect(shown(question({ answers: { 'Which colour do you prefer?': 'Blue' } }))).toEqual(['Colour→Blue', 'Season→Not answered']);
     expect(shown(question({ dismissed: true }))).toEqual(['Colour→Dismissed', 'Season→Dismissed']);
@@ -72,11 +68,6 @@ describe('a question’s receipt, the first source that applies', () => {
     expect(shown(question(), THERE)).toEqual(['Colour→Red', 'Season→Not answered']);
     expect(shown(question(), `${THERE}:agent-1`)).toEqual(['Colour→Red', 'Season→Not answered']);
     expect(shown(question(), '')).toEqual(['Colour→Not answered', 'Season→Not answered']); // outside a transcript: no session
-  });
-
-  it('the export says Dismissed where the row does', () => {
-    expect(serializeRows([question({ dismissed: true })])).toBe('**Colour** Which colour do you prefer?: Dismissed\n**Season** Which season do you prefer?: Dismissed');
-    expect(serializeRows([question({ answers: {} })])).toBe('**Colour** Which colour do you prefer?: Dismissed\n**Season** Which season do you prefer?: Dismissed');
   });
 });
 

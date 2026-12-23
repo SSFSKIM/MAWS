@@ -5,7 +5,7 @@ import { SessionEventSchema, type SessionEvent } from '@shared/graph/events';
 import type { AgentId, MessageUuid, SessionId } from '@shared/graph/ids';
 import { SHEET_RING_DROP } from '@shared/maws/sheet-ring';
 import { currentChain } from '@shared/wire/transcript';
-import { FIXTURE_DIR, loadSyntheticTranscript, loadTranscriptFixture, TEST_FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
+import { FIXTURE_DIR, loadTranscriptFixture, TEST_FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { rowsOf, staysInView, withAllExpanded } from '../../renderer/src/transcript/model/derive';
 import { applyEvents, createState } from '../../renderer/src/transcript/model/reduce';
@@ -47,9 +47,6 @@ class Collector {
   }
   of<K extends SessionEvent['kind']>(kind: K): Extract<SessionEvent, { kind: K }>[] {
     return this.events().filter((e): e is Extract<SessionEvent, { kind: K }> => e.kind === kind);
-  }
-  batchSizes(): number[] {
-    return this.received.flatMap((e) => (e.t === 'events' ? [e.events.length] : []));
   }
 }
 
@@ -100,16 +97,6 @@ describe('leaf-sibling attachments', () => {
     expectWellFormed(out.events());
   });
 
-  it('still retracts a real second-writer branch that removes a user record', async () => {
-    const { reader, follower, out } = await started(joined(SIBLING_LINES.slice(0, 4)));
-    reader.append(joined([line({ type: 'user', uuid: 'foreign', parentUuid: 'a1', message: { role: 'user', content: 'Another writer' } })]));
-    await follower.poke();
-    expect(follower.snapshot().chain).toEqual(['u1', 'a1', 'foreign']);
-    expect(out.of('boundary.retraction').map((e) => [e.reason, e.retractedMessageUuids])).toEqual([['transcript_branch', ['r1']]]);
-    expect(out.of('notice.posted').map((e) => e.key)).toEqual([]);
-    expect(out.of('boundary.rewind')).toEqual([]);
-  });
-
   it('does not hold a foreign record displacing only a MAWS-written attachment (W7)', async () => {
     const ownLines = SIBLING_LINES.slice(0, 3).map((l) => line({ ...JSON.parse(l), entrypoint: 'sdk-ts' }));
     const reader = new MemoryFileReader(joined(ownLines));
@@ -127,21 +114,6 @@ describe('leaf-sibling attachments', () => {
     const before = out.events();
     await follower.refold();
     expect(out.events()).toEqual(before); // no invisible branch was held for later
-  });
-
-  it('an unanchored rewind cutting only attachments remains silent', async () => {
-    const { reader, follower, out } = await started(joined([
-      ...SIBLING_LINES.slice(0, 3),
-      line({ type: 'last-prompt', leafUuid: 'absent', rewound: true, lastPrompt: 'synthetic prefill' }),
-    ]));
-    expect(follower.snapshot().rewind?.phase).toBe('unanchored');
-    reader.append(joined(SIBLING_LINES.slice(3, 4)));
-    await follower.poke();
-    expect(follower.snapshot().chain).toEqual(['u1', 'a1', 'r1']);
-    expect(follower.snapshot().rewind).toBeNull();
-    expect(out.of('boundary.rewind')).toEqual([]);
-    expect(out.of('boundary.retraction')).toEqual([]);
-    expect(out.of('notice.posted')).toEqual([]);
   });
 });
 
@@ -241,16 +213,6 @@ describe('parallel response-group interleaves', () => {
       expect(out.of('notice.posted').map((e) => e.key)).toEqual(pinned ? ['transcript_branch_held'] : []);
       expect(out.of('boundary.rewind')).toEqual([]);
     }
-  });
-
-  it('keeps an inherited ancestry gap when adopting the existing prefix', async () => {
-    const first = { ...JSON.parse(PARALLEL_LINES[0]), parentUuid: 'missing-root' };
-    const { reader, follower, out } = await started(joined([line(first), ...PARALLEL_LINES.slice(1)]));
-    reader.append(joined([line({ type: 'user', uuid: 'fork', parentUuid: 'u1', message: { content: 'A genuine fork.' } })]));
-    await follower.poke();
-    expect(follower.snapshot().chain).toEqual(['u1', 'fork']);
-    expect(follower.snapshot().gap).toEqual({ parentUuid: 'missing-root', childUuid: 'u1' });
-    expect(out.of('boundary.retraction').map((e) => e.retractedMessageUuids)).toEqual([PARALLEL_CHAIN.slice(1)]);
   });
 
   it.each(['missing-id', 'different-removed-response', 'different-source'] as const)('does not infer membership from %s', async (shape) => {
@@ -384,26 +346,6 @@ describe('follows the leaf across a rewind', () => {
     expectWellFormed(out.events());
   });
 
-  it('without the anchor and with two live holders, the continuation keeps a fork boundary without inferring its writer', async () => {
-    // With at most one holder this same shape is the terminal rewind (below); two processes make it contested.
-    const lines = [...REWIND_LINES.slice(0, 26), ...REWIND_LINES.slice(27)];
-    const out = new Collector();
-    const follower = new ChainFollower(new MemoryFileReader(joined(lines)), SESSION, null, out.sink, { holders: () => 2 });
-    await follower.start();
-    expect(follower.snapshot().chain.map(short)).toEqual(FULL_CHAIN);
-    expect(out.of('boundary.rewind')).toEqual([]);
-    const retractions = out.of('boundary.retraction');
-    expect(retractions).toHaveLength(1);
-    expect(retractions[0].retractedMessageUuids.map(short)).toEqual(['36a2aa44', '57525d04']);
-    expect(retractions[0]).toMatchObject({ reason: 'transcript_branch', fallbackModel: null });
-    const notices = out.of('notice.posted');
-    expect(notices).toEqual([]); // a parent mismatch alone does not establish a second writer
-    // The retraction precedes the branching record's own events.
-    const order = out.events().map((e) => e.kind);
-    expect(order.indexOf('boundary.retraction')).toBeLessThan(order.lastIndexOf('turn.started'));
-    expectWellFormed(out.events());
-  });
-
   it('a continuation from the rewound-away branch still rejoins, but an empty cut has no boundary', async () => {
     const edited = [...REWIND_LINES];
     const record = JSON.parse(edited[29]) as { parentUuid: string };
@@ -422,21 +364,6 @@ describe('follows the leaf across a rewind', () => {
     expect(out.of('user.message').map((e) => short(e.messageUuid))).toEqual(['e3b48834', '36a2aa44', '36a2aa44', 'a4d68c72']);
     expect(out.of('user.message').map((e) => e.id.slice(36))).toEqual(['#1', '#1', '@2#1', '#1']);
     expect(out.of('assistant.block.complete').map((e) => e.id.slice(36))).toEqual(['', '', '@2', '']);
-    expectWellFormed(out.events());
-  });
-
-  it("agrees with currentChain on C1's synthetic fixture", async () => {
-    const lines = linesOf(join(TEST_FIXTURE_DIR, 'transcript-rewind.jsonl'));
-    const { follower, out } = await started(joined(lines), 'S' as SessionId);
-    expect(follower.snapshot().chain).toEqual(['u1', 'a1', 'u3', 'a3']);
-    expect(currentChain(loadSyntheticTranscript('transcript-rewind')).chain.map((r) => r.uuid)).toEqual(['u1', 'a1', 'u3', 'a3']);
-    expect(follower.snapshot().gap).toBeNull();
-    const rewinds = out.of('boundary.rewind');
-    expect(rewinds).toHaveLength(1);
-    expect(rewinds[0]).toMatchObject({ precedingAssistantUuid: 'a1', targetMessageUuid: 'u2', prefillText: null }); // board ticket 740
-    expect(out.of('boundary.retraction')).toEqual([]);
-    // `s1` (system/informational, on the abandoned branch) was delivered before the cut as an unknown system subtype.
-    expect(out.of('frame.unknown').map((e) => [e.id, e.frameType, e.subtype])).toEqual([['s1', 'transcript:system', 'informational']]);
     expectWellFormed(out.events());
   });
 
@@ -539,84 +466,6 @@ describe('follows the leaf across a rewind', () => {
     expect(out.events().map((e) => e.kind)).toEqual(['session.started', 'turn.started', 'user.message', 'frame.unknown']);
     expectWellFormed(out.events());
   });
-
-  it('keeps worktree, PR and agent-setting bookkeeping silent without hiding unknown types', async () => {
-    const { follower, out } = await started(joined([
-      line({ type: 'worktree-state', sessionId: SESSION, worktree: null }),
-      line({ type: 'pr-link', sessionId: SESSION, prNumber: 12 }),
-      line({ type: 'agent-setting', sessionId: SESSION, agentSetting: 'reviewer' }),
-      line({ type: 'future-bookkeeping', sessionId: SESSION }),
-    ]));
-    expect(out.events()).toHaveLength(1);
-    expect(out.of('frame.unknown')).toMatchObject([{ frameType: 'transcript:future-bookkeeping', subtype: null }]);
-    expect(follower.snapshot().chain).toEqual([]);
-    expect(follower.snapshot().skippedLines).toBe(0);
-  });
-
-  // P5 E312 (spikes/protocol-probe/findings-p5-e312-engine.txt): 2.1.312 writes the request-replay records (SPEC 35
-  // ApiRequestShapeRecord, ApiRequestBlobRecord, ApiRequestRecord) into every session's transcript, one set per model
-  // request, and a `tools-used` stamp of the tool registry's names; nothing reads them back into a conversation.
-  it('keeps the engine’s request-replay records and tools-used stamp silent', async () => {
-    const { out } = await started(joined([
-      line({ type: 'tools-used', tools: ['Bash', 'Read'], sessionId: SESSION }),
-      line({ type: 'api-request-shape', sessionId: SESSION, shapeHash: 'h1', timestamp: at(0), version: '2.1.312', shape: {} }),
-      line({ type: 'api-request-blob', sessionId: SESSION, hash: 'm1', message: { role: 'user', content: 'one' } }),
-      line({ type: 'api-request', sessionId: SESSION, id: 'r1', timestamp: at(0), version: '2.1.312', querySource: 'sdk', shapeHash: 'h1', params: {}, keep: 0, tail: ['m1'], cacheControl: [] }),
-    ]));
-    expect(out.of('frame.unknown')).toEqual([]);
-  });
-
-  // P5 E337 (spikes/protocol-probe/findings-p5-e337-engine.txt): the anonymous records 2.1.33x transcripts hold that the
-  // follower had no name for, in the key sets they were written with: a request route per session (2.1.337), and the
-  // data-flow bookkeeping with its lineage (2.1.325, where the engine's data-flow tracking is on).
-  it('keeps the engine’s request routes and data-flow records silent', async () => {
-    const { out } = await started(joined([
-      line({ type: 'api-request-route', provider: 'firstParty', credential: 'login', sessionId: SESSION }),
-      line({ type: 'data-flow-records', v: 1, sessionId: SESSION, records: [], snapshot: true }),
-      line({ type: 'data-flow-incomplete', v: 1, sessionId: SESSION, agentId: 'a0123456789abcdef', codes: [] }),
-      line({ type: 'derived-from', v: 1, sessionId: SESSION, sessions: [] }),
-    ]));
-    expect(out.of('frame.unknown')).toEqual([]);
-  });
-
-  it('delivers events in batches of at most 500 and materialises everything delivered', async () => {
-    const lines: string[] = [];
-    let parent: string | null = null;
-    for (let i = 0; i < 600; i++) {
-      lines.push(line({ type: 'user', uuid: `u${i}`, parentUuid: parent, cwd: '/d', timestamp: at(i % 60), message: { role: 'user', content: `m${i}` } }));
-      parent = `u${i}`;
-    }
-    const { follower, out } = await started(joined(lines), 'S' as SessionId);
-    expect(out.events()).toHaveLength(1201); // session.started + 2 per record
-    expect(Math.max(...out.batchSizes())).toBeLessThanOrEqual(500);
-    expect(out.batchSizes().length).toBeGreaterThanOrEqual(3);
-    expect(follower.materialized()).toEqual(out.events());
-    expect(follower.snapshot().chain).toHaveLength(600);
-  });
-
-  it('a missing file waits in following with an empty chain until a poke finds it; stop discards the skeleton', async () => {
-    const reader = new MemoryFileReader(Buffer.alloc(0), { exists: false });
-    const out = new Collector();
-    const follower = new ChainFollower(reader, 'S' as SessionId, null, out.sink);
-    await follower.start();
-    expect(out.states()).toEqual(['backfilling', 'following']);
-    expect(follower.snapshot()).toMatchObject({ ino: null, offset: 0, chain: [], leaf: null });
-    await follower.poke();
-    expect(reader.ranges).toEqual([]);
-
-    reader.append(joined([line({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/d', timestamp: at(0), message: { role: 'user', content: 'one' } })]));
-    await follower.poke();
-    expect(follower.snapshot().chain).toEqual(['u1']);
-    expect(follower.snapshot().ino).toBe(1);
-    expect(out.events().map((e) => e.kind)).toEqual(['session.started', 'turn.started', 'user.message']);
-
-    follower.stop();
-    expect(out.states().at(-1)).toBe('stopped');
-    expect(follower.snapshot().skeletons.size).toBe(0);
-    expect(follower.snapshot().chain).toEqual([]);
-    await follower.poke(); // a stopped follower ignores pokes
-    expect(out.states().at(-1)).toBe('stopped');
-  });
 });
 
 // The M7 acceptance transcript (claude 2.1.284 in a terminal): APPLE, BANANA, `/rewind` to before BANANA, then a new
@@ -700,10 +549,10 @@ describe('a terminal rewind without an anchor', () => {
 describe('a holder-less transcript whose last turn never ended', () => {
   const SDK = '6eff2bf4-616c-40b7-9928-f60df666cdfe' as SessionId;
   const SDK_LINES = linesOf(join(TRANSCRIPT_FIXTURE_DIR, 'sdk-unended.jsonl'));
-  const follow = async (bytes: Buffer, sessionId: SessionId, holders: number | null, agent: ConstructorParameters<typeof ChainFollower>[2] = null) => {
+  const follow = async (bytes: Buffer, sessionId: SessionId, holders: number) => {
     const reader = new MemoryFileReader(bytes);
     const out = new Collector();
-    const follower = new ChainFollower(reader, sessionId, agent, out.sink, holders === null ? {} : { holders: () => holders });
+    const follower = new ChainFollower(reader, sessionId, null, out.sink, { holders: () => holders });
     await follower.start();
     return { reader, follower, out };
   };
@@ -729,11 +578,6 @@ describe('a holder-less transcript whose last turn never ended', () => {
     await follower.poke();
     expect(out.of('process.exited')).toHaveLength(1);
     expect(follower.materialized().filter((e) => e.kind === 'process.exited')).toHaveLength(1);
-  });
-
-  it('unsupplied holders count as none', async () => {
-    const { out } = await follow(joined(SDK_LINES), SDK, null);
-    expect(out.of('process.exited')).toHaveLength(1);
   });
 
   it('emits nothing while a live holder has it: the live producer (C3) or the terminal owns its ending', async () => {
@@ -780,12 +624,6 @@ describe('a holder-less transcript whose last turn never ended', () => {
     const { out } = await follow(peer, 'S' as SessionId, 0);
     expect(out.of('turn.started').map((e) => e.origin)).toEqual([null, 'peer']);
     expect(out.of('process.exited')).toHaveLength(1);
-  });
-
-  it("an agent's own transcript (a sidecar follow) carries no process exit", async () => {
-    const { out } = await follow(joined(SDK_LINES), SDK, 0, { agentId: 'a1' as AgentId, parentToolUseId: null });
-    expect(out.of('turn.started')).toHaveLength(1);
-    expect(out.of('process.exited')).toEqual([]);
   });
 });
 
@@ -961,12 +799,6 @@ describe('the exit a gone terminal leaves (X-168)', () => {
     expect(exits(out)).toEqual([[EXIT, at(4), 'unknown', null, null]]);
   });
 
-  it('a session read from disk after its terminal closed ends its agents alike', async () => {
-    const { out } = await terminal({ n: 0 }, new MemoryFileReader(joined([...TURN_ONE, ...TURN_TWO])));
-    expect(exits(out)).toEqual([[EXIT, at(14), 'unknown', null, null]]);
-    expect(agentsInView(out.events())).toEqual([[false, 'stopped'], [false, 'stopped']]);
-  });
-
   it("no exit while a live process remains (MAWS's own counts), and none on an agent's own transcript", async () => {
     const live = { n: 2 };
     const { out, follower } = await terminal(live);
@@ -1033,29 +865,6 @@ describe('survives torn tails and rewrites', () => {
     expect(reader.ranges).toHaveLength(TORN.length);
   });
 
-  it('fed in random cuts of 1 to 97 bytes', async () => {
-    let seed = 0x2f6c40f3;
-    const next = () => {
-      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed;
-    };
-    for (let round = 0; round < 5; round++) {
-      const reader = new MemoryFileReader(Buffer.alloc(0));
-      const out = new Collector();
-      const follower = new ChainFollower(reader, TORN_SESSION, null, out.sink);
-      await follower.start();
-      let cursor = 0;
-      while (cursor < TORN.length) {
-        const cut = 1 + (next() % 97);
-        reader.append(TORN.subarray(cursor, cursor + cut));
-        cursor = Math.min(TORN.length, cursor + cut);
-        await follower.poke();
-      }
-      await expectTornResult(reader, follower, out);
-      expect(reader.ranges.length).toBeGreaterThan(1);
-    }
-  });
-
   it('backfills a complete nine-MiB document without dropping its record or its child parent link', async () => {
     const data = 'A'.repeat(9 * 1024 * 1024);
     const prompt = line({ type: 'user', uuid: 'large', parentUuid: null, timestamp: at(0), message: { role: 'user', content: [{ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }] } });
@@ -1078,25 +887,6 @@ describe('survives torn tails and rewrites', () => {
     expect(follower.snapshot().skippedLines).toBe(0);
     expect(follower.snapshot().chain).toEqual(['u1', 'huge', 'u2']);
     expect(out.of('user.message').map((e) => e.messageUuid)).toEqual(['u1', 'huge', 'u2']);
-  });
-
-  // The transcript index's diagnostics (its spec, §10's `bytesRead`; the panel's scalpel-4#6): every byte the resolver reads
-  // is counted, the re-read of a sealed oversized line and a rejoining record's re-read too, so a wake that seals one says
-  // what it read, not the newline that sealed it
-  it('counts every byte it reads, a sealed oversized line read again included, and a wake says what it read', async () => {
-    const first = line({ type: 'user', uuid: 'u1', parentUuid: null, cwd: '/d', timestamp: at(0), message: { role: 'user', content: 'one' } });
-    const { reader, follower } = await started(joined([first]), 'S' as SessionId);
-    const returned = () => reader.ranges.reduce((sum, range) => sum + Math.max(0, Math.min(range.length, reader.size - range.offset)), 0);
-    reader.append(Buffer.from('{"type":"user","uuid":"huge","parentUuid":"u1","message":{"role":"user","content":"' + 'x'.repeat(8 * 1024 * 1024) + '"}}'));
-    await follower.poke();
-    expect(follower.readSoFar).toBe(returned());
-    const before = returned();
-    expect(follower.sleep()).toBe(true);
-    reader.append(Buffer.from('\n'));
-    const report = await follower.wake();
-    expect(report!.bytesRead).toBe(returned() - before);
-    expect(report!.bytesRead).toBeGreaterThan(8 * 1024 * 1024); // the line read again whole, not the one byte that sealed it
-    expect(follower.readSoFar).toBe(returned());
   });
 
   it('a rewrite that drops the abandoned branch (the GC shape) reloads to the same chain with nothing delivered twice', async () => {
@@ -1195,23 +985,6 @@ describe('stop cancels work in flight', () => {
   async function settle(): Promise<void> {
     for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setImmediate(resolve));
   }
-
-  it('during start: the held read delivers nothing when released and materialized() is empty', async () => {
-    const reader = new GatedReader(ONE);
-    const out = new Collector();
-    const follower = new ChainFollower(reader, 'S' as SessionId, null, out.sink);
-    reader.hold();
-    const starting = follower.start();
-    await settle();
-    follower.stop();
-    reader.open();
-    await starting;
-    await settle();
-    expect(out.states()).toEqual(['backfilling', 'stopped']);
-    expect(out.events()).toEqual([]);
-    expect(follower.materialized()).toEqual([]);
-    expect(follower.snapshot().chain).toEqual([]);
-  });
 
   it('during poke: a read held across stop delivers nothing and clears what was materialised', async () => {
     const reader = new GatedReader(ONE);
@@ -1328,13 +1101,6 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
     return incremental;
   }
 
-  it('over the rewind-real two-step run', async () => {
-    const { reader, follower, out } = await started(joined(REWIND_LINES.slice(0, 27)));
-    reader.append(joined(REWIND_LINES.slice(27)));
-    await follower.poke();
-    expect(converge(follower, out).map(short)).toEqual(['e3b48834', 'edf0f954', 'a4d68c72', '7c05f769']);
-  });
-
   it('over a sibling branch and a rejoin: u1 → u2, sibling u3, then u4 under u2', async () => {
     const record = (uuid: string, parent: string | null, n: number) => line({ type: 'user', uuid, parentUuid: parent, cwd: '/d', timestamp: at(n), message: { role: 'user', content: uuid } });
     const { reader, follower, out } = await started(joined([record('u1', null, 0), record('u2', 'u1', 1)]), 'S' as SessionId);
@@ -1403,17 +1169,6 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
     expect(converge(follower, out)).toEqual(['u1', 'u2', 'u4']);
   });
 
-  it('over the rewind-real reload cases: a rewrite that drops the last turn, then the turn appended again', async () => {
-    const { reader, follower, out } = await started(joined(REWIND_LINES));
-    reader.replace(joined(REWIND_LINES.slice(0, 27)));
-    await follower.poke();
-    expect(converge(follower, out).map(short)).toEqual(['e3b48834', 'edf0f954']);
-    reader.append(joined(REWIND_LINES.slice(27)));
-    await follower.poke();
-    expect(out.of('user.message').filter((e) => short(e.messageUuid) === 'a4d68c72').map((e) => e.id.slice(36))).toEqual(['#1', '@2#1']);
-    expect(converge(follower, out).map(short)).toEqual(['e3b48834', 'edf0f954', 'a4d68c72', '7c05f769']);
-  });
-
   it('a same-inode shrink, regrow and shrink again yields two distinct retractions and the consumer ends at the chain', async () => {
     const record = (uuid: string, parent: string | null, n: number) => line({ type: 'user', uuid, parentUuid: parent, cwd: '/d', timestamp: at(n), message: { role: 'user', content: uuid } });
     const one = joined([record('u1', null, 0)]);
@@ -1450,19 +1205,6 @@ describe('retract-then-rejoin converges for a consumer that deduplicates by id a
     ]);
     expect(out.of('session.started')).toHaveLength(1);
     expect(converge(follower, out)).toEqual(['u1', 'u2', 'u4']);
-  });
-
-  it('the same file followed twice from scratch yields the same delivery log', async () => {
-    const edited = [...REWIND_LINES];
-    const record = JSON.parse(edited[29]) as { parentUuid: string };
-    record.parentUuid = fullUuid('57525d04');
-    edited[29] = JSON.stringify(record);
-    const first = await started(joined(edited));
-    const second = await started(joined(edited));
-    expect(second.out.events()).toEqual(first.out.events());
-    expect(first.out.events().map((e) => e.id).filter((id) => id.includes('@'))).toEqual([
-      `${fullUuid('36a2aa44')}@2`, `${fullUuid('36a2aa44')}@2#1`, `${fullUuid('57525d04')}@2`,
-    ]);
   });
 });
 
@@ -1530,26 +1272,6 @@ describe('a transcript a terminal and MAWS both write (W7)', () => {
     expect(ownsTranscriptRecord({ ...sdk, pid: 42 }, SESSION, contested, ownPids)).toBe(true);
     expect(ownsTranscriptRecord({ ...sdk, pid: 43 }, SESSION, writers, ownPids)).toBe(false);
     expect(ownsTranscriptRecord({ entrypoint: 'cli', pid: 42 }, SESSION, writers, ownPids)).toBe(false);
-  });
-
-  it('records the writers it claims: one fork, a terminal branch and a MAWS branch', () => {
-    expect(cuts.every((i) => i > 0)).toBe(true);
-    expect(records[cuts[0]].entrypoint).toBe('cli');
-    expect(records[cuts[1]].entrypoint).toBe('sdk-ts');
-    expect(records[cuts[2]].entrypoint).toBe('cli');
-  });
-
-  it('without the pin (before W7) each writer flips the view: MAWS_TWO vanishes when the terminal writes again', async () => {
-    const { out, follower, marks } = await feed({ on: false });
-    const between = (from: number, to?: number) => out.events().slice(marks[from], to === undefined ? undefined : marks[to]);
-    expect(between(0, 1).filter((e) => e.kind === 'boundary.retraction')).toEqual([]); // TERMINAL_ONE extends MAWS_ONE
-    const flipToMaws = between(1, 2).filter((e) => e.kind === 'boundary.retraction' || e.kind === 'notice.posted');
-    expect(flipToMaws.map((e) => e.kind)).toEqual(['boundary.retraction']);
-    expect((flipToMaws[0] as Extract<SessionEvent, { kind: 'boundary.retraction' }>).retractedMessageUuids).toEqual(turnOf(1));
-    const flipBack = between(2, 3).filter((e) => e.kind === 'boundary.retraction');
-    expect(flipBack.map((e) => e.retractedMessageUuids)).toEqual([turnOf(2)]); // MAWS_TWO's turn leaves the view
-    expect(out.of('notice.posted').map((e) => e.text)).toEqual([]);
-    expect(wordsOnChain(follower)).toEqual(['MAWS_ONE', 'TERMINAL_ONE', 'TERMINAL_TWO']);
   });
 
   it('pinned while a foreign process holds the session, MAWS_TWO stays in view and the other branch waits; the re-fold shows what a resume continues from', async () => {

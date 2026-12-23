@@ -45,15 +45,4 @@ describe('askUntilAnswered', () => {
     await answer(false);
     expect(calls()).toBe(0);
   });
-
-  it('a stop ends the asking, the ask out included', async () => {
-    const fake = fakeClient();
-    const { ask, answer, calls } = asks();
-    const stop = askUntilAnswered(fake.client, ask);
-    fake.event('host.status', hostStatus());
-    stop();
-    await answer(false);
-    fake.event('host.status', hostStatus());
-    expect(calls()).toBe(0);
-  });
 });

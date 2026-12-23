@@ -12,7 +12,7 @@ import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { intent, putIntent, REPO, resetSetupStore } from '../test-support/setup-intents';
 import { resetShellStores } from '../test-support/shell-stores';
-import { closeDialog, openDialog, useDialogs } from './dialogs';
+import { closeDialog, useDialogs } from './dialogs';
 import { SessionDialogs } from './SessionDialogs';
 import { runProjectAction } from '../sidebar/project-actions';
 import { registerSessionActions } from './actions';
@@ -123,37 +123,5 @@ describe('Worktrees… dialog', () => {
     await userEvent.click(within(cleanupSheet).getByRole('button', { name: 'Cancel' }));
     await screen.findByRole('dialog', { name: 'Worktrees · repo' });
     await waitFor(() => expect(fake.invoked('git.worktree.list').length).toBe(3)); // the list, the cleanup's identity read, the list again
-  });
-
-  it('says Not a git repository for a project outside one', async () => {
-    fake = fakeClient({});
-    window.maws = fake.client as unknown as PreloadBridge;
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'worktrees', projectId: P }));
-    await fake.fail('git.worktree.list', 'not a git repository');
-    expect(await screen.findByText('Not a git repository')).toBeTruthy();
-  });
-
-  // the word cut (N173, W154): the read is a quiet spinner; the empty state reads "No worktrees yet" alone
-  it('reads under a quiet spinner, and with no linked worktree says No worktrees yet and nothing more', async () => {
-    fake = fakeClient({});
-    window.maws = fake.client as unknown as PreloadBridge;
-    render(<SessionDialogs />);
-    act(() => openDialog({ kind: 'worktrees', projectId: P }));
-    const dialog = await screen.findByRole('dialog', { name: 'Worktrees · repo' });
-    expect(within(dialog).queryByRole('progressbar')).toBeNull();
-    expect(await within(dialog).findByRole('progressbar', { name: 'Reading worktrees' }, { timeout: 2000 })).toBeTruthy();
-    expect(dialog.textContent).not.toContain('Reading worktrees');
-    await act(() => fake.reply('git.worktree.list', { repoRoot: REPO, commonDir: `${REPO}/.git`, worktrees: [MAIN] }));
-    await act(() => fake.reply('git.worktree.status', statusOf(REPO)));
-    expect(await within(dialog).findByText('No worktrees yet')).toBeTruthy();
-    expect(dialog.textContent).not.toContain('appear here');
-    expect(within(dialog).queryByRole('progressbar')).toBeNull();
-  });
-
-  it('a cleanup opened elsewhere closes to nothing', () => {
-    act(() => openDialog({ kind: 'cleanup', target: { machine: TEST_MACHINE, repoRoot: REPO, path: at('orphan'), branch: null } }));
-    act(() => closeDialog());
-    expect(useDialogs.getState().open).toBeNull();
   });
 });

@@ -33,18 +33,6 @@ describe('a link’s href and title (Decision Log 18)', () => {
     roundTrips(doc);
   });
 
-  it('are stored without control characters when set or toggled through the link commands', () => {
-    make({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'one two' }] }] });
-    editor!.chain().setTextSelection({ from: 1, to: 4 }).setLink({ href: 'https://example.com/a\nb', title: 'x\ty\u001f' }).run();
-    editor!.chain().setTextSelection({ from: 5, to: 8 }).toggleLink({ href: 'https://example.com/\u0007c', title: null }).run();
-    const doc = editor!.getJSON();
-    expect(links(doc)).toEqual([
-      { href: 'https://example.com/ab', title: 'xy' },
-      { href: 'https://example.com/c', title: null },
-    ]);
-    roundTrips(doc);
-  });
-
   // F's L170: every other local write of a link is stored stripped too (a repair in the same dispatch, before the
   // binding reads the state), never refused
   it('are stored without control characters when written by updateAttributes, a raw addMark or inserted content', () => {

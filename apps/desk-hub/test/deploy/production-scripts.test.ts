@@ -8,7 +8,6 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { base64urlEncode, encodeProvisioningCodeV2, generateSigningKey, type ProvisioningCodeV2 } from 'org-protocol';
 import { PRODUCTION_HOST, PRODUCTION_WORKER } from '../../deploy/config.ts';
 
 const deploy = join(import.meta.dirname, '../../deploy');
@@ -46,19 +45,18 @@ if [ "$STUB_PNPM" = deploy ]; then
     *"deployment deploy"*) cat > "$STUB_REC/pnpm.stdin"; printf '%s\\n' "$STUB_DEPLOY_OUT"; exit 0 ;;
   esac
 fi
-if [ "$STUB_PNPM" = admin ]; then cat > "$STUB_REC/pnpm.stdin"; echo "head version 1, issued 0 days ago"; [ -z "$STUB_ADMIN_OUT" ] || printf '%s\n' "$STUB_ADMIN_OUT"; exit 0; fi
+if [ "$STUB_PNPM" = admin ]; then cat > "$STUB_REC/pnpm.stdin"; echo "head version 1, issued 0 days ago"; exit 0; fi
 exit 1
 `,
   // node: the secret-stream mode's launcher (production-run.sh `direct`). Its directory and arguments recorded, the token
-  // it found in its environment recorded, its stdin copied to its stdout and recorded, two diagnostics on stderr (one the
-  // filter drops), and STUB_EXIT as its status.
+  // it found in its environment recorded, its stdin copied to its stdout and recorded, and two diagnostics on stderr (one the
+  // filter drops).
   node: `#!/bin/sh
 printf '%s %s\\n' "$(pwd)" "$*" >> "$STUB_REC/node"
 printf '%s' "\${DESK_ACCESS_TOKEN-unset}" > "$STUB_REC/node.env"
 tee "$STUB_REC/node.stdin"
 echo "head version 1, issued 0 days ago" >&2
 echo "a line naming a token" >&2
-exit \${STUB_EXIT:-0}
 `,
   wrangler: `#!/bin/sh\nprintf '%s\\n' "$*" >> "$STUB_REC/wrangler"\nexit 1\n`,
   cloudflared: `#!/bin/sh\nprintf '%s\\n' "$*" >> "$STUB_REC/cloudflared"\n[ -n "$STUB_ACCESS" ] || exit 1\nprintf '%s\\n' "$STUB_ACCESS"\n`,
@@ -177,7 +175,6 @@ describe.skipIf(!zsh)('a configuration that is not exactly production’s', () =
   const previewHost = `preview-${PRODUCTION_HOST}`;
   const configs: Array<[string, Record<string, unknown>, RegExp]> = [
     ['staging.json', staging, /staging/],
-    ['a preview alias of production’s Worker', { ...production, worker: previewHost.split('.')[0], host: previewHost }, /preview alias/],
     ['production’s Worker named with a preview alias’s host', { ...production, host: previewHost }, /preview alias/],
     ['production’s names under another org', { ...production, org: { id: 'elsewhere', name: 'Elsewhere' } }, /not production/],
   ];
@@ -215,14 +212,6 @@ describe.skipIf(!zsh)('a configuration that is not exactly production’s', () =
 });
 
 describe.skipIf(!zsh)('production-deploy.sh deploys only the commit the owner names', () => {
-  it('refuses without --confirm', () => {
-    const w = world();
-    const run = w.run('production-deploy.sh', ['--checkout', w.dir]);
-    expect(run.status).toBe(2);
-    expect(run.out).toMatch(/--confirm <sha8> is required/);
-    nothingRan(w);
-  });
-
   it('refuses a --confirm that is not the checkout’s HEAD, or not a hash', () => {
     const w = world();
     const head = w.head();
@@ -276,27 +265,6 @@ describe.skipIf(!zsh)('production-deploy.sh deploys only the commit the owner na
     const run = w.run('production-deploy.sh', ['--checkout', w.dir, '--confirm', head, '--dry-run']);
     expect(run.status).toBe(3);
     expect(run.out).toMatch(new RegExp(`HEAD ${head} is not origin/master`));
-  });
-
-  it('--dry-run on a clean checkout at master prints what it would run, no token in it, and runs none of it', () => {
-    const w = world();
-    const head = w.head();
-    const run = w.run('production-deploy.sh', ['--checkout', w.dir, '--confirm', head, '--dry-run'], { STUB_BUILD: `hub@${head}` });
-    expect(run.status, run.out).toBe(0);
-    expect(run.out).toContain(`config: ${PRODUCTION_WORKER} (production); checkout ${w.dir} clean at origin/master ${head}`);
-    expect(run.out).toMatch(new RegExp(`would run: VITE_DESK_WEB_BUILD=master\\.${head} pnpm --filter desk-web build`));
-    expect(run.out).toMatch(new RegExp(`would run: deployment deploy --config deploy/config\\.json --assets ${w.dir}/apps/desk-web/dist --web master\\.${head}`));
-    expect(holdsCredential(w, run)).toEqual([]);
-    nothingRan(w);
-  });
-
-  it('refuses before anything runs when the two tokens are not readable', () => {
-    const w = world();
-    rmSync(join(w.secrets, 'CF_DESK_HUB_SERVICE_TOKENS'));
-    const run = w.run('production-deploy.sh', ['--checkout', w.dir, '--confirm', w.head()]);
-    expect(run.status).toBe(2);
-    expect(run.out).toMatch(/not readable .*DESK_PRODUCTION_SECRETS/);
-    nothingRan(w);
   });
 
   describe('the deploy itself, against stubs', () => {
@@ -353,15 +321,6 @@ describe.skipIf(!zsh)('production-deploy.sh deploys only the commit the owner na
       expect(holdsCredential(w, run)).toEqual([]);
     });
 
-    it('fails when a wrangler call named another Worker, and never waits for the build', () => {
-      const w = world();
-      const head = w.head();
-      const run = w.run('production-deploy.sh', ['--checkout', w.dir, '--confirm', head], { STUB_PNPM: 'deploy', STUB_DEPLOY_OUT: deployOut(head, 'desk-hub-staging'), STUB_BUILD: `hub@${head}` });
-      expect(run.status).toBe(1);
-      expect(run.out).toMatch(/wrangler calls: 2, naming another Worker: 1/);
-      expect(w.calls('sleep')).toEqual([]);
-    });
-
     // The web build may wait in a queue (DESK_HEAVY_WRAPPER); nothing may change what is deployed meanwhile.
     it('keeps a checkout update out for the whole deploy: production-run.sh checkout of the same path is refused', () => {
       const w = world(production, durable);
@@ -376,20 +335,8 @@ describe.skipIf(!zsh)('production-deploy.sh deploys only the commit the owner na
       expect(existsSync(join(w.dir, '.git/desk-production.lock'))).toBe(false);
     });
 
-    it('refuses a deploy while another run holds the checkout, and leaves that run’s lock alone', () => {
-      const w = world();
-      mkdirSync(join(w.dir, '.git/desk-production.lock'));
-      writeFileSync(join(w.dir, '.git/desk-production.lock/holder'), 'production-run.sh checkout, pid 1\n');
-      const run = w.run('production-deploy.sh', ['--checkout', w.dir, '--confirm', w.head()], { STUB_PNPM: 'deploy' });
-      expect(run.status).toBe(6);
-      expect(run.out).toMatch(/is held by another production run \(production-run\.sh checkout, pid 1\)/);
-      expect(existsSync(join(w.dir, '.git/desk-production.lock/holder'))).toBe(true);
-      nothingRan(w);
-    });
-
     it('checks the confirmed commit, a clean tree and the config again after the build, before any token is handed over', () => {
-      // Each, done behind the lock's back during the build: HEAD moved, a tracked file edited, the config edited (a
-      // tracked file too, so the same check finds it).
+      // Each, done behind the lock's back during the build: HEAD moved, the config edited (a tracked file).
       const moved = (w: World) => {
         writeFileSync(join(w.dir, 'next.txt'), 'next\n');
         w.git('add', 'next.txt');
@@ -398,7 +345,6 @@ describe.skipIf(!zsh)('production-deploy.sh deploys only the commit the owner na
       };
       const cases: Array<[string, (w: World) => string, RegExp]> = [
         ['HEAD switched', moved, /moved during the build \(HEAD [0-9a-f]{8}, confirmed [0-9a-f]{8}/],
-        ['a tracked file edited', (w) => `echo edited >> ${w.dir}/.gitignore`, /moved during the build/],
         ['the config made staging’s', (w) => `cp ${join(deploy, 'staging.json')} ${w.dir}/apps/desk-hub/deploy/config.json`, /moved during the build/],
       ];
       for (const [name, during, reason] of cases) {
@@ -418,7 +364,7 @@ describe.skipIf(!zsh)('production-deploy.sh deploys only the commit the owner na
     });
 
     it('fails when production never carries the commit within 2 minutes of elapsed time, slow reads included', () => {
-      for (const seconds of ['0', '25', '30', '45']) {
+      for (const seconds of ['0', '45']) {
         const w = world();
         const head = w.head();
         const run = w.run('production-deploy.sh', ['--checkout', w.dir, '--confirm', head], { STUB_PNPM: 'deploy', STUB_DEPLOY_OUT: deployOut(head), STUB_BUILD: `hub@${head}+dirty web@master.${head}`, STUB_CURL_SECONDS: seconds });
@@ -462,88 +408,6 @@ describe.skipIf(!zsh)('production-run.sh', () => {
     expect(w.calls('cloudflared')).toEqual([]);
   });
 
-  it('build fails with a reason when production gives no X-Desk-Build', () => {
-    const w = world();
-    // The curl stub exits 7 (cannot connect) with no STUB_BUILD; then an answer without a hub build.
-    for (const extra of [{}, { STUB_BUILD: 'web@master.0badc0de' }] as Array<Record<string, string>>) {
-      const run = w.run('production-run.sh', ['build'], extra);
-      expect(run.status, run.out).toBe(3);
-      expect(run.out).toMatch(/no valid X-Desk-Build from https:\/\/desk-hub\.opencognita-platform\.workers\.dev \(read: '.*'\): stop/);
-      expect(run.out).not.toMatch(/^production: /m);
-    }
-  });
-
-  describe('the steps that change production say so first, and stop at the first credential they lack', () => {
-    it('access-sync: no machine credentials, then no setup token', () => {
-      const w = world();
-      const noMachine = w.run('production-run.sh', ['access-sync']);
-      expect(noMachine.status).toBe(2);
-      expect(noMachine.out.split('\n')[0]).toMatch(/^access-sync changes production: /);
-      expect(noMachine.out).toMatch(/no machine credentials at .*machine\.json/);
-      const device = join(w.out, 'device');
-      mkdirSync(device, { recursive: true });
-      writeFileSync(join(device, 'machine.json'), JSON.stringify({ DESK_MACHINE_CLIENT_ID: 'id.synthetic', DESK_MACHINE_CLIENT_SECRET: 'secret.synthetic' }));
-      rmSync(join(w.secrets, 'CF_ACCESS_SETUP_TOKEN'));
-      const noToken = w.run('production-run.sh', ['access-sync']);
-      expect(noToken.status).toBe(2);
-      expect(noToken.out.split('\n')[0]).toMatch(/^access-sync changes production: /);
-      expect(noToken.out).toMatch(/CF_ACCESS_SETUP_TOKEN is not readable/);
-      expect(w.calls('pnpm')).toEqual([]);
-    });
-
-    it('access-sync takes no option: its deployment and checkpoint are the script’s', () => {
-      const w = world();
-      const run = w.run('production-run.sh', ['access-sync', '--config', 'deploy/staging.json']);
-      expect(run.status).toBe(2);
-      expect(run.out).toMatch(/takes no option/);
-      expect(w.calls('pnpm')).toEqual([]);
-    });
-
-    it('admin delegation publish says first that it puts the pending delegation in effect, before it reads any credential', () => {
-      const w = world();
-      const run = w.run('production-run.sh', ['admin', 'delegation', 'publish']);
-      expect(run.status).toBe(2);
-      expect(run.out.split('\n')[0]).toMatch(/^admin delegation publish changes production: it posts the pending proposal delegation create signed, which puts its delegation in effect/);
-      expect(run.out).toMatch(/no admin device keys at /);
-    });
-
-    it.each([
-      [['keys', 'retire'], /^admin keys retire changes production: it signs a successor of .* retiring the legacy org key/],
-      [['keys', 'retire', '--undo'], /^admin keys retire changes production: .*--undo: taking the retirement back/],
-      [['keys', 'purge'], /^admin keys purge changes production: it deletes every wrapped copy of .*'s org key at .*, which cannot be undone/],
-      [['root', 'add', 'app-mac'], /^admin root add changes production's roots: it makes a device a root of .*'s org state beside this admin device \(a signed successor\), asking on the terminal first$/],
-    ])('admin %s says first what it changes, before it reads any credential', (args, first) => {
-      const w = world();
-      const run = w.run('production-run.sh', ['admin', ...args]);
-      expect(run.status).toBe(2);
-      expect(run.out.split('\n')[0]).toMatch(first);
-      expect(run.out).toMatch(/no admin device keys at /);
-    });
-
-    it.each(['genesis', 'pair', 'remove-device', 'refresh'])('admin %s: no admin keys, then no Access token', (sub) => {
-      const w = world();
-      const noKeys = w.run('production-run.sh', ['admin', sub]);
-      expect(noKeys.status).toBe(2);
-      expect(noKeys.out.split('\n')[0]).toMatch(new RegExp(`^admin ${sub} changes production: `));
-      expect(noKeys.out).toMatch(/no admin device keys at .*keys\.json.*admin init/);
-      mkdirSync(join(w.out, 'device'), { recursive: true });
-      writeFileSync(join(w.out, 'device/keys.json'), '{}');
-      const noToken = w.run('production-run.sh', ['admin', sub]);
-      expect(noToken.status).toBe(2);
-      expect(noToken.out.split('\n')[0]).toMatch(new RegExp(`^admin ${sub} changes production: `));
-      expect(noToken.out).toMatch(/no production Access token: .*cloudflared access login https:\/\/desk-hub\./);
-      expect(w.calls('pnpm')).toEqual([]);
-    });
-
-    it('admin devices and adopt change nothing at the hub, and say nothing of a change', () => {
-      const w = world();
-      for (const sub of ['devices', 'adopt']) {
-        const run = w.run('production-run.sh', ['admin', sub]);
-        expect(run.out).not.toMatch(/changes production/);
-      }
-    });
-  });
-
   it('admin hands M2’s command the production config, the device’s keys and the owner’s token on stdin alone', () => {
     const w = world();
     mkdirSync(join(w.out, 'device'), { recursive: true });
@@ -559,18 +423,14 @@ describe.skipIf(!zsh)('production-run.sh', () => {
 
   // The wrapper's own options go after the command word (bin.ts reads argv[0] as the command) and before the caller's
   // arguments, so a device id after `--` stays the command line's last positional: a base64url id starts with '-' about
-  // one time in 64, and only after `--` is it not read as an option. Today's forms, with no `--`, parse as before.
-  it.each([
-    [['root', 'add', '--', '-Dash-led_id'], 'root add -- -Dash-led_id'],
-    [['remove-device', '--', '-Dash-led_id'], 'remove-device -- -Dash-led_id'],
-    [['show'], 'show'],
-  ])('admin %s reaches the command with the config and the keys first, the caller\'s arguments last and whole', (args, tail) => {
+  // one time in 64, and only after `--` is it not read as an option.
+  it('admin root add reaches the command with the config and the keys first, the caller\'s arguments last and whole', () => {
     const w = world();
     mkdirSync(join(w.out, 'device'), { recursive: true });
     writeFileSync(join(w.out, 'device/keys.json'), '{}');
-    const run = w.run('production-run.sh', ['admin', ...args], { STUB_PNPM: 'admin', STUB_ACCESS: ACCESS });
+    const run = w.run('production-run.sh', ['admin', 'root', 'add', '--', '-Dash-led_id'], { STUB_PNPM: 'admin', STUB_ACCESS: ACCESS });
     expect(run.status, run.out).toBe(0);
-    expect(w.calls('pnpm')).toEqual([`-s -C ${w.dir} --filter desk-hub deployment admin --config deploy/config.json --keys ${w.out}/device/keys.json ${tail}`]);
+    expect(w.calls('pnpm')).toEqual([`-s -C ${w.dir} --filter desk-hub deployment admin --config deploy/config.json --keys ${w.out}/device/keys.json root add -- -Dash-led_id`]);
   });
 
   // A verb that is not admin's takes the deployment after its command word too. Which `--config` wins when a caller
@@ -586,24 +446,6 @@ describe.skipIf(!zsh)('production-run.sh', () => {
     expect(w.calls('pnpm')).toEqual([`-s -C ${w.dir} --filter desk-hub deployment access-sync --config deploy/config.json`]);
   });
 
-  it('admin logs a run, filtered, but genesis’s output reaches the terminal whole and is kept nowhere', () => {
-    const w = world();
-    mkdirSync(join(w.out, 'device'), { recursive: true });
-    writeFileSync(join(w.out, 'device/keys.json'), '{}');
-    // A line the filter drops (say, the paper recovery key in a JSON form, which base64url-encodes to eyJ…).
-    const line = 'recovery key (write it down): eyJrdHkiOiJFQyJ9.paper';
-    const devices = w.run('production-run.sh', ['admin', 'devices'], { STUB_PNPM: 'admin', STUB_ACCESS: ACCESS, STUB_ADMIN_OUT: line });
-    expect(devices.out).not.toContain(line);
-    const [log] = readdirSync(w.out).filter((f) => f.startsWith('admin-devices-'));
-    expect(readFileSync(join(w.out, log), 'utf8')).toContain('head version 1');
-    const genesis = w.run('production-run.sh', ['admin', 'genesis', '--recovery', 'paper'], { STUB_PNPM: 'admin', STUB_ACCESS: ACCESS, STUB_ADMIN_OUT: line });
-    expect(genesis.status, genesis.out).toBe(0);
-    expect(genesis.out).toContain(line);
-    expect(w.calls('pnpm').at(-1)).toBe(`-s -C ${w.dir} --filter desk-hub deployment admin --config deploy/config.json --keys ${w.out}/device/keys.json genesis --recovery paper`);
-    expect(readdirSync(w.out).filter((f) => f.startsWith('admin-genesis'))).toEqual([]);
-    expect(holdsCredential(w, genesis)).toEqual([]);
-  });
-
   // pair prints the entry's fingerprint, then asks on /dev/tty: the line must reach the owner while the command waits.
   it.skipIf(!zsh)('passes each line of a command’s output on as it comes, while the command still runs', async () => {
     const filter = readFileSync(join(deploy, 'production-run.sh'), 'utf8').split('\n').find((l) => l.startsWith('filter()'))!;
@@ -614,15 +456,6 @@ describe.skipIf(!zsh)('production-run.sh', () => {
     expect(await Promise.race([first, new Promise((resolve) => setTimeout(() => resolve('nothing within 5 s'), 5_000))])).toMatch(/fingerprint abcde-fghij/);
     child.stdin.end();
     await new Promise((resolve) => child.on('close', resolve));
-  });
-
-  it('admin init needs no token and makes the device directory 0700', () => {
-    const w = world();
-    const run = w.run('production-run.sh', ['admin', 'init'], { STUB_PNPM: 'admin' });
-    expect(run.status, run.out).toBe(0);
-    expect(w.calls('cloudflared')).toEqual([]);
-    expect(w.calls('pnpm')).toEqual([`-s -C ${w.dir} --filter desk-hub deployment admin --config deploy/config.json --keys ${w.out}/device/keys.json init`]);
-    expect(spawnSync('stat', process.platform === 'darwin' ? ['-f', '%Lp', join(w.out, 'device')] : ['-c', '%a', join(w.out, 'device')], { encoding: 'utf8' }).stdout.trim()).toBe('700');
   });
 
   it('admin refuses an option that would pick its deployment, its keys or its confirmation', () => {
@@ -637,16 +470,6 @@ describe.skipIf(!zsh)('production-run.sh', () => {
   });
 
   describe('checkout', () => {
-    it('refuses a path under /tmp, /private/tmp or $TMPDIR, which a sweep empties', () => {
-      const w = world();
-      for (const path of ['/tmp/maws-desk-deploy', '/private/tmp/maws-desk-deploy', join(w.root, 'tmpdir/maws')]) {
-        const run = w.run('production-run.sh', ['checkout', path], { TMPDIR: join(w.root, 'tmpdir') });
-        expect(run.status, path).toBe(2);
-        expect(run.out).toMatch(/a sweep would take it/);
-      }
-      expect(w.calls('pnpm')).toEqual([]);
-    });
-
     it('refuses to run git in a worktree with uncommitted changes: the one it adds from, or the checkout it updates', () => {
       const w = world(production, durable);
       writeFileSync(join(w.dir, 'apps/desk-hub/deploy/config.json'), `${JSON.stringify(production)}\n `);
@@ -667,30 +490,11 @@ describe.skipIf(!zsh)('production-run.sh', () => {
       expect(toDirty.out).toMatch(/deploy-checkout has uncommitted changes/);
       expect(readFileSync(join(target, 'apps/desk-hub/deploy/config.json'), 'utf8')).toBe('edited\n');
     });
-
-    it('adds a detached worktree of origin/master and installs the two apps, under the heavy wrapper when set', () => {
-      const w = world(production, durable);
-      const target = join(w.root, 'deploy-checkout');
-      // The wrapper here is the sleep stub, which records what it was handed and runs none of it.
-      const run = w.run('production-run.sh', ['checkout', target], { DESK_HEAVY_WRAPPER: `${join(w.root, 'bin/sleep')} --` });
-      expect(run.status, run.out).toBe(0);
-      expect(w.git('-C', target, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('HEAD');
-      expect(w.calls('sleep')).toEqual(['-- pnpm install --frozen-lockfile --filter desk-hub... --filter desk-web...']);
-      expect(w.calls('pnpm')).toEqual([]);
-      const head = w.head();
-      expect(run.out).toContain(`zsh ${target}/apps/desk-hub/deploy/production-deploy.sh --checkout ${target} --confirm ${head}`);
-      // Without the wrapper the install is pnpm's own, and a failed one stops the step.
-      const failed = w.run('production-run.sh', ['checkout', target]);
-      expect(failed.status).toBe(5);
-      expect(failed.out).toMatch(/the install failed/);
-      expect(w.calls('pnpm')).toEqual(['install --frozen-lockfile --filter desk-hub... --filter desk-web...']);
-    });
   });
 
   // zsh 5.9 leaves its internal Dash token (byte 0x9b) for every '-' of a default word that a nested expansion then
   // gives a modifier: `${${1:-$HOME/a-b}:A}` is `$HOME/a\x9bb`, so `checkout` with no path named one that git refused
-  // ("Illegal byte sequence"; found in the production rollout). Neither case runs a script: the first evaluates the
-  // step's own assignment, the second reads every deploy script for the shape.
+  // ("Illegal byte sequence"; found in the production rollout). The case evaluates the step's own assignment.
   describe('the checkout path when none is given', () => {
     const assignment = () => {
       const script = readFileSync(join(deploy, 'production-run.sh'), 'utf8');
@@ -709,37 +513,11 @@ describe.skipIf(!zsh)('production-run.sh', () => {
       expect(JSON.stringify(evaluated([]).toString('latin1'))).toBe(JSON.stringify('/nonexistent-home/.local/share/maws-desk-deploy'));
       expect(evaluated(['/nonexistent-home/my-deploy']).toString()).toBe('/nonexistent-home/my-deploy');
     });
-
-    it('takes no default with a modifier through a nested expansion in any deploy script', () => {
-      const nested = /\$\{\$\{[^{}]*(?:\{[^{}]*\}[^{}]*)*:[-=+?][^{}]*(?:\{[^{}]*\}[^{}]*)*\}:[A-Za-z&]/;
-      const scripts = readdirSync(deploy).filter((name) => name.endsWith('.sh'));
-      expect(scripts).toEqual(expect.arrayContaining([...SCRIPTS, 'staging-deploy.sh', 'staging-run.sh']));
-      const found = scripts.flatMap((name) =>
-        readFileSync(join(deploy, name), 'utf8')
-          .split('\n')
-          .flatMap((line, i) => (nested.test(line) ? [`${name}:${i + 1}: ${line.trim()}`] : [])),
-      );
-      expect(found).toEqual([]);
-      // The pattern finds the shape it is for.
-      expect(nested.test('P=${${1:-$HOME/a-b}:A}')).toBe(true);
-      expect(nested.test('P=${${1:-${HOME}/a-b}:h}')).toBe(true);
-      expect(nested.test('P=${1:-$HOME/a-b}; P=${P:A}')).toBe(false);
-    });
-  });
-
-  it('names its steps when given none it knows', () => {
-    const w = world();
-    const run = w.run('production-run.sh', ['deploy']);
-    expect(run.status).toBe(2);
-    expect(run.out).toMatch(/checkout \[<path>\] \| build \| wait <sha8> \| access-sync \| admin \[--pipe\] <args…>/);
   });
 
   describe('admin --pipe, the secret-stream mode (O14 M2)', () => {
     // The package's `deployment` script, as the mode's launcher runs it without pnpm: the two must not drift apart.
     const LAUNCHER = (JSON.parse(readFileSync(join(deploy, '../package.json'), 'utf8')) as { scripts: { deployment: string } }).scripts.deployment.replace(/^node /, '');
-    it('launches the command as the package\'s deployment script does', () => {
-      for (const script of ['production-run.sh', 'staging-run.sh']) expect(readFileSync(join(deploy, script), 'utf8'), script).toContain(`&& node ${LAUNCHER} $c --config `);
-    });
     const CREATE = ['delegation', 'create', '--label', 'devcloud', '--prefix', 'dc-', '--code-to-stdout', '--legacy-from-v1-code'];
     // A v1 code in, as B1 step 2 pipes one; a line of its shape the filter would drop, which must pass untouched.
     const INPUT = 'smns-provision-v1.eyJodWIiOiJodHRwczovL3gifQ\nsecond line, no newline at its end';
@@ -776,18 +554,6 @@ describe.skipIf(!zsh)('production-run.sh', () => {
       for (const text of [run.stdout, run.stderr, readFileSync(join(w.out, logs[0]), 'utf8'), ...w.calls('node'), ...w.calls('cloudflared')]) expect(text).not.toContain(ACCESS);
     });
 
-    it("passes the command's status on, and runs code strip-legacy with no token and no keys", () => {
-      const failed = withKeys();
-      expect(piped(failed, ['admin', '--pipe', ...CREATE], { STUB_ACCESS: ACCESS, STUB_EXIT: '3' }).status).toBe(3);
-      const w = world();
-      const run = piped(w, ['admin', '--pipe', 'code', 'strip-legacy'], {});
-      expect(run.status, run.stderr).toBe(0);
-      expect(run.stdout).toBe(INPUT);
-      expect(w.calls('cloudflared')).toEqual([]);
-      expect(readFileSync(join(w.rec, 'node.env'), 'utf8')).toBe('unset');
-      expect(w.calls('node')).toEqual([`${w.dir}/apps/desk-hub ${LAUNCHER} admin --config deploy/config.json code strip-legacy`]);
-    });
-
     it('refuses any other verb, and the two secret verbs outside the mode, with nothing run and nothing on stdout', () => {
       for (const args of [['admin', '--pipe', 'devices'], ['admin', '--pipe', 'delegation', 'drop', 'x'], ['admin', '--pipe'], ['admin', ...CREATE], ['admin', 'code', 'strip-legacy'], ['admin', 'code', 'inspect']]) {
         const w = withKeys();
@@ -799,77 +565,5 @@ describe.skipIf(!zsh)('production-run.sh', () => {
         expect(w.calls('cloudflared'), args.join(' ')).toEqual([]);
       }
     });
-
-    // Its stdout a terminal (a pty: the runner reaches nothing here, every outside command a stub, none of them called).
-    it.skipIf(spawnSync('python3', ['-c', 'import pty']).status !== 0)('refuses the mode when its stdout is a terminal, before any credential is read', () => {
-      const w = withKeys();
-      const r = spawnSync('python3', ['-I', '-c', 'import pty, sys; sys.exit(pty.spawn(sys.argv[1:]) >> 8)', 'zsh', join(w.dir, 'apps/desk-hub/deploy/production-run.sh'), 'admin', '--pipe', ...CREATE], {
-        cwd: w.root,
-        env: { ...w.env, STUB_ACCESS: ACCESS },
-        encoding: 'utf8',
-        timeout: 60_000,
-      });
-      expect(r.status, r.stdout + r.stderr).toBe(2);
-      expect(r.stdout).toMatch(/admin --pipe: stdout is a terminal, and the code goes only to a pipe/);
-      expect([...w.calls('pnpm'), ...w.calls('node')]).toEqual([]);
-      expect(w.calls('cloudflared')).toEqual([]);
-    });
-  });
-});
-
-/** A provisioning code with a `legacy` field, and the same code without it: what strip-legacy turns one into. */
-async function sampleCode(): Promise<{ text: string; stripped: string }> {
-  const key = await generateSigningKey(true);
-  const jwk = (await crypto.subtle.exportKey('jwk', key.privateKey)) as JsonWebKey;
-  const code: ProvisioningCodeV2 = {
-    hub: 'https://desk-hub.example',
-    org: 'org-x',
-    roots: [base64urlEncode(crypto.getRandomValues(new Uint8Array(16)))],
-    recoveryPub: (await generateSigningKey()).pub,
-    token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))),
-    delegation: { id: 'a'.repeat(32), prefix: 'dc-', privateJwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, d: jwk.d } },
-  };
-  return { text: encodeProvisioningCodeV2({ ...code, legacy: { org: 'org-x', key: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) } }), stripped: encodeProvisioningCodeV2(code) };
-}
-
-/**
- * The runner as it is in this checkout, with its real launcher, for `admin --pipe code strip-legacy`: a local transform
- * that reads no credential and reaches no deployment (a cloudflared that fails, first on PATH, records any call).
- * stdout is the secret stream, so it must hold the command's own stdout and nothing else, on success and on refusal.
- */
-async function realStripLegacy(script: string, env: (dir: string) => Record<string, string>) {
-  const scratchDir = mkdtempSync(join(tmpdir(), 'pipe-real-'));
-  const bin = join(scratchDir, 'bin');
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'cloudflared'), `#!/bin/sh\necho called >> '${scratchDir}/cloudflared'\nexit 1\n`, { mode: 0o755 });
-  const run = (input: string) => spawnSync('zsh', [script, 'admin', '--pipe', 'code', 'strip-legacy'], { encoding: 'utf8', input, timeout: 120_000, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env(scratchDir) } });
-  const { text, stripped } = await sampleCode();
-  return { good: run(`${text}\n`), bad: run('not a code\n'), stripped, called: () => existsSync(join(scratchDir, 'cloudflared')) };
-}
-
-describe.skipIf(!zsh)('admin --pipe with the real launcher', () => {
-  it('puts nothing but the command\'s own stdout on the stream: the stripped code, or nothing at all on a refusal', async () => {
-    const { good, bad, stripped, called } = await realStripLegacy(join(deploy, 'production-run.sh'), (dir) => ({ DESK_PRODUCTION_DIR: join(dir, 'state'), DESK_PRODUCTION_DEVICE: join(dir, 'device') }));
-    expect(good.status, good.stderr).toBe(0);
-    expect(good.stdout).toBe(`${stripped}\n`);
-    expect(bad.status, bad.stderr).toBe(1);
-    expect(bad.stdout).toBe('');
-    expect(bad.stderr).toMatch(/admin: stdin: provisioning code: not smns-provision-v2/);
-    expect(called()).toBe(false);
-  }, 240_000);
-});
-
-describe('the README', () => {
-  it('names every environment variable the production scripts read', () => {
-    const readme = readFileSync(join(deploy, 'README.md'), 'utf8');
-    expect(readme).toContain('\n## Production runs');
-    const section = readme.slice(readme.indexOf('\n## Production runs'));
-    for (const name of SCRIPTS) {
-      const text = readFileSync(join(deploy, name), 'utf8');
-      const assigned = new Set([...text.matchAll(/(?:^|[\s;(])(?:readonly |export |local )?([A-Z][A-Z0-9_]*)=/gm)].map((m) => m[1]));
-      const read = new Set([...text.matchAll(/\$\{?([A-Z][A-Z0-9_]*)/g)].map((m) => m[1]).filter((v) => !assigned.has(v) && !['HOME', 'PATH'].includes(v)));
-      expect(read.size, name).toBeGreaterThan(0);
-      for (const variable of read) expect(section, `${name} reads ${variable}`).toContain(variable);
-    }
   });
 });

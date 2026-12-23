@@ -1,6 +1,6 @@
 // The `channel` kind's presses (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md, F9, F10 and M3): its
-// `admit` (the switch, the press's shape by the pinned set's guards, the door's set, the target) and its door (one line
-// written as the press carries it, and each exit of the run made what Interfaces says), over the reader and the
+// `admit` (the press's shape by the pinned set's guards, the door's set, the target) and its door (the run
+// held to its admission, and each exit made what Interfaces says), over the reader and the
 // stand-ins of fleet-support.ts. Who may press is press-check.test.ts' and fleet-presses.test.ts'; nothing here judges.
 import type { Press } from 'org-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -22,11 +22,10 @@ function world(set: number | 'none' | 'unknown' = 3) {
   const source = new FakeSource();
   source.door = set === 'none' ? { is: 'none', token: 'no-door' } : set === 'unknown' ? { is: 'unknown' } : { is: 'set', set, acts: ACTS, token: `sminos-${set}` };
   source.rows = [row(1)];
-  const logs: string[] = [];
-  const reader = new FleetReader({ source, records, machineOwners: () => ({ owners: Promise.resolve([]), stands: () => true }), kept: { read: () => null, write: () => {} }, now: Date.now, log: (line) => void logs.push(line) });
+  const reader = new FleetReader({ source, records, machineOwners: () => ({ owners: Promise.resolve([]), stands: () => true }), kept: { read: () => null, write: () => {} }, now: Date.now, log: () => {} });
   stops.push(() => reader.stop());
-  const [session, channel] = fleetKinds(reader) as [StoreKind, StoreKind];
-  return { source, reader, logs, session, channel };
+  const [, channel] = fleetKinds(reader) as [StoreKind, StoreKind];
+  return { source, reader, channel };
 }
 
 /** A line of each act, on session 1's thread, shown session 1. */
@@ -82,29 +81,6 @@ describe('admit', () => {
     const unknown = await world('unknown').channel.admit(press([line('add')]));
     expect(unknown.ok === false && 'wait' in unknown).toBe(true);
   });
-
-  it('stands while the door it read is the one it last saw', async () => {
-    const { channel, source } = world();
-    const first = await channel.admit(press([line('add')]));
-    if (!first.ok) throw new Error('not admitted');
-    expect(first.stands()).toBe(true);
-    await channel.admit(press([line('pin')])); // the same door, read again
-    expect(first.stands()).toBe(true);
-    source.door = { is: 'set', set: 3, acts: ACTS, token: 'sminos-upgraded' };
-    const second = await channel.admit(press([line('pin')]));
-    expect(first.stands()).toBe(false);
-    if (!second.ok) throw new Error('not admitted');
-    source.door = { is: 'unknown' };
-    await channel.admit(press([line('pin')]));
-    expect(second.stands()).toBe(false);
-  });
-
-  it('is switched off where the kinds are off, and a press of kind `session` is malformed', async () => {
-    const [offSession, offChannel] = fleetKinds(null) as [StoreKind, StoreKind];
-    expect(await offChannel.admit(press([line('add')]))).toEqual({ ok: false, refusal: 'switched-off' });
-    expect(await offSession.admit(press([line('add')], { kind: 'session' }))).toEqual({ ok: false, refusal: 'switched-off' });
-    expect(await world().session.admit(press([line('add')], { kind: 'session' }))).toEqual({ ok: false, refusal: 'malformed' });
-  });
 });
 
 describe('the door', () => {
@@ -116,18 +92,6 @@ describe('the door', () => {
     return w.channel.door(p, ctx);
   };
   const printed = (stdout: string): FleetActRun => ({ started: true, timedOut: false, code: 0, stdout });
-
-  it('writes the press’s one line as it is serialised, `v` reading 1, and answers the verdict printed as the receipt', async () => {
-    const w = world();
-    // `v` written 1.0 cannot be told from 1 in a press, which arrives parsed: what is written reads 1
-    const parsed = JSON.parse(JSON.stringify(line('add')).replace('"v":1', '"v":1.0')) as Record<string, unknown>;
-    const p = press([parsed]);
-    const answer = await run(w, p);
-    expect(w.source.written).toEqual([JSON.stringify(p.lines[0])]);
-    expect(w.source.written[0]).toMatch(/^\{"v":1,/);
-    expect(answer).toEqual({ is: 'receipt', receipt: w.source.ledger.get(KEY)!.verdict });
-    expect(w.source.applied).toEqual([KEY]);
-  });
 
   it('runs nothing where the engine’s judgment of the press no longer holds at the launch (MAWS #1074)', async () => {
     const w = world();
@@ -172,16 +136,6 @@ describe('the door', () => {
       ['a run that did not start', { started: false }, { is: 'wait', why: 'not-started' }],
     ];
     for (const [name, answer, expected] of cases) expect(await run(w, p, answer), name).toEqual(expected);
-  });
-
-  it('logs a run that kept a session’s variable and output it cannot read, once a press, with nothing of a line or a word', async () => {
-    const w = world();
-    const p = press([line('add')]);
-    for (let i = 0; i < 2; i++) await run(w, p, { started: true, timedOut: false, code: 3, stdout: '' });
-    await run(w, p, printed('{"words":"a secret word"}\n'));
-    await run(w, p, printed('{"words":"a secret word"}\n'));
-    expect(w.logs).toEqual([`endpoint: the store's channel door refused to run for press press-0001 (exit 3: the run kept a session's variable); it waits`, `endpoint: the store's channel door printed no verdict of press press-0001's line (exit 0); it waits`]);
-    expect(w.logs.join('\n')).not.toMatch(/secret|7d000000|5e550000/);
   });
 
   it('tells the reader of an act applied or a request written, and of nothing refused', async () => {

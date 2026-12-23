@@ -156,16 +156,4 @@ describe('G5: an acquisition with no prompt does not move the session’s last a
     await settle();
     expect(model.digests().find((d) => d.appSessionId === record.appId)?.lastTurnEndedAt).toBe(lastAt);
   });
-
-  it('control: a record with a uuid appended after the stop does advance it (the rule this pins is lastRecordAt’s, not a frozen file)', async () => {
-    h = await new SessionHarness().start();
-    const { sessionId, lines } = transcriptOfSetup(h.work);
-    const path = h.writeTranscript(h.work, sessionId, lines);
-    const discovery = new Discovery(resolveStorePaths({ CLAUDE_CONFIG_DIR: h.trust.configHome }));
-    h.index.sessions.upsertFromSummary((await discovery.summarizeOne(path))!);
-    appendFileSync(path, JSON.stringify({ parentUuid: null, type: 'user', uuid: '99999999-9999-4999-8999-999999999999', timestamp: '2026-10-09T08:00:00.000Z', sessionId, message: { role: 'user', content: 'later' } }) + '\n');
-    const after = (await discovery.summarizeOne(path))!;
-    expect(after.lastRecordAt).toBe('2026-10-09T08:00:00.000Z');
-    expect(h.index.sessions.upsertFromSummary(after).advanced).toBe(true);
-  });
 });

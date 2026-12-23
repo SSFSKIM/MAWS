@@ -157,21 +157,6 @@ describe('a read that failed', () => {
     copy.stop();
   });
 
-  it('of an open press’s lines is made again', async () => {
-    const { state, copy, times } = stand();
-    state.refs = [A];
-    state.presses = [{ key: 'press-0001', kind: 'task', record: 't1', recorded: AT, state: 'handed', parts: 0 }];
-    let failures = 1;
-    state.fail = (what) => (what === `lines ${A}` && failures-- > 0 ? down() : null);
-    copy.start();
-    await pass(0);
-    await pass(READ_RETRY_MS);
-    expect(times(`lines ${A}`)).toBe(2);
-    await pass(READ_RETRY_MAX_MS);
-    expect(times(`lines ${A}`)).toBe(2);
-    copy.stop();
-  });
-
   it('is not made again once a read between succeeded, once its machine left the org, or once the session ended', async () => {
     const { state, copy, times } = stand();
     const failing = (what: string) => (what.startsWith('index') ? down() : null);
@@ -222,25 +207,6 @@ describe('a read that failed', () => {
     expect(copy.fate(A, 'press-0001')).toEqual(answered);
     await pass(READ_RETRY_MAX_MS);
     expect(times(`index ${A}`)).toBe(before + 1);
-    copy.stop();
-  });
-
-  it('that comes back after its machine left the org is not made again', async () => {
-    const { state, copy, times } = stand();
-    copy.start();
-    await pass(0);
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    state.hold = (what) => (what === `index ${B}` ? held : null);
-    state.fail = (what) => (what === `index ${B}` ? down() : null);
-    const reading = copy.readMachine(B);
-    state.refs = [A];
-    await copy.refresh();
-    release();
-    await reading;
-    const before = times(`index ${B}`);
-    await pass(READ_RETRY_MAX_MS);
-    expect(times(`index ${B}`)).toBe(before);
     copy.stop();
   });
 

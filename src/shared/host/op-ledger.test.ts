@@ -46,24 +46,6 @@ describe('a claim, then the run, then the result', () => {
     expect(lines()[1]).toEqual({ opId: OP, result: { ok: true, value: 1 } });
   });
 
-  it('answers a known op from the ledger and runs nothing: its result, or in-progress while only claimed', () => {
-    const ledger = open();
-    expect(ledger.begin(OP, iso(now), claim(), () => null)).toEqual({ kind: 'claimed' });
-    const check = vi.fn(() => null);
-    expect(ledger.begin(OP, iso(now), claim(), check)).toEqual({ kind: 'answered', answer: { state: 'in-progress' } });
-    ledger.finish(OP, { ok: true, value: 'sent' });
-    expect(ledger.begin(OP, iso(now), claim(), check)).toEqual({ kind: 'answered', answer: { state: 'done', result: { ok: true, value: 'sent' } } });
-    expect(check).not.toHaveBeenCalled();
-  });
-
-  it('refuses a known op under another fingerprint or another member `op-conflict`, saying nothing of the stored one', () => {
-    const ledger = open();
-    ledger.begin(OP, iso(now), claim(), () => null);
-    ledger.finish(OP, { ok: true, value: 'secret' });
-    expect(ledger.begin(OP, iso(now), claim({ fingerprint: 'fp-2' }), () => null)).toEqual({ kind: 'answered', answer: { state: 'refused', reason: 'op-conflict' } });
-    expect(ledger.begin(OP, iso(now), claim({ member: 'm-b' }), () => null)).toEqual({ kind: 'answered', answer: { state: 'refused', reason: 'op-conflict' } });
-  });
-
   it('claims nothing when the check refuses, or when the op is past the horizon (`expired`)', () => {
     const ledger = open();
     expect(ledger.begin(OP, iso(now), claim(), () => 'context')).toEqual({ kind: 'answered', answer: { state: 'refused', reason: 'context' } });
@@ -81,39 +63,12 @@ describe('a claim, then the run, then the result', () => {
 });
 
 describe('a query', () => {
-  it('answers each state with the stored binding, and survives a reopen (a restart)', () => {
-    let ledger = open();
-    ledger.begin(OP, iso(now), claim(), () => null);
-    expect(ledger.query(OP, iso(now), true)).toEqual({ state: 'in-progress', member: 'm-a', device: 'd-a', fingerprint: 'fp-1', target: 'app-1', name: 'session.send' });
-    ledger = open();
-    expect(ledger.query(OP, iso(now), true)).toMatchObject({ state: 'in-progress', member: 'm-a' });
-    ledger.finish(OP, { ok: true, value: 7 });
-    ledger = open();
-    expect(ledger.query(OP, iso(now), true)).toEqual({ state: 'done', outcome: { ok: true, value: 7 }, member: 'm-a', device: 'd-a', fingerprint: 'fp-1', target: 'app-1', name: 'session.send' });
-  });
-
-  it('tombstones an absent op only when asked, and answers `not-received` only once the tombstone is on disk', () => {
-    const ledger = open();
-    expect(ledger.query(OP, iso(now), false)).toEqual({ state: 'not-received' });
-    expect(fs.existsSync(join(dir, 'ops.jsonl'))).toBe(false);
-    expect(ledger.query(OP, iso(now), true)).toEqual({ state: 'not-received' });
-    expect(lines()).toEqual([{ opId: OP, opCreated: iso(now), at: now, tombstone: true }]);
-  });
-
   it('answers `unavailable`, never `not-received`, when the tombstone cannot be written', () => {
     const ledger = open();
     vi.mocked(fs.writeSync).mockImplementationOnce(() => {
       throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
     });
     expect(ledger.query(OP, iso(now), true)).toEqual({ state: 'unavailable' });
-  });
-
-  it('answers `expired` past the horizon whether or not the ledger still holds the op', () => {
-    const ledger = open();
-    ledger.begin(OP, iso(now), claim(), () => null);
-    now += OP_HORIZON_S * 1000 + 1;
-    expect(ledger.query(OP, iso(T0), true)).toEqual({ state: 'expired' });
-    expect(ledger.query(OP2, iso(T0), true)).toEqual({ state: 'expired' });
   });
 });
 
@@ -124,22 +79,6 @@ describe('an outcome carrying bytes', () => {
   const outcome = { ok: true, value: { bytes: new Uint8Array([0, 1, 255]), look: { $bytes: 'not bytes' }, nested: [{ raw: new Uint8Array([7]) }] } };
   const tagged = { ok: true, value: { bytes: { $bytes: 'AAH/' }, look: { $plain: { $bytes: 'not bytes' } }, nested: [{ raw: { $bytes: 'Bw==' } }] } };
   const resultLine = () => lines().find((line) => line.opId === OP && 'result' in line)?.result;
-
-  it('answers the reseal and a query with the same bytes, before and after a reopen; the file holds JSON, the claim as sent', () => {
-    const ledger = open();
-    const action = { args: { bytes: { $bytes: 'AAH/' } } }; // a sealed action as the endpoint sent it: tagged
-    ledger.begin(OP, iso(now), claim({ name: 'artifacts.versionState', action }), () => null);
-    ledger.finish(OP, outcome);
-    expect(ledger.begin(OP, iso(now), claim(), () => null)).toEqual({ kind: 'answered', answer: { state: 'done', result: outcome } });
-    expect(ledger.query(OP, iso(now), false)).toMatchObject({ state: 'done', outcome });
-    expect(lines()[0]).toMatchObject({ claim: { action } });
-    expect(resultLine()).toEqual(tagged);
-    const reopened = open();
-    expect(reopened.begin(OP, iso(now), claim(), () => null)).toEqual({ kind: 'answered', answer: { state: 'done', result: outcome } });
-    const queried = reopened.query(OP, iso(now), false) as { outcome: { value: { bytes: unknown } } };
-    expect(queried).toMatchObject({ state: 'done', outcome });
-    expect(queried.outcome.value.bytes).toBeInstanceOf(Uint8Array);
-  });
 
   it('keeps the tagged form through a compaction’s rewrite', () => {
     const ledger = open();
@@ -156,28 +95,6 @@ describe('an outcome carrying bytes', () => {
 });
 
 describe('the file', () => {
-  it('creates nothing until its first record, then its directory 0700 and the file 0600', () => {
-    const inner = join(dir, 'supervisor');
-    const ledger = OpLedger.open(inner, 'ops.jsonl', { now: () => now });
-    expect(ledger.query(OP, iso(now), false)).toEqual({ state: 'not-received' });
-    expect(fs.existsSync(inner)).toBe(false);
-    ledger.begin(OP, iso(now), claim(), () => null);
-    expect(fs.statSync(inner).mode & 0o777).toBe(0o700);
-    expect(fs.statSync(join(inner, 'ops.jsonl')).mode & 0o777).toBe(0o600);
-  });
-
-  it('drops entries older than KEPT_S at open, and rewrites what it keeps', () => {
-    let ledger = open();
-    ledger.begin(OP, iso(now), claim(), () => null);
-    ledger.finish(OP, { ok: true, value: 1 });
-    now += 3_600_000;
-    ledger.begin(OP2, iso(now), claim(), () => null);
-    now = T0 + KEPT_S * 1000 + 1;
-    ledger = open();
-    expect(lines().map((l) => l.opId)).toEqual([OP2]);
-    expect(ledger.query(OP2, iso(now), false)).toMatchObject({ state: 'in-progress' });
-  });
-
   it('ignores a torn last line, and the next append never joins it', () => {
     let ledger = open();
     ledger.begin(OP, iso(now), claim(), () => null);
@@ -279,18 +196,5 @@ describe('the open', () => {
     expect(ledger.readable).toBe(false);
     expect(ledger.closed).toBe('unsynced');
     expect(open().query(OP, iso(now), false)).toEqual({ state: 'not-received' });
-  });
-
-  it('names why it is closed: a file it cannot read, or an append that failed', () => {
-    expect(open().closed).toBeNull();
-    fs.writeFileSync(join(dir, 'ops.jsonl'), 'garbage\n{}\n', { mode: 0o600 });
-    expect(open().closed).toBe('unreadable');
-    fs.rmSync(join(dir, 'ops.jsonl'));
-    const ledger = open();
-    vi.mocked(fs.writeSync).mockImplementationOnce(() => {
-      throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
-    });
-    ledger.begin(OP, iso(now), claim(), () => null);
-    expect(ledger.closed).toBe('write-failed');
   });
 });

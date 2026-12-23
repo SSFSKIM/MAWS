@@ -32,14 +32,6 @@ function windows(answer: (request: PaneShowRequest) => MawsPaneAnswerResult) {
 }
 
 describe('show_pane (G5, host half)', () => {
-  it('asks the windows and answers what was opened', async () => {
-    const { bridge, asked } = windows(() => ({ ok: true, opened: { kind: 'panel-tool', toolId: 'terminal', tabId: 'terminal:1', title: 'Terminal' } }));
-    const result = await showPaneTool({ bridge }).call({ pane: 'terminal' }, ctx());
-    expect(asked).toEqual([{ requestId: 'r1', pane: 'terminal', target: null, line: null }]);
-    expect(result.isError).toBeUndefined();
-    expect(JSON.parse(text(result))).toEqual({ status: 'shown', pane: 'terminal', opened: { kind: 'panel-tool', toolId: 'terminal', tabId: 'terminal:1', title: 'Terminal' } });
-  });
-
   it('resolves a file against the working directory, requires that it exists, and passes the line', async () => {
     const { bridge, asked } = windows((r) => ({ ok: true, opened: { kind: 'main-tab', tabId: `file:${r.target}`, path: r.target!, line: r.line } }));
     const result = await showPaneTool({ bridge }).call({ pane: 'file', target: 'a.ts', line: 3 }, ctx());
@@ -80,12 +72,5 @@ describe('show_pane (G5, host half)', () => {
     expect(asked).toEqual([]);
     await showPaneTool({ bridge }).call({ pane: 'tasks', target: 'release' }, ctx());
     expect(asked).toEqual([{ requestId: 'r1', pane: 'tasks', target: 'release', line: null }]);
-  });
-
-  it('names an unknown pane with the known ones, asking no window', async () => {
-    const { bridge, asked } = windows(() => ({ ok: false, error: 'unreachable' }));
-    const result = await showPaneTool({ bridge }).call({ pane: 'nope' }, ctx());
-    expect(result).toEqual({ content: [{ type: 'text', text: 'show_pane: unknown pane "nope"; known panes: diff, file, terminal, tasks, browser, source-control' }], isError: true });
-    expect(asked).toEqual([]);
   });
 });

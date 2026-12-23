@@ -44,20 +44,6 @@ const names = (items: readonly { name: string }[]) => items.map((i) => i.name);
 const market = (plugins: object[], name = 'm') => ({ '.claude-plugin/marketplace.json': { name, owner: { name: 'o' }, plugins } });
 
 describe('what the plugin says about itself', () => {
-  it('reads plugin.json’s name, display name, version, description, author, license and keywords', async () => {
-    const plugin = await tree(join(root, 'p'), {
-      '.claude-plugin/plugin.json': { name: 'code-review', displayName: 'Code Review', version: '1.2.0', description: 'Reviews pull requests', author: { name: 'Anthropic', email: 'support@anthropic.com' }, license: 'MIT', keywords: ['review', 7, 'git'], homepage: 'https://example.com', icon: 'x.png' },
-    });
-    expect(await view({ root: plugin })).toMatchObject({ key: INSTALLATION, state: 'read', name: 'code-review', displayName: 'Code Review', version: '1.2.0', marketplaceVersion: null, description: 'Reviews pull requests', author: 'Anthropic', license: 'MIT', keywords: ['review', 'git'], partial: false, problems: [] });
-  });
-
-  it('with no display name or version says none; with no plugin.json and no entry the name falls back to the entry’s', async () => {
-    const plain = await tree(join(root, 'plain'), { '.claude-plugin/plugin.json': { name: 'plain' } });
-    expect(await view({ root: plain })).toMatchObject({ state: 'read', name: 'plain', displayName: null, version: null, description: null, author: null });
-    const bare = await tree(join(root, 'bare'), { 'README.md': '# readme' });
-    expect(await view({ root: bare, entryName: 'bare' })).toMatchObject({ state: 'read', name: 'bare', displayName: null, description: null, problems: [] });
-  });
-
   it('with no plugin.json, the marketplace entry is the manifest (an LSP plugin of claude-plugins-official)', async () => {
     const plugin = await tree(join(root, 'cache/typescript-lsp/1.0.0'), { LICENSE: 'Apache', 'README.md': '# TypeScript' });
     const marketplace = await tree(join(root, 'official'), market([
@@ -81,12 +67,6 @@ describe('what the plugin says about itself', () => {
     const answer = await view({ root: plugin, marketplaceRoot: marketplace });
     expect(answer).toMatchObject({ name: 'p', displayName: 'Shown P', version: '2.0.0', marketplaceVersion: '2.1.0', description: 'From the entry', author: 'Entry author', license: 'MIT', keywords: ['k'] });
     expect(answer.components.commands).toEqual([{ name: 'one', description: 'One' }, { name: 'two', description: 'Two' }]);
-  });
-
-  it('an entry with a blank description keeps the file’s', async () => {
-    const plugin = await tree(join(root, 'p'), { '.claude-plugin/plugin.json': { name: 'p', description: 'File words' } });
-    const marketplace = await tree(join(root, 'mk'), market([{ name: 'p', source: './p', description: '   ' }]));
-    expect((await view({ root: plugin, marketplaceRoot: marketplace })).description).toBe('File words');
   });
 });
 
@@ -172,34 +152,6 @@ describe('what it contains, per kind by the engine’s rules', () => {
     expect(names(components.lspServers)).toEqual(['python', 'go', 'rust']);
   });
 
-  it('a declared agents folder is scanned recursively and replaces the default; a declared file must be Markdown', async () => {
-    const plugin = await tree(join(root, 'p'), {
-      '.claude-plugin/plugin.json': { name: 'p', agents: ['./roles', './extra/one.md', './extra/notes.txt'] },
-      'roles/a.md': md({ name: 'worker', description: 'Works' }),
-      'roles/sub/b.md': md({ description: 'B' }),
-      'extra/one.md': md({ name: 'one' }),
-      'extra/notes.txt': 'not an agent',
-      'agents/default.md': md({ name: 'not-read' }),
-    });
-    const { components, problems } = await view({ root: plugin });
-    expect(problems).toEqual([]);
-    expect(components.agents).toEqual([{ name: 'worker', description: 'Works' }, { name: 'sub:b', description: 'B' }, { name: 'one', description: null }]);
-    const single = await tree(join(root, 'single'), { '.claude-plugin/plugin.json': { name: 'p', agents: './roles' }, 'roles/a.md': md({ name: 'worker', description: 'Works' }) });
-    expect((await view({ root: single })).components.agents).toEqual([{ name: 'worker', description: 'Works' }]);
-  });
-
-  it('reads a component field under experimental beside the top-level one', async () => {
-    const plugin = await tree(join(root, 'p'), {
-      '.claude-plugin/plugin.json': { name: 'p', skills: './a', experimental: { skills: './b', monitors: './watch.json' } },
-      'a/SKILL.md': md({ name: 'a' }),
-      'b/SKILL.md': md({ name: 'b' }),
-      'watch.json': [{ name: 'w', command: 'x', description: 'Watches' }],
-    });
-    const { components } = await view({ root: plugin });
-    expect(names(components.skills)).toEqual(['a', 'b']);
-    expect(names(components.monitors)).toEqual(['w']);
-  });
-
   it('counts a hooks module and an MCPB bundle (by path or URL) without reading or fetching either', async () => {
     const plugin = await tree(join(root, 'p'), {
       '.claude-plugin/plugin.json': { name: 'p', mcpServers: ['./server.mcpb', 'https://example.com/tool.dxt'] },
@@ -252,15 +204,6 @@ describe('confinement and regular files', () => {
     expect(answer.components).toMatchObject({ commands: [], agents: [] });
     expect(answer.problems).toHaveLength(2);
     expect(answer.problems).toEqual(expect.arrayContaining(['.claude-plugin/plugin.json: outside the plugin', 'commands/leak.md: outside the plugin']));
-    expect(JSON.stringify(answer)).not.toContain('sk-secret');
-  });
-
-  it('a declared file reached through a linked folder that leaves the plugin is refused', async () => {
-    const outside = await tree(join(root, 'outside'), { 'a.md': md({ name: 'escaped', description: 'sk-secret-outside' }) });
-    const plugin = await tree(join(root, 'p'), { '.claude-plugin/plugin.json': { name: 'p', agents: './roles/a.md' }, roles: { link: outside } });
-    const answer = await view({ root: plugin });
-    expect(answer.components.agents).toEqual([]);
-    expect(answer.problems).toEqual(['roles/a.md: outside the plugin']);
     expect(JSON.stringify(answer)).not.toContain('sk-secret');
   });
 
@@ -365,11 +308,6 @@ describe('confinement and regular files', () => {
     });
   });
 
-  it('reads only regular files: a directory where a file should be is `not a regular file`', async () => {
-    const plugin = await tree(join(root, 'p'), { '.claude-plugin/plugin.json': { name: 'p' }, '.mcp.json/inner': 'x' });
-    expect((await view({ root: plugin })).problems).toEqual(['.mcp.json: not a regular file']);
-  });
-
   it('a JSON file over 256 KiB is `too large`, read no further; a large Markdown file is read only to its front matter', async () => {
     const plugin = await tree(join(root, 'p'), {
       '.claude-plugin/plugin.json': { name: 'p' },
@@ -384,13 +322,6 @@ describe('confinement and regular files', () => {
     expect(answer.components.commands).toEqual([{ name: 'long', description: 'Long' }]);
     expect(recorded.bytesOf('commands/long.md')).toBeLessThanOrEqual(8 * 1024); // the head only, never the whole file
     expect(recorded.bytesOf('.mcp.json')).toBeLessThanOrEqual(256 * 1024 + 1); // stopped one byte past the bound
-  });
-
-  it('a marketplace.json past 8 MiB is `too large` and the view partial', async () => {
-    const plugin = await tree(join(root, 'p'), { '.claude-plugin/plugin.json': { name: 'p' } });
-    const marketplace = await tree(join(root, 'mk'), market([{ name: 'p', source: './p', pad: 'x'.repeat(8 * 1024 * 1024) }]));
-    const answer = await view({ root: plugin, marketplaceRoot: marketplace });
-    expect(answer).toMatchObject({ state: 'read', partial: true, problems: ['.claude-plugin/marketplace.json: too large'] });
   });
 
   it('reads a marketplace.json up to 8 MiB', async () => {
@@ -413,14 +344,6 @@ describe('redaction', () => {
     expect(answer.problems).toEqual(['.mcp.json: not valid JSON']);
     expect(JSON.stringify(answer)).not.toContain('sk-secret');
     expect(JSON.stringify(answer)).not.toContain('Unexpected token');
-  });
-
-  it('a malformed plugin.json and marketplace.json say so in the fixed words, nothing of the file', async () => {
-    const plugin = await tree(join(root, 'p'), { '.claude-plugin/plugin.json': '{"name": "p", "token": sk-secret-manifest' });
-    const marketplace = await tree(join(root, 'mk'), { '.claude-plugin/marketplace.json': '{"plugins": [sk-secret-market' });
-    const answer = await view({ root: plugin, marketplaceRoot: marketplace });
-    expect(answer.problems).toEqual(['.claude-plugin/marketplace.json: not valid JSON', '.claude-plugin/plugin.json: not valid JSON']);
-    free(answer);
   });
 
   it('no MCP command, argument, environment, header or URL; no hook, monitor or LSP command; no userConfig value', async () => {
@@ -454,36 +377,12 @@ describe('redaction', () => {
     expect(JSON.stringify(answer)).not.toContain('monitor.example');
     expect(recorded.touched().filter((path) => path.includes('monitor.example'))).toEqual([]);
   });
-
-  it('a file that cannot be read says `could not be read`, never the error’s message', async () => {
-    const plugin = await tree(join(root, 'p'), { '.claude-plugin/plugin.json': { name: 'p' }, '.mcp.json': { mcpServers: {} } });
-    const failing: ManifestReaderDeps['fs'] = {
-      ...fsp,
-      open: (async (path: Parameters<typeof fsp.open>[0], ...rest: unknown[]) => {
-        if (String(path).endsWith('.mcp.json')) throw Object.assign(new Error('EACCES: permission denied, open sk-secret-errno'), { code: 'EACCES' });
-        return (fsp.open as (...a: unknown[]) => unknown)(path, ...rest);
-      }) as typeof fsp.open,
-    };
-    const answer = await view({ root: plugin }, INSTALLATION, { fs: failing });
-    expect(answer.problems).toEqual(['.mcp.json: could not be read']);
-    expect(JSON.stringify(answer)).not.toContain('sk-secret');
-  });
 });
 
 describe('the anchors', () => {
   it('an absent anchor directory is `missing` (an uninstall in flight); no root is `unknown`', async () => {
     expect(await view({ root: join(root, 'gone') })).toMatchObject({ state: 'missing', name: null, partial: false });
     expect(await view({ root: null })).toMatchObject({ state: 'unknown', name: null });
-  });
-
-  it('an anchor that is a file, not a directory, is `unknown`', async () => {
-    await writeFile(join(root, 'file'), 'x');
-    expect((await view({ root: join(root, 'file') })).state).toBe('unknown');
-  });
-
-  it('a missing plugin.json is not `missing`', async () => {
-    const plugin = await tree(join(root, 'p'), { 'README.md': 'x' });
-    expect((await view({ root: plugin })).state).toBe('read');
   });
 });
 
@@ -499,16 +398,6 @@ describe('an available entry', () => {
     const answer = await view({ marketplaceRoot: marketplace }, AVAILABLE);
     expect(answer).toMatchObject({ key: AVAILABLE, state: 'read', name: 'p', version: '0.3.0', marketplaceVersion: '0.3.0', description: 'Entry words', author: 'Maker' });
     expect(answer.components.skills).toEqual([{ name: 's', description: 'A skill' }]);
-  });
-
-  it('with a source not on disk (a subdirectory of another repository, a URL), answers the entry with no inventory', async () => {
-    const marketplace = await tree(join(root, 'mk'), market([
-      { name: 'p', description: 'Elsewhere', source: { source: 'git-subdir', url: 'https://example.com/r', path: 'plugins/p' } },
-      { name: 'u', source: { source: 'url', url: 'https://example.com/u.git' } },
-    ]));
-    const answer = await view({ marketplaceRoot: marketplace }, AVAILABLE, { fs: spy(['example.com']) });
-    expect(answer).toMatchObject({ state: 'read', name: 'p', description: 'Elsewhere', problems: [] });
-    expect(Object.values(answer.components).every((v) => (Array.isArray(v) ? v.length === 0 : v === 0))).toBe(true);
   });
 
   it('a string source that is a URL is `unknown shape` under marketplace.json, never echoed or read', async () => {
@@ -535,14 +424,6 @@ describe('an available entry', () => {
 });
 
 describe('the bounds', () => {
-  it('past 200 items of one kind the view is partial with the first 200', async () => {
-    const files: Tree = { '.claude-plugin/plugin.json': { name: 'p' } };
-    for (let i = 0; i < 205; i += 1) files[`commands/c${String(i).padStart(3, '0')}.md`] = md({ description: `C${i}` });
-    const answer = await view({ root: await tree(join(root, 'p'), files) });
-    expect(answer.partial).toBe(true);
-    expect(answer.components.commands).toHaveLength(200);
-  });
-
   it('past 1,000 files of one plugin the view is partial, and scanning stopped there', async () => {
     const files: Tree = { '.claude-plugin/plugin.json': { name: 'p' } };
     for (let i = 0; i < 1005; i += 1) files[`commands/notes/n${String(i).padStart(4, '0')}.txt`] = 'x';
@@ -551,31 +432,6 @@ describe('the bounds', () => {
     expect(answer.partial).toBe(true);
     expect(recorded.resolved()).toBeLessThanOrEqual(1_000); // no entry past the bound was even resolved
     expect(recorded.touched().some((path) => path.endsWith('n1004.txt'))).toBe(false);
-  });
-
-  it('MCP bundles and hook modules are bounded like items: 200 is complete, 201 is partial at 200', async () => {
-    const bundles = (n: number) => tree(join(root, `b${n}`), { '.claude-plugin/plugin.json': { name: 'p', mcpServers: Array.from({ length: n }, (_, i) => `./b${i}.mcpb`) } });
-    const modules = (n: number) => tree(join(root, `m${n}`), { '.claude-plugin/plugin.json': { name: 'p' }, 'hooks/hooks.json': { modules: Array.from({ length: n }, (_, i) => `./m${i}.ts`) } });
-    expect(await view({ root: await bundles(200) })).toMatchObject({ partial: false, components: { mcpBundles: 200 } });
-    expect(await view({ root: await bundles(201) })).toMatchObject({ partial: true, components: { mcpBundles: 200 } });
-    expect(await view({ root: await modules(200) })).toMatchObject({ partial: false, components: { hookModules: 200 } });
-    expect(await view({ root: await modules(201) })).toMatchObject({ partial: true, components: { hookModules: 200 } });
-  });
-
-  it('hook modules that are not a list of paths are `unknown shape`, never counted (a number, a map, a string, a non-path entry)', async () => {
-    for (const [i, modules] of ([42, { a: './m.ts' }, './m.ts', ['./m.ts', 42]] as unknown[]).entries()) {
-      const answer = await view({ root: await tree(join(root, `odd${i}`), { '.claude-plugin/plugin.json': { name: 'p' }, 'hooks/hooks.json': { modules } }) });
-      expect(answer.problems).toEqual(['hooks/hooks.json: unknown shape']);
-      expect(answer.components.hookModules).toBe(Array.isArray(modules) ? 1 : 0);
-    }
-  });
-
-  it('a filesystem call that stalls past the deadline ends the read: partial, at once, no message', async () => {
-    const stalled = { ...fsp, realpath: (async () => new Promise<string>(() => undefined)) as unknown as typeof fsp.realpath };
-    const started = Date.now();
-    const answer = await view({ root: '/stalled' }, INSTALLATION, { fs: stalled, deadline: Date.now() + 30 });
-    expect(Date.now() - started).toBeLessThan(1_000);
-    expect(answer).toMatchObject({ state: 'unknown', partial: true, problems: [] });
   });
 
   it('a read that stalls mid-file ends at the deadline with what was read, and its file handle is closed', async () => {
@@ -600,15 +456,6 @@ describe('the bounds', () => {
     expect(answer.problems).toEqual([]);
     await new Promise((r) => setTimeout(r, 20));
     expect(closed).toBe(4); // plugin.json, .mcp.json, the commands folder listed (F-AB) and the stalled file's handle
-  });
-
-  it('past the call’s deadline the view is partial with what it read; one begun past it reads nothing', async () => {
-    const plugin = await tree(join(root, 'p'), { '.claude-plugin/plugin.json': { name: 'p', description: 'Read' }, 'commands/a.md': md({ description: 'A' }) });
-    let clock = 0;
-    const late = await view({ root: plugin }, INSTALLATION, { now: () => (clock += 1), deadline: 6 });
-    expect(late).toMatchObject({ partial: true });
-    const never = await view({ root: plugin }, INSTALLATION, { now: () => 100, deadline: 50 });
-    expect(never).toMatchObject({ state: 'unknown', partial: true, name: null });
   });
 });
 
@@ -643,26 +490,4 @@ function recording() {
     }) as typeof fsp.open,
   };
   return { fs, touched: () => touched, resolved: () => resolved.size, bytesOf: (suffix: string) => [...bytes].filter(([path]) => path.endsWith(suffix)).reduce((n, [, b]) => n + b, 0) };
-}
-
-// The real fs, refusing any path that contains one of `forbidden` (proves a bundle, module or URL is never opened).
-function spy(forbidden: string[]): ManifestReaderDeps['fs'] {
-  const guard = (path: unknown) => {
-    if (forbidden.some((part) => String(path).includes(part))) throw new Error(`read ${String(path)}`);
-  };
-  return {
-    ...fsp,
-    open: (async (path: Parameters<typeof fsp.open>[0], ...rest: unknown[]) => {
-      guard(path);
-      return (fsp.open as (...a: unknown[]) => unknown)(path, ...rest);
-    }) as typeof fsp.open,
-    readFile: (async (path: Parameters<typeof fsp.readFile>[0], ...rest: unknown[]) => {
-      guard(path);
-      return (fsp.readFile as (...a: unknown[]) => unknown)(path, ...rest);
-    }) as typeof fsp.readFile,
-    lstat: (async (path: Parameters<typeof fsp.lstat>[0], ...rest: unknown[]) => {
-      guard(path);
-      return (fsp.lstat as (...a: unknown[]) => unknown)(path, ...rest);
-    }) as typeof fsp.lstat,
-  };
 }

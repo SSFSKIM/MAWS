@@ -98,7 +98,7 @@ function refused(id: string, version: string, error: 'symlink' | 'manifest' | 'm
 }
 
 // Chrome's own version order: dotted parts compared as numbers; a version with more parts after equal ones is higher.
-export function compareChromeVersions(a: string, b: string): number {
+function compareChromeVersions(a: string, b: string): number {
   const left = a.split('.');
   const right = b.split('.');
   for (let i = 0; i < Math.min(left.length, right.length); i++) {

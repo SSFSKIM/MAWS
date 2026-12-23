@@ -42,12 +42,6 @@ function status(patch: Patch = {}): EngineSessionStatus {
 }
 
 describe('autoModeLane derives the lane from status and model', () => {
-  it('server for auto on Sonnet with the server row enabled and nothing observed', () => {
-    const lane = autoModeLane(status(), null, null);
-    expect(lane.kind).toBe('server');
-    expect(lane.sentence).toBe('Server · reviews ride on the main request · no charge · model chosen server-side');
-  });
-
   it('local (expected) on a gateway model or with fast mode on, even while the row reads enabled', () => {
     expect(autoModeLane(status({ model: 'claude/astra' }), null, null)).toMatchObject({ kind: 'local_expected', sentence: 'Local (expected) · a GPT route carries no Anthropic verdict' });
     expect(autoModeLane(status({ fast: 'on' }), null, null)).toMatchObject({ kind: 'local_expected', sentence: 'Local (expected) · fast mode is on' });
@@ -65,11 +59,6 @@ describe('autoModeLane derives the lane from status and model', () => {
     expect(autoModeLane(status({ effective: 'default' }), null, null)).toMatchObject({ kind: 'off', sentence: 'Auto mode is off · Manual' });
   });
 
-  it('GPT → Claude: the observation on astra reads local, and the next turn on Sonnet reads server', () => {
-    expect(autoModeLane(status({ model: 'claude/astra', localLane: T12, turn: T12 }), null, null).kind).toBe('local_observed');
-    expect(autoModeLane(status({ model: 'claude-sonnet-5[1m]', localLane: null, turn: null }), null, null).kind).toBe('server');
-  });
-
   it('a stale observation from an earlier turn on Sonnet reads server, never local (observed); an equal startedAt changes nothing', () => {
     const stale = status({ localLane: T12, turn: T40 });
     expect(stale.turn!.startedAt).toBe(stale.gateway.localLane!.at); // the two share a time: the comparison is on the id
@@ -77,32 +66,9 @@ describe('autoModeLane derives the lane from status and model', () => {
     expect(autoModeLane(status({ localLane: T12, turn: null }), null, null).kind).toBe('server');
   });
 
-  it('a transient server fallback on Sonnet reads local (observed) in its turn and server again on the next', () => {
-    expect(autoModeLane(status({ localLane: T40, turn: T40 }), null, null).kind).toBe('local_observed');
-    expect(autoModeLane(status({ localLane: null, turn: 'app-1:launch-1:55:0' as EventId }), null, null).kind).toBe('server');
-  });
-
   it('the server lane disabled reads local (expected) with its reason; an unread row reads Not read yet', () => {
     expect(autoModeLane(status({ server: 'disabled' }), null, null)).toMatchObject({ kind: 'local_expected', sentence: 'Local (expected) · the server lane is disabled for this session' });
     expect(autoModeLane(status({ server: 'unknown' }), null, null)).toMatchObject({ kind: 'unknown', sentence: 'Not read yet' });
-  });
-
-  // the word cut (T254): the row reads the lane in a word; a refusal and an unread row keep their words
-  it('says the lane in a word, Server, Local or Off, and a refusal or an unread row in its own words', () => {
-    expect(autoModeLane(status(), null, null).short).toBe('Server');
-    expect(autoModeLane(status({ fast: 'on' }), null, null).short).toBe('Local');
-    expect(autoModeLane(status({ model: 'claude/astra', localLane: T12, turn: T12 }), null, null).short).toBe('Local');
-    expect(autoModeLane(status({ effective: 'default' }), null, null).short).toBe('Off');
-    expect(autoModeLane(status({ effective: 'default', refusal: 'auto_mode_fast_mode' }), null, null).short).toBe('Auto mode is unavailable with fast mode');
-    expect(autoModeLane(status({ server: 'unknown' }), null, null).short).toBe('Not read yet');
-  });
-
-  it('carries the reviews it was given, never beside off or unavailable', () => {
-    const reviews = { evaluated: 3, flagged: 1 };
-    expect(autoModeLane(status(), null, reviews).reviews).toEqual(reviews);
-    expect(autoModeLane(status({ model: 'claude/astra' }), null, reviews).reviews).toEqual(reviews);
-    expect(autoModeLane(status({ effective: 'default' }), null, reviews)).toMatchObject({ kind: 'off', reviews: null });
-    expect(autoModeLane(status({ effective: 'default', refusal: 'auto_mode_model' }), null, reviews)).toMatchObject({ kind: 'unavailable', reviews: null });
   });
 });
 

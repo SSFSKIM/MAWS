@@ -72,11 +72,6 @@ export class SendBuffer {
     return this.#over || this.#closing !== null;
   }
 
-  /** The `writable()` waits registered now. */
-  get waits(): number {
-    return this.#waiting.size;
-  }
-
   /**
    * Sends `data` after everything sent before it. False when refused: a capped send past the budget (the buffer goes
    * on), or a send past the ceiling or after the end (the buffer has ended).

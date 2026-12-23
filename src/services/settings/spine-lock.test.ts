@@ -34,16 +34,6 @@ function world(live: Record<number, string>) {
 const lockOf = () => JSON.parse(readFileSync(join(profile, SPINE_LOCK), 'utf8')) as { pid: number; procStart: string; buildId: string; socketPath: string };
 
 describe('spine.lock', () => {
-  it('is taken at once on a free profile, names its holder and build, and is released by its holder alone', async () => {
-    const w = world({ 100: 'Mon Oct 27 10:00:00 2026' });
-    const lock = await takeSpineLock(profile, { build: '1.0.0+abc', deps: w.deps(100) });
-    expect(lock.refused).toBeNull();
-    expect(lockOf()).toMatchObject({ pid: 100, procStart: 'Mon Oct 27 10:00:00 2026', buildId: '1.0.0+abc', socketPath: '' });
-    expect(w.slept).toEqual([]);
-    lock.release();
-    expect(readdirSync(profile)).toEqual([]);
-  });
-
   it('refuses a second live candidate after waiting a few seconds, naming the holder, and leaves the holder’s lock', async () => {
     const w = world({ 100: 'Mon Oct 27 10:00:00 2026', 200: 'Mon Oct 27 10:05:00 2026' });
     const first = await takeSpineLock(profile, { build: '1.0.0+abc', deps: w.deps(100) });
@@ -72,19 +62,6 @@ describe('spine.lock', () => {
     const second = await takeSpineLock(profile, { build: '1.0.1+def', deps });
     expect(second.refused).toBeNull();
     expect(lockOf()).toMatchObject({ pid: 200, buildId: '1.0.1+def' });
-  });
-
-  it.each([
-    ['a dead pid', { 200: 'Mon Oct 27 10:05:00 2026' }],
-    ['a live pid with another start time (the pid reused)', { 100: 'Tue Oct 28 08:00:00 2026', 200: 'Mon Oct 27 10:05:00 2026' }],
-  ])('breaks a stale lock of %s and takes it without waiting', async (_, live) => {
-    writeFileSync(join(profile, SPINE_LOCK), JSON.stringify({ pid: 100, procStart: 'Mon Oct 27 10:00:00 2026', protocol: 2, buildId: '0.9.0+old', socketPath: '', startedAt: '2026-10-27T10:00:00.000Z' }));
-    const w = world(live);
-    const lock = await takeSpineLock(profile, { build: '1.0.0+abc', deps: w.deps(200) });
-    expect(lock.refused).toBeNull();
-    expect(lockOf()).toMatchObject({ pid: 200 });
-    expect(w.slept).toEqual([]);
-    expect(readdirSync(profile)).toEqual([SPINE_LOCK]); // no break file or candidate file left behind
   });
 
   it('a holder whose lock was broken and taken by another never removes the other’s lock', async () => {

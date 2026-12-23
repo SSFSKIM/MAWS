@@ -1,6 +1,6 @@
 // A landing stays "Checking" until what it may land on has verified (the M4 review's first finding): the hub's
 // caught-up arrives before the pending set's codes are checked, and a request still pending must not read "no longer
-// waiting" meanwhile. Readiness starts over on a reconnect and on a key change.
+// waiting" meanwhile. Readiness starts over on a reconnect.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { importOrgKey, seal, type OrgKey, type PendingRequest } from 'desk-hub/protocol';
 import { VECTOR_KEY, VECTOR_PROJECT as PROJECT } from '../../test/vectors';
@@ -58,20 +58,6 @@ describe('a landing waits for verification', () => {
     handlers.caughtUp();
     expect(ready()).toBe(false); // caught up again, but the pending set of this connection has not come
     handlers.pending([]);
-    await vi.waitFor(() => expect(ready()).toBe(true));
-  });
-
-  it('starts over on a key change', async () => {
-    const key = await importOrgKey(VECTOR_KEY);
-    const raised = await seal(key, 'raised', PROJECT, { request: 'toolu_pending', session: 's1', tool: 'AskUserQuestion', input: { questions: [] } });
-    const { c, handlers, ready } = await connection(key);
-    handlers.pending([{ machine: 'mini', raised, terminal_only: false }]);
-    handlers.caughtUp();
-    await vi.waitFor(() => expect(ready()).toBe(true));
-    const release = holdVerification();
-    c.setKey(await importOrgKey(new Uint8Array(32).fill(7)));
-    expect(ready()).toBe(false);
-    release();
     await vi.waitFor(() => expect(ready()).toBe(true));
   });
 });

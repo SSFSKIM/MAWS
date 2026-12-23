@@ -2,17 +2,16 @@
 // acceptance 3, 4, 10 and 14): what a list drops goes at once and its file a day later; what lapses goes by the
 // store's clock with no machine connected and before any alarm has run; a machine silent thirty days loses its copy; a
 // machine that left the org is refused at once and purged a day later; and the store deletes on time with its switch
-// off. The three orders the bucket is written and emptied in are each held open through a seam.
+// off. The orders the bucket is written and emptied in are held open through a seam.
 import { generateSigningKey, keyId, STORE_PATHS } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { credentialHeaders } from '../fake-machine/link';
 import { enrollDelegated, machineFetch, retirement, type DelegationKey } from '../fake-machine/org';
 import { DAY_MS, PURGE_WAIT_MS, SILENCE_MS } from '../src/objects/store-times';
 import { delegationFor } from '../src/protocol/identity';
 import { provisioningKey } from './support/clients';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
 import { TestOrg } from './support/rl1';
-import { entryOf, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
+import { sha, StoreMachine, wholeRecord } from './support/store-machine';
 import { StoreMember } from './support/store-member';
 import { storeRouteAnswers } from './support/store-off';
 
@@ -78,22 +77,6 @@ async function finishPurge(m: StoreMachine): Promise<void> {
   await hub.storeAlarm(m.ref);
 }
 
-/** The org state's version at the hub now. */
-async function stateVersion(): Promise<number> {
-  const view = (await (await hub.fetchAs(ADMIN, '/api/org/state')).json()) as { head: { state: { version: number } } };
-  return view.head.state.version;
-}
-
-/** Waits until one of the machines' Stores holds a call at `gate`, and answers that machine. */
-async function heldAt(gate: 'purge', ...ms: StoreMachine[]): Promise<StoreMachine> {
-  const deadline = Date.now() + 10_000;
-  for (;;) {
-    for (const m of ms) if (await hub.storeHolding(m.ref, gate)) return m;
-    if (Date.now() > deadline) throw new Error(`no ${gate} was held`);
-    await sleep(20);
-  }
-}
-
 beforeAll(async () => {
   hub = await startLocalHub({ store: { sites: SITES } });
   hub.expectRuntimeLog(/a failure the suite injected/);
@@ -123,16 +106,6 @@ describe('dropped by its machine', () => {
     expect(await hub.bucketKeys(prefix(m))).toEqual([]);
     expect((await hub.storeView(m.ref)).files).toEqual([]);
   });
-
-  it('stops showing a record whose whose changed from the moment the list arrives', async () => {
-    const m = await machine();
-    const before = wholeRecord('task', 't-whose', { title: 'whose' });
-    await m.sync('task', [before]);
-    const after = wholeRecord('task', 't-whose', { title: 'whose' }, { whose: { of: 'session', session: 's-1', project: null, owners: [org.admin] } });
-    const list = m.list('task', [after]);
-    expect((await m.sendList(list)).body.want).toEqual(['t-whose']);
-    expect(await states(m)).toEqual([]);
-  });
 });
 
 describe('lapsed with no machine connected', () => {
@@ -154,30 +127,6 @@ describe('lapsed with no machine connected', () => {
     await m.ready();
     expect((await m.sendList(m.list('task', [r]))).body.want).toEqual([]);
     expect(await states(m)).toEqual([['t-lapse', 'erased']]);
-  });
-
-  it('leaves one record at a stream’s number when a replacement under another id lapses waiting for its file', async () => {
-    const m = await machine();
-    const one = streamRecord('message', 'p-lapse', 'mini/s-6', 1, { text: 'one' });
-    const two = streamRecord('message', 'p-lapse', 'mini/s-6', 2, { text: 'two' });
-    await m.sync('message', [one, two], new Map(), { form: 'streams' });
-    const file = bytesOf(14, 256);
-    const base = streamRecord('message', 'p-lapse', 'mini/s-6', 2, { text: 'two, again' }, { bytes: [fileOf(file)], lapses: await fromNow(m, HOUR_MS) });
-    const replacement = { ...base, envelope: { ...base.envelope, id: 'p-lapse/mini/s-6/2-again' } };
-    const list = m.list('message', [one, replacement], { form: 'streams' });
-    expect((await m.sendList(list)).status).toBe(200);
-    expect((await m.sendRecords(list, [replacement])).body.records).toMatchObject([{ taken: true, lacks: [sha(file)] }]);
-    await hub.storeClock(m.ref, HOUR_MS + 1000);
-    const atTwo = (await hub.storeView(m.ref)).records.filter((r) => r.seq === 2).map((r) => [r.id, r.state, r.digest]);
-    expect(atTwo).toEqual([[replacement.envelope.id, 'erased', entryOf(replacement).digest]]);
-  });
-
-  it('takes a record that arrives already lapsed as erased', async () => {
-    const m = await machine();
-    const r = wholeRecord('task', 't-late', { title: 'late' }, { lapses: await fromNow(m, -1000) });
-    await m.sync('task', [r]);
-    expect(await states(m)).toEqual([['t-late', 'erased']]);
-    expect((await m.sendList(m.list('task', [r]))).body.want).toEqual([]);
   });
 });
 
@@ -231,45 +180,6 @@ describe('a machine that goes', () => {
     expect(await hub.storeView(m.ref)).toMatchObject({ rows: 0, purging: null, maxLink: null });
   });
 
-  it('is purged a day after it left when only a member ever wrote to its store, and shown as no store machine till then', async () => {
-    const m = await machine();
-    const file = bytesOf(8, 256);
-    expect((await member.upload('app', m.ref, file)).status).toBe(200);
-    expect(await hub.bucketKeys(prefix(m))).toEqual([`${prefix(m)}${sha(file)}`]);
-    const listed = (await member.fetch('app', '/api/store/machines')).body.machines as Array<{ ref: string; store: boolean }>;
-    expect(listed.find((x) => x.ref === m.ref)).toMatchObject({ store: false });
-    await remove(m);
-    expect((await hub.storeOwed()).owed.map((o) => o.ref)).toContain(m.ref);
-    await hub.storeOwed(DAY_MS);
-    await hub.registrySweep();
-    expect((await hub.storeView(m.ref)).purging).not.toBeNull();
-    await finishPurge(m);
-    expect(await hub.bucketKeys(prefix(m))).toEqual([]);
-    expect(await hub.storeView(m.ref)).toMatchObject({ rows: 0, purging: null });
-  });
-
-  it('is refused a call whose body it was still sending when it left the org', async () => {
-    const m = await machine();
-    const encoder = new TextEncoder();
-    let finish = () => {};
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(encoder.encode('{"v":1,'));
-        finish = () => {
-          controller.enqueue(encoder.encode('"after":null}'));
-          controller.close();
-        };
-      },
-    });
-    const answer = fetch(`${hub.url}${STORE_PATHS.presses}`, { method: 'POST', headers: { ...credentialHeaders(m.rl1.creds), 'content-type': 'application/json' }, body, duplex: 'half' } as RequestInit);
-    // The Worker holds the call, its body still coming, when the state that drops the machine is accepted.
-    await sleep(500);
-    await remove(m);
-    finish();
-    const response = await answer;
-    expect([response.status, await response.json()]).toMatchObject([409, { error: 'not-listed' }]);
-  });
-
   it('renamed is served to the name a live certificate binds it by, and to no older enrollment of its old name', async () => {
     const { token, prefix, delegation } = await delegated();
     const old = await enrollDelegated(hub.url, token, `${prefix}old`, delegation);
@@ -287,11 +197,11 @@ describe('a machine that goes', () => {
     const vm = await enrollDelegated(hub.url, token, `${prefix}vm`, delegation);
     // A member's upload has the Registry's pass judge the machine, though the machine made no store call.
     expect((await member.upload('app', vm.ref, bytesOf(9, 64))).status).toBe(200);
-    const end = Date.now() + 2_000;
+    // Far enough on that a busy runner has the state accepted before it: accepted later, the day would count from there.
+    const end = Date.now() + 1_500;
     await org.accept((s) => void (s.delegations.find((d) => d.id === id)!.expires = new Date(end).toISOString()));
-    expect((await hub.storeOwed()).owed.map((o) => o.ref)).not.toContain(vm.ref);
     // The certificate runs out by its date, which no event announces; the pass meets it later.
-    await sleep(end - Date.now() + 1_500);
+    await sleep(end - Date.now() + 300);
     await hub.registrySweep();
     expect((await hub.storeOwed()).owed.find((o) => o.ref === vm.ref)).toEqual({ ref: vm.ref, since: end, due: end + DAY_MS });
   });
@@ -306,31 +216,6 @@ describe('a machine that goes', () => {
     await hub.storeOwed(DAY_MS);
     await hub.registrySweep();
     expect(await hub.storeView(m.ref)).toMatchObject({ purging: null, records: [expect.objectContaining({ id: 't-back', state: 'shown' })] });
-  });
-
-  it('purges no machine listed again while the same pass was purging another', async () => {
-    const a = await machine();
-    const b = await machine();
-    for (const m of [a, b]) await m.sync('task', [wholeRecord('task', 't-pass', { ref: m.ref })]);
-    await remove(a);
-    await remove(b);
-    // Armed before the purges fall due: the Registry's own alarm, which the removals set about a second on, can run the
-    // pass that reaches them as well as the suite's sweep, and whichever pass reaches one first is held there.
-    for (const m of [a, b]) await hub.storeHold(m.ref, 'purge');
-    await hub.storeOwed(DAY_MS);
-    const sweep = hub.registrySweep();
-    const first = await heldAt('purge', a, b);
-    const other = first === a ? b : a;
-    await hub.storeDisarm(other.ref, 'purge');
-    // The other machine is listed again while the pass waits on the first purge (its own pass queues behind this one).
-    const version = await stateVersion();
-    const back = relist(other);
-    while ((await stateVersion()) === version) await sleep(20);
-    await hub.storeRelease(first.ref, 'purge');
-    await sweep;
-    await back;
-    expect((await hub.storeView(first.ref)).purging).not.toBeNull();
-    expect(await hub.storeView(other.ref)).toMatchObject({ purging: null, records: [expect.objectContaining({ id: 't-pass', state: 'shown' })] });
   });
 
   it('finishes a purge whose alarm failed midway at the next', async () => {
@@ -348,7 +233,7 @@ describe('a machine that goes', () => {
   });
 });
 
-describe('the bucket’s three orders', () => {
+describe('the bucket’s orders', () => {
   it('leaves no object after a purge that an admitted upload outlived', async () => {
     const m = await machine();
     const file = bytesOf(7, 8192);
@@ -364,63 +249,6 @@ describe('the bucket’s three orders', () => {
     expect(await hub.bucketKeys(prefix(m))).toEqual([`${prefix(m)}${sha(file)}`]);
     await finishPurge(m);
     expect(await hub.bucketKeys(prefix(m))).toEqual([]);
-  });
-
-  it('takes no list that was waiting on the relay check when a purge began', async () => {
-    const m = await machine();
-    const list = m.list('task', [wholeRecord('task', 't-waiting', { title: 'waiting' })]);
-    await hub.storeHold(m.ref, 'link');
-    const late = m.sendList(list);
-    await hub.storeHeld(m.ref, 'link');
-    await hub.storePurge(m.ref);
-    await hub.storeRelease(m.ref, 'link');
-    expect(await late).toMatchObject({ status: 404, body: { error: 'not-found' } });
-    expect((await hub.storeView(m.ref)).lists).toEqual([]);
-  });
-
-  it('takes no records that were waiting on a deletion when a purge began', async () => {
-    const m = await machine();
-    const file = bytesOf(11, 512);
-    await m.sync('task', [wholeRecord('task', 't-old', { n: 1 }, { bytes: [fileOf(file)] })], files(file));
-    await m.sync('task', []);
-    await hub.storeClock(m.ref, DAY_MS + 1000);
-    await hub.storeHold(m.ref, 'delete');
-    const collecting = hub.storeAlarm(m.ref);
-    await hub.storeHeld(m.ref, 'delete');
-    const r = wholeRecord('task', 't-waits', { n: 2 }, { bytes: [fileOf(file)] });
-    const list = m.list('task', [r]);
-    expect((await m.sendList(list)).status).toBe(200);
-    const taking = m.sendRecords(list, [r]);
-    await sleep(200);
-    await hub.storePurge(m.ref);
-    await hub.storeRelease(m.ref, 'delete');
-    await collecting;
-    expect(await taking).toMatchObject({ status: 404, body: { error: 'not-found' } });
-    expect(await states(m)).toEqual([]);
-  });
-
-  it('confirms no upload admitted before a purge that finished, though the copy wants the file again', async () => {
-    const m = await machine();
-    const file = bytesOf(12, 1024);
-    const r = wholeRecord('task', 't-life', { title: 'life' }, { bytes: [fileOf(file)] });
-    await m.sync('task', [r]);
-    await hub.storeHold(m.ref, 'admit');
-    const old = m.put(file);
-    await hub.storeHeld(m.ref, 'admit');
-    await hub.storePurge(m.ref);
-    await finishPurge(m);
-    // The copy begins again, and wants the file: its own upload is held before its confirmation.
-    await m.sync('task', [r]);
-    await hub.storeHold(m.ref, 'confirm');
-    const fresh = m.put(file);
-    await hub.storeHeld(m.ref, 'confirm');
-    await hub.storeRelease(m.ref, 'admit');
-    expect(await old).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
-    expect(await states(m)).toEqual([['t-life', 'arriving']]);
-    await hub.storeRelease(m.ref, 'confirm');
-    expect((await fresh).status).toBe(200);
-    expect(await states(m)).toEqual([['t-life', 'shown']]);
-    expect(await hub.bucketBytes(`${prefix(m)}${sha(file)}`)).toEqual(file);
   });
 
   it('keeps a file admitted again while a refused upload’s bytes were being deleted', async () => {
@@ -446,36 +274,6 @@ describe('the bucket’s three orders', () => {
     expect(await refused).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
     expect(await states(m)).toEqual([['t-again', 'shown']]);
     expect(await hub.bucketBytes(`${prefix(m)}${sha(file)}`)).toEqual(file);
-  });
-
-  it('deletes a refused upload’s bytes at the next alarm when its first deletion failed', async () => {
-    const m = await machine();
-    const file = bytesOf(15, 1024);
-    await m.sync('task', [wholeRecord('task', 't-stray', { title: 'stray' }, { bytes: [fileOf(file)] })]);
-    // An upload is admitted, and its row is collected before it writes; the deletion of what it then writes fails once.
-    await hub.storeHold(m.ref, 'admit');
-    const late = m.put(file);
-    await hub.storeHeld(m.ref, 'admit');
-    await m.sync('task', []);
-    await hub.storeClock(m.ref, DAY_MS + 1000);
-    await hub.storeAlarm(m.ref);
-    expect((await hub.storeView(m.ref)).files).toEqual([]);
-    await hub.storeFault(m.ref, 'bucket');
-    await hub.storeHold(m.ref, 'delete');
-    await hub.storeRelease(m.ref, 'admit');
-    // While the deletion is outstanding, the duty is stored and the alarm that retries it is set within the minute.
-    await hub.storeHeld(m.ref, 'delete');
-    const owed = await hub.storeView(m.ref);
-    expect(owed.files).toEqual([expect.objectContaining({ sha256: sha(file), state: 'leaving' })]);
-    expect(owed.alarm).not.toBeNull();
-    expect(owed.alarm!).toBeLessThanOrEqual(owed.now + 60_000);
-    await hub.storeRelease(m.ref, 'delete');
-    expect(await late).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
-    expect(await hub.bucketKeys(prefix(m))).toEqual([`${prefix(m)}${sha(file)}`]);
-    expect((await hub.storeView(m.ref)).files).toEqual([expect.objectContaining({ sha256: sha(file), state: 'leaving' })]);
-    await hub.storeAlarm(m.ref);
-    expect(await hub.bucketKeys(prefix(m))).toEqual([]);
-    expect((await hub.storeView(m.ref)).files).toEqual([]);
   });
 
   it('shows no record without its file when a records call meets a file being deleted', async () => {

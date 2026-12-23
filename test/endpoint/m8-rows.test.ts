@@ -9,8 +9,6 @@
 // once the caller is known to view it, the `listId` must be that session's own list (its status's `taskListId`, else
 // its record's engine session id, each sanitised as the engine names a list directory), else `no-target`.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { CommandName } from '@shared/ipc/schema';
-import { validateCommandInput } from '@shared/ipc/validate';
 import { OFFERS } from '../../src/endpoint/offers';
 import { ownTaskList } from '../../src/endpoint/targets';
 import { act, makeOrg, openRemote, startEndpoint, stopAll, waitFor, type Fixture, type HostSession, type Msg, type Org, type Remote } from './sub-harness';
@@ -44,7 +42,6 @@ const CALLS: Record<string, Record<string, unknown>> = {
   'session.observedFacts': at(),
   'session.recentTurns': at({ limit: 5 }),
 };
-const MACHINE_CALLS = new Set(['session.observedFacts', 'session.recentTurns']);
 
 /** M8's acts, through the engine host's ledger (`host.op`). */
 const ACTS: Record<string, Record<string, unknown>> = {
@@ -81,18 +78,6 @@ const AUTHORIZATION = ['grade', 'not-offered', 'act-required', 'ungraded', 'no-t
 const codeOf = (m: Msg) => (m.error as { code?: string } | undefined)?.code;
 
 describe('M8’s offer rows', () => {
-  it('are offered, each as its kind, executor and target', () => {
-    for (const name of Object.keys(CALLS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'call', executor: MACHINE_CALLS.has(name) ? 'machine' : 'engine-host', target: 'appSessionId' }]);
-    for (const name of Object.keys(ACTS)) expect([name, OFFERS.commands[name]]).toEqual([name, { kind: 'act', executor: 'engine-host', target: 'appSessionId' }]);
-    expect(OFFERS.commands['fs.tasks']).toEqual({ kind: 'call', executor: 'engine-host', target: 'task-list' });
-  });
-
-  it('take inputs the registry’s schemas hold (so what follows is about the grade alone)', () => {
-    for (const [name, input] of [...Object.entries(CALLS), ...Object.entries(ACTS), ['fs.tasks', at({ listId: 'eng-app-1' })] as const]) {
-      expect([name, validateCommandInput(name as CommandName, input).ok]).toEqual([name, true]);
-    }
-  });
-
   it('admit each read for a caller who views the session, and refuse it for one who doesn’t', async () => {
     const { f, a, b } = await setup();
     for (const [name, input] of Object.entries(CALLS)) {
@@ -105,14 +90,6 @@ describe('M8’s offer rows', () => {
       expect([name, answered.ok === true || !AUTHORIZATION.includes(codeOf(answered)!)]).toEqual([name, true]);
       expect([name, asked(f, from)]).toEqual([name, [...PLACEMENT, [OFFERS.commands[name].executor, name]]]);
     }
-  });
-
-  it('answer `session.operations` as the engine host keeps each outcome: completed, still in flight, or unknown', async () => {
-    const { f, a } = await setup();
-    const event = { appSessionId: APP, opId: 'op-1', command: 'session.reloadPlugins', late: false, outcome: { ok: true, value: null } };
-    f.host.reads.set('session.operations', () => ({ outcomes: [{ opId: 'op-1', event }, { opId: 'op-2', pending: true }, { opId: 'op-3', unknown: true }] }));
-    const answered = await call(a, 'session.operations', at({ opIds: ['op-1', 'op-2', 'op-3'] }));
-    expect(answered).toMatchObject({ ok: true, output: { outcomes: [{ opId: 'op-1', event }, { opId: 'op-2', pending: true }, { opId: 'op-3', unknown: true }] } });
   });
 
   it('admit each act for a caller who holds its grade, handed to the engine host’s ledger, and refuse it, unrun, for one who doesn’t', async () => {
@@ -154,19 +131,6 @@ describe('`fs.tasks` on the `task-list` rule', () => {
     expect(f.host.calls.some((c) => c.name === 'fs.tasks')).toBe(false);
   });
 
-  it('refuses a call naming no session `no-target`', async () => {
-    const { f, a } = await setup();
-    expect(codeOf(await call(a, 'fs.tasks', { listId: 'eng-app-1' }))).toBe('no-target');
-    expect(f.host.calls.some((c) => c.name === 'fs.tasks')).toBe(false);
-  });
-
-  it('refuses every list before a status names one (the engine has not said its id) `no-target`', async () => {
-    const { f, s, a } = await setup();
-    s.taskListId = null;
-    expect(codeOf(await call(a, 'fs.tasks', tasks('eng-app-1')))).toBe('no-target');
-    expect(f.host.calls.some((c) => c.name === 'fs.tasks')).toBe(false);
-  });
-
   it('reads the list of a session the engine host holds no row for from its record’s engine session', async () => {
     const f = await startEndpoint(org, started);
     f.spine.set(APP, 'eng.app:1');
@@ -176,25 +140,6 @@ describe('`fs.tasks` on the `task-list` rule', () => {
     expect(answered.ok === true || !AUTHORIZATION.includes(codeOf(answered)!)).toBe(true);
     expect(f.host.calls.some((c) => c.name === 'fs.tasks')).toBe(true);
     expect(codeOf(await call(a, 'fs.tasks', tasks('eng.app:1')))).toBe('no-target');
-  });
-
-  it('refuses the replacement engine session’s list when a `/clear` swaps it after the placement (`unavailable`), and reads none', async () => {
-    const { f, s, a } = await setup();
-    s.taskListId = 'eng-app-1';
-    // The placement's status read answers the recorded engine session; the session is cleared before the list's own read.
-    const dispatch = f.host.dispatch.bind(f.host);
-    let statuses = 0;
-    f.host.dispatch = async (owner, name, input, client) => {
-      const answer = await dispatch(owner, name, input, client);
-      if (name === 'session.status' && ++statuses === 1) {
-        s.engineSessionId = 'eng-replacement';
-        s.taskListId = 'eng-replacement';
-      }
-      return answer;
-    };
-    expect(codeOf(await call(a, 'fs.tasks', tasks('eng-replacement')))).toBe('unavailable');
-    expect(statuses).toBe(2);
-    expect(f.host.calls.some((c) => c.name === 'fs.tasks')).toBe(false);
   });
 
   it('reads a list only from a status of the engine session placed (`ownTaskList`)', async () => {

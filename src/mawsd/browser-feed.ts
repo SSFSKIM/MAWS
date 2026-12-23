@@ -81,7 +81,7 @@ interface Subscription {
   sending: Queued | null;
 }
 
-export const RETIRED_ANSWERS = 256; // late answers of ended subscriptions' requests still taken (and ignored)
+const RETIRED_ANSWERS = 256; // late answers of ended subscriptions' requests still taken (and ignored)
 
 // The reasons an engine's refusal of `open` names (tab-engine.ts, screencast.ts), passed on as they are
 const ENGINE_REASONS: ReadonlySet<string> = new Set<BrowserEndReason>(['tab_closed', 'view_gone', 'control_busy', 'producer_failed']);

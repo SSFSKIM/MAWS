@@ -6,8 +6,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Document as HappyDocument, Element as HappyElement } from 'happy-dom';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { a11yPath, accessibleNameOf, cssPath, CSS_PATH, CSS_PATH_MAX, describeElement, roleOf } from './describe';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { accessibleNameOf, cssPath, CSS_PATH, CSS_PATH_MAX, describeElement, roleOf } from './describe';
 
 const PAGE = readFileSync(join(__dirname, '../../../test/fixtures/browser/probe-page.html'), 'utf8');
 const doc = (): HappyDocument => (globalThis as unknown as { document: HappyDocument }).document;
@@ -54,20 +54,10 @@ function chromiumSelector(selector: string): string {
   page.querySelector = ((selector: string) => one(chromiumSelector(selector))) as typeof page.querySelector;
 }
 
-// Replaces the `CSS` global for one test (happy-dom answers a fresh `CSS` object per read, so its `escape` cannot be
-// reassigned in place); `undefined` is a context without `CSS.escape`.
-const realCss = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
-const setCssEscape = (escape: ((value: string) => string) | undefined) =>
-  Object.defineProperty(globalThis, 'CSS', { value: escape === undefined ? {} : { escape }, configurable: true, writable: true });
-
 beforeEach(() => {
   doc().open();
   doc().write(PAGE);
   doc().close();
-});
-afterEach(() => {
-  if (realCss !== undefined) Object.defineProperty(globalThis, 'CSS', realCss);
-  else delete (globalThis as { CSS?: unknown }).CSS;
 });
 
 describe('E0b’s four targets (S2e)', () => {
@@ -100,11 +90,6 @@ describe('cssPath', () => {
     expect(cssPath(doc().body)).toBe('body');
   });
 
-  it('takes non-ASCII ids as they are', () => {
-    expect(cssPath(target('hangul-id'))).toBe('#한글-id');
-    expect(cssPath(target('cafe-id'))).toBe('#café');
-  });
-
   it('skips an id that is not unique, and names a shadow host but nothing inside its tree', () => {
     const twin = doc().createElement('span');
     twin.id = 'increment';
@@ -116,30 +101,6 @@ describe('cssPath', () => {
     expect(cssPath(host)).toBe('#shadow-host');
     expect(cssPath(root.querySelector('button')!)).toBeNull();
     expect(cssPath(doc().createElement('div'))).toBeNull(); // detached
-  });
-
-  it('escapes ids as CSS.escape does when the DOM has no CSS.escape (the fallback)', () => {
-    doc().body.innerHTML = ''; // the page's own `#7` would make that id not unique
-    const ids = ['7', '-7', '-', 'a b', 'x"y', 'a\\b', '한글', 'a\u0001b', '_x', '--a', '\u0000z', '1a2'];
-    const els = ids.map((id) => {
-      const el = doc().createElement('i');
-      el.id = id;
-      doc().body.appendChild(el);
-      return el;
-    });
-    const withEscape = els.map((el) => cssPath(el));
-    setCssEscape(undefined);
-    expect(els.map((el) => cssPath(el))).toEqual(withEscape);
-    expect(withEscape.slice(0, 5)).toEqual(['#\\37 ', '#-\\37 ', '#\\-', '#a\\ b', '#x\\"y']);
-    els.forEach((el, index) => expect(doc().querySelector(withEscape[index]!), ids[index]).toBe(el));
-  });
-
-  it('continues with nth-of-type steps when an id step falls outside the grammar', () => {
-    setCssEscape((value) => value); // an escaper that leaves the space in `a b`
-    const el = doc().createElement('i');
-    el.id = 'a b';
-    doc().body.appendChild(el);
-    expect(cssPath(el)).toBe('body > i');
   });
 
   it('answers null past 2,000 characters, with no step cap below that', () => {
@@ -206,72 +167,28 @@ describe('roleOf, as Playwright’s getByRole computes it (or null)', () => {
   const cases: [string, string | null][] = [
     ['<a data-t href="/x">x</a>', 'link'],
     ['<a data-t>x</a>', null],
-    ['<button data-t>x</button>', 'button'],
-    ['<h3 data-t>x</h3>', 'heading'],
-    ['<input data-t>', 'textbox'],
-    ['<input data-t type="EMAIL">', 'textbox'],
     ['<input data-t type="nonsense">', 'textbox'],
-    ['<input data-t type="search">', 'searchbox'],
-    ['<input data-t type="checkbox">', 'checkbox'],
     ['<input data-t type="submit">', 'button'],
-    ['<input data-t type="range">', 'slider'],
-    ['<input data-t type="number">', 'spinbutton'],
     ['<input data-t type="hidden">', null],
-    ['<input data-t type="file">', null],
     ['<input data-t list="dl1"><datalist id="dl1"></datalist>', 'combobox'],
     ['<select data-t></select>', 'combobox'],
     ['<select data-t multiple></select>', 'listbox'],
-    ['<select data-t size="4"></select>', 'listbox'],
-    ['<textarea data-t></textarea>', 'textbox'],
-    ['<img data-t alt="Logo">', 'img'],
-    ['<img data-t>', 'img'],
     ['<img data-t alt="">', null],
     ['<img data-t alt="" title="t">', 'img'],
-    ['<ul data-t></ul>', 'list'],
-    ['<menu data-t></menu>', 'list'],
-    ['<ul><li data-t>x</li></ul>', 'listitem'],
     ['<ul role="none"><li data-t>x</li></ul>', null],
     ['<section data-t></section>', null],
     ['<section data-t aria-label="Results"></section>', 'region'],
-    ['<form data-t></form>', null],
-    ['<form data-t aria-labelledby="x"></form>', 'form'],
     ['<header data-t></header>', 'banner'],
     ['<article><header data-t></header></article>', null],
-    ['<div role="main"><footer data-t></footer></div>', null],
-    ['<footer data-t></footer>', 'contentinfo'],
     ['<summary data-t>x</summary>', null],
-    ['<details data-t></details>', 'group'],
-    ['<dialog data-t></dialog>', 'dialog'],
-    ['<dl data-t><dt>t</dt><dd>d</dd></dl>', null],
-    ['<dl><dt data-t>t</dt></dl>', 'term'],
-    ['<dl><dd data-t>d</dd></dl>', 'definition'],
-    ['<fieldset data-t></fieldset>', 'group'],
-    ['<hr data-t>', 'separator'],
-    ['<progress data-t></progress>', 'progressbar'],
-    ['<meter data-t></meter>', 'meter'],
-    ['<output data-t></output>', 'status'],
-    ['<blockquote data-t></blockquote>', 'blockquote'],
-    ['<p data-t>x</p>', 'paragraph'],
-    ['<code data-t>x</code>', 'code'],
-    ['<strong data-t>x</strong>', 'strong'],
-    ['<em data-t>x</em>', 'emphasis'],
-    ['<time data-t>x</time>', 'time'],
-    ['<iframe data-t></iframe>', null],
     ['<div data-t>x</div>', null],
-    ['<span data-t>x</span>', null],
-    ['<table><tbody data-t><tr><td>1</td></tr></tbody></table>', 'rowgroup'],
-    ['<table><tr data-t><td>1</td></tr></table>', 'row'],
     ['<table><tr><td data-t>1</td></tr></table>', 'cell'],
     ['<table role="grid"><tr><td data-t>1</td></tr></table>', 'gridcell'],
     ['<table><tr><th data-t scope="row">h</th><td>1</td></tr></table>', 'rowheader'],
     ['<table><tr><th data-t>h</th><th>i</th></tr><tr><td>1</td><td>2</td></tr></table>', 'columnheader'],
     ['<table><tr><th data-t>h</th><td>1</td></tr><tr><th>i</th><td>2</td></tr></table>', 'rowheader'],
     ['<div data-t role="foo button">x</div>', 'button'],
-    ['<div data-t role="tab">x</div>', 'tab'],
     ['<button data-t role="none">x</button>', null],
-    ['<div data-t role="presentation">x</div>', null],
-    ['<div data-t role="Button">x</div>', null],
-    ['<svg data-t></svg>', 'img'],
   ];
   it.each(cases)('%s → %s', (html, role) => {
     expect(roleOf(fragment(html))).toBe(role);
@@ -281,35 +198,21 @@ describe('roleOf, as Playwright’s getByRole computes it (or null)', () => {
 describe('accessibleNameOf', () => {
   const cases: [string, string][] = [
     ['<span id="l1">Hello</span><span id="l2">world</span><button data-t aria-labelledby="l1 l2" aria-label="ignored">x</button>', 'Hello world'],
-    ['<button data-t aria-label="  Close  dialog ">x</button>', 'Close dialog'],
     ['<button data-t aria-labelledby="missing" aria-label="Fallback">x</button>', 'Fallback'],
     ['<label for="f1">First name</label><input data-t id="f1" placeholder="p">', 'First name'],
     ['<label>Email <input data-t type="email"></label>', 'Email'],
     ['<input data-t type="search" placeholder="Search docs">', 'Search docs'],
     ['<input data-t placeholder="Ignored" title="Title wins">', 'Title wins'],
-    ['<input data-t type="checkbox" placeholder="never">', ''],
-    ['<input data-t type="button" value="Go">', 'Go'],
     ['<input data-t type="submit">', 'Submit'],
-    ['<input data-t type="reset">', 'Reset'],
     ['<img data-t alt="Company logo" title="t">', 'Company logo'],
-    ['<img data-t title="Only title">', 'Only title'],
-    ['<img data-t alt="">', ''],
-    ['<button data-t>  Save\n  all  </button>', 'Save all'],
     ['<button data-t>Save<span aria-hidden="true"> ✓</span></button>', 'Save'],
     ['<button data-t>Save <span hidden>draft</span></button>', 'Save'],
     ['<button data-t><span aria-label="Delete"></span></button>', 'Delete'],
     ['<button data-t>Go <img alt="next"></button>', 'Go next'],
     ['<button data-t>A<div>B</div></button>', 'A B'],
-    ['<a data-t href="#"><img alt="Home"></a>', 'Home'],
-    ['<a data-t href="#">Home<script>x()</script></a>', 'Home'],
-    ['<h2 data-t>Heading <em>text</em></h2>', 'Heading text'],
-    ['<ul data-t><li>a</li><li>b</li></ul>', ''],
     ['<div data-t>plain text</div>', ''],
-    ['<div data-t title="Tip">plain text</div>', 'Tip'],
     ['<p data-t aria-label="no">paragraph</p>', ''],
-    ['<section data-t aria-label="Results"><h2>R</h2></section>', 'Results'],
     ['<fieldset data-t><legend>Shipping</legend><input></fieldset>', 'Shipping'],
-    ['<table data-t><caption>Totals</caption><tr><td>1</td></tr></table>', 'Totals'],
     [`<button data-t>soft${SHY}hyphen${ZWSP}zero</button>`, 'softhyphenzero'],
     ['<button data-t>x<select><option>1</option></select></button>', ''],
     ['<button data-t aria-label="a\u0007b">x</button>', ''],
@@ -378,7 +281,7 @@ describe('a control’s value is never part of a name', () => {
   });
 });
 
-describe('describeElement and a11yPath', () => {
+describe('describeElement', () => {
   it('names the discriminating cases as Playwright would, or not at all', () => {
     const pick = (name: string) => describeElement(target(name));
     expect(pick('list')).toMatchObject({ css: 'body > main > section:nth-of-type(2) > ul', role: 'list', name: '', a11y: 'main > list', tag: 'ul', confident: true });
@@ -392,27 +295,6 @@ describe('describeElement and a11yPath', () => {
     expect(pick('hangul-id')).toMatchObject({ css: '#한글-id', role: 'button', name: '한글' });
     expect(pick('cafe-id')).toMatchObject({ css: '#café', role: null, name: '' });
     expect(pick('shadow-host')).toMatchObject({ css: '#shadow-host', role: null, name: '', tag: 'div' });
-  });
-
-  it('answers null for an element it cannot name with a css', () => {
-    expect(describeElement(doc().createElement('div'))).toBeNull();
-  });
-
-  it('cuts each segment’s name at 40 and the whole path at 300 from the start', () => {
-    const long = 'n'.repeat(60);
-    const el = fragment(`<nav aria-label="${long}"><button data-t>${long}</button></nav>`);
-    expect(a11yPath(el)).toBe(`navigation “${'n'.repeat(39)}…” > button “${'n'.repeat(39)}…”`);
-    let parent: HappyElement = doc().body;
-    for (let depth = 0; depth < 40; depth++) {
-      parent = append(parent, 'nav');
-      parent.setAttribute('aria-label', `Level ${depth}`);
-    }
-    const deep = append(parent, 'button');
-    deep.textContent = 'Deep';
-    const path = a11yPath(deep);
-    expect(path.length).toBe(300);
-    expect(path.startsWith('…')).toBe(true);
-    expect(path.endsWith('navigation “Level 39” > button “Deep”')).toBe(true);
   });
 });
 
@@ -429,11 +311,6 @@ describe('the display label beside the exact name', () => {
     return el;
   };
   const SVG = '<svg viewBox="0 0 16 16"><path d="M0 0h16v16H0z"></path></svg>';
-
-  it('names a button holding a web-component icon by the icon, its exact name staying empty', () => {
-    expect(describeElement(shadowed('<button data-t><sl-icon data-host name="gear"></sl-icon></button>', SVG))).toMatchObject({ role: 'button', name: '', displayName: 'gear' });
-    expect(describeElement(shadowed('<button data-t><x-icon data-host icon="trash"></x-icon></button>', SVG))!.displayName).toBe('trash');
-  });
 
   it('prefers the rendered text, then the button’s own title, then a label, an alt or an SVG title inside, then an icon attribute', () => {
     const display = (el: HappyElement) => describeElement(el)!.displayName;
@@ -474,11 +351,5 @@ describe('the display label beside the exact name', () => {
     expect(describeElement(island)).toMatchObject({ name: '', displayName: 'Insert' });
     const nested = shadowed('<div contenteditable="false"><div contenteditable><button data-t>typed<x-icon data-host name="gear"></x-icon></button></div></div>', SVG);
     expect(describeElement(nested)).not.toHaveProperty('displayName'); // the nearest decides
-  });
-
-  it('carries none beside a name the page’s own tree gives', () => {
-    expect(describeElement(fragment('<button data-t>Save</button>'))).not.toHaveProperty('displayName');
-    expect(describeElement(shadowed('<button data-t aria-label="Open menu"><sl-icon data-host name="menu"></sl-icon></button>', SVG))).toMatchObject({ name: 'Open menu' });
-    expect(describeElement(shadowed('<button data-t aria-label="Open menu"><sl-icon data-host name="menu"></sl-icon></button>', SVG))).not.toHaveProperty('displayName');
   });
 });

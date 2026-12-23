@@ -210,7 +210,7 @@ export const GRANT_TEST_WORK_PER_CHAR = 11;
  * its number of bracket pairs. What it does not claim: a paraphrase of the grant, words put between the opening's words
  * by any means other than a pair of angle brackets (an entity, a link's target, a parenthesis), or letters of another
  * script that look alike. The steer's writer is the boundary (it writes no text the model wrote); this test is the second
- * layer. `work`, when given, is charged the characters the readings go over, the count a test pins its linearity by.
+ * layer. `work`, when given, is charged the characters the readings go over.
  */
 export function quotesGrant(text: string, work?: { steps: number }): boolean {
   if (readsWhole(text, work)) return true;

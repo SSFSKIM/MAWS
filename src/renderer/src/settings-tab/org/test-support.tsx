@@ -236,12 +236,6 @@ export function foot(name: 'enroll' | 'new-delegation'): HTMLElement {
   return line;
 }
 export const findFoot = (name: 'enroll' | 'new-delegation') => vi.waitFor(() => foot(name));
-/** The word cut (G156, G171, G180, G188): open what waits behind the chevron named `label`. */
-export function disclose(scope: HTMLElement, label: string) {
-  const chevron = within(scope).getByRole('button', { name: label });
-  if (chevron.getAttribute('aria-expanded') !== 'true') fireEvent.click(chevron);
-}
-
 export function resetHarness() {
   cleanup();
   following = false;

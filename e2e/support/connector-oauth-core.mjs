@@ -1,5 +1,5 @@
 // P3-HD M4a: the request logic of the toy OAuth fixture (support/connector-oauth-server.mjs runs it over HTTP on
-// 127.0.0.1; test/support/connector-oauth-core.test.ts drives it directly). One origin is both an MCP resource at
+// 127.0.0.1). One origin is both an MCP resource at
 // `/mcp` and the authorization server for it, so a scene configures one URL.
 //
 // Two phases, chosen per request by the scene's control file (support/connector-oauth.ts writes it):

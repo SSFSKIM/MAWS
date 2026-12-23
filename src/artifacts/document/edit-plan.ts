@@ -288,7 +288,6 @@ export interface Plan {
   results: Array<OpResult | PageOpResult>;
   orphaned: string[];
   answer: { threadId: string; body: string } | null;
-  mergeWhitespace: boolean;
   /** The page the batch leaves, when it holds a `set_page`. */
   page?: DocPage;
 }
@@ -360,7 +359,6 @@ class Planner {
   private readonly md = docMarkdown();
   private readonly schema = schemaFor();
   private readonly generateID: () => string;
-  private readonly mergeWhitespace: boolean;
   private opIndex = -1;
 
   constructor(
@@ -369,7 +367,6 @@ class Planner {
   ) {
     this.index = DocIndex.of(doc);
     this.generateID = options.generateID ?? nanoid8;
-    this.mergeWhitespace = options.mergeWhitespace ?? true;
   }
 
   // ── keys and the overlay ──
@@ -515,7 +512,7 @@ class Planner {
     if (neu.isTextblock) {
       const oldCells = pmCells(old);
       const newCells = pmCells(neu);
-      const hunks = diffCells(oldCells, newCells, { mergeWhitespace: this.mergeWhitespace });
+      const hunks = diffCells(oldCells, newCells);
       const marks = mergeMarks(oldCells, newCells, hunks, (_n, type) => neu.type.allowsMarkType(type));
       node = neu.type.createChecked(attrs, inlineOf(newCells, marks), neu.marks);
       node.check();
@@ -560,7 +557,7 @@ class Planner {
     const newBlocks = textblocksOf(neu);
     const oldCells = joinedCells(textblocksOf(old));
     const newCells = joinedCells(newBlocks);
-    const hunks = diffCells(oldCells, newCells, { mergeWhitespace: this.mergeWhitespace });
+    const hunks = diffCells(oldCells, newCells);
     const typeAt: NodeType[] = [];
     newBlocks.forEach((tb, k) => {
       for (let i = 0; i < tb.content.size; i++) typeAt.push(tb.type);
@@ -974,7 +971,6 @@ class Planner {
       results: this.results,
       orphaned,
       answer: answering === undefined ? null : { threadId: answering, body: ANSWERED_WITHOUT_REPLY },
-      mergeWhitespace: this.mergeWhitespace,
       ...(this.page && { page: this.page }),
     };
   }

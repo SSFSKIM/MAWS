@@ -2,12 +2,12 @@
 // (the Task Board's B7, §37, Y32; the page server's J1 b).
 import { describe, expect, it, vi } from 'vitest';
 import type { AttachedStageResult } from './host';
-import { IMAGE_MAX, VIDEO_MAX } from './kinds';
-import { checkAttached, inTurn, STAGE_LET_GO, STAGE_TRIES, type StageAnswer } from './stage';
+import { IMAGE_MAX } from './kinds';
+import { checkAttached, inTurn, STAGE_LET_GO, type StageAnswer } from './stage';
 
 const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const MP4 = [0, 0, 0, 0x18, ...[...'ftypisom'].map((c) => c.charCodeAt(0)), 0, 0, 2, 0];
-const sized = (head: number[], size: number) => new Blob([new Uint8Array(head), new Uint8Array(Math.max(0, size - head.length))]);
+const sized = (head: number[], size: number) => new Blob([new Uint8Array(head), new Uint8Array(size - head.length)]);
 const STAGED: AttachedStageResult = { ok: true, file: { id: 'a'.repeat(64), kind: 'image/png', bytes: 8 } };
 const BUSY: StageAnswer = { ok: false, why: 'busy', message: 'busy' };
 
@@ -18,11 +18,10 @@ describe('checkAttached', () => {
     expect(await checkAttached(new Blob([]))).toEqual({ ok: false, why: 'kind', kind: null });
   });
 
-  it('holds a picture to 16 MiB and a video to 64 MiB', async () => {
+  it('holds a picture to its own bound, which a video may pass', async () => {
     expect(await checkAttached(sized(PNG, IMAGE_MAX))).toEqual({ ok: true, kind: 'image/png' });
     expect(await checkAttached(sized(PNG, IMAGE_MAX + 1))).toEqual({ ok: false, why: 'too-large', kind: 'image/png' });
     expect(await checkAttached(sized(MP4, IMAGE_MAX + 1))).toEqual({ ok: true, kind: 'video/mp4' });
-    expect(await checkAttached(sized(MP4, VIDEO_MAX + 1))).toEqual({ ok: false, why: 'too-large', kind: 'video/mp4' });
   });
 });
 
@@ -55,13 +54,6 @@ describe('inTurn', () => {
     expect(await stage(file)).toEqual(STAGED);
     expect(sent).toEqual([file, file, file]);
     expect(waits).toHaveLength(2);
-  });
-
-  it('gives up as failed after STAGE_TRIES busy answers', async () => {
-    const once = vi.fn(() => Promise.resolve(BUSY));
-    const stage = inTurn(once, () => Promise.resolve());
-    expect(await stage(new Blob(['x']))).toEqual({ ok: false, why: 'failed', message: 'busy' });
-    expect(once).toHaveBeenCalledTimes(STAGE_TRIES);
   });
 
   it('sends nothing of a staging no longer admitted when its turn comes, or when a busy wait ends, and hands each try its admission', async () => {

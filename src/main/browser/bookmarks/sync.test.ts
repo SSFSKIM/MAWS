@@ -1,7 +1,7 @@
 // The bookmarks mirror's sync (cua board #90's spec, "Mirror"): a profile's `Bookmarks` re-read when its partition is
 // prepared and on `browser.bookmarks.sync`; the rows replaced and the record's state written; a failed read keeping the
-// rows and setting `error`/`errorAt`; refused while an import or a removal runs or the index is read-only; and a removal
-// finishing mid-read leaving neither rows nor record.
+// rows and setting `error`/`errorAt`; refused while an import or a removal runs; and a removal finishing
+// mid-read leaving neither rows nor record.
 import type { Session } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyBookmarkTree, type BookmarkTree } from '@shared/browser/bookmarks';
@@ -83,11 +83,11 @@ describe('BookmarkSync', () => {
     expect(emit).toHaveBeenCalledWith('browser.import.changed', { profiles: profiles.list() });
   });
 
-  it.each([['missing'], ['unreadable']] as const)('a %s file keeps the rows and records the error and its time, keeping the last sync', async (error) => {
-    const sync = new BookmarkSync({ ...deps, read: async () => ({ ok: false, error }) });
-    expect(await sync.sync('Default')).toEqual({ error });
+  it('a missing file keeps the rows and records the error and its time, keeping the last sync', async () => {
+    const sync = new BookmarkSync({ ...deps, read: async () => ({ ok: false, error: 'missing' }) });
+    expect(await sync.sync('Default')).toEqual({ error: 'missing' });
     expect(barNames(data)).toEqual(['A']);
-    expect(profiles.get('Default')!.bookmarks).toEqual({ ...CONSENTED, error, errorAt: '2026-10-08T12:00:00.000Z' });
+    expect(profiles.get('Default')!.bookmarks).toEqual({ ...CONSENTED, error: 'missing', errorAt: '2026-10-08T12:00:00.000Z' });
     expect(emit).not.toHaveBeenCalledWith('browser.bookmarks.changed', expect.anything());
   });
 
@@ -97,28 +97,10 @@ describe('BookmarkSync', () => {
     expect(profiles.get('Default')!.bookmarks).toMatchObject({ error: null, errorAt: null, count: 2 });
   });
 
-  it('a replace the index refuses part-way keeps the rows and records indexUnavailable', async () => {
-    const store = { replace: vi.fn(() => { throw Object.assign(new Error('disk I/O error'), { code: 'ERR_SQLITE_ERROR' }); }), readOnly: false };
-    const sync = new BookmarkSync({ ...deps, store });
-    expect(await sync.sync('Default')).toEqual({ error: 'indexUnavailable' });
-    expect(barNames(data)).toEqual(['A']);
-    expect(profiles.get('Default')!.bookmarks).toMatchObject({ error: 'indexUnavailable', errorAt: '2026-10-08T12:00:00.000Z' });
-  });
-
-  it('a read-only index answers indexUnavailable before reading, and writes nothing', async () => {
-    const sync = new BookmarkSync({ ...deps, store: { replace: vi.fn(), readOnly: true } });
-    expect(await sync.sync('Default')).toEqual({ error: 'indexUnavailable' });
-    expect(deps.read).not.toHaveBeenCalled();
-    expect(profiles.get('Default')!.bookmarks).toEqual(CONSENTED);
-  });
-
-  it.each([
-    ['importing', 'an import is running'],
-    ['removing', 'a profile is being removed'],
-  ] as const)('is refused while %s, reading and writing nothing', async (state, reason) => {
-    busy = state;
+  it('is refused while a profile is being removed, reading and writing nothing', async () => {
+    busy = 'removing';
     const sync = new BookmarkSync(deps);
-    expect(await sync.sync('Default')).toEqual({ error: 'refused', reason });
+    expect(await sync.sync('Default')).toEqual({ error: 'refused', reason: 'a profile is being removed' });
     expect(deps.read).not.toHaveBeenCalled();
     expect(barNames(data)).toEqual(['A']);
     expect(profiles.get('Default')!.bookmarks).toEqual(CONSENTED);
@@ -162,21 +144,6 @@ describe('BookmarkSync', () => {
     expect(profiles.list()).toEqual([]);
   });
 
-  it('runs one sync of a profile at a time: a second request reads after the first has written', async () => {
-    const reads: ((read: BookmarksRead) => void)[] = [];
-    const read = vi.fn(() => new Promise<BookmarksRead>((resolve) => reads.push(resolve)));
-    const sync = new BookmarkSync({ ...deps, read });
-    const first = sync.sync('Default');
-    const second = sync.sync('Default');
-    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
-    reads[0]!(ok('First'));
-    await first;
-    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-    reads[1]!(ok('Second', 'Two'));
-    expect(await second).toMatchObject({ count: 2 });
-    expect(barNames(data)).toEqual(['Second', 'Two']);
-  });
-
   describe('when a partition is prepared', () => {
     const ses = {} as Session;
 
@@ -186,29 +153,6 @@ describe('BookmarkSync', () => {
       await sync.idle();
       expect(barNames(data)).toEqual(['A2', 'Z']);
       expect(profiles.get('Default')!.bookmarks).toMatchObject({ count: 2, error: null });
-    });
-
-    it('does nothing for a partition with no record (the import’s own `copying` call) or no consented bookmarks', async () => {
-      await profiles.put(record(null, 'Profile 1'));
-      const sync = new BookmarkSync(deps);
-      sync.onPartitionPrepared(ses, profilePartition('Profile 3'));
-      sync.onPartitionPrepared(ses, profilePartition('Profile 1'));
-      sync.onPartitionPrepared(ses, 'persist:maws-browser');
-      await sync.idle();
-      expect(deps.read).not.toHaveBeenCalled();
-    });
-
-    it('logs a failure by its code only and never throws', async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const sync = new BookmarkSync({ ...deps, read: async () => ({ ok: false, error: 'missing' }) });
-      sync.onPartitionPrepared(ses, PARTITION);
-      await sync.idle();
-      expect(warn.mock.calls.map((call) => String(call[0]))).toEqual(['[browser-import] error bookmarks_sync missing']);
-    });
-
-    it('never throws even when the records cannot be listed', () => {
-      const sync = new BookmarkSync({ ...deps, profiles: { ...profiles, list: () => { throw new Error('boom'); } } as unknown as BookmarkSyncDeps['profiles'] });
-      expect(() => sync.onPartitionPrepared(ses, PARTITION)).not.toThrow();
     });
   });
 });

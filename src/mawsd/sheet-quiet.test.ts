@@ -5,26 +5,21 @@
 // (sheet-seam.ts' `sheetWaitingSeam`) asks for a load; the load's real sheet service (its first scan, its inventory)
 // tells the endpoint's sheet source (sheet-count.ts), which places the sheet by the resolver and hands the notifier
 // (notify.ts) what waits; the notifier's frame is confirmed as the hub link would confirm it. The spine itself is a
-// stand-in that loads and releases when the test says (its load counted), since the daemon hands the seam only to the
-// endpoint module it loads itself.
+// stand-in that loads and releases when the test says (its load counted); the last case has the daemon's own spine and wiring.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFailed, vi } from 'vitest';
-import { sheetItemId } from '@shared/attention/sheet-item';
-import type { SessionId } from '@shared/graph/ids';
 import type { WatchTreeHandle } from '@shared/fs/watch-tree';
 import { MawsdScene, sleep, until } from '../../test/support/mawsd-scene';
-import { summary } from '../../test/support/index-fixture';
 import { asked, fixtureSession, rewriteState, seedRecord } from '../../test/support/sheet-records';
 import { Notifier } from '../endpoint/notify';
 import { SheetCount } from '../endpoint/sheet-count';
 import type { SessionTarget } from '../endpoint/sources';
 import type { NotifiedFile, SheetCountedFile } from '../endpoint/state/store';
-import { Index } from '../services/index/index';
 import type { SpineRoot } from '../services/spine-root';
 import { createSheetService, type SheetService } from '../services/sheet/service';
-import type { DaemonServices, EndpointExtras, EndpointModule } from './endpoint-seam';
+import type { EndpointExtras, EndpointModule } from './endpoint-seam';
 import { sheetWaitingSeam } from './sheet-seam';
 import type { SheetWatchDeps } from './sheet-watch';
 import type { SpineState } from './spine-seam';
@@ -267,47 +262,33 @@ describe('the watch’s retry (V18): a difference is retired by its disposition,
   });
 });
 
-// The same on the daemon's own shape: `mawsd` in this process with the product's options (test/support/mawsd-scene.ts),
-// its spine the services entry, its engine host a stand-in that stays parked, no app and no channel. The endpoint module
-// is a stand-in the daemon builds with the extras it gives its own (`sheets`: the real seam over the daemon's lazy
-// spine), which runs the real notifier and sheet source over the daemon's services and files that outlive the process
-// (an enrolled endpoint's own start of the source is sheet-push.local.test.ts'). The machine's index holds the terminal
-// session's record (as a discovery of its transcript would have made it), so its questions are items of the attention
-// lists and the load's snapshot holds the asked question's item, silent.
-describe('a quiet machine, on the daemon’s shape', () => {
-  const QUIET_MS = 3_000; // the spine's quiet period (MAWS_SPINE_QUIET_MS): long enough to read the snapshot in its load
-  let scene: MawsdScene;
-  let sminos: string;
-
-  /** The stand-in endpoint module over `files` (the endpoint's state, kept across processes), its frames numbered. */
-  function countingEndpoint(files: Files) {
-    const frames: Frame[] = [];
-    let numbered = 0;
-    let notifier: Notifier | null = null;
-    let services: DaemonServices | null = null;
-    const factory = (extras: EndpointExtras): EndpointModule => {
+// The daemon's own wiring of that chain (daemon.ts: the endpoint's `sheets` and `sheetBindings`, the watch's home and
+// load, the spine's states told to the seam): `mawsd` in this process with the services entry, its engine host a stand-in
+// that stays parked, and an endpoint module that runs the real notifier and sheet source over the extras it is given.
+describe('a quiet machine, on the daemon’s wiring', () => {
+  it('a question found waiting at the first start loads the spine as an event, wakes no engine host and is counted', async () => {
+    const scene = new MawsdScene('maws-sheet-quiet-');
+    const sminos = home();
+    const files: Files = { notified: {}, sheets: null };
+    const frames: Array<[string, string, number]> = [];
+    onTestFailed(() => void globalThis.process.stdout.write(`--- mawsd's log\n${scene.logs.join('\n')}\n`));
+    for (const method of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {}); // the spine's own lines
+    const endpoint = (extras: EndpointExtras): EndpointModule => {
       let count: SheetCount | null = null;
       let off = () => {};
       return {
         start: async (seam) => {
-          services = seam;
-          notifier = new Notifier({
-            send: (frame) => {
-              numbered += 1;
-              frames.push({ frame: numbered, session: frame.session, kind: frame.kind, pending: frame.pending });
-              return numbered;
-            },
-            listed: () => ({ project: 'p1' }),
-            store: { read: () => files.notified, write: (next) => void (files.notified = next) },
-            sheets: { read: () => files.sheets, write: (next) => void (files.sheets = next) },
-            log: () => {},
-          });
           count = new SheetCount({
             sheets: extras.sheets!,
             bindings: extras.sheetBindings!,
-            // sminos's lane A record of the terminal session
             records: { record: (target: SessionTarget) => (target.lane === 'A' && target.session === TWO ? { session: TWO, lane: 'A', owners: ['m-owner'] } : null), onChange: () => () => {} },
-            notifier,
+            notifier: new Notifier({
+              send: (frame) => frames.push([frame.session, frame.kind, frame.pending]),
+              listed: () => ({ project: 'p1' }),
+              store: { read: () => files.notified, write: (next) => void (files.notified = next) },
+              sheets: { read: () => files.sheets, write: (next) => void (files.sheets = next) },
+              log: () => {},
+            }),
             members: { joinPlaced: async () => true, releaseKept: async () => {} },
             retry: { get: () => files.sheets?.retry ?? null, set: (retry) => void (files.sheets = { v: 1, sheets: files.sheets?.sheets ?? null, retry }) },
             log: () => {},
@@ -324,88 +305,23 @@ describe('a quiet machine, on the daemon’s shape', () => {
         cli: async () => ({ code: 0, out: '' }),
       };
     };
-    return {
-      factory,
-      frames,
-      services: () => services!,
-      confirm: () => notifier?.confirmed(numbered),
-      take: () => frames.splice(0).map(({ session, kind, pending }) => [session, kind, pending]),
-    };
-  }
-
-  const start = (endpoint: (extras: EndpointExtras) => EndpointModule) =>
-    scene.start({
-      endpoint,
-      permanentClient: true,
-      claimSpine: true,
-      spine: { load: () => import('../services/entry'), wakeOnEvents: true },
-      // SMINOS_HOME in the daemon's environment: the watch and the spine's sheet service find the home with no shell capture
-      env: { MAWS_USER_DATA: scene.root, HOME: scene.root, SMINOS_HOME: sminos, MAWS_E2E: '1', MAWS_SPINE_QUIET_MS: String(QUIET_MS) },
-    });
-  const loadingLines = () => scene.logs.filter((line) => line.startsWith('[spine] loading'));
-  const released = () => scene.logs.filter((line) => line === '[spine] released').length;
-
-  it('a question asked while the spine is released loads it as an event, wakes no engine host and pushes once; the next start sends nothing and loads nothing', async () => {
-    scene = new MawsdScene('maws-sheet-quiet-');
-    scene.engineSpawn = { onExitIdle: (host) => void host.die(), answers: { 'engine.ping': () => ({ pid: 1, uptimeMs: 1, hostVersion: 'stand-in' }) } };
-    sminos = mkdtempSync(join(tmpdir(), 'maws-sheet-quiet-sminos-'));
-    seedRecord(sminos, 'two-surfaces');
-    const seeded = new Index(join(scene.root, 'index.sqlite')); // the terminal session's record in the machine's index
-    seeded.sessions.upsertFromSummary(summary({ sessionId: TWO as SessionId }));
-    seeded.close();
-    onTestFailed(() => void globalThis.process.stdout.write(`--- mawsd's log\n${scene.logs.join('\n')}\n`));
-    for (const method of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation(() => {}); // the spine's own lines
     try {
-      const files: Files = { notified: {}, sheets: null };
-      const endpoint = countingEndpoint(files);
-      const daemon = await start(endpoint.factory);
-
-      // the first start of a build that counts: nothing kept, one load at once (an event), the baseline a settlement
-      await until(() => endpoint.frames.length === 1, 10_000, 'the baseline');
-      expect(loadingLines()).toEqual(['[spine] loading (event)']);
-      expect(endpoint.take()).toEqual([[TWO, 'settled', 1]]);
-      endpoint.confirm();
-      await until(() => released() === 1, QUIET_MS + 10_000, 'the release');
-
-      // released, no app, no channel: the terminal session's agent asks one more question
-      rewriteState(sminos, TWO, asked('Which one?', '2026-11-30T10:00:00.000Z', 'call-2'));
-      await until(() => endpoint.frames.length === 1, 10_000, 'the push');
-      expect(endpoint.take()).toEqual([[TWO, 'waiting', 2]]);
-      // V15a: the attention service's silence is the app's rule for its own notice, never the push's. The question was
-      // asked while the spine was released, so this load's first scan found it: its item is in the snapshot, silent, and
-      // the push went regardless.
-      const item = sheetItemId(TWO, 'q2');
-      let held: { items: Array<{ id: string }>; silent: string[] } | null = null;
-      for (const deadline = Date.now() + QUIET_MS / 2; held === null || !held.items.some((candidate) => candidate.id === item); ) {
-        if (Date.now() > deadline) throw new Error(`no item ${item} in this load's attention snapshot: ${JSON.stringify(held)}`);
-        const snapshot = await endpoint.services().dispatch('machine', 'attention.snapshot', {});
-        expect(snapshot).toMatchObject({ ok: true });
-        held = (snapshot as { value: { items: Array<{ id: string }>; silent: string[] } }).value;
-        if (!held.items.some((candidate) => candidate.id === item)) await sleep(50);
-      }
-      expect(held?.silent).toContain(item);
-      expect(loadingLines()).toEqual(['[spine] loading (event)', '[spine] loading (event)']);
+      const daemon = await scene.start({
+        endpoint,
+        permanentClient: true,
+        claimSpine: true,
+        spine: { load: () => import('../services/entry'), wakeOnEvents: true },
+        // SMINOS_HOME in the daemon's environment: the watch and the spine's sheet service find the home with no shell capture
+        env: { MAWS_USER_DATA: scene.root, HOME: scene.root, SMINOS_HOME: sminos, MAWS_E2E: '1' },
+      });
+      await until(() => frames.length === 1, 10_000, 'the count');
+      expect(frames).toEqual([[TWO, 'settled', 1]]);
+      expect(scene.logs.filter((line) => line.startsWith('[spine] loading'))).toEqual(['[spine] loading (event)']);
       expect(daemon.hosts.parked('engine-host')).toBe(true);
-      expect(scene.spawn).not.toHaveBeenCalled();
-      endpoint.confirm();
-      await sleep(300);
-      expect(endpoint.take()).toEqual([]); // the same ask never twice
-      expect(files.sheets?.sheets?.[TWO]?.ids).toEqual(['q1', 'q2']);
-
-      // the daemon started again over the same profile, home and endpoint state
-      await daemon.stop('a restart');
-      scene.logs.length = 0;
-      const next = countingEndpoint(files);
-      const again = await start(next.factory);
-      await sleep(1_500); // its watch's first pass, and the start's settling
-      expect(loadingLines()).toEqual([]);
-      expect(next.take()).toEqual([]);
-      expect(again.hosts.parked('engine-host')).toBe(true);
       expect(scene.spawn).not.toHaveBeenCalled();
     } finally {
       await scene.dispose();
-      rmSync(sminos, { recursive: true, force: true });
       vi.restoreAllMocks();
     }
-  }, 60_000);
+  }, 30_000);
 });

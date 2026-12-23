@@ -14,7 +14,7 @@
 //   streams (a partial reply the engine may drop); compact, `/compact`; t4.
 //   l2 (`--resume` of it): resume, the launch alone (what a resume writes before any prompt); t5.
 // The record (fixtures/uxwave/ix-u6-rewrite.json) holds sizes, inodes, hashes, counts and uuids only, never a line's
-// text; the harness's journals beside it hold the wire as every probe's do. ix-u6-rewrite.test.mjs reads the record.
+// text; the harness's journals beside it hold the wire as every probe's do.
 // Run on a VM made for probes, never on a machine a person works on (VM.md):
 //   ./vm-run.sh --engine 2.1.337 --prefix ixu6 --out /tmp/ixu6-fixtures run run-pass3.mjs ix-u6-rewrite
 import {mawsLaunch,turn,prompt,idle,waitFor,delay,cost,FIXTURES,ENGINE_VERSION} from './uxwave-common-arrivals.mjs';

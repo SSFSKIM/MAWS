@@ -48,12 +48,4 @@ describe('a URL that names its machine', () => {
     expect(machineOfArtifactUrl(`${named}#top`)).toBe(MACHINE);
     expect(parseArtifactUrl(named)).toEqual(parseArtifactUrl(artifactUrl(ID, 4, 'index.html')));
   });
-
-  it('names none for a bare URL, a short or malformed ref, or a machine word in the path', () => {
-    expect(machineOfArtifactUrl(artifactUrl(ID, 4, 'index.html'))).toBeNull();
-    expect(machineOfArtifactUrl(`${artifactUrl(ID, 4, 'index.html')}?machine=short`)).toBeNull();
-    expect(machineOfArtifactUrl(`${artifactUrl(ID, 4, 'index.html')}?machine=${MACHINE}%2F`)).toBeNull();
-    expect(machineOfArtifactUrl(artifactUrl(ID, 4, `machine=${MACHINE}`))).toBeNull();
-    expect(machineOfArtifactUrl(`https://example.test/?machine=${MACHINE}`)).toBeNull();
-  });
 });

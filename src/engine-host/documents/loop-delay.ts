@@ -7,7 +7,7 @@
 // histogram (positive integer nanoseconds, bounded memory over a whole run) and are answered in ms.
 import { createHistogram, performance } from 'node:perf_hooks';
 
-export const LOOP_DELAY_TICK_MS = 10;
+const LOOP_DELAY_TICK_MS = 10;
 
 export interface LoopDelay {
   p50: number;
@@ -16,28 +16,12 @@ export interface LoopDelay {
   mean: number;
 }
 
-/** The clock and interval timer the sampler runs on; the real ones by default. */
-export interface LoopDelayClock {
-  now(): number;
-  every(ms: number, tick: () => void): { unref(): void; close(): void };
-}
-
-const realClock: LoopDelayClock = {
-  now: () => performance.now(),
-  every: (ms, tick) => {
-    const timer = setInterval(tick, ms);
-    return { unref: () => void timer.unref(), close: () => clearInterval(timer) };
-  },
-};
-
 const EMPTY: LoopDelay = { p50: 0, p99: 0, max: 0, mean: 0 };
 
 export class LoopDelaySampler {
   private readonly histogram = createHistogram();
-  private timer: { close(): void } | null = null;
+  private timer: NodeJS.Timeout | null = null;
   private last = 0;
-
-  constructor(private readonly clock: LoopDelayClock = realClock) {}
 
   /** The gaps since the last reset in ms (zeros when none was recorded, as at the first read, which starts the timer); `reset` empties them after the answer. */
   read({ reset = false }: { reset?: boolean }): LoopDelay {
@@ -47,24 +31,23 @@ export class LoopDelaySampler {
     const answer = h.count === 0 ? EMPTY : { p50: ms(h.percentile(50)), p99: ms(h.percentile(99)), max: ms(h.max), mean: ms(h.mean) };
     if (reset) {
       h.reset();
-      this.last = this.clock.now();
+      this.last = performance.now();
     }
     return answer;
   }
 
   close(): void {
-    this.timer?.close();
+    if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
 
   private start(): void {
-    this.last = this.clock.now();
-    const timer = this.clock.every(LOOP_DELAY_TICK_MS, () => {
-      const now = this.clock.now();
+    this.last = performance.now();
+    this.timer = setInterval(() => {
+      const now = performance.now();
       this.histogram.record(Math.max(1, Math.round((now - this.last) * 1e6)));
       this.last = now;
-    });
-    timer.unref();
-    this.timer = timer;
+    }, LOOP_DELAY_TICK_MS);
+    this.timer.unref();
   }
 }

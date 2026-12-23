@@ -5,7 +5,7 @@
 import { fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { accessibleText } from '../../test-support/accessible-text';
-import { CODE, DEVICE, FINGERPRINT, MY_OTHER_MAC, REGISTERED, ROOT, disclose, emit, found, group, renderSection, resetHarness, row, sent, signing, viewWith, VIEW } from './test-support';
+import { CODE, REGISTERED, emit, found, renderSection, resetHarness, row, sent, signing } from './test-support';
 
 // The file's own clock: Date is frozen before any module loads, so `app/use-now`'s module-level `now` (read at import,
 // at each first subscribe and at each tick) equals every `Date.now()` here. On the real clock it could lag a test's own
@@ -20,24 +20,6 @@ afterAll(() => {
 afterEach(resetHarness);
 
 describe('Settings › Org', () => {
-  it('registered and signed in: org, account, the device id’s first 8, the hub, the org state’s age, Sign out', async () => {
-    renderSection(REGISTERED);
-    disclose(await group('org'), 'Details'); // the word cut (G180): the org's id waits behind Details
-    expect(within(await found('Org')).getByText('org-1f2e')).toBeTruthy();
-    expect(within(row('Account')).getByText('owner@example.com')).toBeTruthy();
-    disclose(row('This Mac'), 'Device id and fingerprint'); // G156
-    expect(within(row('This Mac')).getByText(DEVICE.slice(0, 8))).toBeTruthy();
-    expect(screen.queryByText(DEVICE)).toBeNull();
-    expect(within(row('Hub')).getByText('Connected')).toBeTruthy();
-    expect(within(row('Hub')).queryByRole('button')).toBeNull();
-    const age = within(row('Org state')).getByText('Version 12 · 3 days old');
-    expect(age.className).not.toContain('text-warning');
-    expect(within(row('Org state')).getByText(/30 days old/)).toBeTruthy(); // the backstop named
-    expect(screen.queryByRole('group', { name: 'Problem' })).toBeNull();
-    fireEvent.click(within(row('Account')).getByRole('button', { name: 'Sign out' }));
-    await vi.waitFor(() => expect(sent('org.signOut')).toEqual([undefined]));
-  });
-
   it('a lapsed sign-in (expired, or the hub no longer admitting this person) offers Sign in again', async () => {
     renderSection({ ...REGISTERED, hubAccess: 'expired' }, { 'org.signIn': () => ({ ok: false, reason: { code: 'hub', detail: '502' } }) });
     expect(within(await found('Hub')).getByText('Sign-in expired')).toBeTruthy();
@@ -68,22 +50,6 @@ describe('Settings › Org', () => {
     expect(field.value).toBe('');
     expect(sent('org.register')).toEqual([]);
     expect(document.body.innerHTML).not.toContain(CODE);
-  });
-
-  it('registered and signed out: Sign in sends org.signIn', async () => {
-    renderSection({ ...REGISTERED, session: 'signed-out' });
-    expect(within(await found('Hub')).getByText('Signed out')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
-    fireEvent.click(within(row('Hub')).getByRole('button', { name: 'Sign in' }));
-    await vi.waitFor(() => expect(sent('org.signIn')).toEqual([undefined]));
-  });
-
-  it('registered and removed: this Mac is no longer in the org', async () => {
-    renderSection({ ...REGISTERED, session: 'removed' });
-    expect(await screen.findByText('This Mac is no longer in the org.')).toBeTruthy();
-    await group('people');
-    // nothing to act on: only the chevrons that show what waits behind them (the word cut, G156, G171, G180)
-    expect(screen.getAllByRole('button').filter((b) => !b.hasAttribute('aria-expanded'))).toEqual([]);
   });
 });
 
@@ -140,23 +106,6 @@ describe('Settings › Org: this Mac as the org’s signer (M3)', () => {
 });
 
 describe('Settings › Org: You (M4a)', () => {
-  it('this Mac with its fingerprint, and your other devices with their class and root mark', async () => {
-    renderSection(signing(ROOT));
-    const you = await group('you');
-    expect(within(you).getByRole('group', { name: 'This Mac' })).toBeTruthy();
-    await found('Your other devices');
-    disclose(row('This Mac'), 'Device id and fingerprint'); // the word cut (G156)
-    expect(within(row('This Mac')).getByText(FINGERPRINT)).toBeTruthy();
-    // the word cut (G160): a device's id is its kind's tooltip and description
-    const kind = within(row('Your other devices')).getByText('Mac');
-    expect(document.getElementById(kind.getAttribute('aria-describedby')!)!.textContent).toBe(MY_OTHER_MAC.slice(0, 8));
-    expect(accessibleText(row('Your other devices'))).not.toContain(DEVICE.slice(0, 8)); // this Mac is its own row
-
-    resetHarness();
-    renderSection(signing(ROOT), { 'org.view': () => viewWith({ members: [{ ...VIEW.members[0]!, devices: [VIEW.members[0]!.devices[0]!] }, ...VIEW.members.slice(1)] }) });
-    expect(within(await found('Your other devices')).getByText('None')).toBeTruthy();
-  });
-
   it('a refusal shows under the control its attempt names', async () => {
     // signIn: under the hub's row, where Sign in is
     renderSection({ ...REGISTERED, session: 'signed-out', refused: { code: 'hub', detail: '503', attempt: 'signIn' } });

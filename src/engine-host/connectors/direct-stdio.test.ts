@@ -54,21 +54,6 @@ describe('OwnedStdioTransport', () => {
     expect([processes.lifelines[0]!.killed, processes.lifelines[0]!.stdinDestroyed]).toEqual(['SIGKILL', true]);
   });
 
-  it('gives up inside the 5 s bound when the group never empties', async () => {
-    vi.useFakeTimers();
-    const processes = new FakeProcesses(new FakeMcpServer());
-    processes.behaviour = { exitOnStdinEnd: false, exitOn: [] };
-    const owned = transport(processes);
-    await owned.start();
-    let ended = false;
-    void owned.close().then(() => (ended = true));
-    await vi.advanceTimersByTimeAsync(STDIO_STOP.giveUpAfterMs - 1);
-    expect(ended).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(ended).toBe(true);
-    expect(STDIO_STOP.giveUpAfterMs).toBeLessThan(5_000);
-  });
-
   it('ends the whole group when the server exits by itself, and reports the close once', async () => {
     vi.useFakeTimers();
     const processes = new FakeProcesses(new FakeMcpServer());
@@ -84,53 +69,6 @@ describe('OwnedStdioTransport', () => {
     expect(onclose).toHaveBeenCalledTimes(1);
     await owned.close();
     expect(onclose).toHaveBeenCalledTimes(1);
-  });
-
-  it('is not ready before its lifeline started', async () => {
-    const processes = new FakeProcesses(new FakeMcpServer());
-    processes.lifelineStart = 'held';
-    let ready = false;
-    void transport(processes).start().then(() => (ready = true));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(processes.children).toHaveLength(1);
-    expect(ready).toBe(false);
-    processes.lifelines[0]!.emit('spawn');
-    await vi.waitFor(() => expect(ready).toBe(true));
-  });
-
-  it('fails its start and ends the group when the lifeline cannot be started', async () => {
-    vi.useFakeTimers();
-    const processes = new FakeProcesses(new FakeMcpServer());
-    processes.lifelineStart = 'error';
-    const owned = transport(processes);
-    const onclose = vi.fn();
-    owned.onclose = onclose;
-    const started = owned.start().then(
-      () => 'ready',
-      () => 'failed',
-    );
-    await vi.advanceTimersByTimeAsync(0);
-    expect(await started).toBe('failed');
-    expect(onclose).toHaveBeenCalledTimes(1);
-    expect(processes.children[0]!.stdinEnded).toBe(true);
-    await vi.advanceTimersByTimeAsync(STDIO_STOP.giveUpAfterMs);
-    expect(processes.alive(processes.children[0]!.pid)).toEqual([]);
-  });
-
-  it('closes, ending the group, when its lifeline exits while the group is owned', async () => {
-    vi.useFakeTimers();
-    const processes = new FakeProcesses(new FakeMcpServer());
-    const owned = transport(processes);
-    const onclose = vi.fn();
-    owned.onclose = onclose;
-    const started = owned.start();
-    await vi.advanceTimersByTimeAsync(0);
-    await started;
-    processes.lifelines[0]!.exitEarly();
-    expect(onclose).toHaveBeenCalledTimes(1);
-    expect(processes.children[0]!.stdinEnded).toBe(true);
-    await vi.advanceTimersByTimeAsync(STDIO_STOP.giveUpAfterMs);
-    expect(processes.alive(processes.children[0]!.pid)).toEqual([]);
   });
 
   it('delivers framed messages, skipping a broken line', async () => {

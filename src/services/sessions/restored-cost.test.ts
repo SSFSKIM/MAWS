@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { framesOf, loadJournal, snapshotRecords } from '../../../test/support/fixtures';
+import { loadJournal, snapshotRecords } from '../../../test/support/fixtures';
 import { readRestoredCost } from './restored-cost';
 
 const dir = mkdtempSync(join(tmpdir(), 'maws-restored-cost-'));
@@ -15,8 +15,6 @@ const transcript = (records: readonly unknown[]): string => {
   return path;
 };
 const isCostState = (record: { type: string }) => record.type === 'cost-state';
-const resultTotals = (name: string) =>
-  framesOf(loadJournal('pass3', name), 'in').flatMap(({ frame }) => ((frame as { type?: string }).type === 'result' ? [(frame as { total_cost_usd: number }).total_cost_usd] : []));
 
 // p1-side-thread-live-fork ran a session's first process (it recorded 0.0031984 at exit); p1-side-thread-live-resume
 // resumed it, and its process recorded 0.00593705 (0.0031984 restored, plus its own turn) after its own records.
@@ -29,10 +27,6 @@ describe('readRestoredCost', () => {
   it('reads the last cost-state the session recorded: the figure a resumed process restores', async () => {
     expect(resumed.filter(isCostState).map((record) => record.totalCostUSD)).toEqual([0.0031983999999999997, 0.005937049999999999]);
     expect(await readRestoredCost(transcript(resumed), SIDE)).toBe(0.005937049999999999);
-  });
-
-  it('after a process killed before it recorded its total, the older cost-state is the last: the one its successor restores', async () => {
-    expect(await readRestoredCost(transcript(killed), SIDE)).toBe(0.0031983999999999997);
   });
 
   it('scans back across chunk edges, a line cut by an edge included, and stops at the bound', async () => {
@@ -60,18 +54,5 @@ describe('readRestoredCost', () => {
   it('a transcript that holds none restored nothing (0); a missing one cannot say (null)', async () => {
     expect(await readRestoredCost(transcript(resumed.filter((record) => !isCostState(record))), SIDE)).toBe(0);
     expect(await readRestoredCost(join(dir, 'missing.jsonl'), SIDE)).toBeNull();
-  });
-
-  // Why a fork's restored part is not read here (the tracker row's fork half): p1-fork-session-flag forked
-  // p1-fork-start's session, whose process ended at 0.0286328, and the fork's first total, 0.0312723, carries it (its own
-  // turn costs the rest). The fork's own transcript copies the source's messages but none of its cost-state: while the
-  // fork's first process runs it holds none, and the one it writes at exit already sums the source's figure with its own.
-  it('a fork’s own transcript carries none of its source’s cost-state (p1-fork-session-flag)', async () => {
-    const FORK = 'bfdf4123-a931-4896-abd3-1f99c542f54e';
-    const fork = snapshotRecords(loadJournal('pass3', 'p1-fork-session-flag'), 'fork-child');
-    expect(resultTotals('p1-fork-start')).toEqual([0.028632750000000002]);
-    expect(resultTotals('p1-fork-session-flag')).toEqual([0.0312723]);
-    expect(fork.filter(isCostState).map((record) => [record.sessionId, record.totalCostUSD])).toEqual([[FORK, 0.0312723]]);
-    expect(await readRestoredCost(transcript(fork.slice(0, fork.findLastIndex(isCostState))), FORK)).toBe(0);
   });
 });

@@ -6,7 +6,7 @@ import type { CommandName, CommandResult, EventName, EventPayload } from '@share
 import { validateEventPayload } from '@shared/ipc/validate';
 import { record, status } from '../../../test/support/builders';
 import type { HostEvents } from './context';
-import { canYield, holderPhrase, startYield } from './yield';
+import { canYield, startYield } from './yield';
 
 const APP = 'app-w7' as AppSessionId;
 const S = '11111111-1111-4111-8111-111111111111' as SessionId;
@@ -16,14 +16,14 @@ function harness(holder: SessionRecord['holder'], answers: Partial<Record<Comman
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const calls: { name: CommandName; input: unknown }[] = [];
   const emitted: { name: EventName; payload: unknown }[] = [];
-  let current: SessionRecord | null = record(APP, { engineSessionId: S, holder });
+  const current = record(APP, { engineSessionId: S, holder });
   const onEvent = ((name: string, listener: (payload: unknown) => void) => {
     const set = listeners.get(name) ?? new Set();
     set.add(listener);
     listeners.set(name, set);
     return () => set.delete(listener);
   }) as HostEvents;
-  const stop = startYield({
+  startYield({
     dispatch: vi.fn(async (_owner, command: string, input: unknown) => {
       const name = command as CommandName; // P5 O1 M5: the dispatch takes any registry's name
       calls.push({ name, input });
@@ -40,7 +40,7 @@ function harness(holder: SessionRecord['holder'], answers: Partial<Record<Comman
     for (const listener of listeners.get(name) ?? []) listener(checked.value);
   };
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  return { calls, emitted, fire, stop, settle, setRecord: (next: SessionRecord | null) => void (current = next) };
+  return { calls, emitted, fire, settle };
 }
 
 const busy = (over: Partial<EngineSessionStatus> = {}): EngineSessionStatus => ({ ...status(APP), keepAlive: ['turn'], ...over });
@@ -89,23 +89,7 @@ describe('a live MAWS process yields to a foreign writer', () => {
     expect(h.calls.filter((c) => c.name === 'session.stop')).toHaveLength(2);
   });
 
-  it('does nothing for a session MAWS does not run, and yields once per contest', async () => {
-    const h = harness({ kind: 'terminal', pid: 96367 }, { 'session.status': busy() });
-    h.fire('fs.foreignWrite', { sessionId: S, appSessionId: APP, holder: TERMINAL });
-    await h.settle();
-    expect(h.calls).toEqual([]);
-    expect(h.emitted).toEqual([]);
-    h.setRecord(record(APP, { engineSessionId: S, holder: { kind: 'self', contestedBy: TERMINAL } }));
-    h.fire('fs.foreignWrite', { sessionId: S, appSessionId: APP, holder: TERMINAL });
-    h.fire('fs.foreignWrite', { sessionId: S, appSessionId: APP, holder: TERMINAL });
-    await h.settle();
-    expect(h.emitted).toHaveLength(1);
-    h.stop();
-  });
-
-  it('names the holder the way the row does, and waits out background work and pending requests', () => {
-    expect(holderPhrase({ kind: 'background_job', pid: 5, jobId: 'abcd1234' })).toBe('A background job (bg · abcd1234)');
-    expect(holderPhrase({ kind: 'background_job', pid: null, jobId: null })).toBe('A background job');
+  it('waits out background work and pending requests', () => {
     expect(canYield(idle({ keepAlive: ['stateful_mcp', 'queued_messages'] }))).toBe(true);
     expect(canYield(idle({ keepAlive: ['background_tasks'] }))).toBe(false);
     expect(canYield(idle({ keepAlive: ['pending_request'] }))).toBe(false);

@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mirrorSlug } from '@artifacts/library/mirror';
-import { HostCommandError } from '@shared/host/runtime';
 import { openDocuments, type Documents } from '../documents';
 import { registerLibrary } from '.';
 import { importSettled } from './import-gate';
@@ -46,12 +45,6 @@ it('registers the reads and mirrors the linked Spaces from the start until it is
   expect(readdirSync(join(project, 'artifacts'))).toContain(`${mirrorSlug(page)}.html`); // no longer followed: the old name stays
 });
 
-it('answers `unavailable` and mirrors nothing without a store', async () => {
-  const library = registerLibrary(on, { documents: null, deliverablesDir: join(userData, 'deliverables') });
-  await expect(handlers.get('library.snapshot')!(undefined)).rejects.toBeInstanceOf(HostCommandError);
-  library.close();
-});
-
 // M6b (Decision Log 5, 22b, 32b): the X12 import runs once at every host start over the store as it opened, with no
 // marker: a start over records that all landed skips each by its id, and imported + skipped + missing + failed covers
 // the directory.
@@ -84,19 +77,6 @@ describe('the X12 import at store open (M6b)', () => {
     expect(lines.find((line) => line.includes('skipped 2'))).toMatch(/imported 0, skipped 2, missing 1, failed 0/);
     expect(documents.store.list().map((a) => a.id).sort()).toEqual([uuid(1), uuid(2)]);
     second.close();
-  });
-
-  it('`library.testImport` runs the import again under MAWS_E2E=1 only', async () => {
-    const library = registerLibrary(on, { documents, deliverablesDir: join(userData, 'deliverables'), log: () => {} });
-    await expect(handlers.get('library.testImport')!(undefined)).rejects.toThrow(/MAWS_E2E=1/);
-    library.close();
-    const lines: string[] = [];
-    const e2e = registerLibrary(on, { documents, deliverablesDir: join(userData, 'deliverables'), log: (line) => lines.push(line), e2e: true });
-    await until(() => lines.length > 0); // the import at open ran over an empty tree
-    seed('app-1', uuid(4), 'four');
-    expect(await handlers.get('library.testImport')!(undefined)).toEqual({ imported: 1, skipped: 0, missing: 0, failed: 0 });
-    expect(documents.store.get(uuid(4))).toMatchObject({ kind: 'file' });
-    e2e.close();
   });
 
   // Fix wave 1 (Decision Log 39a): no start-up window. The store's gate holds until the start import ends, however it

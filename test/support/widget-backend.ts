@@ -131,8 +131,7 @@ function journalRow(root: string, line: FixtureLine): Row {
   return row;
 }
 
-// A synthetic file under test/fixtures/widgets/, whole (its `_from` citation, its `response`, and whatever else a case
-// needs beside it, e.g. `mcp-toggle-connect-failed.json`'s operation outcome and the mcp_status that follows).
+// A synthetic file under test/fixtures/widgets/, whole (its `_from` citation and its `response`).
 export function syntheticFixture(root: string, name: string): Record<string, unknown> {
   return JSON.parse(readFileSync(join(root, 'test/fixtures/widgets', name), 'utf8')) as Record<string, unknown>;
 }

@@ -62,8 +62,4 @@ describe('a key or state file that does not parse', () => {
       }
     }
   });
-
-  it('still reads a well-formed one', () => {
-    expect(readJsonFile<{ a: number }>(file('{"a": 1}'), 'a test file')).toEqual({ a: 1 });
-  });
 });

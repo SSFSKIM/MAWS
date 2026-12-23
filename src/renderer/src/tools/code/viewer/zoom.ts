@@ -15,8 +15,6 @@ const EPSILON = 1e-3;
 
 export const fitScale = (media: Size, box: Size): number => Math.min(box.width / media.width, box.height / media.height);
 
-export const scaleOf = (zoom: Zoom, media: Size, box: Size): number => (zoom === 'fit' ? fitScale(media, box) : zoom);
-
 export const zoomedIn = (scale: number): number => ZOOM_STEPS.find((step) => step > scale + EPSILON) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
 
 export const zoomedOut = (scale: number): number => ZOOM_STEPS.findLast((step) => step < scale - EPSILON) ?? ZOOM_STEPS[0];

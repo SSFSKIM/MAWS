@@ -31,9 +31,4 @@ export class ReleaseFences<K> {
     fence.released = true;
     this.fences.delete(owner);
   }
-
-  // The fences held now (diagnostics and tests).
-  get size(): number {
-    return this.fences.size;
-  }
 }

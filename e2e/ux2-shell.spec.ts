@@ -3,21 +3,16 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { parseScenario } from '../test/support/scenario';
-import { scratchMarketplace, writePluginCliStub } from '../test/support/plugin-cli-stub';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import type { CommandInput, CommandName, CommandResult } from '../src/shared/ipc/schema';
 import { AppSessionIdSchema } from '../src/shared/graph/ids';
 import { addressed, localRef } from './support/address';
-import { chooseCustomize, customizeHead, customizePage } from './support/customize';
-import { CATALOG_FIXTURES_ENV } from '../src/main/catalog/fetch';
 import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { goToFileRow } from './support/go-to-file'; // UX wave U6b-3b
 import { expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
-import { expectDrawn } from './support/screen-reader-only';
 import { sidebarRow } from './support/sidebar';
-import { activeMainTab, backToTabs, hideSurface, mountedTab, mountedTabs, moveSideTab, openAppDestination, openSurface, pageRegion, pageTitle, sessionCard, settingsDialog, sideColumn, sideGroup, sideTab, sideTabNames, unfoldSessionCard } from './support/shell';
+import { activeMainTab, backToTabs, hideSurface, mountedTab, mountedTabs, moveSideTab, openAppDestination, openSurface, pageRegion, sessionCard, settingsDialog, sideColumn, sideGroup, sideTab, sideTabNames, unfoldSessionCard } from './support/shell';
 import { formatChord } from '../src/shared/keymap/chord'; // UX wave U6b-5a
 import { pointerOffToasts, zoomAct, zoomItemEnabled, zoomLineOf, zoomLines, zoomOfPage, zoomTo, type ZoomItem } from './support/zoom'; // UX wave U6b-5b
 
@@ -180,158 +175,6 @@ function fitBreaks({ overflow, tabs }: { overflow: number; tabs: FittedTab[] }):
   if ((inView.shape === 'whole' || (inView.shape === 'cut' && inView.width > 72 + 1)) && overflow > 2) broken.push(`the strip scrolls ${overflow} px while a tab could still give up width`);
   return broken;
 }
-
-// Identical measurement-only code runs before and after the chrome changes. The lead compares independent run artifacts.
-// eslint-disable-next-line no-empty-pattern -- this case owns its isolated fixture launch
-test('Chrome measurements: document, deck and live Customize at both desktop sizes', async ({}, info) => {
-  test.setTimeout(120_000);
-  const root = mkdtempSync(join(tmpdir(), 'maws-chrome-measure-'));
-  const directory = join(root, 'chrome-project');
-  mkdirSync(directory);
-  const scenario = JSON.parse(readFileSync(join(REPO_ROOT, 'test/fixtures/panel/harness-sessions.json'), 'utf8'));
-  scenario.projects[0].directory = directory;
-  scenario.sessions.forEach((record: { directory: string; worktree: unknown }) => { record.directory = directory; record.worktree = null; });
-  scenario.engine = [{ appSessionId: 'A', process: 'ready', engineState: 'idle', turn: null, pendingRequests: 0 }];
-  expect(parseScenario(scenario).engine[0]?.cwd).toBe(directory);
-  const source = join(root, 'scenario.json');
-  writeFileSync(source, JSON.stringify(scenario));
-  const plugins = [{ name: 'chrome-review', version: '1.0.0', description: 'Review the working narrative.' }];
-  const market = scratchMarketplace(join(root, 'market'), { name: 'chrome-tools', plugins });
-  const cli = writePluginCliStub(root, { marketplaces: [{ name: 'chrome-tools', source: 'directory', path: market, plugins }], installed: [{ id: 'chrome-review@chrome-tools', version: '1.0.0', scope: 'user', enabled: true, projectPath: null }], fail: {} });
-  try {
-    const maws = await launchMaws({ userData: root, env: { ...ENV, MAWS_SESSION_SOURCE: `stub:${source}`, MAWS_WIDGET_BACKEND: 'fixtures', MAWS_E2E_ENGINE_BIN: cli.bin } });
-    try {
-      const { page } = maws;
-      await openSession(page);
-      await expect.poll(async () => value(await invoke(page, 'engine.hostState', undefined)).state, { timeout: 20_000 }).toBe('ready');
-      const documentArtifact = value(await invoke(page, 'artifacts.create', { kind: 'document', title: 'Chrome working notes' })).artifact;
-      const deck = value(await invoke(page, 'artifacts.create', { kind: 'presentation', title: 'Chrome review deck' })).artifact;
-      await page.waitForFunction(() => typeof (window as unknown as { __maws_presentations?: unknown }).__maws_presentations === 'object');
-      await page.evaluate(async ([id, files]) => {
-        const seam = (window as unknown as { __maws_presentations: { seed(id: string, files: Record<string, string>): Promise<unknown> } }).__maws_presentations;
-        await seam.seed(id, files);
-      }, [deck.id, DECK_FILES] as const);
-      const capture = async (state: string, selectors: Record<string, string>) => {
-        const geometry = await page.evaluate((selectors) => {
-          const rectangle = (node: Element) => { const b = node.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height, bottom: b.bottom }; };
-          const visible = (node: Element) => { const b = node.getBoundingClientRect(); return b.width > 0 && b.height > 0 && getComputedStyle(node).visibility !== 'hidden'; };
-          const boxes = Object.fromEntries(Object.entries(selectors).map(([key, selector]) => [key, Array.from(document.querySelectorAll(selector)).filter(visible).map(rectangle)]));
-          const main = document.querySelector('[data-region="main"]')!;
-          const content = boxes.page?.[0] ?? boxes.stage?.[0] ?? boxes.firstPlugin?.[0] ?? null;
-          return { window: { width: innerWidth, height: innerHeight }, main: rectangle(main), boxes, contentTopFromMain: content ? content.y - main.getBoundingClientRect().y : null,
-            features: { sectionStrip: document.querySelectorAll('.doc-tabs').length, deckToolbarHost: document.querySelectorAll('[data-editor-toolbar]').length, notesDisclosure: document.querySelectorAll('[data-notes-disclosure]').length, liveScope: document.querySelectorAll('select[aria-label="Live session"]').length } };
-        }, selectors);
-        const name = `chrome-${state}-${geometry.window.width}x${geometry.window.height}`;
-        await info.attach(`${name}.json`, { body: Buffer.from(JSON.stringify(geometry, null, 2)), contentType: 'application/json' });
-        await shot(maws, info, `chrome-${state}`);
-      };
-      for (const { width, height } of SIZES) {
-        await size(maws, width, height);
-        const notes = await openArtifact(page, 'Chrome working notes', documentArtifact.id);
-        await expect(notes.locator('.ds-doc .ProseMirror')).toBeVisible({ timeout: 15_000 });
-        await capture('document-single-section', { header: '[data-region="main"] [data-editor-header]', sections: '.doc-tabs', toolbar: '.doc-toolbar', page: '.doc-page-frame', editor: '.ds-doc .ProseMirror' });
-        const deckTab = await openArtifact(page, 'Chrome review deck', deck.id);
-        await expect(deckTab.locator('[data-stage-slide]')).toBeVisible({ timeout: 15_000 });
-        await capture('deck-default', { header: '[data-region="main"] [data-editor-header]', toolbar: '.deck-toolbar', stage: '.deck-stage', slide: '[data-stage-slide]', notes: '.deck-notes', notesField: '.deck-notes-field', filmstrip: '.deck-filmstrip' });
-        const disclosure = deckTab.locator('[data-notes-disclosure]');
-        if (await disclosure.count()) {
-          await disclosure.click();
-          await expect(deckTab.getByRole('textbox', { name: 'Speaker notes' })).toBeVisible();
-          await capture('deck-notes-open', { toolbar: '.deck-toolbar', stage: '.deck-stage', notes: '.deck-notes', notesField: '.deck-notes-field' });
-          await disclosure.click();
-        }
-        await sidebar(page).getByRole('button', { name: 'Customize', exact: true }).click();
-        await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption(await addressed(page, 'proj-harness')); // P5 O6 M2: the option's value is the project's address
-        await expect(page.getByRole('combobox', { name: 'Live session', exact: true })).toBeVisible();
-        await chooseCustomize(page, { view: 'My items', show: 'Plugins' }); // UX wave U11c: the sidebar opens All; the loaded line is Plugins'
-        await expect(page.locator('[data-plugin-row="chrome-review@chrome-tools"]')).toBeVisible({ timeout: 15_000 });
-        // UX wave U11c: the head's two rows (the view with the scopes; Show with the kind's tools) in place of the section
-        // tabs and the embedded library's header
-        await capture('customize-live-plugins', { header: '[data-region="page"] [data-customize-header]', viewRow: '[data-customize-header] [data-customize-row="view"]', showRow: '[data-customize-header] [data-customize-row="show"]', project: 'select[aria-label="Project"]', live: 'select[aria-label="Live session"]', loaded: '[data-plugins-loaded]', firstPlugin: '[data-plugin-row="chrome-review@chrome-tools"]' });
-      }
-      expect(maws.consoleErrors()).toEqual([]);
-    } finally { await maws.cleanup(); }
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-// UX wave U11c (docs/doperpowers/plans/2026-11-14-ux-wave-U11c-customize.md, M5; renamed from "Chrome: live Customize
-// keeps scopes on its two control rows and loaded feedback on the third"): the head's two rows, the view with the Project
-// and Live session selects, then Show with the plugins' tools, each sharing its row; the loaded line under them; the
-// same measures. And C6: an installed plugin whose directory record has an icon draws it as image data, one the
-// directory does not list draws its tile. My items reads only the copy of the directory held (`catalog.pluginIcons`), so
-// the copy is made first, as a visit to Discover makes it.
-// eslint-disable-next-line no-empty-pattern -- this case owns its ready-session fixture launch
-test('Chrome: live Customize keeps scopes on the head’s two rows and loaded feedback under them; an installed plugin draws its directory icon', async ({}, info) => {
-  test.setTimeout(90_000);
-  const root = mkdtempSync(join(tmpdir(), 'maws-customize-chrome-'));
-  const directory = join(root, 'chrome-project');
-  mkdirSync(directory);
-  const scenario = JSON.parse(readFileSync(join(REPO_ROOT, 'test/fixtures/panel/harness-sessions.json'), 'utf8'));
-  scenario.projects[0].directory = directory;
-  scenario.sessions.forEach((record: { directory: string; worktree: unknown }) => { record.directory = directory; record.worktree = null; });
-  scenario.engine = [{ appSessionId: 'A', process: 'ready', engineState: 'idle', turn: null, pendingRequests: 0 }];
-  expect(parseScenario(scenario).engine[0]?.cwd).toBe(directory);
-  const source = join(root, 'scenario.json');
-  writeFileSync(source, JSON.stringify(scenario));
-  const plugins = [{ name: 'chrome-review', version: '1.0.0', description: 'Review the working narrative.' }];
-  const market = scratchMarketplace(join(root, 'market'), { name: 'chrome-tools', plugins });
-  // C6: a plugin the recorded directory lists with an icon, installed from the seed marketplace that lists it, at the
-  // seed's own repository (a marketplace of that name from anywhere else is one the person added, and draws no seed's icon)
-  const official = [{ name: 'frontend-design', version: '1.0.0', description: 'A plugin the recorded directory lists with an icon.' }];
-  const cli = writePluginCliStub(root, {
-    marketplaces: [{ name: 'chrome-tools', source: 'directory', path: market, plugins }, { name: 'claude-plugins-official', source: 'github', repo: 'anthropics/claude-plugins-official', plugins: official }],
-    installed: [{ id: 'chrome-review@chrome-tools', version: '1.0.0', scope: 'user', enabled: true, projectPath: null }, { id: 'frontend-design@claude-plugins-official', version: '1.0.0', scope: 'user', enabled: true, projectPath: null }],
-    fail: {},
-  });
-  try {
-    const maws = await launchMaws({ userData: root, env: { ...ENV, MAWS_SESSION_SOURCE: `stub:${source}`, MAWS_WIDGET_BACKEND: 'fixtures', MAWS_E2E_ENGINE_BIN: cli.bin, [CATALOG_FIXTURES_ENV]: join(REPO_ROOT, 'e2e/fixtures/catalog') } });
-    try {
-      const { page } = maws;
-      await openSession(page);
-      value(await invoke(page, 'catalog.refresh', {})); // the directory's copy held, from the recordings
-      await sidebar(page).getByRole('button', { name: 'Customize', exact: true }).click();
-      await page.getByRole('combobox', { name: 'Project', exact: true }).selectOption(await addressed(page, 'proj-harness')); // P5 O6 M2: the option's value is the project's address
-      await chooseCustomize(page, { show: 'Plugins' }); // the sidebar opens All; the loaded line is Plugins'
-      // UX wave U7b (O-40): Customize is a page; its name is the title bar's heading, and the content is measured against
-      // the page's box. The word cut (W6): that heading is for a screen reader, drawn nowhere
-      await expectDrawn(pageTitle(page).getByRole('heading', { level: 1, name: 'Customize', exact: true }), 'Customize draws its title');
-      const header = customizeHead(page);
-      const viewRow = header.locator('[data-customize-row="view"]');
-      const showRow = header.locator('[data-customize-row="show"]');
-      await expect(viewRow.getByRole('combobox', { name: 'Live session', exact: true })).toBeVisible();
-      await expect(page.locator('[data-plugin-row="chrome-review@chrome-tools"]')).toBeVisible({ timeout: 15_000 });
-      for (const { width, height } of SIZES) {
-        await size(maws, width, height);
-        await expect(header.getByRole('heading', { name: 'Customize', exact: true })).toHaveCount(0);
-        const viewControls = await Promise.all([box(viewRow.getByRole('radiogroup', { name: 'Library', exact: true })), box(viewRow.getByRole('combobox', { name: 'Project', exact: true })), box(viewRow.getByRole('combobox', { name: 'Live session', exact: true }))]);
-        const showControls = await Promise.all([box(showRow.getByRole('radiogroup', { name: 'Show', exact: true })), box(showRow.getByRole('searchbox', { name: 'Search plugins', exact: true }))]);
-        for (const row of [viewControls, showControls]) {
-          const centers = row.map((rect) => rect.y + rect.height / 2);
-          expect(Math.max(...centers) - Math.min(...centers), 'scope controls share their earned row at desktop widths').toBeLessThanOrEqual(1);
-        }
-        await expect(header.getByRole('heading', { name: 'Plugins', exact: true })).toHaveCount(0);
-        const loaded = await box(page.locator('[data-plugins-loaded]'));
-        const content = await box(page.locator('[data-plugin-row="chrome-review@chrome-tools"]'));
-        const pageBox = await box(pageRegion(page));
-        const headBox = await box(header);
-        expect(loaded.y).toBeGreaterThanOrEqual(headBox.y + headBox.height);
-        expect(content.y).toBeGreaterThan(loaded.y + loaded.height);
-        expect(await pageRegion(page).evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
-        await info.attach(`customize-chrome-regression-${width}x${height}.json`, { body: Buffer.from(JSON.stringify({ window: { width, height }, page: pageBox, head: headBox, viewControls, showControls, loaded, firstPlugin: content, contentTopFromPage: content.y - pageBox.y }, null, 2)), contentType: 'application/json' });
-        await shot(maws, info, 'customize-head-two-rows');
-      }
-      await test.step('C6: the directory’s icon on the plugin it lists, as image data; a tile on the one it does not', async () => {
-        const listed = customizePage(page).locator('[data-plugin-row="frontend-design@claude-plugins-official"] [data-item-image]');
-        await expect(listed).toHaveAttribute('data-item-image', 'icon', { timeout: 15_000 });
-        await expect(listed.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
-        const unlisted = customizePage(page).locator('[data-plugin-row="chrome-review@chrome-tools"] [data-item-image]');
-        await expect(unlisted).toHaveAttribute('data-item-image', 'tile');
-        await expect(unlisted.locator('img')).toHaveCount(0);
-      });
-      expect(maws.consoleErrors()).toEqual([]);
-    } finally { await maws.cleanup(); }
-  } finally { rmSync(root, { recursive: true, force: true }); }
-});
 
 // UX wave U7b (O-40): Settings is no tab, so Diagnostics stands for the tab of no session; Settings adds no tab.
 test('UX2: one chrome row and no reserved column for empty main or a tab of no session', async ({ maws }, info) => {

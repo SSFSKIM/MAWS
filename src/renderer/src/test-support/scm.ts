@@ -115,8 +115,8 @@ export function prOf(over: Partial<NonNullable<ScmPrState['pr']>> = {}): NonNull
 
 // UX wave U5b-2 (M10): the branch read's answers. A commit `n` hours old; its hash starts with `n` in four hexadecimal
 // digits, so each short hash is its own (`0001bbb`).
-export const shaOf = (n: number) => n.toString(16).padStart(4, '0') + 'b'.repeat(36);
-export function branchCommitOf(n: number, pushed: boolean | null, over: Partial<GitBranchCommit> = {}): GitBranchCommit {
+const shaOf = (n: number) => n.toString(16).padStart(4, '0') + 'b'.repeat(36);
+function branchCommitOf(n: number, pushed: boolean | null, over: Partial<GitBranchCommit> = {}): GitBranchCommit {
   const sha = shaOf(n);
   return { sha, shortSha: sha.slice(0, 7), author: 'Ada Example', authoredAt: new Date(Date.now() - n * 3_600_000).toISOString(), subject: `Change number ${n}`, parents: [shaOf(n + 1)], pushed, ...over };
 }

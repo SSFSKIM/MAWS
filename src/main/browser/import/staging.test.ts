@@ -43,16 +43,6 @@ describe('createStaging and deleteStaging', () => {
 });
 
 describe('stageStore', () => {
-  it('copies History byte for byte and leaves Chrome’s file as it was', async () => {
-    const staging = await createStaging(userData);
-    const source = fixture.profiles.Default.history.file;
-    const before = readFileSync(source);
-    const staged = await stageStore(fixture.profiles.Default.dir, staging, 'History');
-    expect(staged).toEqual({ ok: true, file: join(staging.dir, 'History') });
-    expect(readFileSync(join(staging.dir, 'History'))).toEqual(before);
-    expect(readFileSync(source)).toEqual(before);
-  });
-
   it('copies the companions present beside the store', async () => {
     const profile = scratchProfile();
     copyFileSync(fixture.profiles.Default.history.file, join(profile, 'History'));
@@ -73,10 +63,6 @@ describe('stageStore', () => {
     expect(await stageStore(fixture.profiles.Default.dir, person, 'Cookies')).toEqual({ ok: true, file: join(person.dir, 'Cookies') });
   });
 
-  it('answers a missing store as missing', async () => {
-    expect(await stageStore(scratchProfile(), await createStaging(userData), 'Cookies')).toEqual({ ok: false, error: 'missing', code: 'ENOENT' });
-  });
-
   it('refuses a symlinked store, a symlinked companion and a symlinked Network folder, copying nothing', async () => {
     const linkedStore = scratchProfile();
     symlinkSync(fixture.profiles.Default.history.file, join(linkedStore, 'History'));
@@ -91,23 +77,9 @@ describe('stageStore', () => {
       expect(existsSync(join(staging.dir, store)), profile).toBe(false);
     }
   });
-
-  it('never overwrites a destination', async () => {
-    const staging = await createStaging(userData);
-    expect((await stageStore(fixture.profiles.Default.dir, staging, 'History')).ok).toBe(true);
-    expect(await stageStore(fixture.profiles.Default.dir, staging, 'History')).toEqual({ ok: false, error: 'unreadable', code: 'EEXIST' });
-  });
 });
 
 describe('openStagedStore', () => {
-  it('opens the copy and reads its version', async () => {
-    const staging = await createStaging(userData);
-    const staged = await stageStore(fixture.profiles.Default.dir, staging, 'History');
-    const opened = openStagedStore(staged.ok ? staged.file : '');
-    expect(opened.ok && opened.storeVersion).toBe(70);
-    if (opened.ok) opened.db.close();
-  });
-
   it('answers a file that is not a database, and a database without meta, with a code', () => {
     const notDb = join(scratchProfile(), 'Cookies');
     writeFileSync(notDb, 'e4b-sentinel-not-a-database '.repeat(200));

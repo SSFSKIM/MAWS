@@ -1,4 +1,4 @@
-// The hub as the question sheet's walk meets it (C6.3 M4, sheet-hub-walk.local.test.ts): desk-hub's Worker in Miniflare
+// The hub as the question sheet's walk (C6.3 M4, sheet-hub-walk.local.test.ts) and peer-rpc.local.test.ts meet it: desk-hub's Worker in Miniflare
 // (miniflare-hub.ts) with an org of two members, A (the hub's admin, every machine's owner) with a phone (`web-cards`, a
 // passkey) and B; both members' push subscriptions; every text frame an endpoint sends the hub on its machine socket,
 // read where `ws` sends it; endpoints enrolled through their command line; app sockets to a machine as either member;

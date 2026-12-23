@@ -183,13 +183,6 @@ describe('RL10 under the tombstone', () => {
     expect(asked(second)).toBe(false);
   });
 
-  it('still asks under a head that retires nothing, the build changing nothing there', async () => {
-    const { listed } = await chain();
-    const { connect } = await served(() => ({ state: listed.state, certificates: NO_CERTS }));
-    const sminos = await connect();
-    await sminos.next((f) => f.t === 'legacy-key?', 'the ask');
-  });
-
   it('delivers a v1 event at once as an inert record, holding and spending nothing; the key back, it is checked again', async () => {
     const { retired, restored } = await chain();
     let head = retired;

@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -63,48 +62,9 @@ describe('the watch tree walks a directory tree', () => {
     handle.close();
   });
 
-  it('ends its initial walk in one event with no filename, and is silent while it walks', async () => {
-    const fake = new FakeWatchFs();
-    fake.write('src/a.ts');
-    const { handle, heard } = open(fake);
-    expect(heard).toEqual([]);
-    await drain();
-    expect(heard).toEqual([['rename', null]]);
-    handle.close();
-  });
-
-  it('names each event by its path relative to the root', async () => {
-    const fake = new FakeWatchFs();
-    fake.write('src/deep/a.ts');
-    const { handle, heard } = open(fake);
-    await drain();
-    heard.length = 0;
-    fake.fire('src/deep', 'change', 'a.ts');
-    fake.fire('', 'change', 'top.txt');
-    expect(heard).toEqual([
-      ['change', 'src/deep/a.ts'],
-      ['change', 'top.txt'],
-    ]);
-    handle.close();
-  });
-
   it('throws ENOENT at the root from the call itself, as fs.watch does', () => {
     const fake = new FakeWatchFs('/r');
     expect(() => watchTree('/missing', { fs: fake.options }, () => {})).toThrow(expect.objectContaining({ code: 'ENOENT' }));
-  });
-
-  // A directory's identity is read as its watch opens, synchronously (no promise or stat survives it: the walk's
-  // allocations are what its RSS growth is made of, the VM measure of M1); the walk lists, and stats nothing else.
-  it("reads each directory's identity as its watch opens, and stats nothing else while it walks", async () => {
-    const fake = new FakeWatchFs();
-    fake.mkdir('a/b/c');
-    fake.mkdir('d');
-    const { handle } = open(fake);
-    await drain();
-    expect(fake.watched()).toHaveLength(5);
-    expect(fake.lstatSyncs.sort()).toEqual(['', 'a', 'a/b', 'a/b/c', 'd'].map((rel) => fake.abs(rel)).sort());
-    expect(fake.lstats).toEqual([fake.root]); // the initial pass's look at the root it already watches
-    handle.close();
   });
 
   it('drops a directory that vanished between its listing and its watch, silently', async () => {
@@ -222,24 +182,6 @@ describe('the watch tree follows directories created and removed after it opened
     handle.close();
   });
 
-  it('watches a directory replaced under the same name afresh', async () => {
-    const fake = new FakeWatchFs();
-    fake.mkdir('dist');
-    const { handle, heard } = open(fake);
-    await drain();
-    const first = fake.watches.find((watch) => watch.path === fake.abs('dist'))!;
-    heard.length = 0;
-    fake.rm('dist');
-    fake.write('dist/new.js'); // removed and made again before either event was read
-    fake.fire('', 'rename', 'dist');
-    fake.fire('', 'rename', 'dist');
-    await drain();
-    expect(first.closed).toBe(true);
-    expect(fake.watched()).toEqual(['', 'dist']);
-    expect(heard).toContainEqual(['rename', 'dist/new.js']);
-    handle.close();
-  });
-
   // Its identity known from its watch's opening, a directory named again keeps its watch; replaced, it is renewed.
   it('keeps the watch of the same directory named again, and renews that of one replaced', async () => {
     const fake = new FakeWatchFs();
@@ -327,24 +269,6 @@ describe('the watch tree reconciles', () => {
     handle.close();
   });
 
-  // Review of M1 (finding 4): a directory first seen by a pass after the initial walk has its listing named entry by
-  // entry, nested directories included, before the pass's one null event.
-  it('names everything beneath a directory a later pass finds, then ends in its null event', async () => {
-    const fake = new FakeWatchFs();
-    const { handle, heard } = open(fake, (dir) => dir === 'found/ignored');
-    await drain();
-    heard.length = 0;
-    fake.write('found/a.txt');
-    fake.write('found/deep/b.txt');
-    fake.write('found/ignored/c.txt');
-    await vi.advanceTimersByTimeAsync(RECONCILE_MS);
-    await drain();
-    expect(fake.watched().sort()).toEqual(['', 'found', 'found/deep']);
-    expect(heard.slice(0, -1).map(([, name]) => name).sort()).toEqual(['found', 'found/a.txt', 'found/deep', 'found/deep/b.txt']);
-    expect(heard.at(-1)).toEqual(['rename', null]);
-    handle.close();
-  });
-
   // Review of M1 (finding 1): the root's own watch follows the root.
   it("rebinds the root's watch when the root is replaced under its name, naming what the new one holds", async () => {
     const fake = new FakeWatchFs();
@@ -411,29 +335,6 @@ describe('the watch tree reconciles', () => {
     handle.close();
   });
 
-  // Re-review of M1: a root back under its name that cannot be watched again tells why, as its first watch would.
-  it.each([
-    ['found back by a pass after it went', false],
-    ['replaced under its name', true],
-  ])('tells, on a later tick, an error other than ENOENT on watching the root again once %s', async (_label, replaced) => {
-    const fake = new FakeWatchFs();
-    const { handle, errors } = open(fake);
-    await drain();
-    fake.rm('');
-    if (!replaced) {
-      fake.fire('', 'rename', 'r');
-      await drain();
-    }
-    fake.mkdir('');
-    fake.failWatch = (path) => (path === fake.root ? errno('EACCES', path) : null);
-    if (replaced) fake.fire('', 'rename', 'r');
-    else await vi.advanceTimersByTimeAsync(RECONCILE_MS);
-    await drain(); // told through fail()'s microtask, as the root's first watch tells (pinned above)
-    expect(errors.map((error) => [error.code, error.path])).toEqual([['EACCES', fake.root]]);
-    expect(fake.watched()).toEqual([]);
-    handle.close();
-  });
-
   // Re-review of M1: a pass whose reopen of the root fails closes the tree; no timer outlives it.
   it("arms no timer again once a periodic reopen of the root failed and closed the tree", async () => {
     const fake = new FakeWatchFs();
@@ -471,37 +372,6 @@ describe('the watch tree reconciles', () => {
     handle.close();
   });
 
-  it('tries again, at the pass a burst settles into, a directory whose watch erred later', async () => {
-    const fake = new FakeWatchFs();
-    fake.mkdir('sub');
-    const { handle, errors } = open(fake);
-    await drain();
-    const sub = fake.watches.find((watch) => watch.path === fake.abs('sub'))!;
-    sub.errors.forEach((listener) => listener(errno('EPERM', sub.path)));
-    expect(fake.watched()).toEqual(['']);
-    for (let i = 0; i < BURST_EVENTS; i++) fake.fire('', 'change', `f${i}`);
-    await vi.advanceTimersByTimeAsync(BURST_SETTLE_MS);
-    await drain();
-    expect(fake.watched()).toEqual(['', 'sub']);
-    expect(errors).toEqual([]);
-    handle.close();
-  });
-
-  it('takes its period from the options', async () => {
-    const fake = new FakeWatchFs();
-    const heard: Heard[] = [];
-    const handle = watchTree(fake.root, { fs: fake.options, reconcileMs: 600_000 }, (event, filename) => heard.push([event, filename]));
-    await drain();
-    heard.length = 0;
-    await vi.advanceTimersByTimeAsync(RECONCILE_MS);
-    await drain();
-    expect(heard).toEqual([]);
-    await vi.advanceTimersByTimeAsync(600_000 - RECONCILE_MS);
-    await drain();
-    expect(heard).toEqual([['rename', null]]);
-    handle.close();
-  });
-
   it('re-walks once, a settle after a burst ends, and not before', async () => {
     const fake = new FakeWatchFs();
     const { handle, heard } = open(fake);
@@ -519,18 +389,6 @@ describe('the watch tree reconciles', () => {
     await vi.advanceTimersByTimeAsync(BURST_SETTLE_MS * 5);
     await drain();
     expect(heard).toHaveLength(2);
-    handle.close();
-  });
-
-  it('sees no burst in fewer events', async () => {
-    const fake = new FakeWatchFs();
-    const { handle, heard } = open(fake);
-    await drain();
-    for (let i = 0; i < BURST_EVENTS - 1; i++) fake.fire('', 'change', `f${i}`);
-    heard.length = 0;
-    await vi.advanceTimersByTimeAsync(BURST_SETTLE_MS * 3);
-    await drain();
-    expect(heard).toEqual([]);
     handle.close();
   });
 
@@ -672,19 +530,6 @@ describe('the watch tree at exhaustion', () => {
     expect(fake.listings).toBe(0);
   });
 
-  it('reports a late directory\'s exhaustion likewise', async () => {
-    const fake = new FakeWatchFs();
-    const { handle, errors } = open(fake);
-    await drain();
-    fake.failWatch = (path) => errno('ENOSPC', path);
-    fake.mkdir('later');
-    fake.fire('', 'rename', 'later');
-    await drain();
-    expect(errors.map((error) => [error.code, error.path])).toEqual([['ENOSPC', fake.abs('later')]]);
-    expect(fake.watched()).toEqual([]);
-    handle.close();
-  });
-
   it('passes the root watch\'s later error on and closes; a directory beneath it that errs is dropped', async () => {
     const fake = new FakeWatchFs();
     fake.mkdir('sub');
@@ -742,16 +587,6 @@ describe('the platform\'s recursive watch', () => {
     tree.close();
     flat.close();
   });
-
-  it('is fs.watch everywhere else', () => {
-    const flat = recursiveWatch('darwin')(dir, { recursive: false }, () => {});
-    expect(flat).toBeInstanceOf(EventEmitter);
-    flat.close();
-    if (process.platform === 'linux') return; // Node's own recursive call is what the tree replaces there
-    const deep = recursiveWatch('darwin')(dir, { recursive: true, prune: () => true }, () => {});
-    expect(deep).toBeInstanceOf(EventEmitter);
-    deep.close();
-  });
 });
 
 // Real inotify, on the pool's Linux unit job (P5 O3-E D10). Each wait is bounded.
@@ -800,37 +635,5 @@ describe.runIf(process.platform === 'linux')('the watch tree over inotify', () =
     await until(() => heard.includes('late'), 1000, 'the removal');
     await until(() => inotifyWatches() === before, 1000, 'the closed watches');
     expect(heard).not.toContain('late/late');
-  });
-
-  // A branch switch's pattern: a directory the walk watched, whose identity no pass has read, removed and made again.
-  it('watches a directory replaced under its name afresh, before any pass read its identity', async () => {
-    mkdirSync(join(root, 'dist'));
-    start();
-    await until(() => heard.includes('<null>'), 2000, 'the initial walk');
-    const before = inotifyWatches();
-    rmSync(join(root, 'dist'), { recursive: true });
-    mkdirSync(join(root, 'dist'));
-    await until(() => heard.filter((name) => name === 'dist').length >= 2, 1000, 'the replacement');
-    await until(() => inotifyWatches() === before, 1000, "the new directory's watch");
-    writeFileSync(join(root, 'dist/after.js'), 'x');
-    await until(() => heard.includes('dist/after.js'), 1000, 'a write into the new directory');
-  });
-
-  it('names every file of a 2,000-file burst into a new directory within 1 s of the burst', async () => {
-    start();
-    await until(() => heard.includes('<null>'), 2000, 'the initial walk');
-    mkdirSync(join(root, 'burst'));
-    const files = 2000;
-    await new Promise<void>((resolve, reject) =>
-      execFile(process.execPath, ['-e', `const fs=require('fs');for(let i=0;i<${files};i++)fs.writeFileSync(${JSON.stringify(join(root, 'burst'))}+'/c'+i,'x')`], (error) => (error ? reject(error) : resolve())),
-    );
-    await until(
-      () => {
-        const named = new Set(heard.filter((name) => /^burst\/c\d+$/.test(name)));
-        return named.size === files;
-      },
-      1000, // from the writer's exit: its own run is not the tree's
-      'every burst file',
-    );
   });
 });

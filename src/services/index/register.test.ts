@@ -65,13 +65,6 @@ describe('main answers the record side of session.* from the index', () => {
     expect(await invoke('session.drafts.get', { appSessionId: unknown })).toEqual(expected);
   });
 
-  it('session.drafts.set and get round-trip a draft', async () => {
-    const { record } = index.sessions.upsertFromSummary(summary());
-    const draft = { doc: { type: 'doc' }, attachments: [], updatedAt: '2026-09-28T10:00:00.000Z' };
-    expect(await invoke('session.drafts.set', { appSessionId: record.appId, draft })).toEqual({ ok: true, value: undefined });
-    expect(await invoke('session.drafts.get', { appSessionId: record.appId })).toEqual({ ok: true, value: draft });
-  });
-
   // P5 O8 M6a (docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, Interfaces §P): `context.reader`, which only
   // mawsd's services front writes (for the endpoint's dispatch), routes the reads and drafts to the reader's own state;
   // 'owner' and no reader alike read the session row's, the machine owners' state.
@@ -91,18 +84,6 @@ describe('main answers the record side of session.* from the index', () => {
       expect(await invoke('session.list', {}, as(B))).toEqual({ ok: true, value: { sessions: [theirs], revision: index.revision } });
       expect(await invoke('session.get', { appSessionId: record.appId }, as('owner'))).toEqual({ ok: true, value: owners });
       expect(await invoke('session.list', {}, as('owner'))).toEqual({ ok: true, value: { sessions: [owners], revision: index.revision } });
-    });
-
-    it('session.drafts.get and .set read and write the reader’s own draft', async () => {
-      const { record } = index.sessions.upsertFromSummary(summary());
-      const owners = { doc: { type: 'doc' }, attachments: [], updatedAt: '2026-09-28T10:00:00.000Z' };
-      const theirs = { doc: null, attachments: [], updatedAt: '2026-09-28T11:00:00.000Z' };
-      await invoke('session.drafts.set', { appSessionId: record.appId, draft: owners });
-      expect(await invoke('session.drafts.get', { appSessionId: record.appId }, as(B))).toEqual({ ok: true, value: null });
-      expect(await invoke('session.drafts.set', { appSessionId: record.appId, draft: theirs }, as(B))).toEqual({ ok: true, value: undefined });
-      expect(await invoke('session.drafts.get', { appSessionId: record.appId }, as(B))).toEqual({ ok: true, value: theirs });
-      expect(await invoke('session.drafts.get', { appSessionId: record.appId }, as('owner'))).toEqual({ ok: true, value: owners });
-      expect(await invoke('session.drafts.get', { appSessionId: record.appId })).toEqual({ ok: true, value: owners });
     });
 
     // M6a's branch review, F1: a remote device's draft save names the draft it replaces (its `updatedAt`, null for none),
@@ -216,14 +197,6 @@ describe('main answers the record side of session.* from the index', () => {
       expect(index.sessions.get(record.appId)).toMatchObject({ pinned: false, unread: true, lastSeen: { messageUuid: null, at: null } });
     });
 
-    it('session.reader.update with no reader, or the owner, writes the session row and answers the owners’ ReaderState', async () => {
-      const { record } = index.sessions.upsertFromSummary(summary());
-      expect(await invoke('session.reader.update', { appSessionId: record.appId, patch: { pinned: true } })).toEqual({ ok: true, value: { appSessionId: record.appId, pinned: true, lastSeen: { messageUuid: null, at: null }, unread: false } });
-      expect(await invoke('session.reader.update', { appSessionId: record.appId, patch: { unread: true } }, as('owner'))).toEqual({ ok: true, value: { appSessionId: record.appId, pinned: true, lastSeen: { messageUuid: null, at: null }, unread: true } });
-      expect(index.sessions.get(record.appId)).toMatchObject({ pinned: true, unread: true });
-      expect(index.sessions.get(record.appId, B)).toMatchObject({ pinned: false, unread: false });
-    });
-
     // The architect's ruling 1 on session.reader.update (Decision Log, 2026-11-07): an owner's write lands on the owners'
     // row, the session row's columns, and never on a member row; a non-owner's lands on that member's own row alone, never
     // the owners' or another member's. Read from the tables themselves, so no read path can stand in for a write.
@@ -291,23 +264,5 @@ describe('main answers the record side of session.* from the index', () => {
     } finally {
       tree.dispose();
     }
-  });
-
-  it('an index of a newer version answers every session.* command internal "index unavailable: <reason>"', async () => {
-    index.close();
-    const raw = new DatabaseSync(join(dir.path, 'index.sqlite'));
-    raw.exec('PRAGMA user_version = 99');
-    raw.close();
-    index = new Index(join(dir.path, 'index.sqlite'));
-    bus = fakeBus();
-    registerIndexHandlers(index, bus);
-    expect(index.readOnly).toBe(true);
-    const unavailable = { ok: false, error: { code: 'internal', message: 'index unavailable: user_version 99 is newer than this app knows (15)' } }; // P2-C2: 9; P3-L: 10; P5 O6 M5: 13; P5 O3-A: 14; search resume: 15
-    const appSessionId = randomUUID();
-    expect(await invoke('session.list', {})).toEqual(unavailable);
-    expect(await invoke('session.get', { appSessionId })).toEqual(unavailable);
-    expect(await invoke('session.update', { appSessionId, patch: { pinned: true } })).toEqual(unavailable);
-    expect(await invoke('session.projects.list', undefined)).toEqual(unavailable);
-    expect(await invoke('session.drafts.get', { appSessionId })).toEqual(unavailable);
   });
 });

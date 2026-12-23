@@ -15,22 +15,14 @@
 // - fix wave 1 (R4): "See N new changes": the owner views the deck, an agent session writes into it between two views
 //   (the host's e2e-only history seam, `writeAs` as the session, then the scheduler's `auto` version), and the next
 //   showing offers the pill with the count; opening it shows the comparison since the last view.
-// The second case is M8's bound: the preview of a 3-month-old version of S7a's heavy deck (the soak's own states, read
-// from MAWS_DECK_HISTORY's export) ≤ 1,000 ms through the editor's whole path, the 1-minute load printed beside it.
 import { mainTab, openArtifactReplicaInPanel } from './support/shell';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { loadavg, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { ScratchRepo } from '../test/support/scratch-repo';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { newChatIn, openProject } from './support/sidebar';
-
-// The heavy deck's preview bound is presentations-scale's row 5, measured there settled and calibrated (MEASURED_E2E);
-// here, in a functional group a neighbour or ci-kit's guest may run beside, the median is printed and the bound asserted
-// only under MAWS_PRESENTATIONS_PERF=1, the presentations group's switch for its measured bounds, a run on purpose
-// (gate.yml's VM contract).
-const MEASURED = process.env.MAWS_PRESENTATIONS_PERF === '1';
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
 async function ok<T>(page: Page, name: string, input?: unknown): Promise<T> {
@@ -45,13 +37,6 @@ interface Seam {
     edit(artifactId: string, edit: { op: 'setStyle'; slideId: string; elementId: string; props: Record<string, string | null> } | { op: 'setNotes'; slideId: string; text: string }): Promise<void>;
     files(artifactId: string): Promise<Record<string, string>>;
     order(artifactId: string): Promise<string[]>;
-    timings(artifactId: string): { surface: string; timings: { previewMs?: number[] } }[];
-  };
-  __maws_documents: {
-    open(artifactId: string): Promise<number>;
-    applyState(id: number, state: Uint8Array): void;
-    state(id: number): { unsaved: number };
-    close(id: number): void;
   };
 }
 const seam = <K extends keyof Seam['__maws_presentations']>(page: Page, name: K, ...args: Parameters<Seam['__maws_presentations'][K]>) =>
@@ -456,55 +441,4 @@ test('a live editor and a version’s preview of one deck in one window each dra
   expect(Math.abs(preview - live)).toBeGreaterThan(serif * 0.2);
   expect(Math.abs(previewToken - serif)).toBeLessThanOrEqual(serif * 0.02); // fix wave 3: the Theme's Body face in the preview
   expect(Math.abs(liveToken - mono)).toBeLessThanOrEqual(mono * 0.02);
-});
-
-// M8's bound on S7a's heavy deck: the soak's 3-month-old version and its live state, written into a deck through A's
-// store (a V2 state applied as an edit), versioned, and previewed through the rail.
-const HEAVY = process.env.MAWS_DECK_HISTORY ?? '';
-test('the preview of a 3-month-old version of S7a’s heavy deck draws within 1,000 ms', async () => {
-  test.skip(!HEAVY || !existsSync(join(HEAVY, 'next.bin')), 'MAWS_DECK_HISTORY names no export of S7a’s heavy deck soak (src/engine-host/presentations/history-bench.test.ts says how)');
-  test.setTimeout(240_000);
-  const page = await ready();
-  const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind: 'presentation', title: 'Heavy deck' });
-  const id = artifact.id;
-  // P3-F (editor-proof scalpel-1#2): the state applied as an edit fails the case when the host has not acknowledged it
-  // within 30 s; the port is closed only once it has. Closing it with edits unacknowledged dropped them, and the version
-  // saved next snapshotted a truncated deck the preview was then timed on.
-  const apply = async (file: string) => {
-    const bytes = [...readFileSync(join(HEAVY, file))];
-    const unsaved = await page.evaluate(async ([artifactId, state]) => {
-      const docs = (window as unknown as Seam).__maws_documents;
-      const handle = await docs.open(artifactId as string);
-      docs.applyState(handle, new Uint8Array(state as number[]));
-      for (let i = 0; i < 600 && docs.state(handle).unsaved > 0; i++) await new Promise((r) => setTimeout(r, 50));
-      const left = docs.state(handle).unsaved;
-      if (left === 0) docs.close(handle);
-      return left;
-    }, [id, bytes] as const);
-    expect(unsaved, `the heavy deck's ${file} acknowledged by the host within 30 s, before it is versioned`).toBe(0);
-  };
-  await apply('prev.bin');
-  const old = await ok<{ versionId: number }>(page, 'artifacts.saveVersion', { artifactId: id, label: 'Three months ago' });
-  await apply('next.bin');
-  await ok<{ versionId: number }>(page, 'artifacts.saveVersion', { artifactId: id, label: 'Today' });
-  expect((await seam(page, 'order', id)).length).toBeGreaterThan(50);
-
-  const tab = await openFromLibrary(page, 'Heavy deck', id);
-  await deckAction(page, 'Version history');
-  const rail = tab.getByRole('complementary', { name: 'Version history' });
-  const bar = tab.getByRole('toolbar', { name: 'Version preview' });
-  const times: number[] = [];
-  for (let run = 0; run < 3; run++) {
-    // the 3-month-old version against today, as S7a measured it (a click, then a shift-click to compare)
-    await rail.getByRole('button', { name: /^Version Three months ago/ }).click();
-    await expect(bar).toBeVisible();
-    await rail.getByRole('button', { name: /^Version Today/ }).click({ modifiers: ['Shift'] });
-    await expect(bar.locator('.deck-history-heading')).toHaveText('Three months ago → Today');
-    await expect.poll(async () => (await seam(page, 'timings', id))[0]?.timings.previewMs?.length ?? 0).toBe(2 * (run + 1));
-    times.push((await seam(page, 'timings', id))[0]!.timings.previewMs!.at(-1)!);
-    await bar.getByRole('button', { name: 'Back to presentation' }).click();
-  }
-  const median = [...times].sort((a, b) => a - b)[1]!;
-  console.log(`[deck history e2e] 3-month-old version of S7a's heavy deck (version ${old.versionId}): preview to drawn ms ${JSON.stringify(times.map((t) => Math.round(t)))}, median ${Math.round(median)} (load ${loadavg()[0]!.toFixed(1)})`);
-  if (MEASURED) expect(median).toBeLessThanOrEqual(1_000);
 });

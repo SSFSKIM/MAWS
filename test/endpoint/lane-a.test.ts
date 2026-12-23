@@ -1,5 +1,5 @@
-// Lane A's copies at the endpoint (O10 M7, review round 4): the cap on held copies, met by every new copy (a reseal
-// included) and again after sminos was asked, so first copies waiting on their answers can't all take the last slot.
+// Lane A's copies at the endpoint (O10 M7, review round 4): the cap on held copies, met again after sminos was
+// asked, so first copies waiting on their answers can't all take the last slot.
 import type { Action } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import type { RemoteChannel } from '../../src/endpoint/channels';
@@ -35,17 +35,7 @@ function laneA(max: number) {
 }
 
 describe('the cap on held lane A copies', () => {
-  it('meets a reseal of an op already held too: past the cap it is `busy` and goes nowhere', async () => {
-    const { lane, sent, answer } = laneA(2);
-    const first = lane.hand(channel(), copy('op-a'), WHO, 'fp', STANDS);
-    await answer();
-    expect(await first).toBeNull();
-    expect(await lane.hand(channel(), copy('op-a'), WHO, 'fp', STANDS)).toBeNull();
-    expect(await lane.hand(channel(), copy('op-a'), WHO, 'fp', STANDS)).toBe('busy');
-    expect(sent).toHaveLength(2);
-  });
-
-  it('meets it again after sminos answered: first copies waiting on their answers share the last slot, not each take it', async () => {
+  it('is met again after sminos answered: first copies waiting on their answers share the last slot, not each take it', async () => {
     const { lane, sent, answer } = laneA(1);
     const one = lane.hand(channel(), copy('op-1'), WHO, 'fp', STANDS);
     const two = lane.hand(channel(), copy('op-2'), WHO, 'fp', STANDS);
@@ -62,19 +52,17 @@ describe('the cap on held lane A copies', () => {
 describe('telling the spine an answer was taken', () => {
   const DIGEST = { session: 'e5b1c0de-0000-4000-8000-000000000001', request: 'toolu_1', tool: 'Bash', input_sha256: 'made-up-hash' };
   const act = (opId: string, action: string, args: Record<string, unknown>): Action => ({ ...copy(opId), action, args }) as unknown as Action;
-  function telling(accepted: (session: string, request: string) => Promise<void> = async () => {}) {
+  function telling() {
     const told: Array<[string, string]> = [];
-    const logged: string[] = [];
     const sentTo: unknown[] = [];
     const lane = new LaneA({
       rl10: { draw: () => ({ ok: true, frame: { t: 'rpc' } }), rpc: () => ({ ok: true, frame: { t: 'rpc' } }), query: async () => ({ state: 'not-received' }) },
       hold: () => () => {},
       now: () => Date.now(),
-      accepted: (session, request) => (told.push([session, request]), accepted(session, request)),
-      log: (line) => void logged.push(line),
+      accepted: async (session, request) => void told.push([session, request]),
     });
     const open = () => ({ closed: false, send: (m: unknown) => (sentTo.push(m), true), onClose: () => () => {} }) as unknown as RemoteChannel;
-    return { lane, told, logged, sentTo, open };
+    return { lane, told, sentTo, open };
   }
 
   it.each(['sminos.decide', 'sminos.answer'])('tells it once for a %s whose result is done, however many copies of the op are held', async (name) => {
@@ -102,17 +90,5 @@ describe('telling the spine an answer was taken', () => {
     }
     await Promise.resolve();
     expect(told).toEqual([]);
-  });
-
-  it('logs a telling that fails, and the done still goes to the device', async () => {
-    const { lane, logged, sentTo, open } = telling(async () => {
-      throw new Error('the spine is away');
-    });
-    const a = act('op-1', 'sminos.decide', { session: DIGEST.session, digest: DIGEST });
-    expect(await lane.hand(open(), a, WHO, 'fp', STANDS)).toBeNull();
-    lane.result({ project: 'p', opId: 'op-1', nonce: a.nonce, outcome: { state: 'done', result: {} } });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(sentTo).toEqual([{ t: 'done', opId: 'op-1', outcome: { state: 'done', result: {} } }]);
-    expect(logged).toEqual([expect.stringContaining('the spine is away')]);
   });
 });

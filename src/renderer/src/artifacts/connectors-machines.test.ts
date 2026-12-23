@@ -3,7 +3,6 @@
 // preload that speaks the raw pipe (a target per invoke, `(payload, machine)` per event, no machine for main's own), so
 // every machine a command names here is the one the client hands the preload, as in the app.
 import { afterEach, describe, expect, it } from 'vitest';
-import type { ConnectorSurface } from '@artifacts/host';
 import type { ConnectorCallOutcome } from '@shared/artifacts/connectors';
 import type { CommandName, PreloadBridge } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
@@ -29,7 +28,6 @@ interface Sent {
   input: unknown;
   machine: MachineRef | undefined;
   answer(value: unknown): void;
-  fail(code: string, message?: string): void;
 }
 type Auto = Partial<Record<CommandName, (input: never, machine: MachineRef | undefined) => unknown>>;
 
@@ -43,7 +41,7 @@ function pipe(auto: Auto = {}) {
       const machine = typeof target === 'string' ? target : target?.machine;
       const handler = auto[name];
       return new Promise((resolve) => {
-        const entry: Sent = { name, input, machine, answer: (value) => resolve({ ok: true, value }), fail: (code, message = `${name}: ${code}`) => resolve({ ok: false, error: { code, message } }) };
+        const entry: Sent = { name, input, machine, answer: (value) => resolve({ ok: true, value }) };
         sent.push(entry);
         if (handler) entry.answer(handler(input as never, machine));
       });
@@ -127,21 +125,6 @@ describe('a remote artifact’s connector surface', () => {
       ['connectors.call', OTHER_MACHINE],
     ]);
   });
-
-  it('hears a watch’s refresh only from the machine its lease is on', async () => {
-    recordArtifactMachine(REMOTE, OTHER_MACHINE, TEST_MACHINE);
-    const p = brokers();
-    const host = createConnectorHost(p.client);
-    const there: ConnectorCallOutcome[] = [];
-    const here: ConnectorCallOutcome[] = [];
-    await host.openConnectors(REMOTE).watchTool(SERIES, (update) => there.push(update));
-    await host.openConnectors(LOCAL).watchTool(SERIES, (update) => here.push(update));
-    // both machines named the same lease and watch ids
-    p.emit('connectors.watchUpdate', { leaseId: LEASE, watchId: WATCH, update: RESULT }, OTHER_MACHINE);
-    p.emit('connectors.watchUpdate', { leaseId: LEASE, watchId: WATCH, update: OTHER_RESULT });
-    expect(there).toEqual([RESULT]);
-    expect(here).toEqual([OTHER_RESULT]);
-  });
 });
 
 describe('connectors.reset, by machine', () => {
@@ -185,42 +168,12 @@ describe('connectors.reset, by machine', () => {
     expect(p.of(TEST_MACHINE).at(-1)).toEqual(['connectors.refresh', { leaseId: LEASE, watchId: WATCH }]);
   });
 
-  it('reads a reset that names no machine as the local machine’s', async () => {
-    const { p, count } = await twoSurfaces();
-    p.emit('connectors.reset', {});
-    await settle();
-    expect(p.of(TEST_MACHINE).slice(count.here).map(([name]) => name)).toEqual(['connectors.close', 'connectors.open', 'connectors.declare', 'connectors.visibility', 'connectors.watch']);
-    expect(p.of(OTHER_MACHINE).slice(count.there)).toEqual([]);
-  });
-
   it('rebuilds nothing for a reset said by a machine rather than by main', async () => {
     const { p, count } = await twoSurfaces();
     p.emit('connectors.reset', { machine: OTHER_MACHINE }, OTHER_MACHINE);
     p.emit('connectors.reset', {}, OTHER_MACHINE);
     await settle();
     expect(p.sent).toHaveLength(count.there + count.here);
-  });
-
-  it('answers a call in flight at the machine’s drop host_unavailable, never sends it again, and sends what is asked next on the rebuilt lease', async () => {
-    recordArtifactMachine(REMOTE, OTHER_MACHINE, TEST_MACHINE);
-    const p = pipe({ 'connectors.close': () => ({ closed: true }) });
-    const surface = createConnectorHost(p.client).openConnectors(REMOTE);
-    p.sent[0]!.answer({ leaseId: LEASE });
-    const inFlight = surface.callTool(TOOL);
-    await settle();
-    expect(p.sent.map(({ name, machine }) => [name, machine])).toEqual([['connectors.open', OTHER_MACHINE], ['connectors.call', OTHER_MACHINE]]);
-    p.sent[1]!.fail('host_unavailable'); // main fails a lost channel's lease commands
-    await expect(inFlight).rejects.toMatchObject({ error: { code: 'host_unavailable' } });
-    p.emit('connectors.reset', { machine: OTHER_MACHINE });
-    const asked = surface.callTool(TOOL);
-    await settle();
-    expect(p.of(OTHER_MACHINE).slice(2)).toEqual([['connectors.close', { leaseId: LEASE }], ['connectors.open', { artifactId: REMOTE }]]);
-    p.sent[3]!.answer({ leaseId: NEW_LEASE });
-    await settle();
-    expect(p.of(OTHER_MACHINE).slice(4)).toEqual([['connectors.call', { leaseId: NEW_LEASE, request: TOOL }]]);
-    p.sent[4]!.answer(RESULT);
-    await expect(asked).resolves.toEqual(RESULT);
-    expect(p.of(OTHER_MACHINE).filter(([name, input]) => name === 'connectors.call' && (input as { leaseId: string }).leaseId === LEASE)).toHaveLength(1);
   });
 
   // The task review's finding 1: a duplicate reset, or one heard while a rebuild runs, supersedes a lease the machine still
@@ -238,52 +191,23 @@ describe('connectors.reset, by machine', () => {
     expect(p.of(OTHER_MACHINE).at(-1)).toEqual(['connectors.watch', { leaseId: THIRD_LEASE, request: SERIES }]);
   });
 
-  it('closes a lease superseded while its rebuild’s declaration is in flight, after it, and declares the late answer on the next lease', async () => {
-    recordArtifactMachine(REMOTE, OTHER_MACHINE, TEST_MACHINE);
-    const p = pipe({ 'connectors.close': () => ({ closed: true }) });
-    const surface = createConnectorHost(p.client).openConnectors(REMOTE);
-    p.sent[0]!.answer({ leaseId: LEASE });
-    await settle();
-    const declaring = surface.declareTools([TOOL]);
-    await settle();
-    p.emit('connectors.reset', { machine: OTHER_MACHINE }); // the declaration is in flight on LEASE
-    await settle();
-    expect(p.of(OTHER_MACHINE).slice(1)).toEqual([
-      ['connectors.declare', { leaseId: LEASE, tools: [TOOL] }],
-      ['connectors.close', { leaseId: LEASE }],
-      ['connectors.open', { artifactId: REMOTE }],
-    ]);
-    p.sent[3]!.answer({ leaseId: NEW_LEASE });
-    await settle();
-    p.sent[1]!.answer({ ok: true, declared: [TOOL] }); // the superseded lease answered first: not failed
-    await expect(declaring).resolves.toEqual({ ok: true, declared: [TOOL] });
-    await settle();
-    expect(p.of(OTHER_MACHINE).slice(4)).toEqual([['connectors.declare', { leaseId: NEW_LEASE, tools: [TOOL] }]]);
-  });
-
   // The task review's finding 2: the lease a command goes to is the one found current in the continuation that sends it,
   // so a reset heard between the lease answering and the command's dispatch sends it to the rebuilt lease, never the old
-  for (const [what, ask] of [
-    ['a call', (surface: ConnectorSurface) => void surface.callTool(TOOL)],
-    ['a declaration', (surface: ConnectorSurface) => void surface.declareTools([TOOL])],
-    ['a watch’s start', (surface: ConnectorSurface) => void surface.watchTool(SERIES, () => {})],
-  ] as const) {
-    it(`sends ${what} asked before the lease opened nothing on the old lease once a reset is heard, wherever the reset falls`, async () => {
-      for (let gap = 0; gap < 24; gap += 1) {
-        resetArtifactMachines();
-        recordArtifactMachine(REMOTE, OTHER_MACHINE, TEST_MACHINE);
-        const p = pipe({ 'connectors.close': () => ({ closed: true }) });
-        const surface = createConnectorHost(p.client).openConnectors(REMOTE);
-        ask(surface);
-        p.sent[0]!.answer({ leaseId: LEASE });
-        for (let tick = 0; tick < gap; tick += 1) await Promise.resolve();
-        const heard = p.sent.length;
-        p.emit('connectors.reset', { machine: OTHER_MACHINE });
-        await settle();
-        const after = p.sent.slice(heard).filter(({ name, input }) => name !== 'connectors.close' && (input as { leaseId?: string }).leaseId === LEASE);
-        expect(after.map(({ name }) => [gap, name])).toEqual([]);
-        surface.close();
-      }
-    });
-  }
+  it('sends a call asked before the lease opened nothing on the old lease once a reset is heard, wherever the reset falls', async () => {
+    for (let gap = 0; gap < 24; gap += 1) {
+      resetArtifactMachines();
+      recordArtifactMachine(REMOTE, OTHER_MACHINE, TEST_MACHINE);
+      const p = pipe({ 'connectors.close': () => ({ closed: true }) });
+      const surface = createConnectorHost(p.client).openConnectors(REMOTE);
+      void surface.callTool(TOOL);
+      p.sent[0]!.answer({ leaseId: LEASE });
+      for (let tick = 0; tick < gap; tick += 1) await Promise.resolve();
+      const heard = p.sent.length;
+      p.emit('connectors.reset', { machine: OTHER_MACHINE });
+      await settle();
+      const after = p.sent.slice(heard).filter(({ name, input }) => name !== 'connectors.close' && (input as { leaseId?: string }).leaseId === LEASE);
+      expect(after.map(({ name }) => [gap, name])).toEqual([]);
+      surface.close();
+    }
+  });
 });

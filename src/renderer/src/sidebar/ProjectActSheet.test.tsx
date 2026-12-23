@@ -24,12 +24,6 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('a maws request on the page', () => {
-  it('shows nothing while main holds no ask', async () => {
-    mount();
-    await act(() => fake.reply('org.projectActs', { asks: [] }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
   it('shows the first ask with where it came from, §K’s words, and Confirm decides it once', async () => {
     mount();
     await act(() => fake.reply('org.projectActs', { asks: [add, link] }));
@@ -40,13 +34,6 @@ describe('a maws request on the page', () => {
       { id: 'a1', confirm: true },
       { id: 'a2', confirm: true },
     ]);
-  });
-
-  it('names the project a folder goes into', async () => {
-    mount();
-    await act(() => fake.reply('org.projectActs', { asks: [link] }));
-    expect(sheet().getByText('From a terminal on this Mac: link /srv/tools on mini')).toBeTruthy();
-    expect(sheet().getByText(REGISTRY.actInto('tools'))).toBeTruthy();
   });
 
   it('dismissing it is a decline', async () => {

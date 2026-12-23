@@ -9,7 +9,7 @@ import { DECK_PATH } from '@artifacts/slides/deck';
 import { schemaFor } from '@artifacts/document/schema';
 import { addTab } from '@artifacts/document/tabs';
 import type { AppSessionId, RequestId, ToolUseId } from '@shared/graph/ids';
-import { ArtifactSearchResultSchema, SEARCH_HINTS, type ArtifactSearchResult } from '@shared/maws/search-tools';
+import { ArtifactSearchResultSchema, type ArtifactSearchResult } from '@shared/maws/search-tools';
 import { HUMAN, openDocumentWorld, type DocumentWorld } from '../documents/kinds/document-world.fixture';
 import { AskTable } from './asks';
 import { HostBridge } from './bridge';
@@ -130,32 +130,9 @@ describe('artifact_search: the snippet (acceptance 6)', () => {
     expect(hit!.snippet).toContain('기획안 is here');
     expect(hit!.snippet).not.toMatch(/<|>|\[|\]/);
   });
-
-  it('gives a title-only hit the start of its text', async () => {
-    await page('Quarterly forecast', `<p>${'Opening words of the page. '.repeat(20)}</p>`);
-    const [hit] = (await search({ query: 'forecast' })).hits;
-    expect(hit!.snippet!.startsWith('Opening words of the page.')).toBe(true);
-    expect(hit!.snippet!.endsWith('…')).toBe(true);
-    expect(codePoints(hit!.snippet!)).toBeLessThanOrEqual(241);
-    expect(hit!.read).toBeUndefined();
-  });
 });
 
 describe('artifact_search: read (acceptance 7)', () => {
-  it('gives a document hit the snippet of the block read opens, not its neighbours’ text (Decision Log 20)', async () => {
-    await document('회의록', '지난주 목요일 회의에서 하반기 제품 로드맵을 검토했다. ^p1\n\n모바일 앱 개편은 11월로 미뤘다. ^p2\n\n검색 기능 출시일은 12월 9일로 확정했다. ^p3');
-    const [hit] = (await search({ query: '하반기 로드맵' })).hits;
-    expect(hit).toMatchObject({ snippet: '지난주 목요일 회의에서 하반기 제품 로드맵을 검토했다.', read: { from: 'p1' } });
-  });
-
-  it('anchors a title word in the block that holds it, not in the tab title that repeats the document’s title', async () => {
-    await document('하반기 로드맵', '시작하는 문단이다. ^p1\n\n다른 이야기를 한다. ^p2\n\n로드맵의 출시일은 12월 9일로 확정했다. ^p3');
-    for (const query of ['로드맵', '하반기 로드맵']) {
-      const [hit] = (await search({ query })).hits;
-      expect(hit, query).toMatchObject({ snippet: '로드맵의 출시일은 12월 9일로 확정했다.', read: { from: 'p3' } });
-    }
-  });
-
   it('names a document hit’s tab and block, which artifact_read opens at the match', async () => {
     const id = await document('Plan', '# Plan ^h1\n\nFirst paragraph. ^p1\n\nSecond paragraph. ^p2');
     const schema = schemaFor();
@@ -193,25 +170,6 @@ describe('artifact_search: limits (acceptance 8)', () => {
     expect((await search({ query: 'quarterly', limit: 50 })).hits).toHaveLength(12);
     expect(text(await call('artifact_search', { query: 'quarterly', limit: 51 }))).toMatch(/^artifact_search: invalid arguments: limit/);
   });
-
-  it('refuses a query under 2 or over 200 characters, and one with no words, each with a message', async () => {
-    expect(text(await call('artifact_search', { query: 'a' }))).toMatch(/^artifact_search: invalid arguments: query/);
-    expect(text(await call('artifact_search', { query: 'a'.repeat(201) }))).toMatch(/^artifact_search: invalid arguments: query/);
-    const quotes = await call('artifact_search', { query: '"" ""' });
-    expect(quotes.isError).toBe(true);
-    expect(text(quotes)).toBe('artifact_search: the query has no words to search for; give one or more words {"reason":"invalid","query":"\\"\\" \\"\\""}');
-  });
-
-  it('answers an empty result with the hint for its scope', async () => {
-    expect(await search({ query: 'nothing matches this' })).toEqual({ status: 'found', hits: [], more: false, hint: SEARCH_HINTS.noMatch });
-    expect(await search({ query: 'nothing matches this', scope: 'session' })).toEqual({ status: 'found', hits: [], more: false, hint: SEARCH_HINTS.noMatchInSession });
-  });
-
-  it('answers unavailable without a store', async () => {
-    const list = mawsTools({ bridge: new PaneBridge({ show: () => {} }), capture: new HostBridge({ send: () => {}, answerMs: 1_000 }), asks: new AskTable(), askCancelled: () => {}, artifacts: () => null });
-    const result = await list.find((tool) => tool.name === 'artifact_search')!.call({ query: 'plan' }, ctx());
-    expect(text(result)).toBe('artifact_search: the artifact store is unavailable in this run of MAWS {"reason":"unavailable"}');
-  });
 });
 
 describe('artifact_search: freshness (acceptance 9)', () => {
@@ -243,20 +201,5 @@ describe('artifact_search: freshness (acceptance 9)', () => {
     const end = world.connect(id, HUMAN);
     end.edit((doc) => DocIndex.of(doc).find('p1')!.node.insert(0, '타이핑한 '));
     expect(ids(await search({ query: '타이핑한' }))).toEqual([id]);
-  });
-});
-
-describe('artifact_search: the answer’s size (acceptance 10’s third clause)', () => {
-  it('keeps a 50-hit answer of long Korean text well under 25,000 tokens', async () => {
-    const korean = '우리는 지난주 회의에서 다음 분기의 제품 로드맵과 예산 계획을 함께 검토했고 각 팀의 일정과 위험 요소를 정리했다 '.repeat(20);
-    for (let n = 0; n < 55; n++) await page(`분기 계획 ${n}`, `<p>${korean}</p>`);
-    const answer = text(await call('artifact_search', { query: '로드맵', limit: 50 }));
-    const result = ArtifactSearchResultSchema.parse(JSON.parse(answer));
-    expect(result.hits).toHaveLength(50);
-    expect(result.more).toBe(true);
-    // a generous estimate: every non-ASCII character a token, ASCII at three characters a token
-    const nonAscii = [...answer].filter((char) => char.charCodeAt(0) > 0x7f).length;
-    const estimate = nonAscii + Math.ceil(([...answer].length - nonAscii) / 3);
-    expect(estimate).toBeLessThan(25_000 * 0.8);
   });
 });

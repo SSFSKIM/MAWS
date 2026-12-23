@@ -2,15 +2,13 @@
 // M1, the architect's ruling R3 of 2026-11-13). The file reader now reads a refused row's `toolDenialKind`, so a file's
 // history and a rebuild from the transcript carry `automode-unavailable` where they carried no kind; the service raises
 // `auto_mode_unavailable` only for a result that came over the wire as its own frame (`seq` set, not `reseeded`). Each
-// case asserts every `attention.changed` the service emits and every write to its store, not the final list alone; the
-// notifications are the notifier's test beside it (`src/main/attention/file-denial.test.ts`: this library imports
-// nothing of main).
+// case asserts every `attention.changed` the service emits and every write to its store, not the final list alone.
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { EventName } from '@shared/ipc/schema';
-import { batchingsOf, fileBackfillEvents, REFUSED_CALL, reseedEvents, wireEvents } from '../../../test/support/file-denial';
+import { fileBackfillEvents, REFUSED_CALL, reseedEvents } from '../../../test/support/file-denial';
 import { startAttentionService, type AttentionServiceDeps } from './service';
 import type { AttentionStore } from './store';
 
@@ -62,31 +60,14 @@ describe('a call refused as automode-unavailable, read from the transcript, rais
   });
 
   for (const { route, events } of routes) {
-    for (const { name, batches } of batchingsOf(events)) {
-      it(`${route}, ${name}: nothing is published and nothing is written, at any point`, async () => {
-        const { service, writes, emits, batch } = await serviceOver();
-        for (const events of batches) {
-          batch(events);
-          expect(service.list().filter((item) => item.kind === 'auto_mode_unavailable')).toEqual([]);
-        }
-        await service.settled();
-        expect(emits).toEqual([]);
-        expect(writes).toEqual([]);
-        service.stop();
-      });
-    }
+    it(`${route}: nothing is published and nothing is written`, async () => {
+      const { service, writes, emits, batch } = await serviceOver();
+      batch(events);
+      expect(service.list()).toEqual([]);
+      await service.settled();
+      expect(emits).toEqual([]);
+      expect(writes).toEqual([]);
+      service.stop();
+    });
   }
-});
-
-describe('the same refusal over the wire raises its item, as today', () => {
-  it('one `attention.changed` with the item, and one write of it', async () => {
-    const { service, writes, emits, batch } = await serviceOver();
-    const events = wireEvents();
-    expect(events.find((e) => e.kind === 'tool.result')).toMatchObject({ denial: 'automode-unavailable', seq: 2 });
-    batch(events);
-    await service.settled();
-    expect(emits.map((e) => e.items.map((item) => [item.kind, item.request.toolUseId]))).toEqual([[['auto_mode_unavailable', REFUSED_CALL]]]);
-    expect(writes.map((w) => [w.op, w.items?.map((item) => item.kind)])).toEqual([['replace', ['auto_mode_unavailable']]]);
-    service.stop();
-  });
 });

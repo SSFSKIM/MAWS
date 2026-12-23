@@ -44,7 +44,9 @@ export interface TerminalRenderer {
   readonly kind: RendererKind;
   readonly element: HTMLElement; // the container it draws into; the owner mounts it
   readonly acceleration: Acceleration;
-  write(data: Uint8Array | string, onParsed: () => void): void; // onParsed fires when the bytes are in the buffer
+  // onParsed fires when the bytes are in the buffer. `replayed`: bytes a terminal has already shown, written to rebuild
+  // it; the program's queries in them were answered then, so the renderer sends no reply to them (a person's input goes)
+  write(data: Uint8Array | string, onParsed: () => void, replayed?: boolean): void;
   onData(cb: (input: string) => void): () => void; // keystrokes, paste, mouse reports and terminal replies bound for the pty
   onTitle(cb: (title: string) => void): () => void;
   onBell(cb: () => void): () => void;

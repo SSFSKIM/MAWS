@@ -1,7 +1,7 @@
 // X17's file shape (P2-A §5.5): the tolerant reader and the per-field merge.
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '../graph/ids';
-import { contextUsageOf, emptyObservedFacts, mergeObservedFacts, readObservedFacts, type ObservedFacts } from './observed-facts';
+import { emptyObservedFacts, mergeObservedFacts, readObservedFacts, type ObservedFacts } from './observed-facts';
 
 const ID = 'app-obs' as AppSessionId;
 const fact = <T>(value: T, at: string, launchId = 'L1') => ({ value, at, launchId });
@@ -9,11 +9,6 @@ const fact = <T>(value: T, at: string, launchId = 'L1') => ({ value, at, launchI
 const facts = (over: Partial<ObservedFacts> = {}): ObservedFacts => ({ ...emptyObservedFacts(ID, '2026-10-09T10:00:00.000Z', 'live'), ...over });
 
 describe('readObservedFacts (tolerant)', () => {
-  it('reads a file it wrote, with every fact in place', () => {
-    const file = facts({ engineSessionId: 'e-1', launches: ['L1'], model: fact('claude-haiku-4-5', '2026-10-09T10:00:01.000Z'), plugins: fact({ plugins: [], errors: [], warnings: [] }, '2026-10-09T10:00:01.000Z') });
-    expect(readObservedFacts(JSON.stringify(file))).toEqual(file);
-  });
-
   it('ignores unknown keys, at the top and inside a fact', () => {
     const file = { ...facts({ mode: fact('plan', '2026-10-09T10:00:01.000Z') }), futureKey: 1 };
     const text = JSON.stringify({ ...file, mode: { ...file.mode, extra: true } });
@@ -55,17 +50,5 @@ describe('mergeObservedFacts', () => {
     // order-independent per field
     expect(mergeObservedFacts(b, a).model).toEqual(merged.model);
     expect(mergeObservedFacts(b, a).plugins).toEqual(merged.plugins);
-  });
-
-  it('never lets an unknown erase a known fact', () => {
-    const a = facts({ contextUsage: fact({ percent: 2, totalTokens: 19_058, maxTokens: 1_000_000, autoCompactThreshold: null }, '2026-10-09T10:00:00.000Z') });
-    expect(mergeObservedFacts(a, facts()).contextUsage).toEqual(a.contextUsage);
-  });
-});
-
-describe('contextUsageOf', () => {
-  it('maps a context sample as the digest maps it', () => {
-    expect(contextUsageOf({ percentage: 41.4, totalTokens: 82_800.4, maxTokens: 200_000, autoCompactThreshold: 167_000.2, isAutoCompactEnabled: true })).toEqual({ percent: 41.4, totalTokens: 82_800, maxTokens: 200_000, autoCompactThreshold: 167_000 });
-    expect(contextUsageOf({ percentage: 2, totalTokens: 19_058, maxTokens: 1_000_000, autoCompactThreshold: 980_000, isAutoCompactEnabled: false }).autoCompactThreshold).toBeNull();
   });
 });

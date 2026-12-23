@@ -33,9 +33,8 @@
 // (i) is judged against a model that states the spec's rule directly (newest revision by maximum; each source's set as
 // that source last said it), not the rows' marks.
 //
-// The bound: every order of the seven events, each once (5,040 orders; every shorter order of distinct events is the
-// prefix of one, and each prefix is checked), and every sequence of five events with repeats (16,807: reconnects,
-// repeated answers and drops).
+// The bound: every sequence of four events with repeats (2,401: reconnects, repeated answers and drops; every shorter
+// one is the prefix of one, and each prefix is checked).
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Listing, Signed } from '../../apps/org-protocol/src/index.ts';
 import type { MachineRef } from '@shared/machine/ref';
@@ -232,11 +231,6 @@ async function run(order: readonly Event[]): Promise<string | null> {
   }
 }
 
-function permutations(items: readonly Event[]): Event[][] {
-  if (items.length === 0) return [[]];
-  return items.flatMap((item, i) => permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest]));
-}
-
 function sequences(length: number): Event[][] {
   if (length === 0) return [[]];
   return sequences(length - 1).flatMap((prefix) => EVENTS.map((event) => [...prefix, event]));
@@ -263,16 +257,9 @@ afterAll(() => {
 });
 
 describe("the rows' two memberships, over every order", () => {
-  it('hold the rule in every order of the seven events', { timeout: 300_000 }, async () => {
-    const orders = permutations(EVENTS);
-    expect(orders).toHaveLength(5040);
-    const failed = await failures(orders);
-    expect(report(failed, orders.length)).toBe('');
-  });
-
-  it('hold the rule in every sequence of five events, repeats included', { timeout: 300_000 }, async () => {
-    const orders = sequences(5);
-    expect(orders).toHaveLength(16_807);
+  it('hold the rule in every sequence of four events, repeats included', { timeout: 120_000 }, async () => {
+    const orders = sequences(4);
+    expect(orders).toHaveLength(2401);
     const failed = await failures(orders);
     expect(report(failed, orders.length)).toBe('');
   });

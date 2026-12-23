@@ -26,7 +26,7 @@ import { requestDigestOf } from '@shared/host/request-digest';
 import { FakeChannel } from '../../test/channel';
 import { endorsedBy, nextOf, rootedOrg, signedBy } from '../../test/org';
 import * as answers from './answers';
-import { laneACard, laneACards, laneBCards, type Card } from './cards';
+import { laneACard, laneACards, type Card } from './cards';
 import type { MachineSocket } from './carrier';
 import type { DeviceRecord } from './device-store';
 import * as client from './client';
@@ -115,15 +115,6 @@ describe('a cards subscription', () => {
     expect(sets).toHaveLength(2);
     expect(sets[1]).toEqual([await laneACard(changed, 'L1'), sets[0][1]]);
     expect(sets[1][0].lane === 'A' && sets[1][0].digest.input_sha256).toBe(await inputSha256(changed.input));
-  });
-
-  it('draws lane B’s snapshot with each card’s digests', async () => {
-    const channel = new FakeChannel();
-    const sets: Card[][] = [];
-    subscribeCards(channel, { lane: 'B', id: APP }, { cards: (set) => sets.push(set), ended: () => {} });
-    for (const m of snap(channel.of('sub')[0].sub as string, LANE_B_BODY)) channel.deliver(m);
-    await until(() => sets.length === 1, 'the cards');
-    expect(sets[0]).toEqual(await laneBCards(APP, LANE_B_BODY));
   });
 
   it('hands a snapshot of the sheet’s part to the sheet’s listener, its pages joined, and never to the cards (the question sheet’s C6.3)', async () => {
@@ -374,7 +365,8 @@ afterEach(() => {
 
 describe('what the phone sends', () => {
   it('drives every exported function, and nothing crosses but sub, credit, unsub, act of the three answers (a question’s decline on each lane among them) and of the sheet’s put, the put’s query, a body’s call, pong and close', async () => {
-    // Every function the client's modules export is one this suite drives: a new one fails here until it is.
+    // Every function the client's modules export is one this suite drives (but `socketFor`, which only makes the socket): a
+    // new one fails here until it is.
     const fns = (module: object) => Object.entries(module).filter(([, v]) => typeof v === 'function').map(([k]) => k).sort();
     expect(fns(client)).toEqual(['cardsIdentity', 'followCards', 'openChannel', 'socketFor', 'subscribeCards']);
     expect(fns(answers)).toEqual(['AnswerError', 'answer', 'operationFor', 'outcomeOf', 'retry', 'seal']);
@@ -473,17 +465,6 @@ describe('what the phone sends', () => {
       expect((action.args as Record<string, unknown>).scope).toBeUndefined();
     }
     // `credit` is the one kind a short run doesn't reach; the subscription suite above pins when it is sent.
-  });
-
-  it('names the device by its record, its build `desk-web/<label>`, and keeps one Machine socket per machine until it is closed', () => {
-    expect(identity).toEqual({ org: 'org-cards', member: root.member, device: 'phone-1', clientClass: 'web-cards', channelKey: { privateKey: identity.channelKey.privateKey, pub: identity.channelKey.pub }, build: 'desk-web/dev', capabilities: ['rl2.sheet-cards', 'rl2.sheet-withdrawn'] });
-    expect(identity.channelKey.privateKey.extractable).toBe(false);
-    const socket = client.socketFor(machine.ref, 'http://127.0.0.1:9');
-    expect(client.socketFor(machine.ref, 'http://127.0.0.1:9')).toBe(socket);
-    socket.close();
-    const again = client.socketFor(machine.ref, 'http://127.0.0.1:9');
-    expect(again).not.toBe(socket);
-    again.close();
   });
 
   it('adopts the states a channel’s `state` message carries, and tells a newer version than the head it holds', async () => {

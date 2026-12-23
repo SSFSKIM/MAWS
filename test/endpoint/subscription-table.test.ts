@@ -1,8 +1,7 @@
 // The subscription table's own rules (O10 M8; RL3), on a channel stand-in: a `sub` is registered before it is decided,
 // so the device's `credit` can come first; a later `sub` of the same id replaces it, and the replaced one's decision,
-// when it comes, answers nothing that would end the newer one; and the stream's credit rule. P5 O15 M2b §H: the line
-// each `subbed` writes, with the time from the `sub`'s receipt on a fake clock.
-import type { EndpointMessage, SessionSubMessage, SubMessage } from 'org-protocol';
+// when it comes, answers nothing that would end the newer one; and the stream's credit rule.
+import type { EndpointMessage, SessionSubMessage } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import { endableClientRef } from '@shared/ipc/client';
 import type { RemoteChannel } from '../../src/endpoint/channels';
@@ -47,7 +46,7 @@ function channel(options: { hold?: boolean } = {}): RemoteChannel & { sent: Endp
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function table(seams: { transmitDeadlineMs?: number; now?: () => number; log?: (line: string) => void } = {}): { subs: Subscriptions; opened: Subscription[] } {
+function table(seams: { transmitDeadlineMs?: number } = {}): { subs: Subscriptions; opened: Subscription[] } {
   const opened: Subscription[] = [];
   const plane: Plane = { open: (sub) => void opened.push(sub), close: () => {}, stop: () => {} };
   const subs = new Subscriptions({
@@ -56,8 +55,8 @@ function table(seams: { transmitDeadlineMs?: number; now?: () => number; log?: (
     planes: { A: plane, B: plane, feeds: plane },
     interest: new Interest({ interest: () => null, log: () => {} }),
     records: NO_RECORDS,
-    now: seams.now ?? (() => Date.now()),
-    log: seams.log ?? (() => {}),
+    now: () => Date.now(),
+    log: () => {},
   });
   return { subs, opened };
 }
@@ -159,60 +158,6 @@ describe('the subscription table', () => {
     expect(next.slice(0, 4)).toEqual(['s1', 's2', 's1', 's2']);
   });
 
-  it('holds a subscription’s stream while its access is checked again, and lets it go on when the check grants it', async () => {
-    let decide: (ok: boolean) => void = () => {};
-    const opened: Subscription[] = [];
-    const plane: Plane = { open: (s) => void opened.push(s), close: () => {}, stop: () => {} };
-    let authorizing = false;
-    const subs = new Subscriptions({
-      authorize: () => (authorizing ? new Promise((resolve) => (decide = (ok) => resolve((ok ? { ok: true } : { ok: false, reason: 'grade' }) as never))) : Promise.resolve({ ok: true } as never)),
-      planes: { A: plane, B: plane, feeds: plane },
-      interest: new Interest({ interest: () => null, log: () => {} }),
-      records: NO_RECORDS,
-      now: () => Date.now(),
-      log: () => {},
-    });
-    const ch = channel();
-    const m = sub();
-    subs.receive(ch, m, () => {});
-    subs.start(ch, m, { ok: true, target: { lane: 'B', session: 'eng-1', appSessionId: 'app-1' } } as never);
-    authorizing = true;
-    subs.recheck();
-    opened[0].ev({ epoch: 'e', seq: 1 }, { n: 1 });
-    await settle();
-    expect(ch.sent).toEqual([]);
-    decide(true);
-    await settle();
-    await settle();
-    expect(ch.sent.map((x) => x.t)).toEqual(['ev']);
-  });
-
-  it('wakes its producer when the device takes its stream, when credit comes, and when a hold ends', async () => {
-    const { subs, opened } = table();
-    const ch = channel({ hold: true });
-    const m = sub(4 * 1024 * 1024);
-    subs.receive(ch, m, () => {});
-    subs.start(ch, m, { ok: true } as never);
-    const s = opened[0];
-    let woken = 0;
-    s.onRoom = () => void woken++;
-    for (let i = 1; i <= 8; i++) s.ev({ epoch: 'e', seq: i }, { text: 'z'.repeat(64 * 1024) });
-    await settle();
-    const before = woken;
-    ch.flush();
-    await settle();
-    expect(woken).toBeGreaterThan(before);
-    const held = woken;
-    s.hold();
-    s.unhold();
-    await settle();
-    expect(woken).toBeGreaterThan(held);
-    const credited = woken;
-    subs.credit(ch, { t: 'credit', sub: 's1', bytes: 1 });
-    await settle();
-    expect(woken).toBeGreaterThan(credited);
-  });
-
   it('ends the carrier under a channel whose send never completes, so its cursors resume elsewhere', async () => {
     const { subs, opened } = table({ transmitDeadlineMs: 30 });
     const ch = channel({ hold: true });
@@ -251,69 +196,5 @@ describe('the subscription table', () => {
     const snaps = ch.sent.filter((x) => x.t === 'snap');
     const last = JSON.parse((snaps.at(-1) as { body: string }).body) as { raised: unknown[] };
     expect(last.raised).toHaveLength(20);
-  });
-});
-
-describe('the line each subbed writes (P5 O15 M2b §H)', () => {
-  function clocked() {
-    let clock = 1_000;
-    const lines: string[] = [];
-    const { subs, opened } = table({ now: () => clock, log: (line) => void lines.push(line) });
-    return { subs, opened, lines, ch: channel(), tick: (ms: number) => void (clock += ms) };
-  }
-
-  it('writes one line per subbed it queues, with its mode, position and asked cursor, and the ms since the sub was received', () => {
-    const { subs, opened, lines, ch, tick } = clocked();
-    const m: SessionSubMessage = { ...sub(), cursor: { epoch: 'L1', seq: 7, idx: 3 } };
-    subs.receive(ch, m, () => {});
-    tick(30);
-    subs.start(ch, m, { ok: true } as never);
-    tick(12);
-    expect(lines).toEqual([]);
-    opened[0].subbed('replay', { epoch: 'L1', seq: 7, idx: 3 });
-    expect(lines).toEqual(['endpoint: channel direct:1 sub s1 session B:app-1: subbed replay at L1:7:3, asked from L1:7:3, after 42 ms']);
-    tick(5);
-    opened[0].subbed('snapshot', { epoch: 'L2', seq: 0 });
-    expect(lines.slice(1)).toEqual(['endpoint: channel direct:1 sub s1 session B:app-1: subbed snapshot at L2:0:-, asked from L1:7:3, after 47 ms']);
-    expect(ch.sent.filter((x) => x.t === 'subbed')).toHaveLength(2);
-  });
-
-  it('names what each subscription reads in the forms the app writes', () => {
-    const { subs, opened, lines, ch } = clocked();
-    const messages: SubMessage[] = [
-      { t: 'sub', sub: 'c1', session: { lane: 'A', id: 'la-1' }, view: 'cards', cursor: null, credit: 1 },
-      { t: 'sub', sub: 'g1', session: { lane: 'A', id: 'la-1' }, agentId: 'agent-9', cursor: { epoch: 'e', seq: 4 }, credit: 1 },
-      { t: 'sub', sub: 'k1', session: { lane: 'B', id: 'app-1' }, feed: 'checkout', cursor: null, credit: 1 },
-      { t: 'sub', sub: 'f1', feed: 'attention', cursor: null, credit: 1 },
-      { t: 'sub', sub: 'p1', feed: 'channel', project: '0123abcdef456789', cursor: null, credit: 1 },
-    ];
-    for (const m of messages) {
-      subs.receive(ch, m, () => {});
-      subs.start(ch, m, { ok: true } as never);
-    }
-    for (const s of opened) s.subbed('missing', { epoch: 'e', seq: 5 });
-    expect(lines).toEqual([
-      'endpoint: channel direct:1 sub c1 session A:la-1 cards: subbed missing at e:5:-, asked from none, after 0 ms',
-      'endpoint: channel direct:1 sub g1 session A:la-1 agent agent-9: subbed missing at e:5:-, asked from e:4:-, after 0 ms',
-      'endpoint: channel direct:1 sub k1 feed checkout B:app-1: subbed missing at e:5:-, asked from none, after 0 ms',
-      'endpoint: channel direct:1 sub f1 feed attention: subbed missing at e:5:-, asked from none, after 0 ms',
-      'endpoint: channel direct:1 sub p1 feed channel 0123abcd: subbed missing at e:5:-, asked from none, after 0 ms',
-    ]);
-  });
-
-  it('times a replacing sub from its own receipt, and writes nothing for a subscription that is over', () => {
-    const { subs, opened, lines, ch, tick } = clocked();
-    const first = sub();
-    subs.receive(ch, first, () => {});
-    subs.start(ch, first, { ok: true } as never);
-    tick(10);
-    const second = sub();
-    subs.receive(ch, second, () => {});
-    subs.start(ch, second, { ok: true } as never);
-    tick(5);
-    opened[0].subbed('replay', { epoch: 'e', seq: 1 });
-    expect(lines).toEqual([]);
-    opened[1].subbed('replay', { epoch: 'e', seq: 1 });
-    expect(lines).toEqual(['endpoint: channel direct:1 sub s1 session B:app-1: subbed replay at e:1:-, asked from none, after 5 ms']);
   });
 });

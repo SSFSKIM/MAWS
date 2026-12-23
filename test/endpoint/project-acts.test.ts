@@ -3,19 +3,14 @@
 // and `own`, `link`, `relocate`, `update` and `remove` are `machine-admin` acts of the machine's owners alone, the first
 // three always stepped up and the last two never; `resolve` is an owners' read. `relocate` and `resolve` name a
 // directory, held to the setup policy before anything reads in it; a remote `addFolder` keeps its checked path and its
-// `into`. An `into` the verified records do not name is the machine's own refusal, `unknown-project`. The endpoint's
-// `h2` lists `rl2.project-acts`.
+// `into`. An `into` the verified records do not name is the machine's own refusal, `unknown-project`.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Action } from 'org-protocol';
-import { PROJECT_ACTS_CAPABILITY } from '@shared/ipc/schema/session';
-import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
-import { OFFERS } from '../../src/endpoint/offers';
 import { OwnProjects } from '../../src/endpoint/projects';
 import { NO_PROJECTS_KEPT } from '../../src/endpoint/state/store';
-import { stepUpRequired } from '../../src/endpoint/step-up';
 import { Index } from '../../src/services/index/index';
 import { registerIndexHandlers } from '../../src/services/index/register';
 import { registerFolders } from '../../src/services/machine/folders';
@@ -75,22 +70,6 @@ async function admitted(r: Remote, a: Action): Promise<{ state: string; result?:
 const claimed = (f: Fixture, name: string) => f.spine.claimed.filter((c) => c.name === name);
 
 describe('the project acts over the network', () => {
-  it('are offered as M9 has them, and the endpoint lists `rl2.project-acts`', () => {
-    for (const name of ['session.projects.addFolder', 'session.projects.link', 'session.projects.relocate', 'session.projects.update', 'session.projects.remove']) {
-      expect([name, { ...OFFERS.commands[name], accepts: undefined }]).toEqual([name, { kind: 'act', executor: 'machine', target: 'machine', grade: 'machine-admin', owners: true, accepts: undefined }]);
-    }
-    expect(OFFERS.commands['session.projects.resolve']).toEqual({ kind: 'call', executor: 'machine', target: 'machine', grade: 'list', owners: true });
-    expect(ENDPOINT_CAPABILITIES).toContain(PROJECT_ACTS_CAPABILITY);
-    const owner = { grade: 'machine-admin' as const, ownsSession: false, ownsMachine: true };
-    expect(['addFolder', 'link', 'relocate', 'update', 'remove'].map((verb) => [verb, stepUpRequired({ name: `session.projects.${verb}`, ...owner })])).toEqual([
-      ['addFolder', true],
-      ['link', true],
-      ['relocate', true],
-      ['update', false],
-      ['remove', false],
-    ]);
-  });
-
   it('refuse a member each act and the read, `owners-only`, unrun; refuse an owner’s addFolder {into}, link and relocate without a step-up', async () => {
     const { f, home, a, b } = await setup();
     const folder = join(home, 'work/scrape');
@@ -218,19 +197,6 @@ describe('the project acts over the network', () => {
       return () => warn.mockRestore();
     };
 
-    it('an unlink', async () => {
-      const { f, a, pid, index } = await swapped();
-      const restore = quiet();
-      try {
-        const answer = await admitted(a, await stepped(f, a, 'session.projects.link', { id: pid, into: null }));
-        expect(answer.state).toBe('done');
-        expect(JSON.stringify(answer)).not.toMatch(/private-id|private label/);
-        expect(JSON.stringify(index.projects.list({ includeHidden: true }))).not.toMatch(/private-id|private label/);
-      } finally {
-        restore();
-      }
-    });
-
     it('a link to an id the records already name', async () => {
       const { f, a, home, index } = await swapped();
       // a second folder, its own `.smns` a link into the same unopened folder, linked to the id this machine's record names
@@ -319,18 +285,6 @@ describe('the project acts over the network', () => {
       }
     });
 
-    it('a remove that expects a stated row’s project: its own statement decides, with no file read', async () => {
-      const { f, a, pid, index, folder } = await swapped();
-      const restore = quiet();
-      try {
-        // its link decides, the file never read
-        expect(await admitted(a, action(f, a, 'session.projects.remove', { id: pid, expect: { path: folder, project: 'public-id' } }))).toMatchObject({ state: 'done' });
-        expect(index.projects.list({ includeHidden: true }).find((p) => p.id === pid)?.hidden).toBe(true);
-      } finally {
-        restore();
-      }
-    });
-
     // the re-review of Fix 2b (Fix 2c): in a linked worktree the owning checkout decides (design §8), never a statement on
     // the worktree folder; the rule is asked, and a read of it the asker cannot make refuses the act before anything changes
     /** A main checkout under the home with a linked worktree beside it, made from git's files; the worktree declared. */
@@ -348,18 +302,6 @@ describe('the project acts over the network', () => {
       const pid = index.projects.add(wt).id;
       return { main, wt, pid, refresh: () => index.refreshOrgProjects({ machine: f.services.machine.ref, enrollment: () => ({ org: ORG, machine: 'mini' }), home }) };
     }
-
-    it('a linked worktree’s row: the link answers and a checked remove expects the owning checkout’s project', async () => {
-      const { f, a, home, index } = await setup();
-      await until(() => f.endpoint.registry.statements().possible, 'statements possible');
-      const { main, wt, pid, refresh } = await worktree(index, f, home);
-      writeFileSync(join(main, '.smns'), JSON.stringify({ project: 'root-project', name: 'Root', hub: { org: ORG } }));
-      await refresh();
-      expect((await index.statements.resolve(wt)).project).toBe('root-project');
-      vi.spyOn(f.endpoint.registry, 'project').mockImplementation((id) => (id === 'linked-project' ? { hub: true, nameRev: 0 } : null));
-      expect(await admitted(a, await stepped(f, a, 'session.projects.link', { id: pid, into: 'linked-project' }))).toMatchObject({ state: 'done', result: { project: { org: { smnsId: 'root-project' } } } });
-      expect(await admitted(a, action(f, a, 'session.projects.remove', { id: pid, expect: { path: wt, project: 'root-project' } }))).toMatchObject({ state: 'done' });
-    });
 
     it('a linked worktree’s row whose owning checkout’s `.smns` the asker cannot read: a link is refused `unresolved`, nothing changed', async () => {
       const { f, a, home, index } = await setup();

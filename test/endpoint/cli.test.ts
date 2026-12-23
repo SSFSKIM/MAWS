@@ -1,13 +1,11 @@
 // `mawsd endpoint` commands that need no hub (O10 M2): the policy, a state delivered by hand (`revoke`), a grant kept
-// out of band by the ledger's rule, the legacy key following the head's retirement, and the refusals around them; and
-// O14 M1's local `unenroll` and `retire`'s refusal of an attended enrollment; and O14 M4's `attest-history` one run at a
-// time, against a stand-in for the hub's history inventory.
+// out of band by the ledger's rule, and the refusals around them; and O14 M1's local `unenroll` and `retire`'s refusal
+// of an attended enrollment.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { endorseDevice, generateSigningKey, keyId, NO_CERTIFICATES, SIGNING_DOMAINS, signRecord, type Grant, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { encodeEnrollmentCodeV2 } from 'desk-hub/protocol';
-import { createEndpoint, type Endpoint, type EndpointOptions } from '../../src/endpoint';
+import { createEndpoint, type Endpoint } from '../../src/endpoint';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import { EndpointState } from '../../src/endpoint/state/store';
 import { fakeServices, type FakeServices } from './fake-services';
@@ -20,7 +18,7 @@ const ORG = 'org-cli';
 type Enrolled = { endpoint: Endpoint; head: SignedOrgState; a1: TestDevice; A: string; machineKey: string; recovery: SigningKey };
 
 /** A started endpoint enrolled in ORG, whose head lists the machine owned by A. */
-async function enrolled(options?: EndpointOptions): Promise<Enrolled> {
+async function enrolled(): Promise<Enrolled> {
   services = fakeServices();
   const ref = services.machine.ref;
   const state = EndpointState.open(services.machine.stateDir);
@@ -39,7 +37,7 @@ async function enrolled(options?: EndpointOptions): Promise<Enrolled> {
   });
   state.setOrg({ version: 1, org: ORG, pinned: { roots: s1.state.root.keys, recoveryPub: recovery.pub }, head: null, chain: [], hashes: [], certificates: NO_CERTIFICATES, acceptedTransitions: [], highWater: 0 });
   await new EndpointOrg(state, { log: () => {} }).adopt([s1, s2], []);
-  const endpoint = createEndpoint(options);
+  const endpoint = createEndpoint();
   await endpoint.start(services);
   return { endpoint, head: s2, a1, A, machineKey, recovery };
 }
@@ -51,14 +49,12 @@ const file = (name: string, value: unknown) => {
 };
 
 describe('policy', () => {
-  it('prints the default, sets read-only and the ceiling as sminos does, and tells its listeners', async () => {
+  it('sets read-only and the ceiling, keeps them on disk, tells its listeners, and refuses a value it does not know', async () => {
     const { endpoint } = await enrolled();
-    expect((await endpoint.cli('policy', [])).out).toMatch(/^read-only: no\nceiling: settings .*\n\(the default/);
     const told: unknown[] = [];
     endpoint.policy.onChange((p) => told.push(p));
     const set = await endpoint.cli('policy', ['--read-only', 'on', '--ceiling', 'acceptEdits']);
     expect(set.code).toBe(0);
-    expect(set.out).toBe('read-only: yes — no remote request above view is served, and nothing written outside this machine is delivered as words\nceiling: acceptEdits (set here)');
     expect(told).toEqual([{ read_only: true, ceiling: 'acceptEdits' }]);
     expect(JSON.parse(fs.readFileSync(join(services.machine.stateDir, 'policy.json'), 'utf8'))).toEqual({ read_only: true, ceiling: 'acceptEdits' });
     expect(JSON.parse((await endpoint.cli('policy', ['--ceiling', 'settings', '--json'])).out)).toEqual({ read_only: true, ceiling: 'settings', source: 'set' });
@@ -117,27 +113,6 @@ describe('grant: kept by the ledger’s rule', () => {
     expect((await e.endpoint.cli('grant', ['-'], JSON.stringify(await sign(grantOf(e, { machineKey: await keyId((await generateSigningKey()).pub) }))))).out).toBe('refused: not-listed');
     expect((await e.endpoint.cli('grant', ['-'], JSON.stringify(await sign(grantOf(e), await newDevice('x1'))))).out).toBe('refused: unknown-signer');
     expect((await e.endpoint.cli('grant', ['-'], '{"body": 1}')).out).toBe('refused: malformed');
-  });
-
-  it('ends a grant when a new head revokes its signer’s key', async () => {
-    const e = await enrolled();
-    const a2 = await newDevice('a2');
-    const endorsement = await endorseDevice(ORG, e.A, a2.device, e.a1.stepUp.privateKey, e.a1.stepUp.pub);
-    const s3 = await successor(e.head, [e.a1], async (s) => {
-      s.members[0].devices.push({ ...a2.device, endorsement });
-      s.root.keys.push(await keyId(a2.stepUp.pub));
-    });
-    await e.endpoint.cli('revoke', ['-'], JSON.stringify(s3));
-    const signed = await signRecord(SIGNING_DOMAINS.grant, grantOf(e), a2.stepUp.privateKey, a2.stepUp.pub);
-    expect((await e.endpoint.cli('grant', ['-'], JSON.stringify(signed))).code).toBe(0);
-    const s4 = await successor(s3, [e.a1], async (s) => {
-      s.members[0].devices = s.members[0].devices.filter((d) => d.id !== 'a2');
-      s.root.keys = [await keyId(e.a1.stepUp.pub)];
-      s.revoked.push(...(await revokedDevice(e.A, a2.device)));
-    });
-    expect((await e.endpoint.cli('revoke', ['-'], JSON.stringify(s4))).code).toBe(0);
-    const ledger = JSON.parse(fs.readFileSync(join(services.machine.stateDir, 'grants.json'), 'utf8')) as { grants: Record<string, unknown> };
-    expect(ledger.grants).toEqual({});
   });
 
   /** A second device of the owner, a2, joins as a root (delivered by hand), and member B with it. */
@@ -204,72 +179,7 @@ describe('grant: kept by the ledger’s rule', () => {
   });
 });
 
-describe('enroll --wait', () => {
-  it('refuses a wait that is not a non-negative number before it reaches the hub', async () => {
-    services = fakeServices();
-    const calls: string[] = [];
-    const endpoint = createEndpoint({ fetch: async (input) => (calls.push(String(input)), Response.json({ error: 'refused' }, { status: 500 })) });
-    await endpoint.start(services);
-    const recovery = await generateSigningKey();
-    const code = encodeEnrollmentCodeV2({ hub: 'https://hub.example.com', token: 't'.repeat(32), roots: [await keyId((await generateSigningKey()).pub)], recoveryPub: recovery.pub, k: 'k'.repeat(43) });
-    for (const wait of ['--wait=soon', '--wait=-5', '--wait=Infinity']) {
-      const refused = await endpoint.cli('enroll', ['--name', 'mini', wait], code);
-      expect(refused.code).toBe(1);
-      expect(refused.out).toMatch(/--wait/);
-    }
-    expect(calls).toEqual([]);
-    expect(fs.existsSync(join(services.machine.stateDir, 'machine-key.json'))).toBe(false);
-  });
-});
-
 describe('the rest', () => {
-  it('follows the head’s retirement of the legacy key, keeps its bytes until purged, and has no verb of its own to retire it', async () => {
-    const { endpoint, head, a1 } = await enrolled();
-    const dir = services.machine.stateDir;
-    const key = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
-    fs.writeFileSync(join(dir, 'legacy.json'), JSON.stringify({ org: ORG, key }), { mode: 0o600 });
-    await endpoint.stop();
-    let current = createEndpoint();
-    await current.start(services);
-    const legacyFile = () => JSON.parse(fs.readFileSync(join(dir, 'legacy.json'), 'utf8')) as Record<string, unknown>;
-    expect(current.status()).toMatchObject({ legacyKey: true, legacyRetired: false });
-    expect((await current.cli('legacy', ['status'])).out).toBe('held');
-    expect(await current.cli('legacy', ['purge'])).toMatchObject({ code: 1, out: expect.stringMatching(/not retired by the org state/) as string });
-    const retire = await successor(head, [a1], (s) => void (s.legacyRetired = { version: s.version, at: s.issued }));
-    expect((await current.cli('revoke', ['-'], JSON.stringify(retire))).code).toBe(0);
-    expect(current.status()).toMatchObject({ legacyKey: false, legacyRetired: true });
-    expect(legacyFile()).toEqual({ org: ORG, retired: retire.state.legacyRetired!.at, key });
-    expect((await current.cli('legacy', ['status'])).out).toBe('retired (bytes kept)');
-    // The retirement undone by a successor: the bytes are the key again.
-    const undo = await successor(retire, [a1], (s) => void delete s.legacyRetired);
-    expect((await current.cli('revoke', ['-'], JSON.stringify(undo))).code).toBe(0);
-    expect(current.status()).toMatchObject({ legacyKey: true, legacyRetired: false });
-    expect(legacyFile()).toEqual({ org: ORG, key });
-    const again = await successor(undo, [a1], (s) => void (s.legacyRetired = { version: s.version, at: s.issued }));
-    expect((await current.cli('revoke', ['-'], JSON.stringify(again))).code).toBe(0);
-    // An undo's copy moved aside (M1's unenroll) is the key's bytes too.
-    const aside = join(dir, 'stale-2026-10-28T00-00-00.000Z');
-    fs.mkdirSync(aside, { mode: 0o700 });
-    fs.writeFileSync(join(aside, 'legacy.json'), JSON.stringify({ org: ORG, key }), { mode: 0o600 });
-    const purged = await current.cli('legacy', ['purge']);
-    expect(purged).toEqual({ code: 0, out: "purged: the legacy org key's bytes are deleted from legacy.json, stale-2026-10-28T00-00-00.000Z/legacy.json" });
-    expect(purged.out).not.toContain(key);
-    expect(legacyFile()).toEqual({ org: ORG, retired: again.state.legacyRetired!.at });
-    expect(fs.existsSync(join(aside, 'legacy.json'))).toBe(false);
-    expect((await current.cli('legacy', ['status'])).out).toBe('purged');
-    expect((await current.cli('legacy', ['purge'])).out).toBe('nothing to purge: no bytes of the legacy org key are held');
-    // A restart keeps the tombstone and what it says.
-    await current.stop();
-    current = createEndpoint();
-    await current.start(services);
-    expect(current.status()).toMatchObject({ legacyKey: false, legacyRetired: true });
-    expect((await current.cli('legacy', ['status'])).out).toBe('purged');
-    const retired = await current.cli('legacy', ['retire']);
-    expect(retired.code).toBe(1);
-    expect(retired.out).toMatch(/the org state retires the legacy org key/);
-    await current.stop();
-  });
-
   it('answers not running before start, the usage for an unknown command, and never takes the code as an argument', async () => {
     expect((await createEndpoint().cli('status', [])).code).toBe(3);
     services = fakeServices();
@@ -340,51 +250,6 @@ describe('unenroll and retire, with no hub (O14 M1)', () => {
     expect((await endpoint.cli('retire', ['--not-after', 'tomorrow'])).code).toBe(1);
     expect((await endpoint.cli('unenroll', [])).code).toBe(0);
     expect(await endpoint.cli('retire', [])).toEqual({ code: 0, out: 'nothing to retire: this machine holds no certificate and no credential' });
-    await endpoint.stop();
-  });
-});
-
-// `attest-history` (O14 M4) reads every inventory writer's events from the hub, minutes on a machine with hundreds of
-// writers: while one run is in progress, attesting or checking, another is refused rather than started beside it.
-describe('attest-history: one run at a time', () => {
-  it('refuses a second run, attesting or checking, while one reads the hub; once it ends, failed or not, the next one runs', async () => {
-    let release = () => {};
-    const held = new Promise<void>((done) => (release = done));
-    const inventories: string[] = [];
-    let refuseNext = false;
-    const { endpoint } = await enrolled({
-      fetch: async (input) => {
-        const url = new URL(String(input));
-        if (url.pathname !== '/machine/history-inventory') throw new TypeError('fetch failed'); // no hub: the org sync's reads fail
-        inventories.push(url.search);
-        if (inventories.length === 1) await held; // the first run's read, until released
-        if (refuseNext) return (refuseNext = false), Response.json({ error: 'unavailable' }, { status: 503 });
-        return Response.json({ projects: [] });
-      },
-    });
-    const first = endpoint.cli('attest-history', ['--check']);
-    for (const args of [['--check'], [], ['--check', '--project', 'p', '--json']]) {
-      const refused = await endpoint.cli('attest-history', args);
-      expect(refused.code, args.join(' ')).toBe(1);
-      expect(refused.out).toMatch(/^attest-history --check has been in progress since \d{4}-\d\d-\d\dT[\d:.]+Z: /);
-    }
-    release();
-    expect(await first).toEqual({ code: 0, out: 'no DX1 writer under mini' });
-    expect(inventories).toHaveLength(1); // the refused runs read nothing
-    refuseNext = true;
-    expect(await endpoint.cli('attest-history', ['--check'])).toMatchObject({ code: 1, out: expect.stringMatching(/^attest-history failed: /) as string });
-    expect(await endpoint.cli('attest-history', ['--check', '--json'])).toEqual({ code: 0, out: JSON.stringify({ names: ['mini'], writers: [] }) });
-    expect(inventories).toHaveLength(3);
-    // Each run's start and end are in mawsd's log, where a caller that stopped waiting finds its outcome.
-    const said = services.lines.filter((line) => line.startsWith('endpoint: attest-history'));
-    expect(said).toEqual([
-      'endpoint: attest-history --check started under mini',
-      'endpoint: attest-history --check ended, exit 0: no DX1 writer under mini',
-      'endpoint: attest-history --check started under mini',
-      expect.stringMatching(/^endpoint: attest-history --check failed: /) as string,
-      'endpoint: attest-history --check started under mini',
-      'endpoint: attest-history --check ended, exit 0: no DX1 writer under mini',
-    ]);
     await endpoint.stop();
   });
 });

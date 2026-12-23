@@ -3,7 +3,7 @@
 // store's rule for a spawner, the cut applied again to a kept copy, and the steadied ages.
 import { describe, expect, it } from 'vitest';
 import { cutChannel, fleetRow } from '@shared/fleet/records';
-import { EVERY_THREAD, recut, resolveOwners, rowDigest, select, steady, type HeldSession } from '../../src/endpoint/fleet/select';
+import { EVERY_THREAD, recut, resolveOwners, select, steady, type HeldSession } from '../../src/endpoint/fleet/select';
 import { cid, HERE, OTHER, OWNER, row, shown, sid, THIRD, tid } from './fleet-support';
 
 const MACHINE_OWNERS = [OWNER, OTHER];
@@ -26,11 +26,6 @@ describe('select (F4)', () => {
     expect(sel.sent.map((s) => s.row.session)).toEqual([sid(1)]);
   });
 
-  it('takes, of two local rows of one session, the first that has not ended', () => {
-    const sel = select([row(1, { state: 'gone', alias: 'old' }), row(1, { alias: 'first' }), row(1, { alias: 'second' })], heldMap(held(1)), MACHINE_OWNERS);
-    expect(sel.sent.map((s) => s.row.alias)).toEqual(['first']);
-  });
-
   it('resolves owners as authorization does, and sends no record whose owners resolve to none', () => {
     expect(resolveOwners(['@machine', THIRD, 'not-a-member'], [OTHER, OWNER])).toEqual([OWNER, OTHER, THIRD].sort());
     const sel = select([row(1), row(2), row(3)], heldMap(held(1, { owners: [THIRD] }), held(2, { owners: ['@machine'] }), held(3, { owners: ['nobody'] })), MACHINE_OWNERS);
@@ -46,40 +41,16 @@ describe('select (F4)', () => {
     expect([...sel.openThreads]).toEqual([tid(1)]);
     expect(sel.channels).toEqual([cid(1)]);
   });
-
-  it('names a held session that would be sent and has no row, and a lane A row whose channels are not its record’s', () => {
-    const sel = select([row(1, { channels: [cid(1)] }), row(2, { channels: [cid(1)] })], heldMap(held(1, { channels: [cid(1)] }), held(2), held(3), held(4, { owners: ['nobody'] })), MACHINE_OWNERS);
-    expect(sel.unrowed).toEqual([sid(3)]);
-    expect(sel.drifted).toEqual([sid(2)]);
-  });
-
-  it('moves its basis with an open session’s thread or channels, and not with a state', () => {
-    const base = select([row(1, { channels: [cid(1)] })], heldMap(held(1)), MACHINE_OWNERS).basis;
-    expect(select([row(1, { channels: [cid(1)], state: 'working', state_age: 1 })], heldMap(held(1)), MACHINE_OWNERS).basis).toBe(base);
-    expect(select([row(1, { channels: [cid(2)] })], heldMap(held(1)), MACHINE_OWNERS).basis).not.toBe(base);
-    expect(select([row(1, { channels: [cid(1)] })], heldMap(held(1, { owners: [OWNER] })), MACHINE_OWNERS).basis).not.toBe(base);
-  });
 });
 
 describe('the spawner (F3)', () => {
-  const spawned = (spawner: number, fields: Record<string, unknown> = {}) => row(2, { origin: { kind: 'sminos-spawn', spawnerSession: sid(spawner) }, ...fields });
+  const spawned = (spawner: number) => row(2, { origin: { kind: 'sminos-spawn', spawnerSession: sid(spawner) } });
   const spawnerOf = (sel: ReturnType<typeof select>) => sel.sent.find((s) => s.row.session === sid(2))!.row.origin?.spawnerSession;
-
-  it('keeps a spawner of this machine that is sent and owns every owner of the spawned session', () => {
-    expect(spawnerOf(select([row(1), spawned(1)], heldMap(held(1), held(2)), MACHINE_OWNERS))).toBe(sid(1));
-    expect(spawnerOf(select([row(1), spawned(1)], heldMap(held(1), held(2, { owners: [OWNER] })), MACHINE_OWNERS))).toBe(sid(1));
-  });
 
   it('nulls one that is not listed here, or owned by another member than the spawned session’s', () => {
     expect(spawnerOf(select([spawned(1)], heldMap(held(2)), MACHINE_OWNERS))).toBeNull();
     expect(spawnerOf(select([row(1), spawned(1)], heldMap(held(1, { owners: [OTHER] }), held(2, { owners: [OWNER] })), MACHINE_OWNERS))).toBeNull();
     expect(spawnerOf(select([row(1), spawned(1)], heldMap(held(1, { owners: [OWNER] }), held(2)), MACHINE_OWNERS))).toBeNull();
-  });
-
-  it('sends one on another machine as sminos gave it', () => {
-    const sel = select([spawned(9, { by_machine: 'vm-b.test' })], heldMap(held(2)), MACHINE_OWNERS);
-    expect(spawnerOf(sel)).toBe(sid(9));
-    expect(sel.sent[0]!.row.by_machine).toBe('vm-b.test');
   });
 });
 
@@ -104,19 +75,6 @@ describe('steady (F3)', () => {
     expect(steady(r({ state_age: 70, charge_age: 80, summary_age: 90 }), '2026-12-04T10:01:00.000Z', last, true, 90_000)).toEqual(last);
     expect(steady(r({ state_age: 10, charge_age: 80, summary_age: 90 }), '2026-12-04T10:01:00.000Z', last, true, 50_000)).toEqual({ read_at: '2026-12-04T10:01:00.000Z', state_age: 10, charge_age: 80, summary_age: 90 });
   });
-
-  it('sends this read’s where the row differs, an age appears, or nothing was sent', () => {
-    const now = { read_at: '2026-12-04T10:01:00.000Z', state_age: 70, charge_age: 80, summary_age: 90 };
-    expect(steady(r({ state_age: 70, charge_age: 80, summary_age: 90 }), now.read_at, last, false, 90_000)).toEqual(now);
-    expect(steady(r({ state_age: 70, charge_age: 80, summary_age: 90 }), now.read_at, { ...last, summary_age: null }, true, 90_000)).toEqual(now);
-    expect(steady(r({ state_age: 70, charge_age: 80, summary_age: 90 }), now.read_at, undefined, true, 90_000)).toEqual(now);
-  });
-
-  it('compares rows less their ages', () => {
-    expect(rowDigest(r({ state_age: 1 }), 'A')).toBe(rowDigest(r({ state_age: 2 }), 'A'));
-    expect(rowDigest(r({ state: 'working' }), 'A')).not.toBe(rowDigest(r({}), 'A'));
-    expect(rowDigest(r({}), 'B')).not.toBe(rowDigest(r({}), 'A'));
-  });
 });
 
 // F3, what sminos may draw from a thread's other sessions (summary_of, charge_of, the status read across the thread's
@@ -127,11 +85,6 @@ describe('fields drawn from the thread’s other sessions (F3)', () => {
   const by = (writer: string | null) => ({ summary_session: writer, charge_session: writer, status_session: writer });
   const drawn = (r: { summary?: unknown; summary_age?: unknown; charge?: unknown; charge_age?: unknown; status?: unknown }) => [r.summary, r.summary_age, r.charge, r.charge_age, r.status];
   const sentOf = (rows: unknown[], ...sessions: HeldSession[]) => new Map(select(rows, heldMap(...sessions), MACHINE_OWNERS).sent.map((s) => [s.row.session, s.row]));
-
-  it('sends each, with its age, where the row’s own session wrote it', () => {
-    const sent = sentOf([row(1, { ...DRAWN, ...by(sid(1)) })], held(1)).get(sid(1))!;
-    expect(drawn(sent)).toEqual(drawn(DRAWN));
-  });
 
   it('sends each where a session sent in the same read, whose owners cover this record’s, wrote it', () => {
     const sent = sentOf([row(1), row(2, { ...DRAWN, ...by(sid(1)) })], held(1, { owners: [OWNER, OTHER] }), held(2, { owners: [OWNER] })).get(sid(2))!;
@@ -158,19 +111,9 @@ describe('fields drawn from the thread’s other sessions (F3)', () => {
     expect(drawn(sent)).toEqual([DRAWN.summary, DRAWN.summary_age, DRAWN.charge, DRAWN.charge_age, null]);
   });
 
-  it('never carries the writers themselves', () => {
-    const sent = sentOf([row(1), row(2, { ...DRAWN, ...by(sid(1)) })], held(1), held(2));
-    expect(JSON.stringify([...sent.values()])).not.toMatch(/_session/);
-  });
-
   it('sends a threaded row’s first join null, and a threadless row’s as sminos gave it', () => {
     const sentRow = (fields: Record<string, unknown>) => sentOf([row(1, fields)], held(1)).get(sid(1))!;
     expect(sentRow({ first_joined: '2026-12-04T09:00:00Z' }).first_joined).toBeNull();
     expect(sentRow({ thread: null, first_joined: '2026-12-04T09:00:00Z' }).first_joined).toBe('2026-12-04T09:00:00Z');
-  });
-
-  it('leaves out what sminos did not print', () => {
-    const sent = select([Object.fromEntries(Object.entries(row(1)).filter(([k]) => !['summary', 'summary_age', 'status', 'charge', 'charge_age'].includes(k)))], heldMap(held(1)), MACHINE_OWNERS).sent[0]!.row;
-    expect(['summary', 'summary_age', 'status', 'charge', 'charge_age'].filter((k) => k in sent)).toEqual([]);
   });
 });

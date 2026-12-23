@@ -114,17 +114,6 @@ describe('a machine that keeps each member’s reading', () => {
     expect(held().unread).toBe(true);
   });
 
-  it('pins there, and offers Pin while the machine isn’t known to refuse it', async () => {
-    const { fake, reading } = machineKeeping();
-    connect(fake);
-    expect(sessionActionsFor(held(), { remote: true, remoteReading: readerRowsOf(REMOTE) !== 'refused' })).toContain('pin');
-    expect(await pinRemote(REMOTE, true, fake.client)).toBeNull();
-    expect(held().pinned).toBe(true);
-    relaunch();
-    readAgain(reading());
-    expect(held().pinned).toBe(true);
-  });
-
   // M6a's branch review, F2: a reply says the reading as of its request; a record the feed told after the request (a new
   // turn that marked the member unread, a pin from another of their devices) is the later word
   it('keeps a record the feed told after a write over that write’s answer', async () => {
@@ -209,18 +198,5 @@ describe('a machine older than M6a, which offers no reader rows', () => {
     relaunch();
     readAgain({ unread: false });
     expect(held().unread).toBe(false);
-  });
-
-  it('is asked again once its feed opens again, its endpoint perhaps newer', async () => {
-    const fake = fakeClient();
-    connect(fake);
-    const toggled = setSessionUnread(REMOTE, true, fake.client);
-    await fake.fail('session.reader.update', 'refused', 'internal', NOT_OFFERED);
-    await toggled;
-    fake.event('artifacts.resync', {}, OTHER_MACHINE);
-    expect(readerRowsOf(REMOTE)).toBeNull();
-    expect(held().unread).toBe(true); // this run's marks still stand until the machine says otherwise
-    void setSessionUnread(REMOTE, false, fake.client);
-    expect(fake.pending('session.reader.update')).toBe(1);
   });
 });

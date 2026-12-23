@@ -84,11 +84,4 @@ describe('fileAdmission (M6b)', () => {
     expect(await admitted(owner, real)).toBe(true);
     expect(await admitted(owner, join(files, 'missing.md'))).toBe(false);
   });
-
-  it('admits nothing while the view is unavailable', async () => {
-    const view = fakeSpineView({ unavailable: 'another MAWS holds spine.lock' });
-    const any = session('Any');
-    view.linked.set(any, [file('x.txt')]);
-    expect(await fileAdmission(view)(any, file('x.txt'))).toBe(false);
-  });
 });

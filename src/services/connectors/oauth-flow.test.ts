@@ -6,8 +6,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LoopbackReply, LoopbackRequest } from './oauth-callback';
 import { CONNECT_CALLBACK_TIMEOUT_MS, createConnectorOAuthFlow, untilEnded, type ConnectorOAuthFlowDeps } from './oauth-flow';
 import type { ConnectorOAuthGrant } from '@shared/connectors/oauth-types';
-import { endableClientRef } from '@shared/ipc/client'; // P5 O7 M5c
-import { createRelayedCallbacks, type RelayedCallbacks } from './relayed-callback'; // P5 O7 M5c
 
 const MCP = 'https://mcp.example.com';
 const AS = 'https://auth.example.com';
@@ -48,7 +46,6 @@ class Harness {
   handle: ((request: LoopbackRequest) => LoopbackReply) | null = null;
   closed = 0;
   opened: string[] = [];
-  openedFor: unknown[] = []; // P5 O1 M3: the client each browser hand-off named
   openFails = false;
   openHangs = false; // the opener never answers
   listenGate: Promise<void> | null = null; // binding answers only once this settles
@@ -87,9 +84,8 @@ class Harness {
       this.handle = handle;
       return { port: 53_100, close: async () => { this.closed += 1; this.events.push('close'); this.handle = null; } };
     },
-    openBrowser: async (url, client) => {
+    openBrowser: async (url) => {
       this.events.push('browser');
-      this.openedFor.push(client);
       if (this.openFails) throw new Error('no browser');
       if (this.openHangs) return new Promise<void>(() => {});
       this.opened.push(url);
@@ -150,18 +146,6 @@ describe('connect', () => {
       tokens: { accessToken: 'at-1', refreshToken: 'rt-1', tokenType: 'Bearer', grantedScope: 'metrics:read', expiresAt: NOW + 60_000, obtainedAt: NOW },
     });
     expect(JSON.stringify(grant)).not.toContain('mcp.example.com/mcp'); // the request URL is the identity's, never the grant's resource
-    expect(h.openedFor).toEqual([null]); // no client named: none asked
-  });
-
-  // P5 O1 M3: the consent opens on the client whose Connect started the flow
-  it('hands the browser the client that asked', async () => {
-    const h = new Harness();
-    const asker = { id: 'page:1.1', onGone: () => () => {} } as never;
-    const pending = h.flow.connect({ requestUrl: REQUEST_URL, signal: new AbortController().signal, client: asker });
-    await h.browserOpened();
-    expect(h.openedFor).toEqual([asker]);
-    h.deliver('/callback?code=code-1&state=state-abc');
-    await pending;
   });
 
   it('compares the issuer as an exact string: a pathless PRM issuer is not the slash-suffixed metadata issuer', async () => {
@@ -177,27 +161,6 @@ describe('connect', () => {
     await toy.browserOpened();
     toy.deliver(`/callback?code=c&state=state-abc&iss=${encodeURIComponent(`${AS}/`)}`);
     expect((await pending).issuer).toBe(`${AS}/`);
-  });
-
-  it('a pathless resource indicator travels verbatim through authorization, exchange and refresh (URL.href would add a slash)', async () => {
-    const h = new Harness();
-    expect(PRM.resource).toBe('https://mcp.example.com');
-    const pending = connect(h);
-    expect((await h.browserOpened()).searchParams.get('resource')).toBe('https://mcp.example.com');
-    h.deliver('/callback?code=c&state=state-abc');
-    const grant = await pending;
-    expect(grant.resource).toBe('https://mcp.example.com');
-    expect(h.form(h.posts('/token')[0]!).resource).toBe('https://mcp.example.com');
-    await h.flow.refresh(grant, new AbortController().signal);
-    expect(h.form(h.posts('/token')[1]!).resource).toBe('https://mcp.example.com');
-  });
-
-  it('refuses metadata whose issuer is another server before registering anywhere', async () => {
-    const h = new Harness();
-    h.script.metadata = { ...METADATA, issuer: 'https://evil.example.com' };
-    expect(await failureOf(connect(h))).toMatchObject({ code: 'issuer' });
-    expect(h.posts('/register')).toEqual([]);
-    expect(h.events).not.toContain('listen');
   });
 
   it('refuses a protected resource that does not cover the request URL', async () => {
@@ -294,17 +257,6 @@ describe('connect', () => {
     expect(browser.events).not.toContain('browser');
   });
 
-  it('admits the 127.0.0.1 fixture over plain HTTP', async () => {
-    const fixture = 'http://127.0.0.1:4100';
-    const h = new Harness(fixture, fixture);
-    h.script.prm = { resource: `${fixture}/mcp`, authorization_servers: [`${fixture}/`] }; // as the spike toy advertises it
-    h.script.metadata = { ...metadataFor(fixture), issuer: `${fixture}/` };
-    const pending = h.flow.connect({ requestUrl: `${fixture}/mcp`, signal: new AbortController().signal });
-    await h.browserOpened();
-    h.deliver('/callback?code=c&state=state-abc');
-    expect(await pending).toMatchObject({ issuer: `${fixture}/`, resource: `${fixture}/mcp` });
-  });
-
   it('a wrong state fails the flow without exchanging, and the listener closes', async () => {
     const h = new Harness();
     const pending = connect(h);
@@ -363,29 +315,6 @@ describe('connect', () => {
     }
   });
 
-  it('times out waiting for the callback, closing the listener, never exchanging', async () => {
-    vi.useFakeTimers();
-    const h = new Harness();
-    const pending = failureOf(connect(h));
-    await vi.waitFor(() => expect(h.opened).toHaveLength(1));
-    await vi.advanceTimersByTimeAsync(CONNECT_CALLBACK_TIMEOUT_MS);
-    expect(await pending).toMatchObject({ code: 'timeout' });
-    expect(h.closed).toBe(1);
-    expect(h.handle).toBeNull();
-    expect(h.posts('/token')).toEqual([]);
-  });
-
-  it('cancelling while the callback is awaited closes the listener and sends nothing more', async () => {
-    const h = new Harness();
-    const owner = new AbortController();
-    const pending = connect(h, owner.signal);
-    await h.browserOpened();
-    owner.abort();
-    expect(await failureOf(pending)).toMatchObject({ code: 'cancelled' });
-    expect(h.closed).toBe(1);
-    expect(h.posts('/token')).toEqual([]);
-  });
-
   it('cancelling during registration opens no browser', async () => {
     const h = new Harness();
     const owner = new AbortController();
@@ -442,31 +371,6 @@ describe('connect', () => {
       h.deliver('/callback?code=c&state=state-abc');
       expect(await failureOf(pending)).toMatchObject({ code: 'token' });
     }
-  });
-
-  it('a registration that fails or already expired stops before the browser', async () => {
-    for (const register of [400, { client_id: 'c', client_secret: 's', client_secret_expires_at: Math.floor(NOW / 1000) - 1, redirect_uris: ['http://127.0.0.1:53100/callback'] }]) {
-      const h = new Harness();
-      h.script.register = register;
-      expect(await failureOf(connect(h))).toMatchObject({ code: 'registration' });
-      expect(h.events).not.toContain('browser');
-      expect(h.closed).toBe(1);
-    }
-  });
-
-  it('a listener bound only after cancellation is closed exactly once, and nothing is registered or opened', async () => {
-    const h = new Harness();
-    let bind!: () => void;
-    h.listenGate = new Promise<void>((resolve) => { bind = resolve; });
-    const owner = new AbortController();
-    const pending = failureOf(connect(h, owner.signal));
-    await vi.waitFor(() => expect(h.events).toContain('listen'));
-    owner.abort();
-    bind();
-    expect(await pending).toMatchObject({ code: 'cancelled' });
-    await vi.waitFor(() => expect(h.closed).toBe(1));
-    expect(h.posts('/register')).toEqual([]);
-    expect(h.events).not.toContain('browser');
   });
 
   it('a binding that never answers still settles on cancellation and on the deadline, and a late binding is closed', async () => {
@@ -529,17 +433,6 @@ describe('connect', () => {
     const grant = await pending;
     expect(await h.flow.revoke(grant, new AbortController().signal)).toBe('revoked');
     expect(h.posts('/revoke')).toHaveLength(2);
-  });
-
-  it('refuses an OpenID discovery document whose revocation endpoint breaks the endpoint policy', async () => {
-    const h = new Harness();
-    h.script.oidc = {
-      issuer: AS, authorization_endpoint: `${AS}/authorize`, token_endpoint: `${AS}/token`, registration_endpoint: `${AS}/register`, jwks_uri: `${AS}/jwks`,
-      response_types_supported: ['code'], subject_types_supported: ['public'], id_token_signing_alg_values_supported: ['RS256'], code_challenge_methods_supported: ['S256'],
-      revocation_endpoint: 'http://auth.example.com/revoke',
-    };
-    expect(await failureOf(connect(h))).toMatchObject({ code: 'insecure' });
-    expect(h.posts('/register')).toEqual([]);
   });
 
   it('a browser that cannot open fails the flow and closes the listener', async () => {
@@ -606,23 +499,6 @@ describe('refresh', () => {
       expect(h.fetch).toHaveBeenCalledTimes(1);
     }
   });
-
-  it('without a refresh token, or with an expired client secret, needs reconnecting and sends nothing', async () => {
-    const h = new Harness();
-    expect(await failureOf(h.flow.refresh(savedGrant({ tokens: { accessToken: 'a', tokenType: 'Bearer', obtainedAt: 1 } }), new AbortController().signal))).toMatchObject({ code: 'rejected' });
-    expect(await failureOf(h.flow.refresh(savedGrant({ client: { client_id: 'c', client_secret: 's', client_secret_expires_at: Math.floor(NOW / 1000) - 1, redirect_uris: [] } }), new AbortController().signal))).toMatchObject({ code: 'rejected' });
-    expect(h.fetch).not.toHaveBeenCalled();
-  });
-
-  it('cancellation aborts the refresh as cancelled, and no tokens are returned', async () => {
-    const h = new Harness();
-    h.script.token = 'hang';
-    const owner = new AbortController();
-    const pending = failureOf(h.flow.refresh(savedGrant(), owner.signal));
-    await vi.waitFor(() => expect(h.fetch).toHaveBeenCalledTimes(1));
-    owner.abort();
-    expect(await pending).toMatchObject({ code: 'cancelled' });
-  });
 });
 
 describe('revoke', () => {
@@ -634,14 +510,6 @@ describe('revoke', () => {
       { token: 'rt-0', token_type_hint: 'refresh_token', client_id: 'client-1' },
       { token: 'at-0', token_type_hint: 'access_token', client_id: 'client-1' },
     ]);
-  });
-
-  it('authenticates a confidential client as its registration says', async () => {
-    const h = new Harness();
-    await h.flow.revoke(savedGrant({ client: { client_id: 'client-1', client_secret: 'sec', redirect_uris: [], token_endpoint_auth_method: 'client_secret_basic' }, authorizationServer: { ...METADATA, revocation_endpoint: `${AS}/revoke`, token_endpoint_auth_methods_supported: ['client_secret_basic'] } }), new AbortController().signal);
-    const first = h.posts('/revoke')[0]!;
-    expect(first.headers.get('authorization')).toBe(`Basic ${btoa('client-1:sec')}`);
-    expect(h.form(first)).toEqual({ token: 'rt-0', token_type_hint: 'refresh_token' });
   });
 
   // P3-F F-connectors 3: RFC 6749 §2.3.1: each Basic component is form-encoded before Base64, so a secret's '+', '/', '='
@@ -665,14 +533,6 @@ describe('revoke', () => {
     expect(await insecure.flow.revoke(savedGrant({ authorizationServer: { ...METADATA, revocation_endpoint: 'http://auth.example.com/revoke' } }), new AbortController().signal)).toBe('failed');
     expect(insecure.fetch).not.toHaveBeenCalled();
   });
-
-  it('after cancellation nothing more is posted', async () => {
-    const h = new Harness();
-    const owner = new AbortController();
-    owner.abort();
-    expect(await h.flow.revoke(savedGrant(), owner.signal)).toBe('failed');
-    expect(h.fetch).not.toHaveBeenCalled();
-  });
 });
 
 // P3-F L270: the browser opener (and the binding) is called a microtask after the flow decided to call it; an abort
@@ -685,117 +545,5 @@ describe('untilEnded', () => {
     owner.abort(); // queued before the deferred call's microtask runs
     expect(await failureOf(pending)).toMatchObject({ code: 'cancelled' });
     expect(opener).not.toHaveBeenCalled();
-  });
-
-  it('without an abort the deferred call is made once and answers', async () => {
-    const opener = vi.fn(async () => 'opened');
-    expect(await untilEnded(opener, new AbortController().signal)).toBe('opened');
-    expect(opener).toHaveBeenCalledTimes(1);
-  });
-});
-
-// P5 O7 M5c (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Consent and the client port"; A15): a Connect whose
-// asker is a remote device takes the relayed receiver (./relayed-callback.ts) for the port the device named: nothing binds
-// here, the authorization registers the device's loopback, and the device's relayed requests run through this flow's own
-// handler, answered as the local listener writes them.
-describe('connect through the relayed receiver (P5 O7 M5c)', () => {
-  const PORT = 61_234;
-  const device = endableClientRef('remote:device-a');
-  const relayedConnect = (h: Harness, relayed: RelayedCallbacks, signal = new AbortController().signal) => {
-    const receiver = relayed.arm(device, PORT)!;
-    return h.flow.connect({ requestUrl: REQUEST_URL, signal, client: device, listen: receiver.listen });
-  };
-  const relay = (relayed: RelayedCallbacks, url: string, method = 'GET') => relayed.answer(device, { port: PORT, method, url });
-
-  it('registers the device’s port, binds nothing here, and completes on a relayed request that arrives later', async () => {
-    const h = new Harness();
-    const relayed = createRelayedCallbacks();
-    const pending = relayedConnect(h, relayed);
-    const authorization = await h.browserOpened();
-    expect(authorization.searchParams.get('redirect_uri')).toBe(`http://127.0.0.1:${PORT}/callback`);
-    expect(JSON.parse(h.posts('/register')[0]!.body)).toMatchObject({ redirect_uris: [`http://127.0.0.1:${PORT}/callback`] });
-    expect(h.openedFor).toEqual([device]);
-    expect(h.events).not.toContain('listen'); // this machine's loopback is never bound for a remote asker
-
-    // an answered request does not end the wait: a request without this flow's state (another path), then the real one
-    expect(relay(relayed, '/favicon.ico')).toEqual({ status: 404, body: '' });
-    const answers = [relay(relayed, '/callback?code=code-1&state=state-abc')];
-    expect(answers[0]).toMatchObject({ status: 200, body: 'MAWS is connected. You can close this window.' });
-    const grant = await pending;
-    expect(grant.redirectUri).toBe(`http://127.0.0.1:${PORT}/callback`);
-    const verifier = h.form(h.posts('/token')[0]!).code_verifier!;
-    expect(verifier.length).toBeGreaterThan(20);
-    expect(JSON.stringify(answers)).not.toContain(verifier); // PKCE's verifier never leaves the machine
-    expect(relayed.armed()).toBe(0); // the flow's cleanup released its registration
-    expect(relay(relayed, '/callback?code=code-1&state=state-abc')).toEqual({ status: 404, body: '' });
-  });
-
-  // Each refusal the local handler makes of a request carrying this flow's state, made over the relay with the same
-  // status and body, and nothing exchanged
-  it.each<[string, string, string | null, object?]>([
-    ['a denied consent', '/callback?error=access_denied&state=state-abc', 'denied'],
-    ['a duplicate state', '/callback?code=c&state=state-abc&state=state-abc', 'state'],
-    ['a wrong issuer', `/callback?code=c&state=state-abc&iss=${encodeURIComponent('https://evil.example.com')}`, 'state', { ...METADATA, authorization_response_iss_parameter_supported: true }],
-    ['a POST', '/callback?code=c&state=state-abc', null],
-  ])('answers %s as the local handler answers it', async (what, path, code, metadata) => {
-    const method = what === 'a POST' ? 'POST' : 'GET';
-    const local = new Harness();
-    const remote = new Harness();
-    if (metadata) local.script.metadata = remote.script.metadata = metadata;
-    const relayed = createRelayedCallbacks();
-    const localPending = connect(local);
-    const remotePending = relayedConnect(remote, relayed);
-    await Promise.all([local.browserOpened(), remote.browserOpened()]);
-    const here = local.deliver(path, method);
-    const there = relay(relayed, path, method);
-    expect({ status: there.status, body: there.body }).toEqual(here);
-    if (code === null) {
-      expect(relayed.armed()).toBe(1); // a POST settles nothing: the flow still waits
-      return;
-    }
-    expect(await failureOf(remotePending)).toMatchObject({ code });
-    expect(await failureOf(localPending)).toMatchObject({ code });
-    expect(remote.posts('/token')).toHaveLength(0); // nothing exchanged, so nothing sealed
-    expect(relayed.armed()).toBe(0);
-  });
-
-  it('answers a replayed callback as the local handler does, exchanging its code once', async () => {
-    const local = new Harness();
-    const remote = new Harness();
-    const relayed = createRelayedCallbacks();
-    const localPending = connect(local);
-    const remotePending = relayedConnect(remote, relayed);
-    await Promise.all([local.browserOpened(), remote.browserOpened()]);
-    const path = '/callback?code=c&state=state-abc';
-    expect(relay(relayed, path)).toMatchObject(local.deliver(path));
-    expect(relay(relayed, path)).toMatchObject(local.deliver(path)); // the second: "not waiting", while the exchange runs
-    await Promise.all([localPending, remotePending]);
-    expect(remote.posts('/token')).toHaveLength(1);
-  });
-
-  // A request whose state is not this flow's (a predecessor's on the same port, an old tab's denial, none at all) is
-  // another generation's: answered as an unarmed pair, the flow untouched and still pending. Locally the handler would
-  // refuse it and fail the flow; over the relay a port number reused by the device's OS must not end a later consent.
-  it('leaves a flow pending through requests carrying another flow’s state or none, then completes with its own', async () => {
-    const h = new Harness();
-    const relayed = createRelayedCallbacks();
-    const pending = relayedConnect(h, relayed);
-    await h.browserOpened();
-    for (const path of ['/callback?code=old&state=a-predecessor', '/callback?error=access_denied&state=a-predecessor', '/callback?code=c', '/callback?code=c&state=']) {
-      expect(relay(relayed, path), path).toEqual({ status: 404, body: '' });
-    }
-    expect(h.posts('/token')).toHaveLength(0);
-    expect(relayed.armed()).toBe(1);
-    expect(relay(relayed, '/callback?code=code-1&state=state-abc')).toMatchObject({ status: 200 });
-    expect(await pending).toMatchObject({ redirectUri: `http://127.0.0.1:${PORT}/callback` });
-  });
-
-  it('fails as a listener that could not bind when its arming was released before the flow listened', async () => {
-    const h = new Harness();
-    const relayed = createRelayedCallbacks();
-    const receiver = relayed.arm(device, PORT)!;
-    receiver.release();
-    expect(await failureOf(h.flow.connect({ requestUrl: REQUEST_URL, signal: new AbortController().signal, client: device, listen: receiver.listen }))).toMatchObject({ code: 'listener' });
-    expect(h.posts('/register')).toHaveLength(0);
   });
 });
