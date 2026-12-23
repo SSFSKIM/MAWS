@@ -4,6 +4,7 @@ import type { PtyId } from '@shared/ipc/schema/pty';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { addressOf, bareOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { nameMachines } from './busy';
 import { createClient, freezesDelivered, onCommandRefused } from './client';
 import { collectCounts } from '@shared/perf/counters';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
@@ -50,6 +51,20 @@ describe('renderer ipc client', () => {
       const result = await createClient(() => bridge).invoke('settings.get', undefined);
       expect(result).toMatchObject({ ok: false, error: { code: 'invalid_output' } });
     }
+  });
+
+  it('says a command nobody answered in time as a person reads it, by the machine it went to, and keeps the code', async () => {
+    const ask = async (message: string, machine?: MachineRef, code = 'timeout') => {
+      const { bridge } = fakeBridge({ ok: false, error: { code, message } });
+      const result = await createClient(() => bridge).invoke('library.list', { filter: {} }, { machine: machine ?? LOCAL });
+      return result.ok ? null : result.error;
+    };
+    nameMachines((machine) => (machine === OTHER ? 'studio' : null));
+    expect(await ask('machine did not answer library.list within 10 s')).toEqual({ code: 'timeout', message: 'This Mac was too busy to answer' });
+    expect(await ask('machine did not answer library.list within 10 s', OTHER)).toEqual({ code: 'timeout', message: 'studio was too busy to answer' });
+    expect(await ask(`library.list: machine ${OTHER} did not answer in time`, OTHER)).toMatchObject({ message: 'studio was too busy to answer' });
+    expect(await ask('GitHub did not answer in time')).toMatchObject({ message: 'GitHub did not answer in time' });
+    expect(await ask('machine did not answer library.list within 10 s', LOCAL, 'internal')).toMatchObject({ message: 'machine did not answer library.list within 10 s' });
   });
 
   it('returns a void command’s outcome as ok with an undefined value', async () => {

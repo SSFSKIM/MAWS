@@ -7,6 +7,7 @@ import { QueryClient, useQuery, type UseQueryOptions } from '@tanstack/react-que
 import type { CommandInput, CommandName, CommandOutput, InvokeOptions, InvokeRest, IpcError } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
 import { ipc } from './client';
+import { busyPause } from './busy';
 
 // Commands whose output is not `void` (a `z.void()` output infers `void`, which nothing else extends).
 type ValueCommand = { [N in CommandName]: CommandOutput<N> extends void ? never : N }[CommandName];
@@ -93,6 +94,10 @@ export class IpcCommandError extends Error {
     this.name = 'IpcCommandError';
   }
 }
+
+/** A list's `refetchInterval`: one its machine was too busy to answer is asked again while it is on screen, ever less often. */
+export const againWhenBusy = ({ state }: { state: { error: unknown; errorUpdateCount: number } }): number | false =>
+  state.error instanceof IpcCommandError && state.error.error.code === 'timeout' ? busyPause(state.errorUpdateCount) : false;
 
 // P5 O6 M2 (OX2): the end of a read's query key that names its machine. A read of this machine's keeps the key it had
 // before O6 (so the keys a test or an invalidation names stay as they are); another machine's read is cached apart. A

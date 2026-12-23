@@ -160,7 +160,7 @@ describe('the Tasks tool', () => {
     render(<TestHost />);
     addTasks(A);
     expect(body()!.querySelector('[data-standing]')!.getAttribute('data-standing')).toBe('not-offered');
-    expect(body()!.textContent).toContain('Tasks can’t be shown');
+    expect(body()!.textContent).toContain('Steps can’t be shown');
     expect(tasksCalls).toEqual([]);
   });
 
