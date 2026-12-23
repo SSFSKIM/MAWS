@@ -11,7 +11,7 @@
 // reads' is the largest of those.
 import { isStoreStub, type StoreRead } from 'org-protocol';
 import type { TaskBody } from '@shared/task-store/body';
-import { BoardTaskSchema, readTakesFiles, readTakesLinks, setTakesDefer, setTakesDismiss, type BoardRead, type BoardTask } from './model';
+import { BoardTaskSchema, readTakesFiles, readTakesLinks, setNamesDeferral, setTakesDefer, setTakesDismiss, type BoardRead, type BoardTask } from './model';
 import type { BoardStub } from './presses';
 
 /** A part's reads, what the board offers of each task, and what the part says of itself. */
@@ -69,6 +69,7 @@ export function boardOfCopy(records: readonly Pick<StoreRead, 'envelope' | 'body
     board: { v: 1, seq, tasks: shown, ...(set !== undefined && { set }) },
     ...(setTakesDefer(set) && { defers: true as const }),
     ...(setTakesDismiss(set) && { dismisses: true as const }),
+    ...(setNamesDeferral(set) && { namesDeferral: true as const }),
   });
   const files = readTakesFiles(set, true);
   const links = readTakesLinks(set, true);

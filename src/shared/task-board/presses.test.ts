@@ -156,6 +156,8 @@ describe('resultOfFate (M3, S5)', () => {
     expect(resultOfFate(deferLine({ key: KEY, task: 't7', revision: 3, text: '', until: '2026-12-08', wake: null }), fate(past))).toEqual({ ok: true, verdicts: [], deferred: [past] });
     const open = verdict('undefer', { verdict: 'open', task: 't7', revision: 3, state: 'open' });
     expect(resultOfFate(undeferLine({ key: KEY, task: 't7' }), fate(open))).toEqual({ ok: true, verdicts: [], deferred: [open] });
+    const moved = verdict('undefer', { verdict: 'stale', task: 't7', revision: 3, state: 'open' });
+    expect(resultOfFate(undeferLine({ key: KEY, task: 't7', deferral: 't7.1' }), fate(moved))).toEqual({ ok: true, verdicts: [], undeferStale: [moved] });
     const dismissed = verdict('dismiss', { verdict: 'stale', task: 't7', revision: 4, state: 'open' });
     expect(resultOfFate(null, fate(dismissed))).toEqual({ ok: true, verdicts: [], dismissed: [dismissed] });
   });

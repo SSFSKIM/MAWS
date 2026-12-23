@@ -411,7 +411,7 @@ describe('install --if-newer, under the install lock', () => {
     await expect(install(at('aaaaaaaa', { order: 3 }))).resolves.toMatchObject({ release: { previous: null, flipped: true } });
     // the package.json `pnpm mawsd:pack` wrote at the pin (scripts/mawsd-pack.mjs blob 6cee6e2098b148831ffb21a787746959005ab62c
     // at master 5fc131cb7, line 276), copied literally: { release, commit, platform, arch, node } and no identity
-    const pinned = '{\n  "name": "maws-mawsd",\n  "version": "0.0.0",\n  "private": true,\n  "main": "out/main/mawsd.js",\n  "mawsd": {\n    "release": "0.0.0-aaaaaaaa",\n    "commit": "aaaaaaaa",\n    "platform": "linux",\n    "arch": "x64",\n    "node": "24.21.0"\n  }\n}\n';
+    const pinned = '{\n  "name": "maws-mawsd",\n  "version": "0.0.0",\n  "private": true,\n  "main": "out/main/mawsd.js",\n  "mawsd": {\n    "release": "0.0.0-aaaaaaaa",\n    "commit": "aaaaaaaa",\n    "platform": "linux",\n    "arch": "x64",\n    "node": "24.24.0"\n  }\n}\n';
     const installedJson = join(releasesDir(), '0.0.0-aaaaaaaa', 'package.json');
     writeFileSync(installedJson, pinned);
     await expect(install(at('bbbbbbbb', { order: 4 }))).rejects.toEqual(refused('unknown-release'));

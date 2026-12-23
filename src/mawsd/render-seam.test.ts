@@ -232,17 +232,17 @@ describe('the render seam (P5 O5 M4)', () => {
 
   it('a runtime reported absent answers every request with its reason at once and never spawns', async () => {
     const s = scene();
-    s.runtime.value = { available: false, reason: 'the render runtime 44.4.5 is not installed on mini: run mawsd render install' };
+    s.runtime.value = { available: false, reason: 'the render runtime 44.13.3 is not installed on mini: run mawsd render install' };
     s.seam.capture(capture('cap-1'));
     s.seam.export(exportOf('exp-1'));
     await flush();
     expect(s.children).toEqual([]);
     expect(s.engine.map((call) => call.input)).toEqual([
-      { appSessionId: 'app-1', requestId: 'cap-1', result: { ok: false, error: 'the render runtime 44.4.5 is not installed on mini: run mawsd render install' } },
-      { appSessionId: 'app-1', requestId: 'exp-1', answer: { ok: false, error: 'the render runtime 44.4.5 is not installed on mini: run mawsd render install' } },
+      { appSessionId: 'app-1', requestId: 'cap-1', result: { ok: false, error: 'the render runtime 44.13.3 is not installed on mini: run mawsd render install' } },
+      { appSessionId: 'app-1', requestId: 'exp-1', answer: { ok: false, error: 'the render runtime 44.13.3 is not installed on mini: run mawsd render install' } },
     ]);
     expect(s.holds.taken).toBe(0);
-    expect(s.seam.capabilities().artifact_export).toEqual({ available: false, reason: 'the render service is unavailable on mini: the render runtime 44.4.5 is not installed on mini: run mawsd render install' });
+    expect(s.seam.capabilities().artifact_export).toEqual({ available: false, reason: 'the render service is unavailable on mini: the render runtime 44.13.3 is not installed on mini: run mawsd render install' });
   });
 
   it('answers a request still waiting for the host at its start deadline, inside the bridge’s, and drops it', async () => {
@@ -978,7 +978,7 @@ describe('the render host’s command line on a Mac (Interfaces §E)', () => {
 // own, which every kill addresses whole (a SIGTERM to xvfb-run's shell does not reliably reach Electron)
 describe('the render host’s command line on Linux (Interfaces §E)', () => {
   const env = { ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--max-old-space-size=64', PATH: '/usr/bin:/bin', MAWS_USER_DATA: '/old' };
-  const linux = { electron: '/home/u/.local/share/maws/mawsd/render/44.4.5-04586a0ec46c/electron', xvfbRun: '/usr/bin/xvfb-run' };
+  const linux = { electron: '/home/u/.local/share/maws/mawsd/render/44.13.3-a0d99f3d7539/electron', xvfbRun: '/usr/bin/xvfb-run' };
   beforeEach(() => vi.useRealTimers()); // real processes, real waits
 
   it('runs the release’s out/main/index.js under the cache’s Electron in xvfb-run, --headless and --hide-scrollbars, never --no-sandbox, as a group', () => {

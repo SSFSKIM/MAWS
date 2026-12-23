@@ -39,7 +39,7 @@ async function listed(env: Record<string, string>, { at = profile(), boardOn = t
   const home = async () => null;
   const store = {
     ...taskExtras(spine, { home, boardOn: async () => boardOn, wakeOn: async () => false, profile: at }, env, () => {}),
-    ...questionExtras(spine, home, env, () => {}),
+    ...questionExtras(spine, { home, profile: at }, env, () => {}),
   };
   const f = await startEndpoint(org, started, { store });
   return (await openRemote(f, org.a1, org.A)).channel.peer.capabilities;
@@ -60,9 +60,9 @@ describe('the kinds a daemon sends, on the live link', () => {
     expect(kinds(await listed({ MAWS_STORE_TASKS: '1', MAWS_QUESTION_STORE: '1' }))).toEqual([TASK, QUESTION]);
   });
 
-  it('lists no tasks from a daemon started again with the variable unset where it was once on', async () => {
+  it('lists neither kind from a daemon started again with the variable unset where it was once on', async () => {
     const at = profile();
-    expect(kinds(await listed({ MAWS_STORE_TASKS: '1' }, { at }))).toEqual([TASK]);
+    expect(kinds(await listed({ MAWS_STORE_TASKS: '1', MAWS_QUESTION_STORE: '1' }, { at }))).toEqual([TASK, QUESTION]);
     expect(kinds(await listed({}, { at }))).toEqual([]);
   });
 

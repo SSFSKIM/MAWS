@@ -13,8 +13,8 @@ let dir: string;
 let home: string;
 let appRoot: string;
 let bin: string;
-const PIN = { version: '44.4.5', sha256: { 'linux-x64': 'a'.repeat(64), 'linux-arm64': 'b'.repeat(64) } };
-const X64: ElectronPin = { version: '44.4.5', sha256: 'a'.repeat(64), target: 'linux-x64' };
+const PIN = { version: '44.13.3', sha256: { 'linux-x64': 'a'.repeat(64), 'linux-arm64': 'b'.repeat(64) } };
+const X64: ElectronPin = { version: '44.13.3', sha256: 'a'.repeat(64), target: 'linux-x64' };
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'maws-render-runtime-'));
@@ -45,13 +45,13 @@ const read = (over: { helperConfigured?: (path: string) => boolean; path?: strin
 describe('the pin a build carries (packaging/mawsd/electron.json)', () => {
   it('is the version and this architecture’s sha256, from the build’s own root (a pack, or a checkout)', () => {
     expect(readElectronPin(appRoot, 'x64')).toEqual(X64);
-    expect(readElectronPin(appRoot, 'arm64')).toEqual({ version: '44.4.5', sha256: 'b'.repeat(64), target: 'linux-arm64' });
+    expect(readElectronPin(appRoot, 'arm64')).toEqual({ version: '44.13.3', sha256: 'b'.repeat(64), target: 'linux-arm64' });
   });
 
   it('is none for an architecture it names no build for, a root without the file, or a file that is not a pin', () => {
     expect(readElectronPin(appRoot, 'ia32')).toBeNull();
     expect(readElectronPin(join(dir, 'nowhere'), 'x64')).toBeNull();
-    writeFileSync(join(appRoot, 'packaging', 'mawsd', 'electron.json'), JSON.stringify({ version: '44.4.5', sha256: { 'linux-x64': 'short' } }));
+    writeFileSync(join(appRoot, 'packaging', 'mawsd', 'electron.json'), JSON.stringify({ version: '44.13.3', sha256: { 'linux-x64': 'short' } }));
     expect(readElectronPin(appRoot, 'x64')).toBeNull();
   });
 
@@ -65,8 +65,8 @@ describe('the pin a build carries (packaging/mawsd/electron.json)', () => {
   });
 
   it('names its cache entry and the staging directory by the version and 12 hex of the zip’s sha256', () => {
-    expect(runtimeName(X64)).toBe(`44.4.5-${'a'.repeat(12)}`);
-    expect(stagingName(X64)).toBe(`.staged-44.4.5-${'a'.repeat(12)}`);
+    expect(runtimeName(X64)).toBe(`44.13.3-${'a'.repeat(12)}`);
+    expect(stagingName(X64)).toBe(`.staged-44.13.3-${'a'.repeat(12)}`);
     expect(renderCacheRoot('/home/u')).toBe('/home/u/.local/share/maws/mawsd/render');
   });
 });
@@ -81,7 +81,7 @@ describe('the reading the seam takes at each check', () => {
 
   it('says the runtime is not installed, and how to install it, when the pinned entry is absent (another version’s present)', () => {
     publish({ ...X64, version: '43.0.0' });
-    expect(read()).toEqual({ available: false, reason: 'the render runtime 44.4.5 is not installed on vm-1: run mawsd render install' });
+    expect(read()).toEqual({ available: false, reason: 'the render runtime 44.13.3 is not installed on vm-1: run mawsd render install' });
   });
 
   it('says so too for a build that pins none (a stand-in bundle, an architecture without a build)', () => {
@@ -98,9 +98,9 @@ describe('the reading the seam takes at each check', () => {
   });
 
   it('takes no entry whose manifest is missing, another pin’s or not sandboxed as published', () => {
-    const entry = publish(X64, { version: '44.4.5', sha256: 'c'.repeat(64), sandbox: 'suid', installedAt: 'x' });
+    const entry = publish(X64, { version: '44.13.3', sha256: 'c'.repeat(64), sandbox: 'suid', installedAt: 'x' });
     expect(read()).toMatchObject({ available: false, reason: expect.stringMatching(/not installed/) });
-    writeFileSync(join(entry, 'manifest.json'), JSON.stringify({ version: '44.4.5', sha256: X64.sha256, sandbox: 'none', installedAt: 'x' }));
+    writeFileSync(join(entry, 'manifest.json'), JSON.stringify({ version: '44.13.3', sha256: X64.sha256, sandbox: 'none', installedAt: 'x' }));
     expect(read()).toMatchObject({ available: false, reason: expect.stringMatching(/not installed/) });
     rmSync(join(entry, 'manifest.json'));
     expect(read()).toMatchObject({ available: false, reason: expect.stringMatching(/not installed/) });

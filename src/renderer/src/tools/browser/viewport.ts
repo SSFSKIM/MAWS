@@ -34,7 +34,8 @@ const placed = (start: number, end: number, app: number) => Math.round(end * app
 // (`WebFrameWidgetImpl::SetZoomLevel`, core/frame/web_frame_widget_impl.cc). `AdjustInt(int value, float zoom_factor)`
 // (third_party/blink/renderer/core/layout/adjust_for_absolute_zoom.h) adds 0.5 to the value when the zoom is over 1 and
 // returns `RoundForImpreciseConversion<int>(fvalue / zoom_factor)`, which adds 0.01 and truncates
-// (core/css/css_primitive_value.h). Read at Chromium 152.0.7977.130, Electron 44.4.5's. At a zoom of exactly 1 the value
+// (core/css/css_primitive_value.h). Read at Chromium 152.0.7977.130, Electron 44.4.5's; the
+// file is the same at 152.0.7977.169, 44.13.3's. At a zoom of exactly 1 the value
 // is returned as it is.
 function innerSize(points: number, zoom: number, scale: number): number {
   const value = Math.round(points * scale);

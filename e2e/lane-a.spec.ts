@@ -3813,7 +3813,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   const deferredLine = (page: Page, id: string) => taskCard(page, id).locator('[data-task-deferred]');
   const moveToOpen = (page: Page, id: string) => deferredLine(page, id).getByRole('button', { name: 'Move to Open', exact: true });
   const deferWake = (page: Page, id: string) => deferMenu(page, id).getByRole('menuitemcheckbox', { name: 'Wake session 5eed0000 to tell it', exact: true });
-  const DEFER_STALE = 'The task changed before your Defer arrived, so nothing was applied. Read it again, then choose Defer.';
+  const DEFER_STALE = 'The task or its deferral changed before your Defer arrived, so nothing was applied. Look at it again, then choose Defer.';
   const UNTIL_PAST = 'That day has already come. Pick a later one.';
   const PIN_DAY = '2099-12-10'; // the day the pin's defer steps name
   // A day as the menu's and the card's words name it (B8's K45, K48), and as a row's and the history's (K47, K49)
