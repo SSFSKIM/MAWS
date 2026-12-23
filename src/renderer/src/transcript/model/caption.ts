@@ -1,13 +1,12 @@
-// UX wave U2 (O-29, O-15; the U2a document, Interfaces §B): what a run of calls, and a whole turn, did, in Claude
+// UX wave U2 (O-29, O-15; the U2a document, Interfaces §B): what a whole turn did (its details and its copied text), in Claude
 // Desktop's words and by its counting: its caption builder (`web/app/v1/c24951e9f-DKQNorfR.js` of app 5.1231.2; the
 // kinds' words at :664-1000, the order at :1176-1183 and :1291-1337, a key's outcome at :615-623 and :1184-1186, the
-// marks at :161-217 and :624-641, the calls of no kind at :1103-1123 and :1313-1334, the one-file part at :1227-1282,
-// the cap at :137-138 and :247-302), with MAWS's three additions to its kinds (the shell's output, kill and monitor calls with the
+// marks at :161-217 and :624-641, the calls of no kind at :1103-1123 and :1313-1334, the one-file part at :1227-1282),
+// with MAWS's three additions to its kinds (the shell's output, kill and monitor calls with the
 // commands, LS with the file searches, the Task tools with the todos) and the turn's own steps (agents, sent messages).
 import { isWebFetch } from '@shared/engine/web-fetch'; // UX wave U3b
-import { MAWS_SERVER_NAME } from '@shared/maws/tools';
-import { CUA_JS_TOOLS, MCP_TOOL, stoppedMember } from './classify';
-import { baseName, FOLD } from './copy';
+import { stoppedMember } from './classify';
+import { baseName } from './copy';
 import type { Cell, ChangedLines, Row, SubagentRef, SubagentStatus } from './rows';
 
 export type CaptionKind =
@@ -17,22 +16,17 @@ export type StepOutcome = 'succeeded' | 'failed' | 'stopped' | 'running';
 
 // One thing a caption counts: a call, an agent, a sent message. `key` is what a part of a kind counts it by (a file's
 // path, a recipient, an agent, else the call itself); `words` are a step of no kind's, its row's done label with the
-// first letter lowered ('' for a step of a kind); `path` is a file step's; `connector` is the skill or connector the
-// call used, by identity (`connectorOf`), whatever its kind, absent for any other step.
+// first letter lowered ('' for a step of a kind); `path` is a file step's.
 export interface CaptionStep {
   kind: CaptionKind | null;
   key: string;
   words: string;
   outcome: StepOutcome;
   path: string | null;
-  connector?: string;
 }
 
 // `count` is what the part counts (Desktop's): its keys for a part of a kind, its verbs for the one-file part, its calls
-// for a part of no kind; the cap's `+N` sums it over the parts left out. `connectors`: the skills and connectors its
-// steps used, once each in order, which a capped caption names when it leaves the part out; `connected`: every one of
-// its steps used one, so a part left out whose connectors are all named there is not counted as well. `failed` and
-// `stopped` are what its own mark counts (obs23: a capped caption that leaves the part out carries them).
+// for a part of no kind. `failed` and `stopped` are what its own mark counts.
 export interface CaptionPart {
   text: string;
   calls: number;
@@ -41,14 +35,6 @@ export interface CaptionPart {
   stopped: number;
   changed: boolean;
   agent: boolean;
-  connectors: string[];
-  connected: boolean;
-}
-
-// A caption's words and the count it ends in (`+N`, 0 for none), which a view sets apart from the lines that follow.
-export interface Caption {
-  text: string;
-  fold: number;
 }
 
 const counted = (one: string, several: (n: number) => string) => (n: number) => (n === 1 ? one : several(n));
@@ -72,12 +58,7 @@ const KIND_WORDS: Record<CaptionKind, (n: number) => string> = {
 // The kinds that name a file, and each one's verb when the steps of a run or a turn all name one file
 const FILE_VERB: Partial<Record<CaptionKind, string>> = { read: 'read', create: 'created', edit: 'edited', notebook: 'edited' };
 const CHANGED = new Set<CaptionKind>(['create', 'edit', 'notebook']);
-// Desktop's `ce` keeps three parts from five on; the word cut (T2) keeps two from four on, the rest a bare count
-const CAP_KEPT = 2;
-const CAP_FROM = CAP_KEPT + 2;
-
 const lowerFirst = (text: string) => (text.length === 0 ? text : text[0].toLowerCase() + text.slice(1));
-const raiseFirst = (text: string) => (text.length === 0 ? text : text[0].toUpperCase() + text.slice(1));
 // Desktop joins the verbs of one file by the locale's conjunction (`formatList`, type conjunction)
 const conjunction = (items: readonly string[]) =>
   items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')}, and ${items.at(-1)}`;
@@ -138,31 +119,11 @@ function writesOf(cells: readonly Cell[]): Map<string, string> {
   return writes;
 }
 
-// The word cut (T2; the owner's call, twice): the skill or connector a call used, which a capped caption keeps in view,
-// by an identity read from the call's tool name alone, whatever caption kind or words the call has: a Skill call's skill
-// (`/dataviz`, read `ran /dataviz`), an MCP server's (`notion`, read `used notion`; the web plugin's fetch too), the
-// computer-use plugin's server, whichever of its tools (`computer use`). MAWS's own server is no connector: its calls are
-// the app's own rows. A skill's identity starts with `/` and the plugin's has a space, which no server name has.
-const COMPUTER_USE = 'computer use';
-const CUA_SERVERS = new Set(CUA_JS_TOOLS.map((name) => MCP_TOOL.exec(name)![1]));
-function connectorOf(cell: Cell): string | null {
-  if (cell.toolName === 'Skill') {
-    const input = cell.detail.kind === 'generic' ? cell.detail.input : null;
-    const skill = typeof input === 'object' && input !== null ? (input as { skill?: unknown }).skill : undefined;
-    return typeof skill === 'string' && skill !== '' ? `/${skill.replace(/^\//, '')}` : null;
-  }
-  const server = MCP_TOOL.exec(cell.toolName)?.[1];
-  if (server === undefined || server === MAWS_SERVER_NAME) return null;
-  return CUA_SERVERS.has(server) ? COMPUTER_USE : server;
-}
-const connectorWords = (connector: string) => (connector.startsWith('/') ? `ran ${connector}` : `used ${connector}`);
-
 function stepOf(cell: Cell, writes: ReadonlyMap<string, string>): CaptionStep {
   const kind = kindOf(cell, writes);
   const path = kind !== null && FILE_VERB[kind] !== undefined ? pathOf(cell) : null;
   const call = cell.toolUseId ?? cell.id;
-  const connector = connectorOf(cell);
-  return { kind, key: path ?? call, words: kind === null ? lowerFirst(cell.doneLabel ?? cell.label) : '', outcome: outcomeOf(cell.status), path, ...(connector !== null && { connector }) };
+  return { kind, key: path ?? call, words: kind === null ? lowerFirst(cell.doneLabel ?? cell.label) : '', outcome: outcomeOf(cell.status), path };
 }
 
 // A run's steps: its calls, in order; thoughts and refused calls that stand alone give none.
@@ -226,24 +187,22 @@ const countOf = (outcomes: Iterable<StepOutcome | undefined>, of: StepOutcome) =
 // no kind in the order each label first occurred. When every file step names the same one file, the file parts are one
 // part that names it, at the first file part's place.
 export function captionParts(steps: readonly CaptionStep[]): CaptionPart[] {
-  const kinds = new Map<CaptionKind, { keys: Map<string, StepOutcome | undefined>; calls: number; steps: CaptionStep[] }>();
-  const unkinded = new Map<string, { calls: number; failed: number; stopped: number; steps: CaptionStep[] }>();
+  const kinds = new Map<CaptionKind, { keys: Map<string, StepOutcome | undefined>; calls: number }>();
+  const unkinded = new Map<string, { calls: number; failed: number; stopped: number }>();
   const fileSteps: CaptionStep[] = [];
   const paths = new Set<string>();
   let everyFileNamed = true;
   for (const step of steps) {
     if (step.kind === null) {
-      const part = unkinded.get(step.words) ?? { calls: 0, failed: 0, stopped: 0, steps: [] as CaptionStep[] };
+      const part = unkinded.get(step.words) ?? { calls: 0, failed: 0, stopped: 0 };
       part.calls += 1;
-      part.steps.push(step);
       if (step.outcome === 'failed') part.failed += 1;
       if (step.outcome === 'stopped') part.stopped += 1;
       unkinded.set(step.words, part);
       continue;
     }
-    const part = kinds.get(step.kind) ?? { keys: new Map<string, StepOutcome | undefined>(), calls: 0, steps: [] as CaptionStep[] };
+    const part = kinds.get(step.kind) ?? { keys: new Map<string, StepOutcome | undefined>(), calls: 0 };
     part.calls += 1;
-    part.steps.push(step);
     part.keys.set(step.key, settle(part.keys.get(step.key), step.outcome));
     kinds.set(step.kind, part);
     if (FILE_VERB[step.kind] === undefined) continue;
@@ -256,30 +215,25 @@ export function captionParts(steps: readonly CaptionStep[]): CaptionPart[] {
   let fileMerged = false;
   for (const [kind, part] of kinds) {
     if (oneFile !== null && FILE_VERB[kind] !== undefined) {
-      if (!fileMerged) parts.push({ ...oneFilePart(fileSteps, oneFile), ...connectorsOf(fileSteps) });
+      if (!fileMerged) parts.push(oneFilePart(fileSteps, oneFile));
       fileMerged = true;
       continue;
     }
     const outcomes = [...part.keys.values()];
     const failed = countOf(outcomes, 'failed');
     const stopped = countOf(outcomes, 'stopped');
-    parts.push({ text: KIND_WORDS[kind](part.keys.size) + marks(failed, stopped), calls: part.calls, count: part.keys.size, failed, stopped, changed: CHANGED.has(kind), agent: kind === 'agent', ...connectorsOf(part.steps) });
+    parts.push({ text: KIND_WORDS[kind](part.keys.size) + marks(failed, stopped), calls: part.calls, count: part.keys.size, failed, stopped, changed: CHANGED.has(kind), agent: kind === 'agent' });
   }
   for (const [words, part] of unkinded) {
     const text = (part.calls > 1 ? `${words} ${part.calls} times` : words) + marks(part.failed, part.stopped);
-    parts.push({ text, calls: part.calls, count: part.calls, failed: part.failed, stopped: part.stopped, changed: false, agent: false, ...connectorsOf(part.steps) });
+    parts.push({ text, calls: part.calls, count: part.calls, failed: part.failed, stopped: part.stopped, changed: false, agent: false });
   }
   return parts;
 }
 
-function connectorsOf(steps: readonly CaptionStep[]): Pick<CaptionPart, 'connectors' | 'connected'> {
-  const connectors = [...new Set(steps.flatMap((step) => (step.connector === undefined ? [] : [step.connector])))];
-  return { connectors, connected: connectors.length > 0 && steps.every((step) => step.connector !== undefined) };
-}
-
 // The verbs of one file in the order they first occurred (an edit and a notebook edit are one verb), then its name; a
 // mark counts the verbs whose outcome for the file is failed or stopped (Desktop's `ne`).
-function oneFilePart(steps: readonly CaptionStep[], path: string): Omit<CaptionPart, 'connectors' | 'connected'> {
+function oneFilePart(steps: readonly CaptionStep[], path: string): CaptionPart {
   const verbs = new Map<string, StepOutcome | undefined>();
   for (const step of steps) {
     const verb = FILE_VERB[step.kind!]!;
@@ -296,31 +250,6 @@ function oneFilePart(steps: readonly CaptionStep[], path: string): Omit<CaptionP
 export function turnOrder(parts: readonly CaptionPart[]): CaptionPart[] {
   return [...parts.filter((part) => part.changed), ...parts.filter((part) => !part.changed && part.agent), ...parts.filter((part) => !part.changed && !part.agent)];
 }
-
-// The parts joined by `, `, the first letter raised (Desktop's `oe` and its joiner); capped, from four parts on, at the
-// first two, then each skill and connector the left-out parts used, once each and not one a kept part used, then
-// `+N`, N the sum of the counts of the left-out parts not wholly named so (the architect's ruling of 2026-11-13; the
-// word cut, T2), with no count when nothing else is left out; then, where a left-out part failed or stopped, their
-// marks summed, as a part's own mark reads (obs23: a run that holds a failure says so on its line). '' for no part.
-export function caption(parts: readonly CaptionPart[], cap: boolean): Caption {
-  if (!(cap && parts.length >= CAP_FROM)) return { text: raiseFirst(parts.map((part) => part.text).join(', ')), fold: 0 };
-  const kept = parts.slice(0, CAP_KEPT);
-  const keptConnectors = new Set(kept.flatMap((part) => part.connectors));
-  const named: string[] = [];
-  let fold = 0;
-  let failed = 0;
-  let stopped = 0;
-  for (const part of parts.slice(CAP_KEPT)) {
-    const fresh = part.connectors.filter((connector) => !keptConnectors.has(connector));
-    for (const connector of fresh) if (!named.includes(connector)) named.push(connector);
-    if (!part.connected || fresh.length < part.connectors.length) fold += part.count;
-    failed += part.failed;
-    stopped += part.stopped;
-  }
-  return { text: raiseFirst([...kept.map((part) => part.text), ...named.map(connectorWords), ...(fold > 0 ? [FOLD.count(fold)] : [])].join(', ')) + marks(failed, stopped), fold };
-}
-
-export const captionText = (parts: readonly CaptionPart[], cap: boolean): string => caption(parts, cap).text;
 
 // The lines the finished edits among these cells added and removed: a failed, stopped or still running edit changed
 // nothing yet, and a call in the background holds nothing back.

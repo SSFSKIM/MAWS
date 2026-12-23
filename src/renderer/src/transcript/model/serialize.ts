@@ -1,7 +1,7 @@
 // rows → markdown, for "Copy turn as markdown" and the copy actions (C6 execution document, residue *Copy and export*).
 // One part per row (a group is one part with its cells as a nested list), joined by blank lines; user text is emitted
 // untagged (pasted bodies in place of their placeholders); answer markdown is emitted verbatim.
-import { bashFooter, bashHeader, COMMAND_LINE, commandLead, dividerCopy, NOT_SENT, planBadge, plural, QUESTION, requestSlotPlaceholder } from './copy';
+import { bashFooter, bashHeader, COMMAND_LINE, commandLead, dividerCopy, lineCountsCopy, NOT_SENT, planBadge, plural, QUESTION, requestSlotPlaceholder } from './copy';
 import { ASK, askAnswerCopy, askQuestionTitle, askStateCopy, askStateWhy, deliveryHeading } from './copy'; // E1
 import { agentListCopy, messageArrow } from './copy'; // E7
 import { messageMore } from './rows'; // E7; UX wave U3
@@ -11,6 +11,7 @@ import { browserActivityLine } from './copy'; // E13
 import { CONSENT, noticeLine } from './copy'; // UX wave U3
 import { SHEET_ROW, sheetHead } from './copy'; // the question sheet's C3 M5
 import type { Cell, Row, SheetRowLine } from './rows';
+import { factsOf, wordsOfCall, type LinePiece } from './told';
 import { copiedUserText } from './user-text';
 import { drawnReceipt } from '@shared/sheet/words'; // the owner's look on C6.3
 import { SIDE_COPY, sideRowStatus } from '../../side/copy'; // E3
@@ -24,8 +25,13 @@ function inlineCode(text: string): string {
   return `${fence}${pad}${text}${pad}${fence}`;
 }
 
+// A line's pieces as markdown: its code in code marks
+const marked = (pieces: readonly LinePiece[]) => pieces.map((piece) => (piece.as === 'code' ? inlineCode(piece.text) : piece.text)).join('');
+
 function cellLines(cell: Cell, by: string): string[] {
-  const lines = [`${by}- ${cell.label}`];
+  const reason = cell.error === undefined ? [] : [cell.error];
+  const counts = cell.detail.kind === 'edit' && cell.status === 'done' ? [lineCountsCopy(cell.detail)].filter((part) => part !== '') : [];
+  const lines = [`${by}- ${[marked(wordsOfCall(cell)), ...reason, ...counts, ...factsOf(cell).map((fact) => fact.text)].join(' · ')}`];
   const inner = `${by}  `;
   const detail = cell.detail;
   if (detail.kind === 'shell' && cell.status !== 'denied' && cell.status !== 'stopped') {

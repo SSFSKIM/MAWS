@@ -13,14 +13,17 @@ import { selectWaitingByCall, useAttention } from '../../../stores/attention';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { DisclosureBody } from '../../../ui/disclosure';
 import { waitingLabel } from '../../model/copy';
+import { wordsOfCall } from '../../model/told';
 import { heldByPermission, runLine, runSegments, type RunLine, type RunSegment } from '../../model/groups';
 import type { Cell, Row } from '../../model/rows';
 import { callsOfTurn } from '../../surface/adapters';
-import { CellLabel, CellLine, FilePathsContext } from '../cells/CellLine';
+import { CellLine, FilePathsContext } from '../cells/CellLine';
 import { rowElementId, useRowSession, useTranscriptContext } from '../context';
 import { useFoldOnClick } from '../fold-on-click';
 import { BrowserActivityRow } from './BrowserActivity';
 import { Chevron, CodeText, LineCounts } from './parts';
+import { Shimmer } from './ThinkingLabel';
+import { Facts, Pieces, RunningFor, useSteady } from './Told';
 import { ThoughtLine } from './Thinking';
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 const attentionStore = readable(useAttention); // perf-under-load M7: read while shown (`useWhileShown`)
@@ -48,7 +51,8 @@ export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; r
     const turn = state.entries[storeKey]?.state.turns.get(row.turnId);
     return turn?.state === 'open' && heldByPermission(waiting, callsOfTurn(turn));
   });
-  const line = runLine(row.cells, waiting, held);
+  const now = runLine(row.cells, waiting, held);
+  const line = useSteady(now, now.kind === 'caption' ? 'caption' : `${now.kind}:${now.cell.id}`, row.state === 'active' && now.kind !== 'waiting');
   const active = row.state === 'active';
   const last = row.cells.at(-1);
   const streaming = active && last?.toolName === 'thinking' && last.status === 'running';
@@ -64,11 +68,14 @@ export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; r
       <div {...foldOnClick} className="transcript-group" data-state={row.state} data-cell-count={row.cells.length}>
         <button
           ref={head} type="button" className="transcript-run-line" data-line={line.kind} data-tone={heading?.tone} aria-expanded={row.expanded} aria-controls={bodyId}
-          onClick={toggle}
+          onClick={(event) => {
+            // its red words go to the call they are about, in the run opened; the rest of the line opens the run
+            if (row.failure !== undefined && row.turnId !== null && (event.target as Element).closest('[data-jump]')) useTranscriptStore.getState().jumpTo(storeKey, row.failure, { turnId: row.turnId });
+            else toggle();
+          }}
         >
           {heading && <span className="transcript-run-glyph" aria-hidden="true">{heading.char}</span>}
-          <span className="transcript-run-label"><LineLabel line={line} row={row} /></span>
-          {line.kind === 'caption' && <LineCounts added={row.counts.added} removed={row.counts.removed} apart={(row.fold ?? 0) > 0} />}
+          <LineLabel line={line} row={row} />
           <Chevron />
         </button>
         {/* board ticket 852: a run's blocks of calls hang 19 px in from its line's text, as everything opened under a line does */}
@@ -80,10 +87,21 @@ export function GroupRow({ row, renderCell, followCell }: { row: GroupRowData; r
   );
 }
 
+// The words, then what they lead to: a standing failure's reason keeps its place when the column narrows, the words before
+// it cut first
 function LineLabel({ line, row }: { line: RunLine; row: GroupRowData }) {
-  if (line.kind === 'waiting') return <CodeText text={waitingLabel(line.cell)} />;
-  if (line.kind === 'running') return <CellLabel cell={line.cell} />;
-  return <>{row.summary}</>;
+  if (line.kind === 'waiting') return <span className="transcript-run-label"><CodeText text={waitingLabel(line.cell)} /></span>;
+  if (line.kind === 'running') return <>
+    <span className="transcript-run-label"><Shimmer><Pieces pieces={wordsOfCall(line.cell, row.cells.flatMap((cell) => cell.paths))} /></Shimmer></span>
+    <RunningFor since={line.cell.startedAt} />
+  </>;
+  const reason = row.pieces.at(-1)?.as === 'reason' ? row.pieces.at(-1)! : null;
+  return <>
+    <span className="transcript-run-label"><Pieces pieces={reason === null ? row.pieces : row.pieces.slice(0, -2)} /></span>
+    {reason !== null && <span className="transcript-run-label transcript-reason" data-jump="">{reason.text}</span>}
+    <LineCounts added={row.counts.added} removed={row.counts.removed} />
+    <Facts facts={row.facts} />
+  </>;
 }
 
 // The opened run, computed only while its body is mounted. obs23: a computer-use call's browser activity is drawn under

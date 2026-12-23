@@ -402,6 +402,10 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-divider[data-state="working"] .transcript-turn-caption { color: var(--fg); }
 .transcript-divider[data-state="failed"] .transcript-turn-caption { color: var(--danger); }
 .transcript-divider[data-state="stopped"] .transcript-turn-caption { color: var(--warning); }
+.transcript-divider-pull { flex: none; border-radius: var(--radius-sm); color: inherit; }
+.transcript-divider-pull:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.transcript-divider-failure { max-width: 100%; border-radius: var(--radius-sm); color: var(--danger); text-align: left; overflow-wrap: anywhere; }
+.transcript-divider-failure:hover { text-decoration: underline; text-underline-offset: 2px; }
 .transcript-divider-count { flex: none; color: var(--danger); text-decoration: underline; text-underline-offset: 2px; }
 .transcript-review, .transcript-divider-summary {
   display: inline-flex;
@@ -592,6 +596,9 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-run-line:is(:hover, [aria-expanded="true"]) { color: var(--fg); }
 .transcript-run-line[aria-expanded="true"] { font-weight: 500; }
 .transcript-run-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A standing failure's reason gives way after the words before it (spec 2026-12-23, binding 3): it is why the line is red */
+.transcript-run-label:has(+ .transcript-reason) { flex-shrink: 4; }
+.transcript-run-label.transcript-reason:hover { text-decoration: underline; text-underline-offset: 2px; }
 .transcript-run-line > .transcript-counts { flex: none; }
 .transcript-run-line > .transcript-chevron { opacity: 0.75; }
 .transcript-run-line:hover > .transcript-chevron, .transcript-run-line:focus-visible > .transcript-chevron, .transcript-run-line[aria-expanded="true"] > .transcript-chevron { opacity: 1; }
@@ -637,8 +644,20 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
   overflow-wrap: anywhere;
 }
 .transcript-blocked-line { margin: 0; color: var(--fg-muted); }
-/* UX wave U2 (decision 13): a failed call's reason, muted after its label and cut by the label's own ellipsis. */
-.transcript-cell-reason { margin-left: 3px; color: var(--fg-faint); }
+/* The parts of a line (Told.tsx): why it failed, a name, where a tool is from, and the facts after the words. */
+.transcript-reason { color: var(--danger); }
+.transcript-name { color: var(--fg); font-weight: 500; }
+.transcript-faint { color: var(--fg-faint); }
+.transcript-fact { flex: none; color: var(--fg-faint); font-size: var(--text-ui-sm); font-variant-numeric: tabular-nums; }
+.transcript-fact[data-tone="good"] { color: var(--success); }
+.transcript-fact[data-tone="bad"] { color: var(--danger); }
+/* A line's mark hangs in the glyph slot left of its text, as a status mark does (board ticket 852) */
+.transcript-gutter { display: inline-flex; flex: none; width: 14px; margin: 0 1px 0 -21px; color: var(--fg-muted); }
+.transcript-cell-line:has(> .transcript-gutter)::before { content: none; }
+/* In an opened run the facts stand in one column at the line's end */
+.transcript-tool-block .transcript-cell-label { flex: 0 1 auto; }
+.transcript-tool-block .transcript-cell-label + :is(.transcript-counts, .transcript-fact) { margin-left: auto; }
+.transcript-tool-block .transcript-cell-line:has(> :is(.transcript-counts, .transcript-fact)) > .transcript-chevron { margin-left: 0; }
 .transcript-file-verb { color: var(--fg-muted); }
 .transcript-file-target { color: var(--fg); }
 /* The status mark is drawn here, so the line's text is its label alone. Board ticket 852: every tool line, a call's and a
@@ -664,7 +683,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-cell[data-status="running"] > .transcript-cell-line::before, .transcript-run-line[data-line="running"]::before { margin: 0 -2px 0 -13px; } /* the 9 px ring at the slot's right edge */
 /* a held call (decision 21) is not running: an empty slot where its ring would be */
 .transcript-cell[data-held] > .transcript-cell-line::before { content: ''; border: 0; border-radius: 0; animation: none; width: 12px; height: auto; margin: 0 -2px 0 -16px; }
-.transcript-cell[data-status="error"] > .transcript-cell-line::before { content: '✕'; color: var(--danger); }
+.transcript-tool-block .transcript-cell[data-failed] > .transcript-cell-line::before { content: '✕'; color: var(--danger); } /* a lone line's red words say it */
 .transcript-cell[data-status="denied"] > .transcript-cell-line::before { content: '⊘'; }
 .transcript-cell[data-status="stopped"] > .transcript-cell-line::before { content: '■'; font-size: 0.7em; }
 .transcript-cell[data-status="denied"] > .transcript-cell-line { color: var(--danger); }

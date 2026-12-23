@@ -43,7 +43,7 @@ export const CellDetailSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('search'), query: z.string(), scope: nullable(z.string()), matches: nullable(z.number()), output: z.string(), truncated: nullable(TruncationSchema) }),
   z.strictObject({ kind: z.literal('web'), url: nullable(z.string()), query: nullable(z.string()), output: z.string(), truncated: nullable(TruncationSchema) }),
   z.strictObject({ kind: z.literal('mcp'), server: z.string(), tool: z.string(), input: z.unknown(), result, structured: z.unknown(), spill: nullable(SpillSchema) }),
-  z.strictObject({ kind: z.literal('image'), images: z.array(z.strictObject({ dataUrl: z.string(), mediaType: z.string(), alt: nullable(z.string()) })), caption: nullable(z.string()) }),
+  z.strictObject({ kind: z.literal('image'), images: z.array(z.strictObject({ dataUrl: z.string(), mediaType: z.string(), alt: nullable(z.string()) })), caption: nullable(z.string()), title: z.string().optional() }),
   z.strictObject({ kind: z.literal('thinking'), text: z.string(), durationMs: nullable(z.number()), recordedMs: nullable(z.number()) }),
   z.strictObject({ kind: z.literal('generic'), input: z.unknown(), result, structured: z.unknown(), isError: z.boolean(), spill: nullable(SpillSchema), truncated: nullable(TruncationSchema) }),
 ]);
@@ -59,6 +59,11 @@ const cellShape = {
   detail: CellDetailSchema, expanded: z.boolean(), agent: nullable(SubagentRefSchema),
   background: z.boolean(), doneLabel: z.string().optional(), error: z.string().optional(), // UX wave U2
   blocked: z.strictObject({ kind: z.enum(['command', 'call']), subject: z.string() }).optional(), // UX wave U1c
+  outcome: z.strictObject({
+    tests: z.strictObject({ passed: z.number(), failed: z.number() }).optional(), none: z.string().optional(), found: z.string().optional(), hidden: z.literal(true).optional(),
+    landed: z.strictObject({ kind: z.enum(['pr', 'merge', 'auto_merge', 'task', 'push', 'commit']), label: z.string(), name: z.string(), rest: z.string().optional(), url: z.string().optional() }).optional(),
+  }).optional(),
+  away: z.literal(true).optional(), repaired: z.literal(true).optional(),
 };
 export const CellSchema = z.strictObject(cellShape);
 
@@ -89,9 +94,13 @@ export const RowSchema = z.discriminatedUnion('kind', [
     toolCalls: z.number(), denied: z.number(), autoDenied: z.number(), firstDeniedCell: nullable(z.string()), expanded: z.boolean(), summary: TurnSummarySchema,
     files: z.array(z.strictObject({ path: z.string(), change: z.enum(['create', 'update', 'delete']), added: z.number(), removed: z.number(), cellId: z.string() })).optional(),
     opener: z.strictObject({ class: z.enum(ARRIVAL_CLASSES), line: z.string() }).optional(), // U3
-    caption: z.string(), fold: z.number().int().positive().optional() /* the word cut (T2) */, parts: z.array(z.string()), counts: LineCountsSchema, // UX wave U2
+    parts: z.array(z.string()), counts: LineCountsSchema, // UX wave U2
+    outcome: z.strictObject({
+      tests: z.strictObject({ passed: z.number(), failed: z.number() }).optional(), pulls: z.array(z.strictObject({ name: z.string(), state: z.enum(['open', 'merged']), url: z.string().optional() })),
+      failed: z.array(z.strictObject({ cell: z.string(), words: z.string(), reason: nullable(z.string()) })),
+    }),
   }),
-  z.strictObject({ ...base, kind: z.literal('group'), state: z.enum(['active', 'completed']), cells: z.array(CellSchema), summary: z.string(), fold: z.number().int().positive().optional() /* the word cut (T2) */, counts: LineCountsSchema, icon: category, expanded: z.boolean() }),
+  z.strictObject({ ...base, kind: z.literal('group'), state: z.enum(['active', 'completed']), cells: z.array(CellSchema), summary: z.string(), pieces: z.array(z.strictObject({ text: z.string(), as: z.enum(['plain', 'code', 'verb', 'target', 'reason', 'name', 'faint']) })), facts: z.array(z.strictObject({ text: z.string(), tone: z.enum(['good', 'bad']).optional() })), failure: z.string().optional(), counts: LineCountsSchema, icon: category, expanded: z.boolean() }),
   z.strictObject({ ...base, kind: z.literal('cell'), ...cellShape, runExpanded: z.boolean().optional() /* board ticket 852 */ }),
   z.strictObject({
     ...base, kind: z.literal('receipt'), files: z.array(z.strictObject({ path: z.string(), change: z.enum(['create', 'update', 'delete']), added: z.number(), removed: z.number(), cellId: z.string() })),

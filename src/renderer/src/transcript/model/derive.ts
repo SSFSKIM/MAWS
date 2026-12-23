@@ -25,7 +25,9 @@ import { agentMessageCopy, baseName, boundaryCopy, BRANCH_HISTORY_DETAIL, PLUGIN
 import { HANDOVER_REINIT_COPY /* P5 O16 M3b */ } from './copy'; // C12
 import { glyphFor } from './glyphs';
 import { aloneInRun, collectCells, disclosureKeyOf, groupItems, runOfOneId, type WorkItem } from './groups';
-import { caption, captionParts, finishedLines, stepsOfTurn, turnOrder, type Caption, type SentOutcome } from './caption'; // UX wave U2
+import { captionParts, finishedLines, stepsOfTurn, turnOrder, type SentOutcome } from './caption'; // UX wave U2
+import { markRepaired } from './repair';
+import { turnOutcome, type OtherFailure } from './run-line';
 import { cellId, rowId, turnId as turnIdOf } from './keys';
 import type { LiveBlock, TranscriptState, TranscriptUi, TurnState, TurnWork } from './reduce';
 import { isEngineOrigin, originOf, runningTurn, taskEndArrived, type ReceiptUndo } from './reduce';
@@ -64,8 +66,6 @@ type RowOf<K extends Row['kind']> = Extract<Row, { kind: K }>;
 
 const record = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {});
 const str = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback);
-// the turn line's caption and the count it ends in (the word cut, T2), the fold left out when there is none
-const captionFields = ({ text, fold }: Caption) => ({ caption: text, ...(fold > 0 && { fold }) });
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Public surface
@@ -796,7 +796,11 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
           group.statuses.set(taskId, event.status === 'completed' ? 'finished' : event.status === 'failed' ? 'finished_with_errors' : 'stopped');
           break;
         }
-        for (const rec of tools.values()) if (rec.backgroundTaskId === event.taskId) rec.backgroundDone = true;
+        for (const rec of tools.values()) {
+          if (rec.backgroundTaskId !== event.taskId && (event.kind !== 'task.notification' || rec.use.toolUseId !== event.toolUseId)) continue;
+          rec.backgroundDone = true;
+          rec.ended = { outcome: event.status, summary: event.summary ?? '', detail: event.reason, durationMs: null, at: event.at };
+        }
         // an older host's end yields to the same task's end arrival in the window (the handover round)
         if (event.kind === 'task.notification' && event.arrivals !== true && inBackground.get(event.taskId) !== false && !(state !== null && taskEndArrived(state, event.taskId))) {
           const row = olderHostNotice(event, turn.id);
@@ -950,6 +954,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     switch (item.kind) {
       case 'tool': {
         const rec = tools.get(item.toolUseId)!;
+        const end = state?.index.ends.get(item.toolUseId) ?? (rec.backgroundTaskId === null ? undefined : state?.index.ends.get(rec.backgroundTaskId)); // tool rows: heard in a later turn
+        if (end !== undefined) Object.assign(rec, { ended: end, backgroundDone: true });
         resolved.push({ kind: 'cell', cell: cellOf(rec, context, ui?.expandedCells.has(cellId.tool(rec.use.toolUseId)) ?? false, undefined, titleOf) });
         break;
       }
@@ -1014,6 +1020,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     }
     if (arrivalClass !== undefined && atHead.has(item)) for (const entry of resolved.slice(from)) heads.set(entry, arrivalClass);
   }
+  // tool rows (spec 2026-12-23, binding 3): over the turn's calls whole, whatever runs they fall in
+  markRepaired(resolved.flatMap((entry) => (entry.kind === 'cell' ? [entry.cell] : [])));
   // UX wave U1c (Decision Log 46): an advisory is left out only where the row drawn for its call shows the block; one
   // predicate over that row (showsAutoModeBlock) decides, so a row kind that does not carry the block keeps its advisory
   if (advisories.size > 0) {
@@ -1117,11 +1125,19 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
     // ruling on M5, (G) narrowed)
     const restarts = new Set(turn.events.flatMap((event) => (event.kind === 'tool.use' && presentationOf(event.toolName) !== 'subagent' ? [event.toolUseId as string] : [])));
     const parts = dividerState === 'working' ? [] : turnOrder(captionParts(stepsOfTurn(workRows, restarts, (ref) => byTask.get(ref.taskId)?.statuses.get(ref.taskId) ?? 'started', sent)));
+    const otherFailures = workRows.flatMap((row): OtherFailure[] => {
+      if (row.kind === 'subagent') {
+        const failed = row.agents.filter((ref) => byTask.get(ref.taskId)?.statuses.get(ref.taskId) === 'finished_with_errors');
+        return failed.length === 0 ? [] : [{ cell: row.id, words: failed.length === 1 ? `${failed[0]!.name} failed` : `${failed.length} agents failed`, reason: null }];
+      }
+      if (row.kind !== 'agent_message' || row.flow !== 'out' || sent(row) !== 'failed') return [];
+      return [{ cell: row.id, words: `message to ${row.peer === undefined ? (row.to?.name ?? 'the parent') : peerLabel(row.peer.recipient?.address ?? '', row.peer.recipient?.name ?? null)} not delivered`, reason: row.peer?.resultText ?? null }];
+    });
     line = {
       id: rowId.divider(turn.id), turnId: turn.id, at: user?.at ?? turn.startedAt, kind: 'divider', state: dividerState, ...(dividerState === 'stopped' && cause !== null && { cause }), origin: turn.origin, startedAt: turn.startedAt, endedAt: turn.endedAt,
       toolCalls: summary.toolCalls, denied: denied.length, autoDenied: summary.autoDenied, firstDeniedCell: firstDenied, expanded, summary, files: changedFiles(cells, turn),
       ...(opener !== undefined && { opener }), // UX wave U3
-      ...captionFields(caption(parts, true)), parts: parts.map((part) => part.text), counts: finishedLines(cells),
+      parts: parts.map((part) => part.text), counts: finishedLines(cells), outcome: turnOutcome(cells, otherFailures),
     };
   }
   rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || quiet))); // with no divider there is no work: every row is persistent

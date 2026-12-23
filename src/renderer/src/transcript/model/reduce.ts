@@ -206,7 +206,7 @@ export interface TranscriptState {
   // Interfaces §B): the delivered answer of each asynchronous question the sminos ask asked, by its call, the latest
   // delivery standing, whatever turn it reached the agent in and whether or not the call is loaded yet. `sheet` (the
   // question sheet's C3 M5, §I): which sheet call holds each question's line now, and each question's outcome
-  index: { toolUses: Map<ToolUseId, TurnId>; tasks: Map<TaskId, TurnId>; requests: Map<RequestId, TurnId>; hooks: Map<string, TurnId>; messages: Map<MessageUuid, TurnId>; pluginIssues: Set<string>; arrivals: Map<MessageUuid, { turn: TurnId | null; event: EventId }>; endArrivals: Map<TaskId, Set<MessageUuid>>; answers: Map<ToolUseId, { summary: string; dismissed: boolean }>; sheet: SheetIndex };
+  index: { toolUses: Map<ToolUseId, TurnId>; tasks: Map<TaskId, TurnId>; requests: Map<RequestId, TurnId>; hooks: Map<string, TurnId>; messages: Map<MessageUuid, TurnId>; pluginIssues: Set<string>; arrivals: Map<MessageUuid, { turn: TurnId | null; event: EventId }>; endArrivals: Map<TaskId, Set<MessageUuid>>; answers: Map<ToolUseId, { summary: string; dismissed: boolean }>; ends: Map<string, TaskEnd>; sheet: SheetIndex };
   memo: Map<TurnId, MemoEntry>;
   lineage: { latest: TranscriptState | null };
   // E3 start: where each side thread's row lives (Design §5): the turn its first event landed in, or, for one that
@@ -216,6 +216,10 @@ export interface TranscriptState {
   // E3 end
   agents?: AgentLookup; // the host's agent lookup (withAgents); absent: none supplied
 }
+
+// Tool rows (spec 2026-12-23): how a background task ended, by its task's id and by the call that started it, from the
+// arrival that told the agent, whatever turn it reached it in; a call not loaded yet finds it when its page comes
+export interface TaskEnd { outcome: 'completed' | 'failed' | 'stopped'; summary: string; detail: string | null; durationMs: number | null; at: string }
 
 // E3
 export type SideThreadOwner = { turn: TurnId } | { loose: EventId };
@@ -231,7 +235,7 @@ export function createState(sessionId: SessionId | null, agentId: AgentId | null
     sessionId, agentId, turns: new Map(), order: [], loose: [], hidden: null, pending: new Map(), seen: new Set(), echoUuids: new Set(),
     ui: { assistantInk: new Set(), expandedTurns: new Set(), collapsedTurns: new Set(), expandedGroups: new Set(), expandedCells: new Set(), revealedBoundaries: new Set(), receipts: new Map(), spills: new Map(), global: 0, stamps: new Map(), version: 0 },
     current: null, cwd: null, pluginStatus: new Map(), placement: new Map(),
-    index: { toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), sheet: emptySheetIndex() },
+    index: { toolUses: new Map(), tasks: new Map(), requests: new Map(), hooks: new Map(), messages: new Map(), pluginIssues: new Set(), arrivals: new Map(), endArrivals: new Map(), answers: new Map(), ends: new Map(), sheet: emptySheetIndex() },
     memo: new Map(),
     lineage: { latest: null },
   };
@@ -1078,6 +1082,7 @@ function placeArrival(batch: Batch, event: Event<'user.message'>): void {
   if (turn) batch.push(turn, event);
   else batch.loose(event);
   joinAnswers(batch, event); // UX wave U1b
+  joinEnds(batch, event); // tool rows
   touchCalls(batch, noteSheetDeliveries(batch.state.index.sheet, sheetDeliveriesOf(arrival))); // the question sheet's C3 M5
   if (event.messageUuid === null) return;
   batch.state.index.arrivals.set(event.messageUuid, { turn: turn?.id ?? null, event: event.id });
@@ -1098,6 +1103,18 @@ function joinAnswers(batch: Batch, event: Event<'user.message'>): void {
     const call = entry.call as ToolUseId;
     batch.state.index.answers.set(call, { summary: entry.summary, dismissed: entry.dismissed });
     const owner = batch.state.index.toolUses.get(call);
+    if (owner !== undefined && batch.state.turns.has(owner)) batch.touch(owner).version += 1;
+  }
+}
+
+// Tool rows: the end of a task a call started belongs on that call's row, which is rarely in the turn the end arrived in.
+function joinEnds(batch: Batch, event: Event<'user.message'>): void {
+  const { ends, toolUses, tasks } = batch.state.index;
+  for (const entry of carriedOf(event.arrival)) {
+    if (entry.class !== 'task' || entry.outcome === null) continue;
+    const end: TaskEnd = { outcome: entry.outcome, summary: entry.summary, detail: entry.detail, durationMs: entry.durationMs, at: event.at };
+    for (const key of [entry.taskId, entry.toolUseId]) if (key !== null) ends.set(key, end);
+    const owner = (entry.toolUseId === null ? undefined : toolUses.get(entry.toolUseId as ToolUseId)) ?? (entry.taskId === null ? undefined : tasks.get(entry.taskId as TaskId));
     if (owner !== undefined && batch.state.turns.has(owner)) batch.touch(owner).version += 1;
   }
 }

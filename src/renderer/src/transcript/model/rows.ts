@@ -1,6 +1,8 @@
 // X3, the presentation model (charter §13 X3, owned by C6; C6 execution document, Interfaces "X3"). The tree of rows,
 // cells and cell detail that C7's cards and C8's drill-in render; derived from X1 events and never crossing a process,
 // so these are TypeScript types (the snapshot suite's zod schemas join in M2).
+import type { Outcome, TestCount } from './outcome';
+import type { Fact, LinePiece } from './told';
 import type * as z from 'zod';
 import type { DenialKind, PLAN_OUTCOMES, SafeguardVerdict } from '@shared/graph/enums';
 import type { ContentBlock, Question, TokenUsage } from '@shared/graph/events';
@@ -101,13 +103,12 @@ export type Row = RowBase &
         // the turn, ordered by what changed and capped (`''` while the turn runs and for a turn with no step); every part's
         // text, uncapped (empty while it runs), for the popover; and the lines the main loop's finished edits added and
         // removed, for every turn, a running one included
-        caption: string;
-        fold?: number; // the word cut (T2): the count the caption ends in (`+6`), absent for none
         parts: string[];
         counts: ChangedLines;
+        outcome: TurnOutcome; // tool rows (spec 2026-12-23, binding 10): what came of the turn, in place of a caption that said again what its runs say
       }
     // UX wave U2 (O-29; Interfaces §B): `summary` is the run's caption (caption.ts), `counts` its finished edits' lines
-    | { kind: 'group'; state: 'active' | 'completed'; cells: Cell[]; summary: string; fold?: number /* the word cut (T2): the count `summary` ends in, absent for none */; counts: ChangedLines; icon: ToolCategory; expanded: boolean; activity?: ReadonlyMap<ToolUseId, readonly Extract<Row, { kind: 'browser_activity' }>[]> /* obs23: an opened run's browser activity under its calls, placed by the view (browser-activity.ts) */ }
+    | { kind: 'group'; state: 'active' | 'completed'; cells: Cell[]; summary: string; pieces: LinePiece[]; facts: Fact[]; failure?: CellId /* tool rows: the run's words (run-line.ts), whole in `summary`; `failure` the call its red reason is about */; counts: ChangedLines; icon: ToolCategory; expanded: boolean; activity?: ReadonlyMap<ToolUseId, readonly Extract<Row, { kind: 'browser_activity' }>[]> /* obs23: an opened run's browser activity under its calls, placed by the view (browser-activity.ts) */ }
     | ({ kind: 'cell'; runExpanded?: boolean /* board ticket 852: present on a run of one (groups.ts `drawsAsRun`), its run's open state */ } & Cell) // a standalone cell
     | { kind: 'receipt'; files: ChangedFile[]; added: number; removed: number; state: 'applied' | 'undoing' | 'undone' | 'reapplying'; canUndo: boolean; canReapply: boolean }
     | { kind: 'subagent'; agents: SubagentRef[]; sentence: string; status: SubagentStatus; phases?: Record<string, string>; exited?: true; overflow: number } // overflow: agents beyond the four glyphs; phases (the word cut, T87): each working workflow's phase by its task id, for its glyph's or line's pointing; exited (UX wave U3b, decision 19): every agent it names ended with the session's process, the row stopped
@@ -361,6 +362,11 @@ export interface Cell {
   // UX wave U2 (decision 13): why a failed call failed, the first line of its error, which its row draws after the label;
   // only on a cell whose status is `error` (a refused call says why in its label, a stopped one did not fail)
   error?: string;
+  // Tool rows (spec 2026-12-23): what the call's result says happened (outcome.ts); absent where it says nothing known.
+  // `error` above is its reason, set too on a call whose exit code hid the failure (its status then still reads `done`)
+  outcome?: Outcome;
+  away?: true; // it works in the background and no end of it has been heard, whether or not its turn closed
+  repaired?: true; // it failed, and a later call of the turn, the same in kind and subject, did not (repair.ts)
   /** UX wave U1c: what a grant for this call names; present only on a call auto mode blocked that has a name. */
   blocked?: BlockedCall;
 }
@@ -376,7 +382,7 @@ export type CellDetail =
   | { kind: 'search'; query: string; scope: string | null; matches: number | null; output: string; truncated: Truncation | null }
   | { kind: 'web'; url: string | null; query: string | null; output: string; truncated: Truncation | null }
   | { kind: 'mcp'; server: string; tool: string; input: unknown; result: string | ContentBlock[]; structured: unknown; spill: Spill | null }
-  | { kind: 'image'; images: { dataUrl: string; mediaType: string; alt: string | null }[]; caption: string | null }
+  | { kind: 'image'; images: { dataUrl: string; mediaType: string; alt: string | null }[]; caption: string | null; title?: string /* the title or description its call gave */ }
   | { kind: 'thinking'; text: string; durationMs: number | null; recordedMs: number | null }
   | { kind: 'generic'; input: unknown; result: string | ContentBlock[]; structured: unknown; isError: boolean; spill: Spill | null; truncated: Truncation | null };
 
@@ -397,6 +403,12 @@ export interface Spill {
   bytes: number | null;
   state: 'not_loaded' | 'loading' | 'loaded' | 'partial' | 'failed'; // partial (M5, additive): only the head was read (fs.readSpill truncated it at the 2 MB the loader reads)
   content: string | null;
+}
+
+export interface TurnOutcome {
+  tests?: TestCount; // its last test run, where that passed
+  pulls: { name: string; state: 'open' | 'merged'; url?: string }[];
+  failed: { cell: CellId | RowId; words: string; reason: string | null }[]; // what still fails, what changed or checked something first
 }
 
 export interface TurnSummary {

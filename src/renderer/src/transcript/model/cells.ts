@@ -9,13 +9,16 @@ import { ArtifactScreenshotResultSchema } from '@shared/maws/tools'; // E2
 import * as z from 'zod'; // P3-A
 import { isWebFetch, webFetchUrl } from '@shared/engine/web-fetch'; // UX wave U3b
 import { classifyTool, continuedAfter, HISTORICAL_ARTIFACT_UPDATE_TOOL_USE, isAbortedReason, MAWS_TOOL_USE, MCP_TOOL, stoppedMember, tableRowOf, type ClassifyContext } from './classify';
-import { baseName, cellLabel, descriptionLabel, hostOf, PANE_CELL, SHELL_CELL, stoppedLabel, thinkingLabel } from './copy';
+import { baseName, cellLabel, descriptionLabel, hostOf, PANE_CELL, STOPPED_COMMAND, stoppedLabel, thinkingLabel } from './copy';
 import { ARTIFACT_CELL } from './copy'; // E2
 import { ARTIFACT_TITLE, type ArtifactCallWords } from './copy'; // UX wave U2
 import { shortCommand } from './short-command'; // UX wave U2
 import { blockedCallOf, classifierReason, readsApproved, shellToolOf, type BlockedState } from './blocked'; // UX wave U1c
 import { cellId } from './keys';
-import type { TurnState } from './reduce';
+import { parseCronResult } from './cron-result';
+import { makesSomething } from './told';
+import type { TaskEnd, TurnState } from './reduce';
+import { readShell, reasonOf, type Reading } from './outcome';
 import type { Cell, CellDetail, ChangedFile, Hunk, Spill, ToolCategory, Truncation } from './rows';
 
 type Event<K extends SessionEvent['kind']> = Extract<SessionEvent, { kind: K }>;
@@ -34,6 +37,7 @@ export interface ToolRecord {
   // Optional: a record made elsewhere (the surface's adapters) is never a moved call.
   moved?: boolean;
   exited?: boolean;
+  ended?: TaskEnd; // how its background task ended, wherever the end was heard (reduce.ts, `index.ends`)
 }
 
 export interface TurnContext {
@@ -218,7 +222,8 @@ function detailOf(rec: ToolRecord, status: Cell['status']): CellDetail {
       const mediaType = str(source.media_type, 'image/*');
       return { dataUrl: `data:${mediaType};base64,${str(source.data)}`, mediaType, alt: null };
     });
-    return { kind: 'image', images, caption: filePathOf(input) || null };
+    const title = [input.title, input.description].find((given) => typeof given === 'string' && given.trim() !== '') as string | undefined;
+    return { kind: 'image', images, caption: filePathOf(input) || null, ...(title !== undefined && { title }) };
   }
   // UX wave U3b (M5, decision 18): a web fetch, the web plugin's among them, is a web call before it is an MCP one; its
   // output is the result's text, a string or text blocks alike
@@ -276,7 +281,7 @@ function stoppedRowLabel(rec: ToolRecord, detail: CellDetail, titles: ArtifactTi
     const shell = shellToolOf(rec.use.toolName);
     if (shell === null) return stoppedLabel(detail.command, true);
     const short = shortCommand(detail.command, shell);
-    return short === null ? SHELL_CELL.aCommand.stopped : stoppedLabel(short, true);
+    return short === null ? STOPPED_COMMAND : stoppedLabel(short, true);
   }
   if (detail.kind === 'edit') return stoppedLabel(detail.filePath, true);
   const artifact = artifactSubjectOf(rec, titles);
@@ -373,8 +378,51 @@ function errorOf(rec: ToolRecord): string | undefined {
   const text = toolErrorText(resultText(rec.result.content));
   const first = text.split(/\r?\n/).map((part) => part.trim()).find((part) => part !== '');
   const line = first === undefined ? undefined : (ENGINE_ERROR_LINE.exec(first)?.[1].trim() || first);
-  return line === undefined ? undefined : call === null ? line : line.replace(new RegExp(`^${call}: `), '') || undefined;
+  return line === undefined ? undefined : call === null ? undefined : line.replace(new RegExp(`^${call}: `), '') || undefined;
 }
+
+// Tool rows (spec 2026-12-23): what a call's result says, read once per result event, since a turn derives all of its
+// calls again on every change.
+const readings = new WeakMap<Event<'tool.result'>, Reading>();
+function readingOf(rec: ToolRecord): Reading {
+  const { result, use } = rec;
+  if (result === null || result.denial !== null) return {};
+  let reading = readings.get(result);
+  if (reading === undefined) readings.set(result, (reading = readResult(use, result)));
+  return reading;
+}
+const ISSUE = /^[A-Z][A-Z0-9]*-\d+$/;
+function readResult(use: Event<'tool.use'>, result: Event<'tool.result'>): Reading {
+  const text = resultText(result.content);
+  const input = record(use.input);
+  const s = record(result.structured);
+  if (shellToolOf(use.toolName) !== null) {
+    // a result kept in a file leaves a preview here; its counts are read from the output the engine kept beside it
+    const said = result.spillPath && typeof s.stdout === 'string' && s.stdout.length > text.length ? s.stdout : text;
+    return readShell(str(input.command), result.isError ? toolErrorText(said) : said, result.isError);
+  }
+  if (result.isError) return { reason: reasonOf(toolErrorText(text)) ?? 'failed with no output' };
+  if (use.toolName === 'Grep' || use.toolName === 'Glob') return /^No (?:matches|files|content) found/.test(text) || (Array.isArray(s.filenames) && s.filenames.length === 0 && str(s.content) === '' && !s.numMatches) ? { none: 'no matches' } : {};
+  if (use.toolName === 'WebSearch') {
+    const found = Array.isArray(s.results) ? s.results.reduce((n: number, part) => n + (Array.isArray(record(part).content) ? (record(part).content as unknown[]).length : 0), 0) : 0;
+    return found > 0 ? { found: `${found} ${found === 1 ? 'result' : 'results'}` } : {};
+  }
+  if (use.toolName === 'CronCreate') {
+    const made = parseCronResult(text);
+    return made === null ? {} : { found: made.humanSchedule };
+  }
+  const mcp = MCP_TOOL.exec(use.toolName);
+  if (mcp !== null && makesSomething(mcp[2]) && text.length < 100_000) {
+    const made = record(firstJsonBlock(result.content));
+    const id = [made.identifier, made.key, record(made.issue).identifier].find((value) => typeof value === 'string' && ISSUE.test(value));
+    if (typeof id === 'string') return { found: id };
+  }
+  return {};
+}
+const endedBadly = (end: TaskEnd): string => {
+  const code = /exit code (\d+)|code (\d+)/.exec(end.summary);
+  return code === null ? 'failed in the background' : `ended with code ${code[1] ?? code[2]}`;
+};
 // UX wave U2 end
 
 // What a refused call's row names: a shell call's command, a file change's path, every other call's tool name (UX wave
@@ -476,12 +524,22 @@ export function cellOf(rec: ToolRecord, turn: TurnContext, expanded: boolean, di
   // UX wave U2 (Interfaces §B; decision 14): a stopped call's caption words, and a failed artifact call's, are what its
   // row reads done
   const doneLabel = status === 'stopped' || (status === 'error' && artifactCallOf(use.toolName) !== null) ? labelOf(rec, detailOf(rec, 'done'), 'done', category, { ...classification, denial: null }, turn, titles) : label;
-  const error = status === 'error' ? errorOf(rec) : undefined; // UX wave U2 (decision 13)
+  // Tool rows: a call that failed says why, whatever its exit code said; a mod's own status is taken as it stands
+  const reading = readingOf(rec);
+  const ran = displayStatus === undefined ? status === 'done' || status === 'error' : status === 'error';
+  // sent to the background by the call itself or by the engine: its result says only that it started
+  const input = record(use.input);
+  const sentAway = result !== null && !result.isError && result.denial === null && (rec.moved === true || use.toolName === 'Monitor' || input.run_in_background === true || typeof record(result.structured).backgroundTaskId === 'string');
+  const ended = sentAway && rec.ended?.outcome === 'failed' ? endedBadly(rec.ended) : undefined;
+  const error = !ran || use.toolName === MAWS_TOOL_USE.show_pane ? undefined : (status === 'error' ? errorOf(rec) : undefined) ?? reading.reason ?? ended;
+  const { reason: _reason, ...outcome } = reading;
+  const away = displayStatus === undefined && sentAway && rec.moved !== true && !rec.backgroundDone && rec.ended === undefined && rec.exited !== true;
   const blocked = classification.denial?.kind === 'automode-blocked' ? blockedCallOf(use.toolName, use.input) : null; // UX wave U1c (Design 3)
   return {
     id: cellId.tool(use.toolUseId), toolUseId: use.toolUseId, toolName: use.toolName, category, classification, status,
     label, ...(doneLabel !== label && { doneLabel }), ...(error !== undefined && { error }), ...(rec.summary ? { summary: rec.summary } : {}), ...(rec.moved === true ? { moved: true } : {}), ...(blocked !== null && { blocked }), paths, startedAt: use.at, endedAt: result?.at ?? null, detail, expanded, agent: null,
     background: result !== null && recordedStatus === 'running', // UX wave U2 (decision 20)
+    ...(ran && Object.keys(outcome).length > 0 && { outcome }), ...(away && { away: true as const }),
   };
 }
 

@@ -181,7 +181,7 @@ export function withToolProps(input: ToolInput, props: TranscriptProps['ToolUse'
     drawn.detail = { ...drawn.detail, spill: cell.detail.spill };
   }
   const summary = props.tool === input.props.tool && sameValue(props.input, input.props.input) ? cell.summary : undefined;
-  return { ...drawn, ...(summary ? { summary } : {}), id: cell.id, classification: cell.classification, agent: cell.agent, startedAt: cell.startedAt, endedAt: cell.endedAt };
+  return { ...drawn, ...(summary ? { summary } : {}), ...(cell.repaired && { repaired: true as const }), id: cell.id, classification: cell.classification, agent: cell.agent, startedAt: cell.startedAt, endedAt: cell.endedAt };
 }
 
 interface Sized { value: unknown; nodes: number; chars: number }

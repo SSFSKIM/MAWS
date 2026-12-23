@@ -2,7 +2,8 @@
 // model lives here so it can be reviewed in one place; the count semantics are what §5.3 binds.
 import type { DenialKind } from '@shared/graph/enums';
 import type { AskAnswer } from '@shared/maws/tools'; // E1
-import type { Cell, SubagentStatus, ToolCategory } from './rows';
+import type { Cell, SubagentStatus, ToolCategory, TurnOutcome } from './rows';
+import { doing, past } from './inflect';
 import { isCuaJsTool, MCP_TOOL } from './classify';
 import { isWebFetch } from '@shared/engine/web-fetch'; // UX wave U3b
 import type { BrowserActivity } from '@shared/browser/activity'; // E13
@@ -38,9 +39,8 @@ export interface DividerCopyInput {
   origin: 'human' | 'engine' | 'peer';
   opener?: { class: Arrival['class'] }; // UX wave U2 (l2-transcript-04): what opened a turn the person did not start
   durationMs: number;
-  caption: string; // UX wave U2 (O-15): what the turn did (caption.ts), '' while it runs
-  fold?: number; // the word cut (T2): the count the capped caption ends in (`+6`), absent or 0 for none
-  counts: { added: number; removed: number }; // the lines its finished edits added and removed
+  files?: readonly { added: number; removed: number }[]; // the files the turn changed, its agents' too
+  outcome?: TurnOutcome; // what came of it, said once it has ended
   denied: number;
   autoDenied: number;
 }
@@ -68,28 +68,32 @@ function verb(input: Pick<DividerCopyInput, 'state' | 'origin' | 'opener' | 'dur
   }
 }
 
-// The turn's line (UX wave U2, O-15): `{verb and duration} · {caption} {+N −N} · N denied · N auto-denied`. While the
-// turn runs it reads its verb and then its counts so far, with no caption (its runs carry theirs); a part is left out
-// when it is empty. `dividerHead` is the line up to its counts, which a view draws in the diff colours.
-export function dividerHead(input: Pick<DividerCopyInput, 'state' | 'origin' | 'opener' | 'durationMs' | 'cause' | 'caption'>): string {
-  const head = verb(input, 'line');
-  return input.state !== 'working' && input.caption !== '' ? `${head} · ${input.caption}` : head;
-}
+// The turn's line (spec 2026-12-23, binding 10): `{verb and duration} · N files +N −N · N tests passed · #N · {what still
+// fails} · N denied · N auto-denied`; a part is left out when it is empty. While the turn runs it reads its verb and the
+// files so far. The view draws the counts in the diff's colours and each failure as a press that goes to its call.
+export const dividerHead = (input: Pick<DividerCopyInput, 'state' | 'origin' | 'opener' | 'durationMs' | 'cause'>): string => verb(input, 'line');
+export const linesOf = (files: DividerCopyInput['files'] = []): { added: number; removed: number } => files.reduce<{ added: number; removed: number }>((sum, file) => ({ added: sum.added + file.added, removed: sum.removed + file.removed }), { added: 0, removed: 0 });
+export const testsPassed = (tests: { passed: number }): string => `${tests.passed.toLocaleString('en-US')} ${tests.passed === 1 ? 'test' : 'tests'} passed`;
+export const pullWords = (pull: TurnOutcome['pulls'][number]): string => (pull.state === 'merged' ? `${pull.name} merged` : pull.name);
+// Past this many the rest are one count: the line says that more failed, and each stands red in its run
+const FAILURES_NAMED = 3;
+export const failuresNamed = <T,>(failed: readonly T[]): { named: readonly T[]; more: number } =>
+  failed.length <= FAILURES_NAMED ? { named: failed, more: 0 } : { named: failed.slice(0, FAILURES_NAMED - 1), more: failed.length - FAILURES_NAMED + 1 };
+export const moreFailed = (n: number): string => `${n} more failed`;
 
 // A run's or a turn's lines as a caption trails them: `+33 −5`, a side left out when it is zero, '' for none.
 export const lineCountsCopy = (counts: { added: number; removed: number }) =>
   [counts.added > 0 ? `+${counts.added}` : null, counts.removed > 0 ? `−${counts.removed}` : null].filter((part) => part !== null).join(' ');
 
-// The word cut (T2): a caption whose rest is folded ends in its count (`+6`, the caption's `fold`); the lines that
-// follow it are set apart (`+6 · +4 −2`), or the count would read as one of them ("Seen on the scratch build"). The
-// run's line and the turn's.
-export const FOLD = { count: (n: number) => `+${n}`, beforeLines: '· ' } as const;
-
 export function dividerCopy(input: DividerCopyInput): string {
-  const counts = lineCountsCopy(input.counts);
-  const head = dividerHead(input);
-  const apart = input.state !== 'working' && (input.fold ?? 0) > 0;
-  const parts = [counts === '' ? head : `${head} ${apart ? FOLD.beforeLines : ''}${counts}`];
+  const parts = [dividerHead(input)];
+  const files = input.files ?? [];
+  if (files.length > 0) parts.push([plural(files.length, 'file'), lineCountsCopy(linesOf(files))].filter((part) => part !== '').join(' '));
+  if (input.state !== 'working' && input.outcome !== undefined) {
+    const { tests, pulls, failed } = input.outcome;
+    const { named, more } = failuresNamed(failed);
+    parts.push(...(tests === undefined ? [] : [testsPassed(tests)]), ...pulls.map(pullWords), ...named.map(({ words }) => words), ...(more > 0 ? [moreFailed(more)] : []));
+  }
   if (input.denied > 0) parts.push(`${input.denied} denied`);
   if (input.autoDenied > 0) parts.push(`${input.autoDenied} auto-denied`);
   return parts.join(' · ');
@@ -194,16 +198,8 @@ export const BLOCKED = {
 // turn: `Stopped: ` and the call's subject, in code marks but for a shell call's description, with no duration.
 export const stoppedLabel = (subject: string, code: boolean) => (code ? `Stopped: \`${subject}\`` : `Stopped: ${subject}`);
 
-// UX wave U2 (O-49; the U2a document, Interfaces §D): a shell call with no description reads the verb and the short form
-// of its command in code marks (`shortCommand`), and where Desktop's rule refuses the command, the verb and `a command`:
-// Desktop's shell row's three forms (`web/app/v1/c52b02f3f-C1Vcib4H.js:9084-9124` and `:10941-10954` of app 5.1231.2)
-// and MAWS's stopped one. A shell tool that runs no command line of its own (its output, kill and monitor calls) reads
-// the verb and the tool's name, as before.
-export const SHELL_CELL = {
-  command: (status: 'running' | 'done' | 'error', short: string) => `${status === 'running' ? 'Running' : status === 'error' ? 'Failed' : 'Ran'} \`${short}\``,
-  aCommand: { running: 'Running a command', done: 'Ran a command', error: 'Failed to run a command', stopped: 'Stopped a command' },
-  tool: (status: 'running' | 'done' | 'error', toolName: string) => `${status === 'running' ? 'Running' : status === 'error' ? 'Failed' : 'Ran'} ${toolName}`,
-} as const;
+// A stopped shell call whose command no short form fits (the U2a document, Interfaces §D)
+export const STOPPED_COMMAND = 'Stopped a command';
 
 export const shellFooter = (status: 'done' | 'error' | 'stopped', exitCode: number | null, durationMs: number) => {
   const t = duration(durationMs);
@@ -233,10 +229,12 @@ export const liveThinkingLabel = (elapsedMs: number) => `${thinkingTier(elapsedM
 export const thinkingWarmth = (elapsedMs: number) => Math.round(Math.min(Math.max((elapsedMs - 10_000) / 10_000, 0), 1) * 8) / 8;
 
 // UX wave U2 (O-29; the U2a document, Interfaces §E and Reported 2; l4-approvals-04's words, which U1b's row reads from
-// here): what a call reads while it waits for the person's permission. A shell call, its command's first line in code
-// marks; a file change, the file's name; any other call, its tool's name (an MCP tool's `{server} · {tool}`).
+// here): what a call reads while it waits for the person's permission. A shell call, its description, or its command's
+// first line in code marks where it gave none (the card beside it holds the command whole); a file change, the file's name; any other call, its tool's name (an MCP tool's `{server} · {tool}`).
 export function waitingLabel(cell: Cell): string {
-  const head = 'Waiting for approval: ';
+  const head = 'Waiting for your approval: ';
+  const said = cell.detail.kind === 'shell' ? cell.detail.description?.trim().split(/\r?\n/, 1)[0] : undefined;
+  if (said) return head + lowerFirst(said);
   if (cell.detail.kind === 'shell') return `${head}\`${cell.detail.command.trim().split(/\r?\n/, 1)[0]}\``;
   if (cell.detail.kind === 'edit') return head + baseName(cell.detail.filePath);
   const mcp = MCP_TOOL.exec(cell.toolName);
@@ -937,18 +935,8 @@ export function browserActivityLine(activity: BrowserActivity): string {
 }
 // E13 end
 
-// Inflect only recognized imperative verbs; preserve arbitrary agent-authored phrasing and languages verbatim.
+// The description of an agent's call, in the past once it is done (inflect.ts)
 export function descriptionLabel(description: string, status: string): string {
-  const forms: Record<string, [string, string]> = {
-    read: ['Reading', 'Read'], run: ['Running', 'Ran'], check: ['Checking', 'Checked'],
-    inspect: ['Inspecting', 'Inspected'], list: ['Listing', 'Listed'], find: ['Finding', 'Found'],
-    search: ['Searching', 'Searched'], create: ['Creating', 'Created'], write: ['Writing', 'Wrote'],
-    update: ['Updating', 'Updated'], build: ['Building', 'Built'], test: ['Testing', 'Tested'],
-    verify: ['Verifying', 'Verified'], install: ['Installing', 'Installed'], fetch: ['Fetching', 'Fetched'],
-    compare: ['Comparing', 'Compared'], review: ['Reviewing', 'Reviewed'], fix: ['Fixing', 'Fixed'],
-    print: ['Printing', 'Printed'], remove: ['Removing', 'Removed'], show: ['Showing', 'Showed'],
-  };
-  const text = description.trim().split(/\r?\n/, 1)[0];
-  if (status !== 'running' && status !== 'done') return `${status === 'error' ? 'Failed' : 'Stopped'}: ${text}`;
-  return text.replace(/^([A-Za-z]+)\b/, (word) => forms[word.toLowerCase()]?.[status === 'running' ? 0 : 1] ?? word);
+  const text = description.trim().split(/\r?\n/, 1)[0]!;
+  return status === 'running' ? doing(text) : status === 'done' ? past(text) : text;
 }
