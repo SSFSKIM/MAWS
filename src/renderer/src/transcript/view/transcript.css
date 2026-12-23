@@ -1004,6 +1004,7 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-notice[data-outcome="failed"] .transcript-line-mark { color: var(--danger); }
 .transcript-notice[data-outcome="stopped"] .transcript-line-mark { color: var(--warning); }
 .transcript-notice-duration { color: var(--fg-faint); }
+.transcript-notice-detail > .transcript-peer-body { margin: 0 0 6px 24px; padding: 6px 10px; border-left: 2px solid var(--border); color: var(--fg); font-size: var(--text-ui); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 .transcript-notice-detail > .transcript-quiet-button { margin: 0 0 6px 24px; }
 .transcript-consent { display: flex; min-width: 0; padding: 4px 0 8px; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.5; }
 .transcript-consent-subject { color: var(--fg); font-family: var(--font-mono); font-size: var(--text-code); }
@@ -1043,8 +1044,8 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-peer-reply { flex: none; margin-top: 0; font-size: var(--text-ui-sm); } /* on pointing or focus: the word cut's rules below */
 .transcript-peer-error { margin: 0 0 2px; color: var(--danger); font-size: var(--text-ui-sm); overflow-wrap: anywhere; white-space: pre-wrap; }
 /* The message: its first two lines, pressed for the whole of it */
-.transcript-peer-body { display: -webkit-box; max-width: 700px; margin: 1px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.55; overflow-wrap: anywhere; white-space: pre-line; }
-.transcript-peer[data-open] .transcript-peer-body { display: block; color: var(--fg); white-space: pre-wrap; }
+.transcript-peer > .transcript-peer-body { display: -webkit-box; max-width: 700px; margin: 1px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.55; overflow-wrap: anywhere; white-space: pre-line; }
+.transcript-peer[data-open] > .transcript-peer-body { display: block; color: var(--fg); white-space: pre-wrap; }
 .transcript-peer-parties { margin: 6px 0 2px; padding: 0; list-style: none; color: var(--fg-muted); font-size: var(--text-ui-sm); }
 .transcript-peer-parties > li { display: flex; align-items: baseline; gap: 8px; min-height: 22px; }
 .transcript-peer-got { flex: none; width: 12px; text-align: center; }
