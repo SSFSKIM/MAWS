@@ -5,7 +5,7 @@
 // changed under it), each in the shapes Fleet Web's store layer gives a host. A press not applied is folded by the board
 // itself, its note given back to the field or offered beside it, as M3 built it; no memory is seeded.
 import { useEffect, useState } from 'react';
-import { setTakesDefer, setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-board/model';
+import { setNamesDeferral, setTakesDefer, setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import { DEFAULT_BOARD_VIEW, type BoardView } from '@shared/task-board/view';
 import type { PartCopy, PressStanding, StoreMachine } from '@shared/store-host/host';
 import { EMPTY_BOARD_MEMORY, TaskBoard, type BoardPart, type BoardStub, type TaskRef } from '../../../../src/renderer/src/task-board';
@@ -15,7 +15,7 @@ import { storeBoardHost, type FixtureStoreBoardHost } from '../../../../src/rend
 import { answering, setList, setSteps, useScene } from './live';
 import { ago, behind, fresh, LOFT, STUDIO } from './machines';
 
-const SET = 9; // the pin's list's set
+const SET = 12; // the newest set: from it a store's card offers Defer (H8's T7)
 
 // studio's open tasks are the pin's own, its deferred t4 among them where its read carries deferrals (Later); loft holds
 // a t1 of its own (equal ids stay apart, S3) and the pin's t4, not deferred there
@@ -53,7 +53,7 @@ function storePart(machine: StoreMachine, tasks: BoardTask[], options: { copy: P
   const host = storeBoardHost({
     markdown: { diagrams: false }, // the hosted page's host (S19)
     takesReopen: writable && setTakesReopen(set),
-    takesDefer: writable && setTakesDefer(set),
+    takesDefer: writable && setNamesDeferral(set),
     ...(options.unknown === true && {
       outcome: () => {
         const key = `press-${machine.name}-unknown`;

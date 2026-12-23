@@ -1319,7 +1319,7 @@ describe('Later, Defer and Move to Open (B8)', () => {
     await user.click(deferButton('t7'));
     await user.click(within(menu()).getByRole('menuitem', { name: 'No date' }));
     await settle();
-    expect(cardOf('t7').querySelector('[data-task-stale]')!.textContent).toBe('The task changed before your Defer arrived, so nothing was applied. Read it again, then choose Defer.');
+    expect(cardOf('t7').querySelector('[data-task-stale]')!.textContent).toBe('The task or its deferral changed before your Defer arrived, so nothing was applied. Look at it again, then choose Defer.');
     expect((screen.getByLabelText('Your note on t7') as HTMLTextAreaElement).value).toBe('after the release');
     host.answer(refused({ verdict: 'refused', reason: 'until-past' }));
     await user.click(deferButton('t7'));
@@ -1347,6 +1347,31 @@ describe('Later, Defer and Move to Open (B8)', () => {
     await settle();
     const [first, second] = defers(host);
     expect(JSON.stringify(second)).toBe(JSON.stringify(first));
+  });
+
+  // a card as the service of H8 reads it over a sminos of version 12
+  const chosenAt12 = (id: string, says?: true) => ({ task: DEFERRED.find((task) => task.id === id)!, seq: 3, set: 12, ...(says && { namesDeferral: says }) });
+
+  it('this Mac’s Defer and Move to Open name the deferral their card shows only where its read says the door takes one (H8’s T7)', async () => {
+    for (const says of [true, undefined] as const) {
+      const host = recordingHost({ takesDefer: true });
+      wide();
+      const { unmount } = render(<Surface host={host} board={at8(DEFERRED)} chosen="t9" card={() => chosenAt12('t9', says)} />);
+      fireEvent.click(within(cardOf('t9')).getByRole('button', { name: 'Move to Open' }));
+      await settle();
+      expect(defers(host)).toEqual([{ v: 1, key: expect.any(String), act: 'undefer', task: 't9', ...(says && { deferral: 't9.1' }) }]);
+      unmount();
+    }
+  });
+
+  it('a Move to Open the door answered `stale` is said on the card, with no word of the task’s text (H8’s T7)', async () => {
+    const host = recordingHost({ takesDefer: true });
+    host.answer((line) => ({ ok: true, verdicts: [], undeferStale: [{ v: 1, key: line.key, act: 'undefer', verdict: 'stale', task: 't9', revision: 2, state: 'open' }] }));
+    wide();
+    render(<Surface host={host} board={at8(DEFERRED)} chosen="t9" card={() => chosenAt12('t9', true)} />);
+    fireEvent.click(within(cardOf('t9')).getByRole('button', { name: 'Move to Open' }));
+    await settle();
+    expect(cardOf('t9').querySelector('[data-task-stale]')!.textContent).toBe('The task’s deferral changed before your Move to Open arrived, so nothing was applied. Look at it again, then choose Move to Open.');
   });
 
   it('a Done pressed on a deferred task’s card closes it as from Open', async () => {

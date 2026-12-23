@@ -9,6 +9,9 @@ Commands (from the worktree root, ELECTRON_RUN_AS_NODE unset):
   node_modules/.bin/electron --js-flags=--expose-gc spikes/cua-backend/s1-dialogs.mjs     (exit 0, 11.6 s)
   node_modules/.bin/electron spikes/cua-backend/s2-file-chooser.mjs                         (exit 0, ~1 s; run twice, both pass)
 
+S1 run again 2026-12-22 on Electron 44.13.3 (Chrome 152.0.7977.169), with 44.4.5 beside it, on hosted macos-26: the answers
+below hold on both; only ports, frame ids and timings differ (largest main tick gap 61 ms on 44.13.3, 105 ms on 44.4.5).
+
 ==== S1: dialogs, the -run-dialog wrap holding Electron's callback ====
 Setup: Electron's one -run-dialog listener (count 1 before the wrap, as on 44.4.5) is replaced by one that stores
 (info, callback) and never calls Electron's original. Dialogs are fired from a page task (setTimeout inside Runtime.evaluate)

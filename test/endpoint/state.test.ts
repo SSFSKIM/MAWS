@@ -166,6 +166,19 @@ describe('refusing a state that is not private', () => {
     expect(again.laneBJoins).toEqual({});
   });
 
+  // The hosted store's H8 (question/archived.ts)
+  it('keeps what the index holds of the sheets’ sessions 0600 across a start; one that does not hold its shape is nothing kept, not a refusal', () => {
+    expect(open().sheetSessions()).toBeNull();
+    const sheets = { storage: { keeper: 'keeper', session: 'keeper', archived: true } };
+    open().setSheetSessions(sheets);
+    expect(mode(join(dir, 'sheet-sessions.json'))).toBe(0o600);
+    expect(open().sheetSessions()).toEqual(sheets);
+    fs.writeFileSync(join(dir, 'sheet-sessions.json'), '{"version": 2}', { mode: 0o600 });
+    const again = open();
+    expect(again.refusing).toBeNull();
+    expect(again.sheetSessions()).toBeNull();
+  });
+
   it('refuses a file that does not hold its shape', () => {
     open();
     fs.writeFileSync(join(dir, 'policy.json'), '{"read_only": "yes"}', { mode: 0o600 });
