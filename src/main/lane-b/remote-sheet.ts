@@ -169,7 +169,8 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   /**
    * H8: takes a summary's word, or (null) that the feed no longer lists the session: nothing open, at its last mark. A
    * summary with no open ids (an older build's, an unreadable record's) says nothing, so the word before it stands; and a
-   * session never worded that leaves says nothing either.
+   * session never worded that leaves says nothing either. What a record listed before it was made anew
+   * (another nonce) says nothing of the ids the two share.
    */
   function hear(machine: MachineRef, session: string, summary: SheetSummary | null): void {
     const of = words.get(machine) ?? new Map<string, LinkWord>();
@@ -179,7 +180,9 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
       of.set(session, { mark: before.mark, open: [], heard: before.heard, gone: true });
     } else {
       if (summary.openIds === undefined || summary.unreadable) return;
-      of.set(session, { mark: summary.mark ?? null, open: summary.openIds, heard: [...new Set([...(before?.heard ?? []), ...summary.openIds])] });
+      const mark = summary.mark ?? null;
+      const heard = before !== undefined && before.mark?.nonce === mark?.nonce ? before.heard : [];
+      of.set(session, { mark, open: summary.openIds, heard: [...new Set([...heard, ...summary.openIds])] });
     }
     words.set(machine, of);
   }

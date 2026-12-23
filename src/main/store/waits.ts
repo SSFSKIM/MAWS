@@ -32,8 +32,9 @@ export const RETURN_HOLD_MS = 60_000;
 /** How long the hub may be out of reach before what only it could answer greys with the rest. */
 export const HUB_OUT_MS = 60_000;
 
-/** One machine's attention as the link has it: its items by the row each stands on, and the sheet items no row places. */
-export type LinkSaid = { greyed: boolean; sessions: ReadonlyMap<string, readonly AttentionItem[]>; unplaced: readonly AttentionItem[] };
+/** One machine's attention as the link has it: its items by the row each stands on, and the sheet items no row places. `up`:
+ * the link stands and has said, since it last came up, what waits there (or its channel has no feed that would). */
+export type LinkSaid = { greyed: boolean; up: boolean; sessions: ReadonlyMap<string, readonly AttentionItem[]>; unplaced: readonly AttentionItem[] };
 /** A question record whose sheet the store draws now: its storage session, the row it stands on, the questions the copy
  * still lists that the link's later word settled, and those that wait which only the link has. */
 export type StoredSheet = { session: string; row: string; settled: string[]; beside: string[] };
@@ -65,7 +66,7 @@ export interface StoreWaitsDeps {
 
 /** What is kept of a machine between two looks. */
 type Of = {
-  /** When it came back, or was first seen awake with something under way; null while it is shown offline. */
+  /** When it came back, or was first seen awake with something under way; null while its link is not up. */
   back: number | null;
   /** Presses whose minute has passed: their sheets are the link's. */
   released: Set<string>;
@@ -310,33 +311,35 @@ export function createStoreWaits(deps: StoreWaitsDeps): StoreWaits {
     return at.state === 'answered' && listed !== null && Date.parse(listed) > Date.parse(at.at) + 60_000;
   }
 
-  /** The machine is not shown offline: the link's, but for the records with a press of this device's not settled yet. */
+  /** The machine is not shown offline: the link's, but for the records with a press of this device's not settled yet. Until
+   * the link is up nothing is let go: at a start of the app, and through a short drop, the Mac is not back. */
   function awake(machine: MachineRef, link: LinkSaid): Waiting | null {
     stand(machine, []);
     if (!machines.has(machine) && !store.acts().some((act) => act.machine === machine && act.kind === QUESTION)) return null;
     const all = presses(machine);
     const of = ofMachine(machine);
-    const back = (of.back ??= now());
+    const back = link.up ? (of.back ??= now()) : (of.back = null);
     follow(of, all);
 
     const entry = store.machines().find((m) => m.ref === machine);
-    const sends = entry !== undefined && partCopyOf(entry, QUESTION).on;
+    // a Mac whose index is not read yet has not said that it sends none
+    const off = entry !== undefined && entry.indexed && !partCopyOf(entry, QUESTION).on;
     const holding = new Map<string, Set<string>>();
     for (const under of all) {
       if (under.act === null) continue; // another device's: as any answer given elsewhere, the link tells of it
       const at = standing(under);
       if (at !== 'open' && at !== 'unknown') continue;
       const key = under.act.press;
-      const until = Math.max(back, Date.parse(under.act.at) || 0) + RETURN_HOLD_MS;
-      if (sends && !of.released.has(key) && now() < until) {
-        again(until);
+      const until = back === null ? Infinity : Math.max(back, Date.parse(under.act.at) || 0) + RETURN_HOLD_MS;
+      if (!of.released.has(key) && (back === null || (!off && now() < until))) {
+        if (back !== null) again(until);
         const ids = holding.get(under.record) ?? new Set<string>();
         if (at === 'open') for (const id of under.named) ids.add(id);
         holding.set(under.record, ids);
         continue;
       }
       of.released.add(key);
-      takeBack(machine, of, under);
+      if (back !== null) takeBack(machine, of, under);
     }
 
     const landed = (id: string): boolean => {
@@ -382,12 +385,12 @@ export function createStoreWaits(deps: StoreWaitsDeps): StoreWaits {
   }
 
   /** A press that only waits at the hub is taken back when its sheet returns to the link: its words go back to their
-   * field, and it must not arrive after them. One the hub cannot be asked of now is asked again when it answers. A press of
-   * take backs alone is left: it holds no words, and what it withdraws the owner does not want done. */
+   * field, and it must not arrive after them. One the hub cannot be asked of now is asked again when it answers. A press with
+   * a take back in it is left, an edit's among them: cancelled, it would let through an answer the owner withdrew. */
   function takeBack(machine: MachineRef, of: Of, { press, act }: Under): void {
     if (press === null || press.standing.state !== 'waiting' || of.cancelling.has(press.key) || store.connection().state !== 'up') return;
     const lines = press.lines ?? act?.lines ?? [];
-    if (lines.length > 0 && lines.every((line) => line.kind === 'retract')) return;
+    if (lines.some((line) => line.kind === 'retract')) return;
     of.cancelling.add(press.key);
     void store.cancel(machine, press.key).catch((error: unknown) => {
       of.cancelling.delete(press.key);

@@ -5,13 +5,13 @@
 // preview is framed at a sealed token of main's, as this Mac's are (./host.ts). One host a Mac for the window.
 import type { MachineRef } from '@shared/machine/ref';
 import type { MawsBridge } from '@shared/ipc/schema';
-import type { SheetImageType, SheetLine, SheetPutResult } from '@shared/sheet/model';
+import type { SheetImageType, SheetLine } from '@shared/sheet/model';
 import { pressable, type SheetShown } from '@shared/sheet/store-host';
 import { StoreRefused } from '@shared/store-client/client';
 import { storeSheetHost } from '@shared/store-client/hosts/sheet';
 import { downscaleImage } from '../../composer/editor/attachments';
 import { ipc } from '../../ipc/client';
-import { putOfPressed, SHEET_WORDS, type StoreSheetHost } from '../../sheet';
+import { putOfPressed, SHEET_WORDS, type SheetSendResult, type StoreSheetHost } from '../../sheet';
 import { otherMacs } from '../../task-board-app/other-macs';
 import { registeredActions } from '../../transcript/view/registry';
 import { bytesOf, sealedFrame } from './host';
@@ -79,8 +79,9 @@ export const needsHub = (lines: readonly SheetLine[]): boolean => lines.some((li
 
 /** Such a Send, made through the store where the copy holds what it answers. Its lines are held for Send again otherwise:
  * the hub may be out of reach, or the copy a moment behind. */
-export async function sendThroughHub(host: StoreSheetHost, session: string, lines: SheetLine[], shown: SheetShown | null, mac: string): Promise<SheetPutResult> {
+export async function sendThroughHub(host: StoreSheetHost, session: string, lines: SheetLine[], shown: SheetShown | null, mac: string): Promise<SheetSendResult> {
   if (shown === null || !pressable(lines, shown)) return { ok: false, why: 'failed', message: SHEET_WORDS.store.pictureWaits(mac) };
-  const put = putOfPressed(lines, await host.press(session, lines, shown));
-  return put.ok ? put : { ...put, why: 'failed' };
+  const pressed = await host.press(session, lines, shown);
+  const put = putOfPressed(lines, pressed);
+  return put.ok ? { ...put, ...(pressed.sent !== 'no' && { press: pressed.press }) } : { ...put, why: 'failed' };
 }

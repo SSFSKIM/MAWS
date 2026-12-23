@@ -13,8 +13,9 @@ import type { OrgFiles } from '../org/files';
 
 export const STORE_ACTS_FILE = 'store-acts.json';
 
-/** One act: its press's key, the Mac and its name, the record and its title, the lines (the act and the note), when. */
-export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string };
+/** One act: its press's key, the Mac and its name, the record and its title, the lines (the act and the note), when; `tried`,
+ * where its lines were first tried over the Mac's link. */
+export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string; tried?: true };
 export type ActsOwner = { org: string; member: string; device: string };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -28,6 +29,7 @@ const isKept = (value: unknown): value is KeptAct =>
   isText(value.record) &&
   typeof value.title === 'string' &&
   isPressLines(value.lines) &&
+  (value.tried === undefined || value.tried === true) &&
   isText(value.at) &&
   !Number.isNaN(Date.parse(value.at));
 

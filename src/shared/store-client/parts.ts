@@ -43,7 +43,7 @@ export function unitPresses<Line>(read: (lines: readonly PressLine[]) => Line[] 
   return (presses) => {
     let unit = made.get(presses);
     if (unit === undefined) {
-      unit = presses.flatMap((p) => (p.record === null ? [] : [{ key: p.key, record: p.record, recorded: p.recorded, lines: p.lines === null ? null : read(p.lines), standing: p.standing }]));
+      unit = presses.flatMap((p) => (p.record === null ? [] : [{ key: p.key, record: p.record, recorded: p.recorded, lines: p.lines === null ? null : read(p.lines), standing: p.standing, ...(p.mine && { mine: true as const }), ...(p.tried && { tried: true as const }) }]));
       made.set(presses, unit);
     }
     return unit;

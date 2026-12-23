@@ -129,6 +129,19 @@ describe('a Send to another Mac’s sheet', () => {
     expect(store.acts()).toEqual([]);
   });
 
+  it('is this device’s for every window, with whether it was first tried over the link, also after a restart', async () => {
+    const first = await start();
+    await first.store.press({ ...send(line('q1')), tried: true });
+    const mine = { key: first.hub.press!.key, mine: true, tried: true, lines: [{ id: 'q1', text: 'my words' }] };
+    expect(first.store.held().machines[0]!.kinds[0]!.presses).toMatchObject([mine]);
+    await first.store.close();
+    const { store, answers } = await start(first);
+    expect(store.held().machines[0]!.kinds[0]!.presses).toMatchObject([mine]);
+    answers(appended(verdict('q1', 'applied')));
+    await until(() => store.acts().length === 0, 'the Send settled');
+    expect(store.held().machines[0]!.kinds[0]!.presses[0]).not.toHaveProperty('mine');
+  });
+
   it('taken back, gives its words to a window that may not hold them; a take back taken back is forgotten', async () => {
     const { store, hub } = await start();
     await store.press(send(line('q1')));

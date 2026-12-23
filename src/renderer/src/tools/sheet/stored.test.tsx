@@ -199,6 +199,19 @@ describe('the sheet once its Mac is back', () => {
     expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]);
   });
 
+  it('draws a Send of another window or an earlier run on its card, and none of another device’s', async () => {
+    await linked('q1', 'q2');
+    const lines = (id: string) => [{ v: 1, key: `line-${id}-0001`, kind: 'answer', id, revision: 1, picks: ['Yes'], bound: { id, revision: 1, digest: 'd'.repeat(64) } }] as never;
+    const press = (key: string, id: string): CopiedPress => ({ key, record: S, recorded: ago(MIN), lines: lines(id), standing: { state: 'handed' } });
+    await held([questionRead(S, { open: ['q1', 'q2'] })], { machines: [machine([{ ...press('press-0001', 'q1'), mine: true }, press('press-0002', 'q2')])] });
+    await main([asked('q1'), asked('q2')], [], false);
+    mountTool();
+    await act(() => fake.reply('sheet.view', view('q1', 'q2')));
+    expect(within(card('q1')!).getByText(W.handedTo('studio'))).toBeTruthy();
+    expect(within(card('q1')!).getByRole('button', { name: SHEET_WORDS.sendAgain })).toBeTruthy();
+    expect(within(card('q2')!).queryByText(W.handedTo('studio'))).toBeNull();
+  });
+
   it('sends an answer with a picture pasted while the Mac was offline through the hub, which alone has it', async () => {
     await linked('q1');
     await held([questionRead(S, { open: ['q1'] })]);

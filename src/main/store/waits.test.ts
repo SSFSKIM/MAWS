@@ -78,6 +78,7 @@ function lab() {
     acts: [] as StandingAct[],
     cancelled: [] as string[],
     listed: T,
+    indexed: true,
   };
   const moved = new Set<() => void>();
   const words = new Map<string, LinkWord>();
@@ -86,7 +87,7 @@ function lab() {
   const waits = createStoreWaits({
     store: {
       connection: () => store.state,
-      machines: () => [{ ref: MINI, name: 'mini', store: true, heard: T, silent: false, indexed: true, kinds: [kind('question', store.presses), kind('task', [])] }] as unknown as WindowMachine[],
+      machines: () => [{ ref: MINI, name: 'mini', store: true, heard: T, silent: false, indexed: store.indexed, kinds: !store.indexed ? [] : [kind('question', store.presses), kind('task', [])] }] as unknown as WindowMachine[],
       records: (_machine, name) => (!store.on ? [] : name === 'question' ? store.questions : store.tasks),
       acts: () => store.acts,
       onChanged: (listener) => (moved.add(listener), () => void moved.delete(listener)),
@@ -365,6 +366,63 @@ describe('the Mac back', () => {
     await vi.advanceTimersByTimeAsync(RETURN_HOLD_MS + 2);
     expect(l.stored()).toEqual([]);
     expect(l.store.cancelled).toEqual([]);
+  });
+
+  it('leaves an edit at the hub as well: cancelled, the answer it took back would stand', async () => {
+    const l = lab();
+    l.snapshot(asked(S1, 'q1'));
+    l.copy(S1, { open: ['q1'] });
+    l.offline();
+    l.press('press-0001', S1, [{ v: 1, key: 'line-back-0001', kind: 'retract', target: 'line-q1-0001' }, answer('q1', 'line-q1-0002')]);
+    l.back(asked(S1, 'q1'));
+    await vi.advanceTimersByTimeAsync(RETURN_HOLD_MS + 2);
+    expect(l.shows()).toEqual({ [S1]: q(S1, 'q1') });
+    expect(l.stored()).toEqual([]);
+    expect(l.store.cancelled).toEqual([]);
+  });
+
+  it('keeps an answer of an earlier run at the hub while the app starts: neither the link nor the copy has spoken yet', async () => {
+    const l = lab();
+    l.store.indexed = false;
+    l.store.on = false;
+    l.press('press-0001', S1, [answer('q1')]);
+    await vi.advanceTimersByTimeAsync(RETURN_HOLD_MS + 2); // the link still connects
+    expect(l.store.cancelled).toEqual([]);
+    l.back(asked(S1, 'q1'));
+    await vi.advanceTimersByTimeAsync(RETURN_HOLD_MS - 1_000);
+    expect(l.store.cancelled).toEqual([]);
+    l.store.indexed = true;
+    l.store.on = true;
+    l.copy(S1, { open: ['q1'] });
+    expect(l.stored()).toEqual([S1]);
+    expect(l.shows()).toEqual({}); // under way
+    l.settle('press-0001', appended('press-0001'));
+    expect(l.stored()).toEqual([]);
+    expect(l.store.cancelled).toEqual([]);
+  });
+
+  it('counts the minute from its last return: a short drop of the link begins it anew', async () => {
+    const l = lab();
+    l.snapshot(asked(S1, 'q1'));
+    l.copy(S1, { open: ['q1'] });
+    l.offline();
+    l.press('press-0001', S1, [answer('q1')]);
+    l.back(asked(S1, 'q1'));
+    await vi.advanceTimersByTimeAsync(RETURN_HOLD_MS - 5_000);
+    l.link.set('down', null);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(l.stored()).toEqual([S1]);
+    expect(l.store.cancelled).toEqual([]);
+    l.link.set('up');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(l.stored()).toEqual([S1]); // the socket alone is not the Mac back
+    l.snapshot(asked(S1, 'q1'));
+    await vi.advanceTimersByTimeAsync(RETURN_HOLD_MS - 1);
+    expect(l.stored()).toEqual([S1]);
+    expect(l.store.cancelled).toEqual([]);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(l.stored()).toEqual([]);
+    expect(l.store.cancelled).toEqual(['press-0001']);
   });
 
   it('gives it back at once where the Mac does not list questions among what it sends', () => {

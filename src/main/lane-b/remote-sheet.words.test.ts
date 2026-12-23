@@ -70,6 +70,14 @@ describe('the link’s word on a record', () => {
     expect(l.words()).toEqual(said);
   });
 
+  it('forgets what it listed where the record was made anew, whose first question has the old one’s id', () => {
+    const l = lab();
+    l.snapshot(summary(S1, { mark: markOf(3), openIds: ['q1'] }));
+    const anew = markOf(1, 0, 'b'.repeat(32));
+    l.change(S1, summary(S1, { mark: anew, openIds: [] }));
+    expect(l.words()[S1]).toEqual({ mark: anew, open: [], heard: [] });
+  });
+
   it('becomes nothing open, at its last mark, once the feed no longer lists the session', () => {
     const l = lab();
     l.snapshot(summary(S1, { mark: markOf(3), openIds: ['q1'] }), summary(S2, { mark: markOf(5), openIds: ['q2'] }));

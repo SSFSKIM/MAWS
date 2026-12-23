@@ -130,8 +130,6 @@ export function hubUnavailable(connection: StoreConnection): string | null {
 }
 
 const NO_ITEMS: readonly never[] = [];
-/** Lines of this window's Sends, as the memory's acts name them. */
-const linesMine = (memory: SheetMemory): ReadonlySet<string> => new Set(memory.acts.map((act) => act.key));
 
 export type StoreMount = Omit<StoreSessionSheetProps, 'memory' | 'onMemory' | 'focus' | 'density' | 'pinNotes' | 'inView'>;
 
@@ -176,14 +174,16 @@ export function useStoreSheet(appSessionId: AppSessionId, key: string | null, li
   }, [record, copied, machine, entry, now, items, link, connection, live]);
 }
 
-/** What the link's sheet of `key` is given of the store: this window's presses still under way there, and the questions the
+/** What the link's sheet of `key` is given of the store: this device's presses still under way there, whichever
+ * window or run of the app made them, with those this window's memory still holds an act of; and the questions the
  * copy lists, whose drafts are kept until the link has read the sheet again. */
 export function useCarried(key: string | null, memory: SheetMemory): { carried?: { presses: readonly StorePress<SheetLine>[]; mac: string }; elsewhere?: ReadonlySet<string> } {
   const copied = useCopied(key);
   const all = useSyncExternalStore(otherMacs.subscribe, () => pressesNow(key));
   return useMemo(() => {
-    const mine = linesMine(memory);
-    const presses = all === null ? [] : all.presses.filter((press) => press.lines?.some((line) => mine.has(line.key)) === true);
+    const lines = new Set(memory.acts.map((act) => act.key));
+    const names = new Set(memory.acts.map((act) => act.press));
+    const presses = all === null ? [] : all.presses.filter((press) => press.mine === true || names.has(press.key) || press.lines?.some((line) => lines.has(line.key)) === true);
     return { ...(presses.length > 0 && { carried: { presses, mac: all!.name } }), ...(copied !== null && { elsewhere: new Set(copied.sheet.model.open.map((question) => question.id)) }) };
   }, [copied, all, memory]);
 }

@@ -26,7 +26,7 @@ import { copiedQuestions, questionsNamed } from '@shared/attention/copied';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import type { StorePress } from '@shared/store-host/host';
 import { StoreClient, StoreRefused } from '@shared/store-client/client';
-import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS } from '@shared/store-client/copy';
+import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS, type CopiedPress } from '@shared/store-client/copy';
 import type { KindStanding } from '@shared/store-client/parts';
 import { pressing, refusalWords, type PressAct, type Pressing } from '@shared/store-client/press';
 import type { StoreChange, StoreConnection, StoreHeld, StorePressed, StoreUntold, WindowMachine } from '@shared/store-client/window';
@@ -343,7 +343,7 @@ class Run {
     const { machine, kind, record, lines } = act;
     const name = this.copy.machines().find((m) => m.ref === machine)?.name ?? machine;
     try {
-      await this.file.add({ press, machine, name, kind, record, title: titleOf(kind, this.record(machine, kind, record), lines), lines, at: new Date(this.now()).toISOString() });
+      await this.file.add({ press, machine, name, kind, record, title: titleOf(kind, this.record(machine, kind, record), lines), lines, at: new Date(this.now()).toISOString(), ...(act.tried && { tried: true as const }) });
     } catch (error) {
       this.deps.log(`an act could not be kept: ${(error as Error).message}`);
       throw new Error('This Mac could not keep a note of the act: nothing was sent.', { cause: error });
@@ -482,12 +482,19 @@ class Run {
   // ---- What a window reads -------------------------------------------------------------------------------------------
 
   machines(): WindowMachine[] {
+    const acts = new Map(this.file.acts().map((act) => [act.press, act]));
+    /** The copy's presses, a sheet's that are of this device's kept acts said to be so, with their lines. */
+    const pressesOf = (ref: string, kind: string): CopiedPress[] =>
+      this.copy.presses(ref, kind).map((press) => {
+        const act = kind === STORE_KINDS.question ? acts.get(press.key) : undefined;
+        return act === undefined || act.machine !== ref ? press : { ...press, lines: press.lines ?? act.lines, mine: true, ...(act.tried && { tried: true as const }) };
+      });
     return this.copy.machines().flatMap((machine) => {
       if (!machine.store) return [];
       const { ref, name, store, heard, silent, indexed } = machine;
       const kinds = machine.kinds.map((entry) => {
         const { kind } = entry;
-        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: this.copy.presses(ref, kind) };
+        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: pressesOf(ref, kind) };
       });
       return [{ ref, name, store, heard, silent, indexed, kinds }];
     });

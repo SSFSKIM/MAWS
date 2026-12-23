@@ -47,12 +47,12 @@ function Window({ scene, door, host, presses, memory: first }: { scene: Scene; d
 const pick = (question: SheetQuestion): QuestionDraft => ({ revision: question.revision, picks: [question.options[0]!.label], text: '', images: [] });
 const drafted = (...questions: SheetQuestion[]): SheetMemory => ({ ...EMPTY_MEMORY, drafts: new Map(questions.map((question) => [question.id, pick(question)])) });
 
-function mount(scene: Scene, options: { memory: SheetMemory; send?: (session: string, lines: SheetLine[]) => Promise<SheetPutResult>; host?: FixtureStoreSheetHost }) {
+function mount(scene: Scene, options: { memory: SheetMemory; send?: (session: string, lines: SheetLine[]) => Promise<SheetPutResult>; host?: FixtureStoreSheetHost; tried?: true }) {
   let at = scene;
   let erased = false;
   const door = fixtureHost({ send: options.send });
   const host = options.host ?? storeSheetHost({ by: 'maws' });
-  const surface = () => <Window scene={at} door={door} host={host} presses={erased ? [] : host.fixture.presses} memory={options.memory} />;
+  const surface = () => <Window scene={at} door={door} host={host} presses={erased ? [] : options.tried ? host.fixture.presses.map((press) => ({ ...press, tried: true as const })) : host.fixture.presses} memory={options.memory} />;
   const view = render(surface());
   const settle = async () => {
     await act(async () => {});
@@ -158,6 +158,21 @@ describe('a Send the link never confirmed, met by the store', () => {
     expect(within(document.body).getByRole('button', { name: 'Send 1 answer' })).toHaveProperty('disabled', false);
   });
 
+  it('taken back in a window that made none of it, also withdraws the first try, by what was kept with the press', async () => {
+    const at = mount(both, { memory: drafted(CLASH), send: LOST });
+    await at.press(document.body, 'Send 1 answer');
+    await at.to({ road: 'store' });
+    await at.press(document.body, SHEET_WORDS.sendAgain);
+    expect(at.host.pressed[0]).toMatchObject({ tried: true });
+    const first = at.door.sent[0]!.lines[0]!;
+    cleanup();
+    const host = storeSheetHost({ by: 'maws' });
+    host.fixture.summary({ key: 'press-kept', kind: 'question', record: TWO.session, recorded: new Date().toISOString(), state: 'waiting', parts: 0 }, at.host.pressed[0]!.lines);
+    const other = mount({ ...both, road: 'store' }, { memory: EMPTY_MEMORY, host, tried: true }); // as main tells of its kept act
+    await other.press(cardOf('q4'), SHEET_WORDS.takeBack);
+    expect(host.pressed.map((entry) => entry.lines.map(({ kind, target }) => ({ kind, target })))).toEqual([[{ kind: 'retract', target: first.key }]]);
+  });
+
   it('a Send begun by the store and taken back sends no second press', async () => {
     const at = mount({ ...both, road: 'store' }, { memory: drafted(CLASH) });
     await at.press(document.body, 'Send 1 answer');
@@ -227,6 +242,23 @@ describe('a Send begun by the store, once the sheet is the link’s again', () =
     expect(has(document.body, SHEET_WORDS.sendAgain)).toBe(false);
     expect(within(cardOf('q4')).getByRole('button', { name: SHEET_WORDS.takeBack })).toBeTruthy();
     expect(at.door.sent).toEqual([]);
+  });
+});
+
+describe('a Send over the link that its host sent through the hub', () => {
+  it('is waited for as its press: not offered again until the hub shows it, then drawn as it stands, and free once the hub says no more', async () => {
+    const host = storeSheetHost({ by: 'maws' });
+    const at = mount(both, { memory: drafted(CLASH), host, send: (_session, lines) => Promise.resolve({ ...queuedResult(lines), press: 'press-picture' }) });
+    await at.press(document.body, 'Send 1 answer');
+    expect(kept.memory.acts).toMatchObject([{ press: 'press-picture', stored: true }]);
+    expect(has(document.body, 'Send 1 answer')).toBe(false);
+    const { lines } = at.door.sent[0]!;
+    host.fixture.summary({ key: 'press-picture', kind: 'question', record: TWO.session, recorded: new Date().toISOString(), state: 'handed', parts: 0 }, lines);
+    await at.settle();
+    expect(within(cardOf('q4')).getByText(W.handedTo('studio'))).toBeTruthy();
+    at.forget();
+    await at.settle();
+    expect(has(document.body, 'Send 1 answer')).toBe(true); // its words are in their field, and nothing holds the card
   });
 });
 

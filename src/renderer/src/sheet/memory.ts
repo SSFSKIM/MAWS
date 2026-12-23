@@ -476,7 +476,7 @@ const keysIn = (model: SheetModel): Set<string> =>
  * field, as any press that ended with nothing appended does, and the rest is the door's `reconcile`.
  */
 export function reconcileLink(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, elsewhere?: ReadonlySet<string>): SheetMemory {
-  const carried = presses.length === 0 ? memory : endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac);
+  const carried = endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac);
   return reconcile(carryHold(carried, model, null), model, undefined, elsewhere);
 }
 
@@ -495,9 +495,10 @@ export function recallSend(memory: SheetMemory, lines: readonly SheetLine[], sen
   return acts.length === 0 ? memory : { ...memory, acts: [...memory.acts, ...acts] };
 }
 
-/** The lines a Take back of a press must withdraw beside it: its answers and dismissals tried over a link before. */
-export const triedLines = (memory: SheetMemory, press: Pick<StorePress<SheetLine>, 'lines'>): string[] =>
-  (press.lines ?? []).flatMap((line) => (line.kind !== 'retract' && memory.acts.some((act) => act.key === line.key && act.tried === true) ? [line.key] : []));
+/** The lines a Take back of a press must withdraw beside it: its answers and dismissals tried over a link before, by this
+ * memory or, for a press of another window or run of the app, by what was kept with the press. */
+export const triedLines = (memory: SheetMemory, press: Pick<StorePress<SheetLine>, 'lines' | 'tried'>): string[] =>
+  (press.lines ?? []).flatMap((line) => (line.kind !== 'retract' && (press.tried === true || memory.acts.some((act) => act.key === line.key && act.tried === true)) ? [line.key] : []));
 
 /** The person closed a note on a store's sheet: as `closeNote`, and its key is not noted again for the page's life. */
 export const closeStoreNote = (memory: SheetMemory, key: string): SheetMemory => ({ ...closeNote(memory, key), folded: new Set(memory.folded).add(key) });

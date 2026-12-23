@@ -43,7 +43,7 @@ import type { PartCopy, Pressed, StoreMachine, StorePress } from '@shared/store-
 import { CardButton } from '../request-card/controls';
 import { NamedGlyph } from '../ui/glyph';
 import { SHEET_WORDS } from './copy';
-import type { SheetHost, StoreSheetHost } from './host';
+import type { SheetHost, SheetSendResult, StoreSheetHost } from './host';
 import { CloseIcon } from './icons';
 import { attach, carryHold, closeNote, closeStoreNote, editDraft, letGoLost, putOfPressed, reconcileLink, reconcileStore, settle, startSend, triedLines, type SentAct, type SheetMemory } from './memory';
 import { isKnown, launchHeld, newAttempt, prepare } from './attempts';
@@ -175,10 +175,10 @@ export function SessionSheet(props: SessionSheetProps) {
     if (heldAttempt !== null) launchHeld(heldAttempt);
   }, [heldAttempt]);
   // A question an act of this surface is out on, which its card waits for: on a store's host only while the Send holds
-  // the slot, or its host answered with a press the presses do not show yet, since its press then stands over the card,
-  // which offers its own acts
+  // the slot, or (on a door's too, H8) its host answered with a press the presses do not show yet, since its press then
+  // stands over the card, which offers its own acts
   const holding = new Set(held?.lines.map((line) => line.key) ?? []);
-  const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending' && (holding.has(act.key) || (door !== null ? act.stored !== true : act.press !== undefined))).map((act) => act.id));
+  const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending' && (holding.has(act.key) || act.press !== undefined || (door !== null && act.stored !== true))).map((act) => act.id));
   const sendable = new Map([...memory.drafts].filter(([id]) => !awaiting.has(id)));
   // A question a press stands over (H7) is left out of Send as a too-large one is: its draft is kept, uncounted, unsent
   const skip = pressed === null ? tooLarge.questions : new Set([...tooLarge.questions, ...model.open.filter((question) => standsOver(pressed.get(question.id))).map((question) => question.id)]);
@@ -193,10 +193,10 @@ export function SessionSheet(props: SessionSheetProps) {
   // refused put, its drafts kept, never a failed one offered again, whose retry would sign a new press over what is drawn
   // then
   // H8: one tried over the link before and not taken by the hub stays held, keys and all, since it may be in the record
-  const put = (lines: SheetLine[], carried: { press: string | null }, tried: boolean): Promise<SheetPutResult> => {
+  const put = (lines: SheetLine[], carried: { press: string | null }, tried: boolean): Promise<SheetSendResult> => {
     if (stored === null) return door!.send(model.session, lines);
     // a press that throws before it returns reads as one that rejects
-    return new Promise<Pressed>((resolve) => resolve(stored.host.press(model.session, lines, stored.shown))).then(
+    return new Promise<Pressed>((resolve) => resolve(tried ? stored.host.press(model.session, lines, stored.shown, true) : stored.host.press(model.session, lines, stored.shown))).then(
       (pressed) => {
         if (pressed.sent !== 'no') carried.press = pressed.press;
         const result = putOfPressed(lines, pressed);
@@ -216,7 +216,7 @@ export function SessionSheet(props: SessionSheetProps) {
     const now = clock();
     const carried = { press: null as string | null };
     const tried = over !== null && door === null;
-    prepare(attempt, scope, () => put([...lines], carried, tried), (result) => land((current) => settle(current, attempt, result, carried.press)));
+    prepare(attempt, scope, () => put([...lines], carried, tried), (result) => land((current) => settle(current, attempt, result, carried.press ?? result.press ?? null)));
     land((current) => (over !== null && current.sending?.state === 'sending' && isKnown(over) ? current : startSend(current, lines, now, attempt, { drafts, over, targets, tried })));
   };
   const free = held === null;

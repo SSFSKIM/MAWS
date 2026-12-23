@@ -66,10 +66,10 @@ export function storeSheetHost(deps: SheetHostDeps): StoreSheetHost {
         return { ok: false, why: refusalWords(error) };
       }
     },
-    async press(session, lines, shown) {
+    async press(session, lines, shown, tried) {
       const signed = pressLinesOf(lines, shown);
       if (signed === null) return { sent: 'no', message: 'A question this answers is no longer as it was shown. Nothing was sent.' };
-      return acts.press(questionPress(machine, session, signed, shown));
+      return acts.press({ ...questionPress(machine, session, signed, shown), ...(tried && { tried: true as const }) });
     },
     again: (press) => acts.again(press),
     cancel: (press) => void acts.cancelPress(machine, press).catch((error: unknown) => deps.log(`cancelling ${press}`, error)),

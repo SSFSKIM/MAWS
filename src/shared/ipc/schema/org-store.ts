@@ -27,6 +27,7 @@ export const StoreActSchema = z.strictObject({
   bound: z.record(z.string(), z.unknown()).nullable(),
   lines: z.array(z.looseObject({ key: z.string().min(1) })).min(1),
   bytes: z.array(Sha256),
+  tried: z.literal(true).optional(), // its answers were first tried over the Mac's link: a Take back must withdraw those too
 });
 
 const PressedSchema = z.discriminatedUnion('sent', [

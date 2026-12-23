@@ -201,6 +201,8 @@ type Feed = {
    * after a channel with no feed), and whenever no feed follows, the streams' items are.
    */
   fed: boolean;
+  /** H8: a snapshot came since the link last came up. */
+  heard: boolean;
   /** The UX wave, U9: the phase's inputs as the roster has them: the link's state, when it entered it, its `up`s in this run. */
   state: LinkState | null;
   since: number;
@@ -257,8 +259,10 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
   const effective = (machine: MachineRef, feed: Feed) => (feed.fed ? feed.sessions : streamSessions(machine));
   let waits: StoreWaits | null = null;
   let offWaits = () => {};
+  /** H8: the link stands and has said since it came up what waits, or its channel has no feed to say it. */
+  const spoke = (feed: Feed): boolean => feed.link.state() === 'up' && (feed.heard || (feed.refusedOn !== null && feed.refusedOn === feed.link.peerCapabilities()));
   /** H8: what the machine's copy at the hub adds to what its link says; null for nothing. */
-  const over = (machine: MachineRef, feed: Feed): Waiting | null => waits?.over(machine, { greyed: feed.greyed, sessions: effective(machine, feed), unplaced: feed.fed ? feed.unplaced : [] }) ?? null;
+  const over = (machine: MachineRef, feed: Feed): Waiting | null => waits?.over(machine, { greyed: feed.greyed, up: spoke(feed), sessions: effective(machine, feed), unplaced: feed.fed ? feed.unplaced : [] }) ?? null;
   const viewOf = (machine: MachineRef, feed: Feed): RemoteMachineAttention => {
     const added = over(machine, feed);
     return {
@@ -385,6 +389,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     }
     feed.greyed = false;
     feed.fed = true;
+    feed.heard = true;
     place(machine, feed);
     sayAll(machine, feed);
     changed({ machine, kind: 'snapshot' });
@@ -505,6 +510,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     feed.state = state;
     feed.since = Date.now();
     if (state === 'up') feed.ups += 1;
+    feed.heard = false;
     if (feed.deadline !== null) clearTimeout(feed.deadline);
     feed.deadline = null;
     if (state === 'down' && !shownOffline(feed)) {
@@ -532,6 +538,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
       if (feed.said) sayStreams(machine, feed);
       changed({ machine, kind: 'greyed' });
     }
+    refresh(machine, feed); // H8: a press's minute counts from the link's return
   }
 
   function close(feed: Feed): void {
@@ -549,7 +556,7 @@ export function createRemoteAttention(deps: RemoteAttentionDeps): RemoteAttentio
     // the roster's count of the machine's `up`s is never reset (src/main/machines/manager.ts), so a link made again
     // carries the old one's: a machine that was up earlier in this run reconnects
     const feed: Feed = {
-      link, sub: null, timer: null, backoffMs: retryMs[0], refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false,
+      link, sub: null, timer: null, backoffMs: retryMs[0], refusedOn: null, sessions: was?.sessions ?? new Map(), greyed: was?.greyed ?? false, said: was?.said ?? false, added: was?.added ?? '', fed: was?.fed ?? false, heard: false,
       groups: was?.groups ?? new Map(), quiet: was?.quiet ?? new Map(), listed: was?.listed ?? false, unplaced: was?.unplaced ?? [], silent: was?.silent ?? NONE_SILENT,
       state: null, since: Date.now(), ups: was?.ups ?? 0, deadline: null, off: () => {},
     };

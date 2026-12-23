@@ -12,7 +12,7 @@ import { fixtureHost, type FixtureHostOptions, type RecordingHost } from './fixt
 
 export interface FixtureStoreSheetHost extends StoreSheetHost, Pick<RecordingHost, 'links' | 'bodies' | 'images' | 'frames' | 'frameAsks'> {
   readonly fixture: FixturePresses<SheetLine>; // the sheet's `presses` is `fixture.presses`
-  readonly pressed: { session: string; lines: SheetLine[]; shown: SheetShown }[]; // each Send handed to `press`, in order
+  readonly pressed: { session: string; lines: SheetLine[]; shown: SheetShown; tried?: true }[]; // each Send handed to `press`, in order
 }
 
 /** A store's host opens no file and no path, and holds no session (Z7's table for the sheet). `by` is what the machine
@@ -51,8 +51,8 @@ export function storeSheetHost(options: FixtureStoreSheetOptions = {}): FixtureS
         return Promise.resolve({ ok: true as const, path: `uploads/store-${hex(sha256Bytes(image.bytes))}.${EXTENSION[image.mediaType]}` });
       },
     }),
-    press: (session, lines, shown) => {
-      pressed.push({ session, lines, shown });
+    press: (session, lines, shown, tried) => {
+      pressed.push({ session, lines, shown, ...(tried && { tried: true as const }) });
       return fixture.press(session, lines);
     },
     again: (press) => fixture.again(press),

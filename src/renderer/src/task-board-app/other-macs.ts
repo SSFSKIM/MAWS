@@ -92,7 +92,7 @@ interface Controller {
   press(act: OtherAct): Promise<Pressed>;
   told(press: string): void;
 }
-export type OtherAct = { machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: string[] };
+export type OtherAct = { machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: string[]; tried?: true };
 let controller: Controller | null = null;
 /** Who reads more of the copy than the tasks drawn here: another Mac's question sheets (../tools/sheet/stored.ts). */
 const listeners = new Set<() => void>();
