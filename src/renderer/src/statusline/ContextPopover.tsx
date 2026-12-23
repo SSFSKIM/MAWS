@@ -12,7 +12,7 @@ import type { GetContextUsageResponse } from '@shared/wire/control';
 import { compactSession, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import { useLaneAContext } from '../stores/lane-a'; // P5 O9 M5
 import { useCommand } from '../ipc/query';
-import { FRESHNESS, useObservedFacts } from '../sessions/observed'; // P2-A
+import { FRESHNESS, useRestingContext } from '../sessions/observed'; // P2-A
 import { useSessionCatalog } from '../stores/catalog';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
@@ -69,7 +69,7 @@ export function ContextPopoverBody({ record, close }: { record: SessionRecord; c
   const live = useSessions((s) => s.engine.get(id)?.process === 'ready');
   const digest = useSessions((s) => s.digests.get(id)?.context ?? null);
   const usage = useCommand('session.getContextUsage', { appSessionId: id, detail: 'full' }, { enabled: live, staleTime: 10_000 });
-  const observed = useObservedFacts(id, { enabled: !live }).facts?.contextUsage ?? null; // P2-A
+  const resting = useRestingContext(id, { enabled: !live, sampled: digest }); // P2-A
   const catalog = useSessionCatalog(live ? id : null);
   // P5 O9 M5: a terminal session driven through its bridge: the bridge's latest usage, and its compact control
   const controls = useSessionControls(id);
@@ -86,16 +86,17 @@ export function ContextPopoverBody({ record, close }: { record: SessionRecord; c
 
   const reading = (context: { percent: number; maxTokens: number }) => `${Math.round(context.percent)}% of ${tokens(context.maxTokens)} used`;
   let body;
-  if (driven) body = drivenReading ? <Breakdown usage={drivenReading} /> : <p className="text-fg-muted">{drivenContext ? CONTEXT_POPOVER.used(tokens(drivenContext.totalTokens)) : FRESHNESS.notObserved}</p>; // P5 O9 M5
+  if (driven && drivenReading) body = <Breakdown usage={drivenReading} />; // P5 O9 M5
+  else if (driven && drivenContext) body = <p className="text-fg-muted">{CONTEXT_POPOVER.used(tokens(drivenContext.totalTokens))}</p>;
   else if (live && usage.data) body = <Breakdown usage={usage.data} />; // P2-A: a cached full read is a live view; dormant, the dated reading below
-  else if (!live && observed)
+  else if (!live && resting)
     body = (
       <>
-        <p className="text-fg-muted">{reading(observed.value)}</p>
-        <p className="text-ui-sm text-fg-muted">{FRESHNESS.lastReading(observed.at)}</p>
+        <p className="text-fg-muted">{resting.window ? reading(resting.window) : CONTEXT_POPOVER.used(tokens(resting.totalTokens))}</p>
+        {resting.at !== null && <p className="text-ui-sm text-fg-muted">{FRESHNESS.lastReading(resting.at)}</p>}
       </>
     );
-  else if (digest) body = <p className="text-fg-muted">{reading(digest)}</p>;
+  else if (live && digest) body = <p className="text-fg-muted">{reading(digest)}</p>;
   else body = <p className="text-fg-muted">{live ? 'Reading the context window…' : FRESHNESS.notObserved}</p>;
 
   return (

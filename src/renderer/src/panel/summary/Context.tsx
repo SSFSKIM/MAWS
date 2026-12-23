@@ -1,5 +1,5 @@
 import type { AppSessionId } from '@shared/graph/ids';
-import { FRESHNESS, useObservedFacts } from '../../sessions/observed';
+import { FRESHNESS, useRestingContext } from '../../sessions/observed';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
 import { useLaneAContext } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
@@ -24,24 +24,28 @@ export function Context({ appSessionId, directory, fold }: { appSessionId: AppSe
   // perf-under-load M7 (board 951): the samples hold still while the card is not shown, and are read once on return
   const live = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId)?.process === 'ready');
   const sampled = useWhileShown(sessionsStore, (s) => s.digests.get(appSessionId)?.context ?? null);
-  const observed = useObservedFacts(appSessionId, { enabled: !live }).facts?.contextUsage ?? null;
-  const usage = live ? sampled : (observed?.value ?? sampled);
+  const resting = useRestingContext(appSessionId, { enabled: !live, sampled });
   // a terminal session's is what its engine says through the bridge, as the composer's ring draws it (ContextRing.tsx); its
   // tokens alone while the window in force is not known
   const bridged = useLaneAContext(appSessionId);
   const driven = live ? null : bridged;
-  const figures = driven ? (driven.window ? { totalTokens: driven.totalTokens, ...driven.window } : null) : usage;
+  const said = driven ?? resting;
+  const figures = said ? (said.window ? { totalTokens: said.totalTokens, ...said.window } : null) : live ? sampled : null;
+  const at = driven ? null : (resting?.at ?? null);
   const hasComposer = useComposerStore((s) => !!s.focusTargets.get(appSessionId)?.openWidget);
   const detailsTip = hasComposer ? 'Context breakdown' : DETAILS_UNAVAILABLE;
   return (
     <FloatingCard title="Context" summary={figures ? `${Math.round(figures.percent)}%${live || driven ? '' : ' · last'}` : null} {...fold}>
-      {driven && !figures ? (
-        <p>{CONTEXT_POPOVER.used(num(driven.totalTokens))}</p>
+      {said && !figures ? (
+        <>
+          <p>{CONTEXT_POPOVER.used(num(said.totalTokens))}</p>
+          {at !== null && <p className="text-ui-sm text-fg-muted">{FRESHNESS.asOf(at)}</p>}
+        </>
       ) : figures ? (
         <>
           <p>{num(figures.totalTokens)} of {num(figures.maxTokens)} tokens</p>
           {figures.autoCompactThreshold !== null && <p className="text-ui-sm text-fg-muted">Autocompacts at {num(figures.autoCompactThreshold)} tokens</p>}
-          {!live && !driven && observed && <p className="text-ui-sm text-fg-muted">{FRESHNESS.asOf(observed.at)}</p>}
+          {at !== null && <p className="text-ui-sm text-fg-muted">{FRESHNESS.asOf(at)}</p>}
         </>
       ) : <p className="text-ui-sm text-fg-muted">{FRESHNESS.unknown}</p>}
       <div className="flex flex-wrap gap-1.5">

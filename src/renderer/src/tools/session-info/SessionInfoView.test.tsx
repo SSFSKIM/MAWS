@@ -372,6 +372,21 @@ describe('session info of a session with no live process', () => {
     expect(screen.queryByText('Not observed yet')).toBeNull();
   });
 
+  it('says what the transcript of a session MAWS never ran holds, and leaves out what no terminal reports', async () => {
+    offline();
+    const terminal = { ...record, holder: { kind: 'none' as const }, engineVersion: null };
+    useSessions.setState({ records: new Map([[READY, terminal]]), digests: new Map([[READY, digest(READY, { cost: { totalUsd: 4.5, sinceSeenUsd: 0 } })]]) });
+    const written = <T,>(value: T) => ({ value, at: ago(3 * 3_600_000), launchId: 'transcript' });
+    backend.script('session.observedFacts', () => facts({ launches: [], engineVersion: written('2.1.357'), model: written('claude-opus-5-6[1m]'), effort: written('high'), mode: written('plan') }));
+    mount(ctxOf(READY));
+    await waitFor(() => expect(valueOf('Mode')).toBe('Plan'));
+    unfold();
+    expect(['Version', 'Main', 'Effort', 'Cost'].map(valueOf)).toEqual(['2.1.357', 'Opus 5.6', 'High', '$4.50']);
+    expect(tipOf('Version')).toBe(`Last observed ${REL.ago(3, 'hour')}`);
+    expect(screen.queryAllByText('—')).toEqual([]);
+    expect(screen.queryByText('Process tree', { selector: 'dt' })).toBeNull();
+  });
+
   it('names the model and effort a terminal session reports, over what MAWS last observed', async () => {
     offline();
     useSessions.setState({ records: new Map([[READY, { ...record, holder: { kind: 'terminal', pid: 4711 } }]]) });

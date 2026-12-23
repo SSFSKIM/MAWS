@@ -119,6 +119,7 @@ export const INFO = {
   // Usage (P176: the context and the usage windows are the context ring's and the usage displays', not repeated here)
   pace: 'Pace', // W2: the usage popover's pace line, here since the status line is gone
   cost: 'Cost',
+  costRecorded: 'The total the session last wrote in its transcript',
   costLine: (total: string, since: string) => `${total} · ${since} new`, // T264
   // Hooks and MCP
   hooks: 'Hooks',

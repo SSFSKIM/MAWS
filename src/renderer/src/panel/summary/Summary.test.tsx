@@ -305,6 +305,31 @@ describe('floating session cards', () => {
     act(() => resetLaneAStore());
   });
 
+  it('reads a terminal session at rest from its transcript: its model, and its context with when, the tokens alone where the window is not known', async () => {
+    const at = new Date(Date.now() - 2 * 3_600_000 - 60_000).toISOString();
+    const fact = <T,>(value: T) => ({ value, at, launchId: 'transcript' });
+    const context = (maxTokens: number) => fact({ percent: maxTokens === 0 ? 0 : 20, totalTokens: 110_000, maxTokens, autoCompactThreshold: null });
+    let maxTokens = 550_000;
+    fake = fakeClient({
+      'session.observedFacts': () => ({ version: 1, appSessionId: MAIN.A, engineSessionId: null, writtenAt: at, source: 'journal', launches: [], engineVersion: fact('2.1.357'), model: fact('claude-opus-5-6[1m]'), effort: fact('high'), mode: null, outputStyle: null, plugins: null, contextUsage: context(maxTokens), complete: true }),
+      'git.watch': GIT, 'git.unwatch': undefined, 'layout.get': { value: null }, 'layout.set': undefined,
+    });
+    window.maws = preloadOf(fake);
+    const terminal = (updatedAt: string) => record(A, { projectId: P, holder: { kind: 'none' }, model: { requested: null, resolved: null }, effort: null, updatedAt });
+    act(() => useSessions.setState((s) => ({ engine: new Map(), digests: new Map(), records: new Map(s.records).set(A, terminal('2026-12-01T10:00:00.000Z')) })));
+    mount();
+    expect(await within(region('Environment')).findByText('Opus 5.6 High')).toBeTruthy();
+    await open('Context');
+    expect(within(region('Context')).getByText('110,000 of 550,000 tokens')).toBeTruthy();
+    expect(within(region('Context')).getByText(/^as of /)).toBeTruthy();
+    maxTokens = 0;
+    act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(A, terminal('2026-12-01T10:05:00.000Z')) }))); // the transcript grew
+    expect(await within(region('Context')).findByText('110,000 tokens used')).toBeTruthy();
+    act(() => applyLaneAState(A, laneAState(A, { model: 'claude-opus-5-6[1m]' }))); // a live bridge's word stands, or nothing does
+    expect(within(region('Context')).queryByText('110,000 tokens used')).toBeNull();
+    act(() => resetLaneAStore());
+  });
+
   // perf-under-load M7, review round 1 (board 951): a sample that arrives while the window is hidden draws on return
   it('holds the context figure still while the window is hidden, and draws the latest sample once shown again', async () => {
     const sample = (totalTokens: number) => digest(A, { context: { percent: (totalTokens / 200_000) * 100, totalTokens, maxTokens: 200_000, autoCompactThreshold: null } });

@@ -8,7 +8,7 @@
 import { Popover } from 'radix-ui';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { FRESHNESS, useObservedFacts } from '../../sessions/observed'; // P2-A
+import { FRESHNESS, useRestingContext } from '../../sessions/observed'; // P2-A
 import { ContextPopoverBody } from '../../statusline/ContextPopover';
 import { tokens } from '../../statusline/format';
 import { useLaneAContext } from '../../stores/lane-a'; // P5 O9 M5
@@ -27,7 +27,7 @@ type Context = { percent: number; maxTokens: number; autoCompactThreshold: numbe
 
 // The ring's words: the percent of the window in force, as the engine's `/context` counts it (its window is where
 // auto-compact makes it end, not the most the model can hold), and whether the autocompact threshold is reached. `used`:
-// a terminal session's tokens, said alone while the window is not known.
+// the tokens, said alone while the window is not known.
 export function contextRingOf(context: Context | null, used: number | null = null): { percent: number | null; near: boolean; label: string } {
   if (!context && used !== null) return { percent: null, near: false, label: `Context window · ${tokens(used)} tokens used` };
   if (!context) return { percent: null, near: false, label: 'Context window · no reading yet' };
@@ -48,13 +48,13 @@ function Ring({ record }: { record: SessionRecord }) {
   const live = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId)?.process === 'ready');
   // P2-A: not live, the last reading the host kept, dated. It is never older than the digest's sample (the recorder
   // writes every sample the digest folds), which carries no time; the digest's stands only when the host kept none.
-  const { facts } = useObservedFacts(appSessionId, { enabled: !live });
-  const observed = live ? null : (facts?.contextUsage ?? null);
+  const resting = useRestingContext(appSessionId, { enabled: !live, sampled });
   const [open, setOpen] = useOpenWhileShown();
   const driven = useLaneAContext(appSessionId); // P5 O9 M5
-  const shown = live ? null : driven;
-  const ring = shown ? contextRingOf(shown.window, shown.totalTokens) : contextRingOf(observed?.value ?? sampled);
-  const label = observed && !shown ? `${ring.label} · ${FRESHNESS.lastReading(observed.at)}` : ring.label;
+  const shown = live ? null : (driven ?? resting);
+  const ring = shown ? contextRingOf(shown.window, shown.totalTokens) : contextRingOf(live ? sampled : null);
+  const at = live || driven ? null : (resting?.at ?? null);
+  const label = at !== null ? `${ring.label} · ${FRESHNESS.lastReading(at)}` : ring.label;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
       {/* board ticket 815: the ring's words are its name and its tooltip, which keyboard focus opens */}
