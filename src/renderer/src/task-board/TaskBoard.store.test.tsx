@@ -164,7 +164,7 @@ describe('a waiting press (S5, S6; clause 4)', () => {
     expect(taskMemory(kept.get(), taskKey(STUDIO.ref, 't7')).pending).toBeNull();
     const line = card().querySelector('[data-task-press-is="open"]') as HTMLElement;
     expect(line.textContent).toContain('paid it');
-    expect(rowOf('t7', STUDIO)!.querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting for studio');
+    expect(rowOf('t7', STUDIO)!.querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting');
     expect(openCount()).toBe('Open1');
     expect(button('Done')).toBeNull();
   });

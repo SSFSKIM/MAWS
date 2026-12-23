@@ -136,7 +136,7 @@ const step = (page: Page, name: string) => page.evaluate((named) => window.h7.st
 /** Back to the list with no card chosen, as a surface's Back does on a narrow board. */
 const toList = (page: Page) => page.evaluate(() => window.h7.list());
 
-/** Every part of the rows' second lines that stands whole or not at all (the age, the session's state word, a waiting
+/** Every part of the rows' second lines that stands whole or not at all (the age, the session's state word, an applied
  *  row's Mac part) stands whole inside its line box, on the line's baseline, or out of view below it, never cut. */
 async function wholes(page: Page): Promise<void> {
   const drawn = await page.locator('[data-task-whole]').evaluateAll((parts) =>
@@ -153,28 +153,23 @@ async function wholes(page: Page): Promise<void> {
   expect(drawn, 'no part that stands whole is cut or off the line').toEqual([]);
 }
 
-/** A waiting row's words stand inside the row with the dates after them: "Sent · waiting" never cut, and the
- *  words' Mac part ("for ‹Mac›") whole or left out whole (ux-wave). Answers whether that part is shown. */
-const standsWhole = async (waiting: Locator, words: string): Promise<boolean> => {
-  await expect(waiting.locator('[data-task-age]')).toHaveText(words);
+/** A waiting row's words stand inside the row with the dates after them: "Sent · waiting" never cut. The row names its Mac
+ *  already, so its words do not (H8). */
+const standsWhole = async (waiting: Locator): Promise<void> => {
+  await expect(waiting.locator('[data-task-age]')).toHaveText('Sent · waiting');
   const drawn = await waiting.evaluate((element) => {
     const box = element.getBoundingClientRect();
     const within = (rect: DOMRect) => rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5;
     const room = element.querySelector('[data-task-line]')!.getBoundingClientRect();
     const lead = element.querySelector('[data-task-awaiting-lead]')!;
-    const mac = element.querySelector('[data-task-awaiting-mac]')!.getBoundingClientRect();
     const due = element.querySelector('[data-task-due]');
     return {
       lead: within(lead.getBoundingClientRect()) && lead.getBoundingClientRect().top < room.bottom - 0.5 && lead.getBoundingClientRect().right <= room.right + 0.5,
       due: due === null || within(due.getBoundingClientRect()),
-      macShown: mac.top < room.bottom - 0.5,
-      macWhole: mac.top >= room.bottom - 0.5 || (mac.right <= room.right + 0.5 && within(mac)),
     };
   });
   expect(drawn.lead, '"Sent · waiting" stands whole inside the row').toBe(true);
   expect(drawn.due, 'the due date stands inside the row').toBe(true);
-  expect(drawn.macWhole, 'the words\' Mac part is whole or out of view').toBe(true);
-  return drawn.macShown;
 };
 
 for (const width of ['wide', 'narrow'] as const) {
@@ -200,8 +195,7 @@ for (const width of ['wide', 'narrow'] as const) {
     await expect(waiting).toHaveAttribute('data-task-waiting', /.*/);
     await expect(waiting.locator('[data-task-mac]')).toHaveText('work-macbook-pro · ');
     await expect(waiting.locator('[data-task-due]')).toHaveText(/^due Jan 5/);
-    const named = await standsWhole(waiting, 'Sent · waiting for work-macbook-pro');
-    if (wide) expect(named, 'in the 340 px list the words’ Mac part gives way').toBe(false);
+    await standsWhole(waiting);
     await wholes(page);
 
     // on Later, an applied Done on a deferred task with a due date and a day: the words' lead and tail and both dates
