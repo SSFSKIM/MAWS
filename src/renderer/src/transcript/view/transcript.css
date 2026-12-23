@@ -1037,7 +1037,7 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-dot[data-state="needs"] { border: 1.5px solid var(--warning); background: linear-gradient(90deg, var(--warning) 50%, transparent 50%); width: 9px; height: 9px; }
 .transcript-dot[data-state="bad"] { background: var(--danger); }
 .transcript-dot[data-state="off"] { background: none; box-shadow: inset 0 0 0 1.5px var(--fg-faint); }
-.transcript-dot[data-state="unknown"] { visibility: hidden; }
+.transcript-dot[data-state="unknown"] { background: none; }
 .transcript-peer-toggle { margin-top: 0; font-size: var(--text-ui-sm); }
 /* Reply at the line's end on hover or focus, and while its composer is open (U3, O-12) */
 .transcript-peer-reply { flex: none; margin-top: 0; font-size: var(--text-ui-sm); } /* on pointing or focus: the word cut's rules below */
