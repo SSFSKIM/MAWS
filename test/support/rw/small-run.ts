@@ -14,6 +14,7 @@ import { hardware, outputDigest, type Hardware } from './paired.ts';
 import { smallHeaderSchema } from './run.ts';
 import { smallRoster, smallVersion } from './scenarios.ts';
 import { slotEnd, unclaimed } from './small.ts';
+import { verifyPin } from './x2.ts';
 
 // e2e/rw.slot.ts gives a slot 15 minutes; the rest is for Playwright to end it and what it started.
 export const slotMinutes = 17;
@@ -53,7 +54,7 @@ export function runSlots(work:Work[],{minutes,run,say,now=()=>performance.now()}
   minutes:number;run:(item:Work)=>{line:string;fault:boolean;refused:boolean};say:(line:string)=>void;now?:()=>number;
 }) {
   const end=now()+minutes*60_000;
-  let faults=0;
+  let faults=0, row=0;
   for (const [i,item] of work.entries()) {
     if (now()+slotMinutes*60_000>end) {
       say('time limit: '+(work.length-i)+' slots of this call not started');
@@ -62,7 +63,12 @@ export function runSlots(work:Work[],{minutes,run,say,now=()=>performance.now()}
     const {line,fault,refused}=run(item);
     say(line);
     if (fault) faults++;
+    row=fault ? row+1 : 0;
     if (refused) break; // so would every later one be, and none has been used up
+    if (row===2) {
+      say('stopped: two harness faults in a row; '+(work.length-i-1)+' slots of this call not started');
+      break;
+    }
   }
   return faults;
 }
@@ -94,7 +100,9 @@ function main() {
   requireEvidence(dir && isAbsolute(dir) && !extra.length && Number.isInteger(rounds) && rounds>0 && minutes>0,
     'small-run.ts ABSOLUTE_DIR --rounds N --minutes M');
   mkdirSync(join(dir,'logs'),{recursive:true,mode:0o700});
-  const {RW_MAWS_PIN:harness='',RW_SMINOS_PIN:sminos='',RW_PRODUCT_PIN:product=harness,RW_PRODUCT_ROOT=root}=process.env;
+  const {RW_MAWS_PIN:harness='',RW_SMINOS_PIN:sminos='',RW_PRODUCT_PIN:product=harness,RW_PRODUCT_ROOT=root,RW_SMINOS_ROOT=''}=process.env;
+  // As every slot checks them after its claim, when a refusal has used the slot up.
+  for (const [tree,pin] of [[root,harness],[RW_PRODUCT_ROOT,product],[RW_SMINOS_ROOT,sminos]]) verifyPin(resolve(tree),pin);
   const {collection}=stage(dir,{harness,product,sminos},hardware(outputDigest(resolve(RW_PRODUCT_ROOT))));
   const work=owed(dir,collection,rounds);
   console.log(`one Mac, simulated network: ${work.length} slots to run`);

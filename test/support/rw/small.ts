@@ -1,7 +1,7 @@
 // The small baseline: which slots, in what order, and what they say. Clocks, claims, load windows and
 // attempt validity are X1's own (evidence.ts, rig-attestation.ts); there is no local control, so no excess
 // or target is judged here. small-run.ts runs the slots on one Mac.
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { attest, matchClaim, opened, pathOf, readRig, save, sidecar, slot } from './collection.ts';
 import { readAttempt, requireEvidence, type Attempt } from './evidence.ts';
 import { smallHeaderSchema } from './run.ts';
@@ -35,7 +35,11 @@ export function smallWitness(dir:string,s:ReturnType<typeof slot>) {
   let failed=false;
   return {
     slot:{
-      started(){ facts.started=true; },
+      // On disk before the action, so a slot killed in its setup is not taken for one whose outcome was lost.
+      started(){
+        facts.started=true;
+        writeFileSync(sidecar(dir,s),JSON.stringify({...read(sidecar(dir,s)) as object,...facts}));
+      },
       witnessed(trials:{outcome:string;[more:string]:unknown}[],route:string|null){
         save(dir,s,trials);
         failed=trials.some(t=>t.outcome!=='ok');

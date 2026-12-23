@@ -264,8 +264,8 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       let remaining = stream.length;
       for (const [i,item] of stream.entries()) {
         item.onStart(() => {
+          const probe = sample?.() ?? {path:cell.path,ageMs:0,rtt:[]}; // a stale one is refused before the action
           slot.started?.();
-          const probe = sample?.() ?? {path:cell.path,ageMs:0,rtt:[]};
           calibration.set(item.barrier,{...probe,barrier:item.barrier});
           bulk?.trigger();
           if (subject) origin ??= meter();

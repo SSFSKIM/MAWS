@@ -65,7 +65,7 @@ test('RW1 native slot',async () => {
     ...small?.slot,
   };
   const lifecycle = entry.cell.protocol==='machine' && entry.cell.scene.id!=='machine/upload';
-  writeFileSync(metadata,JSON.stringify({claim,valid:false}),{flag:'wx',mode:0o600});
+  writeFileSync(metadata,JSON.stringify({claim,valid:false,...small?.facts()}),{flag:'wx',mode:0o600});
   let completed = false;
   try {
     try {

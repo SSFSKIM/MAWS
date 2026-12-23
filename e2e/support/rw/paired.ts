@@ -281,9 +281,10 @@ export async function runPaired(slot:Slot,driver:Driver,admitted:ReturnType<type
     await ready(app,m,route);
     for (const [i,item] of stream.entries()) {
       item.onStart(() => {
+        const probe = sample(); // a stale one is refused before the action
         slot.started?.();
         bulk?.trigger();
-        probes[i] = {...sample(),barrier:item.barrier};
+        probes[i] = {...probe,barrier:item.barrier};
         origin ??= snapshot();
         wire.start(i);
       });

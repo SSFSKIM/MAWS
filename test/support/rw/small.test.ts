@@ -172,6 +172,7 @@ test('a started action whose route or recovery failed is a failure charged at 60
   const dir=staged(), key='A/short-drop:macos/direct/quick';
   record(dir,key,0);
   const s=slot(collection,key,1);
+  writeFileSync(sidecar(dir,s),'{}');
   // The writer: the attempt is on disk before anything after it can throw.
   const witness=smallWitness(dir,s);
   expect(witness.failed()).toBe(false);
@@ -197,10 +198,22 @@ test('a started action whose route or recovery failed is a failure charged at 60
   expect(()=>smallReport(dir,header)).toThrow(/route/);
 });
 
+test('the action is on record as started before anything can kill the slot, and as not started until then', () => {
+  const dir=staged(isolated), key='A/stop:macos/relay/quick';
+  const s=slot(collection,key,0), claim=admission(s,isolated,'isolated',pins,readRig(dir,isolated));
+  const cell=()=>smallReport(dir,isolated).cells.find(c=>c.key===key)!;
+  const witness=smallWitness(dir,s);
+  writeFileSync(sidecar(dir,s),JSON.stringify({claim,valid:false,...witness.facts()}));
+  expect(cell()).toMatchObject({withheld:[],invalid:[{started:false}]});
+  witness.slot.started();
+  expect(cell()).toMatchObject({withheld:[0],invalid:[{started:true}]});
+});
+
 test('a timeout or failure whose teardown also failed still counts; a success with a failed teardown does not', () => {
   const dir=staged(), key='B/send:macos/direct/quick';
   for (const [ordinal,outcome,kept] of [[0,'timeout',true],[1,'failed',true],[2,'ok',false]] as const) {
     const s=slot(collection,key,ordinal), witness=smallWitness(dir,s);
+    writeFileSync(sidecar(dir,s),'{}');
     witness.slot.started();
     witness.slot.witnessed([{...trial(s.cell,ordinal,outcome==='timeout' ? 60_000 : 900),outcome}],null);
     expect(witness.failed()).toBe(kept);
@@ -367,6 +380,11 @@ test('no slot starts that the time left cannot finish, and only a harness fault 
   ran.length=0;
   expect(runSlots(work,{minutes:600,now:()=>now,say:()=>{},run:run([good,{fault:true},good,good,good,good])})).toBe(1);
   expect(ran).toHaveLength(6);
+  // Two in a row are the rig's, and each one uses up its slot.
+  ran.length=0;
+  expect(runSlots(work,{minutes:600,now:()=>now,say:line=>said.push(line),run:run([{fault:true},good,{fault:true},{fault:true},good,good])})).toBe(3);
+  expect(ran).toHaveLength(4);
+  expect(said.at(-1)).toMatch(/two harness faults in a row.*2/);
   // Refused before its claim: every later slot would be, and none has been used up.
   ran.length=0;
   expect(runSlots(work,{minutes:600,now:()=>now,say:()=>{},run:run([good,{fault:true,refused:true}])})).toBe(1);

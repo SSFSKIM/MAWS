@@ -494,7 +494,7 @@ Elsewhere, `scripts/rw-small.sh <dir> --rounds <n> --minutes <n>` runs the same 
 - **Load.** The one Mac's quiet admission and Rule B window decide each slot, with the app, the host and the 20
   sessions all on it.
 - **Exit.** 0 when the rounds are done, or when the time left is under the 17 minutes one slot may take; 1 when a
-  slot was the harness's fault, neither a result nor a loaded Mac; 2 when it could not start. Each slot's Playwright
+  slot was the harness's fault, neither a result nor a loaded Mac (two in a row end the call, as each uses up a slot); 2 when it could not start. Each slot's Playwright
   output is in `evidence/logs`, private as the rest.
 
 **Quiet admission is per slot.** One admission cannot cover a run of slots under the current rules, even
