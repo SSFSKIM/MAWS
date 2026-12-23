@@ -16,9 +16,18 @@
 //   home its launch does not name running on it, MAWS #1131);
 // - sminos could not be looked for (the locator failed): it stays running.
 //
+// The idle release first reads what sminos holds (`$SMINOS_HOME/released/held.json`, in the home the command runs under):
+// a session it still lists a message for was started for that message and has not been given it yet, so it stays running,
+// `release` not called and its mark as it was. Stopped there, it would be started for the same message again, and the
+// held reader starts one only so often (../services/sessions/held-reader.ts): the message would then wait for something
+// else to run the session. Nothing is read where the engine said it loaded no sminos, which could never be given the
+// message; a listing that is absent or cannot be read keeps nothing.
+//
 // A stopped session sminos cannot hold for is the failure the owner ruled out, so the idle release keeps the row and
-// asks once more an idle time later (process-table.ts `idleDue`). The memory budget's stop asks the same way and stops
-// whatever the answer, its bound being hard (process-table.ts `budgetDue`).
+// asks once more an idle time later (process-table.ts `idleDue`). The memory budget's stop does not read the listing: it
+// asks for the mark alone and stops whatever the answer, its bound being hard (process-table.ts `budgetDue`). It picks
+// the least recently used candidate and a start counts as use (budget.ts), so a session just started goes after the rest.
+import { readHeld } from '../services/sheet/held';
 import type { SminosCli } from '../services/sheet/door';
 import { callRelease, type ReleaseAnswer } from '../services/sheet/release';
 
@@ -38,7 +47,11 @@ export interface ReleaseVerdict {
   // was asked. A stop with no answer (no command found) is proof of nothing for an adopted engine whose home was not named
   answered: boolean;
   why: string | null; // what kept it from a mark, for the caller's log
+  awaiting?: true; // the idle release's: sminos lists a message for it, so `release` was not called
 }
+
+/** Which release asks: the idle one keeps a session that sminos lists a message for, the budget's does not look. */
+export type ReleaseCause = 'idle' | 'budget';
 
 type Cli = Pick<SminosCli, 'path' | 'env'>;
 
@@ -48,9 +61,9 @@ export interface ReleaseGateDeps {
 }
 
 /** The ask; never rejects. */
-export function releaseGate(deps: ReleaseGateDeps): (target: ReleaseTarget) => Promise<ReleaseVerdict> {
+export function releaseGate(deps: ReleaseGateDeps): (target: ReleaseTarget, cause: ReleaseCause) => Promise<ReleaseVerdict> {
   const call = deps.call ?? ((cli: Cli, session: string, end: boolean) => callRelease(cli, session, end));
-  return async (target) => {
+  return async (target, cause) => {
     const kept = (why: string, answered = false): ReleaseVerdict => ({ stop: false, marked: false, answered, why });
     let cli: Cli | null;
     try {
@@ -63,6 +76,11 @@ export function releaseGate(deps: ReleaseGateDeps): (target: ReleaseTarget) => P
       return { stop: true, marked: false, answered: false, why: null }; // no sminos anywhere it could have loaded one from: nothing to hold for
     }
     if (target.engineSessionId === null) return kept('it has no engine session id to tell sminos');
+    if (cause === 'idle' && target.sminosRoots?.length !== 0 && cli.env.SMINOS_HOME) {
+      const listed = await readHeld(cli.env.SMINOS_HOME).catch(() => null);
+      const waiting = (listed ?? []).filter((entry) => entry.session === target.engineSessionId).length;
+      if (waiting > 0) return { ...kept(`sminos still holds ${waiting} message${waiting === 1 ? '' : 's'} for it`), awaiting: true };
+    }
     const answer = await call(cli, target.engineSessionId, false).catch((): ReleaseAnswer => 'none');
     if (answer === 'done') return { stop: true, marked: true, answered: true, why: null };
     if (answer === 'unknown') return { stop: true, marked: false, answered: true, why: null };
