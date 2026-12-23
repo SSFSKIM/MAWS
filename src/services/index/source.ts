@@ -32,7 +32,7 @@ import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandInput, CommandName, CommandOutput, EventName, EventPayload } from '@shared/ipc/schema';
 import { SESSION_FACTS_CAPABILITY } from '@shared/host/socket-protocol';
-import { isTranscriptMissing, TRIAGE_MINOR, UNFOLLOW_KEEP_MINOR } from '@shared/ipc/schema/fs';
+import { isTranscriptMissing, UNFOLLOW_KEEP_MINOR } from '@shared/ipc/schema/fs';
 import type { HeldState } from '@shared/triage/facts';
 import type { Holder, TranscriptAttention, TranscriptSummary } from '@shared/wire/store';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
@@ -1442,7 +1442,8 @@ export class IndexSessionSource implements SessionSource {
   }
 
   private readsFacts(): boolean {
-    return this.reads(TRIAGE_MINOR) || this.host.peer?.('engine-host')?.capabilities.includes(SESSION_FACTS_CAPABILITY) === true;
+    const peer = this.host.peer?.('engine-host') ?? null; // null: as above
+    return peer === null || peer.capabilities.includes(SESSION_FACTS_CAPABILITY);
   }
 
   private async command<N extends CommandName>(name: N, input: CommandInput<N>): Promise<CommandOutput<N> | null> {

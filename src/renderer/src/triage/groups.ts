@@ -12,12 +12,17 @@ export type PlacementKey = keyof Placement;
 export const placementOf = ({ placed }: Listing): PlacementKey | null => (placed.place === 'none' ? null : placed.quiet ? 'quiet' : placed.place);
 
 export const isBlocked = ({ placed }: Listing): boolean => placed.why === 'blocked' || placed.why === 'error';
+/** What runs, the one last asked first; then the rest, the latest first. */
+export function atWork(a: Listing, b: Listing): number {
+  return Number(b.running) - Number(a.running) || (a.running ? b.askedAt - a.askedAt : b.activeAt - a.activeAt);
+}
 const LAST = Number.POSITIVE_INFINITY;
-// Needs attention: what waits for an answer, then what was said, the longest wait first. Working: what runs, then the
-// latest. Snoozed: the next to come back first. The rest: the latest first.
+// Needs attention: what waits for an answer, then what was said, the longest wait first. Working: what runs, by when the
+// person last asked it for something, then the latest at rest: the activity of what runs is always now, and an order by it
+// moves the rows every few seconds with nothing done. Snoozed: the next to come back first. The rest: the latest first.
 const ORDER: Record<PlacementKey, (a: Listing, b: Listing) => number> = {
   attention: (a, b) => Number(isBlocked(b)) - Number(isBlocked(a)) || (a.placed.since ?? 0) - (b.placed.since ?? 0),
-  working: (a, b) => Number(b.running) - Number(a.running) || b.activeAt - a.activeAt,
+  working: atWork,
   snoozed: (a, b) => (a.placed.wakesAt ?? LAST) - (b.placed.wakesAt ?? LAST) || b.activeAt - a.activeAt || 0,
   quiet: (a, b) => b.activeAt - a.activeAt,
   completed: (a, b) => b.activeAt - a.activeAt,
@@ -47,6 +52,11 @@ export function byProject(rows: readonly Listing[]): Group[] {
     else group.push(row);
   }
   return [...groups].map(([key, list]) => ({ key, rows: list }));
+}
+/** Working's: the project the person last asked for something first, so that none moves as its sessions start and stop. */
+export function workByProject(rows: readonly Listing[]): Group[] {
+  const asked = (group: Group) => Math.max(...group.rows.map((row) => row.askedAt));
+  return byProject(rows).sort((a, b) => asked(b) - asked(a) || (a.key < b.key ? -1 : 1));
 }
 
 export interface Counts { attention: number; working: number; running: number; snoozed: number; completed: number }

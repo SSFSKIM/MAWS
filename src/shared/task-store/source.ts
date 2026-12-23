@@ -23,9 +23,9 @@ export type TaskSource = {
   on(): Promise<boolean>;
   /** The wake switch, asked once; no spine. */
   wakes(): Promise<boolean>;
-  /** `boardStamp` of the store's file, the machine's local date and the wake switch; no spine. Null: no sminos home. */
+  /** `boardStamp` of the store's file, `receiptsStamp` of sminos's delivery receipts, the machine's local date and the wake switch; no spine. Null: no sminos home. */
   stamp(): Promise<string | null>;
-  /** The store's file as `boardStamp` words it, by a synchronous `stat`; null until the home is known. */
+  /** The store's file alone as `boardStamp` words it, by a synchronous `stat`; null until the home is known. */
   statNow(): string | null;
   /** The store's directory; no spine. Answers its stop. */
   watch(changed: () => void): () => void;

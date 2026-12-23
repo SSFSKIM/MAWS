@@ -27,7 +27,8 @@
 //
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, Interfaces §F, D12): the supplement names the
 // session's question tool, supplement 3 for MAWS's ask and 4 for the engine's own, read off the set the launch serves
-// (`spec.mawsTools`); a session's question tool never changes, so the recorded state never differs on that alone.
+// (`spec.mawsTools`). The question sheet's C7: from the flip a session served `ask` before it is launched with the
+// engine's question tool, so a prompt recorded under 3 differs from what its next launch wants and renders anew.
 // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F6, §R; X18 as amended): a
 // third question, `sheet`, taken where the spec's question tool is the engine's and the host lists engine.questionSheet
 // (a sheet launch), appends supplement 5; a prompt recorded under 4 renders anew at such a launch.
@@ -80,8 +81,9 @@ export const desiredSource = (on: boolean, style: { messageTool: boolean }): Con
 
 // The text a desired state appends and the recorded state it leaves in a snapshot; a state without one records none.
 // Board ticket 421 (Interfaces §F, D12): the supplement names the session's question tool, MAWS's ask (3) or the engine's
-// own (4); a session's question tool never changes, so the table has no row for one recorded under the other's. The
-// question sheet's C5 (F6): `sheet`, the engine's own on a host that makes the launch a sheet launch, appends 5.
+// own (4). The question sheet's C5 (F6): `sheet`, the engine's own on a host that makes the launch a sheet launch, appends
+// 5. A prompt recorded under another supplement than the one its launch appends differs, and renders anew where the
+// engine can (C7: a session served `ask` before the flip, recorded under 3).
 type Question = MawsToolSet['question'] | 'sheet';
 const APPENDS: Partial<Record<ContractSource, Record<Question, { text: AppendedText; records: RecordedState }>>> = {
   'external-style-plus-supplement': {

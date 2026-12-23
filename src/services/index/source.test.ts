@@ -8,7 +8,7 @@ import type { AppSessionId, MessageUuid, SessionId } from '@shared/graph/ids';
 import type { HostEmit, HostOn } from '@shared/host/runtime';
 import { endableClientRef, type HandlerContext } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
-import { TRIAGE_MINOR, UNFOLLOW_KEEP_MINOR, type SearchCheckpoint } from '@shared/ipc/schema/fs';
+import { UNFOLLOW_KEEP_MINOR, type SearchCheckpoint } from '@shared/ipc/schema/fs';
 import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
 import type { CommandName, CommandResult, EventName, EventPayload, HostState } from '@shared/ipc/schema';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
@@ -173,13 +173,13 @@ describe('IndexSessionSource folds the host\'s events into the index and feeds t
     await until(() => expect(fake.names()).toContain('fs.state'));
     expect(running.triageCapable()).toBe(true);
     expect(known()).toEqual(new Map([[read.sessionId, 100], [older.sessionId, -1], [unread.sessionId, -1]]));
-    fake.host.peer = () => ({ major: 3, minor: TRIAGE_MINOR - 1, build: 'earlier', capabilities: [] });
+    fake.host.peer = () => ({ major: 3, minor: 99, build: 'earlier', capabilities: [] });
     fake.stream();
     await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(2));
     expect([...known().values()]).toEqual([100, 100, 100]);
     expect(running.triageCapable()).toBe(false);
     // the name says it, whatever the number of the build
-    fake.host.peer = () => ({ major: 3, minor: TRIAGE_MINOR - 1, build: 'another branch', capabilities: ['host.sessionFacts'] });
+    fake.host.peer = () => ({ major: 3, minor: 88, build: 'another branch', capabilities: ['host.sessionFacts'] });
     fake.stream();
     await until(() => expect(fake.names().filter((name) => name === 'fs.scan')).toHaveLength(3));
     expect([...known().values()]).toEqual([100, -1, -1]);

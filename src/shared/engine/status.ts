@@ -7,6 +7,7 @@ import { CreatedPullSchema } from '../graph/pull-request';
 import { AppSessionIdSchema, EventIdSchema, MessageUuidSchema, SessionIdSchema, TaskIdSchema } from '../graph/ids';
 import type { SessionRecord } from '../graph/session';
 import { EffortSchema } from './launch-spec';
+import { MawsToolSetSchema } from '../maws/tool-set'; // the question sheet's C7
 import { ObservedRouteSchema, RouteSchema } from './route'; // P5 O7 M9
 
 // C12 start: what a live process holds that an exit would lose or interrupt (charter §4.4 as amended 2026-09-29; C12
@@ -130,6 +131,12 @@ export const EngineSessionStatusSchema = z.strictObject({
   // built-in mod's tool server connected, which `plugins` and `mcpServers` leave out (the host's own channel, never the
   // person's plugin or connector); absent from an older host and where the engine took no mod.
   tell: z.literal(true).optional(),
+  // The question sheet's C7, the flip (additive X6; docs/doperpowers/specs/2026-11-23-question-sheet-design.md, C7): the
+  // set of MAWS's tools this launch is served, the one its `maws` server lists by (a launch's from its spec, an adoption's
+  // from its spawn row), the full set included; absent from an older host. A launch since the flip is served the engine's
+  // question tool whatever the session's set says, so this may differ from the set its record keeps (D1), and
+  // toSessionRecordPatch does not copy it.
+  mawsTools: MawsToolSetSchema.optional(),
 });
 export type EngineSessionStatus = z.infer<typeof EngineSessionStatusSchema>;
 

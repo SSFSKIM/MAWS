@@ -40,6 +40,7 @@ export interface Listing {
   placed: Placed;
   running: boolean; // known to run a turn or background work
   activeAt: number;
+  askedAt: number; // the person's newest prompt in it, 0 where none is known: what orders sessions at work
   group: GroupKey;
   inAttention: boolean; // the Attention view lists it
   inProject: boolean; // its project's list does; false too for a session whose group is no project's list
@@ -207,7 +208,7 @@ function listingOf(input: PlaceInput, now: number, { group, kind, script, mine }
   const put = puts(input.triage, placed);
   const known = placed.place !== 'none';
   return {
-    id: '' as AppSessionId, placed, running: input.running === true, activeAt: input.activeAt ?? 0, group, mine,
+    id: '' as AppSessionId, placed, running: input.running === true, activeAt: input.activeAt ?? 0, askedAt: input.promptAt === null ? 0 : Date.parse(input.promptAt) || 0, group, mine,
     // A scratch or a gone folder's sessions are the person's work as any are: only a project they removed keeps quiet, save
     // for what waits. What they put away is shown whatever its project, and a program's session only for its own waits.
     inAttention: known && mine && (put || (script ? scriptWaits(placed) : waitsForThem(placed) || kind !== 'removed')),
@@ -221,7 +222,7 @@ type Inputs = readonly unknown[];
 interface Kept { from: Inputs; now: number; listing: Listing }
 const unchanged = (a: Inputs, b: Inputs): boolean => a.length === b.length && a.every((value, at) => value === b[at]);
 const samePlace = (a: Listing, b: Listing): boolean =>
-  a.running === b.running && a.activeAt === b.activeAt && a.group === b.group && a.inAttention === b.inAttention && a.inProject === b.inProject && a.mine === b.mine &&
+  a.running === b.running && a.activeAt === b.activeAt && a.askedAt === b.askedAt && a.group === b.group && a.inAttention === b.inAttention && a.inProject === b.inProject && a.mine === b.mine &&
   (Object.keys(a.placed) as (keyof Placed)[]).every((key) => a.placed[key] === b.placed[key]);
 
 let kept = new Map<AppSessionId, Kept>();
