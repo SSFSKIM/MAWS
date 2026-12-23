@@ -19,8 +19,13 @@ const transcripts = readable(useTranscriptStore);
 
 function hold(session: AppSessionId): () => void {
   if (isRemoteLaneA(session)) return once(holdTranscript(session));
-  void useTranscriptStore.getState().attach(session, ipcSource(session));
-  return once(() => useTranscriptStore.getState().detach(session));
+  // joins whatever source is attached; with none, the session's own is
+  const store = useTranscriptStore.getState();
+  const mine = !store.attached(session);
+  if (mine) void store.attach(session, ipcSource(session));
+  const release = store.hold(session);
+  if (mine) store.detach(session);
+  return once(release);
 }
 // A hidden surface's hold is let go again when it is shown (`useHoldsWhileShown`): a second detach would take the chat's own.
 const once = (release: () => void) => {
