@@ -456,6 +456,7 @@
   "session.projects.resolve",
   "session.replay.start",
   "session.revealPath",
+  "session.terminalRecord",
   "session.trust.check",
   "settings.reveal",
   "settings.set",

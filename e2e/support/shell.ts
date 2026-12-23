@@ -138,7 +138,7 @@ export async function showSessionCards(page: Page): Promise<Locator> {
 
 // UX wave U8b (Interfaces §D): a card of the column by its title; Environment, Context and Connectors fold, the two cards
 // for running work (Agents, Background: the word cut's P66 and P72) are drawn only while something runs and do not fold.
-export const sessionCard = (page: Page, name: 'Environment' | 'Context' | 'Connectors' | 'Agents' | 'Background'): Locator => sessionCards(page).getByRole('region', { name, exact: true });
+export const sessionCard = (page: Page, name: 'Session' | 'Environment' | 'Context' | 'Connectors' | 'Agents' | 'Background'): Locator => sessionCards(page).getByRole('region', { name, exact: true });
 
 export async function unfoldSessionCard(page: Page, name: 'Environment' | 'Context' | 'Connectors'): Promise<Locator> {
   const cards = await showSessionCards(page);

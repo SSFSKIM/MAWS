@@ -4,6 +4,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { afterEach, describe, expect, it } from 'vitest';
 import { record } from '../../../../test/support/builders';
 import { useSessions } from '../stores/sessions';
+import { applyRemoteTerminal, resetTerminalRecords } from '../lane-a/terminal-records';
 import { useWorkingFolder } from './working-folder';
 
 const id = 'app-w' as AppSessionId;
@@ -12,6 +13,7 @@ const hold = (...records: SessionRecord[]) => useSessions.setState({ records: ne
 afterEach(() => {
   cleanup();
   hold();
+  resetTerminalRecords();
 });
 
 // UX wave U8a (UC-4, first landing; decision 3 of its execution document)
@@ -38,6 +40,15 @@ describe('useWorkingFolder', () => {
     act(() => hold({ ...before, worktree: { path: '/repo/.claude/worktrees/w1', branch: null } }));
     expect(result.current).not.toBe(first);
     expect(result.current?.path).toBe('/repo/.claude/worktrees/w1');
+  });
+
+  // 2026-12-23: a session a terminal holds on another machine has its folder from the record its machine gives
+  it('is the machine’s record’s for a terminal session elsewhere, and follows it', () => {
+    const { result } = renderHook(() => useWorkingFolder(id));
+    act(() => applyRemoteTerminal({ appSessionId: id, standing: 'held', record: record(id, { directory: '/repo', worktree: null }) }));
+    expect(result.current?.path).toBe('/repo');
+    act(() => applyRemoteTerminal({ appSessionId: id, standing: 'not-known', record: null }));
+    expect(result.current).toBeNull();
   });
 
   // U8c-2 (§D): a record that gains the agent's folder moves the answer, and one that loses it brings it back

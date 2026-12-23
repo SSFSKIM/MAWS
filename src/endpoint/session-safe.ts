@@ -22,6 +22,7 @@
 // document, the document stream) keep the sessions' ids their provenance carries, opaque but comparable across artifacts;
 // and an `artifacts.changed {change: 'linked'}` a hidden session caused says when some session touched the artifact.
 import { WITHHELD_SESSION } from 'org-protocol';
+import { holdsLinked } from './artifacts';
 import type { SessionRanks } from './authorize';
 import type { EndpointServices } from './services';
 import { placeRecorded, recordedPlacement, type Placement } from './targets';
@@ -157,7 +158,7 @@ export class SessionSafe {
       return () => {
         this.#heard.delete(heard);
         if (!ranks.current()) return { ok: false, code: 'unavailable' };
-        return { ok: true, output: projectSessions(name, output, (id) => placed.has(id) && seen(id).every((placement) => ranks.holds(placement, 'view'))) };
+        return { ok: true, output: projectSessions(name, output, (id) => placed.has(id) && seen(id).every((placement) => holdsLinked(ranks, placement, 'view'))) };
       };
     } catch (error) {
       this.#heard.delete(heard);

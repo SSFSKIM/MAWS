@@ -55,6 +55,7 @@ import { outcomeAsSeen } from './sheet-handover';
 import { judgedOnce } from './judged-once';
 import { classFloor, prepareSheetStanding, refusedAs, UNREAD, type SheetKept, type SheetStanding, type SheetStandingContext } from './sheet-standing';
 import type { SessionTarget } from './sources';
+import { TERMINAL_ROWS } from './offers';
 import { askSheetSession, NO_SHEET_BINDINGS, resolveTarget, sheetPlacement, SheetUnavailable, verifiedSheet, type SheetIndexed, type Spawner } from './targets';
 
 export type QueriesContext = {
@@ -315,7 +316,10 @@ export class Queries {
       return { state: value.state as string, ...done, binding: { member: value.member, target: null, artifact: { artifactId: artifactId === '' ? null : artifactId }, name: value.name } };
     }
     if (owner !== 'pty-host' && value.target !== null && value.target !== undefined) {
-      const resolved = isText(value.target) ? await resolveTarget('appSessionId', { appSessionId: value.target }, undefined, { dispatch, log: (line) => this.ctx.log(line) }) : null;
+      // 2026-12-23: a terminal session's act (TERMINAL_ROWS), placed as it was admitted; authorization ranks the asker on it
+      const { records } = this.ctx;
+      const terminal = records !== undefined && TERMINAL_ROWS.has(value.name) ? { terminal: (session: string) => Promise.resolve(records.record({ lane: 'A', session }) !== null) } : {};
+      const resolved = isText(value.target) ? await resolveTarget('appSessionId', { appSessionId: value.target }, undefined, { dispatch, log: (line) => this.ctx.log(line), ...terminal }) : null;
       if ((resolved?.kind === 'refused' && resolved.reason === 'unavailable') || (resolved?.kind === 'session' && resolved.unavailable === true)) return { state: value.state as string, binding: 'unplaceable' };
       if (resolved?.kind !== 'session') return { state: value.state as string, binding: null };
       target = resolved.target;

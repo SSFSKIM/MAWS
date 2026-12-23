@@ -8,6 +8,7 @@ import { registerArtifactEditor } from '../../artifacts/registry';
 import type { MachineRef } from '@shared/machine/ref';
 import { artifactClient } from '../../artifacts/machine-client';
 import { ipc } from '../../ipc/client';
+import { heldRecord } from '../../lane-a/terminal-records';
 import { useSessions } from '../../stores/sessions';
 import { DocumentMain } from './DocumentMain';
 import { DocumentPanel } from './DocumentPanel';
@@ -23,7 +24,7 @@ export const documentWindowDeps = (machine: MachineRef): DocumentTabDeps => ({
   confirm: (message) => window.confirm(message),
   sessionTitle: (appSessionId) => {
     const session = actorSessionOnPage(appSessionId); // P5 O6 M2: the artifact holds main's bare id; P5 O7 M5a: none for the withheld one
-    const record = session === null ? undefined : useSessions.getState().records.get(session);
+    const record = heldRecord(session);
     return record ? displayTitle(record) : undefined;
   },
   sessions: () =>

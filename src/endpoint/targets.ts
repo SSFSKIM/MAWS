@@ -136,10 +136,15 @@ export type Spawner = Pick<LaunchedBy, 'member'>;
  * P5 O7 M5a: `artifact`, how the `artifact` rule places an artifact by its id (the asking channel's cache, artifacts.ts);
  * absent, `placeArtifact` reads it afresh.
  */
+// 2026-12-23 (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md, Binding 2): `terminal`, given only for
+// the rows a terminal session's record serves (offers.ts' TERMINAL_ROWS) and the `checkout` feed: whether the engine
+// session a record names is a terminal session's the asker already holds `view` on. Such a request is placed on lane A's
+// record of it, with no status read (MAWS's engine host never ran it). Any other goes on as it did, to the same answer by
+// the same reads, so an asker below `view` learns nothing by it.
 // UX wave U9 (M1): `byRecord`, a lane B session with a recorded engine session is placed by its record alone, no status
 // read: a completion's act (a pane's answer), which a handover's drain must not hold for the successor (actions.ts).
 // The question sheet's C6.1: `records`, the record source the `sheet` rule reads a session's kind from (the authorizer's).
-export type Placing = { dispatch: EndpointServices['dispatch']; log(line: string): void; live?: boolean; byRecord?: boolean; artifact?(artifactId: string): Promise<Resolved>; held?: HeldNames; members?: RecordMembers; records?: Pick<RecordSource, 'record'> };
+export type Placing = { dispatch: EndpointServices['dispatch']; log(line: string): void; live?: boolean; byRecord?: boolean; terminal?(engineSession: string): Promise<boolean>; artifact?(artifactId: string): Promise<Resolved>; held?: HeldNames; members?: RecordMembers; records?: Pick<RecordSource, 'record'> };
 
 /**
  * P5 O8 M6b: the member a lane B app session's record acts go to, as RL10's members join places it (rl10/members.ts'
@@ -368,7 +373,7 @@ export function resolveSubscription(session: { lane: 'A' | 'B'; id: string }, pl
  *     record is what the machine says the session is, and a caller below it learns nothing of a lag).
  *   - Without a recorded engine session the live row is the only placement, else `unknown` (`grade`).
  */
-async function laneB(appSessionId: string, { dispatch, log, live = true, byRecord = false }: Placing): Promise<Resolved> {
+async function laneB(appSessionId: string, { dispatch, log, live = true, byRecord = false, terminal }: Placing): Promise<Resolved> {
   const unavailable: Resolved = { kind: 'refused', reason: 'unavailable' };
   const record = await dispatch('machine', 'session.get', { appSessionId }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal', message: (error as Error).message } }));
   if (!record.ok) {
@@ -379,6 +384,7 @@ async function laneB(appSessionId: string, { dispatch, log, live = true, byRecor
   const launchedBy = isId(spawner) ? { launchedBy: { member: spawner } } : {};
   const placed = (engine: string): Extract<Resolved, { kind: 'session' }> => ({ kind: 'session', target: { lane: 'B', session: engine, appSessionId }, ...launchedBy });
   const recorded = field(record.value, 'engineSessionId');
+  if (isId(recorded) && (await terminal?.(recorded)) === true) return { kind: 'session', target: { lane: 'A', session: recorded, appSessionId } };
   if (byRecord && isId(recorded)) return placed(recorded);
   const status = await dispatch('engine-host', 'session.status', { appSessionId });
   if (!status.ok && (status.error.code === 'host_unavailable' || status.error.code === 'timeout')) return unavailable;
@@ -485,11 +491,13 @@ export async function placeRecorded(appSessionId: string, dispatch: EndpointServ
  * or, for a session the host holds no row for, the engine session its record places it on; sanitised as the engine names
  * the list's directory. Read only for a caller who views the session. The status must be of the engine session the
  * request was placed and ranked on: one the session moved to since (a `/clear` between the two reads) is `unavailable`,
- * as the placement says of a live row it lags, so a rank on one engine session never reads another's list.
+ * as the placement says of a live row it lags, so a rank on one engine session never reads another's list. 2026-12-23: a
+ * terminal session's own list is its engine session's, which no status of the engine host says.
  */
-export async function ownTaskList(input: unknown, target: Extract<SessionTarget, { lane: 'B' }>, placing: Placing): Promise<'own' | 'no-target' | 'unavailable'> {
+export async function ownTaskList(input: unknown, target: SessionTarget, placing: Placing): Promise<'own' | 'no-target' | 'unavailable'> {
   const listId = field(input, 'listId');
   if (!isId(listId)) return 'no-target';
+  if (target.lane === 'A') return target.appSessionId !== undefined && sanitiseListId(target.session) === listId ? 'own' : 'no-target';
   const status = await placing.dispatch('engine-host', 'session.status', { appSessionId: target.appSessionId }).catch(() => null);
   if (status === null || (!status.ok && (status.error.code === 'host_unavailable' || status.error.code === 'timeout'))) return 'unavailable';
   if (status.ok && field(status.value, 'engineSessionId') !== target.session) return 'unavailable';

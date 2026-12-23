@@ -1179,6 +1179,7 @@ Found while writing this document and in its adversarial review, against master 
 
 25. **2026-11-14: the fifth chain merge, `origin/ux-wave/U7b` at `c09573d36` into `d429f0f34`, at `49d49bb00`** (the controller; the merge on the architect's word). Over `690e97175` it brings `SettingsDialog.tsx` and its test (the body keeps 760 px under classic scroll bars), one tracker row and the destinations document. One conflict, the tracker's last rows, both sides appending: both kept, the chain head's row first, after its two earlier rows, then this landing's six. The tracker is the one file both sides changed; nothing under `e2e/`, `destination/` is not this landing's, and no wire file comes in: minor 44 and fingerprint `f5ce9efc2c719a1e` stand, regenerated on the VM with no change. Proof on the VM at `49d49bb00`: `tsc-web` and eslint on `SettingsDialog.tsx` and its test clean; `src/renderer/src/destination`, `src/renderer/src/app` and the wire tests 45 of 45 files (529 passed); the script tests 587 of 587.
      Date/Author: 2026-11-14, the controller.
+- Decision (2026-12-23): §E's third route exists. A terminal session on another machine has a record in this window (`docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md`), so its Environment card and code surfaces read a folder for it and follow its agent as a MAWS-run one's there do; the tracker row M6 wrote is gone.
 
 ## Outcomes & Retrospective
 

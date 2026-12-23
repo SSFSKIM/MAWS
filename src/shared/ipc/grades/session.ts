@@ -66,6 +66,7 @@ export const grades = {
   'session.search': 'view', // hits carry transcript snippets: the endpoint keeps the sessions the caller views
   'session.list': 'list',
   'session.get': 'view',
+  'session.terminalRecord': 'view',
   'session.update': { floor: 'view', byEffect: true }, // unread, lastSeen and pinned at the floor; title and archived take manage
   'session.reader.update': 'list', // P5 O8 M6a (Interfaces §P): the caller's own reading, which reveals nothing of the session
   'session.projects.list': 'list',
