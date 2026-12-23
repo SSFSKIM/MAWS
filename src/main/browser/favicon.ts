@@ -33,7 +33,7 @@ export function sniffImage(bytes: Uint8Array): FaviconFormat | null {
   return null;
 }
 
-export function faviconDataUrl(bytes: Uint8Array): string | null {
+function faviconDataUrl(bytes: Uint8Array): string | null {
   const format = sniffImage(bytes);
   return format === null ? null : `data:image/${format};base64,${Buffer.from(bytes).toString('base64')}`;
 }

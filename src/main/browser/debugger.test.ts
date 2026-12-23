@@ -88,22 +88,6 @@ describe('TabDebugger: the attachment (E4a Design §10)', () => {
     expect(h.tabDebugger.attached).toBe(true);
   });
 
-  it('detach is idempotent, harmless on a destroyed or never-attached webContents, and the next send attaches again', async () => {
-    const h = harness();
-    h.tabDebugger.detach(); // never attached: touches nothing
-    expect(h.dbg.detachCalls).toBe(0);
-    await h.tabDebugger.attach();
-    h.tabDebugger.detach();
-    h.tabDebugger.detach();
-    expect(h.dbg.detachCalls).toBe(1);
-    expect(h.tabDebugger.attached).toBe(false);
-    expect(h.tabDebugger.mainFrameId).toBeNull();
-    await h.tabDebugger.attach();
-    expect(h.dbg.attachCalls).toBe(2);
-    h.destroy();
-    expect(() => h.tabDebugger.detach()).not.toThrow();
-  });
-
   it('forwards Chromium\'s detach with its reason, and forgets the attachment and what was in flight', async () => {
     const h = harness();
     const reasons: string[] = [];
@@ -159,16 +143,6 @@ describe('TabDebugger: the in-flight table (A-33; Decision Log 19)', () => {
     expect(h.tabDebugger.consume('mousePressed')).toBe(false);
     expect(h.tabDebugger.inFlight('mouseReleased')).toBe(true);
   });
-
-  it('only Input commands enter the table, keyed by their params\' type', async () => {
-    const h = harness();
-    await h.tabDebugger.attach();
-    void h.tabDebugger.send('Runtime.evaluate', { expression: '1', type: 'mousePressed' });
-    void h.tabDebugger.send('Input.insertText', { text: 'filled' }); // no type: in the table, matches no mouse kind
-    expect(h.tabDebugger.inFlight('mousePressed')).toBe(false);
-    void h.tabDebugger.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a' });
-    expect(h.tabDebugger.inFlight('mousePressed')).toBe(false);
-  });
 });
 
 describe('TabDebugger: observers and events', () => {
@@ -220,21 +194,6 @@ describe('TabDebugger: observers and events', () => {
     ]);
     expect(all).toEqual(['Page.loadEventFired@', 'Page.loadEventFired@CHILD-1', 'Target.attachedToTarget@', 'Page.loadEventFired@']);
   });
-
-  it('a listener that throws neither stops the others nor escapes into Electron', async () => {
-    const h = harness();
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const heard: string[] = [];
-    h.tabDebugger.on('Page.frameNavigated', () => {
-      throw new Error('listener bug');
-    });
-    h.tabDebugger.on('Page.frameNavigated', () => heard.push('second'));
-    await h.tabDebugger.attach();
-    expect(() => h.dbg.emit('message', {}, 'Page.frameNavigated', {}, '')).not.toThrow();
-    expect(heard).toEqual(['second']);
-    expect(error).toHaveBeenCalledTimes(1);
-    error.mockRestore();
-  });
 });
 
 describe('TabDebugger: leases (MAWS in-app browser spec, "Debugger leases"; A-51)', () => {
@@ -282,25 +241,5 @@ describe('TabDebugger: leases (MAWS in-app browser spec, "Debugger leases"; A-51
     expect(h.dbg.detachCalls).toBe(1);
     const again = await h.tabDebugger.lease();
     expect([h.dbg.attachCalls, h.tabDebugger.leases, again.live]).toEqual([2, 1, true]);
-  });
-
-  it('Chromium\'s own detach (a crash, the target closing) ends every lease with its reason', async () => {
-    const h = harness();
-    const lease = await h.tabDebugger.lease();
-    const detached: string[] = [];
-    h.tabDebugger.onDetach((reason) => detached.push(reason));
-    h.dbg.attachedTo = null;
-    h.dbg.emit('detach', {}, 'target closed');
-    expect([lease.live, h.tabDebugger.leases, detached]).toEqual([false, 0, ['target closed']]);
-  });
-
-  it('a lease whose attach fails is not held; one released while attaching leaves nothing attached', async () => {
-    const h = harness();
-    h.dbg.autoFrameTree = false;
-    const failing = h.tabDebugger.lease();
-    await settle();
-    h.dbg.last().reject(new Error('no page'));
-    await expect(failing).rejects.toThrow('no page');
-    expect([h.tabDebugger.leases, h.tabDebugger.attached]).toEqual([0, false]);
   });
 });

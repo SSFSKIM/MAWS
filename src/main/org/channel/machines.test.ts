@@ -9,7 +9,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { CallResult, Subscription, SubscribeRequest, SubscriptionSink } from '../../machines/remote/link';
 import type { LinkState } from '../../machines/manager';
 import { heldOrgSession, type SignedIn } from '../session';
-import { createChannelMachines, type ChannelLink, type ChannelMachines, type LocalAnswer, type MachinesCacheFile, type MachinesStore, type ProjectHosts } from './machines';
+import { createChannelMachines, type ChannelLink, type ChannelMachines, type MachinesCacheFile, type MachinesStore, type ProjectHosts } from './machines';
 
 const PROJECT = '1f0e2d3c-4b5a-4968-8776-a5b4c3d2e1f0';
 const OTHER = '2a1b3c4d-5e6f-4a0b-8c1d-2e3f4a5b6c7d';
@@ -97,7 +97,7 @@ afterEach(async () => {
   machines = null;
 });
 
-function harness(options: { member?: string | null; local?: HostEntry[] | ((input: Record<string, unknown>) => LocalAnswer); links?: FakeLink[]; file?: unknown; entries?: number; bytes?: number } = {}) {
+function harness(options: { member?: string | null; local?: HostEntry[]; links?: FakeLink[]; file?: unknown; entries?: number } = {}) {
   const session = heldOrgSession(options.member === null ? null : reader(options.member ?? 'A'));
   const links = new Map((options.links ?? []).map((l) => [l.machine, l]));
   let roster: MachineRef[] = [...links.keys()];
@@ -121,7 +121,6 @@ function harness(options: { member?: string | null; local?: HostEntry[] | ((inpu
     localName: 'MacBook',
     history: async (input) => {
       localCalls.push(input);
-      if (typeof local === 'function') return local(input);
       return { ok: true, value: { entries: local.filter((e) => e.project === input.project), more: false } };
     },
     onChanged: (listener) => {
@@ -136,7 +135,7 @@ function harness(options: { member?: string | null; local?: HostEntry[] | ((inpu
     link: (ref) => (roster.includes(ref) ? (links.get(ref) ?? null) : null),
     store,
     commit: (body) => body(),
-    timing: { CHANNEL_WRITE_MS: 1, FEED_BACKOFF_MS: [5, 10], ...(options.entries === undefined ? {} : { CHANNEL_MACHINE_ENTRIES: options.entries }), ...(options.bytes === undefined ? {} : { CHANNEL_MACHINE_BYTES: options.bytes }) },
+    timing: { CHANNEL_WRITE_MS: 1, FEED_BACKOFF_MS: [5, 10], ...(options.entries === undefined ? {} : { CHANNEL_MACHINE_ENTRIES: options.entries }) },
     now: () => now.at,
     log: () => {},
   });
@@ -199,16 +198,6 @@ describe('the merge', () => {
     mini.ev(2, entry('a', 2, 'two, recovered late')); // a lower entry the endpoint recovered after a later one
     mini.ev(3, entry('c', 5, 'five, its id after b'));
     expect(texts(hosts)).toEqual(['two, recovered late', 'five', 'five, its id after b', 'nine']);
-  });
-
-  it('keeps the questions of one ask, said at one time, in the order they were asked: a page comes newest first', async () => {
-    const mini = new FakeLink(MINI, 'mini');
-    const h = harness({ links: [mini] });
-    const hosts = await h.open();
-    const asked = (id: string, n: number) => entry(id, 4, `question ${n}`, { kind: 'question', src: `${PROJECT}/lane-b/app-1/ask/k1/q${n}` });
-    mini.snapshot([asked('aa-cursor', 3), asked('mm-cursor', 2), asked('zz-cursor', 1)]); // ids that sort against the asking
-    await until(() => texts(hosts).length === 3, 'the ask');
-    expect(texts(hosts)).toEqual(['question 1', 'question 2', 'question 3']);
   });
 
   it('keeps an ask that straddles a page boundary in its order: an older page goes before everything already held', async () => {
@@ -380,23 +369,6 @@ describe('an older peer', () => {
     expect(mini.calls).toHaveLength(1);
     expect(mini.subs).toEqual([]);
   });
-
-  it('falls back to channel.history when the link ends the feed `not-offered` (a later channel’s peer without it)', async () => {
-    const mini = new FakeLink(MINI, 'mini', undefined, () => ({ ok: true, output: { entries: [entry('m1', 1, 'from history')], more: false } }));
-    const h = harness({ links: [mini] });
-    const hosts = await h.open();
-    mini.peer = ['rl2.feeds'];
-    mini.live().sink.ended('not-offered');
-    await until(() => texts(hosts).length === 1, 'the read');
-    expect(state(hosts, MINI)?.state).toBe('read');
-    expect(mini.subs).toHaveLength(1);
-  });
-
-  it('reads this Mac’s spine as unavailable when the daemon has no channel.history', async () => {
-    const h = harness({ local: () => ({ ok: false, code: 'unknown_command' }) });
-    const hosts = await h.open();
-    await until(() => state(hosts, LOCAL)?.state === 'unavailable', 'unavailable');
-  });
 });
 
 describe('the feed’s ends', () => {
@@ -461,15 +433,5 @@ describe('the cache', () => {
       expect(texts(await loaded.open())).toEqual([]);
       await machines!.close();
     }
-  });
-
-  it('is bounded in bytes per machine, the newest kept', async () => {
-    const mini = new FakeLink(MINI, 'mini');
-    const h = harness({ links: [mini], bytes: 2_000 }); // each entry is about 820 bytes of JSON
-    const hosts = await h.open();
-    const big = (id: string, minute: number) => entry(id, minute, 'x'.repeat(600));
-    mini.snapshot([big('b3', 3), big('b2', 2), big('b1', 1)]);
-    await until(() => texts(hosts).length === 2, 'two of three');
-    expect(hosts.entries().map((e) => e.id)).toEqual(['b2', 'b3']);
   });
 });

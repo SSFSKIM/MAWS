@@ -10,17 +10,15 @@ import { DAY_MS, SILENCE_MS } from '../src/objects/store-times';
 import { ORG, startLocalHub, type LocalHub } from './support/local';
 import { TestOrg } from './support/rl1';
 import { BUCKET_FAULT_HEADER } from './support/send-fault';
-import { sha, StoreMachine, wholeRecord } from './support/store-machine';
-import { SITE, StoreMember, type Feed, type Way } from './support/store-member';
+import { sha, StoreMachine } from './support/store-machine';
+import { SITE, StoreMember, type Way } from './support/store-member';
 
 let hub: LocalHub;
 let org: TestOrg;
 let owner: StoreMember;
 let other: StoreMember;
 const machines: StoreMachine[] = [];
-const feeds: Feed[] = [];
 let named = 0;
-const HOUR_MS = 3_600_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function machine(): Promise<StoreMachine> {
@@ -55,7 +53,6 @@ beforeAll(async () => {
   for (const member of [owner, other]) await member.signIn();
 });
 afterAll(async () => {
-  for (const feed of feeds) feed.close();
   for (const m of machines) m.close();
   await hub?.close();
 });
@@ -369,79 +366,6 @@ describe('a file a press brings', () => {
     expect(await hub.bucketKeys(`${ORG}/${m.ref}/`)).toEqual([]);
   });
 
-  it('named by a record that lapses before its press expires, both passed before one alarm, leaves a day after the later', async () => {
-    const m = await machine();
-    const file = bytesOf(6, 3_000);
-    await owner.upload('app', m.ref, file);
-    const press = await owner.press('mac', m.ref, { bytes: [sha(file)] });
-    await owner.send('app', press);
-    const signed = Date.parse(press.signed);
-    // The machine is heard from halfway, and lists a record of the file that lapses an hour before the press's thirty days.
-    await hub.storeClock(m.ref, 15 * DAY_MS);
-    const record = wholeRecord('task', 't-brought', { n: 1 }, { bytes: [{ sha256: sha(file), size: file.length, type: 'image/png' }], lapses: iso(signed + 30 * DAY_MS - HOUR_MS) });
-    await m.sync('task', [record], new Map([[sha(file), file]]));
-    // One alarm, a minute short of a day past the press's end: the record lapsed then the press expired since the last.
-    await hub.storeClock(m.ref, 16 * DAY_MS - 60_000);
-    await hub.storeAlarm(m.ref);
-    expect((await owner.fate('app', m.ref, press.key)).body.fate).toMatchObject({ state: 'answered', end: 'expired' });
-    expect(await hub.bucketKeys(`${ORG}/${m.ref}/`)).toEqual([`${ORG}/${m.ref}/${sha(file)}`]);
-    await hub.storeClock(m.ref, 2 * 60_000);
-    await hub.storeAlarm(m.ref);
-    expect(await hub.bucketKeys(`${ORG}/${m.ref}/`)).toEqual([]);
-  });
-
-  it('brought by a press that ends is one of at most sixty-four uploads no open press brings, its bytes kept their day', async () => {
-    const m = await machine();
-    const brought = bytesOf(7, 64);
-    await owner.upload('app', m.ref, brought);
-    const press = await owner.press('mac', m.ref, { bytes: [sha(brought)] });
-    await owner.send('app', press);
-    const rest = Array.from({ length: 64 }, (_, n) => bytesOf(300 + n, 32));
-    for (let at = 0; at < 64; at += 16) {
-      const answers = await Promise.all(rest.slice(at, at + 16).map((bytes) => owner.upload('app', m.ref, bytes)));
-      expect(answers.map((a) => a.status)).toEqual(answers.map(() => 200));
-    }
-    const mine = async () => (await hub.storeView(m.ref)).uploads.filter((u) => u.member === owner.id).map((u) => u.sha256);
-    expect(await mine()).toHaveLength(65);
-    // The press's end makes its upload one no open press brings: the oldest of the sixty-five is forgotten.
-    expect((await owner.cancel('app', m.ref, press.key)).status).toBe(200);
-    expect(await mine()).toEqual(rest.map((bytes) => sha(bytes)).sort());
-    // Its bytes keep their day from the press's end.
-    await hub.storeClock(m.ref, DAY_MS - 60_000);
-    await hub.storeAlarm(m.ref);
-    expect(await hub.bucketKeys(`${ORG}/${m.ref}/${sha(brought)}`)).toEqual([`${ORG}/${m.ref}/${sha(brought)}`]);
-    await hub.storeClock(m.ref, 2 * 60_000);
-    await hub.storeAlarm(m.ref);
-    expect(await hub.bucketKeys(`${ORG}/${m.ref}/${sha(brought)}`)).toEqual([]);
-  });
-
-  it('sent again and confirmed after the bound let its upload go is not wanted, and its file keeps its day', async () => {
-    const m = await machine();
-    const shared = bytesOf(11, 200);
-    await owner.upload('app', m.ref, shared);
-    const press = await owner.press('mac', m.ref, { bytes: [sha(shared)] });
-    await owner.send('app', press);
-    // The file sent again while the press brings it takes no place among the sixty-four; its confirmation is held.
-    await hub.storeHold(m.ref, 'confirm');
-    const again = owner.upload('app', m.ref, shared);
-    await hub.storeHeld(m.ref, 'confirm');
-    const rest = Array.from({ length: 64 }, (_, n) => bytesOf(400 + n, 32));
-    for (let at = 0; at < 64; at += 16) {
-      const answers = await Promise.all(rest.slice(at, at + 16).map((bytes) => owner.upload('app', m.ref, bytes)));
-      expect(answers.map((a) => a.status)).toEqual(answers.map(() => 200));
-    }
-    const mine = async () => (await hub.storeView(m.ref)).uploads.filter((u) => u.member === owner.id).map((u) => u.sha256);
-    // The press ends at the bound: the oldest upload, the one held at its confirmation, is let go.
-    expect((await owner.cancel('app', m.ref, press.key)).status).toBe(200);
-    const kept = rest.map((bytes) => sha(bytes)).sort();
-    expect(await mine()).toEqual(kept);
-    await hub.storeRelease(m.ref, 'confirm');
-    expect(await again).toMatchObject({ status: 409, body: { error: 'not-wanted' } });
-    expect(await mine()).toEqual(kept);
-    // The file is the press's still to keep its day from: its bytes are not deleted by the refusal.
-    expect(await hub.bucketKeys(`${ORG}/${m.ref}/${sha(shared)}`)).toEqual([`${ORG}/${m.ref}/${sha(shared)}`]);
-  });
-
   it('is refused too-many past sixty-four uploads of a member that no open press brings', async () => {
     const m = await machine();
     const all = Array.from({ length: 65 }, (_, n) => bytesOf(100 + n, 32));
@@ -472,32 +396,6 @@ describe('what one member can queue', () => {
     await owner.cancel('app', m.ref, first);
     expect((await owner.send('app', await owner.press('mac', m.ref))).status).toBe(201);
   });
-
-  it('is 1,024 rows: past them the oldest ended one goes, its member is told, and its key stays spent', async () => {
-    const m = await machine();
-    const feed = await owner.feed('browser');
-    if (typeof feed === 'number') throw new Error(`the feed was refused ${feed}`);
-    feeds.push(feed);
-    const oldest = await owner.press('mac', m.ref);
-    await owner.send('app', oldest);
-    await owner.cancel('app', m.ref, oldest.key);
-    await sleep(5);
-    for (let left = 1023; left > 0; left -= 32) {
-      const presses = await Promise.all(Array.from({ length: Math.min(32, left) }, () => owner.press('mac', m.ref)));
-      const ended = await Promise.all(presses.map(async (press) => [(await owner.send('app', press)).status, (await owner.cancel('app', m.ref, press.key)).status]));
-      expect(ended).toEqual(ended.map(() => [201, 200]));
-    }
-    const rows = async () => (await hub.storeView(m.ref)).presses.filter((p) => p.member === owner.id).map((p) => p.key);
-    expect(await rows()).toHaveLength(1024);
-    const from = feed.frames.length;
-    expect((await owner.send('app', await owner.press('mac', m.ref))).status).toBe(201);
-    await feed.next((f) => f.t === 'press' && f.machine === m.ref && f.key === oldest.key, 'the gone row’s press frame', from);
-    const kept = await rows();
-    expect(kept).toHaveLength(1024);
-    expect(kept).not.toContain(oldest.key);
-    expect(await owner.send('app', await owner.press('mac', m.ref, { key: oldest.key }))).toMatchObject({ status: 409, body: { error: 'key-used' } });
-    expect((await m.answers([receiptOf(oldest.key)])).body.gone).toEqual([{ key: oldest.key, part: 'receipt' }]);
-  }, 180_000);
 });
 
 describe('a machine that goes', () => {

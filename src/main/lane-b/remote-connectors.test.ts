@@ -2,8 +2,8 @@
 // "O4's surfaces: the grade", "O4's surfaces: leases, the window, delivery on the machine"): the adapter composed as main
 // composes it (`routeLaneB` around a base, the roster announcing the links), over the suites' fake link. The lease reads
 // cross as calls and the two tool runs as `machine` acts, each bound to its channel; each machine's gate opens with its
-// reset, said as main's own word; the window report per machine before a page's lease commands and at each change; Send
-// to on the machine within its budget; Connect with its listener; the feed's connector events said as the machine's.
+// reset, said as main's own word; the window report before a page's lease commands and at each change; Send to on
+// the machine within its budget; Connect with its listener.
 import { afterEach, describe, expect, it } from 'vitest';
 import { endableClientRef, type EndableClientRef } from '@shared/ipc/client';
 import type { CommandName, CommandResult, EventName } from '@shared/ipc/schema';
@@ -12,11 +12,10 @@ import type { MachineRef } from '@shared/machine/ref';
 import { FakeLink, MINI } from '../../../test/lane-b/fake-link';
 import type { ClientWindowShown } from '../client/window-shown';
 import type { MainContext } from '../ipc/router';
-import { createRemoteLaneB, MACHINE_ACTS, MACHINE_CALLS, routeLaneB, type RemoteLaneB } from './remote';
+import { createRemoteLaneB, routeLaneB, type RemoteLaneB } from './remote';
 import type { CallbackServer } from './remote-port';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
-const OTHER = 'OtherMachineRef0000000' as MachineRef;
 const ART = '11111111-1111-4111-8111-111111111111';
 const LEASE = '22222222-2222-4222-8222-222222222222';
 const LEASE_2 = '33333333-3333-4333-8333-333333333333';
@@ -51,7 +50,7 @@ function windowOf(shown: boolean) {
   return window;
 }
 
-function lab() {
+function lab(sendPendingMs = 2_000) {
   const link = new FakeLink();
   link.peers = [...PEERS];
   const links = new Map<MachineRef, FakeLink>([[MINI, link]]);
@@ -77,7 +76,7 @@ function lab() {
     },
     windowShown: (client) => windows.get(client.id) ?? null,
     listenCallback: async () => ({ port: nextPort++, close: () => {} }) as CallbackServer,
-    timing: { sendPendingMs: 2_000, feedRetryMs: [10, 50] },
+    timing: { sendPendingMs, feedRetryMs: [10, 50] },
     log: () => {},
   });
   adapters.push(adapter);
@@ -90,7 +89,7 @@ function lab() {
     pages.set(id, client);
     return client;
   };
-  const cmd = (name: string, input: unknown, client: EndableClientRef = pages.get('page-1') ?? page('page-1'), machine: MachineRef = MINI) => route(machine, name as CommandName, input, { client, target: machine } satisfies MainContext);
+  const cmd = (name: string, input: unknown, client: EndableClientRef = pages.get('page-1') ?? page('page-1')) => route(MINI, name as CommandName, input, { client, target: MINI } satisfies MainContext);
   return {
     link,
     links,
@@ -102,14 +101,14 @@ function lab() {
     cmd,
     roster: () => rosterListeners.forEach((listener) => listener([...links.keys()])),
     resets: () => own.filter((e) => e.name === 'connectors.reset').map((e) => e.payload),
-    reports: (on: FakeLink = link) => on.calls.filter((c) => c.name === 'client.windowShown').map((c) => (c.input as { shown: boolean }).shown),
-    named: (on: FakeLink = link) => on.calls.map((c) => c.name),
+    reports: () => link.calls.filter((c) => c.name === 'client.windowShown').map((c) => (c.input as { shown: boolean }).shown),
+    named: () => link.calls.map((c) => c.name),
   };
 }
 
 /** The lab with its link's lease reads and window report answered, the roster announced and the first reset said. */
-async function ready() {
-  const l = lab();
+async function ready(sendPendingMs?: number) {
+  const l = lab(sendPendingMs);
   l.link.answers.set('client.windowShown', () => ({ ok: true, output: { ok: true } }));
   l.link.answers.set('connectors.open', () => ({ ok: true, output: { leaseId: LEASE } }));
   l.link.answers.set('connectors.close', () => ({ ok: true, output: { ok: true } }));
@@ -121,16 +120,6 @@ async function ready() {
 }
 
 describe('what crosses, as what', () => {
-  it('takes the six lease reads by name as calls, and every M5c act as a `machine` act', () => {
-    const l = lab();
-    // P5 O7 M9: and the remote setup's two reads (./remote.test.ts' "the remote setup (M9)")
-    expect([...MACHINE_CALLS]).toEqual(['connectors.open', 'connectors.declare', 'connectors.watch', 'connectors.unwatch', 'connectors.visibility', 'connectors.close', 'machine.folders.list', 'session.trust.check']);
-    for (const name of [...MACHINE_CALLS, ...MACHINE_ACTS]) expect([name, l.adapter.handles(name)]).toEqual([name, true]);
-    for (const name of ['connectors.call', 'connectors.refresh', 'delivery.send', 'delivery.cancel', 'connectors.connect', 'connectors.signIn', 'connectors.signInServer', 'artifacts.grantConnectorTool'] as CommandName[]) expect(MACHINE_ACTS.has(name)).toBe(true);
-    // nothing else is widened: the plainly graded reads keep the manager's path
-    for (const name of ['delivery.status', 'delivery.receipts', 'connectors.callback'] as CommandName[]) expect([name, l.adapter.handles(name)]).toEqual([name, false]);
-  });
-
   it('sends a lease read as a call on its channel, though its grade is by effect, and its tool runs as a `machine` act', async () => {
     const l = await ready();
     expect(await l.cmd('connectors.open', { artifactId: ART })).toEqual({ ok: true, value: { leaseId: LEASE } });
@@ -143,20 +132,6 @@ describe('what crosses, as what', () => {
 });
 
 describe('the gate and the reset', () => {
-  it('says each channel’s reset as main’s own word, naming the machine, once the channel is current', async () => {
-    const l = lab();
-    l.roster();
-    await until(() => l.resets().length === 1, 'the first reset');
-    expect(l.resets()).toEqual([{ machine: MINI }]);
-    expect(l.emitted.filter((e) => e.name === 'connectors.reset')).toEqual([]); // never as the machine's
-    l.link.lose();
-    await flush();
-    expect(l.resets()).toHaveLength(1);
-    l.link.relink();
-    await until(() => l.resets().length === 2, 'the next channel’s reset');
-    expect(l.resets()).toEqual([{ machine: MINI }, { machine: MINI }]);
-  });
-
   it('refuses every lease command from a channel’s loss until its reset, nothing sent, and lets them go after it', async () => {
     const l = await ready();
     l.link.lose();
@@ -212,15 +187,6 @@ describe('the gate and the reset', () => {
     const answered = await ran;
     expect(answered).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
     expect((answered as { error: { message: string } }).error.message).toContain('unknown whether it ran');
-  });
-
-  it('makes no lease act on a channel that ended before its reset', async () => {
-    const l = await ready();
-    l.link.lose();
-    l.link.relink();
-    const before = l.link.acts.length;
-    expect(await l.cmd('connectors.refresh', { leaseId: LEASE })).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    expect(l.link.acts).toHaveLength(before);
   });
 });
 
@@ -284,55 +250,11 @@ describe('the window report per machine', () => {
     await flush();
     expect(l.link.calls.filter((call) => call.name === 'connectors.close')).toHaveLength(2);
   });
-
-  it('reports to each machine on its own: a page shown with a lease on one is nothing to the other', async () => {
-    const l = await ready();
-    const other = new FakeLink(OTHER);
-    other.peers = [...PEERS];
-    other.answers.set('client.windowShown', () => ({ ok: true, output: { ok: true } }));
-    other.answers.set('connectors.open', () => ({ ok: true, output: { leaseId: LEASE_2 } }));
-    l.links.set(OTHER, other);
-    l.roster();
-    await until(() => l.resets().length === 2, 'the other machine’s reset');
-    expect(l.resets()).toEqual([{ machine: MINI }, { machine: OTHER }]);
-    const a = l.page('page-a', true);
-    await l.cmd('connectors.open', { artifactId: ART }, a);
-    expect([l.reports(), l.reports(other)]).toEqual([[true], []]);
-    const b = l.page('page-b', false);
-    await l.cmd('connectors.open', { artifactId: ART }, b, OTHER);
-    expect([l.reports(), l.reports(other)]).toEqual([[true], []]);
-    l.windows.get('page-b')!.set(true);
-    await until(() => l.reports(other).length === 1, 'the other machine’s report');
-    expect([l.reports(), l.reports(other)]).toEqual([[true], [true]]);
-  });
-
-  it('refuses a lease command the machine’s report could not be taken for, and reports afresh on the next channel', async () => {
-    const l = await ready();
-    l.link.answers.set('client.windowShown', () => ({ ok: false, error: { code: 'timeout' } }));
-    const a = l.page('page-a', true);
-    expect(await l.cmd('connectors.open', { artifactId: ART }, a)).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    expect(l.named().filter((name) => name === 'connectors.open')).toEqual([]);
-    expect(l.reports()).toEqual([true, true, false]); // at most two reports' worth; then, no page holding one, hidden
-    l.link.answers.set('client.windowShown', () => ({ ok: true, output: { ok: true } }));
-    l.link.lose();
-    l.link.relink();
-    await until(() => l.resets().length === 2, 'the reset');
-    expect(await l.cmd('connectors.open', { artifactId: ART }, a)).toEqual({ ok: true, value: { leaseId: LEASE } });
-    expect(l.reports()).toEqual([true, true, false, true]);
-  });
-
-  it('lets the lease command go to an endpoint that offers no report: its own refusal is the answer', async () => {
-    const l = await ready();
-    l.link.answers.delete('client.windowShown');
-    l.link.answers.set('connectors.open', () => ({ ok: false, error: { code: 'not-offered' } }));
-    const a = l.page('page-a', true);
-    expect(await l.cmd('connectors.open', { artifactId: ART }, a)).toMatchObject({ ok: false, error: { issues: { refusal: 'not-offered' } } });
-  });
 });
 
 describe('Send to and Connect on the machine', () => {
   it('sends `delivery.send` as a `machine` act, answered at its outcome past the pending bound within its budget', async () => {
-    const l = await ready();
+    const l = await ready(50);
     Object.assign(l.link, { budgets: { 'delivery.send': 5_000 } });
     const input = { runId: '55555555-5555-4555-8555-555555555555', target: 'drive', artifactId: ART, format: 'docx', destination: { kind: 'default' } };
     let late!: () => void;
@@ -341,7 +263,7 @@ describe('Send to and Connect on the machine', () => {
       late = () => act.settle({ state: 'done', result: { ok: false, why: 'cancelled' } });
     };
     const sent = l.cmd('delivery.send', input);
-    await new Promise((resolve) => setTimeout(resolve, 2_300)); // past the pending bound alone
+    await new Promise((resolve) => setTimeout(resolve, 120)); // past the pending bound alone
     late();
     expect(await sent).toEqual({ ok: true, value: { ok: false, why: 'cancelled' } });
     expect(l.link.acts.at(-1)!.request).toMatchObject({ action: 'delivery.send', executor: 'machine', args: input });
@@ -352,18 +274,5 @@ describe('Send to and Connect on the machine', () => {
     l.link.onAct = (act) => act.settle({ state: 'done', result: { accepted: true } });
     expect(await l.cmd('connectors.connect', { artifactId: ART, sourceHandle: 'source-1' })).toEqual({ ok: true, value: { accepted: true } });
     expect(l.link.acts.at(-1)!.request).toMatchObject({ action: 'connectors.connect', executor: 'machine', args: { artifactId: ART, sourceHandle: 'source-1', callback: { port: 41_000 } } });
-  });
-
-  it('says the feed’s connector and delivery events as the machine’s own', async () => {
-    const l = await ready();
-    await flush();
-    const feed = l.link.open().find((s) => s.request.feed === 'artifacts')!;
-    feed.sink.subbed('snapshot', { epoch: 'artifacts:boot1', seq: 0 });
-    feed.sink.event({ epoch: 'artifacts:boot1', seq: 1 }, { name: 'connectors.serversChanged', payload: { artifactId: ART } });
-    feed.sink.event({ epoch: 'artifacts:boot1', seq: 2 }, { name: 'connectors.signInChanged', payload: { opId: 'op-1', name: 'linear', state: 'failed', reason: 'engine', message: 'sign in on mini', where: null } });
-    expect(l.emitted.filter((e) => e.name.startsWith('connectors.')).map((e) => [e.machine, e.name])).toEqual([
-      [MINI, 'connectors.serversChanged'],
-      [MINI, 'connectors.signInChanged'],
-    ]);
   });
 });

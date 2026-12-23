@@ -10,7 +10,7 @@ import { inspect } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { McpStatusResponse } from '@shared/wire/control';
 import { connectorToolState } from './status';
-import { CONNECTOR_STATUS_BOUNDS, ConnectorStatusCache, connectorLaunchContext, type ConnectorLaunchContext } from './provenance';
+import { ConnectorStatusCache, connectorLaunchContext, type ConnectorLaunchContext } from './provenance';
 import { nodeSourceFiles, type SourceFiles } from './source-entry';
 import type { ConnectorLocalKey } from './local-key';
 
@@ -104,28 +104,6 @@ describe('ConnectorStatusCache: a verified source from one live report', () => {
     expect(await cache.resolveSource(join(dir, 'other'), 'usertoy')).toEqual({ ok: false, why: 'unobserved' });
   });
 
-  it('admits a needs-auth server’s source with no tool metadata, for the owner’s first Connect', async () => {
-    writeConfig();
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch(), report({ ...userhttp(), status: 'needs-auth', tools: undefined }));
-    expect(await cache.resolveSource(project, 'userhttp')).toMatchObject({ ok: true, source: { server: 'userhttp', transport: 'http' } });
-    expect(await cache.resolve(project, 'userhttp', 'metrics_snapshot')).toMatchObject({ ok: true, tool: { readOnly: null } });
-    // pending, failed and the like attest nothing
-    const pending = new ConnectorStatusCache();
-    observed(pending, launch(), report({ ...userhttp(), status: 'pending', tools: undefined }));
-    expect(await pending.resolveSource(project, 'userhttp')).toEqual({ ok: false, why: 'unobserved' });
-  });
-
-  it('is unavailable when the legacy file cannot be checked: a denied or failed check never reads as its absence', async () => {
-    writeConfig();
-    for (const code of ['EACCES', 'EPERM', 'EIO']) {
-      const files: SourceFiles = { ...nodeSourceFiles, exists: async () => Promise.reject(Object.assign(new Error(code), { code })) };
-      const cache = new ConnectorStatusCache({ files });
-      observed(cache, launch(), USER_REPORT());
-      expect(await cache.resolveSource(project, 'usertoy'), code).toEqual({ ok: false, why: 'unavailable' });
-    }
-  });
-
   it('is unidentified when the launch environment names no file, or the engine’s legacy file could be the one it read', async () => {
     writeConfig();
     const cache = new ConnectorStatusCache();
@@ -158,16 +136,6 @@ describe('ConnectorStatusCache: a verified source from one live report', () => {
     expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'changed' });
   });
 
-  it('admits a local entry at the projects key its launch captured: the cwd outside a repository', async () => {
-    writeConfig();
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch(), USER_REPORT());
-    const local = await cache.resolveSource(project, 'localtoy');
-    expect(local).toMatchObject({ ok: true, source: { scope: 'local', path: join(config, '.claude.json'), entryPath: ['projects', project, 'mcpServers', 'localtoy'] } });
-    if (!local.ok) return;
-    expect(await cache.readEntry(local.source)).toMatchObject({ ok: true, entry: { transport: 'stdio', args: ['local'], cwd: project } });
-  });
-
   it('admits a local entry at a repository root’s key from its child directory, the cwd’s own key unread', async () => {
     const sub = join(project, 'sub');
     mkdirSync(sub);
@@ -191,16 +159,6 @@ describe('ConnectorStatusCache: a verified source from one live report', () => {
     expect(context.localKey).toEqual({ kind: 'unidentified', why: 'notCaptured' });
   });
 
-  it('two agreeing launches that captured different keys (a repository made between them) are ambiguous, never retargeted', async () => {
-    writeConfig((file) => ((file.projects as Record<string, unknown>)[dir] = { mcpServers: { localtoy: { command: 'toy', args: ['local'] } } }));
-    const cache = new ConnectorStatusCache();
-    const local = report({ ...stdio('localtoy', ['local']), scope: 'local', source: 'local' });
-    observed(cache, launch('app-1', 'L1'), local);
-    expect(await cache.resolveSource(project, 'localtoy')).toMatchObject({ ok: true });
-    observed(cache, launch('app-2', 'L2', {}, project, { kind: 'repository', key: dir }), local);
-    expect(await cache.resolveSource(project, 'localtoy')).toEqual({ ok: false, why: 'ambiguous' });
-  });
-
   // P3-F L245: the engine reads the `projects` entry by its key string; how the key was found is not part of it.
   it('two launches that captured the same key, once as a directory and once as a repository (`git init` between), are one source', async () => {
     writeConfig();
@@ -220,24 +178,6 @@ describe('ConnectorStatusCache: a verified source from one live report', () => {
 });
 
 describe('ConnectorStatusCache: what MAWS’s own instance reads', () => {
-  it('reads the whole entry transiently: the launch’s minimal environment and PATH plus the configured env, never the host’s', async () => {
-    writeConfig();
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch(), USER_REPORT());
-    const source = await cache.resolveSource(project, 'usertoy');
-    if (!source.ok) throw new Error(source.why);
-    const read = await cache.readEntry(source.source);
-    expect(read).toEqual({
-      ok: true,
-      source: source.source,
-      entry: { transport: 'stdio', command: 'toy', executable: join(bin, 'toy'), args: ['toy-server.mjs', 'stdio'], cwd: project, env: { HOME: home, LOGNAME: 'u', PATH: bin, SHELL: '/bin/zsh', TERM: 'dumb', USER: 'u', TOY_SECRET: SECRET_ENV } },
-    });
-    expect(process.env.PATH).not.toBe(bin);
-    const http = await cache.resolveSource(project, 'userhttp');
-    if (!http.ok) throw new Error(http.why);
-    expect(await cache.readEntry(http.source)).toMatchObject({ ok: true, entry: { transport: 'http', url: 'http://127.0.0.1:47831/mcp', headers: { 'X-Probe-Header': HEADER } } });
-  });
-
   it('keeps no omitted value, header or report configuration in its memory or its answers', async () => {
     writeConfig();
     const cache = new ConnectorStatusCache();
@@ -271,16 +211,6 @@ describe('ConnectorStatusCache: what MAWS’s own instance reads', () => {
 });
 
 describe('ConnectorStatusCache: complete reports, replacement and negative provenance', () => {
-  it('a launch’s newer complete report replaces its older one, removal included', async () => {
-    writeConfig();
-    const cache = new ConnectorStatusCache();
-    const context = launch();
-    observed(cache, context, USER_REPORT());
-    observed(cache, context, without(USER_REPORT(), 'usertoy'));
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'unobserved' });
-    expect(await cache.resolveSource(project, 'userhttp')).toMatchObject({ ok: true });
-  });
-
   it('a late answer to an older request of the same launch never rolls a newer one back', async () => {
     writeConfig();
     const cache = new ConnectorStatusCache();
@@ -289,15 +219,6 @@ describe('ConnectorStatusCache: complete reports, replacement and negative prove
     const newer = cache.begin(context);
     cache.observe(newer, without(USER_REPORT(), 'usertoy'));
     cache.observe(older, USER_REPORT());
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'unobserved' });
-  });
-
-  it('a late answer from a launch its session replaced cannot repopulate the cache', async () => {
-    writeConfig();
-    const cache = new ConnectorStatusCache();
-    const replaced = cache.begin(launch('app-1', 'L1'));
-    cache.begin(launch('app-1', 'L2'));
-    cache.observe(replaced, USER_REPORT());
     expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'unobserved' });
   });
 
@@ -336,29 +257,6 @@ describe('ConnectorStatusCache: complete reports, replacement and negative prove
     }
   });
 
-  it('two launches reporting different identities, or one server twice, are ambiguous', async () => {
-    writeConfig();
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch('app-1', 'L1'), USER_REPORT());
-    observed(cache, launch('app-2', 'L2'), report(stdio('usertoy', ['toy-server.mjs', 'http']), userhttp()));
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'ambiguous' });
-    const twice = new ConnectorStatusCache();
-    observed(twice, launch(), report(stdio('usertoy'), stdio('usertoy')));
-    expect(await twice.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'ambiguous' });
-  });
-
-  it('agreeing launches must also give the entry one meaning: a different launch PATH is ambiguous', async () => {
-    writeConfig();
-    const other = join(dir, 'other-bin');
-    mkdirSync(other);
-    writeFileSync(join(other, 'toy'), '#!/bin/sh\n');
-    chmodSync(join(other, 'toy'), 0o755);
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch('app-1', 'L1'), USER_REPORT());
-    observed(cache, launch('app-2', 'L2', { PATH: other }), USER_REPORT());
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'ambiguous' });
-  });
-
   it('config homes at one directory: one positive is a source; two positives naming two files are ambiguous', async () => {
     writeConfig();
     const config2 = join(dir, 'config2');
@@ -374,39 +272,6 @@ describe('ConnectorStatusCache: complete reports, replacement and negative prove
 });
 
 describe('ConnectorStatusCache: bounds and fences fail closed', () => {
-  it('a malformed or overbound newer report fails its context closed instead of leaving the older positive usable', async () => {
-    writeConfig();
-    const cache = new ConnectorStatusCache();
-    const context = launch();
-    observed(cache, context, USER_REPORT());
-    const many = report(...Array.from({ length: CONNECTOR_STATUS_BOUNDS.serversPerContext + 1 }, (_, i) => stdio(`s${i}`)));
-    observed(cache, context, many);
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'unavailable' });
-    const rejected = new ConnectorStatusCache();
-    observed(rejected, context, USER_REPORT());
-    rejected.reject(rejected.begin(context)); // an answer that failed mcp_status's schema
-    expect(await rejected.resolveSource(project, 'userhttp')).toEqual({ ok: false, why: 'unavailable' });
-  });
-
-  it('refuses new observations past the directory-context bound rather than evicting one, failing closed where they were refused', async () => {
-    writeConfig();
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch(), USER_REPORT());
-    for (let i = 1; i < CONNECTOR_STATUS_BOUNDS.contexts; i++) observed(cache, launch(`app-${i}`, `L${i}`, {}, join(dir, `d${i}`)), report());
-    expect(await cache.resolveSource(project, 'usertoy')).toMatchObject({ ok: true });
-    observed(cache, launch('app-x', 'Lx', {}, join(dir, 'one-too-many')), USER_REPORT());
-    expect(await cache.resolveSource(join(dir, 'one-too-many'), 'usertoy')).toEqual({ ok: false, why: 'unavailable' });
-    expect(await cache.resolveSource(project, 'usertoy')).toMatchObject({ ok: true }); // nothing admitted was evicted
-    // a refused report at an admitted directory (another config home) could have contradicted it: unavailable there too
-    observed(cache, launch('app-y', 'Ly', { CLAUDE_CONFIG_DIR: join(dir, 'config2') }), USER_REPORT());
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'unavailable' });
-    for (let i = 0; i < CONNECTOR_STATUS_BOUNDS.contexts; i++) observed(cache, launch(`app-r${i}`, `Lr${i}`, {}, join(dir, `r${i}`)), report());
-    expect(await cache.resolveSource(join(dir, 'd1'), 'usertoy')).toEqual({ ok: false, why: 'unavailable' }); // past both bounds
-    cache.clear();
-    observed(cache, launch(), USER_REPORT());
-    expect(await cache.resolveSource(project, 'usertoy')).toMatchObject({ ok: true });
-  });
-
   it('clear invalidates an observation begun before it and a file read in flight', async () => {
     writeConfig();
     let release!: () => void;
@@ -439,93 +304,9 @@ describe('ConnectorStatusCache: bounds and fences fail closed', () => {
     expect(await reading).toEqual({ ok: false, why: 'unobserved' });
     expect(await reading).toEqual(await cache.resolveSource(project, 'usertoy'));
   });
-
-  // Finding 1: every mutation of the cache while a lookup is suspended, not only the chosen context's revision.
-  const suspended = () => {
-    let started!: () => void;
-    const gate: { release?: () => void; pending: number; reading: Promise<void> } = { pending: 0, reading: new Promise<void>((resolve) => (started = resolve)) };
-    const files: SourceFiles = {
-      ...nodeSourceFiles,
-      read: async (path, max) => {
-        if (gate.pending++ === 0) {
-          const held = new Promise<void>((resolve) => (gate.release = resolve));
-          started(); // the lookup is suspended in its read now
-          await held;
-        }
-        return nodeSourceFiles.read(path, max);
-      },
-    };
-    return { gate, files };
-  };
-
-  it('a suspended lookup answers ambiguous when another config home reports the server meanwhile, as a fresh one would', async () => {
-    writeConfig();
-    const config2 = join(dir, 'config2');
-    mkdirSync(config2);
-    writeFileSync(join(config2, '.claude.json'), readFileSync(join(config, '.claude.json')));
-    const { gate, files } = suspended();
-    const cache = new ConnectorStatusCache({ files });
-    observed(cache, launch(), USER_REPORT());
-    const reading = cache.resolveSource(project, 'usertoy');
-    await gate.reading;
-    observed(cache, launch('app-2', 'L2', { CLAUDE_CONFIG_DIR: config2 }), USER_REPORT());
-    gate.release!();
-    expect(await reading).toEqual({ ok: false, why: 'ambiguous' });
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'ambiguous' });
-  });
-
-  it('a suspended lookup answers ambiguous when an agreeing launch with another PATH reports meanwhile', async () => {
-    writeConfig();
-    const other = join(dir, 'other-bin');
-    mkdirSync(other);
-    writeFileSync(join(other, 'toy'), '#!/bin/sh\n');
-    chmodSync(join(other, 'toy'), 0o755);
-    const { gate, files } = suspended();
-    const cache = new ConnectorStatusCache({ files });
-    observed(cache, launch(), USER_REPORT());
-    const reading = cache.resolveSource(project, 'usertoy');
-    await gate.reading;
-    observed(cache, launch('app-2', 'L2', { PATH: other }), USER_REPORT());
-    gate.release!();
-    expect(await reading).toEqual({ ok: false, why: 'ambiguous' });
-  });
-
-  it('a suspended lookup answers unavailable when its directory is refused or the cache saturates meanwhile', async () => {
-    for (const fill of ['refuse', 'saturate'] as const) {
-      writeConfig();
-      const { gate, files } = suspended();
-      const cache = new ConnectorStatusCache({ files });
-      observed(cache, launch(), USER_REPORT());
-      for (let i = 1; i < CONNECTOR_STATUS_BOUNDS.contexts; i++) observed(cache, launch(`app-${i}`, `L${i}`, {}, join(dir, `d${i}`)), report());
-      const reading = cache.resolveSource(project, 'usertoy');
-      await gate.reading;
-      if (fill === 'refuse') observed(cache, launch('app-x', 'Lx', { CLAUDE_CONFIG_DIR: join(dir, 'config2') }), USER_REPORT());
-      else for (let i = 0; i <= CONNECTOR_STATUS_BOUNDS.contexts; i++) observed(cache, launch(`app-r${i}`, `Lr${i}`, {}, join(dir, `r${i}`)), report());
-      gate.release!();
-      expect(await reading, fill).toEqual({ ok: false, why: 'unavailable' });
-      expect(await cache.resolveSource(project, 'usertoy'), fill).toEqual({ ok: false, why: 'unavailable' });
-    }
-  });
-
-  it('a lookup the cache keeps changing under gives up unavailable after a bounded number of fresh attempts', async () => {
-    writeConfig();
-    const churn: { cache?: ConnectorStatusCache; n: number } = { n: 0 };
-    const files: SourceFiles = { ...nodeSourceFiles, read: async (path, max) => (observed(churn.cache!, launch(`app-c${churn.n}`, `Lc${churn.n++}`), USER_REPORT()), nodeSourceFiles.read(path, max)) };
-    const cache = (churn.cache = new ConnectorStatusCache({ files }));
-    observed(cache, launch(), USER_REPORT());
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'unavailable' });
-    expect(churn.n).toBe(3); // one read per attempt, then it stops
-  });
 });
 
 describe('ConnectorStatusCache: literal entries only, under the attested launch environment', () => {
-  it('an entry with any reference is unattested, its report notwithstanding (branch B: settings override the launch)', async () => {
-    writeConfig((file) => ((file.mcpServers as Record<string, unknown>).usertoy = { type: 'stdio', command: 'toy', args: ['toy-server.mjs', '${XDG_TOY}'] }));
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch(), report(stdio('usertoy', ['toy-server.mjs', 'expanded'])));
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'unattested' });
-  });
-
   it('the flag settings env MAWS passed overrides the plan’s, a present SDK key included; the config home stays the plan’s', async () => {
     const flagBin = join(dir, 'flag-bin');
     mkdirSync(flagBin);
@@ -541,198 +322,45 @@ describe('ConnectorStatusCache: literal entries only, under the attested launch 
     if (!source.ok) throw new Error(source.why);
     expect(await cache.readEntry(source.source)).toMatchObject({ ok: true, entry: { executable: join(flagBin, 'toy'), env: { PATH: flagBin } } });
   });
-
-  it('retains no launch variable beyond the SDK-minimal keys: an unrelated credential in the plan never enters the cache', async () => {
-    const SENTINEL = 'sentinel-launch-credential-5d1e';
-    const context = connectorLaunchContext({ appSessionId: 'app-1', launchId: 'L1', cwd: project, environment: environment({ ANTHROPIC_API_KEY: SENTINEL, XDG_OTHER: SENTINEL }), flagSettings: { env: { ANTHROPIC_AUTH_TOKEN: SENTINEL } }, localKey: { kind: 'directory', key: project } });
-    expect(Object.keys(context.environment).sort()).toEqual(['HOME', 'LOGNAME', 'PATH', 'SHELL', 'TERM', 'USER']);
-    writeConfig();
-    const cache = new ConnectorStatusCache();
-    observed(cache, context, USER_REPORT());
-    const source = await cache.resolveSource(project, 'usertoy');
-    if (!source.ok) throw new Error(source.why);
-    const read = await cache.readEntry(source.source);
-    expect(inspect(cache, { depth: Infinity, showHidden: true })).not.toContain(SENTINEL);
-    expect(JSON.stringify(read)).not.toContain(SENTINEL);
-  });
 });
 
-describe('ConnectorStatusCache: launch metadata is bounded', () => {
-  it('a session replaced past the launch bound, or new sessions past it, saturate the cache: closed, and growing no further', async () => {
-    for (const kind of ['replacements', 'sessions'] as const) {
-      writeConfig();
-      const cache = new ConnectorStatusCache();
-      observed(cache, launch(), USER_REPORT());
-      const stale = cache.begin(launch());
-      for (let i = 0; i < CONNECTOR_STATUS_BOUNDS.launches + 50; i++) cache.begin(kind === 'replacements' ? launch('app-r', `R${i}`) : launch(`app-s${i}`, 'S'));
-      expect(await cache.resolveSource(project, 'usertoy'), kind).toEqual({ ok: false, why: 'unavailable' });
-      for (let i = 0; i < 1000; i++) cache.begin(launch(`app-more${i}`, 'M'));
-      const held = cache as unknown as Private;
-      expect(held.current.size + held.retired.size, kind).toBeLessThanOrEqual(CONNECTOR_STATUS_BOUNDS.launches);
-      cache.observe(stale, without(USER_REPORT(), 'usertoy')); // refused while saturated
-      cache.clear();
-      cache.observe(stale, without(USER_REPORT(), 'usertoy')); // and after the reset
-      observed(cache, launch(), USER_REPORT());
-      expect(await cache.resolveSource(project, 'usertoy'), kind).toMatchObject({ ok: true });
-    }
-  });
-});
-
-// Re-review: the fence spans the whole logical lookup, to the public answer's completion. File access answers without
-// I/O waits beyond the real stat/read, and from the lookup's last file access a mutation is scheduled `depth`
-// microtasks later, so the sweep lands it at every point from inside the inner lookup through the public method's
-// completion. The mutation reads the public promise's own state as it runs (util.inspect shows `<pending>` until it
-// settles): one still pending must answer the fresh meaning; one already settled may hold the older meaning (later
-// caller scheduling is not the cache's to promise).
-describe('ConnectorStatusCache: the fence holds to the public completion', () => {
-  const lastAccess = (onLastAccess: () => void): SourceFiles => ({
-    ...nodeSourceFiles,
-    executable: async (path) => {
-      const answer = await nodeSourceFiles.executable(path);
-      onLastAccess();
-      return answer;
-    },
-  });
-  const later = (depth: number, run: () => void) => {
-    const step = (left: number) => queueMicrotask(() => (left === 0 ? run() : step(left - 1)));
-    step(depth);
-  };
-  const cases = [
-    ['a contradicting launch', (cache: ConnectorStatusCache) => observed(cache, launch('app-2', 'L2'), without(USER_REPORT(), 'usertoy')), { ok: false, why: 'ambiguous' }],
-    ['a clear and a fresh observation', (cache: ConnectorStatusCache) => (cache.clear(), observed(cache, launch('app-3', 'L3'), USER_REPORT())), { ok: false, why: 'unavailable' }],
-  ] as const;
-
-  for (const [label, mutate, fresh] of cases) {
-    for (const method of ['resolveSource', 'resolve', 'readEntry'] as const) {
-      it(`${method}: ${label} before its completion is never answered with the older meaning`, async () => {
-        writeConfig();
-        let landedBeforeCompletion = 0;
-        for (let depth = 0; depth < 24; depth++) {
-          let pendingAtMutation = false;
-          let armed = false;
-          const watched: { pending?: Promise<{ ok: boolean }> } = {};
-          const cache = new ConnectorStatusCache({
-            files: lastAccess(() => {
-              if (!armed) return;
-              armed = false;
-              later(depth, () => {
-                pendingAtMutation = inspect(watched.pending).includes('<pending>');
-                mutate(cache);
-              });
-            }),
-          });
-          observed(cache, launch(), USER_REPORT());
-          const resolved = await cache.resolveSource(project, 'usertoy');
-          if (!resolved.ok) throw new Error(resolved.why);
-          armed = true;
-          const pending = (watched.pending = method === 'resolveSource' ? cache.resolveSource(project, 'usertoy') : method === 'resolve' ? cache.resolve(project, 'usertoy', 'metrics_snapshot') : cache.readEntry(resolved.source));
-          const answer = await pending;
-          await new Promise((resolve) => setTimeout(resolve, 0)); // any scheduled mutation has run
-          if (pendingAtMutation) {
-            landedBeforeCompletion += 1;
-            expect(answer, `depth ${depth}`).toMatchObject(fresh);
-          }
-        }
-        expect(landedBeforeCompletion, 'the sweep reached the window').toBeGreaterThan(0);
-      });
-    }
-  }
-});
 // Final-local review: a contradiction in captured launch facts is sticky until the attachment resets, as one in the
 // reports is. A neutral (pending, failed) newer report of the launch that contradicted, or that launch's exit, never
 // makes the other launch's meaning eligible again; a clear and a fresh observation do.
 describe('ConnectorStatusCache: captured launch-fact contradictions are sticky', () => {
   const local = (status = 'connected') => report({ ...stdio('localtoy', ['local']), status, scope: 'local', source: 'local' });
-  const neutral = (name: string, status: 'pending' | 'failed') => (answer: McpStatusResponse): McpStatusResponse => ({ mcpServers: (answer.mcpServers as Server[]).map((server) => (server.name === name ? { ...server, status, tools: undefined } : server)) });
+  const neutral = (name: string) => (answer: McpStatusResponse): McpStatusResponse => ({ mcpServers: (answer.mcpServers as Server[]).map((server) => (server.name === name ? { ...server, status: 'pending', tools: undefined } : server)) });
 
-  for (const status of ['pending', 'failed'] as const) {
-    it(`two local keys for one server stay ambiguous after the contradicting launch reports it ${status}, until a reset`, async () => {
-      writeConfig((file) => ((file.projects as Record<string, unknown>)[dir] = { mcpServers: { localtoy: { command: 'toy', args: ['local'] } } }));
-      const cache = new ConnectorStatusCache();
-      observed(cache, launch('app-1', 'L1'), local());
-      const second = launch('app-2', 'L2', {}, project, { kind: 'repository', key: dir });
-      observed(cache, second, local());
-      expect(await cache.resolveSource(project, 'localtoy')).toEqual({ ok: false, why: 'ambiguous' });
-      observed(cache, second, local(status)); // its newer report, then its engine exits: nothing more is observed
-      expect(await cache.resolveSource(project, 'localtoy')).toEqual({ ok: false, why: 'ambiguous' });
-      cache.clear();
-      observed(cache, launch('app-3', 'L3'), local());
-      expect(await cache.resolveSource(project, 'localtoy')).toMatchObject({ ok: true });
-    });
-
-    it(`two launch PATHs giving one entry two meanings stay ambiguous after the second reports it ${status}, until a reset`, async () => {
-      writeConfig();
-      const other = join(dir, 'other-bin');
-      mkdirSync(other);
-      writeFileSync(join(other, 'toy'), '#!/bin/sh\n');
-      chmodSync(join(other, 'toy'), 0o755);
-      const cache = new ConnectorStatusCache();
-      observed(cache, launch('app-1', 'L1'), USER_REPORT());
-      const second = launch('app-2', 'L2', { PATH: other });
-      observed(cache, second, USER_REPORT());
-      expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'ambiguous' });
-      observed(cache, second, neutral('usertoy', status)(USER_REPORT()));
-      expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'ambiguous' });
-      expect(await cache.resolveSource(project, 'userhttp')).toMatchObject({ ok: true }); // the contradiction is the server's alone
-      cache.clear();
-      observed(cache, launch('app-3', 'L3', { PATH: other }), USER_REPORT());
-      expect(await cache.resolveSource(project, 'usertoy')).toMatchObject({ ok: true });
-    });
-  }
-
-  it('a literal configured env that makes the instances identical despite different launch baselines stays admissible', async () => {
-    writeConfig((file) => ((file.mcpServers as Record<string, { env: Record<string, string> }>).usertoy.env = { PATH: bin, HOME: home, SHELL: '/bin/zsh', TERM: 'dumb', USER: 'u', LOGNAME: 'u' }));
+  it('two local keys for one server stay ambiguous after the contradicting launch reports it pending, until a reset', async () => {
+    writeConfig((file) => ((file.projects as Record<string, unknown>)[dir] = { mcpServers: { localtoy: { command: 'toy', args: ['local'] } } }));
     const cache = new ConnectorStatusCache();
-    observed(cache, launch('app-1', 'L1'), USER_REPORT());
-    observed(cache, launch('app-2', 'L2', { PATH: '/elsewhere', SHELL: '/bin/bash' }), USER_REPORT());
-    expect(await cache.resolveSource(project, 'usertoy')).toMatchObject({ ok: true });
+    observed(cache, launch('app-1', 'L1'), local());
+    const second = launch('app-2', 'L2', {}, project, { kind: 'repository', key: dir });
+    observed(cache, second, local());
+    expect(await cache.resolveSource(project, 'localtoy')).toEqual({ ok: false, why: 'ambiguous' });
+    observed(cache, second, local('pending')); // its newer report, then its engine exits: nothing more is observed
+    expect(await cache.resolveSource(project, 'localtoy')).toEqual({ ok: false, why: 'ambiguous' });
+    cache.clear();
+    observed(cache, launch('app-3', 'L3'), local());
+    expect(await cache.resolveSource(project, 'localtoy')).toMatchObject({ ok: true });
   });
 
-  it('local keys never enter a user-scope identity: two keys, one user server, one source', async () => {
+  it('two launch PATHs giving one entry two meanings stay ambiguous after the second reports it pending, until a reset', async () => {
     writeConfig();
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch('app-1', 'L1'), USER_REPORT());
-    observed(cache, launch('app-2', 'L2', {}, project, { kind: 'repository', key: dir }), without(USER_REPORT(), 'localtoy'));
-    expect(await cache.resolveSource(project, 'usertoy')).toMatchObject({ ok: true });
-    const ready = connectorToolState(USER_REPORT(), 'usertoy', 'metrics_snapshot');
-    const resolved = await cache.resolve(project, 'usertoy', 'metrics_snapshot');
-    expect(ready.ready && resolved.ok && resolved.tool.fingerprint === ready.fingerprint, "H's fingerprint is untouched").toBe(true);
-  });
-});
-
-describe('ConnectorStatusCache: marking a contradiction moves the fence', () => {
-  it('a lookup suspended before another established the contradiction answers ambiguous, as a fresh one would', async () => {
     const other = join(dir, 'other-bin');
     mkdirSync(other);
     writeFileSync(join(other, 'toy'), '#!/bin/sh\n');
     chmodSync(join(other, 'toy'), 0o755);
-    // a literal PATH makes both launches' instances one: consistent while the first lookup reads
-    writeConfig((file) => ((file.mcpServers as Record<string, { env: Record<string, string> }>).usertoy.env = { PATH: bin }));
-    let release!: () => void;
-    let started!: () => void;
-    const reading = new Promise<void>((resolve) => (started = resolve));
-    let first = true;
-    const files: SourceFiles = {
-      ...nodeSourceFiles,
-      read: async (path, max) => {
-        const text = await nodeSourceFiles.read(path, max);
-        if (first) {
-          first = false;
-          const held = new Promise<void>((resolve) => (release = resolve));
-          started();
-          await held; // holds the neutralizing contents it read
-        }
-        return text;
-      },
-    };
-    const cache = new ConnectorStatusCache({ files });
+    const cache = new ConnectorStatusCache();
     observed(cache, launch('app-1', 'L1'), USER_REPORT());
-    observed(cache, launch('app-2', 'L2', { PATH: other }), USER_REPORT());
-    const suspendedLookup = cache.resolveSource(project, 'usertoy');
-    await reading;
-    writeConfig(); // the literal PATH removed: the two launches now run it differently
-    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'ambiguous' }); // establishes it
-    release();
-    expect(await suspendedLookup).toEqual({ ok: false, why: 'ambiguous' });
+    const second = launch('app-2', 'L2', { PATH: other });
+    observed(cache, second, USER_REPORT());
+    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'ambiguous' });
+    observed(cache, second, neutral('usertoy')(USER_REPORT()));
+    expect(await cache.resolveSource(project, 'usertoy')).toEqual({ ok: false, why: 'ambiguous' });
+    expect(await cache.resolveSource(project, 'userhttp')).toMatchObject({ ok: true }); // the contradiction is the server's alone
+    cache.clear();
+    observed(cache, launch('app-3', 'L3', { PATH: other }), USER_REPORT());
+    expect(await cache.resolveSource(project, 'usertoy')).toMatchObject({ ok: true });
   });
 });

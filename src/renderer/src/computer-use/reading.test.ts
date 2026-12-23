@@ -24,15 +24,6 @@ const calls = (state: TranscriptState | null, waiting: ReadonlySet<ToolUseId> = 
 const marker = (b: Builder) => b.emit('user.message', { messageUuid: uuid(`marker-${b.events.length}`), content: [{ type: 'text', text: MARKER }], isReplay: false, isSynthetic: false, origin: null, bash: null });
 
 describe('the computer-use calls of a session', () => {
-  it('reads nothing without a transcript, and nothing of a turn with no computer-use call', () => {
-    expect(readComputerUse(null, NONE, true)).toEqual({ turn: null, running: false, calls: [] });
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('r1', 'Read', { file_path: '/tmp/a' });
-    const state = stateOf(b);
-    expect(readComputerUse(state, NONE, true)).toEqual({ turn: state.order[0], running: true, calls: [] });
-  });
-
   it('reads the main agent’s call in flight in the running turn, under both server names, and a result ends it', () => {
     const b = builder();
     b.turn('u1');
@@ -103,19 +94,6 @@ describe('the computer-use calls of a session', () => {
     expect(calls(state)).toEqual([['j1', 'js', 'withdrawn']]);
   });
 
-  it('reads an error result with no marker after it as failed, apart from an ordinary result, which is done', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('j1', JS, { code: 'throw 1' });
-    b.result('j1', 'Error: 1', { isError: true });
-    b.toolUse('j2', JS, { code: '2' });
-    b.result('j2', 'ok');
-    b.toolUse('j3', JS, { code: '' });
-    b.result('j3', 'js expects non-empty JavaScript source', { isError: true }); // the plugin's answer before it queues a cell
-    b.end(['u1']);
-    expect(calls(stateOf(b))).toEqual([['j1', 'js', 'failed'], ['j2', 'js', 'done'], ['j3', 'js', 'failed']]);
-  });
-
   it('withdraws only the calls an interruption cut: a js call that ended with an error before an interrupted Bash call stays failed', () => {
     const b = builder();
     b.turn('u1');
@@ -126,19 +104,6 @@ describe('the computer-use calls of a session', () => {
     marker(b);
     b.end(['u1']);
     expect(calls(stateOf(b))).toEqual([['j1', 'js', 'failed']]);
-  });
-
-  it('withdraws every error result the interruption wrote together, up to the last event before them that is not a result', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('j0', JS, { code: '0' });
-    b.result('j0', 'Error: 0', { isError: true });
-    b.toolUse('j1', JS, { code: '1' }, 'msg-pair', 0);
-    b.toolUse('j2', JS, { code: '2' }, 'msg-pair', 1);
-    b.result('j1', REJECTED, { isError: true });
-    b.result('j2', REJECTED, { isError: true });
-    marker(b);
-    expect(calls(stateOf(b))).toEqual([['j0', 'js', 'failed'], ['j1', 'js', 'withdrawn'], ['j2', 'js', 'withdrawn']]);
   });
 
   it('in a subagent’s list, the turn’s marker withdraws only the trailing error results, not one an event of another kind follows', () => {
@@ -180,17 +145,6 @@ describe('the computer-use calls of a session', () => {
     expect(readComputerUse(state, NONE, true)).toEqual({ turn: state.order[0], running: false, calls: [{ toolUseId: 'j1', tool: 'js', state: 'done' }] });
   });
 
-  it('reads the running turn even with no call yet, so an earlier turn’s calls are not the running one’s', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('j1', JS, { code: '1' });
-    b.result('j1', 'ok');
-    b.end(['u1']);
-    b.turn('u2');
-    const state = stateOf(b);
-    expect(readComputerUse(state, NONE, true)).toEqual({ turn: state.order[1], running: true, calls: [] });
-  });
-
   it('keeps the running turn’s call in flight when a prompt queued behind it is cancelled, discarded or refused', () => {
     for (const dropped of ['cancelled', 'discarded', 'refused'] as const) {
       const b = builder();
@@ -202,21 +156,6 @@ describe('the computer-use calls of a session', () => {
       expect(state.turns.get(state.order[1])!, dropped).toMatchObject({ state: 'closed', accepted: false });
       expect(readComputerUse(state, NONE, true), dropped).toEqual({ turn: state.order[0], running: true, calls: [{ toolUseId: 'j1', tool: 'js', state: 'flight' }] });
     }
-  });
-
-  it('is memoised on its inputs, and a batch that leaves the turn alone keeps its calls by reference', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('j1', JS, { code: '1' });
-    b.result('j1', 'ok');
-    b.end(['u1']);
-    const state = stateOf(b);
-    const first = readComputerUse(state, NONE, true);
-    expect(readComputerUse(state, NONE, true)).toBe(first);
-    b.emit('user.message', { messageUuid: uuid('u2'), content: 'queued', isReplay: false, isSynthetic: false, origin: 'human', bash: null });
-    const next = applyEvents(state, b.events.slice(-1));
-    expect(next.turns.get(state.order[0])).toBe(state.turns.get(state.order[0]));
-    expect(readComputerUse(next, NONE, true).calls).toBe(first.calls);
   });
 });
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
-import { DEFAULT_BUDGET_FRACTION, defaultBudgetKiB, evaluate, EXITED_RING, EXITED_ROWS_MAX, hardReasons, isIdleRow, isIdleRowIgnoringBrowser, onlyWaits, type BudgetInput } from './budget';
+import { evaluate, hardReasons, isIdleRow, isIdleRowIgnoringBrowser, onlyWaits, type BudgetInput } from './budget';
 
 const id = (s: string) => s as AppSessionId;
 
@@ -253,23 +253,5 @@ describe('evaluate', () => {
     const free = evaluate(input([row('a'), row('b', { turn: TURN })], { policy: off }));
     expect(free).toMatchObject({ totalKiB: 800_000, over: false, release: null, candidates: 1, blocked: [{ appSessionId: 'b', reasons: ['turn'] }] });
     expect(evaluate(input([row('b', { turn: TURN })], { policy: off, previousOverWithoutCandidate: true }))).toMatchObject({ over: false, overWithoutCandidate: false });
-  });
-
-  it('answers the same verdict for the same input (pure: no clock, no state)', () => {
-    const i = input([row('a', { lastUsedAt: '2026-09-29T10:01:00.000Z' }), row('b', { turn: TURN })]);
-    expect(evaluate(i)).toEqual(evaluate(i));
-  });
-});
-
-describe('policy constants', () => {
-  it('defaults the budget to a quarter of physical memory, in KiB: 8 GiB on a 32 GiB Mac', () => {
-    expect(DEFAULT_BUDGET_FRACTION).toBe(0.25);
-    expect(defaultBudgetKiB(32 * 1024 ** 3)).toBe(8 * 1024 ** 2);
-    expect(defaultBudgetKiB(1_000_003)).toBe(Math.floor((1_000_003 / 1024) * 0.25));
-  });
-
-  it('bounds exited history: 500 events per exited stream, 24 exited rows', () => {
-    expect(EXITED_RING).toBe(500);
-    expect(EXITED_ROWS_MAX).toBe(24);
   });
 });

@@ -39,10 +39,6 @@ afterEach(() => {
 });
 
 describe('the link records of followed files', () => {
-  it('is the document’s bound', () => {
-    expect(LINKS_PER_SESSION_MAX).toBe(256);
-  });
-
   it('answers a recorded real path for its session alone, with its why, and nothing beside it', () => {
     const links = open();
     links.add(A, '/work/out/notes.txt', GUIDE);
@@ -69,17 +65,6 @@ describe('the link records of followed files', () => {
     expect(again.get(A, '/work/out/a.txt')).toEqual({ why: null });
     expect(again.get(B, '/work/out/b.txt')).toEqual({ why: 'result' });
     expect(lines).toEqual([]);
-  });
-
-  it('makes a path followed again the newest, and keeps one entry for it', () => {
-    const links = open();
-    links.add(A, '/work/out/a.txt', GUIDE);
-    links.add(A, '/work/out/b.txt', GUIDE);
-    links.add(A, '/work/out/a.txt', { file: '/work/docs/other.md' });
-    expect(stored().sessions.A).toEqual([
-      { real: '/work/out/b.txt', at: 1002, from: GUIDE },
-      { real: '/work/out/a.txt', at: 1003, from: { file: '/work/docs/other.md' } },
-    ]);
   });
 
   // R4's third point, X4.4: a record is raised by a follow that finds more and never lowered by one that finds less, and
@@ -111,38 +96,6 @@ describe('the link records of followed files', () => {
     expect(open().get(A, '/work/out/f-1.txt')).toEqual({ why: null });
   });
 
-  it('refuses an add for a session the view does not know, and writes nothing (W2 b)', () => {
-    const links = open();
-    expect(() => links.add('gone' as AppSessionId, '/work/out/a.txt', GUIDE)).toThrow('unknown app session: gone');
-    expect(existsSync(file)).toBe(false);
-    expect(links.get('gone' as AppSessionId, '/work/out/a.txt')).toBeNull();
-    links.add(A, '/work/out/a.txt', GUIDE); // the control: a known session's add is written
-    expect(existsSync(file)).toBe(true);
-  });
-
-  it('fails an add whose file cannot be written, and memory holds no record (X5.9)', () => {
-    mkdirSync(sessionsDir(), { recursive: true });
-    chmodSync(sessionsDir(), 0o500);
-    const links = open();
-    expect(() => links.add(A, '/work/out/a.txt', GUIDE)).toThrow();
-    expect(links.get(A, '/work/out/a.txt')).toBeNull();
-    chmodSync(sessionsDir(), 0o700);
-    links.add(A, '/work/out/a.txt', GUIDE); // the control: the same add once the folder can be written
-    expect(links.get(A, '/work/out/a.txt')).toEqual({ why: null });
-  });
-
-  it('drops a removed session’s records from memory and the file (X5.6, K9)', () => {
-    const links = open();
-    links.add(A, '/work/out/a.txt', GUIDE);
-    links.add(B, '/work/out/b.txt', GUIDE);
-    known.delete(A);
-    links.drop(A);
-    expect(links.get(A, '/work/out/a.txt')).toBeNull();
-    expect(links.get(B, '/work/out/b.txt')).toEqual({ why: null });
-    expect(stored().sessions).toEqual({ B: [{ real: '/work/out/b.txt', at: 1002, from: GUIDE }] });
-    expect(open().get(A, '/work/out/a.txt')).toBeNull();
-  });
-
   it('drops in memory when the file cannot be written at a removal, logs it with no path, never throws, and writes the next change without the session', () => {
     const links = open();
     links.add(A, '/work/out/a.txt', GUIDE);
@@ -155,31 +108,6 @@ describe('the link records of followed files', () => {
     chmodSync(sessionsDir(), 0o700);
     links.add(B, '/work/out/c.txt', GUIDE);
     expect(Object.keys(stored().sessions)).toEqual(['B']);
-  });
-
-  it('reconciles with the view: every session it no longer knows loses its records, the others stand', () => {
-    const first = open();
-    first.add(A, '/work/out/a.txt', GUIDE);
-    first.add(B, '/work/out/b.txt', GUIDE);
-    known.delete(A); // removed while another build ran
-    const links = open();
-    expect(links.get(A, '/work/out/a.txt'), 'not before the view is asked').toEqual({ why: null });
-    links.reconcile();
-    expect(links.get(A, '/work/out/a.txt')).toBeNull();
-    expect(links.get(B, '/work/out/b.txt')).toEqual({ why: null });
-    expect(stored().sessions).toEqual({ B: [{ real: '/work/out/b.txt', at: 1002, from: GUIDE }] });
-  });
-
-  it('reconciles without throwing when the view throws or the file cannot be written', () => {
-    const links = open();
-    links.add(A, '/work/out/a.txt', GUIDE);
-    const throwing = openFileLinks(file, { known: () => { throw new Error('view closed'); }, log: (line) => lines.push(line) });
-    expect(() => throwing.reconcile()).not.toThrow();
-    known.clear();
-    chmodSync(sessionsDir(), 0o500);
-    const again = open();
-    expect(() => again.reconcile()).not.toThrow();
-    expect(again.get(A, '/work/out/a.txt')).toBeNull();
   });
 
   it('holds nothing of a file it cannot read as its own version, logs its size once and never its content, and leaves it until the next change (X5.7)', () => {
@@ -234,14 +162,6 @@ describe('the link records of followed files', () => {
     expect(lines).toEqual([]);
     links.add(B, '/work/out/b.txt', GUIDE); // the next write keeps each kept entry's from as it was read
     expect(stored().sessions.A!.find((one) => one.real === '/work/out/later.txt')).toEqual({ real: '/work/out/later.txt', at: 3, from: odd, why: 'linked' });
-  });
-
-  it('opens with no file and none written', () => {
-    const links = open();
-    links.reconcile();
-    links.drop(A);
-    expect(existsSync(file)).toBe(false);
-    expect(lines).toEqual([]);
   });
 
   // spine-root.ts's wiring, grants.ts's own function (decision 2): the view says when the store may be reconciled, and

@@ -1,5 +1,5 @@
-// The end of a paid live run (P3-C M10, extracted from the form P3-L's and P3-D's live specs shared: e2e/library-live.spec.ts,
-// e2e/design-systems-live.spec.ts, which end through it since P4 W2-D, as the other live specs do).
+// The end of a paid live run (P3-C M10, extracted from the form P3-L's live spec used: e2e/library-live.spec.ts, which
+// ends through it since P4 W2-D, as the other live specs do).
 //
 // Contract. `endLiveRun` runs every step whatever an earlier one threw, notes each failure as "<what>: <message>" and
 // answers them in order (the caller fails the test on the first, after its own bookkeeping):
@@ -14,8 +14,7 @@
 // `liveSpend` is the run's money from its journal: the receipts (the engine's cumulative `total_cost_usd`), and the
 // exposure accounted against the cap, at the whole cap when a prompt was sent and no receipt settles it (a failed,
 // stopped or unjournalled turn), since an absent receipt must never read as no spend (p1-live.ts's `chargeOf`).
-// Free of Playwright: the session is reached through the `LiveSession` port the spec builds, so
-// test/support/live-lifecycle.test.ts runs it under vitest.
+// Free of Playwright: the session is reached through the `LiveSession` port the spec builds.
 import type { JournalRow } from '@shared/wire/journal';
 import { chargeOf } from './p1-live';
 import { isAlive, ps } from './processes';

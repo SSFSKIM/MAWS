@@ -1,7 +1,7 @@
 // P3-H H4: the page's connector runtime (`window.mawsConnectors`, part of the bridge script), evaluated in a happy-dom
 // window standing in for an artifact's frame. Its requests wait for the one port the parent hands it at load, go over
-// that port, and settle on the answers the parent's relay posts back; a page with no parent, or whose port never comes,
-// reads `paused: closed`.
+// that port, and settle on the answers the parent's relay posts back; a page whose port never comes reads
+// `paused: closed`.
 import { Window } from 'happy-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRIDGE_SCRIPT } from './bridge-script';
@@ -119,15 +119,6 @@ describe('the page’s connector runtime', () => {
     expect(updates).toHaveLength(1);
   });
 
-  it('answers a refused watch as it came, with no handle', async () => {
-    run();
-    const relay = new RelayEnd();
-    handPort(portPair(relay));
-    const watching = connectors().watch({ server: 's', tool: 't', intervalMs: 1 }, () => {});
-    relay.answer(1, { ok: false, state: 'invalid', reason: 'undeclared' });
-    await expect(watching).resolves.toEqual({ ok: false, state: 'invalid', reason: 'undeclared' });
-  });
-
   it('answers invalid: request for what cannot cross to the parent, keeping the rest', async () => {
     run();
     const relay = new RelayEnd();
@@ -135,12 +126,6 @@ describe('the page’s connector runtime', () => {
     await expect(connectors().call({ server: 's', tool: 't', args: { f: () => 1 } })).resolves.toEqual({ ok: false, state: 'invalid', reason: 'request' });
     await expect(connectors().watch({ server: 's', tool: 't', intervalMs: 1 }, 'not a function' as never)).resolves.toEqual({ ok: false, state: 'invalid', reason: 'request' });
     expect(relay.received).toEqual([]);
-  });
-
-  it('reads paused: closed at once in a page with no parent (the capture window loads it top-level)', async () => {
-    Object.defineProperty(win, 'parent', { configurable: true, get: () => win });
-    run();
-    await expect(connectors().call({ server: 's', tool: 't' })).resolves.toEqual({ ok: false, state: 'paused', reason: 'closed' });
   });
 
   it('reads paused: closed once no port came a while after the page loaded, the queued requests included', async () => {

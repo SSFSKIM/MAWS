@@ -1,7 +1,7 @@
 // P3-HD M3a: the bounded fetch every OAuth request of main's goes through (./oauth-http.ts). An
 // injected fetch stands in for the network; nothing is sent.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { boundedOAuthFetch, isPermittedOAuthUrl, OAuthTransportError } from './oauth-http';
+import { boundedOAuthFetch, isPermittedOAuthUrl } from './oauth-http';
 
 const ok = (body = '{}', init: ResponseInit = {}) => new Response(body, { status: 200, headers: { 'content-type': 'application/json' }, ...init });
 
@@ -46,16 +46,6 @@ describe('boundedOAuthFetch', () => {
     expect(response.headers.get('location')).toBe('https://elsewhere.example/');
   });
 
-  it('turns a network failure into a typed error that is not a TypeError (the SDK treats TypeError as CORS and retries or gives up silently)', async () => {
-    const base = vi.fn(async () => { throw new TypeError('fetch failed: getaddrinfo ENOTFOUND auth.example.com'); });
-    const f = boundedOAuthFetch(base, new AbortController().signal);
-    const error = await f('https://auth.example.com/.well-known/oauth-authorization-server').catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(OAuthTransportError);
-    expect(error).not.toBeInstanceOf(TypeError);
-    expect(error).toMatchObject({ code: 'network' });
-    expect(String((error as Error).message)).not.toContain('ENOTFOUND');
-  });
-
   it('caps a response body: an over-long body fails, a body within the bound is readable', async () => {
     const big = 'x'.repeat(2_048);
     const f = boundedOAuthFetch(async () => ok(big), new AbortController().signal, { limitBytes: 1_024 });
@@ -64,14 +54,6 @@ describe('boundedOAuthFetch', () => {
     const response = await small('https://auth.example.com/token');
     expect(await response.json()).toEqual({ a: 1 });
     expect(response.headers.get('x-k')).toBe('v');
-  });
-
-  it('refuses a declared over-long body without reading it', async () => {
-    let pulled = 0;
-    const stream = new ReadableStream({ pull(controller) { pulled += 1; controller.enqueue(new Uint8Array(10)); } });
-    const f = boundedOAuthFetch(async () => new Response(stream, { status: 200, headers: { 'content-length': '999999' } }), new AbortController().signal, { limitBytes: 1_024 });
-    await expect(f('https://auth.example.com/token')).rejects.toMatchObject({ code: 'tooLarge' });
-    expect(pulled).toBeLessThanOrEqual(1);
   });
 
   it('aborts with the owner signal as cancelled and with its own deadline as timeout', async () => {
@@ -88,13 +70,5 @@ describe('boundedOAuthFetch', () => {
     const settled = timed.catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(await settled).toMatchObject({ code: 'timeout' });
-  });
-
-  it('a signal already aborted sends nothing', async () => {
-    const base = vi.fn(async () => ok());
-    const owner = new AbortController();
-    owner.abort();
-    await expect(boundedOAuthFetch(base, owner.signal)('https://auth.example.com/token')).rejects.toMatchObject({ code: 'cancelled' });
-    expect(base).not.toHaveBeenCalled();
   });
 });

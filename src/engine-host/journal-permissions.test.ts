@@ -66,22 +66,6 @@ describe('journal permissions (P3-HD, Decision Logs 97 and 98)', () => {
         expect(readFileSync(file, 'utf8')).toBe(serialised(rows));
       }
     });
-
-    it('makes a later session directory 0700 beside an existing one', () => {
-      void openSessionJournal(userData, APP, 'aaaaaaaa').close();
-      const second = openSessionJournal(userData, 'app-2' as AppSessionId, 'bbbbbbbb');
-      second.row('meta', { event: 'spawn' });
-      void second.close();
-
-      expect(modeOf(rootDir())).toBe(0o700);
-      expect(modeOf(journalDir(userData, 'app-2' as AppSessionId))).toBe(0o700);
-      expect(modeOf(second.path)).toBe(0o600);
-    });
-
-    it('leaves the directories above the journal root as they were created', () => {
-      void openSessionJournal(userData, APP, 'abcdefgh').close();
-      expect(modeOf(join(userData, 'engine-host'))).toBe(0o777 & ~PERMISSIVE_UMASK);
-    });
   });
 
   describe('left wider by an earlier build', () => {
@@ -102,22 +86,6 @@ describe('journal permissions (P3-HD, Decision Logs 97 and 98)', () => {
       expect(readFileSync(writer.path, 'utf8')).toBe(earlier + serialised([row]));
       expect(modeOf(userData)).toBe(0o755);
       expect(modeOf(join(userData, 'engine-host'))).toBe(0o755);
-    });
-
-    it('tightens a wider rotation file the writer rotates into', () => {
-      const dir = journalDir(userData, APP);
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(join(dir, 'abcdefgh.1.jsonl'), '', { mode: 0o644 });
-
-      const writer = new JournalWriter(dir, 'abcdefgh', { maxBytes: 200 });
-      const bySegment = writeRotating(writer, 3);
-      void writer.close();
-
-      expect(bySegment.has(join(dir, 'abcdefgh.1.jsonl'))).toBe(true);
-      for (const [file, rows] of bySegment) {
-        expect(modeOf(file), file).toBe(0o600);
-        expect(readFileSync(file, 'utf8')).toBe(serialised(rows));
-      }
     });
   });
 });

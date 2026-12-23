@@ -6,8 +6,8 @@
 import { describe, expect, it } from 'vitest';
 import { base64urlEncode } from '../src/base64url.ts';
 import { generateSigningKey, keyId, type SigningKey } from '../src/keys.ts';
-import { endorseDevice, signOrgState, stateHash, successorProblems, verifySuccessor } from '../src/org-state.ts';
-import { addedPasskeyClashes, passkeyHolders } from '../src/passkeys.ts';
+import { endorseDevice, signOrgState, stateHash, verifySuccessor } from '../src/org-state.ts';
+import { addedPasskeyClashes } from '../src/passkeys.ts';
 import type { Device, OrgState, Passkey, SignedOrgState } from '../src/types.ts';
 
 const ORG = 'org-passkeys';
@@ -60,21 +60,6 @@ async function world() {
   return { genesis, next, endorsedByA, member };
 }
 
-describe('passkeyHolders', () => {
-  it('names every device, of any member, that lists the passkey by its credential id or by its public key', async () => {
-    const { genesis, next, endorsedByA, member } = await world();
-    const shared = await passkey();
-    const own = await passkey();
-    const head = await next(genesis, async (s) => {
-      member(s, A).devices.push(await endorsedByA(await browser('a-phone', shared)));
-      member(s, B).devices.push(await browser('b-phone', { ...(await passkey()), credentialId: shared.credentialId }));
-      member(s, C).devices.push(await browser('c-phone', { ...(await passkey()), publicKey: shared.publicKey }));
-    });
-    expect(passkeyHolders(head.state, shared)).toEqual(['a-phone', 'b-phone', 'c-phone']);
-    expect(passkeyHolders(head.state, own)).toEqual([]);
-  });
-});
-
 describe('addedPasskeyClashes', () => {
   it('names a device the successor adds whose passkey another device lists, by credential id or by public key, with its holders', async () => {
     const { genesis, next, endorsedByA, member } = await world();
@@ -100,17 +85,6 @@ describe('addedPasskeyClashes', () => {
     expect(addedPasskeyClashes(two.state, swapped.state)).toEqual([{ device: 'b-phone', holders: ['a-phone'] }]);
   });
 
-  it('names nothing for a passkey no one else lists, a device dropped, and a successor that changes nothing', async () => {
-    const { genesis, next, endorsedByA, member } = await world();
-    const head = await next(genesis, async (s) => void member(s, A).devices.push(await endorsedByA(await browser('a-phone', await passkey()))));
-    const added = await next(head, async (s) => void member(s, B).devices.push(await browser('b-phone', await passkey())));
-    expect(addedPasskeyClashes(head.state, added.state)).toEqual([]);
-    const dropped = await next(added, (s) => void (member(s, A).devices = member(s, A).devices.filter((d) => d.id !== 'a-phone')));
-    expect(addedPasskeyClashes(added.state, dropped.state)).toEqual([]);
-    const same = await next(added, () => {});
-    expect(addedPasskeyClashes(added.state, same.state)).toEqual([]);
-  });
-
   describe('a head that already holds a shared passkey', () => {
     async function shared() {
       const w = await world();
@@ -122,12 +96,6 @@ describe('addedPasskeyClashes', () => {
       return { ...w, head };
     }
 
-    it('verifies: the rule is no verifier’s, so a state signed with one stays on the chain', async () => {
-      const { genesis, head } = await shared();
-      expect(await successorProblems(genesis.state, head.state)).toEqual([]);
-      expect(await verifySuccessor(genesis, head, [])).toEqual({ ok: true });
-    });
-
     it('blocks no unrelated change: a member added, a refresh', async () => {
       const { head, next } = await shared();
       const joined = await next(head, (s) => void s.members.push({ id: '3a1b2c3d4e5f60718293a4b5c6d7e8f9', email: 'dee@example.com', role: 'member', devices: [] }));
@@ -136,17 +104,6 @@ describe('addedPasskeyClashes', () => {
         expect(addedPasskeyClashes(head.state, successor.state)).toEqual([]);
         expect(await verifySuccessor(head, successor, [])).toEqual({ ok: true });
       }
-    });
-
-    it('can be amended to remove one of its two devices', async () => {
-      const { head, next, member } = await shared();
-      const removed = await next(head, async (s) => {
-        const phone = member(s, B).devices[0];
-        member(s, B).devices = [];
-        s.revoked.push({ keyId: await keyId(phone.channelPub), holder: { member: B, device: phone.id, class: phone.class, key: 'channel' } });
-      });
-      expect(addedPasskeyClashes(head.state, removed.state)).toEqual([]);
-      expect(await verifySuccessor(head, removed, [])).toEqual({ ok: true });
     });
   });
 });

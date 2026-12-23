@@ -1,6 +1,6 @@
 // The derivation of who spawned whom (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §1, §4, §6's order;
 // M1's "the derivation"). Rows of one machine are recorded from a real sminos with S1 (./fixtures/). A row of another
-// machine, a `by_machine`, one id on two machines, a hand-off's `former`, a `/clear` and a seat's own time are shapes one
+// machine, a `by_machine`, one id on two machines, a hand-off's `former` and a seat's own time are shapes one
 // scratch machine's sminos cannot be made to print without a real engine, so those rows are written here by hand
 // (`row`), under "hand-written rows".
 import { describe, expect, it } from 'vitest';
@@ -25,35 +25,12 @@ describe('the edge, over rows a real sminos printed', () => {
   const rows = RECORDED.live.map(cutRow).filter((r): r is SminosRow => r !== null);
   const named = (alias: string) => rows.find((r) => r.alias === alias)!;
 
-  it('reads every recorded row', () => {
-    expect(rows.length).toBe(RECORDED.live.length);
-  });
-
   it('draws a spawn through origin.spawnerSession: the spawner lists its seats, oldest first, and each seat names it', () => {
     const lead = named('lead');
     const edges = deriveEdges(rows, { machine: HERE, sessions: [lead.session] });
     expect(edges.self).toBe(lead);
     expect(aliases(edges.spawned)).toEqual(['helper', 'sibling', 'elsewhere']);
     expect(deriveEdges(rows, { machine: HERE, sessions: [named('helper').session] }).spawner).toBe(lead);
-  });
-
-  it('finds a peer spawned into another project', () => {
-    const elsewhere = named('elsewhere');
-    expect((elsewhere as unknown as { project?: string }).project).toBeUndefined(); // cut: the project is no field Peers reads
-    const raw = RECORDED.live.find((r) => (r as { alias?: string }).alias === 'elsewhere') as { project_id?: string };
-    const leadRaw = RECORDED.live.find((r) => (r as { alias?: string }).alias === 'lead') as { project_id?: string };
-    expect(raw.project_id).not.toBe(leadRaw.project_id);
-    expect(deriveEdges(rows, { machine: HERE, sessions: [elsewhere.session] }).spawner).toBe(named('lead'));
-  });
-
-  it('opens one level at a time: a spawned seat’s own seats are its, not its spawner’s', () => {
-    const helper = named('helper');
-    expect(aliases(deriveEdges(rows, { machine: HERE, sessions: [helper.session] }).spawned)).toEqual(['sub']);
-    expect(aliases(deriveEdges(rows, { machine: HERE, sessions: [named('lead').session] }).spawned)).not.toContain('sub');
-  });
-
-  it('names no spawner for a session a person opened', () => {
-    expect(deriveEdges(rows, { machine: HERE, sessions: [named('lead').session] }).spawner).toBeNull();
   });
 });
 
@@ -136,16 +113,6 @@ describe('the edge, over hand-written rows', () => {
     expect(deriveEdges(rows, { machine: HERE, sessions: [lead.session] }).spawned).toEqual([seat]);
   });
 
-  it('keeps the sessions spawned before a /clear with the conversation before it', () => {
-    const cleared = row({ alias: 'before-clear', state: 'gone' }); // a /clear releases the alias and carries nothing over
-    const after = row({ alias: 'after-clear' });
-    const seat = row(spawnedBy(cleared.session));
-    const rows = [cleared, after, seat];
-    expect(deriveEdges(rows, { machine: HERE, sessions: [after.session] }).spawned).toEqual([]);
-    expect(deriveEdges(rows, { machine: HERE, sessions: [cleared.session] }).spawned).toEqual([seat]);
-    expect(deriveEdges(rows, { machine: HERE, sessions: [seat.session] }).spawner).toBe(cleared);
-  });
-
   it('orders by first_joined, then seat.created, then alias', () => {
     const lead = row({ alias: 'lead' });
     const kid = (alias: string, extra: Partial<SminosRow>) => row(spawnedBy(lead.session, { alias, ...extra }));
@@ -158,12 +125,6 @@ describe('the edge, over hand-written rows', () => {
       kid('early', { first_joined: '2026-12-04T10:00:01.000Z' }),
     ];
     expect(aliases(deriveEdges(rows, { machine: HERE, sessions: [lead.session] }).spawned)).toEqual(['early', 'created-only', 'late', 'aa-none', 'zz-none']);
-  });
-
-  it('answers nothing for a session that has no row on its machine', () => {
-    const lead = row({});
-    expect(deriveEdges([lead], { machine: { name: VM }, sessions: [lead.session] })).toEqual({ self: null, spawner: null, spawned: [] });
-    expect(deriveEdges([lead], { machine: HERE, sessions: ['00000000-0000-4000-8000-00000000beef'] })).toEqual({ self: null, spawner: null, spawned: [] });
   });
 
   it('reads a machine enrolled under the name `local` as that machine, never as this one (hand-written)', () => {

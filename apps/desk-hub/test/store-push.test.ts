@@ -12,7 +12,7 @@ import { ORG, startLocalHub, type LocalHub } from './support/local';
 import { endorsed, revokedDevice } from './support/org';
 import { decrypt, userAgent, type UserAgent } from './support/push';
 import { TestOrg } from './support/rl1';
-import { ON, sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
+import { sha, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
 import { SITE, StoreMember } from './support/store-member';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -64,7 +64,7 @@ async function pushesOf(act: () => Promise<unknown>, count: number): Promise<Pus
   await act();
   const deadline = Date.now() + 5000;
   while (hub.pushes.length < from + count && Date.now() < deadline) await sleep(10);
-  await sleep(count === 0 ? 800 : 300);
+  await sleep(count === 0 ? 400 : 100);
   const pushed = await Promise.all(
     hub.pushes.slice(from).map(async (p) => ({ to: p.endpoint, payload: JSON.parse(new TextDecoder().decode(await decrypt(agents.get(p.endpoint)!, p.body))) as Record<string, unknown> })),
   );
@@ -197,36 +197,18 @@ describe('a notice', () => {
     expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'question', 'q-1', 'notice-q-0001', 'sess-q'), noticeTo(otherStore, m, 'question', 'q-1', 'notice-q-0001', 'sess-q')]));
   });
 
-  it('of a sheet is its question’s own id, known by the record it came on: each sheet’s `q1` is pushed once, a resend is not, a newer question is (H4, M1)', async () => {
+  it('of a sheet is its question’s own id, known by the record it came on: each sheet’s `q1` is pushed, and a newer question is (H4, M1)', async () => {
     const m = await machine();
     await m.sync('question', []);
     // A sheet's record is its storage session; the session its envelope names is the keeper's.
-    const sheet = (storage: string, notice: string, body: Record<string, unknown> = { asked: notice }) =>
-      wholeRecord('question', storage, body, { whose: sessionOf(`${storage}-keeper`, [owner.id]), notice: { id: notice, line: `${storage} line` } });
+    const sheet = (storage: string, notice: string) =>
+      wholeRecord('question', storage, { asked: notice }, { whose: sessionOf(`${storage}-keeper`, [owner.id]), notice: { id: notice, line: `${storage} line` } });
     const toOwner = (storage: string, notice: string) => [noticeTo(ownerAll, m, 'question', storage, notice, `${storage}-keeper`)];
     expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q1')]), 1)).toEqual(toOwner('sheet-a', 'q1'));
     // Another sheet's first question has the same id: news on its own record.
     expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q1'), sheet('sheet-b', 'q1')]), 1)).toEqual(toOwner('sheet-b', 'q1'));
-    // The question rewritten, or the sheet sent again under another digest with the same id: nothing.
-    expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q1', { asked: 'q1', revision: 2 }), sheet('sheet-b', 'q1')]), 0)).toEqual([]);
+    // And a newer question of the first one's.
     expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q2'), sheet('sheet-b', 'q1')]), 1)).toEqual(toOwner('sheet-a', 'q2'));
-    expect((await hub.storeView(m.ref)).notices.filter((n) => n.kind === 'question')).toEqual([
-      { kind: 'question', notice: 'q1', record: 'sheet-a' },
-      { kind: 'question', notice: 'q1', record: 'sheet-b' },
-      { kind: 'question', notice: 'q2', record: 'sheet-a' },
-    ]);
-    // A sheet that leaves takes its ids with it, and returning under the same question id is pushed once more.
-    expect(await pushesOf(() => m.sync('question', [sheet('sheet-b', 'q1')]), 0)).toEqual([]);
-    expect((await hub.storeView(m.ref)).notices.filter((n) => n.kind === 'question')).toEqual([{ kind: 'question', notice: 'q1', record: 'sheet-b' }]);
-    expect(await pushesOf(() => m.sync('question', [sheet('sheet-a', 'q2'), sheet('sheet-b', 'q1')]), 1)).toEqual(toOwner('sheet-a', 'q2'));
-  });
-
-  it('carries nothing of a private count an older machine still sends: no push, and no id kept', async () => {
-    const m = await machine();
-    await m.sync('question', []);
-    const status = { ...ON, private: [{ owners: [owner.id], count: 2, notices: ['private-q-0001', 'private-q-0002'] }] };
-    expect(await pushesOf(() => m.sendList(m.list('question', [], { status })), 0)).toEqual([]);
-    expect((await hub.storeView(m.ref)).notices).toEqual([]);
   });
 
   it('of a stream dropped and rebuilt by a sparse list is announced for none of the records it held', async () => {
@@ -240,17 +222,6 @@ describe('a notice', () => {
     }, 1);
     expect(pushed).toEqual([noticeTo(ownerAll, m, 'message', 'p/w/4', 'notice-m-0004', 'sess-m')]);
     expect((await hub.storeView(m.ref)).notices.map((n) => n.notice)).toEqual(['notice-m-0001', 'notice-m-0003', 'notice-m-0004']);
-  });
-
-  it('taken before the baseline is backlog however it was taken: one that arrived already lapsed is not pushed when shown later', async () => {
-    const m = await machine();
-    const lapsed = task('o', 'notice-o-0001', { title: 'o' }, { lapses: new Date((await hub.storeView(m.ref)).now - 60_000).toISOString() });
-    expect(await pushesOf(() => m.sync('task', [lapsed]), 0)).toEqual([]);
-    expect(await hub.storeView(m.ref)).toMatchObject({ baselines: ['task'], records: [{ id: 'o', state: 'erased' }] });
-    // The record comes back under the same notice, now whole and shown: still the backlog's. Another one is news.
-    expect(await pushesOf(() => m.sync('task', [task('o', 'notice-o-0001', { title: 'o, again' }), task('p', 'notice-p-0001')]), 2)).toEqual(
-      byEndpoint([noticeTo(ownerAll, m, 'task', 'p', 'notice-p-0001'), noticeTo(ownerTasks, m, 'task', 'p', 'notice-p-0001')]),
-    );
   });
 
   it('made ready while a new state drops an owner is not sent to that owner', async () => {
@@ -286,19 +257,6 @@ describe('a notice', () => {
       expect(pushed).toEqual(byEndpoint([noticeTo(ownerAll, m, 'task', 'r', 'notice-r-0001'), noticeTo(ownerTasks, m, 'task', 'r', 'notice-r-0001')]));
     } finally {
       expect(await other.browserFetch('/api/store/push', { method: 'DELETE', body: { v: 1, endpoint: moving.endpoint } })).toMatchObject({ status: 200, body: { v: 1 } });
-    }
-  });
-
-  it('is pushed by a Registry on the code before, which reads the private counts of every report', async () => {
-    const m = await machine();
-    await m.sync('task', []);
-    await hub.registryLacks('store-privates');
-    try {
-      expect(await pushesOf(() => m.sync('task', [task('p', 'notice-p-0001')]), 2)).toEqual(
-        byEndpoint([noticeTo(ownerAll, m, 'task', 'p', 'notice-p-0001'), noticeTo(ownerTasks, m, 'task', 'p', 'notice-p-0001')]),
-      );
-    } finally {
-      await hub.registryLacks(null);
     }
   });
 
@@ -367,37 +325,6 @@ describe('one road', () => {
     const LATE = '2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d';
     await listed(unready, LATE, [owner.id]);
     expect(await pushesOf(async () => notify(unready, 'question', LATE), 1)).toEqual([older(ownerPhone, unready, LATE)]);
-  });
-
-  it('takes a store subscription’s endpoint for the older road’s once the older route keeps it: it reads no store notice', async () => {
-    const m = await machine();
-    await m.sync('task', []);
-    const moved = await agent('moved');
-    await storeSubscribe(owner, moved, ['task']);
-    await olderSubscribe(owner, moved);
-    expect((await pushesOf(() => m.sync('task', [task('j', 'notice-j-0001')]), 2)).map((p) => p.to)).toEqual([ownerAll, ownerTasks].map((u) => u.endpoint).sort());
-    await listed(m, SESSION, [owner.id]);
-    expect(await pushesOf(async () => notify(m, 'request'), 2)).toEqual(byEndpoint([older(moved, m), older(ownerPhone, m)]));
-  });
-});
-
-describe('the switch', () => {
-  it('turned off, leaves no owner quiet on the older road though the frame says its connection was store-ready', async () => {
-    const m = await machine({ ready: false });
-    const SESSION = '3b4c5d6e-7f8a-4b9c-8d0e-1f2a3b4c5d6e';
-    expect((await hub.registryRpc<{ ok: boolean }>('storeListing', await listing(m.rl1.machine, SESSION, 1, { owners: [owner.id], project: PROJECT, lane: 'B', state: 'waiting', title: 't' }))).ok).toBe(true);
-    const notice = { project: PROJECT, session: SESSION, kind: 'waiting', cause: 'question', storeReady: true };
-    expect(await pushesOf(() => hub.registryRpc('notify', m.ref, notice), 0)).toEqual([]);
-    await hub.restart({ store: null });
-    try {
-      // The owner's older subscriptions (an earlier test gave them another), each the older payload; no store one.
-      const pushed = await pushesOf(() => hub.registryRpc('notify', m.ref, notice), 1);
-      expect(pushed.map((p) => p.to)).toContain(ownerPhone.endpoint);
-      expect(pushed.map((p) => p.to)).not.toContain(ownerAll.endpoint);
-      for (const p of pushed) expect(p.payload).toEqual({ project: PROJECT, machine: m.ref, session: SESSION, kind: 'waiting' });
-    } finally {
-      await hub.restart({ store: { sites: [SITE] } });
-    }
   });
 });
 

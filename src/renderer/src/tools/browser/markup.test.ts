@@ -1,9 +1,9 @@
 // P3-G (§D4.1, §D4.3): the Browser tool's mark-up surface: the still from main, then the window's cover held until the
-// session ends; the label `"<title>" — <url>`.
+// session ends.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { CapturedImage } from '@shared/markup/image';
-import { browserMarkupLabel, browserMarkupSurface } from './markup';
+import { browserMarkupSurface } from './markup';
 
 const release = vi.fn();
 const holdCover = vi.fn(() => release);
@@ -67,10 +67,5 @@ describe('browserMarkupSurface', () => {
     expect(holdCover).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith('[browser] the mark-up still was refused: not placed');
     warn.mockRestore();
-  });
-
-  it('labels the page by its quoted title and its URL, or the URL alone', () => {
-    expect(browserMarkupLabel({ title: 'Page A', url: 'http://127.0.0.1/a.html' })).toBe('"Page A" — http://127.0.0.1/a.html');
-    expect(browserMarkupLabel({ title: ' ', url: 'http://127.0.0.1/b.html' })).toBe('http://127.0.0.1/b.html');
   });
 });

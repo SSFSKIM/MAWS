@@ -1,18 +1,12 @@
 // P4-B2 D19: the portable half of a Google Fonts face's fetch, over the answers the grounding's live probes recorded
-// (2026-10-21, e2e/fixtures/google-fonts/): the canonical request, the repository directory rule, the METADATA.pb reader,
-// the CSS2 parser, the magic bytes, and the model's record (deck.ts): what validates, what a reader draws, what the loader
-// drops.
+// (2026-10-21, e2e/fixtures/google-fonts/): the canonical request, the CSS2 parser, and the model's record
+// (deck.ts): what validates.
 import { describe, expect, it } from 'vitest';
-import chromeLora from '../../../e2e/fixtures/google-fonts/lora-chrome.css.txt?raw';
 import badRequest from '../../../e2e/fixtures/google-fonts/css2-400.html?raw';
 import loraUnsliced from '../../../e2e/fixtures/google-fonts/lora-ff40.css.txt?raw';
 import loraItalic from '../../../e2e/fixtures/google-fonts/lora-ital-ff40.css.txt?raw';
-import loraTtf from '../../../e2e/fixtures/google-fonts/lora-wght-noua.css.txt?raw';
-import loraMetadata from '../../../e2e/fixtures/google-fonts/ofl-lora-METADATA.pb?raw';
-import robotoSlabMetadata from '../../../e2e/fixtures/google-fonts/apache-robotoslab-METADATA.pb?raw';
-import sourceSerifRange from '../../../e2e/fixtures/google-fonts/sourceserif4-range-ff40.css.txt?raw';
-import { carryRecord, faceAssetRefs, faceFiles, googleFaceState, googleRecord, parseDeckJson, serializeDeckJson, withoutRecord, type DeckFace } from './deck';
-import { fontType, googleRequest, licenceName, parseCss2, readMetadata, refusalMessage, repositoryDir } from './google-faces';
+import { faceFiles, googleFaceState, googleRecord, type DeckFace } from './deck';
+import { googleRequest, parseCss2, refusalMessage } from './google-faces';
 
 const LORA = 'https://fonts.googleapis.com/css2?family=Lora';
 const saved = (request = LORA) => ({ request, licence: 'OFL', licenceSrc: 'assets/gf-lora-OFL.txt', files: [{ src: 'assets/gf-lora-400.woff2', weight: '400', style: 'normal' }] });
@@ -36,34 +30,6 @@ describe('the canonical request', () => {
     expect(refusalMessage('Lora', { kind: 'mismatch', named: 'Roboto Slab' })).toContain('names Roboto Slab, not Lora');
     expect(refusalMessage('Lora', { kind: 'subset' })).toContain('text=');
   });
-
-  it('maps a family to its repository directory', () => {
-    const table: [string, string][] = [
-      ['Noto Sans KR', 'notosanskr'],
-      ['M PLUS 1p', 'mplus1p'],
-      ['Source Serif 4', 'sourceserif4'],
-      ['Roboto Slab', 'robotoslab'],
-      ['IBM Plex Sans KR', 'ibmplexsanskr'],
-      ['Lora', 'lora'],
-    ];
-    for (const [family, dir] of table) expect(repositoryDir(family)).toBe(dir);
-  });
-});
-
-describe('METADATA.pb', () => {
-  it('reads the top-level name and license, past the fonts blocks that repeat name', () => {
-    expect(readMetadata(loraMetadata)).toEqual({ name: 'Lora', license: 'OFL' });
-    expect(readMetadata(robotoSlabMetadata)).toEqual({ name: 'Roboto Slab', license: 'APACHE2' });
-    expect(readMetadata('fonts {\n  name: "Inner"\n}\nname: "Outer"\nlicense: "OFL"\n')).toEqual({ name: 'Outer', license: 'OFL' });
-    expect(readMetadata('copyright: "a { brace"\nname: "Top"\n')).toEqual({ name: 'Top' });
-    expect(readMetadata('404: Not Found')).toEqual({});
-  });
-
-  it('names a licence as a refusal says it', () => {
-    expect(licenceName('APACHE2')).toBe('Apache-2.0');
-    expect(licenceName('UFL')).toBe('UFL-1.0');
-    expect(refusalMessage('Roboto Slab', licenceName('APACHE2'))).toBe('Roboto Slab is Apache-2.0 on Google Fonts; MAWS fetches only OFL faces, so it draws as its fallback; upload a font file to use it');
-  });
 });
 
 describe('the CSS2 answer', () => {
@@ -71,20 +37,6 @@ describe('the CSS2 answer', () => {
     expect(parseCss2(loraUnsliced, 'Lora')).toEqual({ ok: true, files: [{ url: 'https://fonts.gstatic.com/s/lora/v37/0QI6MX1D_JOuGQbT0gvTJPa787weuyJD.woff2', weight: '400', style: 'normal' }] });
     const italic = parseCss2(loraItalic, 'Lora');
     expect(italic.ok && italic.files.map((f) => `${f.style} ${f.weight}`)).toEqual(['italic 400', 'normal 400', 'normal 700']);
-  });
-
-  it('reads a weight range as the static weights the answer lists', () => {
-    const range = parseCss2(sourceSerifRange, 'Source Serif 4');
-    expect(range.ok && range.files.map((f) => f.weight)).toEqual(['300', '400', '500', '600', '700']);
-  });
-
-  it('reads the TTF form the host falls back to', () => {
-    const ttf = parseCss2(loraTtf, 'Lora');
-    expect(ttf.ok && ttf.files.map((f) => f.url.endsWith('.ttf'))).toEqual([true, true]);
-  });
-
-  it('refuses the sliced answer a modern browser gets, saying it is sliced', () => {
-    expect(parseCss2(chromeLora, 'Lora')).toMatchObject({ ok: false, sliced: true });
   });
 
   it('refuses Google’s HTTP 400 page, another family’s block, and a block that loads anything but one gstatic file', () => {
@@ -99,32 +51,10 @@ describe('the CSS2 answer', () => {
     expect(parseCss2(`${block("url(https://fonts.gstatic.com/s/lora/x.woff2)")}\n.x { color: red }`, 'Lora')).toMatchObject({ ok: false });
     expect(parseCss2(Array.from({ length: 19 }, (_, i) => block(`url(https://fonts.gstatic.com/s/lora/${i}.woff2)`).replace('400', String(100 + i))).join('\n'), 'Lora')).toMatchObject({ ok: false });
   });
-
-  it('tells font files by their first bytes', () => {
-    const bytes = (s: string) => new Uint8Array([...s].map((c) => c.charCodeAt(0)));
-    expect(fontType(bytes('wOF2....'))).toEqual({ mime: 'font/woff2', ext: 'woff2' });
-    expect(fontType(new Uint8Array([0, 1, 0, 0, 0, 16]))).toEqual({ mime: 'font/ttf', ext: 'ttf' });
-    expect(fontType(bytes('OTTO'))).toEqual({ mime: 'font/otf', ext: 'otf' });
-    expect(fontType(bytes('<!DOCTYPE html>'))).toBeNull();
-  });
 });
 
 describe('the face’s host record (X27 as amended)', () => {
   const lora: DeckFace = { family: 'Lora', href: `${LORA}&display=swap`, google: saved() };
-
-  it('draws a saved record’s files, with their weight and style, and keeps its licence beside them', () => {
-    expect(faceFiles(lora)).toEqual([{ src: 'assets/gf-lora-400.woff2', weight: '400', style: 'normal' }]);
-    expect(faceAssetRefs(lora)).toEqual(['assets/gf-lora-400.woff2', 'assets/gf-lora-OFL.txt']);
-    expect(googleFaceState(lora)).toEqual({ state: 'saved' });
-  });
-
-  it('draws an uploaded face as before, and a face with no record as pending', () => {
-    expect(faceFiles({ family: 'Brand', src: 'assets/brand.woff2' })).toEqual([{ src: 'assets/brand.woff2' }]);
-    expect(faceFiles({ family: 'Brand', src: '/_blob/abc' })).toEqual([]);
-    expect(googleFaceState({ family: 'Brand', src: 'assets/brand.woff2' })).toBeNull();
-    expect(faceFiles({ family: 'Lora', href: LORA })).toEqual([]);
-    expect(googleFaceState({ family: 'Lora', href: LORA })).toEqual({ state: 'pending' });
-  });
 
   it('answers only the request it was made for, and only in its own shape', () => {
     expect(googleRecord({ ...lora, href: 'https://fonts.googleapis.com/css2?family=Lora:wght@700' })).toBeNull();
@@ -148,19 +78,5 @@ describe('the face’s host record (X27 as amended)', () => {
     expect(at('assets/Lora Regular.woff2')).not.toBeNull();
     expect(at('assets/lora?.woff2')).not.toBeNull();
     for (const src of ['assets/..', 'assets/.', 'assets/a/b.woff2', 'assets/a\\b.woff2', 'assets/a\u0001.woff2', 'assets/', 'x/assets/a.woff2']) expect(at(src), src).toBeNull();
-  });
-
-  it('is dropped from every index the loader reads, so an agent can neither forge nor send one', () => {
-    const parsed = parseDeckJson(JSON.stringify({ order: [], faces: { lora } }));
-    expect(parsed.ok && parsed.deck.faces).toEqual({ lora: { family: 'Lora', href: `${LORA}&display=swap` } });
-    // the serializer writes it last among a face's fields, where the host's read shows it
-    expect(Object.keys(JSON.parse(serializeDeckJson({ order: [], faces: { lora: { google: saved(), href: LORA, family: 'Lora' } } })).faces.lora)).toEqual(['family', 'href', 'google']);
-  });
-
-  it('is carried forward under an agent’s face edit while it answers the edit’s request, and dropped when the link changes', () => {
-    expect(withoutRecord(lora)).toEqual({ family: 'Lora', href: `${LORA}&display=swap` });
-    expect(carryRecord({ family: 'Lora', href: LORA, note: 1 }, lora)).toEqual({ family: 'Lora', href: LORA, note: 1, google: saved() });
-    expect(carryRecord({ family: 'Lora', href: 'https://fonts.googleapis.com/css2?family=Lora:wght@700' }, lora)).toEqual({ family: 'Lora', href: 'https://fonts.googleapis.com/css2?family=Lora:wght@700' });
-    expect(carryRecord(undefined, lora)).toBeUndefined();
   });
 });

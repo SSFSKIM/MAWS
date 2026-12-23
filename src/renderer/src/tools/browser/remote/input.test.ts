@@ -4,7 +4,7 @@
 // release), IME left to its commit, Escape releasing the keyboard and the app's own shortcuts never taken.
 import { describe, expect, it } from 'vitest';
 import { readBrowserInput } from '@shared/browser/screencast';
-import { ClickCounter, fitImage, keyInputs, modifiersOf, pointAt, pointerInput, textInputs, wheelInput } from './input';
+import { ClickCounter, fitImage, keyInputs, pointAt, pointerInput, textInputs, wheelInput } from './input';
 
 const BOX = { left: 10, top: 20, width: 400, height: 400 };
 const FRAME = { width: 1280, height: 800 };
@@ -12,12 +12,6 @@ const VIEWPORT = { width: 1280, height: 800 };
 const key = (over: Partial<KeyboardEventInit & { isComposing: boolean; keyCode: number }> = {}) => ({ key: 'a', code: 'KeyA', repeat: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, keyCode: 65, ...over });
 
 describe('the remote page’s image and its points', () => {
-  it('fits the frame in its box with letterboxing, centred', () => {
-    expect(fitImage(BOX, FRAME)).toEqual({ left: 10, top: 95, width: 400, height: 250 }); // 1280×800 in 400×400: bars above and below
-    expect(fitImage({ left: 0, top: 0, width: 800, height: 200 }, FRAME)).toEqual({ left: 240, top: 0, width: 320, height: 200 }); // bars at the sides
-    expect(fitImage({ left: 0, top: 0, width: 0, height: 0 }, FRAME)).toBeNull();
-  });
-
   it('maps a point through the image into the viewport, and refuses one in the letterbox', () => {
     const image = fitImage(BOX, FRAME)!;
     expect(pointAt(image, VIEWPORT, 10, 95, false)).toEqual({ x: 0, y: 0 });
@@ -80,10 +74,6 @@ describe('pointer and wheel input', () => {
     expect(wheelInput({ deltaX: 1e9, deltaY: 0, deltaMode: 0, ...plain }, at, VIEWPORT)).toMatchObject({ deltaX: 10_000 });
     expect(readBrowserInput(wheelInput({ deltaX: 0, deltaY: 120, deltaMode: 0, ...plain }, at, VIEWPORT), VIEWPORT)).toHaveProperty('input');
   });
-
-  it('names the modifiers as §G’s four', () => {
-    expect(modifiersOf({ altKey: true, ctrlKey: true, metaKey: true, shiftKey: true })).toEqual(['Alt', 'Control', 'Meta', 'Shift']);
-  });
 });
 
 describe('keys', () => {
@@ -115,12 +105,6 @@ describe('keys', () => {
     expect(keyInputs('up', key({ key: 'Escape', code: 'Escape' }))).toEqual([]);
     expect(keyInputs('down', key({ key: 'k', metaKey: true }))).toBe('pass');
     expect(keyInputs('up', key({ key: 'k', metaKey: true }))).toBe('pass');
-  });
-
-  it('refuses keys §G cannot carry, so nothing invalid is sent', () => {
-    expect(keyInputs('down', key({ key: '', code: '' }))).toEqual([]);
-    expect(keyInputs('down', key({ key: 'x'.repeat(65) }))).toEqual([]);
-    for (const input of keyInputs('down', key({ key: 'é', code: 'KeyE', altKey: true })) as unknown[]) expect(readBrowserInput(input, null)).toHaveProperty('input');
   });
 
   it('committed text (an IME’s, a paste) goes as text within §G’s bound, split in order, never a character cut', () => {

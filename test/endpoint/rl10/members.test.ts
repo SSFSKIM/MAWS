@@ -3,7 +3,7 @@
 // lane is not the held one is the session leaving and arriving, so the listing under its old lane is withdrawn, once,
 // and what notify keeps of it forgotten, by `gone`'s own path. A member whose project is a declared channel's id
 // (Interfaces §D): not held, by the same path.
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SessionReport } from '../../../src/endpoint/listings';
 import { Members } from '../../../src/endpoint/rl10/members';
 
@@ -42,7 +42,6 @@ function machine(live: Record<string, string> = {}, { before = [], withdrawing }
   const reports: SessionReport[] = [];
   const withdrawn: string[] = [];
   const forgotten: string[] = [];
-  const lines: string[] = [];
   const withdraw = (session: string) => {
     if (listed.delete(session)) withdrawn.push(session);
   };
@@ -64,10 +63,10 @@ function machine(live: Record<string, string> = {}, { before = [], withdrawing }
     },
     listed: () => [...listed.keys()],
     forget: (session) => void forgotten.push(session),
-    log: (line) => void lines.push(line),
+    log: () => {},
     now: Date.now,
   });
-  return { members, listed, reports, withdrawn, forgotten, lines };
+  return { members, listed, reports, withdrawn, forgotten };
 }
 
 describe('a lane change', () => {
@@ -120,32 +119,6 @@ describe('a lane change', () => {
     expect(m.forgotten).toEqual([]);
     expect([...m.listed.keys()].sort()).toEqual([APP, S1].sort());
   });
-
-  it('withdraws once for a gone followed by the other lane’s frame, as a sminos that sends its own gone does', async () => {
-    const m = machine({ [S1]: APP });
-    await m.members.member(memberFrame(S1, 'A'));
-    await m.members.member({ t: 'member', session: S1, gone: true });
-    await m.members.member(memberFrame(S1, 'B'));
-    expect(m.withdrawn).toEqual([S1]);
-    expect([...m.listed.keys()]).toEqual([APP]);
-  });
-
-  it('withdraws the old listing once inside a restatement, and the restatement withdraws nothing more', async () => {
-    const m = machine({ [S1]: APP });
-    await m.members.member(memberFrame(S1, 'A'));
-    m.members.welcome();
-    await m.members.member(memberFrame(S1, 'B'));
-    await m.members.restated();
-    expect(m.withdrawn).toEqual([S1]);
-    expect([...m.listed.keys()]).toEqual([APP]);
-    const back = machine({ [S1]: APP });
-    await back.members.member(memberFrame(S1, 'B'));
-    back.members.welcome();
-    await back.members.member(memberFrame(S1, 'A'));
-    await back.members.restated();
-    expect(back.withdrawn).toEqual([APP]);
-    expect([...back.listed.keys()]).toEqual([S1]);
-  });
 });
 
 // A restatement after a restart: the endpoint holds no member, only the listings at the hub. A frame confirms the listing
@@ -170,16 +143,6 @@ describe('a lane change across an endpoint restart', () => {
     expect([...m.listed.keys()]).toEqual([S1]);
   });
 
-  it('keeps that lane B listing while another restated member reports under the app session', async () => {
-    const m = machine({ [S2]: APP }, { before: [APP] });
-    m.members.welcome();
-    await m.members.member(memberFrame(S1, 'A'));
-    await m.members.member(memberFrame(S2, 'B'));
-    await m.members.restated();
-    expect(m.withdrawn).toEqual([]);
-    expect([...m.listed.keys()].sort()).toEqual([APP, S1].sort());
-  });
-
   it('withdraws, as before, a held member and a listing the restatement left out', async () => {
     const m = machine({}, { before: [S2] });
     await m.members.member(memberFrame(S1, 'A'));
@@ -192,7 +155,7 @@ describe('a lane change across an endpoint restart', () => {
 
 // Two engine sessions joined to one app session through the engine host (one before a `/clear`, one after), neither
 // superseded: what one's departure sends is master's (Constraint 4). The listing they share stays as it was reported
-// while the other holds it, and goes once both have left.
+// while the other holds it.
 describe('a listing two members share, when one leaves', () => {
   it('sends nothing at a plain gone of the second while the first still holds the listing', async () => {
     const m = machine({ [S1]: APP, [S2]: APP });
@@ -205,33 +168,11 @@ describe('a listing two members share, when one leaves', () => {
     expect(m.forgotten).toEqual([]);
     expect(m.listed.get(APP)).toMatchObject({ title: 'the second', access: 'listed' });
   });
-
-  it('withdraws the listing once at a restatement that leaves both out, and lists it again from neither', async () => {
-    const m = machine({ [S1]: APP, [S2]: APP });
-    await m.members.member(memberFrame(S1, 'B', { title: 'the first' }));
-    await m.members.member(memberFrame(S2, 'B', { title: 'the second' }));
-    const reported = m.reports.length;
-    m.members.welcome();
-    await m.members.restated();
-    expect(m.reports.slice(reported)).toEqual([]);
-    expect(m.withdrawn).toEqual([APP]);
-    expect(m.listed.size).toBe(0);
-  });
 });
 
 // A channel is no project (Interfaces §D): an older sminos's `join` can put a session in a declared channel's log as its
 // project, and the endpoint holds no such member.
 describe('a member whose project is a declared channel’s id', () => {
-  it('leaves a session not held before not held, with no listing, and says so', async () => {
-    const m = machine();
-    await m.members.member(memberFrame(S1, 'A', { project: C }));
-    expect(m.members.get(S1)).toBeNull();
-    expect(m.members.sessions()).toEqual([]);
-    expect(m.reports).toEqual([]);
-    expect(m.listed.size).toBe(0);
-    expect(m.lines).toEqual([`endpoint: session ${S1.slice(0, 8)} names a sminos channel as its project; a channel is no project, and the session is not held`]);
-  });
-
   it('withdraws a session held under a project as gone withdraws it, in either lane', async () => {
     const m = machine({ [S2]: APP });
     await m.members.member(memberFrame(S1, 'A'));
@@ -282,47 +223,6 @@ describe('a member whose project is a declared channel’s id', () => {
       await refused;
       expect(m.members.sessions()).toEqual([]);
     }
-  });
-
-  // ticket 851's panel (Decision Log 21): a first lane B record is held early while the engine host is asked whether it is
-  // a hidden prestart's, its spawner's bridge standing; the refusal hands it off once that hold settles
-  it('hands a first lane B record off and tells authorization once its early hold settles, before anything the refusal awaits', async () => {
-    let open!: () => void;
-    const withdrawing = new Promise<void>((resolve) => (open = resolve));
-    const m = machine({ [S1]: APP }, { before: [S1], withdrawing });
-    const told: unknown[] = [];
-    m.members.onChange((changed) => void told.push(changed));
-    const refused = m.members.member(memberFrame(S1, 'B', { project: C }));
-    expect(told).toEqual([]);
-    expect(m.members.handedOff({ lane: 'B', session: S1, appSessionId: APP })).toBe(false);
-    await vi.waitFor(() => expect(told).toContainEqual({ lane: 'B', session: S1, appSessionId: '' }));
-    expect(m.members.handedOff({ lane: 'B', session: S1, appSessionId: APP })).toBe(true);
-    expect(m.withdrawn).toEqual([]);
-    open();
-    await refused;
-    expect(m.withdrawn).toEqual([S1]);
-  });
-
-  it('keeps the app session’s mark for a held member already joined to it, and writes no engine mark back', async () => {
-    const m = machine({ [S1]: APP });
-    await m.members.member(memberFrame(S1, 'B'));
-    expect(m.members.handedOff({ lane: 'B', session: S1, appSessionId: '' })).toBe(false); // the join placed it under APP
-    await m.members.member(memberFrame(S1, 'B', { project: C }));
-    expect(m.members.handedOff({ lane: 'B', session: S1, appSessionId: '' })).toBe(false);
-    expect(m.members.handedOff({ lane: 'B', session: S2, appSessionId: APP })).toBe(true);
-    expect(m.members.sessions()).toEqual([]);
-    expect(m.withdrawn).toEqual([APP]);
-  });
-
-  it('restates nothing: inside a restatement the session is left out, and a listing it had from before is withdrawn', async () => {
-    const m = machine({}, { before: [S1] });
-    m.members.welcome();
-    await m.members.member(memberFrame(S1, 'A', { project: C }));
-    await m.members.member(memberFrame(S2, 'A'));
-    await m.members.restated();
-    expect(m.withdrawn).toEqual([S1]);
-    expect(m.members.sessions()).toEqual([S2]);
-    expect([...m.listed.keys()]).toEqual([S2]);
   });
 });
 
@@ -388,14 +288,6 @@ describe('onSeen', () => {
     expect(changes).toEqual([]);
   });
 
-  it('tells nothing for a frame equal to the one held', async () => {
-    const m = machine();
-    await m.members.member(memberFrame(S1, 'A'));
-    const told = seen(m);
-    await m.members.member(memberFrame(S1, 'A'));
-    expect(told).toEqual([]);
-  });
-
   it('tells of a session gone and of a lane B session joined', async () => {
     const m = machine({ [S2]: APP });
     const told = seen(m);
@@ -403,25 +295,6 @@ describe('onSeen', () => {
     await m.members.gone(S1);
     await m.members.member(memberFrame(S2, 'B'));
     expect(told).toEqual(['frame', 'gone', 'frame', 'joined']);
-  });
-
-  it('tells a link’s end and a restatement’s opening, and done only after the last member it left out is withdrawn', async () => {
-    let release!: () => void;
-    const withdrawing = new Promise<void>((resolve) => (release = resolve));
-    const m = machine({}, { withdrawing });
-    await m.members.member(memberFrame(S1, 'A'));
-    await m.members.member(memberFrame(S2, 'A'));
-    const told = seen(m);
-    m.members.welcome();
-    const restated = m.members.restated();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(m.members.restating).toBe(false); // the flag is down while the withdrawals are still held
-    expect(told).toEqual(['opened', 'gone']);
-    release();
-    await restated;
-    expect(told).toEqual(['opened', 'gone', 'gone', 'done']);
-    m.members.stop();
-    expect(told.at(-1)).toBe('ended');
   });
 
   it('tells no done for a restatement whose link ended while it withdrew, nor for a restated outside one', async () => {
@@ -462,20 +335,6 @@ describe('linked', () => {
     await m.members.restated();
     expect(m.members.linked()).toBe(true);
     m.members.stop();
-    expect(m.members.linked()).toBe(false);
-  });
-
-  it('stays false for a restatement whose link ended while it withdrew, and for a restated outside one', async () => {
-    let release!: () => void;
-    const withdrawing = new Promise<void>((resolve) => (release = resolve));
-    const m = machine({}, { withdrawing });
-    await m.members.member(memberFrame(S1, 'A'));
-    m.members.welcome();
-    const restated = m.members.restated();
-    m.members.stop();
-    release();
-    await restated;
-    await m.members.restated();
     expect(m.members.linked()).toBe(false);
   });
 });

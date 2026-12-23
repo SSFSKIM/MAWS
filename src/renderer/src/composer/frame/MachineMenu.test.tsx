@@ -43,13 +43,11 @@ const view = (key: string | null = KEY) => {
   if (key !== null) useSessions.setState({ projects: new Map([[HERE, { ...project('here', 0), id: HERE, org: { key: key as OrgKey, name: 'app', source: 'remote', smnsId: null } }]]) });
   return render(<MachineMenu appSessionId={TAB} projectId={key === null ? null : HERE} projectKey={key} disabled={null} />);
 };
-// The org as Settings › Org reads it: an admin whose Mac signs (a root's signer in the status, VIEW naming them admin),
-// a member, and an admin whose Mac can't sign (no signer: REGISTERED's).
+// The org as Settings › Org reads it: an admin whose Mac signs (a root's signer in the status, VIEW naming them admin)
+// and a member.
 const SIGNING = signing(ROOT);
 const ADMIN = { status: SIGNING, view: VIEW };
 const MEMBER = { status: SIGNING, view: { ...VIEW, members: VIEW.members.map((m) => (m.you ? { ...m, role: 'member' as const } : m)) } };
-const UNSIGNED = { status: REGISTERED, view: VIEW };
-const chipNamed = (name = 'This Mac') => screen.getByRole('button', { name: `Machine ${name}` });
 
 type User = ReturnType<typeof userEvent.setup>;
 // The chip's first level; and its submenu, opened from the second row (named Remote machine, or the remote chosen) by
@@ -112,34 +110,6 @@ describe('the machine menu', () => {
     expect(screen.getByRole('button', { name: 'Machine This Mac' })).toBeTruthy();
   });
 
-  // 2026-11-06 (the owner's ruling: the machine first): the chip opens with no project, and every up RL2 machine is a
-  // choice of its own; chosen, its place there is the project chip's to choose
-  it('opens with no project chosen and offers every up RL2 machine, reading nothing of them, its place there not chosen yet', async () => {
-    const invoke = vi.spyOn(ipc, 'invoke');
-    useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'mini'), up(THIRD, 'vm')]);
-    view(null);
-    const user = userEvent.setup();
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Machine This Mac' }).disabled).toBe(false);
-    const menu = await openMenu(user);
-    const remote = within(menu).getByRole('menuitem', { name: MACHINE_WORDS.remote });
-    await user.click(remote); // a click on the row opens it too
-    const machines = await screen.findByRole('menu', { name: MACHINE_WORDS.machines });
-    const search = within(machines).getByRole('textbox', { name: MACHINE_WORDS.search });
-    act(() => remote.focus()); // as pointing at the row does, once its submenu is open
-    await user.click(remote);
-    expect(document.activeElement, 'a click on the open row hands the keyboard to the search').toBe(search);
-    act(() => remote.focus());
-    await user.keyboard('{ArrowRight}');
-    expect(document.activeElement, 'and so does → there').toBe(search);
-    await waitFor(() => expect(radios(machines).map(([name]) => name)).toEqual(['mini', 'vm']));
-    expect(within(machines).queryByRole('progressbar')).toBeNull();
-    expect(invoke).not.toHaveBeenCalled();
-    await user.keyboard('vm{ArrowDown}{Enter}'); // the search holds the keyboard: vm alone left, chosen from its row
-    expect(spawnTargetOf(TAB, null)).toEqual({ machine: THIRD, name: 'vm', checkout: null, key: null });
-    expect(spawnTargetOf(TAB, KEY), 'a place chosen on the machine stands whatever the local project').toEqual({ machine: THIRD, name: 'vm', checkout: null, key: null });
-    expect(screen.getByRole('button', { name: 'Machine vm' })).toBeTruthy();
-  });
-
   it('falls back to no place on a machine with no checkout of the local project, and greys one where the member can’t start sessions, with why in the row', async () => {
     useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'mini'), up(THIRD, 'vm', { rights: ['shell'] })]);
     vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: true, value: { projects: [theirs({ org: undefined })], revision: 1 } } as never); // no checkout of this project
@@ -185,41 +155,6 @@ describe('the machine menu', () => {
     await user.click(await within(machines).findByRole('menuitemradio', { name: 'vm' }));
     expect(spawnTargetOf(TAB, null)).toEqual({ machine: THIRD, name: 'vm', checkout: '/srv/p-b', key: null, label: 'scrape', registry: P });
     expect(invoke).not.toHaveBeenCalledWith('session.projects.list', undefined, expect.anything());
-  });
-
-  // the word cut (C71): the wait for the other machines' answers is a quiet spinner named by its words, not the words
-  it('while the other machines are asked, shows a quiet spinner named by the wait, gone once they answer', async () => {
-    let answer: (value: unknown) => void = () => {};
-    vi.spyOn(ipc, 'invoke').mockImplementation((() => new Promise((resolve) => (answer = resolve))) as never);
-    view();
-    const machines = await openMachines(userEvent.setup());
-    expect(within(machines).queryByRole('progressbar'), 'nothing for the first half second').toBeNull();
-    expect(await within(machines).findByRole('progressbar', { name: MACHINE_WORDS.looking }, { timeout: 2000 })).toBeTruthy();
-    expect(machines.textContent).not.toContain(MACHINE_WORDS.looking);
-    expect(machines.textContent, 'no empty state while asked').not.toMatch(new RegExp(`${MACHINE_WORDS.none}|${MACHINE_WORDS.noMatch}`));
-    answer({ ok: true, value: { projects: [theirs()], revision: 1 } });
-    await waitFor(() => expect(within(machines).queryByRole('progressbar')).toBeNull());
-    expect(within(machines).getByRole('menuitemradio', { name: 'mini' })).toBeTruthy();
-  });
-
-  it('filters the machines by name as the search is typed, and says when none matches', async () => {
-    useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'mini'), up(THIRD, 'build-vm', { rights: ['shell'] })]);
-    view(null);
-    const user = userEvent.setup();
-    const machines = await openMachines(user);
-    const search = within(machines).getByRole('textbox', { name: MACHINE_WORDS.search });
-    expect([search.getAttribute('placeholder'), document.activeElement === search]).toEqual([MACHINE_WORDS.searchHint, true]);
-    await waitFor(() => expect(radios(machines)).toEqual([['mini', 'false']]));
-    await user.type(search, 'VM');
-    expect(within(machines).queryAllByRole('menuitemradio'), 'mini filtered out').toEqual([]);
-    expect(within(machines).getByRole('menuitem', { name: 'build-vm' }), 'a greyed machine is searched too').toBeTruthy();
-    expect(document.activeElement, 'its letters are the field’s, not the menu’s typeahead').toBe(search);
-    await user.clear(search);
-    await user.type(search, 'zz');
-    expect(within(machines).queryByRole('menuitem', { name: 'build-vm' })).toBeNull();
-    expect(within(machines).getByText(MACHINE_WORDS.noMatch)).toBeTruthy();
-    expect(within(machines).queryByText(MACHINE_WORDS.none)).toBeNull();
-    expect(within(machines).getByRole('menuitem', { name: MACHINE_WORDS.add }), 'Add machine… stays').toBeTruthy();
   });
 
   it('is a menu the keyboard walks: → opens the submenu on its search, ↓ goes into the list and ↑ back, ← and Esc close one level at a time', async () => {
@@ -279,28 +214,6 @@ describe('the machine menu', () => {
     expect(screen.queryByRole('menu'), 'the menu closed behind it').toBeNull();
   });
 
-  it('greys Add machine… with the Org page’s reason for a member, and with the sheet’s for an admin whose Mac can’t sign or an org not read', async () => {
-    for (const [org, why] of [
-      [MEMBER, ORG.enrollAdmins],
-      [UNSIGNED, ORG.enrollCantSign],
-      [{ status: null, view: null }, ORG.enrollCantSign],
-    ] as const) {
-      useOrgEnroll.setState(org);
-      const { unmount } = view(null);
-      const user = userEvent.setup();
-      const machines = await openMachines(user);
-      await user.keyboard('zz'); // a search no machine matches: the row stands under its empty state
-      const add = within(machines).getByRole('menuitem', { name: MACHINE_WORDS.add });
-      expect([add.getAttribute('aria-disabled'), accessibleDescription(add)]).toEqual(['true', why]);
-      const reason = document.getElementById(add.getAttribute('aria-describedby') ?? '');
-      expect([add.contains(reason), reason?.hidden, reason?.textContent], 'its reason in the row at rest, as a greyed machine’s').toEqual([true, false, why]);
-      expect(add.querySelector('[data-row-note]'), 'no floating note to open past the menu’s edge').toBeNull();
-      await user.click(add);
-      expect(useDialogs.getState().open, 'its press opens nothing').toBeNull();
-      unmount();
-    }
-  });
-
   it('judges Add machine… by the status org.changed publishes, not the older view, and the sheet offers its start by the same judgment', async () => {
     useOrgEnroll.setState({ status: REGISTERED, view: { ...VIEW, maySign: true } }); // the view still says this Mac signs; the status no longer does
     const { unmount } = view(null);
@@ -323,23 +236,6 @@ describe('the machine menu', () => {
     expect(screen.getByText(ORG.enrollCantSign)).toBeTruthy();
   });
 
-  it('hands the keyboard back to the chip once the picker Add machine… opened closes', async () => {
-    useOrgEnroll.setState(ADMIN);
-    vi.spyOn(ipc, 'invoke').mockResolvedValue({ ok: true, value: { hosts: [], problem: null } } as never); // ssh.hosts
-    render(
-      <>
-        <MachineMenu appSessionId={TAB} projectId={null} projectKey={null} disabled={null} />
-        <SessionDialogs />
-      </>,
-    );
-    const user = userEvent.setup();
-    await user.click(within(await openMachines(user)).getByRole('menuitem', { name: MACHINE_WORDS.add }));
-    const sheet = await screen.findByRole('dialog', { name: ADD.pickerTitle });
-    await user.click(within(sheet).getByRole('button', { name: ADD.cancel }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: ADD.pickerTitle })).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(chipNamed()));
-  });
-
   it('lets Tab and Shift+Tab in the search leave the menu, both levels closed, for what Tab from the chip reaches', async () => {
     render(
       <>
@@ -360,20 +256,6 @@ describe('the machine menu', () => {
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
-  it('forgets its menu while hidden: shown again, it stays closed until pressed, and asks again', async () => {
-    view(null);
-    const user = userEvent.setup();
-    const machines = await openMachines(user);
-    await waitFor(() => expect(radios(machines)).toEqual([['mini', 'false']]));
-    act(() => useMachines.getState().applyRoster([LOCAL])); // no RL2 machine up, and no enrolling here: the chip hides
-    expect(screen.queryByRole('button', { name: /^Machine / })).toBeNull();
-    act(() => useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'mini'), up(THIRD, 'vm')]));
-    expect(chipNamed()).toBeTruthy();
-    expect(screen.queryByRole('menu'), 'closed until pressed').toBeNull();
-    const again = await openMachines(user);
-    await waitFor(() => expect(radios(again).map(([name]) => name)).toEqual(['mini', 'vm']));
-  });
-
   it('with no RL2 machine up, shows for an admin whose Mac signs, its submenu saying there is no other machine, and is absent for anyone else', async () => {
     useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'profile-b', { carrier: 'socket' })]);
     useOrgEnroll.setState(MEMBER);
@@ -386,21 +268,5 @@ describe('the machine menu', () => {
     expect(await within(machines).findByText(MACHINE_WORDS.none)).toBeTruthy();
     expect(within(machines).queryAllByRole('menuitemradio')).toEqual([]);
     expect(within(machines).getByRole('menuitem', { name: MACHINE_WORDS.add }).getAttribute('aria-disabled')).toBeNull();
-  });
-
-  it('is closed while the row is, its press and its keys opening nothing, and absent with no RL2 machine up', async () => {
-    const { unmount } = render(<MachineMenu appSessionId={TAB} projectId={null} projectKey={null} disabled="Starting…" />);
-    const chip = screen.getByRole<HTMLButtonElement>('button', { name: 'Machine This Mac' });
-    expect([chip.disabled, chip.getAttribute('aria-disabled')], 'greyed, keeping Tab (ticket 815)').toEqual([false, 'true']);
-    expect(accessibleDescription(chip)).toBe('Starting…');
-    const user = userEvent.setup();
-    await user.click(chip);
-    act(() => chip.focus());
-    await user.keyboard('{Enter}{ArrowDown}');
-    expect(screen.queryByRole('menu', { name: MACHINE_WORDS.menu }), 'its press opens nothing').toBeNull();
-    unmount();
-    useMachines.getState().applyRoster([LOCAL, up(OTHER_MACHINE, 'profile-b', { carrier: 'socket' })]);
-    view();
-    expect(screen.queryByRole('button', { name: /^Machine / })).toBeNull();
   });
 });

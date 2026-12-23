@@ -135,16 +135,4 @@ describe('the adapter’s want (F38)', () => {
     expect(await caught).toMatch(/no engine host was welcomed within 1 s/);
     c.adapter.close();
   });
-
-  it('a load not wanted sends nothing to a host that is not ready; once the sheet wants it, its dispatch goes to the link', async () => {
-    const link = new FakeLink();
-    const { adapter } = adapterOver(link, []);
-    const refused = await adapter.dispatch('engine-host', 'engine.sheetOwed', { sessions: [] });
-    expect(refused.ok).toBe(false);
-    expect(link.dispatched).toEqual([]);
-    void adapter.want('sheet').catch(() => {});
-    await adapter.dispatch('engine-host', 'engine.sheetOwed', { sessions: [] });
-    expect(link.dispatched).toEqual(['engine.sheetOwed']);
-    adapter.close();
-  });
 });

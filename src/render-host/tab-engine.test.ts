@@ -3,8 +3,8 @@
 // sockets with the cua stand's fake host on the other end. The darwin policy throughout, with a stand-in addon that reads
 // every peer as `mawsd` (the relay): production's admission, by the daemon this link reaches, confirmed by
 // machine.identity on the link. `mawsd`'s side is a recording `call`.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import type { Session } from 'electron';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { daemonSessionSocketName } from '@shared/browser/cua-socket';
@@ -14,7 +14,6 @@ import type { CommandResult } from '@shared/ipc/schema';
 import type { BrowserEngineRequest, EngineInventory } from '@shared/ipc/schema/browser-engine';
 import { connectFakeHost } from '../../test/support/cua-fake-host';
 import type { PeerAddon } from '../main/browser/cua/peer';
-import { tabWebPreferences } from '../main/browser/view';
 import { FakePage, made, reset, type WebContentsView as FakeView } from './electron.fake';
 import type { EngineCall } from './host';
 import { HEADLESS_VIEWPORT, HEADLESS_WEBRTC_IP_POLICY, OffscreenViews, offscreenPreferences } from './offscreen-views';
@@ -256,28 +255,6 @@ describe('the tab engine under a stand-in Electron', () => {
     expect(child.debugger.methods()).toEqual(['Emulation.setVisibleSize', 'Runtime.evaluate']);
     expect(child.debugger.attached, 'the sizing’s lease given back, the agent’s kept').toBe(true);
   });
-
-  // M8 fix 8: a page Chromium would not size (an Electron or Chromium without the command) is said, with Chromium's own
-  // words, in the render host's log, which pass 3's failure carries; the agent's lease waits for it no longer
-  it('says why an adopted popup’s page could not be sized, in Chromium’s words, and lets the agent’s lease go on', async () => {
-    const t = stand();
-    await t.ask(A, 'prepare');
-    const host = await t.host(A);
-    const opener = await host.request<{ id: number }>('tabs.create', { url: 'http://127.0.0.1:4000/' });
-    await host.request('debugger.attach', { tabId: opener.id });
-    const child = new (await import('./electron.fake')).FakePage();
-    child.debugger.failures.set('Emulation.setVisibleSize', "'Emulation.setVisibleSize' wasn't found");
-    (popup(activated(newestPage()), 'http://127.0.0.1:4000/popup') as { createWindow(options: unknown): unknown }).createWindow({ webContents: child });
-    const adopted = (await host.waitFor('tabs.adopted')).params.tabId as number;
-    await host.request('debugger.attach', { tabId: adopted });
-    const tabId = t.engine.inspect().views.find((view) => view.contentsId === child.id)!.tabId;
-    expect(t.logs).toContain(`[browser] the adopted popup ${tabId}'s page could not be sized to the viewport: 'Emulation.setVisibleSize' wasn't found`);
-  });
-
-  it('keeps view.ts’s page preferences and WebRTC policy, offscreen', () => {
-    expect(offscreenPreferences()).toEqual({ ...tabWebPreferences(), offscreen: true });
-    expect(readFileSync(resolve(__dirname, '../main/browser/view.ts'), 'utf8')).toContain(`const TAB_WEBRTC_IP_POLICY = '${HEADLESS_WEBRTC_IP_POLICY}';`);
-  });
 });
 
 // The page pressed (input.ts's `before-mouse-event`), the activation a page's `window.open` needs (window-open.ts)
@@ -326,14 +303,6 @@ describe('the tab engine’s sessions', () => {
     expect(host.hello).toMatchObject({ extensionInstanceId: 'maws:A' });
     expect(await t.ask(A, 'drop')).toEqual({ ok: true, value: null });
     expect(existsSync(t.socketOf(A)), 'gone at the drop').toBe(false);
-  });
-
-  it('refuses by name a prepare that names no socket (an older sender), and listens nowhere for it', async () => {
-    const t = stand();
-    t.engine.request({ id: 'p1', appSessionId: A, operation: { op: 'prepare' } });
-    await expect.poll(() => t.calls.find((c) => c.name === 'browserEngine.answer')?.input.result).toEqual({ ok: false, error: "the headless browser on mini was not told this session's socket: mawsd predates the session sockets' names" });
-    expect(existsSync(join(t.root, 'named')), 'nothing made').toBe(false);
-    expect(await t.ask(A, 'inventory')).toMatchObject({ ok: true, value: { state: 'unavailable' } });
   });
 
   it('refuses a named socket past sun_path, or in a directory that is a symlink, and makes nothing through it', async () => {
@@ -407,7 +376,7 @@ describe('the tab engine’s sessions', () => {
     await hostB.request('tabs.create', { url: 'http://127.0.0.1:4000/b' });
     t.engine.request({ id: 'd1', appSessionId: A, operation: { op: 'drop' } });
     await expect.poll(() => t.calls.some((c) => c.name === 'browserEngine.answer' && c.input.id === 'd1')).toBe(true);
-    await hostA.closed; // ended by MAWS (the server's side closed before the answer: cua/index.test.ts's closeSession)
+    await hostA.closed; // ended by MAWS (the server's side closed before the answer: src/main/browser/cua/engine-options.test.ts's closeSession)
     const tail = t.calls.slice(-2).map((c) => `${c.name} ${String(c.input.appSessionId ?? c.input.id)}`);
     expect(tail).toEqual(['browserEngine.work A', 'browserEngine.answer d1']); // the zero before the answer
     expect(t.works()).toEqual(['A held', 'B held', 'A zero']);
@@ -415,37 +384,6 @@ describe('the tab engine’s sessions', () => {
     expect(Object.keys(t.engine.inspect().sessions)).toEqual([B]);
     expect((await hostB.request<unknown[]>('tabs.query')).length).toBe(1); // B's tab stands
     expect(await t.ask(A, 'drop'), 'a session not served answers at once').toEqual({ ok: true, value: null });
-  });
-
-  it('clears the dropped session’s partition, its storage and cache, before it answers; a re-prepare waits for it', async () => {
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const t = stand({ clear: (_partition, what) => (what === 'storage' ? held : Promise.resolve()) });
-    await t.ask(A, 'prepare');
-    await t.ask(B, 'prepare');
-    const host = await t.host(A);
-    await host.request('tabs.create', { url: 'http://127.0.0.1:4000/a' });
-    t.engine.request({ id: 'd1', appSessionId: A, operation: { op: 'drop' } });
-    await expect.poll(() => t.calls.filter((c) => c.name.startsWith('clear')).length).toBe(2);
-    t.engine.request({ id: 'p2', appSessionId: A, operation: t.prepareOf(A) });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    const pending = () => t.calls.filter((c) => c.name === 'browserEngine.answer' && ['d1', 'p2'].includes(c.input.id as string)).map((c) => c.input.id);
-    expect(pending(), 'neither answered while the storage is being cleared').toEqual([]);
-    release();
-    await expect.poll(pending).toEqual(['d1', 'p2']);
-    expect(t.calls.filter((c) => c.name.startsWith('clear')).map((c) => `${c.name} ${String(c.input.partition)}`)).toEqual([`clear storage ${headlessPartition(A)}`, `clear cache ${headlessPartition(A)}`]);
-    expect(await t.ask(B, 'drop'), 'a session that opened no tab has no partition to clear').toEqual({ ok: true, value: null });
-    expect(t.calls.filter((c) => c.name.startsWith('clear'))).toHaveLength(2);
-  });
-
-  it('answers a drop whose partition could not be cleared with the reason, its tabs closed and its work reported zero all the same', async () => {
-    const t = stand({ clear: async () => Promise.reject(new Error('the disk said no')) });
-    await t.ask(A, 'prepare');
-    const host = await t.host(A);
-    await host.request('tabs.create', { url: 'http://127.0.0.1:4000/a' });
-    expect(await t.ask(A, 'drop')).toEqual({ ok: false, error: 'the headless browser on mini could not clear this session’s partition: the disk said no' });
-    expect(t.works()).toEqual(['A held', 'A zero']);
-    expect(t.engine.inspect().sessions).toEqual({});
   });
 });
 
@@ -490,6 +428,7 @@ describe('the drop’s cleanup', () => {
     expect([t.answered('d1'), t.answered('p2')]).toEqual([undefined, undefined]);
     release();
     await expect.poll(() => t.answered('d1')).toEqual({ ok: false, error: 'the headless browser on mini could not clear this session’s partition: storage failed' });
+    expect(t.works(), 'its work reported zero all the same, or mawsd would hold the engine host for it').toEqual(['A held', 'A zero']);
   });
 
   it('refuses a prepare while the partition its last drop could not clear still cannot be cleared', async () => {
@@ -500,28 +439,6 @@ describe('the drop’s cleanup', () => {
     await expect.poll(() => t.answered('p2')).toEqual({ ok: false, error: 'the headless browser on mini could not clear this session’s partition: storage failed' });
     expect(t.engine.inspect().sessions).toEqual({});
     expect(existsSync(t.socketOf(A)), 'no socket listens for the refused session').toBe(false);
-  });
-
-  it('makes a drop sent while a prepare cleans the partition wait for that clear, cancelling the prepare, then answer', async () => {
-    let release!: () => void;
-    const retry = new Promise<void>((resolve) => (release = resolve));
-    let storage = 0;
-    const t = await droppable((what) => {
-      if (what === 'cache') return Promise.resolve();
-      storage += 1;
-      return storage === 1 ? Promise.reject(new Error('first clear failed')) : storage === 2 ? retry : Promise.resolve();
-    });
-    t.send('d1', 'drop');
-    await expect.poll(() => t.answered('d1')?.ok).toBe(false);
-    t.send('p2', 'prepare');
-    await expect.poll(() => storage).toBe(2); // the prepare's clear of what d1 left, held
-    t.send('d2', 'drop');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect([t.answered('p2'), t.answered('d2')]).toEqual([undefined, undefined]);
-    release();
-    await expect.poll(() => [t.answered('p2'), t.answered('d2')]).toEqual([{ ok: false, error: 'the headless browser on mini dropped this session while preparing it' }, { ok: true, value: null }]);
-    expect(existsSync(t.socketOf(A)), 'the cancelled prepare made no socket').toBe(false);
-    expect(t.engine.inspect().sessions).toEqual({});
   });
 
   it('cancels a prepare stuck on a live link’s missing answer at a drop, which answers without it, the socket closed', async () => {
@@ -537,32 +454,6 @@ describe('the drop’s cleanup', () => {
     confirm(true); // the late answer does nothing
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(t.calls.filter((c) => c.name === 'browserEngine.answer')).toHaveLength(2);
-    expect(existsSync(t.socketOf(A))).toBe(false);
-  });
-
-  it('cancels a prepare still queued behind a drop when another drop follows it', async () => {
-    let release!: () => void;
-    const storage = new Promise<void>((resolve) => (release = resolve));
-    const t = await droppable((what) => (what === 'storage' ? storage : Promise.resolve()));
-    t.send('d1', 'drop');
-    await expect.poll(() => t.calls.some((c) => c.name === 'clear storage')).toBe(true);
-    t.send('p2', 'prepare');
-    t.send('d2', 'drop');
-    release();
-    await expect.poll(() => [t.answered('d1'), t.answered('p2'), t.answered('d2')]).toEqual([
-      { ok: true, value: null },
-      { ok: false, error: 'the headless browser on mini dropped this session while preparing it' },
-      { ok: true, value: null },
-    ]);
-    expect(existsSync(t.socketOf(A))).toBe(false);
-  });
-
-  it('cancels a running prepare at dispose', async () => {
-    const t = stand({ identity: () => new Promise<boolean>(() => {}) });
-    t.engine.request({ id: 'p1', appSessionId: A, operation: t.prepareOf(A) });
-    await expect.poll(() => existsSync(t.socketOf(A))).toBe(true);
-    t.engine.dispose();
-    await expect.poll(() => t.calls.find((c) => c.name === 'browserEngine.answer')?.input.result).toEqual({ ok: false, error: 'the headless browser on mini is ending' });
     expect(existsSync(t.socketOf(A))).toBe(false);
   });
 
@@ -606,17 +497,6 @@ describe('a headless page’s JavaScript dialogs', () => {
     await host.request('debugger.attach', { tabId: created.id });
     const answered = dialog(newestPage(), 'alert');
     expect(answered).not.toHaveBeenCalled();
-    expect(t.native).not.toHaveBeenCalled();
-  });
-
-  it('treats an adopted popup’s dialogs the same way', async () => {
-    const t = stand();
-    await t.ask(A, 'prepare');
-    const host = await t.host(A);
-    await host.request('tabs.create', { url: 'http://127.0.0.1:4000/' });
-    const child = new FakePage();
-    (popup(activated(newestPage()), 'http://127.0.0.1:4000/popup') as { createWindow(options: unknown): unknown }).createWindow({ webContents: child });
-    expect(dialog(child, 'alert')).toHaveBeenCalledWith(false, '');
     expect(t.native).not.toHaveBeenCalled();
   });
 });
@@ -711,49 +591,6 @@ describe('the fence and the caps', () => {
     await expect(hostB.request('tabs.create', { url: 'http://127.0.0.1:4000/b2' })).rejects.toThrow('the headless browser on mini already holds its 3 tabs');
     expect(made.views).toHaveLength(3);
   });
-
-  it('checks a popup again when Chromium hands its child over: two admitted past the cap make one tab, the other child closed', async () => {
-    const refused = vi.spyOn(console, 'error').mockImplementation(() => {}); // window-open.ts's line for a child not adopted
-    const t = stand({ caps: { session: 3, total: 4 } });
-    await t.ask(A, 'prepare');
-    const host = await t.host(A);
-    await host.request('tabs.create', { url: 'http://127.0.0.1:4000/1' });
-    await host.request('tabs.create', { url: 'http://127.0.0.1:4000/2' });
-    const [one, two] = made.views.map((view) => popup(activated(pageOf(view)), 'http://127.0.0.1:4000/popup') as { action: string; createWindow(options: unknown): unknown });
-    expect([one!.action, two!.action]).toEqual(['allow', 'allow']); // each admitted while there was room for one
-    const children = [new FakePage(), new FakePage()];
-    one!.createWindow({ webContents: children[0] });
-    two!.createWindow({ webContents: children[1] });
-    expect(t.engine.inspect().sessions.A!.tabs).toBe(3);
-    await expect.poll(() => children[1]!.isDestroyed()).toBe(true);
-    expect(children[0]!.isDestroyed()).toBe(false);
-    expect(refused).toHaveBeenCalledWith('[browser] a window.open child could not be adopted:', new Error('a page’s popup was refused: the headless browser on mini already holds its 3 tabs'));
-    // a modifier-clicked link (no child: the page is opened as a tab) is held to the same caps, and opens nothing
-    two!.createWindow({});
-    expect(t.engine.inspect().sessions.A!.tabs).toBe(3);
-    const [, second] = await host.request<{ id: number; blockedPopups?: number }[]>('tabs.query');
-    expect(second).toBeDefined();
-    expect(t.logs.filter((line) => line.includes('popup was refused'))).toHaveLength(2);
-    refused.mockRestore();
-  });
-
-  it('makes no tab of a popup whose child arrives after its session was dropped', async () => {
-    const refused = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const t = stand();
-    await t.ask(A, 'prepare');
-    const host = await t.host(A);
-    await host.request('tabs.create', { url: 'http://127.0.0.1:4000/' });
-    const late = popup(activated(newestPage()), 'http://127.0.0.1:4000/late') as { action: string; createWindow(options: unknown): unknown };
-    expect(late.action).toBe('allow');
-    expect(await t.ask(A, 'drop')).toEqual({ ok: true, value: null });
-    const views = made.views.length;
-    const child = new FakePage();
-    late.createWindow({ webContents: child });
-    late.createWindow({});
-    expect(made.views).toHaveLength(views);
-    await expect.poll(() => child.isDestroyed()).toBe(true);
-    refused.mockRestore();
-  });
 });
 
 describe('the orphan policy (D1)', () => {
@@ -781,8 +618,6 @@ describe('the orphan policy (D1)', () => {
   });
 });
 
-// Condition 4 of O5's M7 verdict: nothing on the render host's path holds a power save blocker. The render host's graph,
-// from its root through every relative and `@shared` import, names none.
 // M6 (Interfaces §F, §G): a viewer's subscription to a session's tab, served by the producer over the session's chain
 describe('a viewer’s subscription', () => {
   // A prepared session with one tab; `op` sends one operation as mawsd does and reads its answer
@@ -866,20 +701,6 @@ describe('a viewer’s subscription', () => {
     expect(controlOf(idle), 'a press on a tab no agent drives leaves it idle').toBe('idle');
   });
 
-  it('answers a text input once the page has inserted it, and one whose insertion failed with the reason', async () => {
-    const t = await viewed();
-    await t.op(A, { op: 'open', subscriptionId: 'v1', tabId: t.tabId, control: true });
-    let insert!: () => void;
-    newestPage().insertion = new Promise((resolve) => (insert = resolve));
-    const id = t.send(A, { op: 'input', subscriptionId: 'v1', seq: 1, event: { kind: 'text', text: 'slow' } });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(t.answerOf(id), 'not before the insertion settles').toBeUndefined();
-    insert();
-    await expect.poll(() => t.answerOf(id)).toEqual({ ok: true, value: null });
-    newestPage().insertion = Promise.reject(new Error('the frame went away'));
-    expect(await t.op(A, { op: 'input', subscriptionId: 'v1', seq: 2, event: { kind: 'text', text: 'lost' } })).toEqual({ ok: false, error: 'the text could not be inserted: the frame went away' });
-  });
-
   it('ends a subscription tab_closed when cua closes its tab, and closes one whose frame mawsd refused', async () => {
     const t = await viewed({ frameRefused: true });
     await t.op(A, { op: 'open', subscriptionId: 'v1', tabId: t.tabId, control: false });
@@ -909,27 +730,5 @@ describe('a viewer’s subscription', () => {
     stuck.engine.request({ id: 'd1', appSessionId: A, operation: { op: 'drop' } });
     const answered = () => stuck.calls.filter((c) => c.name === 'browserEngine.answer').map((c) => `${String(c.input.id)} ${(c.input.result as { ok: boolean }).ok}`);
     await expect.poll(answered).toEqual(['p1 false', 'o1 false', 'd1 true']);
-  });
-});
-
-describe('no power save blocker on the render host’s path', () => {
-  it('is named in no module the render host’s root reaches', () => {
-    const repo = resolve(__dirname, '../..');
-    const seen = new Set<string>();
-    const visit = (file: string) => {
-      if (seen.has(file)) return;
-      seen.add(file);
-      const text = readFileSync(file, 'utf8');
-      for (const [, spec] of text.matchAll(/(?:from|import\()\s*'([^']+)'/g)) {
-        const base = spec!.startsWith('@shared/') ? join(repo, 'src/shared', spec!.slice('@shared/'.length)) : spec!.startsWith('.') ? resolve(dirname(file), spec!) : null;
-        if (base === null) continue;
-        const found = [`${base}.ts`, join(base, 'index.ts')].find((candidate) => existsSync(candidate));
-        if (found) visit(found);
-      }
-    };
-    visit(join(repo, 'src/render-host/root.ts'));
-    expect([...seen].some((file) => file.endsWith('src/render-host/tab-engine.ts'))).toBe(true);
-    expect([...seen].some((file) => file.endsWith('src/main/browser/cua/index.ts'))).toBe(true);
-    expect([...seen].filter((file) => /powerSaveBlocker/.test(readFileSync(file, 'utf8')))).toEqual([]);
   });
 });

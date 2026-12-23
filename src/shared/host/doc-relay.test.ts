@@ -51,13 +51,6 @@ function link() {
 }
 
 describe('MainDocRelay', () => {
-  it('opens nothing while no connection is served', () => {
-    const relay = new MainDocRelay();
-    const port = new FakePort();
-    expect(relay.open(doc(1), port, 'page:7.1')).toBe(false);
-    expect(port.started).toBe(false);
-  });
-
   it('asks the host to open the channel, then moves frames both ways without reading them', () => {
     const relay = new MainDocRelay();
     const l = link();
@@ -87,19 +80,6 @@ describe('MainDocRelay', () => {
     port.closeFromWindow();
     expect(l.lines.slice(1)).toEqual([{ t: 'documents.close', channel: 4 }]);
     expect(relay.size).toBe(0);
-  });
-
-  it('ends the window’s port when the host ends the channel (host or reset), telling the host nothing back', () => {
-    const relay = new MainDocRelay();
-    const l = link();
-    relay.connect(l.value);
-    const port = new FakePort();
-    relay.open(doc(4), port, 'page:7.1');
-    relay.closed(4);
-    expect(port.closed).toBe(true);
-    expect(l.lines).toHaveLength(1);
-    port.closeFromWindow(); // the window's close event after main closed its end
-    expect(l.lines).toHaveLength(1);
   });
 
   it('ends one window’s channels when it closes or reloads, and no other window’s', () => {

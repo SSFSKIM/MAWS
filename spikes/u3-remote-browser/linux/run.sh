@@ -11,7 +11,7 @@ set -uo pipefail
 
 # fetch_electron <dir> <zip> <url>: <url>/<zip> and <url>/SHASUMS256.txt into <dir>, the zip checked against the sums,
 # then unpacked into <dir>/electron; any failure returns before the unzip (the script has no errexit: a mode's failure
-# must not stop the others). test/spikes/u3-linux-run.test.ts sources this file for it, with a file:// url.
+# must not stop the others).
 fetch_electron() {
   local dir=$1 zip=$2 url=$3
   curl -fsSL -o "$dir/$zip" "$url/$zip" || return

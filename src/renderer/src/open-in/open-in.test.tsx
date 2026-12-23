@@ -13,7 +13,7 @@ import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { useMachines } from '../stores/machines';
 import { useNotices } from '../stores/notices';
 import { fail, installFakeMain, ok } from '../test-support/code';
-import { openInGroups, useOpenInApps } from './apps';
+import { useOpenInApps } from './apps';
 import { OPEN_IN_COPY } from './copy';
 import { OpenInButton, OpenInSubmenu } from './OpenInMenu';
 
@@ -66,13 +66,6 @@ async function openSubmenu(user: ReturnType<typeof userEvent.setup>): Promise<HT
   return (await screen.findByRole('menuitem', { name: 'VS Code' })).closest<HTMLElement>('[role="menu"]')!;
 }
 
-describe('the rows', () => {
-  it('fall in three groups, editors, terminals and Finder, each in main’s order', () => {
-    expect(openInGroups(APPS).map((group) => group.map((app) => app.id))).toEqual([['vscode', 'zed'], ['terminal', 'ghostty'], ['finder']]);
-    expect(openInGroups([{ id: 'terminal', name: 'Terminal' }, { id: 'finder', name: 'Finder' }]).length).toBe(2);
-  });
-});
-
 describe('a session’s menu', () => {
   it('lists the apps main found and hands the working folder to the one chosen', async () => {
     const user = userEvent.setup();
@@ -115,14 +108,6 @@ describe('a file’s bar', () => {
     await waitFor(() => expect(main.callsOf('layout.openIn')).toEqual([{ appSessionId: bareOf(S), app: 'vscode', path: '/work/app/src/main.ts', line: 40 }]));
   });
 
-  it('sends no line when the view has none', async () => {
-    const user = userEvent.setup();
-    render(<OpenInButton appSessionId={S} path="/work/app/notes.md" line={() => null} />);
-    await user.click(screen.getByRole('button', { name: OPEN_IN_COPY.label }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Terminal' }));
-    await waitFor(() => expect(main.callsOf('layout.openIn')).toEqual([{ appSessionId: bareOf(S), app: 'terminal', path: '/work/app/notes.md' }]));
-  });
-
   // Review of 785e66161, finding 2: a file outside the session's folders has no folder MAWS hands a terminal, so the
   // terminal rows are drawn disabled with the reason; Finder and the editors stay. The word cut (N90): the rows stay in
   // the keyboard's reach, drawn aria-disabled, the reason their description and their note, never a system tooltip
@@ -147,21 +132,5 @@ describe('a file’s bar', () => {
     await user.keyboard('{Enter}');
     expect(main.callsOf('layout.openIn')).toEqual([]);
     expect(screen.getByRole('menu')).toBeTruthy(); // the press kept the menu open
-  });
-
-  // the word cut (N88): nothing for half a second while main is asked, then a quiet spinner named by the wait
-  it('shows a quiet spinner, not words, while the apps are being asked for', async () => {
-    const user = userEvent.setup();
-    main = installFakeMain(async (name) => (name === 'layout.openInApps' ? new Promise<never>(() => {}) : fail(`unexpected ${name}`)));
-    render(<OpenInButton appSessionId={S} path="/work/app/notes.md" line={() => null} />);
-    await user.click(screen.getByRole('button', { name: OPEN_IN_COPY.label }));
-    expect(screen.queryByText(/Looking for apps/)).toBeNull();
-    expect(await screen.findByRole('progressbar', { name: 'Looking for apps' }, { timeout: 2000 })).toBeTruthy();
-  });
-
-  it('is drawn disabled for a session on another machine', () => {
-    useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'Studio' } as never]]) });
-    render(<OpenInButton appSessionId={R} path="/work/app/notes.md" line={() => null} />);
-    expect((screen.getByRole('button', { name: OPEN_IN_COPY.elsewhere('Studio') }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

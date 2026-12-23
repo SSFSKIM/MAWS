@@ -2,7 +2,7 @@
 // Usage: node spikes/p3-store/s7/soak/soak.mjs --kind doc|deck --profile normal|heavy --encoding delta|full [--months 6]
 //        [--suffix x] [--policy '{"provDayGrain":3600000}'] [--no-truth] [--export <dir>]
 // --export (deck only, P3-F): the final month's preview inputs (prev.bin, next.bin, attrs.bin, meta.json) written to <dir>,
-// the stores under <dir>/db, for e2e/presentations-scale.spec.ts and src/engine-host/presentations/history-bench.test.ts.
+// the stores under <dir>/db, for e2e/presentations-scale.spec.ts.
 import { writeFileSync, mkdirSync, appendFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'

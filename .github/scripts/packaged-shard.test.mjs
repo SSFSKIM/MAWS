@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
 import { URL, fileURLToPath } from 'node:url';
-import { filePattern, runnableByFile, shardFiles } from './packaged-shard.mjs';
+import { runnableByFile, shardFiles } from './packaged-shard.mjs';
 
 const script = fileURLToPath(new URL('./packaged-shard.mjs', import.meta.url));
 const spec = (file, ...statuses) => ({ file, tests: statuses.map((expectedStatus) => ({ expectedStatus })) });
@@ -23,10 +23,6 @@ const list = {
   ],
 };
 
-test('a file weighs its tests not skipped at load, nested describes included', () => {
-  assert.deepEqual([...runnableByFile(list)], [['a-live.spec.ts', 0], ['big.spec.ts', 3], ['mid.spec.ts', 2], ['one.spec.ts', 1], ['two.spec.ts', 1]]);
-});
-
 test('every runnable file lands in exactly one shard, heaviest first to the lightest, and a skipped-only file in none', () => {
   const counts = runnableByFile(list);
   const shards = [1, 2, 3].map((index) => shardFiles(counts, index, 3));
@@ -35,19 +31,6 @@ test('every runnable file lands in exactly one shard, heaviest first to the ligh
   // The split depends on the counts alone, not on the list's order, so each shard's job computes the same one.
   const reversed = new Map([...counts].reverse());
   assert.deepEqual([1, 2, 3].map((index) => shardFiles(reversed, index, 3)), shards);
-});
-
-test("a file's pattern names that file and no other under Playwright's case-insensitive search of the absolute path", () => {
-  const re = (file) => new RegExp(filePattern('/w/MAWS/e2e', file), 'gi');
-  assert.ok(re('remote.spec.ts').test('/w/MAWS/e2e/remote.spec.ts'));
-  for (const other of ['/w/MAWS/e2e/remote-latency.spec.ts', '/w/MAWS/e2e/sub-remote.spec.ts', '/w/MAWS/e2e/remoteXspec.ts', '/w/MAWS/e2e/nested/remote.spec.ts', '/x/w/MAWS/e2e/remote.spec.ts']) {
-    assert.ok(!re('remote.spec.ts').test(other), other);
-  }
-  assert.ok(re('nested/remote.spec.ts').test('/w/MAWS/e2e/nested/remote.spec.ts'));
-  assert.ok(!re('nested/remote.spec.ts').test('/w/MAWS/e2e/remote.spec.ts'));
-  assert.ok(re('duo smoke (1).spec.ts').test('/w/MAWS/e2e/duo smoke (1).spec.ts'));
-  // No `:<digits>` at the end (Playwright would read a line filter) and not a /…/ literal.
-  assert.doesNotMatch(filePattern('/w/MAWS/e2e', 'lane-a.spec.ts'), /:\d+$|^\/.*\/[gi]*$/);
 });
 
 test('the command prints the shard as arguments, and refuses an empty shard or a bad one rather than run everything', () => {

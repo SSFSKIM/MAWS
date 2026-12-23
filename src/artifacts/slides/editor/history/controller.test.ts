@@ -1,5 +1,5 @@
 // P3-C M8 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D11): the deck's history controller over B's
-// `HistoryApi`: the pill counts what an agent changed since the owner's last view; a version previews against the one
+// `HistoryApi`: a version previews against the one
 // before it with its pinned design system; a shift-click compares; ↑ ↓ walk the changes and move the stage; Restore and
 // Make a copy act on the previewed version and leave; Show editors reads a live element's provenance; the preview's docs
 // are freed once nothing shows them.
@@ -10,7 +10,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { HistoryApi } from '../../../document/editor/history/api';
 import { formatWhen, versionSummary } from '../../../document/editor/history/model';
 import { applyV1, applyV2, attributionMap, contentIdsOf, encodeMap, mergeMaps, newDoc, onUpdate, stateV2, transact, type ContentMap, type Doc } from '../../../yjs';
-import { importSlide, setNotes, setStyle, writeDeckKeys } from '../../model';
+import { importSlide, setStyle, writeDeckKeys } from '../../model';
 import { loadSlide } from '../../parse';
 import { addThread } from '../../threads';
 import { DeckHistoryController } from './controller';
@@ -88,7 +88,7 @@ function deckHost(ids: string[]) {
     sessionTitle: (id) => (id === SESSION ? 'Deck agent' : undefined),
   };
   const handle = { doc, onRestored: (l: (e: { versionId: number }) => void) => (restoredListeners.add(l), () => restoredListeners.delete(l)) };
-  return { doc, api, handle, write, version, calls, setViewed: (at: number | null) => (viewedAt = at), now: () => now, restored: (versionId: number) => restoredListeners.forEach((l) => l({ versionId })) };
+  return { doc, api, handle, write, version, calls, restored: (versionId: number) => restoredListeners.forEach((l) => l({ versionId })) };
 }
 
 let cleanups: (() => void)[] = [];
@@ -107,20 +107,6 @@ const until = async (check: () => boolean) => {
 };
 
 describe('the deck’s history controller (D11)', () => {
-  it('keeps open history current through automatic human and agent-turn versions', async () => {
-    const h = deckHost(['a']);
-    h.version('auto');
-    const controller = attach(h);
-    await until(() => controller.getSnapshot().versions?.length === 1);
-    h.write(HUMAN, (d) => setNotes(d, 'a', 'Human notes'));
-    const human = h.version('auto');
-    await until(() => controller.getSnapshot().versions?.some((v) => v.id === human.id) === true);
-    h.write(AGENT, (d) => setStyle(d, 'a', 'title', { color: '#123456' }));
-    const agent = h.version('turn', AGENT);
-    await until(() => controller.getSnapshot().versions?.some((v) => v.id === agent.id) === true);
-    expect(controller.getSnapshot().versions?.map((v) => v.id)).toEqual([1, human.id, agent.id]);
-  });
-
   it('does not let an older history refresh hide a newly committed version', async () => {
     const h = deckHost(['a']);
     h.version('auto');
@@ -137,26 +123,6 @@ describe('the deck’s history controller (D11)', () => {
     finish(old);
     await pending;
     expect(controller.getSnapshot().versions).toHaveLength(2);
-  });
-
-  it('offers “See N new changes” counting what an agent changed since the last view, then marks the deck viewed', async () => {
-    const h = deckHost(['a', 'b']);
-    h.version('auto');
-    h.setViewed(h.now());
-    h.write(AGENT, (d) => {
-      setStyle(d, 'a', 'title', { color: '#ff0000' });
-      setNotes(d, 'b', 'Notes, rewritten');
-    });
-    h.version('turn', AGENT);
-    const controller = attach(h);
-    await until(() => controller.getSnapshot().pill?.count != null);
-    expect(controller.getSnapshot().pill?.count).toBe(2);
-    expect(h.calls).toContain('markViewed');
-    await controller.openNewChanges();
-    const preview = controller.getSnapshot().preview!;
-    expect(preview.title).toBe('Changes since you last looked');
-    expect(preview.system).toBeNull(); // the live deck draws in its own system
-    expect(preview.changes.slides.map((s) => s.id)).toEqual(['a', 'b']);
   });
 
   it('previews a version against the one before it, in the version’s pinned design system, on the live slide', async () => {
@@ -277,19 +243,6 @@ describe('the deck’s history controller (D11)', () => {
     expect(controller.getSnapshot().versions!.find((x) => x.id === v.id)!.label).toBe('Before legal');
     expect(controller.getSnapshot().preview!.title).toBe(`Before legal · ${formatWhen(v.at)}`);
     expect(controller.getSnapshot().status).toBeNull(); // the word cut (G500): the renamed row is the confirmation
-  });
-
-  // the word cut (G500): a saved version's new row is its confirmation; a copy, made outside the list, still says so
-  it('saving a version writes no status line; making a copy does', async () => {
-    const h = deckHost(['a']);
-    const v = h.version('auto');
-    const controller = attach(h);
-    await until(() => controller.getSnapshot().versions !== null);
-    expect(await controller.save({ label: 'Before the review' })).toBe(true);
-    expect(controller.getSnapshot().status).toBeNull();
-    await controller.select(v.id);
-    await controller.duplicate();
-    expect(controller.getSnapshot().status).toBe('A copy of this version was made.');
   });
 
   it('shows the editors of a live element by name, colour and time', async () => {

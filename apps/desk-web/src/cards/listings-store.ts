@@ -33,7 +33,7 @@ type Deps = {
  * revision per change of its session, and a re-read is one round trip to the hub, so a handful covers what can arrive
  * meanwhile; past it the oldest go, so a hub flooding a session can delay it to the next revision, never hold memory.
  */
-export const MAX_HELD = 8;
+const MAX_HELD = 8;
 
 export class ListingsStore {
   #verified = new Map<ListingKey, Signed<Listing>>();

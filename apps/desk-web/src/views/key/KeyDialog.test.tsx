@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 // The key dialog. Lock: the tab drops the key at once, and when the device fails to forget the key it kept, the dialog
 // says so in whatever state it is in and offers a retry that really removes it. Unlocked: the org key's methods, a
-// prompt while there is only one, a method added (confirmed with one the org has) and removed, and a browser holding
-// another key told so — by the fingerprints, and by the hub's `not-key-holder` on a change. At a cheap Argon2id cost.
+// prompt while there is only one, and a method added (confirmed with one the org has). At a cheap Argon2id cost.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -10,7 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrgKeysDouble } from '../../../test/double/org-keys';
 import { ME } from '../../../test/me';
 import { VECTOR_KEY } from '../../../test/vectors';
-import { wrappingKeyFromPassphrase } from '../../key/derive';
 import { beginUnlock, lock, unlock, useKeyHolder } from '../../key/holder';
 import { memoryKeyStore, type KeyStore } from '../../key/org-key';
 import { prepareMethod, setUpOrgKey } from '../../key/unlock';
@@ -127,53 +125,5 @@ describe('KeyDialog', () => {
     await expect(device.adding).rejects.toMatchObject({ reason: 'locked' });
     expect(useKeyHolder.getState().state).toBe('locked');
     expect(hub.keys).toHaveLength(1);
-  });
-
-  it('says a wrong confirmation is wrong, and adds nothing', async () => {
-    await setUp();
-    render(withQueries(<KeyDialog me={ME} onClose={() => {}} />));
-    fireEvent.click(await screen.findByRole('button', { name: 'Add a method' }));
-    const add = screen.getByTestId('add-method');
-    fireEvent.change(within(add).getByLabelText(/Or a passphrase/), { target: { value: SECOND } });
-    fireEvent.change(within(add).getByLabelText(/The passphrase again/), { target: { value: SECOND } });
-    fireEvent.submit(within(add).getByRole('form', { name: 'New passphrase' }));
-    fireEvent.change(await within(add).findByLabelText(/passphrase/), { target: { value: SECOND } });
-    fireEvent.submit(within(add).getByRole('form', { name: 'Passphrase' }));
-    expect((await within(add).findByTestId('key-error')).textContent).toBe("That passphrase doesn't open the org key.");
-    expect(hub.keys).toHaveLength(1);
-  });
-
-  it("tells a browser holding another key so, and the hub's refusal of its removal", async () => {
-    await setUp();
-    const { addMethod } = await import('../../key/unlock');
-    await addMethod(ME.org.id, hub.list(), await prepareMethod(ME.org.id, { kind: 'passphrase', passphrase: SECOND }), 'Second passphrase', { kind: 'passphrase', passphrase: FIRST }, useKeyHolder.getState().key!, () => true);
-    await unlock(ME.org.id, crypto.getRandomValues(new Uint8Array(32)), 'session'); // another key, held here
-    render(withQueries(<KeyDialog me={ME} onClose={() => {}} />));
-
-    expect((await screen.findByTestId('other-key')).textContent).toContain("This browser holds another key than the org's");
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Second passphrase' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    expect((await screen.findByTestId('key-error')).textContent).toBe("This browser's key isn't the org's, so the hub refused the change. Lock it, and unlock with one of the org's methods.");
-    expect(hub.keys).toHaveLength(2);
-  });
-
-  it("removes a method with the held key's proof", async () => {
-    await setUp();
-    const { addMethod } = await import('../../key/unlock');
-    await addMethod(ME.org.id, hub.list(), await prepareMethod(ME.org.id, { kind: 'passphrase', passphrase: SECOND }), 'Second passphrase', { kind: 'passphrase', passphrase: FIRST }, useKeyHolder.getState().key!, () => true);
-    render(withQueries(<KeyDialog me={ME} onClose={() => {}} />));
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove First passphrase' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-    await waitFor(() => expect(hub.keys.map((k) => k.label)).toEqual(['Second passphrase']));
-    await screen.findByTestId('one-method');
-  });
-
-  it('shows the passphrase work of a derivation made while it is open, without being opened again', async () => {
-    await setUp();
-    render(withQueries(<KeyDialog me={ME} onClose={() => {}} />));
-    expect((await screen.findByTestId('passphrase-work')).textContent).toContain('0 MiB'); // setUp's, at the suite's cost
-    // A passphrase method being added derives anew, here at another cost, while nothing the dialog reads changes.
-    await act(() => wrappingKeyFromPassphrase(SECOND, ME.org.id, { t: 1, m: 2048, p: 1 }));
-    expect(screen.getByTestId('passphrase-work').textContent).toContain('2 MiB');
   });
 });

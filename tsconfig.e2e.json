@@ -8,8 +8,6 @@
     // relative imports carry `.ts` extensions; as in tsconfig.node.json, this option admits them
     "rewriteRelativeImportExtensions": true
   },
-  // The Node Vitest case that imports the real renderer driver. Explicit roots bypass the RW suite exclusion.
-  "files": ["test/support/rw/target.test.ts"],
   "include": [
     "playwright.config.ts",
     "playwright.dashboard.config.ts", // P3-E (E2 M6): the dashboard acceptance invocation's own config
@@ -22,15 +20,8 @@
     // C1 e2e-tsconfig row): an editor builds this project composite through tsconfig.json's references, and composite
     // mode refuses a file the include does not list (TS6307). `pnpm typecheck` runs it composite too, so a spec that
     // imports a new file outside these lists fails there until the file is added here.
-    // P3-D (M7): the design-system live run validates the mirrored token file and law with the kind's own checks
-    "src/artifacts/design-system/color.ts",
+    "src/artifacts/design-system/color.ts", // through e2e/support/design-restyle.ts
     "src/artifacts/design-system/page/component-canvas.ts", // UX wave U10b (M11): the canvas table and its rule, which the measuring scene applies
-    "src/artifacts/design-system/extensions.ts",
-    "src/artifacts/design-system/law.ts",
-    "src/artifacts/design-system/resolve.ts",
-    "src/artifacts/design-system/roles.ts",
-    "src/artifacts/design-system/tokens.ts",
-    "src/artifacts/design-system/values.ts",
     // P3-C (M4): the presentations spec seeds S6's 100-slide bench deck
     "src/artifacts/slides/fixtures/bench.ts",
     "src/artifacts/slides/fixtures/s6.ts",
@@ -51,8 +42,6 @@
     // P3-HD: the direct-route probe observes real reports through route D's cache and compares H's fingerprint
     "src/engine-host/connectors/local-key.ts",
     // P3-HD M2: the transport scenes drive MAWS's own connections
-    "src/engine-host/connectors/direct-client.ts",
-    "src/engine-host/connectors/direct-http.ts",
     "src/engine-host/connectors/direct-stdio.ts",
     "src/engine-host/connectors/direct-wire.ts",
     "src/engine-host/connectors/provenance.ts",
@@ -105,8 +94,6 @@
     "src/services/index/statements.ts",
     "src/services/library/store.ts",
     "src/services/channel/journal.ts", // P5 O8 M7b: the index constructs the project channel's journal
-    "src/services/connectors/deadlines.ts", // P5 O4 M2: the OAuth scene bounds a pending Connect's listener by the flow's own deadline
-    "src/main/delivery/e2e-hold.ts", // P5 O4 M2: the delivery scene bounds its refusal under the export hold by the hold's own limit
     "src/services/owner/answers.ts",
     "src/services/owner/prompt-state.ts",
     "src/services/owner/store.ts",
@@ -130,7 +117,6 @@
     "test/support/task-notice.ts", // the Task Board's B6 (M2): both live rigs read the notice by the pinned grammar's pattern
     "apps/sheet-page/e2e/sealed-frame.ts", // the Task Board's B7 (M4): the app's sealed-frame witnesses frame the page's documents and listener
     "test/support/live-waits.ts",
-    "src/renderer/src/app/date-format.ts",
     // the UX wave, U9: e2e:remote reads a listed row's acts over the link by their own labels and order, and the module's registry
     "src/renderer/src/app/session-actions.ts",
     "src/renderer/src/shell/copy.ts",
@@ -149,19 +135,18 @@
     "src/renderer/src/harness/widgets/api.ts",
     "src/renderer/src/settings-tab/copy.ts", // P5 O8 M4a Task 8: the Org page spec reads the page's own words
     "src/renderer/src/channel/copy.ts", // P5 O8 M7a Task 3: the channel spec reads the tab's own words
-    "src/renderer/src/sessions/share/copy.ts", // P5 O8 M6b Task 3: the share spec reads the sheet's own words
     "src/renderer/src/sidebar/registry-copy.ts", // the project registry's M11: the registry spec reads the page's own words
     "src/renderer/src/sheet/host.ts", // the hosted store's H8: src/shared/store-client/hosts/ answers these two interfaces, types alone
     "src/renderer/src/task-board/host.ts",
     "src/renderer/src/sheet/copy.ts", // the question sheet's C3 M4: the lane A spec reads the sheet's own words
     "src/renderer/src/task-board-app/copy.ts", // the Task Board's B3 M2: the lane A spec reads the app's words around the board
     "src/renderer/src/task-board/copy.ts", // the Task Board's B3 M5: the live run reads the board's own words
-    "src/renderer/src/ui/pointing.ts", // board 939: the comments spec waits past the pointing delay
     "src/renderer/src/machines-add/copy.ts", // board ticket 934: the SSH add spec reads the picker's and the sheet's own words
     "src/main/ssh-add/links.ts", // board ticket 934: the SSH add spec writes the links file the update walk starts from
     "src/renderer/src/tools/agents/copy.ts",
     // UX wave U2a (M5): the reasoning scene reads the thinking tier from the transcript's copy (decision 17), with what
     // the copy imports
+    "src/renderer/src/terminal/constants.ts", // MAWS #1049: the terminals diagnostic fills the app's own scrollback
     "src/renderer/src/transcript/model/agent-listing.ts",
     "src/renderer/src/transcript/model/classify.ts",
     "src/renderer/src/transcript/model/copy.ts",
@@ -173,13 +158,7 @@
     "src/renderer/src/tools/browser/comment/copy.ts",
     "src/renderer/src/tools/browser/copy.ts", // the word cut's M1: the words rig names Sync bookmarks now by the profile row's own words
     "src/renderer/src/tools/artifacts/viewers/connectors/copy.ts", // P3-HD M4b: route D's scenes read the sheet's own words
-    "src/renderer/src/tools/presentation/drag-stats.ts", // P4-B2 M0: the drag spec reads the seam's drag probe by its type
-    // P4-AGG M3: the live library run formats install counts with Discover's own words
-    "src/renderer/src/customize/discover/present.ts",
-    "src/renderer/src/customize/discover/copy.ts",
-    "src/renderer/src/customize/connectors/copy.ts", // P4-AGG M4: a connector card's URL line words
-    "src/renderer/src/widgets/plugins/catalog-words.ts",
-    "src/renderer/src/widgets/plugins/library.ts",
+    "src/renderer/src/tools/presentation/drag-stats.ts", // P4-B2 M0: the scale spec reads the seam's drag probe by its type
     "test/live/support/live.ts",
     "test/live/support/tool-time.ts", // P4-A2 (X34): the paid live specs read the tool-time guard after their last turn; P4-A1: the parity bench's arm reads MAWS's tool time through its reader
     "test/support/agents-fixtures-tail.ts",
@@ -215,6 +194,7 @@
     "test/support/load-failure.ts", // perf-under-load M1: a failed reading by step and code (DL-12)
     "test/support/load-diag-math.ts", // perf-under-load M1: the diagnostics' arithmetic
     "test/support/load-memory.ts", // MAWS #1048: the diagnostics' memory section
+    "test/support/load-terminals.ts", // MAWS #1049: what an unshown terminal costs, from the terminals diagnostic
     "test/support/heap-summary.ts", // perf-under-load M1: the owners diagnostic's heap summary
     "test/support/load-release.ts", // perf-under-load M12: the follow-release diagnostic's arithmetic
     "test/support/profile-summary.ts", // perf-under-load M12: main's idle CPU profile by function
@@ -224,19 +204,16 @@
     "scripts/resume-times.d.mts", // perf-under-load M16: the real-profile reading's rule for a launch's time to ready
     "test/support/loopback-pipe.ts", // P5 O15 M2b: the remote scene's pipes, with the states a sleep leaves (§I)
     "test/support/main-log.ts", // P5 O15 M2b: the wake case's reading of main.log, mawsd.log and host.log
-    "test/support/remote-latency.ts", // P5 O7 M7: the remote bench's bounds, validity and live clock
+    "test/support/remote-latency.ts", // P5 O7 M7: the remote bench's bounds and validity
     "test/support/remote-wake.ts", // P5 O15 M2b: the wake case's record, its failures and its bounds
-    "test/support/remote-bench.ts", // P5 O7 M7: the live bench's runner
     "test/support/remote-bench-agent.ts", // RW1: stop only owned hosts through their private sockets
-    "test/support/sminos-frames.ts", // P5 O7 M7: the fake sminos's frames, shared with the live bench's agent
-    "test/support/bench-sign-in.ts", // P5 O7 M7: the live bench app's sign-in
+    "test/support/sminos-frames.ts", // P5 O7 M7: the fake sminos's frames
     "test/support/live-seed.ts",
     "test/support/machine.ts", // P5 O6 M2: through widget-backend.ts
     "test/support/owner-file.ts",
     "test/support/panel-child-tail.ts",
     "test/support/plugin-cli-stub.ts",
     "test/support/plugins-audit.ts",
-    "test/support/prerun-commands.ts",
     "test/support/probe-file.ts",
     "test/support/process-group.ts", // the widgets spec's Stop case reads its CLI's process group through the shared probe
     "test/support/r3-surface.ts",
@@ -258,7 +235,6 @@
     "src/artifacts/yjs/*.ts",
     "src/artifacts/document/ids.ts",
     "src/artifacts/document/schema.ts",
-    "src/artifacts/document/provisional-key.ts", // P4-A2 G2: the schema's repair guard reads the layer's key
     "src/artifacts/document/tabs.ts",
     "src/artifacts/document/threads.ts",
     // P3-E (E2 M3): e2e/dashboard.spec.ts binds M1's vendored tables, parsed by the host's own parser

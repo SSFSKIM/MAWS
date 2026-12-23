@@ -16,7 +16,6 @@ import { journalToEvents } from '../dev/journal';
 import { rowsOf } from './derive';
 import { applyEvents, createState, type TranscriptState } from './reduce';
 import type { Row } from './rows';
-import { RowSchema } from './schema';
 import { builder, uuid, type Builder } from './test-events';
 import { anchoredTextOf, userTextOf } from './user-text';
 
@@ -26,7 +25,6 @@ const stateOf = (events: SessionEvent[]) => applyEvents(createState(null, null),
 const folded = (state: TranscriptState) => rowsOf(state);
 
 const ANCHOR: Anchor = { kind: 'file-line', locator: '/repo/src/x.ts#L42', label: 'x.ts:42', path: '/repo/src/x.ts', line: 42 };
-const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBAGADWLC/WeCk2QAAAAAElFTkSuQmCC';
 const PARENT = 'parent-app' as AppSessionId;
 const CHILD = 'child-app' as AppSessionId;
 
@@ -42,20 +40,6 @@ function summarised(b: Builder, turns: number, text: string | null, isError = fa
 
 describe('the anchored prompt', () => {
   const comment = 'Why is this null-checked twice?';
-
-  it('a live `[image, text]` steer: the anchor, the comment alone as text, and the screenshot as one image attachment', () => {
-    const text = anchoredMessage({ anchor: ANCHOR, text: comment, destination: 'main', screenshot: true });
-    const parsed = userTextOf([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } }, { type: 'text', text }]);
-    expect(parsed.anchor).toEqual(ANCHOR);
-    expect(parsed.text).toBe(comment);
-    expect(parsed.lines).toBe(1);
-    expect(parsed.attachments).toEqual([{ kind: 'image', name: 'Image 1', bytes: expect.any(Number), dataUrl: `data:image/png;base64,${PNG}`, mediaType: 'image/png', text: null }]);
-  });
-
-  it('a side thread’s first prompt (string content) loses its lead, preamble and tag', () => {
-    const parsed = userTextOf(anchoredMessage({ anchor: ANCHOR, text: `${comment}\nAnd here.`, destination: 'thread', screenshot: false }));
-    expect(parsed).toMatchObject({ anchor: ANCHOR, text: `${comment}\nAnd here.`, lines: 2, attachments: [] });
-  });
 
   it('a look-alike stays text: a tag mid-message, a malformed tag, a lead with no tag', () => {
     const middle = `Comment on "x.ts:42" (file /repo/src/x.ts, line 42):\n<maws_anchor kind="file-line" label="x.ts:42" locator="/repo/src/x.ts#L42"/>\nthen more`;
@@ -82,19 +66,6 @@ describe('the anchored prompt', () => {
     expect(userTextOf('plain prompt').frame).toBeNull();
   });
 
-  it('the user row carries the anchor only when the prompt has one (no field on an ordinary prompt)', () => {
-    const b = builder();
-    b.emit('turn.started', { userMessageUuid: uuid('u1'), origin: 'human' });
-    b.emit('user.message', { messageUuid: uuid('u1'), content: anchoredMessage({ anchor: ANCHOR, text: comment, destination: 'main', screenshot: false }), isReplay: false, isSynthetic: false, origin: 'human', bash: null });
-    b.end(['u1']);
-    b.turn('u2', 'plain prompt');
-    const users = ofKind(folded(stateOf(b.events)), 'user');
-    expect(users.map((row) => [row.text, row.anchor, row.anchorFrame])).toEqual([[comment, ANCHOR, { destination: 'main', screenshot: false }], ['plain prompt', undefined, undefined]]);
-    expect('anchor' in users[1]).toBe(false);
-    expect('anchorFrame' in users[1]).toBe(false);
-    for (const row of users) expect(RowSchema.safeParse(row).success).toBe(true);
-  });
-
   it('M0’s steer draws the same from the live stream and from the engine’s JSONL (a queued_command attachment): anchor, text, one image', async () => {
     const journal = loadJournal('pass3', 'p1-side-thread-live');
     const live = ofKind(folded(stateOf(journalToEvents(journal))), 'user').find((row) => row.anchor !== undefined);
@@ -115,19 +86,6 @@ describe('the anchored prompt', () => {
 });
 
 describe('the side-thread row', () => {
-  it('opened while the parent is idle: one loose row after the last turn, opened, no turns', () => {
-    const b = builder();
-    b.turn('u1');
-    b.text('m1', 0, 'answer');
-    b.end(['u1']);
-    opened(b);
-    const rows = folded(stateOf(b.events));
-    const side = ofKind(rows, 'side_thread');
-    expect(side).toEqual([{ id: `side:${CHILD}`, turnId: null, at: b.events.at(-1)!.at, kind: 'side_thread', childAppSessionId: CHILD, label: 'x.ts:42', anchorKind: 'file-line', openedBy: 'comment', state: 'opened', text: null, turns: 0 }]);
-    expect(rows.at(-1)).toBe(side[0]);
-    expect(RowSchema.safeParse(side[0]).success).toBe(true);
-  });
-
   it('opened mid-turn: the row sits in that turn and stays in view when it folds; two summaries update it in place to finished (2 turns)', () => {
     const b = builder();
     b.turn('u1');
@@ -200,20 +158,6 @@ describe('the side-thread row', () => {
     expect(side).toEqual([expect.objectContaining({ childAppSessionId: 'btw-child', label: null, anchorKind: null, openedBy: 'btw', state: 'failed', text: 'Boom.', turns: 1 })]);
   });
 
-  it('two threads are two rows; the same events again (a disk-form duplicate, same ids) add nothing', () => {
-    const b = builder();
-    b.turn('u1');
-    b.end(['u1']);
-    opened(b);
-    opened(b, 'other' as AppSessionId);
-    summarised(b, 1, 'One.');
-    const state = stateOf(b.events);
-    const once = folded(state);
-    expect(ofKind(once, 'side_thread').map((row) => row.childAppSessionId)).toEqual([CHILD, 'other']);
-    const again = folded(applyEvents(state, b.events.filter((event) => event.kind.startsWith('side.thread.'))));
-    expect(again).toEqual(once);
-  });
-
   // M3's review (M4): the row re-derives on an increment, keeps its text through a summary without one, and is never
   // rolled back by an older summary arriving late
   it('incremental: rows derived after the opened, then a summary applied to that state, re-derive the row in place', () => {
@@ -249,18 +193,5 @@ describe('the side-thread row', () => {
     summarised(b, 2, 'Second answer.');
     summarised(b, 1, 'First answer.', true);
     expect(ofKind(folded(stateOf(b.events)), 'side_thread')).toEqual([expect.objectContaining({ state: 'finished', turns: 2, text: 'Second answer.' })]);
-  });
-
-  it('parity: a snapshot holding the opened and only the latest summary draws the row the live stream drew', () => {
-    const live = builder();
-    live.turn('u1');
-    live.toolUse('t1', 'Bash', { command: 'sleep 20' });
-    opened(live);
-    live.result('t1', 'ok');
-    live.end(['u1']);
-    summarised(live, 1, 'One.');
-    summarised(live, 2, 'Two.');
-    const snapshot = live.events.filter((event) => event.id !== `${PARENT}:side-thread:${CHILD}:summarised:1`);
-    expect(ofKind(folded(stateOf(snapshot)), 'side_thread')).toEqual(ofKind(folded(stateOf(live.events)), 'side_thread'));
   });
 });

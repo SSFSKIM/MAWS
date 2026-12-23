@@ -1,4 +1,4 @@
-// An engine for e2e/browser-cua.spec.ts's seventh scene (the socket peer authentication spec of 2026-10-09, M2): MAWS's
+// An engine for e2e/browser-cua.spec.ts's sessions with a cua host (the socket peer authentication spec of 2026-10-09, M2): MAWS's
 // engine host runs it as a live (not replay) session's engine through MAWS_E2E_ENGINE_BIN, by way of a shell wrapper
 // the scene writes, which names this Node and sets MAWS_CUA_STUB_VERSION. It answers `--version` in the pinned format;
 // on a session launch it reads the cua socket from the `--settings` JSON's `env.CUA_BROWSER_BACKENDS` on its argv and
@@ -13,12 +13,10 @@
 // O16's descendant veto counts every process under the engine but registered infrastructure), so this process stays the
 // engine the host spawned and the connector its one child, as cua's host is the engine's; the engine's `mcp_status` names
 // the connector as a stdio server, as the engine names `cua serve`, so a resting session holds no work. The turns'
-// samples go to `cua-engine-turns.jsonl` beside the report. With MAWS_CUA_STUB_RESPAWN=1 a connector that ends (a
-// scene kills it) is started again, as the engine starts `cua serve` again; the new one reports to the same file.
+// samples go to `cua-engine-turns.jsonl` beside the report.
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import process from 'node:process';
-import { setTimeout } from 'node:timers';
 import { fileURLToPath, URL } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
@@ -35,20 +33,9 @@ if (typeof socket !== 'string' || socket === '') {
   process.exit(64);
 }
 
-let ending = false;
-let connector = null;
 const connectorArgs = [join(here, 'cua-connector.mjs'), socket, join(process.cwd(), 'cua-connector.json')];
-const startConnector = () => {
-  connector = spawn(process.execPath, connectorArgs, { stdio: 'ignore' });
-  connector.once('exit', () => {
-    if (!ending && process.env.MAWS_CUA_STUB_RESPAWN === '1') setTimeout(startConnector, 200);
-  });
-};
-startConnector();
-const stopConnector = () => {
-  ending = true;
-  connector?.kill();
-};
+const connector = spawn(process.execPath, connectorArgs, { stdio: 'ignore' });
+const stopConnector = () => void connector.kill();
 
 if (process.env.MAWS_CUA_STUB_READY === '1') {
   // the latency engine reads its arguments and stdin, answers end_session, stdin's end and SIGTERM by exiting, and the

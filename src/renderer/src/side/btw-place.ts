@@ -12,7 +12,7 @@ import { useLayout } from '../stores/layout';
 export type BtwPlace = 'foot' | 'pane';
 
 /** Where a session's `/btw` card is drawn: the card column's foot, or the session's own pane. */
-export function btwPlace(column: Pick<CardColumn, 'shown' | 'session'>, floated: AppSessionId | null, appSessionId: AppSessionId): BtwPlace {
+function btwPlace(column: Pick<CardColumn, 'shown' | 'session'>, floated: AppSessionId | null, appSessionId: AppSessionId): BtwPlace {
   return column.shown && column.session === appSessionId && floated !== appSessionId ? 'foot' : 'pane';
 }
 

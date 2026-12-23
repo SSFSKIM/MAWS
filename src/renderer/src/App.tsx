@@ -14,6 +14,7 @@ import { connectShell } from './ipc/events';
 import { connectLaneA } from './stores/lane-a'; // P5 O9 M5
 import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
+import { connectOtherMacs } from './task-board-app/other-macs'; // the hosted store's H8
 import { openTaskBoard } from './main/task-board'; // the Task Board's B3 M3
 import { windowBoardTasks } from './task-board-app/session-tasks';
 import { linkBoardTasks } from './transcript/view/markdown/task-mentions';
@@ -206,6 +207,7 @@ export function App() {
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
   useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Tasks row and the page
+  useEffect(() => connectOtherMacs(ipc), []); // the hosted store's H8: the tasks of the person's other Macs, for the same two
   useEffect(() => connectRemoteLaneA(), []); // P5 O9 M9: other machines' terminal sessions: their rows' opener, their cards
   useEffect(() => connectRemoteLaneB(), []); // P5 O7 M2: other machines' lane B sessions: their rows' opener, their panes' reads (after connectShell)
   useEffect(() => connectHubAccess(), []); // P5 O7 M2 (A2): the sidebar's "Hub unreachable"

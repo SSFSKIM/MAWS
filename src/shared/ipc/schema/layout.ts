@@ -742,11 +742,14 @@ export const DestinationSchema = z.discriminatedUnion('kind', [
   // `project`: the group (a project's row key, or the chats with no project) whose list of sessions the page shows; absent,
   // the grid. It is kept under a key of its own (`projects.open`), since the build before it reads this one strictly.
   z.strictObject({ kind: z.literal('projects'), project: z.string().min(1).optional() }),
+  z.strictObject({ kind: z.literal('pulls') }), // the Pull requests page; a build before it reads it as no page, as it does the board's
   // The Task Board's B3 M2 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18, Q1): the board, with the
   // task whose card it shows (null: the list), as Customize carries its view. A stored value of this kind is read by a
   // build before it as no page (this union is strict), and hydration falls back to the tabs.
-  z.strictObject({ kind: z.literal('pulls') }), // the Pull requests page; a build before it reads it as no page, as it does the board's
-  z.strictObject({ kind: z.literal('taskBoard'), task: z.string().regex(/^t[1-9][0-9]*$/).nullable() }),
+  // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 3): `machine`, the Mac the
+  // task is on, written only for another Mac's task and never as null, since a build before it reads a destination with a
+  // member it does not know as no page.
+  z.strictObject({ kind: z.literal('taskBoard'), task: z.string().regex(/^t[1-9][0-9]*$/).nullable(), machine: MachineRefSchema.optional() }),
 ]);
 export type Destination = z.infer<typeof DestinationSchema>;
 export const StoredDestinationSchema = z.strictObject({ version: z.literal(1), destination: DestinationSchema });   // key `destination`; absent: the tabs show
@@ -780,7 +783,7 @@ export function retiredFront(stored: unknown): { page: Destination } | 'settings
       return null;
   }
 }
-/** The page hydration opens by rules 3 to 5 of "At hydration". Pure, so the store and the rehearsal run the same code. */
+/** The page hydration opens by rules 3 to 5 of "At hydration". Pure. */
 export function pageAtStart(input: { rawMain: unknown; canonical: boolean; stored: Destination | null }): Destination | null {
   const front = retiredFront(input.rawMain);
   if (front === 'settings') return null; // rule 3: a Settings tab in front opens none, and no stored page over it

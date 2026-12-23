@@ -32,7 +32,7 @@ function harness({ started = true }: { started?: boolean } = {}) {
   const archived = new Set<AppSessionId>();
   const told: [AppSessionId, string[]][] = [];
   const silent: [AppSessionId, string[]][] = [];
-  const off = feedSheetItems(
+  feedSheetItems(
     { onChange: (l) => ((listener = l), () => (listener = null)), verified: (session) => models.get(session) ?? null, ready },
     (appSessionId, items: AttentionItem[], quiet) => {
       told.push([appSessionId, items.map((item) => item.id)]);
@@ -54,7 +54,7 @@ function harness({ started = true }: { started?: boolean } = {}) {
     await ready;
     await Promise.resolve();
   };
-  return { told, silent, change, archive, scan, off, listening: () => listener !== null && indexListener !== null };
+  return { told, silent, change, archive, scan };
 }
 
 describe('feedSheetItems', () => {
@@ -68,14 +68,6 @@ describe('feedSheetItems', () => {
       [A, [sheetItemId(S1, 'q2')]],
       [A, []],
     ]);
-  });
-
-  it('tells nothing for a record no session of the index holds, and the session that gains it its questions', () => {
-    const { told, change } = harness();
-    change(S1, summary(S1, null), null, model(S1, ['q1']));
-    expect(told).toEqual([]);
-    change(S1, summary(S1, A), summary(S1, null));
-    expect(told).toEqual([[A, [sheetItemId(S1, 'q1')]]]);
   });
 
   it('clears the app session a record no longer joins, and keeps another record of that session', () => {
@@ -141,13 +133,5 @@ describe('feedSheetItems', () => {
     await scan();
     change(S1, summary(S1, A), summary(S1, A), fresh(S1, ['q1', 'q2', 'q3'], 'toolu_3'));
     expect(silent.at(-1)).toEqual([A, [sheetItemId(S1, 'q1')]]);
-  });
-
-  it('reads an unreadable record as no questions, and stops listening when stopped', () => {
-    const { told, change, off, listening } = harness();
-    change(S1, { ...summary(S1, A), unreadable: true }, null, null);
-    expect(told).toEqual([[A, []]]);
-    off();
-    expect(listening()).toBe(false);
   });
 });

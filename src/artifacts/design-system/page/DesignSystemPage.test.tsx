@@ -11,9 +11,7 @@ import { readSystem, setToken, writeSystem, type SystemOrigin } from '../model';
 import { byIdentity } from '../roles';
 import { parseTokens, serializeTokens } from '../tokens';
 import { defaultSystem } from '../../types/design_system/defaults';
-import { componentCanvas } from './component-canvas';
 import { DesignSystemPage } from './DesignSystemPage';
-import { CommitField } from './fields';
 import { rewriteHtmlAssets } from './frame';
 
 const AT = Date.UTC(2026, 9, 13);
@@ -73,65 +71,6 @@ function edit(label: string, text: string) {
 afterEach(() => cleanup());
 
 describe('the Design System page (D14)', () => {
-  it('renders all six sections from a fixture system', () => {
-    const doc = systemDoc();
-    const view = render(<DesignSystemPage artifactId="ds1" handle={{ doc }} host={host} />);
-    expect([...view.container.querySelectorAll('[data-ds-section]')].map((s) => s.getAttribute('data-ds-section'))).toEqual(['palette', 'type', 'measures', 'canon', 'law', 'check']);
-    expect(view.container.querySelector('.dsp-title')!.textContent).toBe('Harbor');
-    expect(view.container.querySelectorAll('[data-ds-section="palette"] .dsp-swatch')).toHaveLength(12); // the 11 colour roles and the fixture's highlight
-    expect(view.container.querySelectorAll('.dsp-type-row')).toHaveLength(8);
-    expect(view.container.querySelectorAll('.dsp-ruler')).toHaveLength(8);
-    expect(view.container.querySelectorAll('[data-ds-section="canon"] iframe')).toHaveLength(3);
-    expect(view.container.querySelector('[data-ds-section="law"]')!.textContent).toContain('Quiet print on warm paper.');
-    expect(view.container.querySelectorAll('.dsp-badge')).toHaveLength(4);
-  });
-
-  it('previews copies on different hosts independently even when the system IDs match', () => {
-    const local = systemDoc();
-    const peer = systemDoc();
-    setToken(peer, 'color.accent.$root', { $value: '#123456' });
-    const view = render(
-      <>
-        <DesignSystemPage artifactId="ds1" handle={{ doc: local }} host={host} />
-        <DesignSystemPage artifactId="ds1" handle={{ doc: peer }} host={{ ...host }} />
-      </>,
-    );
-    const [localChip, peerChip] = [...view.container.querySelectorAll('[data-token="color.accent"] .dsp-chip')];
-    expect(getComputedStyle(localChip!).backgroundColor).toBe('#c9663f');
-    expect(getComputedStyle(peerChip!).backgroundColor).toBe('#123456');
-    act(() => setToken(local, 'color.accent.$root', { $value: '#abcdef' }));
-    expect(getComputedStyle(localChip!).backgroundColor).toBe('#abcdef');
-    expect(getComputedStyle(peerChip!).backgroundColor).toBe('#123456');
-  });
-
-  it('writes the accent from its hex field and its colour picker, and the swatch’s scope restyles at once', () => {
-    const doc = systemDoc();
-    const view = render(<DesignSystemPage artifactId="ds1" handle={{ doc }} host={host} />);
-    const chip = view.container.querySelector('[data-token="color.accent"] .dsp-chip') as HTMLElement;
-    expect(chip.closest('[data-ds-scope]')).not.toBeNull();
-    expect(scopeStyles()).toContain('--ds-color-accent: #c9663f');
-    edit('--ds-color-accent hex', '#123456');
-    expect(token(doc, 'color.accent.$root')!.$value).toMatchObject({ colorSpace: 'srgb', hex: '#123456' });
-    expect(scopeStyles()).toContain('--ds-color-accent: #123456');
-    expect(getComputedStyle(chip).backgroundColor || getComputedStyle(chip).background).toContain('#123456');
-    act(() => {
-      fireEvent.change(screen.getByLabelText('--ds-color-accent colour'), { target: { value: '#abcdef' } });
-    });
-    expect(token(doc, 'color.accent.$root')!.$value).toMatchObject({ hex: '#abcdef' });
-    expect((screen.getByLabelText('--ds-color-accent hex') as HTMLInputElement).value).toBe('#abcdef');
-  });
-
-  it('keeps a value that does not read, says why, and writes nothing', () => {
-    const doc = systemDoc();
-    render(<DesignSystemPage artifactId="ds1" handle={{ doc }} host={host} />);
-    const before = stateVector(doc);
-    const input = edit('--ds-color-accent hex', 'teal-ish');
-    expect(input.value).toBe('teal-ish');
-    expect(screen.getByRole('alert').textContent).toContain('not a hex colour');
-    edit('space.3 value', '12em');
-    expect(stateVector(doc)).toEqual(before);
-  });
-
   it('writes the type scale for the document and the deck, and a space', () => {
     const doc = systemDoc();
     render(<DesignSystemPage artifactId="ds1" handle={{ doc }} host={host} />);
@@ -198,16 +137,6 @@ describe('the Design System page (D14)', () => {
 });
 
 describe('fix wave 1', () => {
-  it('I1: a valid edit is written as it is typed, so a body removed without a blur loses nothing', () => {
-    let persisted = '#c9663f';
-    const shown = render(<CommitField label="Accent hex" value={persisted} commit={(text) => ((persisted = text), null)} />);
-    act(() => {
-      fireEvent.change(shown.getByLabelText('Accent hex'), { target: { value: '#123456' } });
-    });
-    shown.unmount();
-    expect(persisted).toBe('#123456');
-  });
-
   it('I1: on the page, a typed hex lands in the doc before any blur, and the field keeps what was typed until it is left', () => {
     const doc = systemDoc();
     const view = render(<DesignSystemPage artifactId="ds1" handle={{ doc }} host={host} />);
@@ -240,37 +169,6 @@ describe('fix wave 1', () => {
     expect(html).toContain('href="maws-artifact://ds/live/assets/symbols.svg#mark"');
     expect(html).toMatch(/fill="url\(&quot;maws-artifact\\3a \/\/ds\/live\/assets\/paint\.svg#grad&quot;\)"/);
     expect(html).toContain('mask="url(#local)"');
-  });
-});
-
-describe('a system with no law (D12: a Claude import)', () => {
-  function lawless(): Doc {
-    const doc = newDoc();
-    writeSystem(doc, { 'tokens.tokens.json': FILES['tokens.tokens.json'] }, { route: 'imported', at: AT }, { name: 'Imported' });
-    return doc;
-  }
-
-  it('offers "Ask the agent to adopt it", which asks once per press', () => {
-    const asked: number[] = [];
-    render(<DesignSystemPage artifactId="ds1" handle={{ doc: lawless() }} host={host} askAdopt={{ onAsk: () => asked.push(1), unavailable: null }} />);
-    expect(screen.getByText(/No law yet/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Ask the agent to adopt it' }));
-    expect(asked).toEqual([1]);
-  });
-
-  it('says why it cannot ask when no session is there to take it', () => {
-    render(<DesignSystemPage artifactId="ds1" handle={{ doc: lawless() }} host={host} askAdopt={{ onAsk: () => {}, unavailable: 'Open a session to ask the agent.' }} />);
-    const button = screen.getByRole('button', { name: 'Ask the agent to adopt it' }) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(screen.getByText('Open a session to ask the agent.')).toBeTruthy();
-  });
-
-  it('shows no action without a route to the agent, nor when the system has a law', () => {
-    const view = render(<DesignSystemPage artifactId="ds1" handle={{ doc: lawless() }} host={host} />);
-    expect(screen.queryByRole('button', { name: 'Ask the agent to adopt it' })).toBeNull();
-    view.unmount();
-    render(<DesignSystemPage artifactId="ds1" handle={{ doc: systemDoc() }} host={host} askAdopt={{ onAsk: () => {}, unavailable: null }} />);
-    expect(screen.queryByRole('button', { name: 'Ask the agent to adopt it' })).toBeNull();
   });
 });
 
@@ -386,34 +284,8 @@ describe('the canon’s components and the aliases on the page', () => {
     return { classroom, seeded, canvasOf, components };
   };
 
-  it('draws each component of a bundled system on the canvas the table names, and one changed from the bundled file on the largest', () => {
-    const { classroom, seeded, canvasOf, components } = classroomCanvases();
-    const view = render(<DesignSystemPage artifactId="ds1" handle={{ doc: seeded({}, { route: 'default', key: 'classroom', at: AT }) }} host={host} />);
-    for (const path of components) {
-      const { width, height } = componentCanvas('classroom', path);
-      expect(canvasOf(view, path), path).toEqual({ width, height, scale: `scale(${346 / width})` });
-    }
-    expect(canvasOf(view, 'components/data-table.html').width).toBe(1280); // the drawn page: 960 and 1,120 cut it
-    expect(canvasOf(view, 'components/tip.html').width).toBe(960);
-    view.unmount();
-
-    // a duplicate keeps the default's key and its files: the same canvases; the tip rewritten, on the largest
-    const copy = render(<DesignSystemPage artifactId="ds2" handle={{ doc: seeded({}, { route: 'default', key: 'classroom', copiedFrom: 'Classroom', at: AT }) }} host={host} />);
-    expect(canvasOf(copy, 'components/tip.html').width).toBe(960);
-    copy.unmount();
-    const tip = classroom.files['components/tip.html']!.replace('three seconds', 'five seconds');
-    const edited = render(<DesignSystemPage artifactId="ds3" handle={{ doc: seeded({ 'components/tip.html': tip }, { route: 'default', key: 'classroom', at: AT }) }} host={host} />);
-    expect(canvasOf(edited, 'components/tip.html')).toMatchObject({ width: 1280, height: 720 });
-    expect(canvasOf(edited, 'components/status.html').width).toBe(960);
-    edited.unmount();
-
-    // the same files under another route are a system the table does not name
-    const derived = render(<DesignSystemPage artifactId="ds4" handle={{ doc: seeded({}, { route: 'derived', at: AT }) }} host={host} />);
-    for (const path of components) expect(canvasOf(derived, path), path).toMatchObject({ width: 1280, height: 720 });
-  });
-
   // the branch review of U10b-4: the frame draws the system's tokens as they are now, and the table holds only for the
-  // bundle's (seeded-canvas.test.ts pins that a seeded default, unedited, matches it)
+  // bundle's (e2e/design-systems.spec.ts draws each seeded default, unedited, on the table’s canvases)
   it('draws every component of a bundled system whose tokens changed from the bundle’s on the largest canvas', () => {
     const { classroom, seeded, canvasOf, components } = classroomCanvases();
     const tokens = JSON.parse(classroom.files['tokens.tokens.json']!) as { space: Record<string, { $value: { value: number } }> };

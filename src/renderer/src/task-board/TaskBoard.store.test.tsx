@@ -164,7 +164,7 @@ describe('a waiting press (S5, S6; clause 4)', () => {
     expect(taskMemory(kept.get(), taskKey(STUDIO.ref, 't7')).pending).toBeNull();
     const line = card().querySelector('[data-task-press-is="open"]') as HTMLElement;
     expect(line.textContent).toContain('paid it');
-    expect(rowOf('t7', STUDIO)!.querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting for studio');
+    expect(rowOf('t7', STUDIO)!.querySelector('[data-task-age]')!.textContent).toBe('Sent · waiting');
     expect(openCount()).toBe('Open1');
     expect(button('Done')).toBeNull();
   });
@@ -952,7 +952,7 @@ describe('what M3 proves beyond the clauses', () => {
 });
 
 // The acceptance's clauses 2, 3 and 9 as written, each whole on parts a host reads from a store's copy (`boardOfCopy`),
-// whose host says what the door takes as Z7's table has it (S14). TaskBoard.parts.test.tsx draws each state from props.
+// whose host says what the door takes as Z7's table has it (S14).
 describe('clauses 2, 3 and 9 whole, on parts read from a copy (M5)', () => {
   const T4 = pinTask({ id: 't4', class: 'needed', title: 'Renew the domain', updated: false, deferred: { seq: 7, at: ago(60_000), until: null, text: '', outcome: 't4.1' } });
   const closedTask = (id: string, title: string) => pinTask({ id, class: 'needed', title, state: 'done', updated: false, closed: { how: 'done', seq: 6, at: ago(60_000), text: '' } });

@@ -115,11 +115,6 @@ function authorizationOf(url: string, origin: string, authorizeAt?: string): URL
   return exact ? new URL(`${origin}${parsed.pathname}${parsed.search}`) : null;
 }
 
-// Browser opens of the fixture's authorization endpoint: one per Connect or Reconnect that reached consent.
-export function countAuthorizationOpens(logText: string, origin: string, authorizeAt?: string): number {
-  return openExternalUrls(logText).filter((url) => authorizationOf(url, origin, authorizeAt) !== null).length;
-}
-
 // An exact `http://127.0.0.1:<port><callbackPath>` other than the fixture's own origin, written as the URL parser writes it.
 function redirectUriOf(authorize: URL, callbackPath: string): { uri: string; port: number } {
   const values = authorize.searchParams.getAll('redirect_uri');

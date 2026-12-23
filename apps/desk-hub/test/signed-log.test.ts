@@ -1,8 +1,8 @@
 // The Project's v2 log events (O11 M5; RL8) on the local runtime: v1, dual-coded and v2-only events stored side by
 // side; a v2 signature checked by the protocol package against the org-state head the Project caches from its
 // Registry, from a machine's upload and from a device's `human` alike; resends known by their bytes, a re-signed one
-// refused `conflict`; and the cache refreshed by the Registry's announcement, by its age when an announcement is lost,
-// and anew after an eviction, never trusted when the head cannot be read.
+// refused `conflict`; and the cache refreshed by the Registry's announcement, never trusted when the head cannot be read
+// (its age and an unknown signer's read are signed-events.test.ts's).
 import { generateSigningKey, signEvent, type OrgState, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { importOrgKey, newNonce, seal, verify } from '../src/protocol/codes';
@@ -247,19 +247,6 @@ describe("a device's human", () => {
     expect(browser.logged).toHaveLength(0);
     browser.close();
   });
-
-  it('meets a device paired a moment ago: an unknown signer reads the head again', async () => {
-    const { project, browser } = await opened();
-    expect(await say(browser, await deviceWords(project, a1, 'warm'))).toMatchObject({ t: 'human-ack' });
-    await hub.stateFault(project, { times: 1, missing: true }); // the pairing's announcement is lost
-    const fresh = await addDevice('a-fresh');
-    await waitFor(async () => ((await hub.stateFault(project)).calls === 1 ? true : undefined));
-    const { reads } = await hub.stateCache(project);
-    await new Promise((resolve) => setTimeout(resolve, 1000)); // the unknown signer's limit since the cache's read
-    expect(await say(browser, await deviceWords(project, fresh, 'just paired'))).toMatchObject({ t: 'human-ack', seq: 2 });
-    expect((await hub.stateCache(project)).reads).toBe(reads + 1);
-    browser.close();
-  });
 });
 
 describe('the cached org state', () => {
@@ -276,35 +263,6 @@ describe('the cached org state', () => {
     expect((await hub.stateCache(project)).reads).toBe(reads + 1);
     expect(browser.closed).toBe(false);
     expect(await say(browser, await deviceWords(project, a1, 'a1 still writes'))).toMatchObject({ t: 'human-ack', seq: 2 });
-    browser.close();
-  });
-
-  it('is read again once it is older than a minute, when the announcement is lost', async () => {
-    const { project, browser } = await opened();
-    const a3 = await addDevice('a3');
-    await announced(project);
-    expect(await say(browser, await deviceWords(project, a3, 'before'))).toMatchObject({ t: 'human-ack' });
-    await hub.stateFault(project, { times: 1, missing: true });
-    await revokeDevice(a3);
-    await waitFor(async () => ((await hub.stateFault(project)).calls === 1 ? true : undefined));
-    // Within the minute the missed state goes unseen: the staleness the age bounds.
-    expect(await say(browser, await deviceWords(project, a3, 'stale'))).toMatchObject({ t: 'human-ack' });
-    await hub.stateCache(project, { ahead: 60_001 });
-    expect(await say(browser, await deviceWords(project, a3, 'aged'))).toMatchObject({ t: 'refused', refusal: { reason: 'bad-signature', message: expect.stringContaining('revoked') } });
-    browser.close();
-  });
-
-  it('is read anew after a hibernation: a lost announcement does not outlive an eviction', async () => {
-    const { project, browser } = await opened();
-    const a4 = await addDevice('a4');
-    await announced(project);
-    expect(await say(browser, await deviceWords(project, a4, 'before'))).toMatchObject({ t: 'human-ack' });
-    await hub.stateFault(project, { times: 1, missing: true });
-    await revokeDevice(a4);
-    await waitFor(async () => ((await hub.stateFault(project)).calls === 1 ? true : undefined));
-    await hub.evict('Project', `${ORG}:${project}`, 'hibernate');
-    expect(await say(browser, await deviceWords(project, a4, 'after the eviction'))).toMatchObject({ t: 'refused', refusal: { reason: 'bad-signature' } });
-    expect(await say(browser, await deviceWords(project, a1, 'a1 after the eviction'))).toMatchObject({ t: 'human-ack', seq: 2 });
     browser.close();
   });
 
@@ -374,33 +332,6 @@ describe('a check that waits for the head', () => {
     expect(browser.logged.map((l) => l.event.writer)).toEqual([`hub/${A}`]);
     browser.close();
   });
-
-  it("fails closed within the bound when the head stalls, and holds no other member's sealed human behind it", async () => {
-    const { project, browser } = await opened();
-    const email = 'other@example.com';
-    const c = await addMember(email);
-    await announced(project);
-    const theirs = await BrowserClient.open(hub, email, project);
-    await hub.stateCache(project, { hold: true, readTimeoutMs: 1000, ahead: 60_001 });
-    const signed = await deviceWords(project, a1, 'waits for the head');
-    const from = browser.frames.length;
-    browser.send({ t: 'human', event: signed as unknown as HumanEvent });
-    const mineAfter = await webWords(project, A, 'sealed, after my signed one');
-    browser.send({ t: 'human', event: mineAfter });
-    // Another member's sealed human is answered while A's signed one still waits.
-    const theirsWords = await webWords(project, c.id, 'sealed, another member');
-    expect(await say(theirs, theirsWords)).toMatchObject({ t: 'human-ack', writer: `hub/${c.id}` });
-    expect(browser.frames.slice(from).some((f) => f.t === 'refused' && f.refusal.nonce === signed.nonce)).toBe(false);
-    // A's signed one fails closed at the bound; A's sealed one, behind it, is stored then.
-    const refused = await browser.next((f) => f.t === 'refused' && f.refusal.nonce === signed.nonce, 'the stalled refusal', from, 5000);
-    expect(refused).toMatchObject({ refusal: { reason: 'state-unavailable' } });
-    await browser.next((f) => f.t === 'human-ack' && f.nonce === mineAfter.mac.nonce, 'the sealed ack', from);
-    await hub.stateCache(project, { hold: false });
-    // The stalled read was let go: the sender's retry reads again and is stored.
-    expect(await say(browser, signed)).toMatchObject({ t: 'human-ack' });
-    theirs.close();
-    browser.close();
-  });
 });
 
 describe('a daemon', () => {
@@ -418,4 +349,3 @@ describe('a daemon', () => {
     browser.close();
   });
 });
-

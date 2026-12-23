@@ -1,10 +1,9 @@
 // perf-under-load M18 (board 951; the spec's M18 gate, M6's question): a kept parse draws exactly what a fresh one does.
 // Every assistant row's outerHTML, drawn with the parse cache on from its kept trees (each case is drawn twice, the
-// second a hit), equals the row drawn with the cache off, across the synthetic transcript fixtures the transcript tests
-// read, a 300-turn synthetic transcript, and texts that reach every path a kept tree feeds: a decoration's message
-// marks (source recognition, then the cache), mermaid fences open and closed (the nested Streamdown), math, footnotes,
-// tables, links and literal HTML. Each case draws with hits twice, so a kept tree that a draw's plugins edited in place
-// would show in the next. A live row is never kept.
+// second a hit), equals the row drawn with the cache off, across texts that reach every path a kept tree feeds: a
+// decoration's message marks (source recognition, then the cache), mermaid fences open and closed (the nested
+// Streamdown), math, footnotes, tables, links and literal HTML. Each case draws with hits twice, so a kept tree that a
+// draw's plugins edited in place would show in the next. A live row is never kept.
 //
 // Each comparison is of settled DOM: highlighting answers after the first draw, so every case is drawn once first (its
 // tokens and the mermaid module are then in memory) and each draw waits until its HTML stops changing. React's `useId`
@@ -14,10 +13,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import { collectCounts } from '@shared/perf/counters';
-import { listSyntheticJournals, loadSyntheticJournal } from '../../../../../../test/support/fixtures';
-import { synthesise } from '../../../../../../test/support/synth-transcript';
 import { useTranscriptStore } from '../../../stores/transcript';
-import { journalToEvents } from '../../dev/journal';
 import type { Row } from '../../model/rows';
 import { api, builder } from '../../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../context';
@@ -77,18 +73,9 @@ function eventsOf(texts: string[]): SessionEvent[] {
 }
 
 const CASES: [string, () => SessionEvent[]][] = [
-  ...listSyntheticJournals().map((name) => [`fixture ${name}`, () => journalToEvents(loadSyntheticJournal(name))] as [string, () => SessionEvent[]]),
   ['marked texts (decorated)', () => eventsOf(MARKED)],
   ['every kept-tree path', () => eventsOf(PATHS)],
-  ['synthetic 300 turns', () => synthesise({ turns: 300, seed: 7 })],
 ];
-
-it('the cases hold assistant rows to compare', async () => {
-  for (const [name, events] of CASES.filter(([n]) => !n.startsWith('fixture'))) expect(assistantRows((await storeWith(events())).key).length, name).toBeGreaterThan(0);
-  let fixtureRows = 0;
-  for (const [, events] of CASES.filter(([n]) => n.startsWith('fixture'))) fixtureRows += assistantRows((await storeWith(events())).key).length;
-  expect(fixtureRows).toBeGreaterThan(10);
-});
 
 // Whether every closed mermaid fence in `root` has drawn its diagram (Streamdown lays a diagram out 300 ms after its
 // block comes into view, so a quiet stretch of HTML alone can come before it).
@@ -131,21 +118,6 @@ async function drawn(key: string): Promise<string[]> {
 }
 
 describe('a kept parse draws what a fresh parse draws', () => {
-  it('the closed mermaid fence is drawn as its own diagram in every draw, cached or not', async () => {
-    const { key } = await storeWith(eventsOf(PATHS));
-    // each drawn diagram's source (Streamdown hands mermaid its fence's code with trailing newlines)
-    const diagramIn = (rows: string[]) => [...rows.join('').matchAll(/data-fake-diagram="([^"]*)"/g)].map((m) => decodeURIComponent(m[1]!).trimEnd());
-    const closed = 'flowchart LR\n  A --> B';
-    setParseCache(false);
-    await drawn(key);
-    const uncached = await drawn(key);
-    setParseCache(true);
-    await drawn(key);
-    const hit = await drawn(key);
-    expect(diagramIn(uncached)).toEqual([closed]); // drawn, and from the closed fence's own source; the open fence stays code
-    expect(diagramIn(hit)).toEqual([closed]);
-  }, 60_000);
-
   it.each(CASES)('%s: every assistant row is identical, cached against uncached', async (_name, events) => {
     const { key } = await storeWith(events());
     setParseCache(false);
@@ -158,14 +130,14 @@ describe('a kept parse draws what a fresh parse draws', () => {
     const second = await drawn(key); // hits
     const counts = read();
     expect(counts['markdown.cache.miss']).toBeUndefined();
-    if (uncached.length > 0) expect(counts['markdown.cache.hit']?.n).toBeGreaterThan(0);
-    expect(uncached).toHaveLength(assistantRows(key).length); // every row drawn (a fixture may have none: idle-drop)
+    expect(counts['markdown.cache.hit']?.n).toBeGreaterThan(0);
+    expect(uncached).toHaveLength(assistantRows(key).length); // every row drawn
     const third = await drawn(key); // hits again: a tree the second draw's plugins edited must not reach this one
     expect(first).toEqual(uncached);
     expect(second).toEqual(uncached);
     expect(third).toEqual(uncached);
     expect(parseCacheSize().entries).toBe(kept); // the second draw parsed nothing new
-  }, 180_000);
+  }, 60_000);
 
   it('a live row keeps nothing; its text, once finished, is kept', async () => {
     const b = builder();

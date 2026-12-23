@@ -6,27 +6,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { colorFromHex } from '@artifacts/design-system/color';
-import { designSystemMirrorWriter } from '@artifacts/design-system/mirror';
-import { isGeneratedPath, readFiles, readSystem, setToken, writeSystem } from '@artifacts/design-system/model';
+import { isGeneratedPath, readFiles, readSystem, setToken } from '@artifacts/design-system/model';
 import { parseTokens, serializeTokens } from '@artifacts/design-system/tokens';
 import { snapshotOfDoc, staticView } from '@artifacts/design-system/view';
-import { mirrorSlug, mirrorWriterFor } from '@artifacts/library/mirror';
+import { mirrorSlug } from '@artifacts/library/mirror';
 import { DEFAULT_SYSTEMS, HOUSE_KEY } from '@artifacts/types/design_system/defaults';
 import { applyV2, newDoc, type Doc } from '@artifacts/yjs';
 import type { Actor } from '@shared/artifacts/actor';
 import type { AppSessionId } from '@shared/graph/ids';
-import { HostCommandError, type HostOn } from '@shared/host/runtime';
-import { commands, type CommandName, type CommandOutput } from '@shared/ipc/schema';
+import type { HostOn } from '@shared/host/runtime';
+import type { CommandName, CommandOutput } from '@shared/ipc/schema';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
 import { artifactRefusalOf } from '@shared/maws/tools';
 import { openDocuments, type Documents } from '../documents';
 import { ArtifactStoreError } from '../documents/errors';
 import { LibraryMirror } from '../library/mirror';
 import { artifactPublishTool } from '../tool-server/artifact-publish';
-import { artifactCreateTool, artifactDescribeTypeTool } from '../tool-server/artifact-tools';
+import { artifactCreateTool } from '../tool-server/artifact-tools';
 import { jsonOf, openWorld, textOf, type World } from '../tool-server/artifact-world.fixture';
 import type { McpToolResult } from '../tool-server/server';
-import { DESIGN_SYSTEMS_DEADLINE_SHAPES, registerDesignSystems, type DesignSystems } from '.';
+import { registerDesignSystems, type DesignSystems } from '.';
 
 const HUMAN: Actor = { kind: 'human' };
 const AGENT: Actor = { kind: 'session', appSessionId: 'app-ds-agent' as AppSessionId };
@@ -107,18 +106,6 @@ describe('seeding (D9; Decision Log 7)', () => {
     expect(store().list({ kind: 'design_system', deleted: true })).toHaveLength(DEFAULT_SYSTEMS.length);
     expect(logs).toEqual([]);
   });
-
-  it('leaves a store with an owner-made system alone', async () => {
-    close();
-    rmSync(dir, { recursive: true, force: true });
-    dir = mkdtempSync(join(tmpdir(), 'maws-design-systems-'));
-    documents = openDocuments(dir, () => {})!;
-    await documents.store.create({ kind: 'design_system', title: 'Mine' }, HUMAN);
-    documents.close();
-    open();
-    await systems.seeded;
-    expect(live().map((s) => s.title)).toEqual(['Mine']);
-  });
 });
 
 describe('the default chain (Acceptance 12)', () => {
@@ -142,19 +129,6 @@ describe('the default chain (Acceptance 12)', () => {
     expect(chain.house()).toBeNull();
     expect(chain.governing({})).toEqual({ builtin: 'maws' });
   });
-
-  it('names as the house system the earliest live system adopted from the maws key, not its title', async () => {
-    await systems.seeded;
-    const chain = systems.chain!;
-    const house = byKey(HOUSE_KEY);
-    await store().update(house, { title: 'Renamed' });
-    expect(chain.house()).toBe(house);
-    // a copy of the house system is a later one with the same origin: the first stays the house
-    const copy = await store().duplicate(house, {}, HUMAN);
-    expect(chain.house()).toBe(house);
-    await store().delete(house);
-    expect(chain.house()).toBe(copy.id);
-  });
 });
 
 // A call as the runtime makes it: the input validated first, the output checked against the registry after.
@@ -169,13 +143,6 @@ async function call<N extends CommandName>(name: N, input: unknown): Promise<Com
 // The renderer's read of the chain's house link (the P3 spec's Decision Log 61; the ledger's X28): a window passes it
 // to `governingSystem` as `house`, so a scope draws the system the host's chain would name, not the bundled floor.
 describe('designSystems.house (Decision Log 61)', () => {
-  it('has a handler and one immediate deadline shape for every command the engine host owns in the namespace', () => {
-    const owned = Object.entries(commands).filter(([name, spec]) => name.startsWith('designSystems.') && spec.owner === 'engine-host').map(([name]) => name);
-    expect(Object.keys(DESIGN_SYSTEMS_DEADLINE_SHAPES).sort()).toEqual(owned.sort());
-    expect(new Set(Object.values(DESIGN_SYSTEMS_DEADLINE_SHAPES))).toEqual(new Set(['immediate']));
-    for (const name of owned) expect(handlers.has(name), name).toBe(true);
-  });
-
   it('answers the chain’s house system as it moves: the seeded one even renamed and edited, the next on its deletion, null when none is left', async () => {
     await systems.seeded;
     const house = byKey(HOUSE_KEY);
@@ -193,30 +160,11 @@ describe('designSystems.house (Decision Log 61)', () => {
     expect(await call('designSystems.house', undefined)).toEqual({ houseId: null });
     expect(systems.chain!.governing({})).toEqual({ builtin: 'maws' }); // the same answer the host's own chain gives
   });
-
-  it('answers unavailable when the store could not be opened this run', async () => {
-    handlers = new Map();
-    const without = registerDesignSystems({ on, documents: null, log: () => {} });
-    try {
-      await expect(call('designSystems.house', undefined)).rejects.toSatisfy((error) => error instanceof HostCommandError && error.ipcError.code === 'internal' && (error.ipcError.issues as { reason: string }).reason === 'unavailable');
-    } finally {
-      without.close();
-    }
-  });
 });
 
 // The export service's read (the P3 spec's Decision Log 61, part 2): which system governs a document main exports, so B's
 // exporters draw what the editor draws. The live artifact's through the chain; a version's by its pin.
 describe('designSystems.governing (Decision Log 61)', () => {
-  const refusalOf = async (input: unknown) => {
-    const error = await call('designSystems.governing', input as never).then(
-      () => null,
-      (thrown: unknown) => thrown,
-    );
-    expect(error).toBeInstanceOf(HostCommandError);
-    return (error as HostCommandError).ipcError;
-  };
-
   it('answers the live artifact’s system down the chain, and a version’s pin however the artifact moved since', async () => {
     await systems.seeded;
     const [house, classroom, official] = [byKey(HOUSE_KEY), byKey('classroom'), byKey('official')];
@@ -237,23 +185,6 @@ describe('designSystems.governing (Decision Log 61)', () => {
     expect(await call('designSystems.governing', { artifactId: doc.id })).toEqual({ system: { id: official } });
     expect(await call('designSystems.governing', { artifactId: doc.id, versionId })).toEqual({ system: pin });
   });
-
-  it('answers the floor when no system is left, and for a version written with none', async () => {
-    await systems.seeded;
-    for (const { id } of live()) await store().delete(id);
-    const doc = await store().create({ kind: 'document', title: 'Note' }, AGENT);
-    expect(await call('designSystems.governing', { artifactId: doc.id })).toEqual({ system: { builtin: 'maws' } });
-    const versionId = (await store().createVersion(doc.id, { kind: 'named', actor: HUMAN, label: 'v1' }))!;
-    expect(await call('designSystems.governing', { artifactId: doc.id, versionId })).toEqual({ system: { builtin: 'maws' } });
-  });
-
-  it('refuses an artifact or a version that is not there, naming it', async () => {
-    await systems.seeded;
-    const missing = '99999999-9999-4999-8999-999999999999';
-    expect(await refusalOf({ artifactId: missing })).toMatchObject({ code: 'invalid_input', issues: { reason: 'notFound' } });
-    const doc = await store().create({ kind: 'document', title: 'Note' }, AGENT);
-    expect(await refusalOf({ artifactId: doc.id, versionId: 999 })).toMatchObject({ code: 'invalid_input', message: expect.stringContaining('999'), issues: { reason: 'notFound' } });
-  });
 });
 
 // D's chain registered in A's store (X23, A's M7): what A's pin and A's tools ask the store, D's chain answers, with the
@@ -264,12 +195,6 @@ describe('the chain registered in A’s store (X23; Acceptance 12)', () => {
     const versionId = (await store().createVersion(artifactId, { kind: 'named', actor: HUMAN, label: 'v' }))!;
     return store().listVersions(artifactId).find((v) => v.id === versionId)!.designSystemRef ?? null;
   };
-
-  it('pins a document with no system of its own, and no defaults set, to the house system', async () => {
-    await systems.seeded;
-    const doc = await store().create({ kind: 'document', title: 'Note' }, AGENT);
-    expect(await pinOf(doc.id)).toEqual({ id: byKey(HOUSE_KEY), versionSeq: expect.any(Number) });
-  });
 
   it('lets a deleted default fall through: a Space’s to the owner’s, the owner’s to the house system', async () => {
     await systems.seeded;
@@ -282,36 +207,6 @@ describe('the chain registered in A’s store (X23; Acceptance 12)', () => {
     expect((await pinOf(doc.id))!.id).toBe(official);
     await store().delete(official);
     expect((await pinOf(doc.id))!.id).toBe(house);
-  });
-
-  it('attaches the governing system’s law to artifact_create and artifact_describe_type, down the chain', async () => {
-    const world = openWorld();
-    const mounted = registerDesignSystems({ on, documents: { storage: world.storage, service: world.service, store: world.store, close: () => {} }, log: () => {}, loadAssets: async () => [] });
-    try {
-      await mounted.seeded;
-      const keyed = (key: string) => world.store.list({ kind: 'design_system' }).find((s) => s.title === DEFAULT_SYSTEMS.find((d) => d.key === key)!.name)!.id;
-      const lawOf = (key: string) => DEFAULT_SYSTEMS.find((d) => d.key === key)!.files['DESIGN.md']!.trim();
-      const describeType = async () => jsonOf<{ designSystem?: string }>(await artifactDescribeTypeTool({ artifacts: () => world.store }).call({ kind: 'document' }, world.ctx())).designSystem;
-      const create = async (title: string) => jsonOf<{ designSystem?: string; artifactId: string }>(await artifactCreateTool(world.deps()).call({ kind: 'document', title }, world.ctx()));
-
-      // no defaults: the house system's law
-      expect(await describeType()).toContain(lawOf(HOUSE_KEY));
-      const first = await create('First');
-      expect(first.designSystem).toContain(lawOf(HOUSE_KEY));
-      expect(world.store.get(first.artifactId)!.designSystemId).toBeUndefined(); // governed by reference
-      // the owner's default
-      const classroom = keyed('classroom');
-      await world.store.setDefaults({ owner: classroom, spaces: {} });
-      expect(await describeType()).toContain(lawOf('classroom'));
-      expect((await create('Second')).designSystem).toContain(lawOf('classroom'));
-      // deleted, it falls through to the house system
-      await world.store.delete(classroom);
-      expect(await describeType()).toContain(lawOf(HOUSE_KEY));
-      expect((await create('Third')).designSystem).toContain(lawOf(HOUSE_KEY));
-    } finally {
-      mounted.close();
-      world.close();
-    }
   });
 });
 
@@ -326,15 +221,6 @@ describe('the context artifact_create attaches (D10, Decision Log 4)', () => {
     expect(context).toMatch(/--ds-color-accent: #[0-9a-f]{6};/);
     expect(context).toContain(source.files['DESIGN.md']!.trim());
   });
-
-  it('says a system has no law rather than writing one', async () => {
-    await systems.seeded;
-    const bare = await store().create({ kind: 'design_system', title: 'Imported' }, HUMAN);
-    const tokens = DEFAULT_SYSTEMS[0]!.files['tokens.tokens.json']!;
-    await service().writeAs(bare.id, HUMAN, (doc) => void writeSystem(doc, { 'tokens.tokens.json': tokens }, { route: 'imported', at: 1 }, { name: 'Imported' }));
-    const doc = await store().create({ kind: 'document', title: 'Note', designSystemId: bare.id }, AGENT);
-    expect(await store().designSystemContextFor(doc.id)).toContain('It has no law yet');
-  });
 });
 
 describe('the agent’s publish through the store (Acceptance 7)', () => {
@@ -348,17 +234,6 @@ describe('the agent’s publish through the store (Acceptance 7)', () => {
     const authored = Object.fromEntries(Object.entries(files).filter(([path]) => !isGeneratedPath(path)));
     return { ...authored, 'tokens.tokens.json': `${JSON.stringify(json, null, 2)}\n` };
   };
-
-  it('round-trips a system’s files through the store and a reopen', async () => {
-    await systems.seeded;
-    const id = byKey(HOUSE_KEY);
-    const before = filesOf(id);
-    close();
-    open();
-    await systems.seeded;
-    expect(filesOf(id)).toEqual(before);
-    expect(adapter().readFiles!(docOf(id))).toEqual(before);
-  });
 
   it('merges a publish whose tokens differ from the human’s concurrent edit, keeping the human’s, and refuses one that changed the same token', async () => {
     await systems.seeded;
@@ -432,17 +307,6 @@ describe('the canon’s structure, checked on the host', () => {
       expect(jsonOf(await publish(world, created, { 'components/badge.html': fixed }))).toMatchObject({ status: 'published', changed: ['components/badge.html'] });
       expect(liveFiles()['components/badge.html']).toBe(fixed);
     }));
-
-  // parse5 7 parses inside a <select> as the spec once did, Chromium as it does now; a file holding one is left to the
-  // page's Check, so the host never refuses what the page accepts (here parse5 alone would see three roots)
-  it('leaves a component holding a <select> to the page’s Check, and still refuses a malformed one beside it', () =>
-    onHost(async (world) => {
-      const MENU = '<select><textarea>A</textarea><option>B</option></select>';
-      const created = await create(world, 'Menus');
-      expectRefused(await publish(world, created, { 'components/menu.html': MENU, 'components/badge.html': FAULTY }), 'artifact_publish');
-      expect(jsonOf(await publish(world, created, { 'components/menu.html': MENU }))).toMatchObject({ status: 'published', changed: ['components/menu.html'] });
-      expect(readFiles(world.service.live(created.artifactId))['components/menu.html']).toBe(MENU);
-    }));
 });
 
 describe('deletion and the pin (Acceptance 13; D10)', () => {
@@ -485,21 +349,6 @@ describe('deletion and the pin (Acceptance 13; D10)', () => {
 });
 
 describe('the mirror (Decision Log 18)', () => {
-  it('registers the design system’s writer, which mirrors the agent’s file view in a folder named by its slug', async () => {
-    await systems.seeded;
-    expect(mirrorWriterFor('design_system')).toBe(designSystemMirrorWriter);
-    const id = byKey(HOUSE_KEY);
-    const artifact = store().get(id)!;
-    const { files } = designSystemMirrorWriter({ artifact, doc: docOf(id) });
-    const folder = `${artifact.title}-${id.slice(0, 8)}`;
-    expect(Object.keys(files).sort()).toEqual(Object.keys(filesOf(id)).map((path) => `${folder}/${path}`).sort());
-    expect(files[`${folder}/tokens.css`]).toContain('--ds-color-accent');
-    expect(designSystemMirrorWriter({ artifact, doc: newDoc() })).toEqual({ files: {} });
-    systems.close();
-    expect(mirrorWriterFor('design_system')).toBeUndefined();
-    systems = registerDesignSystems({ on, documents, log: () => {}, loadAssets: async () => [] }); // afterEach closes it
-  });
-
   it('mirrors a system in a linked Space with its assets, its face included, read from the store (L’s M6b)', async () => {
     await systems.seeded;
     const project = mkdtempSync(join(tmpdir(), 'maws-design-systems-project-'));

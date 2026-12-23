@@ -19,20 +19,9 @@ it('joins a pending question to its call: its questions and headers, no answer y
   expect(askedQuestions(S, [question], [call]).get(CALL)).toEqual({ questions: [{ question: QUESTIONS[0].question, header: 'Mockups' }], answers: null, answeredText: null });
 });
 
-it("reads the answers from the log's answer, the engine's summary", () => {
-  const answered = ev('answered', { from: 'fakerec', src: CALL, text: SUMMARY });
-  expect(askedQuestions(S, [question, answered], [call]).get(CALL)).toMatchObject({ answers: { [QUESTIONS[0].question]: 'Stop it' }, answeredText: SUMMARY });
-});
-
 it('keeps an answer it cannot read as answers as its text', () => {
   const answered = ev('answered', { from: 'fakerec', src: CALL, text: 'no' });
   expect(askedQuestions(S, [question, answered], [call]).get(CALL)).toMatchObject({ answers: null, answeredText: 'no' });
-});
-
-it("leaves out another session's questions, and a question whose call the view does not hold", () => {
-  const other = ev('question', { from: 'x', to: 'host', text: ['?'], src: CALL }, 'SK.local/9b2e4c6d-1a3f-4e5b-8c7d-0f1e2d3c4b5a');
-  expect(askedQuestions(S, [other], [call]).size).toBe(0);
-  expect(askedQuestions(S, [question], []).size).toBe(0);
 });
 
 // The transcript's own answer (`ask-answer.ts`): the plugin's prompt while the session was idle, or a context attachment

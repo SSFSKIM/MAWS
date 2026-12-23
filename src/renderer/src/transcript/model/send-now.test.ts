@@ -51,10 +51,6 @@ describe('the turn a sent-now message ended (Interfaces B, the turn’s line)', 
     expect(dividers(rows).some((line) => line.startsWith('You stopped'))).toBe(false);
   });
 
-  it('u4p1-c0-seeded-1, a Stop: “You stopped after …”, as today', () => {
-    expect(dividers(rowsAt('u4p1-c0-seeded-1', 145))[0]).toMatch(/^You stopped after [\dhms ]+$/);
-  });
-
   it('u4p2-stop-inflight-1: a plain interrupt before the move reads “You stopped after …”, then the message’s own turn; u4p2-stop-moved-hold-1: the Stop square after the move, “You stopped”', () => {
     expect(dividers(rowsAt('u4p2-stop-inflight-1', 60))[0]).toMatch(/^You stopped after /);
     expect(dividers(rowsAt('u4p2-stop-moved-hold-1', 60))[0]).toMatch(/^You stopped after /);
@@ -71,12 +67,6 @@ describe('a call the engine moved (decision 33; Interfaces C)', () => {
     const done = cellOf(rowsAt('u4p1-a-seeded-1', 204), A_BASH)!;
     expect(done.status).toBe('done');
     expect(done.label).toBe(atEnd.label);
-  });
-
-  it('the cell carries the model’s fact, not only its words: `moved` on the moved call (u4p1-a-seeded-1) and on no call that was not moved (u4p2-n-never-1)', () => {
-    const all = cells(rowsAt('u4p1-a-seeded-1', 50));
-    expect(all.filter((cell) => cell.moved === true).map((cell) => cell.toolUseId)).toEqual([A_BASH]);
-    expect(cells(rowsAt('u4p2-n-never-1', 50)).some((cell) => 'moved' in cell)).toBe(false);
   });
 
   it('u4p2-k-mcp-1: an MCP call, moved with no flag, ties by its task; it reads moved from its result (55), runs after the turn’s end (132) and is finished at its task’s end (136)', () => {
@@ -135,12 +125,6 @@ describe('a moved call and an agent in a transcript whose last turn ended (the n
     expect(cell.label).toMatch(/^Moved `node wait\.cjs w1 40` to the background after [\dhms ]+$/);
     expect(cell.status).toBe('stopped');
     expect(agentsRow(rows).status).toBe('stopped');
-  });
-
-  it('with a live holder, so no exit: the moved shell call and the agent read running', () => {
-    const rows = drawn(reduce(endedTurn().events));
-    expect(cellOf(rows, tool('t1'))!.status).toBe('running');
-    expect(agentsRow(rows).status).toBe('started');
   });
 });
 

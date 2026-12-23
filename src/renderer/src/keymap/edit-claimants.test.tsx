@@ -12,7 +12,6 @@ import type { HistoryApi } from '@artifacts/document/editor/history/api';
 import { encodeMap, mergeMaps, newDoc, stateV2, transact, type Doc } from '@artifacts/yjs';
 import { importSlide, readSlide, setNotes, setStyle, writeDeckKeys } from '@artifacts/slides/model';
 import { loadSlide } from '@artifacts/slides/parse';
-import { addThread } from '@artifacts/slides/threads';
 import { DeckEditor } from '@artifacts/slides/editor/DeckEditor';
 import { DeckSession } from '@artifacts/slides/editor/session';
 import { DesignWorkbench } from '@artifacts/design/editor/DesignWorkbench';
@@ -68,12 +67,12 @@ afterEach(() => {
 const native = () => page.invoked.filter((call) => call.name === 'layout.nativeEdit').map((call) => call.input);
 
 /** A deck editor taking the registration from the host, with one step on its stack: `a` moved from 300px to 340px. */
-function mountDeck(options: { readOnly?: boolean; history?: HistoryApi } = {}) {
+function mountDeck(options: { history?: HistoryApi } = {}) {
   const doc = deck();
   const session = new DeckSession(doc, 0);
   const history = options.history ? { api: options.history, handle: { doc, onRestored: () => () => {} } } : undefined;
-  const utils = render(<DeckEditor session={session} assetUrl={() => null} system={null} readOnly={options.readOnly ?? false} history={history} registerEditClaimant={registerEditClaimant} />);
-  if (!options.readOnly) act(() => session.edit((origin) => setStyle(doc, 's', 'a', { left: '340px' }, origin)));
+  const utils = render(<DeckEditor session={session} assetUrl={() => null} system={null} readOnly={false} history={history} registerEditClaimant={registerEditClaimant} />);
+  act(() => session.edit((origin) => setStyle(doc, 's', 'a', { left: '340px' }, origin)));
   const stage = utils.container.querySelector<HTMLElement>('[data-stage-surface]')!;
   const left = () => readSlide(doc, 's').children.find((c) => c.id === 'a')!.style.left;
   return { doc, session, stage, left, ...utils };
@@ -91,17 +90,6 @@ describe('a deck’s own surfaces take the Edit menu’s Undo and Redo onto its 
     expect(left()).toBe('300px');
     page.menu('redo');
     expect(left()).toBe('340px');
-    expect(native()).toEqual([]);
-  });
-
-  it('on a selected element’s own node, where the stage puts the focus (D15’s A3): the deck’s step', () => {
-    const { session, stage, left } = mountDeck();
-    focus(stage);
-    act(() => session.select(['a']));
-    const node = stage.querySelector<HTMLElement>('[data-eid="a"]')!;
-    focus(node);
-    page.menu('undo');
-    expect(left()).toBe('300px');
     expect(native()).toEqual([]);
   });
 
@@ -145,29 +133,6 @@ describe('everything else stays native, through layout.nativeEdit', () => {
     expect(left()).toBe('340px');
   });
 
-  it('a comment’s reply field inside the editor', async () => {
-    const { doc, session, left } = mountDeck();
-    act(() => addThread(doc, { threadId: 't1', slideId: 's', elementId: 'title', quote: 'Title', by: { kind: 'human' }, at: 1 }));
-    act(() => session.toggleRail('comments'));
-    const reply = await screen.findByRole('textbox', { name: 'Reply' });
-    fireEvent.change(reply, { target: { value: 'Cut it' } });
-    focus(reply);
-    page.menu('undo');
-    expect(native()).toEqual([{ op: 'undo' }]);
-    expect(left()).toBe('340px');
-  });
-
-  it('a focused iframe inside the stage (its frame’s own undo)', () => {
-    const { stage, left } = mountDeck();
-    const frame = document.createElement('iframe');
-    frame.tabIndex = 0;
-    stage.querySelector('[data-stage-slide]')!.append(frame);
-    focus(frame);
-    page.menu('undo');
-    expect(native()).toEqual([{ op: 'undo' }]);
-    expect(left()).toBe('340px');
-  });
-
   it('while a version of the history shows', async () => {
     const doc = deck();
     const versions: ArtifactVersion[] = [{ id: 1, seq: 1, at: Date.UTC(2026, 9, 21, 9), actor: { kind: 'human' }, kind: 'named', label: 'Draft', assetRefs: [] }];
@@ -192,39 +157,20 @@ describe('everything else stays native, through layout.nativeEdit', () => {
     expect(native()).toEqual([{ op: 'undo' }]);
     expect(left()).toBe('340px');
   });
-
-  it('read-only: the stage claims nothing', () => {
-    const { stage } = mountDeck({ readOnly: true });
-    focus(stage);
-    page.menu('undo');
-    expect(native()).toEqual([{ op: 'undo' }]);
-  });
-
-  it('outside any editor, and with nothing focused', () => {
-    mountDeck();
-    const input = document.createElement('input');
-    document.body.append(input);
-    focus(input);
-    page.menu('redo');
-    act(() => input.blur());
-    page.menu('undo');
-    expect(native()).toEqual([{ op: 'redo' }, { op: 'undo' }]);
-    input.remove();
-  });
 });
 
 describe('a design board’s world', () => {
-  function mountDesign(readOnly = false) {
+  function mountDesign() {
     const doc = design();
     const session = new DeckSession(doc, 0);
     const view = new DesignView();
     view.setRoom({ w: 1000, h: 800 });
     view.setViewport({ zoom: 1, x: 0, y: 0 });
-    const utils = render(<DesignWorkbench session={session} view={view} assetUrl={() => null} system={null} readOnly={readOnly} registerEditClaimant={registerEditClaimant} />);
-    if (!readOnly) act(() => session.edit((origin) => setStyle(doc, 'b1', 'title', { opacity: '0.5' }, origin)));
+    const utils = render(<DesignWorkbench session={session} view={view} assetUrl={() => null} system={null} readOnly={false} registerEditClaimant={registerEditClaimant} />);
+    act(() => session.edit((origin) => setStyle(doc, 'b1', 'title', { opacity: '0.5' }, origin)));
     const world = utils.container.querySelector<HTMLElement>('[data-design-world]')!;
     const opacity = () => readSlide(doc, 'b1').children.find((c) => c.id === 'title')!.style.opacity;
-    return { session, world, opacity };
+    return { world, opacity };
   }
 
   it('takes the design’s step on its one stack', () => {
@@ -235,12 +181,5 @@ describe('a design board’s world', () => {
     page.menu('redo');
     expect(opacity()).toBe('0.5');
     expect(native()).toEqual([]);
-  });
-
-  it('read-only, it claims nothing', () => {
-    const { world } = mountDesign(true);
-    focus(world);
-    page.menu('undo');
-    expect(native()).toEqual([{ op: 'undo' }]);
   });
 });

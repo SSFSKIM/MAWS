@@ -101,26 +101,17 @@ export async function readHeldTaken(path: string): Promise<HeldTaken> {
   return readFile(path, 'utf8').then(parseHeldTaken, () => ({ started: {}, passed: [] }));
 }
 
-export interface HeldWatchIo {
-  watch(path: string, listener: () => void): Pick<FSWatcher, 'close' | 'on'>;
-  exists(path: string): boolean;
-  identity(path: string): number | null; // the directory's inode, null where it is gone
+// The directory's inode, null where it is gone
+function inodeOf(path: string): number | null {
+  try {
+    return statSync(path).ino;
+  } catch {
+    return null;
+  }
 }
 
-const realIo: HeldWatchIo = {
-  watch: (path, listener) => fsWatch(path, { persistent: false }, listener),
-  exists: existsSync,
-  identity: (path) => {
-    try {
-      return statSync(path).ino;
-    } catch {
-      return null;
-    }
-  },
-};
-
 /** Watches the listing under `home`, calling `onChange` at each change of it. */
-export function watchHeld(home: string, onChange: () => void, io: HeldWatchIo = realIo): { close(): void } {
+export function watchHeld(home: string, onChange: () => void): { close(): void } {
   const target = join(home, HELD_DIR);
   let watcher: Pick<FSWatcher, 'close'> | null = null;
   let closed = false;
@@ -128,7 +119,7 @@ export function watchHeld(home: string, onChange: () => void, io: HeldWatchIo = 
   // the directory on the way to `target` that exists and is nearest to it
   const nearest = (): string => {
     let dir = target;
-    while (!io.exists(dir) && dirname(dir) !== dir) dir = dirname(dir);
+    while (!existsSync(dir) && dirname(dir) !== dir) dir = dirname(dir);
     return dir;
   };
 
@@ -141,16 +132,16 @@ export function watchHeld(home: string, onChange: () => void, io: HeldWatchIo = 
     watcher = null;
     for (let tries = 0; !closed && tries < 64; tries += 1) {
       const dir = nearest();
-      const identity = io.identity(dir);
+      const identity = inodeOf(dir);
       try {
-        const opened = io.watch(dir, () => {
+        const opened: FSWatcher = fsWatch(dir, { persistent: false }, () => {
           if (closed || watcher !== opened) return;
           if (dir === target) {
-            if (io.identity(target) !== identity) arm(); // removed or replaced: up again, or onto the new one
+            if (inodeOf(target) !== identity) arm(); // removed or replaced: up again, or onto the new one
             onChange();
           } else if (nearest() !== dir) {
             arm(); // a directory on the way appeared: down
-            if (io.exists(target)) onChange(); // the listing may have come with it
+            if (existsSync(target)) onChange(); // the listing may have come with it
           }
         });
         opened.on('error', () => {

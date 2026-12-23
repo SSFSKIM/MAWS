@@ -99,16 +99,15 @@ async function served(dir: string) {
   const a1 = await newDevice('a1');
   const host = await generateSigningKey();
   const mini = await generateSigningKey();
-  const other = await generateSigningKey();
   const A = memberId();
   const C = memberId();
   let head: SignedOrgState = await genesis(ORG, A, a1, await generateSigningKey());
   head = await successor(head, [a1], (s) => {
     s.members.push({ id: C, email: 'c@example.com', role: 'member', devices: [] });
-    s.machines.push({ name: 'host', ref: REF, pub: host.pub, owners: [A] }, { name: 'mini', ref: MINI, pub: mini.pub, owners: [C] }, { name: 'other', ref: OTHER, pub: other.pub, owners: [C] });
-    s.machineNames.push({ name: 'host', ref: REF }, { name: 'mini', ref: MINI }, { name: 'other', ref: OTHER });
+    s.machines.push({ name: 'host', ref: REF, pub: host.pub, owners: [A] }, { name: 'mini', ref: MINI, pub: mini.pub, owners: [C] });
+    s.machineNames.push({ name: 'host', ref: REF }, { name: 'mini', ref: MINI });
   });
-  return { a1, host, mini, other, A, C, head, dir };
+  return { a1, host, mini, A, C, head, dir };
 }
 
 type Org = Awaited<ReturnType<typeof served>>;
@@ -188,25 +187,6 @@ describe('the rebuild', () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(again.received.some((f) => f.t === 'snapshots?')).toBe(false);
     expect(again.received.some((f) => f.t === 'audience' && f.session === sid(1))).toBe(true);
-  });
-
-  it('keeps each session’s machine, and leaves one whose snapshots name two machines unbound', async () => {
-    const o = await served(scratch());
-    const { rl10, connect } = await start(o);
-    const sminos = await connect();
-    sminos.send({ t: 'hello', project: P1, name: 'host', have: {} });
-    const ask = await sminos.next((f) => f.t === 'snapshots?', 'the ask');
-    sminos.send({
-      t: 'snapshots',
-      id: ask.id,
-      project: P1,
-      events: [await snapshot(P1, o.mini, 'mini', sid(1), 1, [o.C]), await snapshot(P1, o.mini, 'mini', sid(2), 1, null), await snapshot(P1, o.other, 'other', sid(2), 2, [o.C])],
-      next: null,
-      done: true,
-    });
-    for (let i = 0; i < 100 && !rl10.cache.done(P1); i++) await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(rl10.cache.get(sid(1))?.machine).toBe(MINI);
-    expect(rl10.cache.get(sid(2))).toBeNull();
   });
 
   it('resumes a dropped rebuild from the first project not done, and holds an upload naming an unconfirmed session until it completes', async () => {

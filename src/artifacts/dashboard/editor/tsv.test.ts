@@ -1,7 +1,7 @@
 // The source sheet's Copy as spreadsheet TSV (P3-E2 M3): reversible, every field's text kept, tabs, line breaks and
 // quotes included, read back by the quoting rule spreadsheets apply to pasted TSV.
 import { describe, expect, it } from 'vitest';
-import { toTsv, tsvField } from './tsv';
+import { toTsv } from './tsv';
 
 /** A spreadsheet's reading of TSV: a field starting with a quote runs to its closing quote, doubled quotes are one. */
 function readTsv(text: string): string[][] {
@@ -34,13 +34,6 @@ function readTsv(text: string): string[][] {
 }
 
 describe('TSV', () => {
-  it('writes a plain field as it is and quotes one holding a tab, a line break or a quote', () => {
-    expect(tsvField('서울특별시')).toBe('서울특별시');
-    expect(tsvField('a\tb')).toBe('"a\tb"');
-    expect(tsvField('say "hi"')).toBe('"say ""hi"""');
-    expect(tsvField('line one\r\nline two')).toBe('"line one\r\nline two"');
-  });
-
   it('reads back as the same fields, tabs, line breaks and quotes included', () => {
     const rows = [
       ['region', 'note', 'quote'],

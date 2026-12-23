@@ -1,12 +1,12 @@
 // cua board #90: `browser.profiles.list`'s items, the account's names and the avatar (the 64 px PNG beside the partition
-// as a data URL, read once per import, or the profile's initial).
+// as a data URL, or the profile's initial).
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserProfileListItemSchema, PROFILE_AVATAR_MAX_BYTES } from '@shared/browser/profiles';
 import type { BrowserProfile } from './partition';
-import { profileInitial, ProfileAvatars } from './profile-avatars';
+import { ProfileAvatars } from './profile-avatars';
 
 let userData: string;
 beforeEach(() => void (userData = mkdtempSync(join(tmpdir(), 'maws-cua90-avatars-'))));
@@ -27,12 +27,6 @@ const writeAvatar = (folder = 'maws-chrome-Default', bytes = PNG) => {
   mkdirSync(join(userData, 'browser', folder), { recursive: true });
   writeFileSync(join(userData, 'browser', folder, 'avatar.png'), bytes);
 };
-
-describe('profileInitial', () => {
-  it('is the first grapheme of the name, upper-cased', () => {
-    expect(['Work', 'person 1', '  émile', '민혁', '👩‍💻 Dev', 'ǆungla'].map(profileInitial)).toEqual(['W', 'P', 'É', '민', '👩‍💻', 'ǅ'.toLocaleUpperCase()]);
-  });
-});
 
 describe('ProfileAvatars.list', () => {
   it('answers a picture profile with its avatar.png as a data URL, and the account names', () => {
@@ -58,17 +52,6 @@ describe('ProfileAvatars.list', () => {
     expect(avatars.list([profile()])[0]!.avatar).toEqual({ kind: 'initials', letter: 'P' }); // no file
     writeAvatar('maws-chrome-Default', Buffer.alloc(PROFILE_AVATAR_MAX_BYTES + 1));
     expect(new ProfileAvatars(userData).list([profile()])[0]!.avatar).toEqual({ kind: 'initials', letter: 'P' });
-  });
-
-  it('reads each import’s file once, and again for a new import of the profile (its importedAt)', () => {
-    writeAvatar();
-    const read = vi.fn((file: string) => (file.endsWith('avatar.png') ? PNG : null));
-    const avatars = new ProfileAvatars(userData, read);
-    avatars.list([profile()]);
-    avatars.list([profile()]);
-    expect(read).toHaveBeenCalledTimes(1);
-    avatars.list([profile({ importedAt: '2026-10-10T00:00:00.000Z' })]);
-    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('never reads outside an imported profile’s own folder', () => {

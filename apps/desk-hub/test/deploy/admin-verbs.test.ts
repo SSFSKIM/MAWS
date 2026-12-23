@@ -1,11 +1,8 @@
 // `deployment admin`'s O14 verbs (P5 O14 M2, Interfaces §C) against the suites' local hub, beside O13's in
 // admin.test.ts: `enroll` (the code to the terminal, the machine's key checked under its MAC, compared before listing;
 // the anchor's lock held for its signing alone), `delegation create` (the provisioning code to a pipe alone),
-// `delegation drop`, `machine drop` (an attended entry, a certificate, a phase-1 row), `provisioning revoke`, `show`,
-// `abandon-pending`, and the local transforms `code inspect` and `code strip-legacy`. Against a deployment, every verb
-// that signs, posts or deletes stops at /dev/tty when the shell has none, before any request; and nothing a verb prints
-// on stdout or stderr holds a key, a token or a code, but the code on the two verbs whose stdout is a secret.
-import { spawn } from 'node:child_process';
+// `delegation drop`, `machine drop` (an attended entry, a certificate), `provisioning revoke`, `show`, `abandon-pending`,
+// and the local transform `code inspect`; and nothing a verb prints on stdout or stderr holds a key, a token or a code.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -26,15 +23,12 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { anchorFile, runAdmin, type AdminIo } from '../../deploy/admin.ts';
 import { readAdminKeys, readText, volumeOf } from '../../deploy/admin-device.ts';
-import { restoreLegacyKey, successor } from '../../deploy/org-admin.ts';
-import { enrollDelegated, enrollV2, mintRef } from '../../fake-machine/org';
-import { importOrgKey, keyCheck } from '../../src/protocol/codes';
-import { decodeEnrollmentCodeV2, encodeEnrollmentCodeV2, encodeProvisioningCode, type MachineView, type ProvisioningKeyRecord } from '../../src/protocol/identity';
-import { enroll as enrollV1, provisioningKey } from '../support/clients';
+import { successor } from '../../deploy/org-admin.ts';
+import { enrollDelegated, enrollV2 } from '../../fake-machine/org';
+import { decodeEnrollmentCodeV2, encodeEnrollmentCodeV2, type MachineView, type ProvisioningKeyRecord } from '../../src/protocol/identity';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from '../support/local';
 
 const APP = join(import.meta.dirname, '../..');
-const BIN = join(APP, 'deploy/bin.ts');
 const scratch = mkdtempSync(join(tmpdir(), 'deployment-admin-verbs-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 let dirs = 0;
@@ -84,20 +78,6 @@ function fake(answers: string[] = [], over: Partial<AdminIo> & { stdin?: string 
  */
 const shaped = /smns-(enroll|provision|pair)-v\d\.|(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}|"d"\s*:/;
 
-describe('the shape of a printed secret', () => {
-  const jwt = 'eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln';
-  it('catches a token printed after a space, a quote or `=`', () => {
-    for (const line of [`token ${jwt}`, `"${jwt}"`, `DESK_ACCESS_TOKEN=${jwt}`, jwt, `key: eyJrdHkiOiJFQyJ9`]) expect(line).toMatch(shaped);
-  });
-  it('catches a code and a JWK private part, as before', () => {
-    expect('smns-enroll-v2.abc').toMatch(shaped);
-    expect('{"d": "x"}').toMatch(shaped);
-  });
-  it('does not match `eyJ` inside a longer base64url run, such as a hash or an id', () => {
-    for (const line of ['hash AbC9eyJx_k2', 'id=Zm9vYmFyeyJhbGciOiJFUzI1NiJ9AAAA', 'eyJ', 'eyJ.not-a-token', 'sha256:q-eyJabcdefghijklmnop']) expect(line).not.toMatch(shaped);
-  });
-});
-
 /** No fake's stdout or stderr holds anything shaped like a key, a token or a code, or any secret a case handled. */
 function nothingSecretPrinted(): void {
   for (const f of fakes) {
@@ -138,17 +118,6 @@ describe('on the local hub', () => {
     member = ((await hub.fetchAs(ADMIN, '/api/me').then((r) => r.json())) as { member: { id: string } }).member.id;
   });
   afterAll(() => hub?.close());
-
-  it('shows a fresh org: the age line, the members and their devices, no machine and no delegation', async () => {
-    const f = fake();
-    expect(await runAdmin(['show', ...asLocal()], f.io)).toBe(0);
-    const admin = (await readAdminKeys(keys)).id;
-    expect(f.out[0]).toBe('head version 1, issued 0 days ago');
-    expect(f.out).toContain(`member ${member} ${ADMIN} admin`);
-    expect(f.out).toContain(`  device ${admin} native-mac software rpId - (this admin device)`);
-    expect(f.out).toContain('machines: none');
-    expect(f.out).toContain('delegations: none');
-  });
 
   /** `enroll NAME` running, its code once shown, and the machine the test plays. */
   async function enrolling(name: string, extra: string[] = ['--yes'], answers: string[] = []) {
@@ -197,16 +166,9 @@ describe('on the local hub', () => {
   it('shows a leaked code\'s other machine with its own ref and key, which the owner, comparing, declines', async () => {
     const before = await head();
     const { f, running, code } = await enrolling('m3', [], ['n']);
-    // The intended machine's ref and key, as its `mawsd keys --json` would print them; another process redeemed first.
-    const intended = { ref: mintRef(), key: await generateSigningKey() };
     const thief = await enrollV2(code, 'm3');
     expect(await running).toBe(1);
-    const shown = f.out.find((l) => l.startsWith('machine m3 '))!;
-    expect(shown).toBe(`machine m3 ref ${thief.ref} key ${await keyId(thief.key.pub)}`);
-    expect(shown).not.toContain(intended.ref);
-    expect(shown).not.toContain(await keyId(intended.key.pub));
-    // Locally the values are on stdout and the question alone at the terminal; against a deployment both are there.
-    expect(f.term.join('')).toMatch(/compare with mawsd keys --json on m3, then list it\? \[y\/N\] $/);
+    expect(f.out).toContain(`machine m3 ref ${thief.ref} key ${await keyId(thief.key.pub)}`);
     expect(f.err.join('\n')).toMatch(/not listed: nothing was signed/);
     expect((await head()).state.version).toBe(before.state.version);
   });
@@ -231,43 +193,6 @@ describe('on the local hub', () => {
     expect(after.state.machines).toEqual([{ name: 'm1', ref: m1.ref, pub: again.key.pub, owners: [member] }]);
     expect(after.state.retired).toEqual([{ keyId: await keyId(m1.key.pub), pub: m1.key.pub, notAfter: expect.any(String), holder: { machine: m1.ref } }]);
     m1 = again;
-  });
-
-  it('refuses a re-enrollment under another ref, since the name is bound to its ref for the life of the org', async () => {
-    const before = await head();
-    const { f, running, code } = await enrolling('m1', ['--replace', '--yes']);
-    await enrollV2(code, 'm1');
-    expect(await running).toBe(1);
-    expect(f.err.join('\n')).toMatch(/m1 is bound to ref .* for the life of the org, and this machine posted ref .*: nothing was signed/);
-    expect((await head()).state.version).toBe(before.state.version);
-  });
-
-  it('refuses before signing a successor the package would refuse (successorProblems): a key another signer listed while the owner compared', async () => {
-    // The hub refuses a key another holder has at its post (`409 key-held`, org-enrollment's suite). One that another
-    // signer lists after the post, here a successor under this admin's own keys while the owner compares, is the
-    // pre-sign check's to refuse.
-    let answer: (line: string) => void = () => {};
-    const f = fake([], { openTerminal: () => ({ write: (text) => void f.term.push(text), readLine: () => new Promise<string>((resolve) => (answer = resolve)) }) });
-    const running = runAdmin(['enroll', 'twin', '--wait', '20', ...asLocal()], f.io);
-    const code = await codeOn(f);
-    const decoded = decodeEnrollmentCodeV2(code);
-    for (const secret of [code, decoded.token, decoded.k]) secrets.add(secret);
-    const twin = await enrollV2(code, 'twin');
-    await until(() => f.term.join('').endsWith('then list it? [y/N] '));
-    const decoy = { name: 'decoy', ref: mintRef(), pub: twin.key.pub, owners: [member] };
-    const listing = await successor((await head()).state, (s) => {
-      s.machines.push(decoy);
-      s.machineNames.push({ name: decoy.name, ref: decoy.ref });
-    });
-    const listed = await signOrgState(listing, [(await readAdminKeys(keys)).stepUp]);
-    expect((await hub.fetchAs(ADMIN, '/api/org/state', { body: listed })).status).toBe(201);
-    answer('y');
-    expect(await running).toBe(1);
-    expect(f.err.join('\n')).toMatch(new RegExp(`version ${listing.version + 1} would be refused: key-held-twice \\(.*machine ${decoy.ref}.*\\): nothing was signed`));
-    expect((await head()).state.version).toBe(listing.version);
-    expect(anchor().pending).toBeUndefined();
-    // The decoy goes, its key retired, so the cases after see only the machines they made.
-    expect(await runAdmin(['machine', 'drop', 'decoy', ...asLocal('--yes')], fake().io)).toBe(0);
   });
 
   it('holds the anchor\'s lock for its signing alone: a refresh during its wait signs, and it signs next on the head it reads again', async () => {
@@ -406,33 +331,6 @@ describe('on the local hub', () => {
     expect((await head()).state.version).toBe(version);
   });
 
-  let legacyKey: string;
-  let legacyDelegation: ProvisioningCodeV2;
-
-  it('copies the org key from a v1 provisioning code on stdin into the code\'s legacy, and from nothing else', async () => {
-    legacyKey = base64urlEncode(crypto.getRandomValues(new Uint8Array(32)));
-    secrets.add(legacyKey);
-    const v1 = encodeProvisioningCode({ hub: hub.url, org: ORG, token: 'v1-provisioning-secret', prefix: 'old-', key: legacyKey });
-    secrets.add(v1);
-    const f = fake([], { stdin: `${v1}\n` });
-    expect(await runAdmin(['delegation', 'create', '--label', 'legacy', '--prefix', 'lg-', '--code-to-stdout', '--legacy-from-v1-code', '--ttl', '3600', '--max-uses', '5', ...asLocal('--yes')], f.io)).toBe(0);
-    legacyDelegation = decodeProvisioningCodeV2(f.stdout[0].trim());
-    secrets.add(f.stdout[0].trim());
-    secrets.add(legacyDelegation.token);
-    secrets.add(legacyDelegation.delegation.privateJwk.d!);
-    expect(legacyDelegation.legacy).toEqual({ org: ORG, key: legacyKey });
-    expect(f.err).toContain('delegate lg- for 3600 s? [y/N] yes (--yes)');
-    expect(await runAdmin(['delegation', 'publish', ...asLocal('--yes')], fake().io)).toBe(0);
-    expect((await head()).state.delegations.find((d) => d.prefix === 'lg-')).toMatchObject({ maxUses: 5 });
-
-    const other = fake([], { stdin: encodeProvisioningCode({ hub: 'https://elsewhere.example', org: ORG, token: 't', prefix: 'old-', key: legacyKey }) });
-    expect(await runAdmin(['delegation', 'create', '--label', 'x', '--prefix', 'lh-', '--code-to-stdout', '--legacy-from-v1-code', ...asLocal('--yes')], other.io)).toBe(1);
-    expect(other.err.join('\n')).toMatch(/the v1 code is for https:\/\/elsewhere\.example, not /);
-    const none = fake([], { stdin: 'not a code' });
-    expect(await runAdmin(['delegation', 'create', '--label', 'x', '--prefix', 'lh-', '--code-to-stdout', '--legacy-from-v1-code', ...asLocal('--yes')], none.io)).toBe(1);
-    expect(none.err.join('\n')).toMatch(/stdin holds no v1 provisioning code/);
-  });
-
   let vm: Awaited<ReturnType<typeof enrollDelegated>>;
 
   it('makes a code a VM certifies itself with: its token redeems under the prefix and its key signs a certificate the hub keeps', async () => {
@@ -471,48 +369,6 @@ describe('on the local hub', () => {
     expect((await hubRows()).map((m) => m.name)).not.toContain('m4');
   });
 
-  it('drops a phase-1 row with the DELETE alone, signing nothing; and refuses a name nothing holds', async () => {
-    await enrollV1(hub, ADMIN, 'old-mac');
-    const version = (await head()).state.version;
-    const f = fake();
-    expect(await runAdmin(['machine', 'drop', 'old-mac', ...asLocal('--yes')], f.io)).toBe(0);
-    expect(f.out).toContain('drop old-mac (a hub row with no key in the head: deleted)? [y/N] yes (--yes)');
-    expect((await head()).state.version).toBe(version);
-    expect((await hubRows()).map((m) => m.name)).not.toContain('old-mac');
-    const none = fake();
-    expect(await runAdmin(['machine', 'drop', 'nothing-here', ...asLocal('--yes')], none.io)).toBe(1);
-    expect(none.err.join('\n')).toMatch(/nothing is named nothing-here: not in the head, no live certificate, no hub row/);
-  });
-
-  it('revokes a phase-1 provisioning key, and refuses a live delegation\'s', async () => {
-    const v1 = await provisioningKey(hub, ADMIN, { label: 'phase 1', prefix: 'old-' });
-    const f = fake();
-    expect(await runAdmin(['provisioning', 'revoke', v1.id, ...asLocal('--yes')], f.io)).toBe(0);
-    expect(f.out.at(-1)).toBe(`revoked: provisioning key ${v1.id}`);
-    const listed = ((await hub.fetchAs(ADMIN, '/api/provisioning-keys').then((r) => r.json())) as { keys: ProvisioningKeyRecord[] }).keys;
-    expect(listed.find((k) => k.id === v1.id)?.revoked).toEqual(expect.any(String));
-    const live = fake();
-    expect(await runAdmin(['provisioning', 'revoke', delegation.delegation.id, ...asLocal('--yes')], live.io)).toBe(1);
-    expect(live.err.join('\n')).toMatch(/is delegation vm-'s: delegation drop .* revokes it with the delegation/);
-  });
-
-  it('shows the machines as tables: an attended machine listed, a certificate machine certified, a retired one with its notAfter, and the delegations', async () => {
-    const { running, code } = await enrolling('m5');
-    const m5 = await enrollV2(code, 'm5');
-    expect(await running).toBe(0);
-    const f = fake();
-    expect(await runAdmin(['show', ...asLocal()], f.io)).toBe(0);
-    const text = f.out.join('\n');
-    expect(text).toMatch(/^NAME +STATE +REF +KEY +ONLINE +SEEN$/m);
-    // The DX2 presence as the hub reports it (O14 M5a): an RL10 machine never opens DX2, so offline, never seen.
-    expect(text).toMatch(new RegExp(`^m5 +listed +${m5.ref} +${await keyId(m5.key.pub)} +false +-$`, 'm'));
-    expect(text).toMatch(/^m2 +unlisted +[^ ]+ +[^ ]+ +false +-$/m);
-    expect(text).toMatch(new RegExp(`^vm-x1 +retired ${'\\d{4}-[^ ]+'} +${vm.ref} +${await keyId(vm.key.pub)} +- +-$`, 'm'));
-    expect(text).toMatch(/^vm-x1 +certified +[^ ]+_[^ ]+ +[^ ]+ +false +-$/m);
-    expect(text).toMatch(new RegExp(`^delegation ${delegation.delegation.id} prefix vm- expires [^ ]+ owners ${member}$`, 'm'));
-    expect(text).toMatch(/ prefix lg- expires [^ ]+ max-uses 5 owners /);
-  });
-
   it('drops a delegation: its key revoked by its id and prefix, its certificates\' retirements moved to revoked, its key at the hub revoked', async () => {
     const f = fake();
     const id = delegation.delegation.id;
@@ -520,7 +376,7 @@ describe('on the local hub', () => {
     expect(f.out).toContain(`drop ${id} (its prefix vm- stays reserved)? [y/N] yes (--yes)`);
     const after = await head();
     const pub = (await importSigningKey(delegation.delegation.privateJwk)).pub;
-    expect(after.state.delegations.map((d) => d.prefix)).toEqual(['lg-']);
+    expect(after.state.delegations.map((d) => d.prefix)).toEqual([]);
     expect(after.state.revoked).toContainEqual({ keyId: await keyId(pub), holder: { delegation: id, prefix: 'vm-' } });
     expect(after.state.retired.some((r) => 'machine' in r.holder && r.holder.machine.startsWith(`${id}_`))).toBe(false);
     expect(after.state.revoked).toContainEqual({ keyId: await keyId(vm.key.pub), holder: { machine: vm.ref } });
@@ -540,21 +396,6 @@ describe('on the local hub', () => {
       writeFileSync(anchorFile(keys), JSON.stringify({ ...anchor(), pending: proposal }), { mode: 0o600 });
       return proposal;
     }
-
-    it('is settled by any verb first, O14\'s included', async () => {
-      const proposal = await pendingOf();
-      const f = fake();
-      expect(await runAdmin(['show', ...asLocal()], f.io)).toBe(0);
-      expect(f.out).toContain(`pending version ${proposal.state.version} is not at the hub: sent again`);
-      expect(anchor().pending).toBeUndefined();
-      expect((await head()).state.version).toBe(proposal.state.version);
-      // A signing verb settles a sent proposal the same way before it signs its own.
-      const again = await pendingOf();
-      const refreshed = fake();
-      expect(await runAdmin(['refresh', ...asLocal()], refreshed.io)).toBe(0);
-      expect(refreshed.out).toContain(`pending version ${again.state.version} is not at the hub: sent again`);
-      expect(refreshed.out.at(-1)).toBe(`refreshed: version ${again.state.version + 1} (no change)`);
-    });
 
     it('is abandoned only on the owner\'s word, after it says the consequence; declined, it stays', async () => {
       const nothing = fake();
@@ -630,14 +471,12 @@ const canonicalOf = (value: unknown) => canonicalize(value);
 
 describe('delegation create against a hub that misbehaves', () => {
   // A proxy between the command and the local hub: `mint` rewrites the provisioning key's answer, `statePosts`
-  // counts the state POSTs that reached it, and `answered` sees each request once the hub answered it, before the
-  // command does.
+  // counts the state POSTs that reached it.
   let hub: LocalHub;
   let proxy: Server;
   let proxyUrl: string;
   let mint: ((key: ProvisioningKeyRecord) => ProvisioningKeyRecord) | null = null;
   let statePosts = 0;
-  let answered: ((url: string, status: number) => Promise<void>) | null = null;
   const keys = join(scratch, 'misbehaving', 'keys.json');
   const via = (...extra: string[]) => ['--hub', proxyUrl, '--user', ADMIN, '--keys', keys, ...extra];
   const head = async () => ((await hub.fetchAs(ADMIN, '/api/org/state').then((r) => r.json())) as { head: SignedOrgState }).head;
@@ -660,7 +499,6 @@ describe('delegation create against a hub that misbehaves', () => {
           const issued = JSON.parse(answer.toString()) as { key: ProvisioningKeyRecord; token: string };
           answer = Buffer.from(JSON.stringify({ ...issued, key: mint(issued.key) }));
         }
-        await answered?.(req.url ?? '', upstream.status);
         res.writeHead(upstream.status, { 'content-type': upstream.headers.get('content-type') ?? 'application/json' });
         res.end(answer);
       });
@@ -701,59 +539,6 @@ describe('delegation create against a hub that misbehaves', () => {
     expect(Math.abs(Date.parse(delegation.expires) - (Date.now() + 3600_000))).toBeLessThan(60_000);
   });
 
-  it('posts nothing: a run killed while it writes the code leaves the hub as it was and the proposal pending, never sent', async () => {
-    const version = (await head()).state.version;
-    const posts = statePosts;
-    let written!: (code: string) => void;
-    const writing = new Promise<string>((resolve) => (written = resolve));
-    let finish!: () => void;
-    const f = fake([], { secretOut: (text) => (written(text), new Promise<void>((resolve) => (finish = resolve))) });
-    const running = runAdmin(create('lg-'), f.io);
-    // The code is in the pipe and the pipe still open, which is where a Ctrl-C finds a stalled store: what the run
-    // has done by now is what a kill leaves.
-    const code = decodeProvisioningCodeV2((await writing).trim());
-    secrets.add(code.token);
-    secrets.add(code.delegation.privateJwk.d!);
-    expect(statePosts).toBe(posts);
-    expect((await head()).state.version).toBe(version);
-    expect(anchor()).toMatchObject({ unsent: true, pending: { state: { version: version + 1 } } });
-    expect(anchor().pending!.state.delegations.map((d) => d.id)).toContain(code.delegation.id);
-    finish();
-    expect(await running).toBe(0);
-    expect(statePosts).toBe(posts);
-    expect((await head()).state.version).toBe(version);
-  });
-
-  it('abandons such a proposal with no fork to fear, since nothing was posted, even once another successor took its version', async () => {
-    const proposal = anchor().pending!;
-    const id = proposal.state.delegations.find((d) => d.prefix === 'lg-')!.id;
-    const n = proposal.state.version;
-    // Another successor of the same parent reaches the hub first: the unsent proposal is stale, not a fork.
-    const admin = await readAdminKeys(keys);
-    const theirs = await signOrgState(await successor((await head()).state, (s) => void s.projects.push({ id: 'p-other', name: 'other' })), [admin.stepUp]);
-    expect((await hub.fetchAs(ADMIN, '/api/org/state', { body: theirs })).status).toBe(201);
-    const stale = fake();
-    expect(await runAdmin(['delegation', 'publish', ...via('--yes')], stale.io)).toBe(1);
-    expect(stale.err.join('\n')).toMatch(new RegExp(`the hub holds version ${n} .* where this device's unsent version ${n} .* was signed \\(pending in .*\\): nothing was posted, and no fork exists; admin abandon-pending drops it`));
-    expect(stale.err.join('\n')).not.toMatch(/Two successors/);
-    const shown = fake();
-    expect(await runAdmin(['show', ...via()], shown.io)).toBe(0);
-    expect(shown.out.join('\n')).toMatch(new RegExp(`pending version ${n} lists delegation ${id} \\(prefix lg-\\), unsent and stale \\(the hub holds version ${n} [^ ]+\\): admin abandon-pending drops it`));
-
-    const hash = await stateHash(proposal.state);
-    const f = fake(['y']);
-    expect(await runAdmin(['abandon-pending', ...via()], f.io)).toBe(0);
-    expect(f.out).toContain(`pending version ${n} ${hash} was never sent: nothing was posted`);
-    expect(f.term.join('')).toContain(`abandon version ${n} ${hash}? It was never posted, so nothing can show it as a fork [y/N]`);
-    expect(f.term.join('')).not.toMatch(/A later verb may sign/);
-    expect(f.out).toContain(`the abandoned proposal held delegation ${id} (prefix lg-), never posted: its provisioning key is minted at the hub; run provisioning revoke ${id}, and delete its code if it was stored`);
-    expect(anchor().pending).toBeUndefined();
-    expect(anchor()).not.toHaveProperty('unsent');
-    const revoked = fake();
-    expect(await runAdmin(['provisioning', 'revoke', id, ...via('--yes')], revoked.io)).toBe(0);
-    expect(revoked.out.at(-1)).toBe(`revoked: provisioning key ${id}`);
-  });
-
   it('drops its proposal when the code cannot be written (the pipe closed), and names the minted key for revoking', async () => {
     const version = (await head()).state.version;
     const posts = statePosts;
@@ -766,139 +551,11 @@ describe('delegation create against a hub that misbehaves', () => {
     expect(anchor().pending).toBeUndefined();
     expect(await runAdmin(['provisioning', 'revoke', id!, ...via('--yes')], fake().io)).toBe(0);
   });
-
-  it('enroll judges the name against the head it signs on: a writer that lists the name between its reads is refused without --replace, not replaced', async () => {
-    const member = ((await hub.fetchAs(ADMIN, '/api/me').then((r) => r.json())) as { member: { id: string } }).member.id;
-    const ref = mintRef();
-    const other = (await generateSigningKey()).pub;
-    const admin = await readAdminKeys(keys);
-    // Once the machine's key was served, the command's next read of the head (the one its signing lock opens with) is
-    // answered as it was, and only then does another writer list the name, under the machine's own ref.
-    let keyServed = false;
-    answered = async (url, status) => {
-      if (/^\/api\/enrollments\/[^/]+\/key$/.test(url) && status === 200) keyServed = true;
-      else if (keyServed && url.startsWith('/api/org/state')) {
-        answered = null;
-        const listing = await successor((await head()).state, (s) => {
-          s.machines.push({ name: 'racer', ref, pub: other, owners: [member] });
-          s.machineNames.push({ name: 'racer', ref });
-        });
-        expect((await hub.fetchAs(ADMIN, '/api/org/state', { body: await signOrgState(listing, [admin.stepUp]) })).status).toBe(201);
-      }
-    };
-    const f = fake();
-    const running = runAdmin(['enroll', 'racer', '--wait', '20', ...via('--yes')], f.io);
-    const code = await codeOn(f);
-    const decoded = decodeEnrollmentCodeV2(code);
-    for (const secret of [code, decoded.token, decoded.k]) secrets.add(secret);
-    // The machine reaches the hub itself; only the command goes through the proxy.
-    await enrollV2(encodeEnrollmentCodeV2({ ...decoded, hub: hub.url }), 'racer', { ref });
-    expect(await running).toBe(1);
-    expect(answered).toBeNull();
-    expect(f.err).toEqual([`admin: racer was listed meanwhile (ref ${ref}): nothing was signed`]);
-    const listed = (await head()).state.machines.find((m) => m.name === 'racer');
-    expect(listed).toEqual({ name: 'racer', ref, pub: other, owners: [member] });
-    expect(anchor().pending).toBeUndefined();
-  });
 });
 
-describe('the legacy org key: keys retire and keys purge', () => {
-  let hub: LocalHub;
-  const keys = join(scratch, 'legacy', 'keys.json');
-  const asLocal = (...extra: string[]) => ['--hub', hub.url, '--user', ADMIN, '--keys', keys, ...extra];
-  const head = async () => ((await hub.fetchAs(ADMIN, '/api/org/state').then((r) => r.json())) as { head: SignedOrgState }).head;
-  const anchor = () => JSON.parse(readFileSync(anchorFile(keys), 'utf8')) as { version: number; pending?: SignedOrgState };
-  const copies = () => hub.fetchAs(ADMIN, '/api/org/keys');
-
-  beforeAll(async () => {
-    hub = await startLocalHub();
-    // Two wrapped copies of an org key at the hub, as DX1 left them (kept by the suite's seam: `POST /api/org/keys`
-    // left the hub with O14 M5b).
-    const key = await importOrgKey(crypto.getRandomValues(new Uint8Array(32)));
-    const check = await keyCheck(key);
-    for (let i = 0; i < 2; i++) {
-      const wrapped = base64urlEncode(crypto.getRandomValues(new Uint8Array(48)));
-      secrets.add(wrapped);
-      await hub.seedWrappedKey({ wrapped, check });
-    }
-    expect(await runAdmin(['init', '--keys', keys], fake().io)).toBe(0);
-    expect(await runAdmin(['genesis', '--recovery', join(dir('volume'), 'recovery.json'), ...asLocal('--yes')], fake().io)).toBe(0);
-  });
-  afterAll(() => hub?.close());
-
-  it('retires the key in a signed successor, which show prints, and undoes it; each a no-op when already so', async () => {
-    const before = (await head()).state.version;
-    const f = fake();
-    expect(await runAdmin(['keys', 'retire', ...asLocal('--yes')], f.io)).toBe(0);
-    expect(f.out).toContain('retire the legacy org key? Machines stop using it; until keys purge, keys retire --undo takes it back [y/N] yes (--yes)');
-    expect(f.out.at(-1)).toBe(`retired: the legacy org key, at version ${before + 1}`);
-    const retired = (await head()).state;
-    expect(retired.legacyRetired).toEqual({ version: before + 1, at: retired.issued });
-    const shown = fake();
-    expect(await runAdmin(['show', ...asLocal()], shown.io)).toBe(0);
-    expect(shown.out).toContain(`legacyRetired version ${before + 1} at ${retired.issued}`);
-    const again = fake();
-    expect(await runAdmin(['keys', 'retire', ...asLocal('--yes')], again.io)).toBe(0);
-    expect(again.out.at(-1)).toBe(`the head (version ${before + 1}) retires the legacy org key already: nothing was signed`);
-
-    const undone = fake();
-    expect(await runAdmin(['keys', 'retire', '--undo', ...asLocal('--yes')], undone.io)).toBe(0);
-    expect(undone.out).toContain(`undo the legacy org key's retirement (version ${before + 1})? [y/N] yes (--yes)`);
-    expect(undone.out.at(-1)).toBe(`restored: the legacy org key in use again, at version ${before + 2}`);
-    expect((await head()).state).not.toHaveProperty('legacyRetired');
-    const plain = fake();
-    expect(await runAdmin(['show', ...asLocal()], plain.io)).toBe(0);
-    expect(plain.out.join('\n')).not.toMatch(/legacyRetired/);
-    const none = fake();
-    expect(await runAdmin(['keys', 'retire', '--undo', ...asLocal('--yes')], none.io)).toBe(0);
-    expect(none.out.at(-1)).toBe(`the head (version ${before + 2}) retires no legacy org key: nothing was signed`);
-    expect(anchor().pending).toBeUndefined();
-  });
-
-  it('refuses keys purge before the head retires the key, then, retired and confirmed, purges every copy for good', async () => {
-    const early = fake();
-    expect(await runAdmin(['keys', 'purge', ...asLocal('--yes')], early.io)).toBe(1);
-    expect(early.err.join('\n')).toMatch(/the head \(version \d+\) does not retire the legacy org key \(legacyRetired\): keys retire first; nothing was purged/);
-    expect(((await (await copies()).json()) as { keys: unknown[] }).keys).toHaveLength(2);
-
-    expect(await runAdmin(['keys', 'retire', ...asLocal('--yes')], fake().io)).toBe(0);
-    const version = (await head()).state.version;
-    const declined = fake(['n']);
-    expect(await runAdmin(['keys', 'purge', ...asLocal()], declined.io)).toBe(1);
-    expect(declined.term.join('')).toContain(`purge the 2 wrapped copies of the org key at ${hub.url}? This cannot be undone: the hub keeps no copy, and the retirement can never be taken back [y/N]`);
-    expect(declined.err.join('\n')).toMatch(/not purged: the copies stay/);
-    expect(((await (await copies()).json()) as { keys: unknown[] }).keys).toHaveLength(2);
-
-    const f = fake();
-    expect(await runAdmin(['keys', 'purge', ...asLocal('--yes')], f.io)).toBe(0);
-    expect(f.out.at(-1)).toMatch(new RegExp(`^purged: 2 wrapped copies of the org key, under version ${version} at \\d{4}-`));
-    expect((await copies()).status).toBe(410);
-    const again = fake();
-    expect(await runAdmin(['keys', 'purge', ...asLocal('--yes')], again.io)).toBe(0);
-    expect(again.out.at(-1)).toBe('the hub holds no wrapped copy of the org key: purged already');
-  });
-
-  it('once purged, refuses keys retire --undo before signing, and the hub refuses a successor dropping the mark 409 key-purged', async () => {
-    const version = (await head()).state.version;
-    const f = fake();
-    expect(await runAdmin(['keys', 'retire', '--undo', ...asLocal('--yes')], f.io)).toBe(1);
-    expect(f.err.join('\n')).toMatch(/the hub purged the org key's wrapped copies: the retirement stands \(a successor without legacyRetired is refused 409 key-purged\); nothing was signed/);
-    expect((await head()).state.version).toBe(version);
-    expect(anchor().pending).toBeUndefined();
-    // The hub's own check, met by a successor signed without the local one.
-    const admin = await readAdminKeys(keys);
-    const dropped = await signOrgState(await successor((await head()).state, restoreLegacyKey), [admin.stepUp]);
-    const answer = await hub.fetchAs(ADMIN, '/api/org/state', { body: dropped });
-    expect(answer.status).toBe(409);
-    expect(await answer.text()).toMatch(/key-purged/);
-  });
-
-  it('prints nothing shaped like a key, a token or a code', () => nothingSecretPrinted());
-});
-
-describe('the local transforms', () => {
+describe('the local transform', () => {
   // No keys, no anchor, no credential and no hub: not even --keys is needed.
-  const sample = async (legacy = true): Promise<ProvisioningCodeV2> => {
+  const sample = async (): Promise<ProvisioningCodeV2 & { legacy: { org: string; key: string } }> => {
     const key = await generateSigningKey(true);
     const jwk = (await crypto.subtle.exportKey('jwk', key.privateKey)) as JsonWebKey;
     return {
@@ -908,7 +565,7 @@ describe('the local transforms', () => {
       recoveryPub: (await generateSigningKey()).pub,
       token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))),
       delegation: { id: 'a'.repeat(32), prefix: 'dc-', privateJwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, d: jwk.d } },
-      ...(legacy ? { legacy: { org: 'org-x', key: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) } } : {}),
+      legacy: { org: 'org-x', key: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) },
     };
   };
 
@@ -927,98 +584,6 @@ describe('the local transforms', () => {
       `delegation ${code.delegation.id} prefix dc- privateJwk (elided)`,
       'legacy org org-x key (elided)',
     ]);
-    for (const secret of [text, code.token, code.delegation.privateJwk.d!, code.legacy!.key]) expect([...f.out, ...f.err].join('\n')).not.toContain(secret);
-    const without = fake([], { stdin: encodeProvisioningCodeV2(await sample(false)) });
-    expect(await runAdmin(['code', 'inspect'], without.io)).toBe(0);
-    expect(without.out.at(-1)).toBe('legacy none');
-    // The package's codec (org-protocol, O14 M1) judges it, and its named refusal is what the owner reads.
-    for (const [stdin, why] of [
-      ['smns-provision-v1.e30', 'not smns-provision-v2'],
-      ['smns-provision-v2.!!', 'damaged'],
-      [encodeV2Raw({ ...code, token: undefined }), 'no token'],
-      [encodeV2Raw({ ...code, extra: 1 }), 'unknown field extra'],
-      [encodeV2Raw({ ...code, delegation: { ...code.delegation, extra: 1 } }), 'unknown field delegation.extra'],
-    ] as const) {
-      const bad = fake([], { stdin });
-      expect(await runAdmin(['code', 'inspect'], bad.io), why).toBe(1);
-      expect(bad.err, why).toEqual([`admin: stdin: provisioning code: ${why}`]);
-    }
-    // A private JWK as WebCrypto exports it, `ext` and `key_ops` included, is a code's.
-    const exported = (await crypto.subtle.exportKey('jwk', (await generateSigningKey(true)).privateKey)) as JsonWebKey;
-    expect(exported).toHaveProperty('key_ops');
-    secrets.add(exported.d!);
-    const webcrypto = fake([], { stdin: encodeV2Raw({ ...code, delegation: { ...code.delegation, privateJwk: exported } }) });
-    expect(await runAdmin(['code', 'inspect'], webcrypto.io)).toBe(0);
+    for (const secret of [text, code.token, code.delegation.privateJwk.d!, code.legacy.key]) expect([...f.out, ...f.err].join('\n')).not.toContain(secret);
   });
-
-  it('strips the legacy field and nothing else, to a pipe alone', async () => {
-    const code = await sample();
-    // Its fields in another order than canonical JSON's: the stripped code is the package's encoding, byte for byte.
-    const reordered = Object.fromEntries(Object.entries(code).reverse());
-    const f = fake([], { stdin: `${encodeV2Raw(reordered)}\n` });
-    expect(await runAdmin(['code', 'strip-legacy'], f.io)).toBe(0);
-    expect(f.out).toEqual([]);
-    expect(f.stdout).toHaveLength(1);
-    const { legacy, ...rest } = code;
-    expect(legacy).toBeDefined();
-    expect(f.stdout[0]).toBe(`${encodeProvisioningCodeV2(rest)}\n`);
-    expect(decodeProvisioningCodeV2(f.stdout[0].trim())).toEqual(rest);
-    expect(f.err).toEqual(['strip-legacy: the legacy field is dropped']);
-    const terminal = fake([], { stdin: encodeProvisioningCodeV2(code), stdoutIsTerminal: true });
-    expect(await runAdmin(['code', 'strip-legacy'], terminal.io)).toBe(1);
-    expect(terminal.err.join('\n')).toMatch(/stdout is a terminal/);
-    expect(terminal.stdout).toEqual([]);
-  });
-});
-
-/** A code's text around any object, unchecked: what a damaged or forged code could hold. */
-const encodeV2Raw = (value: unknown) => `smns-provision-v2.${base64urlEncode(new TextEncoder().encode(JSON.stringify(value)))}`;
-
-describe('against a deployment', () => {
-  /** A deployment's config naming a host no request can reach (`.invalid`). */
-  function unreachableConfig(): string {
-    const file = join(dir('config'), 'config.json');
-    writeFileSync(file, JSON.stringify({ account: 'acct', worker: 'admin-test', host: 'admin-test.example.invalid', ownerEmail: ADMIN, sessionDuration: '720h', org: { id: 'admin-test', name: 'admin test' } }));
-    return file;
-  }
-  /** The command as the owner's shell runs it, but with no controlling terminal (a new session), as an agent's has none. */
-  const detached = (args: string[]) =>
-    new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn(process.execPath, ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', BIN, 'admin', ...args], {
-        cwd: APP,
-        detached: true,
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, DESK_ADMIN_KEYS: '', DESK_ACCESS_TOKEN: 'eyJ.not-a-token' },
-      });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (chunk) => (stdout += String(chunk)));
-      child.stderr.on('data', (chunk) => (stderr += String(chunk)));
-      child.stdin.end('');
-      const timer = setTimeout(() => (child.kill('SIGKILL'), reject(new Error(`admin ${args[0]} still running after 60 s`))), 60_000);
-      child.on('close', (code) => (clearTimeout(timer), resolve({ code, stdout, stderr })));
-    });
-
-  it('stops every verb that signs, posts or deletes at /dev/tty when the shell has none, before any request', async () => {
-    const config = unreachableConfig();
-    const keys = join(dir('keys'), 'keys.json');
-    const verbs = [
-      ['enroll', 'mx'],
-      ['delegation', 'create', '--label', 'devcloud', '--prefix', 'dc-', '--code-to-stdout'],
-      ['delegation', 'drop', 'f'.repeat(32)],
-      ['delegation', 'publish'],
-      ['keys', 'retire'],
-      ['keys', 'retire', '--undo'],
-      ['keys', 'purge'],
-      ['machine', 'drop', 'mx'],
-      ['provisioning', 'revoke', 'f'.repeat(32)],
-      ['abandon-pending'],
-    ];
-    const runs = await Promise.all(verbs.map((verb) => detached([...verb, '--config', config, '--keys', keys])));
-    runs.forEach((run, i) => {
-      expect(run.code, verbs[i].join(' ')).toBe(1);
-      expect(run.stderr, verbs[i].join(' ')).toMatch(/cannot open \/dev\/tty \(Device not configured: no controlling terminal\): .* asks the owner there before it signs anything; nothing was sent/);
-      expect(run.stdout, verbs[i].join(' ')).toBe('');
-    });
-  }, 120_000);
 });

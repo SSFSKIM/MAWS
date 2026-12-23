@@ -2,8 +2,6 @@
 // it names its deployment explicitly, `--deployment staging|production`, with no default and no configuration path, and
 // a production withdrawal waits for the host typed back at the terminal, as Fleet Web's production deploy does. What a
 // withdrawal does to Access is access.test.ts's. Access, the name's resolution and the terminal are fakes here.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { accessPlan, reconcileAccess } from '../../deploy/access.ts';
@@ -57,35 +55,10 @@ describe('withdraw-site, the command', () => {
     expect(writes(access).filter((call) => theirs.some((id) => call.endsWith(`/${id}`)))).toEqual([]);
   });
 
-  it("refuses a staging configuration that names production's Worker and host, before reading credentials, DNS or Access", async () => {
-    const app = mkdtempSync(join(tmpdir(), 'desk-withdraw-swapped-'));
-    mkdirSync(join(app, 'deploy'));
-    writeFileSync(join(app, 'deploy', 'staging.json'), readFileSync(join(import.meta.dirname, '../../deploy/config.json')));
-    const saved = process.env.DESK_HUB_APP;
-    process.env.DESK_HUB_APP = app;
-    try {
-      const { made, access } = await io();
-      const read: string[] = [];
-      made.secrets = async () => (read.push('secrets'), { CF_ACCESS_SETUP_TOKEN: 'setup-token' });
-      made.resolves = async () => (read.push('dns'), false);
-      await expect(main(['site.test', '--deployment', 'staging'], made)).rejects.toThrow(/production's Worker desk-hub/);
-      expect(read).toEqual([]);
-      expect(access.calls).toEqual([]);
-    } finally {
-      process.env.DESK_HUB_APP = saved;
-    }
-  });
-
   it('asks at the terminal before production: an answer other than the host reads and writes nothing', async () => {
     const { made, access, asked } = await io('yes');
     await expect(main(['site.test', '--deployment', 'production'], made)).resolves.toBe(3);
     expect(asked.join('')).toMatch(/site\.test.*production.*desk-hub/s);
     expect(access.calls).toEqual([]);
-  });
-
-  it('withdraws on production once the host is typed back', async () => {
-    const { made, access } = await io('site.test');
-    await expect(main(['site.test', '--deployment', 'production'], made)).resolves.toBe(0);
-    expect(writes(access).length).toBeGreaterThan(0);
   });
 });

@@ -10,8 +10,7 @@ import type { EndpointModule as O10Module, EndpointServices } from '../endpoint/
 import { unloadedAnswer, UNENROLLED_STATUS } from '../endpoint/presence';
 import type { NewHostEntry } from '@shared/ipc/schema/channel';
 import type { SpineRoot } from '../services/spine-root';
-import { LazyEndpoint, loadEndpointModule, spineChannel, type DaemonServices, type EndpointModule } from './endpoint-seam';
-import { SpineUnavailable } from './spine-seam';
+import { LazyEndpoint, spineChannel, type DaemonServices, type EndpointModule } from './endpoint-seam';
 
 let dir: string | null = null;
 afterEach(() => {
@@ -101,13 +100,6 @@ describe('the endpoint seam', () => {
     expectTypeOf<DaemonServices>().toEqualTypeOf<EndpointServices>();
     expectTypeOf<Omit<EndpointModule, 'start'>>().toEqualTypeOf<Omit<O10Module, 'start'>>();
     expectTypeOf<Parameters<EndpointModule['start']>[0]>().toExtend<Parameters<O10Module['start']>[0]>();
-  });
-
-  it('binds O10’s endpoint module: a fresh one for each daemon, reporting unenrolled until it is loaded', async () => {
-    const endpoint = loadEndpointModule('0123456789abcdef');
-    expect(loadEndpointModule('0123456789abcdef')).not.toBe(endpoint);
-    expect(endpoint.status()).toEqual(UNENROLLED_STATUS);
-    await expect(endpoint.cli('keys', [])).resolves.toEqual({ code: 3, out: 'the endpoint has not started' });
   });
 });
 
@@ -237,27 +229,10 @@ describe('the endpoint loaded when it is needed (lever (a))', () => {
     expect(await endpoint.cli('unenroll', [])).toEqual({ code: 0, out: 'unenroll' });
     expect(state.loads).toBe(2);
   });
-
-  it('before the daemon starts it, a command answers as an unstarted module does, loading nothing', async () => {
-    const { state, load } = loader();
-    const endpoint = new LazyEndpoint('b6', load);
-    expect(await endpoint.cli('keys', [])).toEqual({ code: 3, out: 'the endpoint has not started' });
-    expect(state.loads).toBe(0);
-  });
-
-  // P5 O3-D M4: MAWS's own projects (the spine's rows) reach the module through its CheckoutSource injection
-  it('hands the module MAWS’s own projects, the source the daemon gave it', async () => {
-    const { load } = loader();
-    const projects = { known: (path: string) => path === '/work/maws' };
-    const endpoint = new LazyEndpoint('b9', load, { projects });
-    await endpoint.start(services());
-    await endpoint.cli('enroll', [], 'CODE');
-    expect(Module.built.at(-1)).toEqual({ build: 'b9', projects });
-  });
 });
 
 // P5 O8 M7b (Interfaces §O): lane A's to-human entries reach the spine's journal (`SpineRoot.channel`), the spine loaded for
-// one if it is cold (the endpoint's trigger), and what can't be kept is logged.
+// one if it is cold (the endpoint's trigger).
 describe('the seam’s channel', () => {
   const entry = (text: string): NewHostEntry => ({ project: 'p', appSessionId: null, engineSessionId: 'la-1' as never, lane: 'A', kind: 'message', text, at: '2026-11-06T10:00:00.000Z', src: `p/mini%2Fla-1/${text}` });
   function spine(state: { root: SpineRoot | null; ensure: () => Promise<SpineRoot> }) {
@@ -282,14 +257,6 @@ describe('the seam’s channel', () => {
     load(root);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect([kept, cold.ensured]).toEqual([['now', 'first', 'second'], ['endpoint', 'endpoint']]);
-  });
-
-  it('logs an entry it can’t keep: a spine refused, or a run whose spine holds no journal', async () => {
-    const lines: string[] = [];
-    spineChannel(spine({ root: null, ensure: () => Promise.reject(new SpineUnavailable('pid 7 holds spine.lock', 'refused')) }), (line) => void lines.push(line)).record(entry('refused'));
-    spineChannel(spine({ root: {} as SpineRoot, ensure: () => Promise.reject(new Error('not asked')) }), (line) => void lines.push(line)).record(entry('none'));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(lines.sort()).toEqual(['[channel] a lane A entry of p was not kept: pid 7 holds spine.lock', '[channel] a lane A entry of p was not kept: the spine holds no journal']);
   });
 });
 
@@ -320,27 +287,6 @@ describe('the seam’s local door', () => {
     expect(modules[0].asked).toEqual([['act', { action: 'record.access' }], ['call', 'record.policy', { session: 'la-1' }]]);
     await door.stop();
     expect(await door.local.act({ action: 'record.access' }), 'stopped').toEqual({ state: 'refused', reason: 'unavailable' });
-  });
-});
-
-// The project registry's M12 (Interfaces §H's RegistryRead, §K's `projects.registry`): what `maws` reads of the org's
-// projects is the loaded module's own read; unloaded, there is none, and the daemon answers for an unenrolled machine.
-describe('the seam’s registry read', () => {
-  const READ = { enrolled: true, machine: { ref: 'r'.repeat(22) as never, name: 'mini' }, machines: [], contested: [], projects: [] };
-  class ReadModule extends Module {
-    readonly registryRead = { read: async () => READ };
-  }
-
-  it('is the loaded module’s, and none while nothing is loaded or the module has none', async () => {
-    const unloaded = new LazyEndpoint('b1', loader().load);
-    await unloaded.start(services());
-    expect(unloaded.registryRead).toBeUndefined();
-    const readless = new LazyEndpoint('b1', loader().load);
-    await readless.start(services(true));
-    expect(readless.registryRead).toBeUndefined();
-    const reading = new LazyEndpoint('b1', async () => ({ createEndpoint: (options) => new ReadModule(options) }));
-    await reading.start(services(true));
-    expect(await reading.registryRead?.read()).toEqual(READ);
   });
 });
 

@@ -32,7 +32,6 @@ export const BEFORE_M7 = 'needs an engine host that lists host.browserWork (O17 
 // §I's sentences, as the scenes read them
 export const SCREENCAST = { available: true, viewed: 'screencast' } as const;
 export const oldHostReason = (machine: string) => `the engine host on ${machine} predates browser work holds; it is replaced when idle`;
-export const linuxReason = (machine: string) => `cua's host cannot check its peers on Linux yet, so the agent's browser is unavailable on ${machine}`;
 
 // ---- the pages ----------------------------------------------------------------------------------------------------------
 
@@ -113,7 +112,7 @@ export interface HeadlessScene {
 export interface HeadlessSceneOptions {
   repos?: number; // the sessions' working directories (1 unless named)
   engine?: CuaEngineOptions; // the stub's switches beside `ready` and `control`
-  env?: Record<string, string>; // mawsd's (MAWS_RENDER_QUIET_MS, MAWS_E2E_LINUX_HEADLESS)
+  env?: Record<string, string>; // mawsd's (MAWS_RENDER_QUIET_MS)
   keepConfigHome?: boolean;
   keepSessions?: boolean; // no idle release and no idle exit (`supervisor.idleExitMinutes: null`), for a measured window
 }

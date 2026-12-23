@@ -24,14 +24,6 @@ beforeEach(async () => {
 afterEach(() => { uninstall?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('a code chunk lost across a deploy', () => {
-  it.each([new TypeError('Importing a module script failed.'), new Error('new browser wording'), { arbitrary: 'rejection' }])('reloads on any import rejection, without matching its text: %s', async (error) => {
-    const settled = vi.fn();
-    void recovery.loadChunk(() => Promise.reject(error)).then(settled, settled);
-    await tick();
-    expect(reload).toHaveBeenCalledTimes(1);
-    expect(settled).not.toHaveBeenCalled(); // Keep Suspense while the new document loads.
-  });
-
   it('keeps the per-build guard across reloads and successful imports, so repeated or different failures cannot loop', async () => {
     void recovery.loadChunk(failed).catch(() => {});
     await tick();

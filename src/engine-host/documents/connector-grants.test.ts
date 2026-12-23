@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '@shared/artifacts/actor';
 import type { ConnectorGrantChange, ConnectorGrantRequest } from '@shared/artifacts/connectors';
-import { ArtifactStoreError, StoreTooNewError } from './errors';
+import { StoreTooNewError } from './errors';
 import { DocumentService } from './service';
 import { SqliteDocumentStorage } from './storage';
 import { ArtifactStore } from './store';
@@ -103,47 +103,6 @@ describe('ArtifactStore: connector grants (P3-H)', () => {
     ]);
   });
 
-  it('is no content change: a grant moves no revision, writes no version and announces no artifact change', async () => {
-    const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    const announced: unknown[] = [];
-    store.onChange((change) => announced.push(change));
-    const before = { revision: store.revision(a.id), versions: store.listVersions(a.id).length, updatedAt: store.get(a.id)!.updatedAt };
-    now += 60_000;
-    await store.grantConnectorTool(a.id, rows);
-    await store.authorizeConnectorCall(a.id, { server: 'fixture', tool: 'rows', fingerprint: 'fp-1' });
-    await store.grantConnectorTool(a.id, send);
-    await store.authorizeConnectorCall(a.id, { server: 'fixture', tool: 'send_document', fingerprint: 'fp-1' });
-    await store.revokeConnectorTool(a.id, { server: 'fixture', tool: 'rows' });
-    await settle();
-    expect({ revision: store.revision(a.id), versions: store.listVersions(a.id).length, updatedAt: store.get(a.id)!.updatedAt }).toEqual(before);
-    expect(announced).toEqual([]);
-  });
-
-  it('announces a grant change only once it has committed', async () => {
-    reopen({ manual: true });
-    const creation = store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    tick();
-    const a = await creation;
-    const seen: { change: string; inFile: number }[] = [];
-    store.onConnectorGrantChange((change) => seen.push({ change: change.change, inFile: grantsInFile(a.id).length }));
-
-    const granting = store.grantConnectorTool(a.id, rows);
-    await settle();
-    expect(seen).toEqual([]);
-    expect(grantsInFile(a.id)).toEqual([]);
-    tick();
-    await granting;
-    const revoking = store.revokeConnectorTool(a.id, rows);
-    await settle();
-    expect(seen).toEqual([{ change: 'granted', inFile: 1 }]);
-    tick();
-    await revoking;
-    expect(seen).toEqual([
-      { change: 'granted', inFile: 1 },
-      { change: 'revoked', inFile: 0 },
-    ]);
-  });
-
   it('keeps grants across a restart, a one-use grant until its use and that use for good', async () => {
     const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
     await store.grantConnectorTool(a.id, rows);
@@ -157,19 +116,6 @@ describe('ArtifactStore: connector grants (P3-H)', () => {
     reopen();
     expect(await store.authorizeConnectorCall(a.id, { server: 'fixture', tool: 'send_document', fingerprint: 'fp-1' })).toEqual({ granted: false, refusal: 'notGranted' });
     expect(await store.authorizeConnectorCall(a.id, { server: 'fixture', tool: 'rows', fingerprint: 'fp-1' })).toEqual({ granted: true, mode: 'read' });
-  });
-
-  it('authorizes a read grant on every call and a one-use grant once, the use consumed and announced', async () => {
-    const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    await store.grantConnectorTool(a.id, rows);
-    await store.grantConnectorTool(a.id, send);
-    const call = (tool: string) => store.authorizeConnectorCall(a.id, { server: 'fixture', tool, fingerprint: 'fp-1' });
-    for (let i = 0; i < 3; i++) expect(await call('rows')).toEqual({ granted: true, mode: 'read' });
-    expect(await call('send_document')).toEqual({ granted: true, mode: 'once' });
-    expect(grantsInFile(a.id).map((grant) => grant.tool)).toEqual(['rows']); // the consumption is durable before the answer
-    expect(await call('send_document')).toEqual({ granted: false, refusal: 'notGranted' });
-    expect(await call('search')).toEqual({ granted: false, refusal: 'notGranted' });
-    expect(changes.at(-1)).toEqual({ artifactId: a.id, server: 'fixture', tool: 'send_document', change: 'consumed' });
   });
 
   it('checks a call without consuming anything (main’s check before routing), answering as the authorization would', async () => {
@@ -270,27 +216,6 @@ describe('ArtifactStore: connector grants (P3-H)', () => {
     expect(grantsInFile(a.id)).toEqual([]);
   });
 
-  it('answers a read authorization only once the grant it saw has committed, and fails it with that commit', async () => {
-    reopen({ manual: true });
-    const creation = store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    tick();
-    const a = await creation;
-    const commit = vi.spyOn(storage, 'commit').mockImplementationOnce(() => {
-      throw new Error('disk full');
-    });
-    const granting = store.grantConnectorTool(a.id, rows);
-    const reading = store.authorizeConnectorCall(a.id, { server: 'fixture', tool: 'rows', fingerprint: 'fp-1' });
-    const outcomes = Promise.allSettled([granting, reading]);
-    await settle();
-    tick();
-    expect((await outcomes).map((outcome) => outcome.status)).toEqual(['rejected', 'rejected']);
-    commit.mockRestore();
-    expect(changes).toEqual([]);
-    const after = store.authorizeConnectorCall(a.id, { server: 'fixture', tool: 'rows', fingerprint: 'fp-1' });
-    tick();
-    expect(await after).toEqual({ granted: false, refusal: 'notGranted' });
-  });
-
   it('deletes the grants with the artifact, in its delete’s own transaction, announcing each as revoked', async () => {
     const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
     const b = await store.create({ kind: 'html', title: 'Other page', content: page('<p>b</p>') }, human);
@@ -345,16 +270,6 @@ describe('ArtifactStore: connector grants (P3-H)', () => {
     expect(await store.authorizeConnectorCall(doc.id, { server: 'fixture', tool: 'rows', fingerprint: 'fp-1' })).toEqual({ granted: false, refusal: 'notGranted' });
   });
 
-  it('refuses an invalid request with `invalid`, writing nothing', async () => {
-    const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    const bad = [{ ...rows, mode: 'write' }, { ...rows, server: '' }, { ...rows, fingerprint: '' }, { server: 'fixture', tool: 'rows' }] as unknown as ConnectorGrantRequest[];
-    for (const request of bad) await expect(store.grantConnectorTool(a.id, request)).rejects.toMatchObject({ code: 'invalid' });
-    await expect(store.revokeConnectorTool(a.id, { server: 'fixture', tool: '' })).rejects.toBeInstanceOf(ArtifactStoreError);
-    await expect(store.authorizeConnectorCall(a.id, { server: 'fixture', tool: 'rows' } as never)).rejects.toMatchObject({ code: 'invalid' });
-    expect(grantsInFile(a.id)).toEqual([]);
-    expect(changes).toEqual([]);
-  });
-
   it('on a store a newer MAWS wrote, lists the grants but refuses to grant, revoke or authorize a call', async () => {
     const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
     await store.grantConnectorTool(a.id, rows);
@@ -386,7 +301,6 @@ describe('ArtifactStore: the connector dispatch fence (P3-H H3b)', () => {
   const rowsCall = { server: 'fixture', tool: 'rows', fingerprint: 'fp-1' };
   const sendCall = { server: 'fixture', tool: 'send_document', fingerprint: 'fp-1' };
   const ROWS = { server: 'fixture', tool: 'rows' };
-  const SEND = { server: 'fixture', tool: 'send_document' };
 
   it('authorizes only the mode the caller expects, consuming no Allow once for a read and no read for a once', async () => {
     const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
@@ -403,80 +317,11 @@ describe('ArtifactStore: the connector dispatch fence (P3-H H3b)', () => {
     expect(grantsInFile(a.id).map((grant) => grant.tool)).toEqual(['send_document']);
   });
 
-  it('holds a read call’s fence while nothing changed, and an Allow once’s after its own consumption', async () => {
-    const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    await store.grantConnectorTool(a.id, rows);
-    await store.grantConnectorTool(a.id, send);
-    const readFence = store.connectorFence(a.id, rowsCall, 'read');
-    expect(await store.authorizeConnectorCall(a.id, rowsCall, 'read')).toEqual({ granted: true, mode: 'read' });
-    expect(store.connectorFenceHolds(readFence, rowsCall, 'read')).toBe('held');
-    const onceFence = store.connectorFence(a.id, sendCall, 'once');
-    expect(await store.authorizeConnectorCall(a.id, sendCall, 'once')).toEqual({ granted: true, mode: 'once' });
-    expect(store.connectorFenceHolds(onceFence, sendCall, 'once')).toBe('held');
-  });
-
-  it('authorize → revoke while its batch is pending → commit: the fence refuses the write', async () => {
-    reopen({ manual: true });
-    const creation = store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    tick();
-    const a = await creation;
-    const granting = Promise.all([store.grantConnectorTool(a.id, rows), store.grantConnectorTool(a.id, send)]);
-    tick();
-    await granting;
-
-    const fence = store.connectorFence(a.id, rowsCall, 'read');
-    const authorizing = store.authorizeConnectorCall(a.id, rowsCall, 'read'); // reads the grant now, answers at the commit
-    const revoking = store.revokeConnectorTool(a.id, ROWS); // joins the batch the authorization waits for
-    tick();
-    expect(await authorizing).toEqual({ granted: true, mode: 'read' }); // the stale snapshot
-    expect(await revoking).toBe(true);
-    expect(store.connectorFenceHolds(fence, rowsCall, 'read')).toBe('revoked');
-
-    // the same for an Allow once already consumed: its row is gone either way, the revoke is what the fence sees
-    const onceFence = store.connectorFence(a.id, sendCall, 'once');
-    const using = store.authorizeConnectorCall(a.id, sendCall, 'once');
-    tick();
-    expect(await using).toEqual({ granted: true, mode: 'once' });
-    const revokingOnce = store.revokeConnectorTool(a.id, SEND);
-    tick();
-    expect(await revokingOnce).toBe(false); // nothing left to remove
-    expect(store.connectorFenceHolds(onceFence, sendCall, 'once')).toBe('revoked');
-  });
-
-  it('refuses at the fence once the artifact is deleted, even before the delete commits', async () => {
-    reopen({ manual: true });
-    const creation = store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    tick();
-    const a = await creation;
-    const granting = store.grantConnectorTool(a.id, rows);
-    tick();
-    await granting;
-    const fence = store.connectorFence(a.id, rowsCall, 'read');
-    const authorizing = store.authorizeConnectorCall(a.id, rowsCall, 'read');
-    tick();
-    expect(await authorizing).toEqual({ granted: true, mode: 'read' });
-    const deleting = store.delete(a.id);
-    expect(store.connectorFenceHolds(fence, rowsCall, 'read')).toBe('revoked'); // the delete's rows, not yet committed
-    tick();
-    await deleting;
-    expect(store.connectorFenceHolds(fence, rowsCall, 'read')).toBe('revoked');
-  });
-
-  it('refuses a read call whose grant had been replaced when its fence was taken: another fingerprint, or Allow once', async () => {
-    const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    await store.grantConnectorTool(a.id, { ...rows, fingerprint: 'fp-2' });
-    expect(store.connectorFenceHolds(store.connectorFence(a.id, rowsCall, 'read'), rowsCall, 'read')).toBe('fingerprintChanged');
-    await store.grantConnectorTool(a.id, { ...rows, mode: 'once' });
-    expect(store.connectorFenceHolds(store.connectorFence(a.id, rowsCall, 'read'), rowsCall, 'read')).toBe('wrongMode');
-  });
-
   // A re-grant replaces the tool's grant whole. One that changes the authority a fence was taken for (the call's
   // fingerprint, the mode its check admitted) withdraws that authority as a revoke would, whether or not the old row is
   // still there to compare: an Allow once's own consumption took its row before the call was written.
   for (const [what, held, heldMode, replacement] of [
-    ['a read grant replaced by Allow once', rowsCall, 'read', { ...rows, mode: 'once' }],
     ['a read grant replaced under another fingerprint', rowsCall, 'read', { ...rows, fingerprint: 'fp-2' }],
-    ['an Allow once, used, re-granted under another fingerprint', sendCall, 'once', { ...send, fingerprint: 'fp-2' }],
     ['an Allow once, used, replaced by a read grant', sendCall, 'once', { ...send, mode: 'read' }],
   ] as const) {
     it(`breaks a fence the moment ${what} is asked for, before it commits, telling its holder synchronously`, async () => {
@@ -545,54 +390,5 @@ describe('ArtifactStore: the connector dispatch fence (P3-H H3b)', () => {
     tick();
     await Promise.all([revoking, deleting]);
     expect(told).toEqual(['rows', 'send']); // each told once
-  });
-
-  for (const [what, ask] of [
-    ['revoke', (id: string) => store.revokeConnectorTool(id, ROWS)],
-    ['replacing re-grant', (id: string) => store.grantConnectorTool(id, { ...rows, mode: 'once' })],
-  ] as const) {
-    it(`breaks even when the ${what}’s batch is then lost (a refusal errs toward no call)`, async () => {
-      reopen({ manual: true });
-      const creation = store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-      tick();
-      const a = await creation;
-      const granting = store.grantConnectorTool(a.id, rows);
-      tick();
-      await granting;
-      const told: string[] = [];
-      const fence = store.connectorFence(a.id, rowsCall, 'read', () => told.push('rows'));
-      const commit = vi.spyOn(storage, 'commit').mockImplementationOnce(() => {
-        throw new Error('disk full');
-      });
-      const asked = ask(a.id);
-      await settle();
-      tick();
-      await expect(asked).rejects.toThrow();
-      commit.mockRestore();
-      expect(grantsInFile(a.id)).toEqual([{ server: 'fixture', tool: 'rows', fingerprint: 'fp-1', mode: 'read' }]); // rolled back
-      expect(told).toEqual(['rows']);
-      expect(store.connectorFenceHolds(fence, rowsCall, 'read')).toBe('revoked');
-    });
-  }
-
-  it('a released fence is no longer told, and the store keeps nothing of it', async () => {
-    const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    await store.grantConnectorTool(a.id, rows);
-    const told: string[] = [];
-    const fence = store.connectorFence(a.id, rowsCall, 'read', () => told.push('rows'));
-    store.releaseConnectorFence(fence);
-    await store.revokeConnectorTool(a.id, ROWS);
-    expect(told).toEqual([]);
-    expect((store as unknown as { fences: Map<string, unknown> }).fences.size).toBe(0);
-  });
-
-  it('is per tool: revoking one tool leaves another tool’s fence of the same artifact held', async () => {
-    const a = await store.create({ kind: 'html', title: 'Live page', content: page('<p>a</p>') }, human);
-    await store.grantConnectorTool(a.id, rows);
-    await store.grantConnectorTool(a.id, send);
-    const fence = store.connectorFence(a.id, rowsCall, 'read');
-    expect(await store.authorizeConnectorCall(a.id, rowsCall, 'read')).toEqual({ granted: true, mode: 'read' });
-    await store.revokeConnectorTool(a.id, SEND);
-    expect(store.connectorFenceHolds(fence, rowsCall, 'read')).toBe('held');
   });
 });

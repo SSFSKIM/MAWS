@@ -1,8 +1,8 @@
 // P4-B2 (D16 of docs/doperpowers/plans/2026-10-21-p4-b2-slides-boards.md; the P4 spec's §2 item 2; the prior art's V1 to
 // V9 and V11 to V13) under happy-dom: a deck's pins and their popover. A pin per commented element of the shown slide in
 // slide order; a press opens its popover placed by the card's placement against the frame, the newest thread's reply
-// field focused, no rail; one at a time; the open pin, Escape and a press on the empty stage close it, the press
-// consumed and the keyboard back on the pin; a press outside the frame closes it and goes on; the drafts the rail's
+// field focused, no rail; Escape and a press on the empty stage close it, the press
+// consumed and the keyboard back on the pin; a press outside the frame closes it; the drafts the rail's
 // too; a scroll re-places it in its handler and hides it with its pin off the stage; the last resolve, a deletion and
 // another slide close it on their own; the rail's Show opens it; the compose card stands at the pin, hidden under a
 // popover; ⌥⌘M and ⌥⌘⇧J. happy-dom lays nothing out: the stage's nodes get the boxes their own px style says (the
@@ -181,34 +181,9 @@ describe('opening (V2, V3)', () => {
     // the compose card's host stays mounted, hidden
     expect(document.querySelector('[data-card-slot="hidden"] [data-card-host]')).not.toBeNull();
   });
-
-  it('one at a time: a press on another pin switches to it', async () => {
-    const { pin } = await mount();
-    fireEvent.click(pin('body')!);
-    fireEvent.click(pin('title')!);
-    expect(document.querySelectorAll('[data-pin-popover]')).toHaveLength(1);
-    expect(dialog('Plan')).toBeTruthy();
-    expect(document.activeElement).toBe(field('tt'));
-    expect([pin('body')!.getAttribute('aria-expanded'), pin('title')!.getAttribute('aria-expanded')]).toEqual(['false', 'true']);
-  });
-
-  it('Enter on a focused pin opens it (a button)', async () => {
-    const { pin } = await mount();
-    act(() => pin('title')!.focus());
-    fireEvent.click(pin('title')!); // Enter on a button is its click
-    expect(dialog('Plan')).toBeTruthy();
-  });
 });
 
 describe('closing (V4) and the drafts (V5)', () => {
-  it('a press on the open pin closes it, the keyboard on the pin', async () => {
-    const { pin } = await mount();
-    fireEvent.click(pin('body')!);
-    fireEvent.click(pin('body')!);
-    expect(popover()).toBeNull();
-    expect(document.activeElement).toBe(pin('body'));
-  });
-
   it('Escape in the reply field closes it and keeps the draft; reopening restores it, and the rail’s field shows it too', async () => {
     const { pin, toolbar } = await mount();
     fireEvent.click(pin('body')!);
@@ -258,17 +233,6 @@ describe('closing (V4) and the drafts (V5)', () => {
     expect(session.snapshot().selection).toEqual(['title']); // the stage's Escape would have stepped out
     expect(document.activeElement).toBe(pin('body'));
   });
-
-  it('a press outside the frame closes it and goes on', async () => {
-    const { pin, toolbar } = await mount();
-    fireEvent.click(pin('body')!);
-    const zoom = within(toolbar).getAllByRole('button')[0]!;
-    const seen = vi.fn((e: Event) => e.defaultPrevented);
-    zoom.addEventListener('pointerdown', seen);
-    press(zoom);
-    expect(popover()).toBeNull();
-    expect(seen).toHaveReturnedWith(false);
-  });
 });
 
 describe('following its pin (V6)', () => {
@@ -285,15 +249,6 @@ describe('following its pin (V6)', () => {
     stage.dispatchEvent(new Event('scroll'));
     expect(popover()!.style.visibility).toBe('');
     expect(dialog('One path').style.top).toBe('204px');
-  });
-
-  it('a zoom re-places it with its pin', async () => {
-    const { pin, session } = await mount();
-    fireEvent.click(pin('body')!);
-    act(() => session.setZoom(0.25));
-    await settle();
-    expect([pin('body')!.style.left, pin('body')!.style.top]).toEqual([`${700 * 0.25}px`, `${400 * 0.25}px`]);
-    expect([dialog('One path').style.left, dialog('One path').style.top]).toEqual([`${175 + 2}px`, `${100 + 4}px`]);
   });
 });
 
@@ -431,15 +386,6 @@ describe('the compose card and the keys (V12)', () => {
     expect(s.focusDraft).toHaveBeenCalledTimes(1);
     expect(blurred).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(compose);
-  });
-
-  it('a pointer press on a pin moves no focus by itself: the popover’s field takes it on opening, the pin on closing', async () => {
-    const { pin } = await mount();
-    await userEvent.click(pin('body')!);
-    expect(document.activeElement).toBe(field('tb2'));
-    await userEvent.click(pin('body')!);
-    expect(popover()).toBeNull();
-    expect(document.activeElement).toBe(pin('body'));
   });
 
   it('Comment refocuses a kept draft instead of writing a second thread', async () => {

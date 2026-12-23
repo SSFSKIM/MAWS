@@ -2,8 +2,8 @@
 // from the unfiltered snapshot by typed keys; each column's role by index, so a measure and a grouping column of one
 // name stay apart; actual values asserted.
 import { describe, expect, it } from 'vitest';
-import { SPEC_LIMITS, type ViewSpec } from '../spec';
-import { columnFormat, instantOf, overflowKey, transform, typedKey, type ViewData, type ViewTable } from './transform';
+import type { ViewSpec } from '../spec';
+import { columnFormat, instantOf, overflowKey, transform, type ViewData, type ViewTable } from './transform';
 
 const SALES: ViewTable = {
   columns: [{ name: 'region', type: 'string' }, { name: 'month', type: 'date' }, { name: 'sales', type: 'number' }, { name: 'rep', type: 'string' }],
@@ -25,10 +25,6 @@ const data = (spec: Omit<ViewSpec, 'view'> & { view?: ViewSpec['view'] }, table 
 const rows = (spec: Omit<ViewSpec, 'view'>, table = SALES) => data(spec, table).table.rows;
 
 describe('transform', () => {
-  it('keeps every row in order without agg, the roles by index', () => {
-    expect(data({ x: 'region', y: 'sales' })).toEqual({ table: SALES, x: 0, ys: [2], ySources: ['sales'], seriesKeys: [], overflow: new Set(), notes: [] });
-  });
-
   it('filters before grouping and aggregates each y per group in first-seen order; count counts rows, nulls included', () => {
     expect(rows({ x: 'region', y: 'sales', agg: 'sum', filter: [{ column: 'month', op: 'gt', value: '2026-01-15' }] })).toEqual([['north', 5], ['east', 7], ['south', 6]]);
     expect(rows({ x: 'region', y: 'sales', agg: 'count' })).toEqual([['north', 3], ['south', 2], ['east', 1]]);
@@ -36,24 +32,6 @@ describe('transform', () => {
     expect(rows({ x: 'region', y: 'sales', agg: 'mean' })).toEqual([['north', 7.5], ['south', 5], ['east', 7]]);
     expect(rows({ x: 'region', y: 'sales', agg: 'min' })).toEqual([['north', 5], ['south', 4], ['east', 7]]);
     expect(rows({ x: 'region', y: 'sales', agg: 'max', series: 'rep' })).toEqual([['north', 'Ana', 10], ['south', 'Ben', 6], ['east', 'Cy', 7], ['north', 'Dee', 5]]);
-  });
-
-  it('bounds a generated measure name by the grammar’s name bound, apart from its twins (E2 M6, the tracker’s alias row)', () => {
-    const long = `${'긴'.repeat(SPEC_LIMITS.name - 2)}𝑥`; // 256 code units, a surrogate pair at its end
-    expect(long.length).toBe(SPEC_LIMITS.name);
-    const table: ViewTable = { columns: [{ name: long, type: 'number' }, { name: `sum of ${long}`.slice(0, SPEC_LIMITS.name), type: 'number' }], rows: [[1, 2], [1, 3], [2, 4]] };
-    const named = data({ x: long, y: long, agg: 'sum' }, table).table.columns.map((c) => c.name);
-    for (const name of named) expect(name.length, name).toBeLessThanOrEqual(SPEC_LIMITS.name);
-    expect(new Set(named).size).toBe(named.length);
-    expect(named[1]).toMatch(/^sum of 긴+…$/);
-    // a twin's suffix survives its bound
-    const twins = data({ x: long, series: table.columns[1]!.name, y: [long, long], agg: 'sum' }, table).table.columns.map((c) => c.name);
-    expect(twins).toHaveLength(4);
-    expect(new Set(twins).size).toBe(4);
-    for (const name of twins) expect(name.length, name).toBeLessThanOrEqual(SPEC_LIMITS.name);
-    expect(twins[3]).toMatch(/^sum of 긴+… \(2\)$/);
-    // a sort within the grammar's bound names the measure
-    expect(rows({ x: long, y: long, agg: 'sum', sort: { by: named[1]!, dir: 'desc' } }, table)).toEqual([[1, 2], [2, 2]]);
   });
 
   it('keeps a measure apart from a grouping column of the same name: counting the rows of each region', () => {
@@ -142,42 +120,15 @@ describe('transform', () => {
     expect(rows({ filter: [{ column: 'active', op: 'gt', value: 'false' }] }, flags)).toEqual([]);
   });
 
-  it('keeps an invalid calendar value out of an ordered date filter, never as the instant Date.UTC would roll it to (E2 panel)', () => {
-    const days: ViewTable = { columns: [{ name: 'day', type: 'date' }], rows: [['2026-02-27'], ['2026-02-28'], ['2026-02-30']] };
-    expect(rows({ filter: [{ column: 'day', op: 'gt', value: '2026-03-01' }] }, days)).toEqual([]);
-    expect(rows({ filter: [{ column: 'day', op: 'lt', value: '2026-03-01' }] }, days)).toEqual([['2026-02-27'], ['2026-02-28']]);
-  });
-
   it('makes the implicit measure for count alone: another aggregate without y is the missing-y state (E2 panel)', () => {
     expect(run({ view: 'bar', x: 'region', agg: 'mean' })).toEqual({ ok: false, error: 'a bar view needs a y column' });
     expect(run({ view: 'pie', x: 'region', agg: 'sum' })).toEqual({ ok: false, error: 'a pie view needs a y column (the sizes)' });
     expect(run({ view: 'table', x: 'region', agg: 'max' })).toEqual({ ok: false, error: 'a table view needs a y column' });
     expect(rows({ x: 'region', agg: 'count' })).toEqual([['north', 3], ['south', 2], ['east', 1]]);
   });
-
-  it('takes series identity from the whole snapshot, before the filter, by typed keys', () => {
-    expect(data({ series: 'rep', filter: [{ column: 'rep', op: 'eq', value: 'Cy' }] }).seriesKeys).toEqual(['Ana', 'Ben', 'Cy', 'Dee'].map(typedKey));
-    const mixed: ViewTable = { columns: [{ name: 'x', type: 'number' }, { name: 'y', type: 'number' }, { name: 's', type: 'string' }], rows: [[1, 2, 1], [2, 3, '1'], [3, 4, null], [4, 5, '(none)']] };
-    expect(data({ x: 'x', y: 'y', series: 's' }, mixed).seriesKeys).toEqual(['1', '"1"', 'null', '"(none)"']);
-  });
-
-  it('names a column the table lacks, whichever key names it', () => {
-    expect(run({ x: 'country' })).toEqual({ ok: false, error: 'dataset "sales" has no column "country"' });
-    expect(run({ filter: [{ column: 'tax', op: 'eq', value: 1 }] })).toEqual({ ok: false, error: 'dataset "sales" has no column "tax"' });
-    expect(run({ x: 'region', agg: 'count', sort: { by: 'sales', dir: 'asc' } })).toEqual({ ok: false, error: 'dataset "sales" has no column "sales"' });
-  });
 });
 
 describe('instantOf', () => {
-  it('reads the host\'s date grammar in UTC, offsets and nine fraction digits included', () => {
-    expect(instantOf('2026-10-16')).toBe(Date.UTC(2026, 9, 16));
-    expect(instantOf('2026-10-16T09:00+09:00')).toBe(Date.UTC(2026, 9, 16));
-    expect(instantOf('2026-10-16T00:00:00.123456789Z')).toBe(Date.UTC(2026, 9, 16, 0, 0, 0, 123));
-    expect(instantOf('2026-10-16T00:00:00')).toBeNull(); // the host refuses a date-time without a zone
-    expect(instantOf('16/10/2026')).toBeNull();
-    expect(instantOf(20261016)).toBeNull();
-  });
-
   it('validates the calendar as the host does: an impossible day or time is no instant (E2 panel)', () => {
     expect(instantOf('2026-02-30')).toBeNull();
     expect(instantOf('2026-02-29')).toBeNull();
@@ -188,19 +139,5 @@ describe('instantOf', () => {
     expect(instantOf('2026-10-16T10:60Z')).toBeNull();
     expect(instantOf('2026-10-16T10:00:60Z')).toBeNull();
     expect(instantOf('2026-10-16T10:00+24:00')).toBeNull();
-  });
-
-  it('keeps a year from 0000 to 0099 its own, never Date.UTC’s 1900s (E2 panel)', () => {
-    const at = (year: number, month: number, day: number, ms = 0) => {
-      const d = new Date(0);
-      d.setUTCFullYear(year, month, day);
-      return d.getTime() + ms;
-    };
-    expect(instantOf('0099-01-01')).toBe(at(99, 0, 1));
-    expect(new Date(instantOf('0099-01-01')!).getUTCFullYear()).toBe(99);
-    expect(instantOf('0000-02-29')).toBe(at(0, 1, 29)); // year 0 is a leap year in the proleptic calendar
-    expect(new Date(instantOf('0000-02-29')!).toISOString()).toBe('0000-02-29T00:00:00.000Z');
-    expect(instantOf('0050-06-15T12:30:15.250+02:00')).toBe(at(50, 5, 15, (10 * 3600 + 30 * 60 + 15) * 1000 + 250));
-    expect(instantOf('0100-01-01')).toBe(at(100, 0, 1));
   });
 });

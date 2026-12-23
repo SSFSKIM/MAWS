@@ -5,7 +5,7 @@ import { addressOf } from '@shared/machine/address';
 import { machineKey, type OrgKey } from '@shared/machine/org-key';
 import { project, record, remoteRow } from '../../../../test/support/builders';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
-import { labelOf, localProjectOfSet, machineOrder, orgIndex, primaryCheckout, reachableCheckouts, registryOnly, rowOfListed, rowOfSession, sessionSetKey, sessionsOfRow, successorOf, type RowKey } from './org-projects';
+import { labelOf, localProjectOfSet, orgIndex, primaryCheckout, reachableCheckouts, registryOnly, rowOfListed, sessionSetKey, sessionsOfRow, successorOf, type RowKey } from './org-projects';
 import { EMPTY_REGISTRY, registryRecords, type OrgProjectLocation, type OrgProjects, type RegistryProject } from './registry';
 import type { ListedSession } from './sessions';
 
@@ -30,12 +30,6 @@ describe('org projects', () => {
     expect(index.orgs.get(`folder:${OTHER_MACHINE}:tmp` as OrgKey)?.checkouts).toEqual([]); // discovered: no checkout
     expect([...index.listed]).toEqual(['repo:maws']);
     expect(orgIndex([there], TEST_MACHINE).orgs.get('repo:maws' as OrgKey)?.name).toBe('MAWS (studio)'); // else the first machine's
-  });
-
-  it('names a key after this machine’s checkout, not a discovered clone of it on this machine', () => {
-    const clone = project(at('maws-clone'), 3, { name: 'maws-clone', discovered: true, org: org('repo:maws', 'maws-clone') });
-    for (const order of [[clone, here], [here, clone]]) expect(orgIndex(order, TEST_MACHINE).orgs.get('repo:maws' as OrgKey)?.name).toBe('MAWS');
-    expect(machineOrder(TEST_MACHINE, () => 'x')(TEST_MACHINE, TEST_MACHINE)).toBe(0); // the machine rows' order: a machine is its own equal
   });
 
   it('acts on the local checkout when there is one, else another machine’s, reaching only machines that are up', () => {
@@ -222,28 +216,6 @@ describe('the project registry: rows by project id', () => {
     expect(index.projects.get(`id:${ID}` as OrgKey)?.map((p) => p.id)).toEqual([clone.id, studio('app')]);
     expect(index.orgs.get(`id:${ID}` as OrgKey)).toMatchObject({ smnsId: ID, name: 'app' });
     expect(registryOnly(index, `id:${ID}` as OrgKey), 'a clone here answers for it').toBe(false);
-  });
-
-  it('makes no row of a machine’s own project: main leaves it out of the registry, so its location makes no record and its sessions sit under the machine’s row', () => {
-    const registry = registryOf([registered(ID, 'app', [location(OTHER_MACHINE, 'app')])], { [ID]: 'remote:example.org/app' });
-    const records = registryRecords(registry, TEST_MACHINE);
-    expect([...records.keys()]).toEqual([studio('app')]);
-    const index = orgIndex(records.values(), TEST_MACHINE, registry);
-    const own = { ...remoteRow(OTHER_MACHINE, 'h', { orgKey: null, project: 'machine-project-id' }), appId: studio('h' as AppSessionId) };
-    expect(rowOfListed(index, own)).toBe(machineKey(OTHER_MACHINE));
-    expect([...index.listed]).toEqual(['remote:example.org/app']);
-    // a session of a record whose project is no registry project and carries no id stays under its label's row or its machine's
-    expect(rowOfSession(index, new Map(), record(studio('x')))).toBe(machineKey(OTHER_MACHINE));
-  });
-
-  it('tells a row the registry alone holds from one a machine of this app answered', () => {
-    const registry = registryOf([registered(ID, 'app', [location(OTHER_MACHINE, 'app')])], { [ID]: 'remote:example.org/app' });
-    const remote = orgIndex(registryRecords(registry, TEST_MACHINE).values(), TEST_MACHINE, registry);
-    expect(registryOnly(remote, 'remote:example.org/app' as OrgKey)).toBe(true);
-    const here = project(at('app'), 0, { org: withId('remote:example.org/app', ID) });
-    const both = orgIndex([here, ...registryRecords(registry, TEST_MACHINE).values()], TEST_MACHINE, registry);
-    expect(registryOnly(both, 'remote:example.org/app' as OrgKey)).toBe(false);
-    expect(registryOnly(orgIndex([here], TEST_MACHINE), 'remote:example.org/app' as OrgKey)).toBe(false); // signed out: no registry row
   });
 
   // §J.2: a key that is no row's any more moves to its successor

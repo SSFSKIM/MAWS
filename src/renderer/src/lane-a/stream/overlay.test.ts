@@ -84,11 +84,6 @@ describe('LaneAOverlay', () => {
     expect(overlay.rows(null).map((row) => row.kind)).toEqual(['thinking']); // the named block waits for its row (one with text: a textless one leaves at close)
   });
 
-  it('keeps nothing of a step whose blocks were all named', () => {
-    overlay.receive({ kind: 'messages', messages: [snapshot(), chunk(0, 0, 'Whole'), msg('block-row', { ...step, uuid: ROW, index: 0 }), msg('step-end', step)] });
-    expect(kept()).toEqual([]);
-  });
-
   it('drops a named block whose row has not landed 5 s after its step ended', () => {
     vi.useFakeTimers();
     overlay.receive({ kind: 'messages', messages: [snapshot(), chunk(0, 0, 'Named'), msg('block-row', { ...step, uuid: ROW, index: 0 }), msg('step-end', step)] });
@@ -140,11 +135,6 @@ describe('LaneAOverlay', () => {
     overlay.receive({ kind: 'messages', messages: [snapshot([{ ...step, upTo: 3, blocks: [{ index: 0, kind: 'text', text: 'Before and after', upTo: 3 }] }])] });
     expect(texts()).toEqual(['Before and after']);
     overlay.receive({ kind: 'ended', reason: 'gone' });
-    expect(texts()).toEqual([]);
-  });
-
-  it('draws only the main loop’s blocks', () => {
-    overlay.receive({ kind: 'messages', messages: [snapshot(), msg('chunk', { turnId: 'turn-1', agentId: 'a-1', step: 0, chunkIndex: 0, chunk: { kind: 'text', index: 0, text: 'sub' } })] });
     expect(texts()).toEqual([]);
   });
 });

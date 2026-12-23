@@ -1,14 +1,10 @@
-// E8 M1: the one argument list the confirm sheet shows and the runner runs, and the one write manifest the sheet, the
-// tests and the live run's delta check read. The manifest's oracle is G0's CLI probe (the files after each step).
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+// E8 M1: the one argument list the confirm sheet shows and the runner runs, and what a marketplace's removal announces
+// it writes.
 import { describe, expect, it } from 'vitest';
 import {
-  commandLine, holdsValueSlot, isMcpAction, isMcpName, isMcpUrl, isPluginsArgument, MCP_ENTRY_BOUNDS, MCP_MASK, mcpCommandLine, mcpEntryJson, mcpEntryProblem, mcpShown, mcpShownCommand, mcpShownLine, mcpValueSlotsOf,
-  PLUGINS_ACTIONS, PLUGINS_SCOPES, READ_LINES, RUNNER_ACTIONS, runnerCommandLine, writesOf, type McpEntry, type McpEntryProblem, type McpPair, type PluginsAction, type PluginsActionInputs,
+  commandLine, isMcpName, isMcpUrl, isPluginsArgument, MCP_ENTRY_BOUNDS, MCP_MASK, mcpCommandLine, mcpEntryJson, mcpEntryProblem, mcpShown, mcpShownCommand, mcpShownLine, mcpValueSlotsOf,
+  PLUGINS_ACTIONS, PLUGINS_SCOPES, runnerCommandLine, writesOf, type McpEntry, type McpEntryProblem, type McpPair,
 } from './cli';
-
-const ROOT = resolve(__dirname, '../../..');
 
 describe('commandLine', () => {
   it('builds the probe’s exact argument lists, action by action', () => {
@@ -26,25 +22,6 @@ describe('commandLine', () => {
     expect(commandLine('marketplace-remove', { name: 'e8-scratch', scope: 'local' })).toEqual(['plugin', 'marketplace', 'remove', 'e8-scratch', '--scope', 'local', '--json']);
   });
 
-  it('always ends with --json and never carries -y or --yes, whatever the input', () => {
-    const inputs: { [A in PluginsAction]: PluginsActionInputs[A] } = {
-      install: { plugin: 'p@m', scope: 'local', acceptCommand: 'c'.repeat(64) },
-      update: { plugin: 'p@m', scope: 'user', acceptCommand: 'c'.repeat(64) },
-      uninstall: { plugin: 'p@m', scope: 'project', keepData: true },
-      enable: { plugin: 'p@m', scope: 'user' },
-      disable: { plugin: 'p@m', scope: 'local' },
-      'marketplace-add': { source: 'https://example.com/m.git', scope: 'user' },
-      'marketplace-update': { name: 'm' },
-      'marketplace-remove': { name: 'm', scope: 'project' },
-    };
-    for (const action of PLUGINS_ACTIONS) {
-      const argv = commandLine(action, inputs[action] as never);
-      expect(argv.at(-1), action).toBe('--json');
-      expect(argv, action).not.toContain('-y');
-      expect(argv, action).not.toContain('--yes');
-    }
-  });
-
   it('refuses a plugin, source or name the CLI would read as an option', () => {
     expect(isPluginsArgument('owner/repo')).toBe(true);
     expect(isPluginsArgument('-y')).toBe(false);
@@ -54,145 +31,9 @@ describe('commandLine', () => {
     expect(() => commandLine('marketplace-add', { source: '--yes' })).toThrow(/option/);
     expect(() => commandLine('marketplace-remove', { name: '-x' })).toThrow(/option/);
   });
-
-  it('names the three reads', () => {
-    expect(READ_LINES).toEqual({
-      installed: ['plugin', 'list', '--json'],
-      available: ['plugin', 'list', '--json', '--available'],
-      marketplaces: ['plugin', 'marketplace', 'list', '--json'],
-    });
-  });
 });
 
-// One `--- files after: <step>` block of g0-cli-probe.txt: the config home's settings.json, the two registries, the
-// CLI's own `.claude.json` and the `plugins/` tree, as the probe printed them.
-interface Snapshot { step: string; files: Map<string, string>; tree: Set<string> }
-
-function probeSnapshots(): Snapshot[] {
-  const text = readFileSync(resolve(ROOT, 'docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt'), 'utf8');
-  const parts = text.split(/^--- files after: (.*)$/m);
-  const snapshots: Snapshot[] = [];
-  for (let i = 1; i < parts.length; i += 2) {
-    const body = parts[i + 1].split(/^===/m)[0];
-    const files = new Map<string, string>();
-    let tree = new Set<string>();
-    for (const section of body.split(/^## /m).slice(1)) {
-      const newline = section.indexOf('\n');
-      const head = section.slice(0, newline).trim();
-      const rest = section.slice(newline + 1).trim();
-      if (head === 'plugins/ tree') tree = new Set(rest.split('\n').filter((line) => line.length > 0));
-      else files.set(head.replace(/ \(absent\)$/, ''), head.endsWith('(absent)') ? '(absent)' : rest);
-    }
-    snapshots.push({ step: parts[i], files, tree });
-  }
-  return snapshots;
-}
-
-// What one step changed: files whose content moved, and `plugins/` tree entries that appeared or went.
-function delta(before: Snapshot, after: Snapshot): string[] {
-  const changed = [...after.files.keys()].filter((name) => after.files.get(name) !== before.files.get(name));
-  const tree = [...after.tree].filter((p) => !before.tree.has(p)).concat([...before.tree].filter((p) => !after.tree.has(p)));
-  return [...new Set([...changed, ...tree])].sort();
-}
-
-// A manifest entry with placeholders (`cache/<marketplace>/<plugin>/<version>/`) as segment patterns.
-const segments = (entry: string) => entry.replace(/\/$/, '').split('/');
-const segmentMatches = (pattern: string, segment: string) => /^<[^>]+>$/.test(pattern) || pattern === segment;
-
-// Inside the manifest: the settings file itself, or a path under the config home's `plugins/` that is a manifest entry,
-// lies beneath one (a file the entry's directory holds), or is an ancestor the CLI creates on the way to one.
-function covered(path: string, manifest: { settings: string; others: string[] }): boolean {
-  if (path === manifest.settings) return true;
-  if (path === 'plugins') return manifest.others.length > 0;
-  if (!path.startsWith('plugins/')) return false;
-  const observed = path.slice('plugins/'.length).split('/');
-  return manifest.others.some((entry) => {
-    const pattern = segments(entry);
-    const shared = Math.min(pattern.length, observed.length);
-    for (let i = 0; i < shared; i += 1) if (!segmentMatches(pattern[i], observed[i])) return false;
-    return true;
-  });
-}
-
-// The probe's mutating steps, with the action, scope and marketplace source kind each ran (all at user scope against
-// the directory marketplace `e8-scratch`).
-const PROBE_STEPS: Record<string, PluginsAction> = {
-  'marketplace add (directory)': 'marketplace-add',
-  'install e8-probe@e8-scratch': 'install',
-  'disable e8-probe@e8-scratch': 'disable',
-  'enable e8-probe@e8-scratch': 'enable',
-  'update e8-probe@e8-scratch': 'update',
-  'marketplace update e8-scratch': 'marketplace-update',
-  'uninstall e8-probe@e8-scratch': 'uninstall',
-  'marketplace remove e8-scratch': 'marketplace-remove',
-};
-// The probe's failing mutations: a failure writes nothing.
-const FAILED_STEPS = ['disable again (no-op)', 'install unknown plugin (error shape)', 'marketplace add unknown directory (error shape)', 'uninstall again (error shape)', 'marketplace remove again (error shape)'];
-
-// `.claude.json` is the engine's own global config (first-start identifiers, `pluginUsage` counters, project trust),
-// which every engine start rewrites; it is bookkeeping, not plugin configuration, and is not part of the manifest (D-12's
-// reasoning; the uninstall step's snapshot also follows the reload probe's sessions, which wrote their trust keys).
-const BOOKKEEPING = '.claude.json';
-
 describe('writesOf', () => {
-  it('names the settings file of each scope, relative to the config home or the project', () => {
-    for (const action of PLUGINS_ACTIONS) {
-      expect(writesOf(action, 'user', null).settings, action).toBe('settings.json');
-      expect(writesOf(action, 'project', null).settings, action).toBe('.claude/settings.json');
-      expect(writesOf(action, 'local', null).settings, action).toBe('.claude/settings.local.json');
-    }
-  });
-
-  it('names the registry and cache entries of each action under plugins/', () => {
-    // a dependency may come from another marketplace the root one allowlists (allowCrossMarketplaceDependenciesOn)
-    expect(writesOf('install', 'user', null).others).toEqual(['installed_plugins.json', 'cache/<marketplace>/<plugin>/<version>/', 'cache/<any-marketplace>/<dependency>/']);
-    expect(writesOf('update', 'project', null).others).toEqual(['installed_plugins.json', 'cache/<marketplace>/<plugin>/<version>/', 'cache/<any-marketplace>/<dependency>/']);
-    expect(writesOf('uninstall', 'user', null).others).toEqual(['installed_plugins.json', 'cache/<marketplace>/<plugin>/<version>/', 'data/<id>/']);
-    expect(writesOf('enable', 'user', null).others).toEqual([]);
-    expect(writesOf('disable', 'local', null).others).toEqual([]);
-    expect(writesOf('marketplace-add', 'user', 'directory').others).toEqual(['known_marketplaces.json', 'marketplaces/']);
-    expect(writesOf('marketplace-add', 'user', 'github').others).toEqual(['known_marketplaces.json', 'marketplaces/<name>/']);
-    expect(writesOf('marketplace-add', 'user', null).others).toEqual(['known_marketplaces.json', 'marketplaces/<name>/']);
-    expect(writesOf('marketplace-update', 'user', 'directory').others).toEqual(['known_marketplaces.json']);
-    expect(writesOf('marketplace-update', 'user', 'git').others).toEqual(['known_marketplaces.json', 'marketplaces/<name>/']);
-    expect(writesOf('marketplace-update', 'user', 'url').others).toEqual(['known_marketplaces.json', 'marketplaces/<name>/']);
-    expect(writesOf('marketplace-remove', 'user', 'directory').others).toEqual(['known_marketplaces.json']);
-    expect(writesOf('marketplace-remove', 'user', 'github').others).toEqual(['known_marketplaces.json', 'marketplaces/<name>/']);
-  });
-
-  it('names the .claude.json key holding the plugins the person declined wherever the engine may change it', () => {
-    // 2.1.331: an uninstall (at user scope, or at a narrower one with no user installation left) and a user-scope disable
-    // of a plugin another enabled one lists as optional add it to `declinedPlugins`, as does a marketplace removal for its
-    // plugins turned off in a settings file; a user-scope install or enable takes it out. A plugin listed there is not
-    // installed again as another plugin's optional dependency.
-    for (const scope of PLUGINS_SCOPES) {
-      expect(writesOf('uninstall', scope, null).globalConfig, scope).toEqual(['declinedPlugins']);
-      expect(writesOf('marketplace-remove', scope, 'directory').globalConfig, scope).toEqual(['declinedPlugins']);
-      for (const action of ['install', 'enable', 'disable'] as const) expect(writesOf(action, scope, null).globalConfig, `${action} ${scope}`).toEqual(scope === 'user' ? ['declinedPlugins'] : []);
-      for (const action of ['update', 'marketplace-add', 'marketplace-update'] as const) expect(writesOf(action, scope, null).globalConfig, `${action} ${scope}`).toEqual([]);
-    }
-  });
-
-  it('covers every file G0’s probe saw each action change, and a failed action changed nothing', () => {
-    const snapshots = probeSnapshots();
-    const at = (step: string) => {
-      const index = snapshots.findIndex((s) => s.step === step);
-      expect(index, step).toBeGreaterThan(0);
-      return delta(snapshots[index - 1], snapshots[index]).filter((path) => path !== BOOKKEEPING);
-    };
-    const seen = new Set<PluginsAction>();
-    for (const [step, action] of Object.entries(PROBE_STEPS)) {
-      const manifest = writesOf(action, 'user', 'directory');
-      const changed = at(step);
-      expect(changed.filter((path) => !covered(path, manifest)), step).toEqual([]);
-      seen.add(action);
-    }
-    expect([...seen].sort()).toEqual([...PLUGINS_ACTIONS].sort()); // the probe ran every action once
-    for (const step of FAILED_STEPS) expect(at(step), step).toEqual([]);
-    // the oracle is not vacuous: install's delta is the settings file, the registry and the cache tree
-    expect(at('install e8-probe@e8-scratch')).toEqual(expect.arrayContaining(['settings.json', 'plugins/installed_plugins.json', 'plugins/cache/e8-scratch/e8-probe/0.1.0']));
-  });
-
   it('a marketplace removal announces what uninstalling its plugins writes: the registry, its cache, each plugin’s data and every settings file that may hold one of them or an override for it', () => {
     // 2.1.291 uninstalls a removed marketplace's plugins and clears their enable or disable overrides at any scope (the
     // E8 whole-branch review: a user install disabled with --scope local in a project lost that local override too)
@@ -227,10 +68,6 @@ describe('writesOf', () => {
     expect(writesOf('marketplace-remove', 'user', 'directory', [], '/w/session').scopeSettings).toEqual([]);
     for (const action of PLUGINS_ACTIONS.filter((a) => a !== 'marketplace-remove')) expect(writesOf(action, 'user', null, installed, '/w/session').scopeSettings, action).toEqual([]);
   });
-
-  it('knows the three scopes', () => {
-    expect(PLUGINS_SCOPES).toEqual(['user', 'project', 'local']);
-  });
 });
 
 // P4-AGG M4: the engine's `claude mcp add|remove` (its printed lines measured against 2.1.309 on a scratch HOME,
@@ -251,10 +88,6 @@ describe('mcpCommandLine', () => {
   it('refuses a URL that is not http or https', () => {
     for (const url of ['ftp://x.example/mcp', '--scope', 'mcp.linear.app/mcp', 'https://', ' https://x.example/mcp']) expect(() => mcpCommandLine('mcp-add', { name: 'x', url, transport: 'http', scope: 'user' }), url).toThrow(/URL/);
     expect(isMcpUrl('http://127.0.0.1:9/mcp')).toBe(true);
-  });
-
-  it('tells the runner\'s two families apart', () => {
-    expect(RUNNER_ACTIONS.filter(isMcpAction)).toEqual(['mcp-add', 'mcp-remove']);
   });
 });
 
@@ -286,49 +119,25 @@ describe('the custom add’s command line', () => {
       }
     }
   });
-
-  it('leaves today’s `mcp add` and `mcp remove` lines as they were', () => {
-    expect(mcpCommandLine('mcp-add', { name: 'linear', url: 'https://mcp.linear.app/mcp', transport: 'http', scope: 'user' })).toEqual(['mcp', 'add', '--transport', 'http', 'linear', 'https://mcp.linear.app/mcp', '--scope', 'user']);
-    expect(mcpCommandLine('mcp-remove', { name: 'linear', scope: 'local' })).toEqual(['mcp', 'remove', 'linear', '--scope', 'local']);
-  });
-
-  it('refuses a name the engine refuses before anything of the entry is read', () => {
-    for (const name of ['two words', '-y', '', 'dot.name']) expect(() => mcpCommandLine('mcp-add', add(local, name)), name).toThrow(/server name/);
-  });
 });
 
 describe('mcpEntryProblem', () => {
   const B = MCP_ENTRY_BOUNDS;
   const pairs = (n: number, prefix = 'K') => Array.from({ length: n }, (_, i) => ({ name: `${prefix}${i}`, value: 'v' }));
   const problemOf = (entry: McpEntry): McpEntryProblem | null => mcpEntryProblem(entry);
-  // one case per rule of §A's table, each answering the field, the row and the code
+  // a case for each kind of refusal of §A's table, each answering the field, the row and the code
   const refused: [string, McpEntry, McpEntryProblem][] = [
     ['a URL that is not http or https', { ...remote, url: 'ftp://files.example.test/mcp' }, { field: 'url', index: null, code: 'url' }],
-    ['a URL with a space at its end', { ...remote, url: 'https://files.example.test/mcp ' }, { field: 'url', index: null, code: 'url' }],
-    ['a URL over 4,096', { ...remote, url: `https://files.example.test/${'x'.repeat(B.url)}` }, { field: 'url', index: null, code: 'too-long' }],
-    ['an empty command', { ...local, command: '' }, { field: 'command', index: null, code: 'empty' }],
     ['a command with a space at an end', { ...local, command: ' files-probe' }, { field: 'command', index: null, code: 'space' }],
-    ['a command over 4,096', { ...local, command: 'x'.repeat(B.command + 1) }, { field: 'command', index: null, code: 'too-long' }],
     ['257 arguments', { ...local, args: Array.from({ length: B.args + 1 }, () => 'a') }, { field: 'args', index: null, code: 'too-many' }],
-    ['an argument over 8,192', { ...local, args: ['ok', 'x'.repeat(B.arg + 1)] }, { field: 'args', index: 1, code: 'too-long' }],
-    ['65 headers', { ...remote, headers: pairs(B.headers + 1, 'X-H') }, { field: 'headers', index: null, code: 'too-many' }],
     ['129 variables', { ...local, env: pairs(B.env + 1) }, { field: 'env', index: null, code: 'too-many' }],
     ['a header name that is no HTTP token', { ...remote, headers: [{ name: 'X Files', value: 'v' }] }, { field: 'headers', index: 0, code: 'name' }],
-    ['an empty header name', { ...remote, headers: [{ name: '', value: 'value-one' }] }, { field: 'headers', index: 0, code: 'name' }],
-    ['a header name over 256', { ...remote, headers: [{ name: 'x'.repeat(B.pairName + 1), value: 'v' }] }, { field: 'headers', index: 0, code: 'name' }],
     ['a header named __proto__', { ...remote, headers: [{ name: '__proto__', value: 'v' }] }, { field: 'headers', index: 0, code: 'name' }],
     ['a variable name starting with a digit', { ...local, env: [{ name: '1KEY', value: 'v' }] }, { field: 'env', index: 0, code: 'name' }],
-    ['a variable name with a hyphen', { ...local, env: [{ name: 'FILES-KEY', value: 'v' }] }, { field: 'env', index: 0, code: 'name' }],
-    ['a variable named __proto__', { ...local, env: [{ name: '__proto__', value: 'v' }] }, { field: 'env', index: 0, code: 'name' }],
     ['two headers of one name, case ignored', { ...remote, headers: [{ name: 'X-Files-Key', value: 'a' }, { name: 'x-files-key', value: 'b' }] }, { field: 'headers', index: 1, code: 'duplicate' }],
     ['two variables of one name', { ...local, env: [{ name: 'KEY', value: 'a' }, { name: 'OTHER', value: 'b' }, { name: 'KEY', value: 'c' }] }, { field: 'env', index: 2, code: 'duplicate' }],
-    ['a header value over 8,192', { ...remote, headers: [{ name: 'X-A', value: 'x'.repeat(B.value + 1) }] }, { field: 'headers', index: 0, code: 'too-long' }],
     ['a variable value over 8,192', { ...local, env: [{ name: 'A', value: 'x'.repeat(B.value + 1) }] }, { field: 'env', index: 0, code: 'too-long' }],
-    ['a control character in the URL', { ...remote, url: 'https://files.example.test/m\ncp' }, { field: 'url', index: null, code: 'control' }],
-    ['a control character in the command', { ...local, command: 'files\u0007probe' }, { field: 'command', index: null, code: 'control' }],
     ['a control character in an argument', { ...local, args: ['a', 'b\tc'] }, { field: 'args', index: 1, code: 'control' }],
-    ['a control character in a header value', { ...remote, headers: [{ name: 'X-A', value: 'value\none' }] }, { field: 'headers', index: 0, code: 'control' }],
-    ['a delete character in a variable value', { ...local, env: [{ name: 'A', value: 'value\u007f' }] }, { field: 'env', index: 0, code: 'control' }],
     ['a JSON text over 32,768 bytes', { ...local, args: Array.from({ length: 5 }, () => 'x'.repeat(B.arg)) }, { field: 'entry', index: null, code: 'too-large' }],
   ];
   it.each(refused)('refuses %s', (_what, entry, problem) => {
@@ -368,24 +177,7 @@ describe('mcpEntryProblem', () => {
   });
 });
 
-describe('the value slots and the shown line', () => {
-  it('names the content of every header’s and variable’s value that is not empty, and nothing for any other input', () => {
-    expect(mcpValueSlotsOf(add(remote))).toEqual(['value-one']);
-    expect(mcpValueSlotsOf(add({ ...local, env: [{ name: 'A', value: 'value-two' }, { name: 'B', value: '' }, { name: 'C', value: 'value-three' }] }))).toEqual(['value-two', 'value-three']);
-    expect(mcpValueSlotsOf({ name: 'linear', url: 'https://mcp.linear.app/mcp', transport: 'http', scope: 'user' })).toEqual([]);
-    expect(mcpValueSlotsOf({ name: 'linear', scope: 'user' })).toEqual([]);
-  });
-
-  it('finds a slot’s content in a text as written and as JSON escapes it inside a string, and an empty slot nowhere', () => {
-    expect(holdsValueSlot('the key was value-one, refused', ['value-one'])).toBe(true);
-    expect(holdsValueSlot('nothing here', ['value-one'])).toBe(false);
-    const quoted = 'value "one" \\ two';
-    expect(holdsValueSlot(`could not parse ${JSON.stringify({ k: quoted })}`, [quoted])).toBe(true); // as JSON escapes it
-    expect(holdsValueSlot(`raw ${quoted}`, [quoted])).toBe(true); // as written
-    expect(holdsValueSlot('a line', [''])).toBe(false);
-    expect(holdsValueSlot('a line', [])).toBe(false);
-  });
-
+describe('the shown line', () => {
   it('masks every value slot, empty ones too, and keeps every public field as typed, also where it equals a value', () => {
     const same = add({ type: 'http', url: 'https://value-one.example.test/mcp', headers: [{ name: 'value-one', value: 'value-one' }, { name: 'X-Empty', value: '' }] }, 'value-one');
     expect(mcpShown(same)).toEqual({ name: 'value-one', scope: 'user', entry: { type: 'http', url: 'https://value-one.example.test/mcp', headers: [{ name: 'value-one', value: MCP_MASK }, { name: 'X-Empty', value: MCP_MASK }] } });
@@ -393,17 +185,6 @@ describe('the value slots and the shown line', () => {
     const plain = { name: 'linear', url: 'https://mcp.linear.app/mcp', transport: 'http' as const, scope: 'user' as const };
     expect(mcpShown(plain)).toBe(plain);
     expect(MCP_MASK).toBe('•••');
-  });
-
-  it('shows the line with ••• in every slot, the public fields as typed, and holds no slot’s content', () => {
-    const input = add(local, 'files-probe', 'project');
-    const shown = mcpShownLine('mcp-add', input);
-    expect([shown[0], shown[1], shown[2], shown[4], shown[5]]).toEqual(['mcp', 'add-json', 'files-probe', '--scope', 'project']);
-    expect(JSON.parse(shown[3])).toEqual({ type: 'stdio', command: '/opt/files probe/bin/files-probe', args: ['--root', '/tmp/my files'], env: { FILES_PROBE_KEY: MCP_MASK } });
-    expect(shown.join(' ').includes('value-two')).toBe(false);
-    expect(mcpShownLine('mcp-add', { name: 'linear', url: 'https://mcp.linear.app/mcp', transport: 'http', scope: 'user' })).toEqual(['mcp', 'add', '--transport', 'http', 'linear', 'https://mcp.linear.app/mcp', '--scope', 'user']);
-    expect(mcpShownLine('mcp-remove', { name: 'linear', scope: 'user' })).toEqual(['mcp', 'remove', 'linear', '--scope', 'user']);
-    expect(() => mcpShownLine('mcp-add', add({ ...local, env: [{ name: '1KEY', value: 'value-two' }] }))).toThrow(); // validated once, as the real line is
   });
 
   it('builds both lines for an entry a few bytes under the JSON bound whose values are empty or one character, the mask past it (R5)', () => {

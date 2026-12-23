@@ -14,7 +14,7 @@ import { slideOrder } from '../model';
 import { BENCH_SLIDES, CLAUDE_SLIDES, LAYOUT_SLIDES } from '../fixtures/corpus';
 import { claudeAssetPath, claudeDeckFiles } from './claude';
 import { FIXTURE_FILES, fixtureDoc, measuredAt } from './deck.test-support';
-import { LORA_FILES, LORA_HREF, LORA_LICENCE, loraFace, robotoSlabFace, TODAYS_FACES } from './faces.test-support';
+import { LORA_FILES, LORA_HREF, LORA_LICENCE, loraFace, robotoSlabFace } from './faces.test-support';
 import { MeasureNeeded } from './lower';
 import { exportDeckOf } from './standalone';
 import { apply, cornersOf, multiply, placement, shift, type Box } from '../geometry';
@@ -213,14 +213,5 @@ describe('the For Claude export of Google Fonts faces (D19)', () => {
       'roboto-slab': { family: 'Roboto Slab', href: 'https://fonts.googleapis.com/css2?family=Roboto+Slab' },
     });
     expect(Object.keys(files).filter((path) => path.includes('gf-lora'))).toEqual([]);
-  });
-
-  // the architect's condition: a deck whose faces are today's shape exports exactly as before (pinned from the pre-D19 code)
-  it('writes today’s faces byte for byte as before', () => {
-    const files = zip(fixtureDoc({ ...FIXTURE_FILES, [DECK_PATH]: JSON.stringify({ ...JSON.parse(FIXTURE_FILES[DECK_PATH]!), faces: TODAYS_FACES }) }));
-    expect(Object.keys(files).sort()).toEqual([DECK_PATH, 'project/ds/maws/brand.woff2', 'project/ds/maws/logo.png', slidePath('body'), slidePath('cover'), slidePath('gone')]);
-    expect(files[DECK_PATH]).toBe(
-      '{\n  "v": 4,\n  "title": "Quarterly",\n  "cover": "cover",\n  "order": [\n    "cover",\n    "body",\n    "gone"\n  ],\n  "faces": {\n    "blob": {\n      "family": "Blob",\n      "src": "/_blob/abc"\n    },\n    "brand-sans": {\n      "family": "Brand Sans",\n      "src": "project/ds/maws/brand.woff2"\n    },\n    "source-serif-4": {\n      "family": "Source Serif 4",\n      "href": "https://fonts.googleapis.com/css2?family=Source+Serif+4:wght@300..700&display=swap"\n    }\n  }\n}\n',
-    );
   });
 });

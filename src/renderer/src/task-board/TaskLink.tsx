@@ -39,7 +39,7 @@ import type { TaskBoardHost } from './host';
 import { LinkedCopy } from './LinkedCopy';
 
 interface LinkScope {
-  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'writerHere'>;
+  host: Pick<TaskBoardHost, 'openLink' | 'openPath' | 'pathClosed' | 'writerHere'>;
   session: string; // the engine session that wrote the words, as the task records it
   files: readonly BoardFile[];
   fileHost: AttachedFileHost | null;
@@ -60,9 +60,9 @@ export interface TaskLinksProps extends LinkScope {
 
 /** The scope of a task's words' links: the surface's host, the session that wrote the words, and the files and linked copies a link may name (the words' own). */
 export function TaskLinks({ host, session, files, fileHost, links = NO_LINKS, copyHost = null, children }: TaskLinksProps) {
-  const { openLink, openPath, writerHere } = host;
+  const { openLink, openPath, pathClosed, writerHere } = host;
   const here = writerHere?.(session) ?? true;
-  const scope = useMemo(() => ({ host: { openLink, openPath }, session, files, fileHost, links, copyHost, here }), [openLink, openPath, session, files, fileHost, links, copyHost, here]);
+  const scope = useMemo(() => ({ host: { openLink, openPath, pathClosed }, session, files, fileHost, links, copyHost, here }), [openLink, openPath, pathClosed, session, files, fileHost, links, copyHost, here]);
   const actions = useMemo(
     () => (openPath === undefined ? undefined : { openFile: (path: string, line?: number, _session?: unknown, options?: { main?: boolean }) => openPath(path, line, session, options) }),
     [openPath, session],
@@ -131,7 +131,7 @@ export function TaskLink({ href, children }: ComponentProps<'a'> & ExtraProps): 
         </>
       );
     }
-    if (scope?.host.openPath === undefined) return <Refused title={W.opensInApp}>{children}</Refused>;
+    if (scope?.host.openPath === undefined) return <Refused title={scope?.host.pathClosed ?? W.opensInApp}>{children}</Refused>;
     if (!opens) return <Refused title={W.sessionNotHere}>{children}</Refused>;
     return <TranscriptLink href={href}>{children}</TranscriptLink>;
   }

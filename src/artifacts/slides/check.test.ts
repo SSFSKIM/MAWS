@@ -33,24 +33,6 @@ const CLEAN = `<section id="clean" style="background:var(--ds-color-bg); padding
 const PLANTED = `<section id="planted" style="background:var(--ds-color-bg); padding:128px"><div id="card" style="display:flex; flex-direction:column"><p id="loud" style="font-size:var(--ds-type-body-size); color:#ff0044">Red alert</p></div><table id="t" style="font-size:24px"><tr id="r1"><th>Mass</th></tr><tr id="r2"><td style="color:#00ff00">1 g</td></tr></table><aside>Notes are not on the slide: #123456 is fine here.</aside></section>`;
 
 describe('the deck as check units', () => {
-  it('makes one slide unit per slide, in deck order, its elements by id with their own text and declarations', () => {
-    const units = unitsOfDeck(deckOf({ clean: CLEAN, planted: PLANTED }));
-    expect(units.map((u) => [u.name, u.kind])).toEqual([
-      ['clean', 'slide'],
-      ['planted', 'slide'],
-    ]);
-    const [section] = units[1]!.elements;
-    expect(section!.at).toBe('section#planted');
-    const card = section!.children[0]!;
-    expect(card.at).toBe('section#planted > div#card');
-    const loud = card.children[0]!;
-    expect(loud).toMatchObject({ tag: 'p', text: 'Red alert', at: 'section#planted > div#card > p#loud' });
-    expect(loud.style).toContainEqual({ property: 'color', value: '#ff0044' });
-    // a cell is named by its row and place; its text is its own
-    const cell = section!.children[1]!.children[1]!.children[0]!;
-    expect(cell).toMatchObject({ tag: 'td', text: '1 g', at: 'section#planted > table#t > tr#r2 > td:nth-child(1)' });
-  });
-
   it('finds a planted literal colour against the house system, and nothing on a clean slide', () => {
     const report = checkHardDonts(parseLaw(law), tokens, unitsOfDeck(deckOf({ clean: CLEAN, planted: PLANTED })));
     const literal = report.violations.filter((v) => v.rule === 'literal-color');

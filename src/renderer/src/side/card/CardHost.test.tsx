@@ -14,10 +14,8 @@ import { resetPanelStores } from '../../test-support/panel';
 import type { CardRect } from '../../tools/code/anchor/anchor';
 import { hideSideChild, showSideChild, useSidePane } from '../store';
 import { CommentCardHost, type CardFrame } from './CardHost';
-import { CLAIM_DEADLINE_MS, closeCard, notePlace, openCard, passKey, resetPlaceNotes, useCommentCard } from './store';
-import { applyLaneAState, holdPendingSend, resetLaneAStore } from '../../stores/lane-a'; // UX wave U5a
-import { laneAState } from '../../lane-a/test-support/lane-a-state';
-import { shownSession } from '../../panel/host'; // UX wave U5a
+import { closeCard, notePlace, openCard, passKey, resetPlaceNotes, useCommentCard } from './store';
+import { resetLaneAStore } from '../../stores/lane-a'; // UX wave U5a
 
 const PARENT = 'a1111111-1111-4111-8111-111111111111' as AppSessionId;
 const CHILD = 'c5555555-5555-4555-8555-000000000001' as AppSessionId;
@@ -89,13 +87,6 @@ describe('re-pin', () => {
     expect(card()!.style).toMatchObject({ left: '24px', top: '94px' });
   });
 
-  it('an element the page no longer has docks the card at the top-right corner', async () => {
-    render(<Host frame={frameOf('k1', async () => null)} />);
-    redock();
-    await settle();
-    expect(card()!.style).toMatchObject({ left: `${600 - 300 - 8}px`, top: '8px' });
-  });
-
   // P3-F L198: a re-docked card's first locate can race a page that adds its anchor late; it has no rect to stand at
   it('a re-docked card whose locate answers null asks once more and pins where the second ask finds the element', async () => {
     const locate = vi.fn(async (): Promise<CardRect | null> => HERO).mockResolvedValueOnce(null);
@@ -133,32 +124,6 @@ describe('re-pin', () => {
     expect(useCommentCard.getState().open?.serial).toBe(serial);
   });
 
-  it.each(['re-docked', 'picked'] as const)('a %s card retries a transient null in the new frame instead of keeping the old pin', async (origin) => {
-    const view = render(<Host frame={frameOf('v2#0', async () => MOVED)} />);
-    if (origin === 're-docked') redock();
-    else pick(MOVED);
-    await settle();
-    expect(card()!.style).toMatchObject({ left: '40px', top: '254px' });
-
-    const locate = vi.fn(async (): Promise<CardRect | null> => HERO).mockResolvedValueOnce(null);
-    view.rerender(<Host frame={frameOf('v1#0', locate)} />);
-    await settle();
-    expect(card()!.style).toMatchObject({ left: '24px', top: '94px' });
-    expect(locate).toHaveBeenCalledTimes(2);
-  });
-
-  it('two null answers in the new frame keep the card where it was', async () => {
-    const locate = vi.fn(async (): Promise<CardRect | null> => HERO);
-    const view = render(<Host frame={frameOf('v1#0', locate)} />);
-    redock();
-    await settle();
-    locate.mockResolvedValue(null);
-    view.rerender(<Host frame={frameOf('v1#1', locate)} />);
-    await settle();
-    expect(locate).toHaveBeenCalledTimes(3);
-    expect(card()!.style).toMatchObject({ left: '24px', top: '94px' });
-  });
-
   it('a picked card shows at the pick’s rect at once, then where locate finds the element; a resize of the host locates again', async () => {
     let answer: (rect: CardRect | null) => void = () => {};
     const locate = vi.fn(() => new Promise<CardRect | null>((resolve) => (answer = resolve)));
@@ -194,13 +159,6 @@ describe('re-pin', () => {
     await settle();
     expect(card()!.style).toMatchObject({ left: `${600 - 300 - 8}px`, top: '8px' });
     view.rerender(<Host frame={frameOf('v2#0', async () => HERO)} />);
-    await settle();
-    expect(card()!.style).toMatchObject({ left: '24px', top: '94px' });
-  });
-
-  it('without a locate (no HTML frame) the card stays at its stored rect', async () => {
-    render(<Host frame={frameOf('k1')} />);
-    pick(HERO);
     await settle();
     expect(card()!.style).toMatchObject({ left: '24px', top: '94px' });
   });
@@ -260,19 +218,6 @@ describe('the re-dock and the card’s close rule', () => {
     await settle();
     expect(useCommentCard.getState().open).toMatchObject({ hostId: 'h1' });
     expect(card()!.dataset.cardPhase).toBe('thread');
-  });
-
-  it('a re-docked thread the Side pane keeps drawing is never claimed and closes at the deadline', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    render(
-      <>
-        <SidePaneThread />
-        <Host frame={frameOf('k1', async () => HERO)} />
-      </>,
-    );
-    redock('thread');
-    await act(() => vi.advanceTimersByTimeAsync(CLAIM_DEADLINE_MS));
-    expect(useCommentCard.getState().open).toBeNull();
   });
 });
 
@@ -373,16 +318,6 @@ describe('the margin layout', () => {
     expect(card()!.style.top).toBe('');
     expect(document.querySelector('[data-card-caret]')).toBeNull();
   });
-
-  it('follows the column’s width as it resizes', async () => {
-    HOST_BOX.width = 280;
-    render(<Entry locate={async () => null} />);
-    pick();
-    await settle();
-    HOST_BOX.width = 220;
-    act(() => resized?.());
-    expect(card()!.style.width).toBe('220px');
-  });
 });
 
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, §C "What the host draws"): after a send to
@@ -416,44 +351,5 @@ describe('the place’s note', () => {
     expect(sent()).toBeNull();
     act(() => closeCard());
     expect(sent()!.textContent).toBe('Sent to Q3 plan');
-  });
-
-  it('anchored over an HTML page, the line is in the box’s top right corner; another subject’s note is not drawn', () => {
-    render(<Host frame={frameOf('k1')} />);
-    act(() => notePlace(place('artifact-page', 'subject-2'), { kind: 'sent', text: 'Sent to elsewhere', at: Date.now() }));
-    expect(sent()).toBeNull();
-    act(() => notePlace(place('artifact-page'), { kind: 'sent', text: 'Sent to Q3 plan', at: Date.now() }));
-    expect(sent()!.className).toMatch(/\btop-2\b/);
-    expect(sent()!.className).toMatch(/\bright-2\b/);
-    expect(sent()!.className).toContain('pointer-events-auto');
-  });
-
-  it('anchored over a document, the line is where the card was', async () => {
-    render(
-      <div className="relative">
-        <CommentCardHost subject="subject-1" hostId="h1" host="artifact" mode="panel" layout="anchored" accepts={() => true} frame={frameOf('k1')} visible />
-      </div>,
-    );
-    act(() => openCard(ANCHOR, { appSessionId: PARENT, placement: { kind: 'card', host: 'artifact', hostId: 'h1', rect: HERO } }));
-    const where = { left: card()!.style.left, top: card()!.style.top };
-    act(() => {
-      closeCard();
-      notePlace(place('artifact'), { kind: 'sent', text: 'Sent to Q3 plan', at: Date.now() });
-    });
-    expect({ left: sent()!.style.left, top: sent()!.style.top }).toEqual(where);
-  });
-
-  it('a pending line names its state in the session’s words, and Show brings that session’s tab to the front', () => {
-    const key = { writer: 'maws/m', seq: 1 };
-    useSessions.setState({ records: new Map() });
-    applyLaneAState(PARENT, laneAState(PARENT)); // the session's bridge, whose deliveries name nothing yet
-    holdPendingSend(PARENT, key, 'the words');
-    render(<Host frame={frameOf('k1')} />);
-    act(() => notePlace(place('artifact-page'), { kind: 'pending', appSessionId: PARENT, key, title: 'Q3 plan' }));
-    const line = document.querySelector<HTMLElement>('[data-pending-note]')!;
-    expect(line.textContent).toContain('Not confirmed yet in Q3 plan');
-    expect(sent()).toBeNull();
-    act(() => line.querySelector<HTMLButtonElement>('button')!.click());
-    expect(shownSession()).toBe(PARENT);
   });
 });

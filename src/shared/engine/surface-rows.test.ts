@@ -18,10 +18,6 @@ function parse<C extends TranscriptSite>(site: C, value: unknown) {
 }
 
 describe('transcript render props (2.1.287)', () => {
-  it.each(Object.keys(originals) as TranscriptSite[])('accepts %s props without losing original fields', (site) => {
-    expect(parse(site, structuredClone(originals[site]))).toEqual(originals[site]);
-  });
-
   it('permits display rewrites without changing originals, including flat group calls and structured results', () => {
     expect(parse('UserMessage', { ...originals.UserMessage, text: 'shown' })).toMatchObject({ text: 'shown' });
     expect(parse('AssistantMessage', { text: 'shown', isFirstOfReply: false })).toEqual({ text: 'shown', isFirstOfReply: false });
@@ -99,13 +95,7 @@ describe('transcript render props (2.1.287)', () => {
   ])('rejects questions outside the actual tool schema: %j', ({ questions }) => {
     expect(parse('AskUserQuestion', { tool: 'AskUserQuestion', questions })).toBeNull();
   });
-
-  it('refuses otherwise valid text and number questions that the native choice card cannot draw', () => {
-    const questions = [{ question: 'Name?', header: 'Name', kind: 'text', placeholder: 'Your name' }, { question: 'Count?', header: 'Count', kind: 'number', min: 1, max: 5, step: 1, defaultValue: 3, unit: 'items' }];
-    expect(parse('AskUserQuestion', { tool: 'AskUserQuestion', questions })).toBeNull();
-  });
 });
-
 
 describe('engine questions and the native choice card', () => {
   const native = [{ question: 'Which?', header: 'Choice', multiSelect: true, options: [

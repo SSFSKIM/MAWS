@@ -137,11 +137,6 @@ export function prHead(branch: string, repository: string, pushUrls: readonly st
   return `${named[0].owner}:${branch}`;
 }
 
-// The pull request `gh pr create` printed.
-export function prUrlOf(stdout: string): string | null {
-  return /https?:\/\/\S+?\/pull\/\d+/.exec(stdout)?.[0] ?? null;
-}
-
 export async function planPush(sources: PlanSources, { remote: asked }: Pick<ScmPushPlanInput, 'remote'>): Promise<PlanDraft | ScmRefusal> {
   if (asked !== undefined && asked.includes('\0')) throw new Error('a remote name cannot hold a NUL character');
   const status = await gate(sources);

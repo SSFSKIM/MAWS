@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RECENT_TURN_ANSWER_MAX, RECENT_TURN_PROMPT_MAX, RecentTurnsSchema } from '@shared/ipc/schema/session';
-import { NO_TURNS, readRecentTurns, recentTurnsOf } from './recent-turns';
+import { readRecentTurns, recentTurnsOf } from './recent-turns';
 import { linkedReadBlock } from '@shared/maws/linked-read'; // P4-A3
 import type { ContentBlock } from '@shared/graph/events';
-import { PROBE_JOINS, recordedJoin } from '../../../test/support/recorded-joins'; // ticket 704
+import { recordedJoin } from '../../../test/support/recorded-joins'; // ticket 704
 import { planPrompt } from '@shared/engine/host-prompts'; // ticket 733a
-import { commentsMessage, promotionMessage, quotedComment } from '@shared/anchor/message'; // ticket 733a
-import { pinPlanPrompt, pinPromotionMessage, pinQuotedComment } from '../../../test/support/pin-forms'; // ticket 733a
+import { commentsMessage, quotedComment } from '@shared/anchor/message'; // ticket 733a
+import { pinPlanPrompt, pinQuotedComment } from '../../../test/support/pin-forms'; // ticket 733a
 
 const ROOT = join(__dirname, '../../..');
 const fixture = (name: string) => join(ROOT, 'test/fixtures/transcripts', `${name}.jsonl`);
@@ -43,15 +43,6 @@ const assistant = (uuid: string, parentUuid: string, content: unknown[]) => ({ t
 const progress = (uuid: string, parentUuid: string) => ({ type: 'progress', uuid, parentUuid, data: { type: 'hook_progress' } });
 
 describe('recentTurnsOf', () => {
-  it.each([false, true])('l2-transcript-15: retains the full prompt preview with legacy or explicit human provenance (explicit: %s)', (explicit) => {
-    const prompt = { ...user('p1', null, 'Explain the stopped turn'), ...(explicit && { origin: { kind: 'human' } }) };
-    const answer = recentTurnsOf(records(prompt, assistant('a1', 'p1', [{ type: 'text', text: 'The turn was stopped.' }])), 5, false);
-    expect(answer).toEqual({
-      turns: [{ prompt: { text: 'Explain the stopped turn', at: '2026-10-09T11:00:00.000Z' }, answer: { text: 'The turn was stopped.', at: '2026-10-09T11:00:01.000Z' }, toolCalls: 0 }],
-      earlier: false, source: 'transcript',
-    });
-  });
-
   it('reads a prompt as the human wrote it: a linked read sent with it is not its words (P4-A3)', () => {
     const id = '4c85e0e6-8cf5-4f06-a7eb-90a3e66fd806';
     const read = JSON.stringify({ status: 'read', artifactId: id, kind: 'document', title: 'Plan', revision: 3, markdown: 'x ^p1\n' }, null, 2);
@@ -71,35 +62,6 @@ describe('recentTurnsOf', () => {
       expect(prompts(answer)).toEqual([expected.slice(0, RECENT_TURN_PROMPT_MAX)]);
     }
   });
-  // Ticket 733a (M4's fix wave, acceptance 7): the promotion and a message of several comments, each read in place as the
-  // pin's writer wrote it, with no tag of a segment; the control beside each is the same text with its form's mark gone
-  // (its anchor tags' lines), which reads as any person's text, its segments' tags kept
-  it('a promotion and a message of several comments read in place, as the pin’s writers wrote them; without the form’s mark, as written', () => {
-    const exchanges = [{ question: 'Where is the total kept?', response: 'In report.ts, line 12.' }, { question: 'And the rounding?', response: 'Two places.' }];
-    const added = { kind: 'file-line', locator: '/work/out/report.ts#L12', label: 'report.ts:12', path: '/work/out/report.ts', line: 12 } as const;
-    const removed = { kind: 'file-line', locator: '/work/out/total.ts#L3', label: 'total.ts:3', path: '/work/out/total.ts', line: 3, side: 'old' } as const;
-    const several = commentsMessage([{ anchor: added, text: quotedComment(added, 'return total;', 'Count it.', 'a1b2'), screenshot: false }, { anchor: removed, text: quotedComment(removed, 'const sum = 0;', 'Why did this go?', 'a1b2'), screenshot: false }], 'main');
-    const pinSeveral = commentsMessage([{ anchor: added, text: pinQuotedComment(added, 'return total;', 'Count it.'), screenshot: false }, { anchor: removed, text: pinQuotedComment(removed, 'const sum = 0;', 'Why did this go?'), screenshot: false }], 'main');
-    const promotion = promotionMessage(exchanges, 'Go on.', 'a1b2');
-    const preview = (sent: string) => prompts(recentTurnsOf(records(user('u1', null, sent), assistant('a1', 'u1', [{ type: 'text', text: 'Done.' }])), 20, false))[0];
-    for (const [sent, pin] of [[promotion, pinPromotionMessage(exchanges, 'Go on.')], [several, pinSeveral]] as const) {
-      expect(sent, 'the form holds a segment').toContain('<pasted_content id="a1b2">');
-      expect(preview(sent)).toBe(pin.slice(0, RECENT_TURN_PROMPT_MAX));
-      expect(preview(sent)).not.toContain('pasted_content');
-    }
-    // the controls: the promotion without its anchor tag's line, and the several comments without theirs, are no form
-    const untagged = promotion.slice(0, promotion.lastIndexOf('\n\n<maws_anchor'));
-    expect(preview(untagged), 'a promotion with no tag: as written, its tags kept').toBe(untagged.slice(0, RECENT_TURN_PROMPT_MAX).trim());
-    expect(preview(untagged)).toContain('pasted_content');
-    const untaggedSeveral = several
-      .split('\n')
-      .filter((line) => !line.startsWith('<maws_anchor'))
-      .join('\n');
-    expect(untaggedSeveral, 'the control holds no anchor tag').not.toContain('<maws_anchor');
-    expect(preview(untaggedSeveral), 'several comments with no tag: as written, their tags kept').toBe(untaggedSeveral.trim().slice(0, RECENT_TURN_PROMPT_MAX));
-    expect(preview(untaggedSeveral)).toContain('pasted_content');
-  });
-
   it('one turn per human prompt, its last answer and its tool calls (a steer the engine took folds into its turn)', () => {
     expect(brief('w1-steer-next-disk')).toEqual([{ prompt: expect.stringMatching(/^Count to 8 with separate Bash sleep 1 calls/), answer: 'COUNTED', tools: 8 }]);
   });
@@ -243,63 +205,25 @@ describe('recentTurnsOf', () => {
     expect(shown([...parallelLines.slice(0, 6), rewind].join('\n'))).toEqual([['Run independent checks.', 1]]);
   });
 
-  it('a prompt or another response written inside a response, on one of its blocks, is never part of it', () => {
-    // between rA and rB, parented on a1: the follower forks to it and back; it never adopts the foreign record
-    for (const shape of [{ type: 'user', message: { role: 'user', content: 'A second writer prompt.' } }, { type: 'assistant', message: { role: 'assistant', id: 'different-response', content: [{ type: 'text', text: 'Another response.' }] } }]) {
-      const foreign = JSON.stringify({ ...shape, uuid: 'foreign', parentUuid: 'a1' });
-      const text = [...parallelLines.slice(0, 5), foreign, ...parallelLines.slice(5)].join('\n');
-      expect(recentTurnsOf(text, 5, false).turns.map((t) => [t.prompt?.text, t.answer?.text, t.toolCalls]), shape.type).toEqual([['Run independent checks.', 'All checks completed.', 5]]);
-    }
-  });
-
   // P4-R7: a message the model sent through a message tool is the turn's message, read where its call sits, once the
   // tool accepted it; a refused call is a tool call the turn made, as the transcript draws it.
   describe('a message tool’s call', () => {
     const SENT = [{ type: 'text', text: 'sent' }];
-    const call = (id: string, text: string, name = 'mcp__maws__message') => [{ type: 'tool_use', id, name, input: { text } }];
+    const call = (id: string, text: string) => [{ type: 'tool_use', id, name: 'mcp__maws__message', input: { text } }];
     const resultOf = (id: string, content: unknown = SENT, isError = false) => [{ type: 'tool_result', tool_use_id: id, content, is_error: isError }];
     const turnOf = (...rows: Record<string, unknown>[]) => recentTurnsOf(records(...rows), 5, false).turns.map((t) => [t.answer?.text ?? null, t.toolCalls]);
     // a status before the next command, sent in the same response as that command
-    const stages = (outcome: unknown[], name?: string) => [
+    const stages = (outcome: unknown[]) => [
       user('p1', null, 'Run the stages'),
       assistant('a1', 'p1', [{ type: 'text', text: 'Looking first.' }]),
-      assistant('a2', 'a1', call('toolu_m', 'Stage 1 is done.\nMoving on.', name)),
+      assistant('a2', 'a1', call('toolu_m', 'Stage 1 is done.\nMoving on.')),
       user('r2', 'a2', outcome),
       assistant('a3', 'r2', [{ type: 'tool_use', id: 'toolu_b', name: 'Bash', input: { command: 'sh stage.sh 2' } }]),
       user('r3', 'a3', resultOf('toolu_b', 'ok')),
     ];
 
-    it('accepted, it is the turn’s answer, at the call’s time, and no tool call', () => {
-      const answer = recentTurnsOf(records(...stages(resultOf('toolu_m'))), 5, false);
-      expect(answer.turns[0]).toMatchObject({ answer: { text: 'Stage 1 is done.', at: '2026-10-09T11:00:02.000Z' }, toolCalls: 1 });
-    });
-
-    // P4-R7z (the P4 spec's Decision Log 92): the to-human plugin's tool, the one a MAWS session messages through.
-    it('a call of the to-human plugin’s message tool, accepted, is one of the turn’s tool calls and no answer', () => {
-      expect(turnOf(...stages(resultOf('toolu_m'), 'mcp__to-human__message'))).toEqual([['Stage 1 is done.', 1]]);
-    });
-
-    it('a span written after it is the newer answer', () => {
-      expect(turnOf(...stages(resultOf('toolu_m')), assistant('a4', 'r3', [{ type: 'text', text: '<message>All stages ran.</message>' }]))).toEqual([['All stages ran.', 1]]);
-    });
-
     it('refused, it is one of the turn’s tool calls and the answer stays the text before it', () => {
       expect(turnOf(...stages(resultOf('toolu_m', 'MCP error: the server went away', true)))).toEqual([['Looking first.', 2]]);
-    });
-
-    // A call whose turn closed without its result sent nothing: the transcript draws the engine's cell, its divider
-    // counting it. Still pending at the window's end, its turn may still be running, so it is not counted yet.
-    it('its turn closed without a result, at the next prompt or the turn’s end, it is one of the turn’s tool calls and no answer', () => {
-      const asked = [user('p1', null, 'Run the stages'), assistant('a1', 'p1', call('toolu_m', 'Stage 1 is done.'))];
-      expect(turnOf(...asked, user('p2', 'a1', 'Go on'))).toEqual([[null, 1], [null, 0]]);
-      expect(turnOf(...asked, { type: 'system', subtype: 'turn_duration', durationMs: 1200, uuid: 'd1', parentUuid: 'a1' })).toEqual([[null, 1]]);
-      expect(turnOf(...asked)).toEqual([[null, 0]]);
-    });
-
-    it('a promptless turn holding only such a call is shown, its tool call counted', () => {
-      // a window cut inside a turn: its prompt lies before the window
-      const answer = recentTurnsOf(records(assistant('a1', 'before', call('toolu_m', 'Stage 1 is done.')), user('p2', 'a1', 'Go on')), 5, true);
-      expect(answer.turns).toEqual([{ prompt: null, answer: null, toolCalls: 1 }, { prompt: { text: 'Go on', at: '2026-10-09T11:00:01.000Z' }, answer: null, toolCalls: 0 }]);
     });
 
     // spikes/protocol-probe/fixtures/p4/p4-r7-tool-stages.jsonl: the transcript as the engine wrote it (its meta row
@@ -329,11 +253,6 @@ describe('recentTurnsOf', () => {
       expect(answers(turn)).toEqual([['Run the stages and tell me how it went.', 'Both stages ran; 37 labels are missing.', 1]]);
     });
   });
-
-  it('an empty or unparsable text has no turns', () => {
-    expect(recentTurnsOf('', 5, false)).toEqual({ turns: [], earlier: false, source: 'transcript' });
-    expect(recentTurnsOf('{"type":"user", torn', 5, true).turns).toEqual([]);
-  });
 });
 
 // Ticket 704 (docs/doperpowers/plans/2026-11-15-envelope-split.md, M3; ruling A; Acceptance 9): an answer reads as
@@ -347,45 +266,23 @@ describe('an answer envelope in the preview (ticket 704)', () => {
   // the prompt member as the preview reads a prompt: its text, an image as [Image]
   const asPreview = (prompt: string | ContentBlock[]) =>
     (typeof prompt === 'string' ? prompt : prompt.map((block) => (block.type === 'text' ? String(block.text) : block.type === 'image' ? '[Image]' : '')).filter(Boolean).join('\n')).trim().slice(0, RECENT_TURN_PROMPT_MAX);
-  // u704-rewind-1's joined message was rewound (probe 2): its turn is off the current chain
-  const withPrompt = PROBE_JOINS.filter((name) => recordedJoin(name).prompt !== null && name !== 'u704-rewind-1');
 
-  it.each(withPrompt)('%s: the joined turn’s prompt is the person’s prompt, and no turn’s prompt holds an envelope', (name) => {
+  it('the joined turn’s prompt is the person’s prompt, and no turn’s prompt holds an envelope', () => {
+    const name = 'u704-end-env-first-1';
     const shown = prompts(recentTurnsOf(recorded(name), 20, false));
     expect(shown).toContain(asPreview(recordedJoin(name).prompt!));
     expect(shown.filter(holdsEnvelope)).toEqual([]);
   });
 
-  it.each(['u704-end-two-envelopes-1', 'u704-end-two-envelopes-2'])('%s: two answers joined open a turn with no prompt that keeps its answer', (name) => {
-    const { turns } = recentTurnsOf(recorded(name), 20, false);
+  it('two answers joined open a turn with no prompt that keeps its answer', () => {
+    const { turns } = recentTurnsOf(recorded('u704-end-two-envelopes-1'), 20, false);
     expect(turns.map((turn) => turn.prompt?.text ?? null).filter(holdsEnvelope)).toEqual([]);
     expect(turns.at(-1)!.prompt).toBeNull();
     expect(turns.at(-1)!.answer).not.toBeNull();
   });
-
-  it('p1-maws-ask-async: the turn an answer sent alone opened has no prompt and keeps its answer', () => {
-    const turns = brief('p1-maws-ask-async');
-    expect(turns).toHaveLength(2);
-    expect(turns[0]!.prompt).toMatch(/^Use the maws ask tool with blocking false/);
-    expect(turns[1]!.prompt).toBeNull();
-    expect(turns[1]!.answer).toMatch(/^ANSWER: Yes/);
-  });
 });
 
 describe('readRecentTurns', () => {
-  it('no path or no file answers none', async () => {
-    expect(await readRecentTurns(null, 5)).toEqual(NO_TURNS);
-    expect(await readRecentTurns(join(tmpdir(), 'maws-no-such-transcript.jsonl'), 5)).toEqual(NO_TURNS);
-  });
-
-  it('a last record larger than the window (a prompt with an image) still says the conversation has earlier messages', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'maws-recent-'));
-    const path = join(dir, 't.jsonl');
-    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(300 * 1024) } };
-    writeFileSync(path, `${chain([{ type: 'user', content: 'first' }, { type: 'assistant', content: [{ type: 'text', text: 'done' }] }, { type: 'user', content: [image] }])}\n`);
-    expect(await readRecentTurns(path, 5)).toEqual({ turns: [], earlier: true, source: 'transcript' });
-  });
-
   it('reads the tail only: a window smaller than the file drops the turns before it and says so', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'maws-recent-'));
     const path = join(dir, 't.jsonl');

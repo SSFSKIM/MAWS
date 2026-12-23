@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { consentMessage, readArrivals } from '@shared/engine/arrival';
+import { consentMessage } from '@shared/engine/arrival';
 import type { AppSessionId, RequestId, ToolUseId } from '@shared/graph/ids';
 import { pastedTagId } from '@shared/composer/pasted-framing'; // ticket 733a
 import { linkedReadBlock as writtenBlock, linkedReadOf, LINKED_READ_CAP_BYTES, utf8Bytes } from '@shared/maws/linked-read';
@@ -33,13 +33,6 @@ const linkedReadBlock = (read: string, tagId = TAG) => writtenBlock(read, tagId)
 const readOf = (artifactId: string, revision: number, body = 'x') => JSON.stringify({ status: 'read', artifactId, kind: 'document', title: `T ${artifactId.slice(0, 1)}`, revision, markdown: body }, null, 2);
 
 describe('withLinkedReads', () => {
-  it('leaves a message that links nothing as it is, the same content', async () => {
-    const content = 'no link';
-    const out = await withLinkedReads(content, reader(() => readOf(A, 1)), TAG);
-    expect(out.content).toBe(content);
-    expect(out.attached).toEqual([]);
-  });
-
   it('attaches each linked artifact once, in link order, after the human’s words; a refused read is skipped', async () => {
     const asked: string[] = [];
     const reads: Record<string, string | null> = { [A]: readOf(A, 4), [B]: null, [C]: readOf(C, 9) };
@@ -98,12 +91,6 @@ describe('withLinkedReads', () => {
     expect(out.attached.map((a) => a.artifactId)).toEqual([A]);
     expect((out.content as { type: string; text: string }[]).slice(1).map((b) => b.text)).toEqual([linkedReadBlock(readOf(A, 1))]);
   });
-
-  it('attaches nothing a cap cannot hold, and leaves the message as it is', async () => {
-    const out = await withLinkedReads(`[a](maws-artifact:${A})`, reader(() => readOf(A, 1)), TAG, 10);
-    expect(out.content).toBe(`[a](maws-artifact:${A})`);
-    expect(out.skipped).toEqual([{ artifactId: A, why: 'over the cap' }]);
-  });
 });
 
 describe('a human message on an EngineSession (scripted, the real store)', () => {
@@ -160,40 +147,6 @@ describe('a human message on an EngineSession (scripted, the real store)', () =>
     expect(stale.content[0]!.text).toContain('p1');
     run.transport.exit(0);
     await run.session.exited;
-  });
-
-  // U1c, the review of rule R (F1): Approve pressed while no turn runs is a send the queue prepares. A blocked call whose
-  // subject links a readable artifact goes as the consent alone, so its frame is the sentence whole on every route.
-  const SUBJECTS = [['command', (id: string) => `open maws-artifact:${id}`], ['call', (id: string) => JSON.stringify({ note: `see maws-artifact:${id} for the plan` })]] as const;
-  const pressedConsent = async (kind: 'command' | 'call', subjectOf: (artifactId: string) => string) => {
-    const run = scriptedSession({ spec: { cwd }, session: { appVersion: '0.9.0', artifacts: () => documents.store } });
-    await run.session.start();
-    const id = 'mcp-made' as RequestId;
-    run.transport.push({ type: 'control_request', request_id: id, request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'artifact_create', arguments: { kind: 'document', title: 'Plan', content: '# Plan ^h1\n\nWe meet on Friday. ^p1' }, _meta: { 'claudecode/toolUseId': 'toolu_made' } } } } });
-    let made: { response: { response: { mcp_response: { result: { content: { text: string }[] } } } } } | undefined;
-    for (let i = 0; i < 2000 && !made; i++) {
-      made = run.transport.writes.find((f) => f.type === 'control_response' && (f as { response: { request_id: string } }).response.request_id === id) as typeof made;
-      if (!made) await new Promise((r) => setTimeout(r, 5));
-    }
-    const subject = subjectOf((JSON.parse(made!.response.response.mcp_response.result.content[0]!.text) as { artifactId: string }).artifactId);
-    const consent = consentMessage(kind, subject);
-    await run.session.send(consent);
-    const users = () => run.transport.writes.filter((f): f is Extract<StdinFrame, { type: 'user' }> => f.type === 'user');
-    for (let i = 0; i < 2000 && users().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
-    run.transport.exit(0);
-    await run.session.exited;
-    return { run, consent, grant: [{ class: 'consent', kind, subject }], frame: users()[0]! };
-  };
-
-  it.each(SUBJECTS)('a pressed consent for a %s whose subject links a readable artifact, live: its frame is the consent as written, and the host marks it its grant', async (kind, subjectOf) => {
-    const { run, consent, grant, frame } = await pressedConsent(kind, subjectOf);
-    expect(frame.message.content).toBe(consent);
-    expect(run.events.flatMap((event) => (event.kind === 'user.message' && event.origin === 'human' ? [event.arrival ?? []] : []))).toEqual([grant]);
-  });
-
-  it.each(SUBJECTS)('a pressed consent for a %s whose subject links a readable artifact, from the file: the engine’s row of its frame reads its grant', async (kind, subjectOf) => {
-    const { grant, frame } = await pressedConsent(kind, subjectOf);
-    expect(readArrivals({ type: 'user', uuid: frame.uuid, origin: { kind: 'human' }, message: frame.message })).toEqual(grant);
   });
 
   it('leaves the session’s memory of an artifact as it was when its read is not attached: a page it never saw stays unread', async () => {

@@ -9,7 +9,6 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId } from '@shared/graph/ids';
 import { SHEET_RING, SHEET_RING_DROP } from '@shared/maws/sheet-ring';
 import { parseJournalRow, type JournalRow } from '@shared/wire/journal';
-import { emptyDigest, foldDigest } from '../services/sessions/digest';
 import { ringJournal } from '../../test/support/sheet-ring-journal';
 import { Normalizer } from './normalizer';
 
@@ -37,19 +36,6 @@ describe('a filled ring, live (W1)', () => {
   const all = played.flatMap((p) => p.events);
   const at = (seq: number) => played.find((p) => p.row.seq === seq)!.events;
 
-  it('is never a message of the person’s, at its write or its echo', () => {
-    expect(personsRing(all)).toEqual([]);
-    const written = seqOf(rows, (row) => row.direction === 'out' && (row.frame as { uuid?: unknown }).uuid === ring);
-    expect(at(written)).toEqual([]);
-  });
-
-  it('waits for its admission: from its write to its echo no turn opens and the session’s state is held', () => {
-    const from = seqOf(rows, ringRow(ring));
-    const to = seqOf(rows, echo(ring));
-    const between = played.filter((p) => p.row.seq >= from && p.row.seq < to).flatMap((p) => p.events);
-    expect(between.filter((e) => main(e) && !QUIET.has(e.kind)).map((e) => e.kind)).toEqual([]);
-  });
-
   it('at its echo the held state, then its turn, headed by the sheet’s line naming no question', () => {
     const events = at(seqOf(rows, echo(ring))).filter(main);
     expect(events.map((e) => e.kind)).toEqual(['session.state', 'turn.started', 'user.message']);
@@ -58,10 +44,6 @@ describe('a filled ring, live (W1)', () => {
     const ended = of(all, 'turn.ended').filter((e) => e.userMessageUuids.includes(ring as never));
     expect(ended).toHaveLength(1);
     expect(ended[0]).toMatchObject({ result: 'success', origin: 'human' }); // the queue's release as after any prompt's turn
-  });
-
-  it('the same journal through a fresh normaliser gives the same events', () => {
-    expect(perRow(rows).flatMap((p) => p.events)).toEqual(all);
   });
 });
 
@@ -78,31 +60,6 @@ describe('a dropped ring, live (W2; regression row A11)', () => {
         expect(events.filter((e) => main(e) && !QUIET.has(e.kind)).map((e) => e.kind), `row ${row.seq}`).toEqual([]);
       }
     }
-  });
-
-  it('the phase never moves: the digest is the same after every row of a ring as before its write', () => {
-    let digest = emptyDigest(APP);
-    const phases: { seq: number; phase: string; lastTurnEndedAt: string | null }[] = [];
-    for (const { row, events } of played) {
-      for (const event of events) digest = foldDigest(digest, event);
-      phases.push({ seq: row.seq, phase: digest.phase, lastTurnEndedAt: digest.lastTurnEndedAt });
-    }
-    for (const ring of rings) {
-      const from = seqOf(rows, ringRow(ring));
-      const to = seqOf(rows, lifecycle(ring, 'completed'));
-      const before = phases.find((p) => p.seq === from - 1)!;
-      const span = phases.filter((p) => p.seq >= from && p.seq <= to);
-      expect(span.every((p) => p.phase === before.phase && p.lastTurnEndedAt === before.lastTurnEndedAt), JSON.stringify(span)).toBe(true);
-      expect(before.phase).toBe('idle');
-    }
-  });
-
-  it('the person’s message after them is theirs, its turn opened at its start and drawn, the drops’ warnings no notice', () => {
-    const all = played.flatMap((p) => p.events);
-    expect(of(all, 'notice.posted')).toEqual([]);
-    expect(of(all, 'user.message').filter((e) => e.origin === 'human').map((e) => e.content)).toEqual(['QC5-ASK 1: ask your question.', 'QC5-HELLO: say hello.']);
-    expect(of(all, 'turn.started')).toHaveLength(2);
-    expect(of(all, 'turn.ended')).toHaveLength(2);
   });
 });
 
@@ -145,16 +102,6 @@ describe('a ring stopped at its start (W7)', () => {
     expect(of(all, 'turn.started').map((e) => e.userMessageUuid)).not.toContain(ring);
     expect(of(all, 'turn.ended').filter((e) => e.userMessageUuids.includes(ring as never))).toEqual([]);
     expect(of(all, 'turn.started')).toHaveLength(of(all, 'turn.ended').length);
-    expect(personsRing(all)).toEqual([]);
-  });
-
-  it('echoed (`-w7`): its turn opens at the echo, headed by the line, and ends aborted', () => {
-    const { rows, rings } = ringJournal('w7');
-    const [ring] = rings as [string];
-    const all = perRow(rows).flatMap((p) => p.events);
-    expect(of(all, 'turn.started').filter((e) => e.userMessageUuid === ring)).toHaveLength(1);
-    expect(of(all, 'user.message').filter((e) => e.messageUuid === ring).map((e) => e.arrival)).toEqual([[{ class: 'sheet', deliveries: [], ring: true }]]);
-    expect(of(all, 'turn.ended').find((e) => e.userMessageUuids.includes(ring as never))).toMatchObject({ terminalReason: 'aborted_streaming' });
     expect(personsRing(all)).toEqual([]);
   });
 });

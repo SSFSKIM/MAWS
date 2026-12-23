@@ -1,16 +1,13 @@
 // Fleet View's package drawn from fixtures with a host made for the test (docs/doperpowers/specs/2026-12-06-fleet-view-fv4-
-// fleet-and-inbox-design.md, acceptance 8): the channel list and a channel, a thread opened in place with its acts and an
-// act's states, the picker, Unchanneled, the inbox and a conversation with a reply's fates, a stub and a diagram's fence;
-// one fixture holds a local part beside a store part, whose act goes to its door; and no module of the package imports
-// from `apps/`.
-import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+// fleet-and-inbox-design.md, acceptance 8): a thread opened in place with its acts, the picker, a conversation with a
+// reply's fates, a stub and a diagram's fence; one fixture holds a local part beside a store part, whose act goes to its
+// door. The numbers, the order and where an act stands are the readings' (src/shared/fleet/readings.test.ts).
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FleetPart, FleetPress } from '@shared/fleet/parts';
 import { NOTHING_WAITS } from '@shared/fleet/parts';
 import { answered, channelId, channelRecord, iso, localPart, messageRecord, NOW, press, replyRecord, sessionRecord, storePart, stubRecord, uuid } from '@shared/fleet/test-support/fixtures';
-import { ChannelList, ChannelPage, FleetProvider, Inbox, Picker, UnchanneledPage, type Draft, type FleetData, type FleetHost, type Lead } from '.';
+import { ChannelPage, FleetProvider, Inbox, Picker, type Draft, type FleetData, type FleetHost, type Lead } from '.';
 
 afterEach(cleanup);
 
@@ -94,18 +91,6 @@ function draw(node: React.ReactNode, options: { parts?: FleetPart[]; presses?: F
 }
 
 describe('the fleet', () => {
-  it('lists each channel with its size and what waits in words, Unchanneled, and a Mac behind once', () => {
-    draw(<ChannelList />);
-    const maws = document.querySelector('[data-fleet-channel="MAWS"]')!;
-    expect(maws.textContent).toContain('2 threads');
-    expect(maws.textContent).toContain('2 questions');
-    expect(maws.textContent).toContain('1 message');
-    expect(maws.textContent).toContain('1 task');
-    expect(maws.querySelector('[data-fleet-blocking]')).not.toBeNull();
-    expect(screen.getByText('Unchanneled').parentElement!.textContent).toContain('2 threads');
-    expect(screen.getByText(/^mini · copy from 2h ago$/)).toBeTruthy();
-  });
-
   it('opens a thread in place: its summary, where it runs, and its acts; Retire only once it is stopped', () => {
     const { calls } = draw(<ChannelPage id={C} />);
     const dev = document.querySelector('[data-fleet-thread="channel-dev"]')!;
@@ -122,43 +107,6 @@ describe('the fleet', () => {
     return Promise.resolve().then(() => {
       expect(calls.at(-1)).toBe(`press ${STUDIO} channel ${JSON.stringify({ v: 1, key: uuid(701), act: 'retire', thread: T(1), session: S(1) })} null`);
     });
-  });
-
-  it('draws an act’s states where the acts were: waiting with Cancel, pending, refused in sminos’s words, aged out with the act again', () => {
-    const line = { v: 1, key: uuid(900), act: 'remove', channel: C, thread: T(1), session: S(1) };
-    const pending = { v: 1, key: uuid(900), act: 'remove', verdict: 'pending', channel: C, request: 'f'.repeat(32), words: 'written' };
-    const cases: Array<[FleetPress['standing'], RegExp]> = [
-      [{ state: 'waiting' }, /Drop from MAWS: Sent · waiting for studio/],
-      [answered(uuid(900), pending), /No word from studio on this drop, and the request has aged out/],
-      [answered(uuid(900), { v: 1, key: uuid(900), act: 'remove', verdict: 'refused', words: 'that thread has ended' }), /Not dropped\. studio says: “that thread has ended”/],
-    ];
-    for (const [standing, words] of cases) {
-      const { calls } = draw(<ChannelPage id={C} />, { presses: [press(STUDIO, 'channel', line, standing)] });
-      const ux = document.querySelector('[data-fleet-thread="ux-wave"]') as HTMLElement;
-      expect(ux.textContent).toMatch(words);
-      if (standing.state === 'waiting') {
-        fireEvent.click(within(ux).getByRole('button', { name: 'Cancel' }));
-        expect(calls).toContain(`cancel ${STUDIO} ${uuid(900)}`);
-      }
-      cleanup();
-    }
-  });
-
-  it('says where a Mac’s sminos is too old for an act on a thread', () => {
-    const old = parts();
-    (old[0] as Extract<FleetPart, { sort: 'store' }>).copy.channel = { ...(old[0] as Extract<FleetPart, { sort: 'store' }>).copy.channel, set: 2 };
-    draw(<ChannelPage id={C} />, { parts: old });
-    const ux = document.querySelector('[data-fleet-thread="ux-wave"]') as HTMLElement;
-    fireEvent.click(within(ux).getAllByRole('button')[0]!);
-    expect(ux.textContent).toContain('studio’s sminos is too old for this.');
-    expect(within(ux).queryByRole('button', { name: 'Drop from MAWS' })).toBeNull();
-  });
-
-  it('lists Unchanneled by project, a session MAWS runs listed with its reason and not offered', () => {
-    draw(<UnchanneledPage />);
-    const notes = document.querySelector('[data-fleet-thread="Remote notes"]') as HTMLElement;
-    fireEvent.click(within(notes).getAllByRole('button')[0]!);
-    expect(notes.textContent).toContain('MAWS runs it, so it cannot join a channel.');
   });
 
   it('finds a session by its alias, project or works-on line, and adds it; a local part’s act goes to its door and is drawn as it answered', async () => {
@@ -180,20 +128,6 @@ describe('the fleet', () => {
 });
 
 describe('the inbox', () => {
-  it('lists conversations newest first, unread with “Needs you” where an unread message asks', () => {
-    draw(<Inbox channel={null} open={null} wide={false} />);
-    const ux = document.querySelector('[data-fleet-conversation="ux-wave"]')!;
-    expect(ux.hasAttribute('data-fleet-unread')).toBe(true);
-    expect(ux.textContent).toContain('Needs you');
-  });
-
-  it('marks every stream read with “Mark all read”', () => {
-    const { calls } = draw(<Inbox channel={null} open={null} wide={false} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Messages menu' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Mark all read' }));
-    expect(calls).toEqual([`mark ${STUDIO} ${W} 3`]);
-  });
-
   it('opens a conversation: read messages folded, a diagram’s fence and HTML as text, math drawn, a file link as its name, a stub in its place, the kept reply', () => {
     draw(<Inbox channel={null} open={{ machine: STUDIO, session: S(1) }} wide={false} />);
     const first = document.querySelector('[data-fleet-message$="/1"]')!;
@@ -272,14 +206,5 @@ describe('the inbox', () => {
     // with no other session of the thread, nothing is offered
     draw(<Inbox channel={null} open={{ machine: STUDIO, session: S(1) }} wide={false} />, { presses: [refused] });
     expect(screen.queryByRole('button', { name: /Send to the session/ })).toBeNull();
-  });
-});
-
-describe('the package', () => {
-  it('imports nothing under `apps/`', () => {
-    const dir = import.meta.dirname;
-    for (const file of readdirSync(dir).filter((name) => /\.tsx?$/.test(name))) {
-      expect(readFileSync(join(dir, file), 'utf8'), file).not.toMatch(/from\s+['"][^'"]*\/apps\//);
-    }
   });
 });

@@ -852,7 +852,6 @@ const p2cCommands = {
   'session.steer.cancel': host(input({ messageUuid: MessageUuidSchema }), z.strictObject({ outcome: z.enum(['cancelled', 'already_started']) })),
   'session.promptHistory': host(input({ since: z.iso.datetime() }), z.strictObject({ events: z.array(PromptHistoryEventSchema), complete: z.boolean() })),
 } as const;
-export const P2C_SESSION_COMMANDS = Object.keys(p2cCommands) as (keyof typeof p2cCommands)[];
 // P2-C end --------------------------------------------------------------------------------------------------------------
 // P5 O10 M8 start (docs/doperpowers/plans/2026-10-27-p5-o10-endpoint.md, Interfaces §H) -----------------------------------
 // The broker's items as a read: the list `session.brokerItems` last published (the broker's, then the blocking asks'),
@@ -915,7 +914,6 @@ export const P2D_SESSION_COMMANDS = Object.keys(p2dCommands) as (keyof typeof p2
 const p5o2Commands = {
   'session.setKeep': host(input({ keep: z.boolean() }), z.strictObject({ kept: z.boolean() })),
 } as const;
-export const P5O2_SESSION_COMMANDS = Object.keys(p5o2Commands) as (keyof typeof p5o2Commands)[];
 // P5 O2 M2 end ----------------------------------------------------------------------------------------------------------
 
 // P5 O3-D (docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §C, §F, §I): a client's session streams on

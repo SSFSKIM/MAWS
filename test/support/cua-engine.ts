@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import { FIXTURE_ENGINE_VERSION } from './engine-pin';
 
 export const CUA_ENGINE_STUB = join(__dirname, 'cua-engine-stub.mjs');
-export const CUA_CONNECTOR = join(__dirname, 'cua-connector.mjs');
 export const CONNECTOR_REPORT = 'cua-connector.json'; // in the session's working directory
 export const CONNECTOR_CONTROL = 'cua-connector.sock'; // beside it
 
@@ -19,7 +18,6 @@ export interface CuaEngineOptions {
   lease?: boolean; // it takes a lease after each hello
   control?: boolean; // a scene drives it over its control socket
   lifeMs?: number; // how long the connector lives (two minutes unless named)
-  respawn?: boolean; // a connector that ends is started again by its engine
 }
 
 // The wrapper at `path`: this Node on the stub, the pinned version for --version and the switches; the engine's own
@@ -28,7 +26,6 @@ export function writeCuaEngine(path: string, options: CuaEngineOptions = {}): st
   const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
   const env: Record<string, string> = { MAWS_CUA_STUB_VERSION: FIXTURE_ENGINE_VERSION };
   if (options.ready) env.MAWS_CUA_STUB_READY = '1';
-  if (options.respawn) env.MAWS_CUA_STUB_RESPAWN = '1';
   if (options.retry) env.MAWS_CUA_CONNECTOR_RETRY = '1';
   if (options.retryMs !== undefined) env.MAWS_CUA_CONNECTOR_RETRY_MS = String(options.retryMs);
   if (options.lease) env.MAWS_CUA_CONNECTOR_LEASE = '1';

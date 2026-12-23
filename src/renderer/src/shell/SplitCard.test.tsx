@@ -660,7 +660,7 @@ describe('the round trip with the real transcript and composer', () => {
     scrollTo(18_000);
     act(() => { fireEvent.wheel(scroller(), { deltaY: -1 }); });
     scrollTo(410);
-    const inPane = rowAt(410);
+    const inPane = rowAt(scroller().scrollTop); // where the rows there, measured as they mounted, left the reader
     act(() => useLayout.getState().focusPane(1));
     act(() => runAction('main.expandArtifactPane')); // compress from the editor beside it
     expect(card()).toBeNull();
@@ -672,7 +672,7 @@ describe('the round trip with the real transcript and composer', () => {
     expect(jumpButton()).not.toBeNull();
 
     scrollTo(810); // the reader moves on in the card
-    const inCard = rowAt(810);
+    const inCard = rowAt(scroller().scrollTop);
     expect(inCard).not.toBe(inPane);
     act(() => void editor().editor.commands.insertContent(' and back'));
     await userEvent.click(within(card()!).getByRole('button', { name: 'Dock session' })); // one commit: card out, pane in

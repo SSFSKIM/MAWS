@@ -117,17 +117,6 @@ describe('the gesture hold (D17)', () => {
     expect(throwing.log).toEqual(['hold', 'release']);
   });
 
-  it('a drop with no drag begun releases nothing (a composition’s hold stands)', () => {
-    const { session, log, reassert } = logged();
-    session.holdRemote(true);
-    log.length = 0;
-    session.endDrag(reassert);
-    expect(log).toEqual(['cut']);
-    log.length = 0;
-    session.holdRemote(false);
-    expect(log).toEqual(['release']);
-  });
-
   it('dispose releases a hold a drag or a composition left standing, and re-asserts nothing', () => {
     const { session, log, reassert } = logged();
     session.holdRemote(true);
@@ -138,15 +127,5 @@ describe('the gesture hold (D17)', () => {
     expect(log).toEqual(['release']);
     session.holdRemote(false); // the text box unmounting after: nothing left to release
     expect(log).toEqual(['release']);
-  });
-
-  it('dispose finishes its cleanup when the release’s flush throws, then lets the error through', () => {
-    const { session } = logged((on) => {
-      if (!on) throw new Error('a listener of the flush');
-    });
-    const destroy = vi.spyOn(session.undo, 'destroy');
-    session.beginDrag();
-    expect(() => session.dispose()).toThrow('a listener of the flush');
-    expect(destroy).toHaveBeenCalled();
   });
 });

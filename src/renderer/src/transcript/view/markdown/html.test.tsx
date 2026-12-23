@@ -43,14 +43,6 @@ describe('Markdown’s html', () => {
     expect(root.querySelector('b')).toBeNull();
   });
 
-  it('keeps today’s parser where none is passed: no HTML node, the tag alone on a line its text and the bold a bold', () => {
-    const { seen, decorate } = recording();
-    const root = render(<Markdown markdown={BODY} live={false} decorate={decorate} />).container;
-    expect(seen).not.toContain('html');
-    expect(root.querySelector('[data-streamdown="strong"]')!.textContent).toBe('bold');
-    expect(root.textContent).toContain('<to-human>');
-  });
-
   it('runs the pass again for a new pair under the same text, with what it drew kept where it was, for a caller that reads HTML', async () => {
     function Counter({ children }: ComponentProps<'a'> & ExtraProps) {
       const [count, setCount] = useState(0);

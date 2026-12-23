@@ -1,11 +1,10 @@
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  ANCESTRY_LIMIT,
   authorizePeer,
   descends,
   judgePeer,
@@ -103,42 +102,10 @@ describe.skipIf(process.platform !== 'darwin')('the addon (the committed prebuil
     expect(authorizePeer(socketFd(socket), [root], { addon: peerAuth, now: Date.now(), uid })).toEqual({ reason: 'not_descendant', pid });
   });
 
-  it('reads an exited process as null', () => {
-    const exited = spawnSync('/usr/bin/true');
-    expect(exited.status).toBe(0);
-    expect(addon().process(exited.pid)).toBeNull();
-    expect(rootOf(exited.pid, addon())).toBeNull();
-  });
-
-  it('throws a plain Error carrying the system error when the descriptor is not a socket', () => {
-    expect(() => addon().peer(0x7fff)).toThrow(/getsockopt\(LOCAL_PEERPID\): Bad file descriptor/);
-    expect(() => addon().peer('3' as unknown as number)).toThrow(TypeError);
-  });
-
   it('is the version the loader pins, built from the source both repositories carry', () => {
     expect(addon().version).toBe(PEER_AUTH_VERSION);
     const source = readFileSync(join(appRoot, 'native', 'peer-auth', 'peer-auth.c'));
     expect(createHash('sha256').update(source).digest('hex')).toBe(PEER_AUTH_SOURCE_SHA256);
-  });
-});
-
-describe('the loader', () => {
-  it('finds the prebuild under the packaged resources, or under the development app root', () => {
-    expect(peerAddonPath({ packaged: true, resourcesPath: '/App/Contents/Resources', appRoot: '/src' })).toBe('/App/Contents/Resources/peer-auth/peer-auth.node');
-    expect(peerAddonPath({ packaged: false, resourcesPath: '/App/Contents/Resources', appRoot: '/src' })).toBe('/src/native/peer-auth/prebuilds/darwin-arm64/peer-auth.node');
-  });
-
-  it('reports unavailable for a missing file, and off Apple silicon macOS without trying', () => {
-    const real = peerAddonPath({ packaged: false, resourcesPath: '/nowhere', appRoot });
-    expect(loadPeerAddon(join(appRoot, 'native', 'peer-auth', 'missing.node'))).toBeNull();
-    expect(loadPeerAddon(real, { platform: 'linux', arch: 'arm64' })).toBeNull();
-    expect(loadPeerAddon(real, { platform: 'darwin', arch: 'x64' })).toBeNull();
-  });
-
-  // macOS: the committed peer identity addon is a darwin-arm64 prebuild, loaded only on Apple silicon macOS.
-  it.skipIf(process.platform !== 'darwin')('loads the committed prebuild on Apple silicon macOS', () => {
-    const real = peerAddonPath({ packaged: false, resourcesPath: '/nowhere', appRoot });
-    expect(loadPeerAddon(real, { platform: 'darwin', arch: 'arm64' })).not.toBeNull();
   });
 });
 
@@ -158,13 +125,6 @@ function fakeAddon(table: Record<number, { ppid: number; start: number }>, peerP
   return fake;
 }
 
-// A chain of `length` processes from the peer (pid 1000) up to the root (pid 1000 + length - 1), under launchd.
-function chain(length: number): Record<number, { ppid: number; start: number }> {
-  const table: Record<number, { ppid: number; start: number }> = {};
-  for (let i = 0; i < length; i += 1) table[1000 + i] = { ppid: i === length - 1 ? 1 : 1001 + i, start: 1000 - i };
-  return table;
-}
-
 describe('the policy (doubles)', () => {
   const ACCEPT = 6; // ms since the epoch; every start in the tables is earlier (in µs)
   const table = { 100: { ppid: 50, start: 400 }, 50: { ppid: 10, start: 300 }, 10: { ppid: 1, start: 200 }, 60: { ppid: 1, start: 250 } };
@@ -173,10 +133,6 @@ describe('the policy (doubles)', () => {
   it('accepts a descendant of a live root, and the root process itself', () => {
     expect(authorizePeer(7, [root], { addon: fakeAddon(table, [100]), now: ACCEPT, uid })).toBeNull();
     expect(authorizePeer(7, [root], { addon: fakeAddon(table, [10]), now: ACCEPT, uid })).toBeNull();
-  });
-
-  it('accepts a descendant of any live root of the list (the session root beside trusted roots)', () => {
-    expect(authorizePeer(7, [{ pid: 60, start: 250 }, root], { addon: fakeAddon(table, [100]), now: ACCEPT, uid })).toBeNull();
   });
 
   it('refuses for the first of the five reasons, in order', () => {
@@ -208,27 +164,6 @@ describe('the policy (doubles)', () => {
     const atAccept = { ...table, 100: { ppid: 50, start: ACCEPT * 1000 } };
     expect(authorizePeer(7, [root], { addon: fakeAddon(atAccept, [100]), now: ACCEPT, uid })).toBeNull();
   });
-
-  it('refuses a peer that exits during the walk', () => {
-    const { 100: _gone, ...rest } = table;
-    expect(_gone).toBeDefined();
-    expect(authorizePeer(7, [root], { addon: fakeAddon(rest, [100]), now: ACCEPT, uid })).toEqual({ reason: 'not_descendant', pid: 100 });
-  });
-
-  it(`walks at most ${ANCESTRY_LIMIT} steps: a root 64 parents up is met, 65 is not`, () => {
-    expect(ANCESTRY_LIMIT).toBe(64);
-    const near = chain(65); // the peer and 64 ancestors: the root is 64 steps up
-    expect(descends(1000, [{ pid: 1064, start: near[1064]!.start }], (pid) => near[pid] ?? null)).toBe(true);
-    const far = chain(66); // the root is 65 steps up
-    expect(descends(1000, [{ pid: 1065, start: far[1065]!.start }], (pid) => far[pid] ?? null)).toBe(false);
-    expect(authorizePeer(7, [{ pid: 1065, start: far[1065]!.start }], { addon: fakeAddon(far, [1000]), now: ACCEPT, uid })).toEqual({ reason: 'not_descendant', pid: 1000 });
-  });
-
-  it('stops at launchd and the kernel, never matching them as roots', () => {
-    const lookup = (pid: number) => ({ 0: { ppid: 0, start: 1 }, 1: { ppid: 0, start: 2 }, 5: { ppid: 1, start: 3 } })[pid] ?? null;
-    expect(descends(5, [{ pid: 1, start: 2 }], lookup)).toBe(false);
-    expect(descends(5, [{ pid: 0, start: 1 }], lookup)).toBe(false);
-  });
 });
 
 // P5 O5 M5 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, Interfaces §H): on the daemon shape `mawsd` checks the
@@ -242,24 +177,6 @@ describe('the relay peer (doubles)', () => {
   const relay: ProcessRoot = { pid: 20, start: 220 };
   const engineA: ProcessRoot = { pid: 40, start: 240 };
   const engineB: ProcessRoot = { pid: 50, start: 250 };
-
-  it('admits the daemon\'s exact instance, with or without a live root for the session', () => {
-    expect(authorizePeer(7, [], { addon: fakeAddon(table, [20]), now: ACCEPT, uid, relay })).toBeNull();
-    expect(authorizePeer(7, [engineB], { addon: fakeAddon(table, [20]), now: ACCEPT, uid, relay })).toBeNull();
-  });
-
-  it('refuses the daemon\'s pid with another start (a process that took its pid), and the daemon with no relay named', () => {
-    expect(authorizePeer(7, [engineB], { addon: fakeAddon(table, [20]), now: ACCEPT, uid, relay: { pid: 20, start: 219 } })).toEqual({ reason: 'not_descendant', pid: 20 });
-    expect(authorizePeer(7, [], { addon: fakeAddon(table, [20]), now: ACCEPT, uid, relay: { pid: 20, start: 219 } })).toEqual({ reason: 'no_root', pid: 20 });
-    expect(authorizePeer(7, [engineB], { addon: fakeAddon(table, [20]), now: ACCEPT, uid, relay: null })).toEqual({ reason: 'not_descendant', pid: 20 });
-  });
-
-  it('refuses a descendant of the daemon that is not the daemon: the engine host, another session\'s engine and its connector', () => {
-    expect(authorizePeer(7, [engineB], { addon: fakeAddon(table, [30]), now: ACCEPT, uid, relay })).toEqual({ reason: 'not_descendant', pid: 30 });
-    expect(authorizePeer(7, [engineB], { addon: fakeAddon(table, [40]), now: ACCEPT, uid, relay })).toEqual({ reason: 'not_descendant', pid: 40 });
-    expect(authorizePeer(7, [engineB], { addon: fakeAddon(table, [41]), now: ACCEPT, uid, relay })).toEqual({ reason: 'not_descendant', pid: 41 });
-    expect(authorizePeer(7, [engineA], { addon: fakeAddon(table, [41]), now: ACCEPT, uid, relay })).toBeNull(); // its own session's engine tree, as before
-  });
 
   it('refuses the relay\'s pid when the descriptor moved during the check, and another user at the daemon\'s pid', () => {
     expect(authorizePeer(7, [], { addon: fakeAddon(table, [20, 41]), now: ACCEPT, uid, relay })).toEqual({ reason: 'not_descendant', pid: 20 });

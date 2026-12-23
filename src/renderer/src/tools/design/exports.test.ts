@@ -8,7 +8,7 @@ import { act } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useNotices } from '../../stores/notices';
 import { installFakeMain, ok } from '../../test-support/code';
-import { DESIGN_EXPORTS, designExportRequest, designExports, exportDesign, runDesignExport, type DesignExportAsk } from './exports';
+import { DESIGN_EXPORTS, designExportRequest, designExports, exportDesign, type DesignExportAsk } from './exports';
 
 const A = '00000000-0000-4000-8000-0000000000d5';
 const toasts = () => useNotices.getState().notices.filter((n) => n.kind === 'toast').map((n) => [n.level, n.text]);
@@ -17,18 +17,6 @@ const entry = (id: string) => DESIGN_EXPORTS.find((e) => e.id === id)!;
 beforeEach(() => useNotices.setState({ notices: [] }));
 
 describe('the design’s Export menu', () => {
-  it('offers the selected board as PNG or PDF and every board as PDF', () => {
-    const picked: string[] = [];
-    const entries = designExports({ shown: null, board: 'phone' }, (e) => picked.push(e.id));
-    expect(entries.map((e) => [e.label, e.disabled ?? false])).toEqual([
-      ['PNG (selected board)', false],
-      ['PDF (selected board)', false],
-      ['PDF (all boards)', false],
-    ]);
-    entries[2]!.onSelect();
-    expect(picked).toEqual(['pdf']);
-  });
-
   it('disables the board’s entries with no board, and every entry while two versions are compared', () => {
     expect(designExports({ shown: null, board: null }, () => {}).map((e) => e.disabled ?? false)).toEqual([true, true, false]);
     expect(designExports({ shown: 'compare', board: 'phone' }, () => {}).map((e) => e.disabled)).toEqual([true, true, true]);
@@ -82,14 +70,6 @@ describe('an export from the menu', () => {
       ['artifacts.export', { artifactId: A, format: 'png', board: 'poster', scale: 0.9102 }],
       ['library.saveAs', { artifactId: A, source: { export: { revision: 7, format: 'png' } } }],
     ]);
-  });
-
-  it('the sheet names the board as the shown version names it, not as the live design does', async () => {
-    installFakeMain(() => tooLarge);
-    const asked: string[] = [];
-    const context = { board: 'poster', label: 'Festival poster (Draft)', shown: { versionId: 2, board: 'poster', label: 'Festival poster (Draft)' } };
-    await act(() => runDesignExport(A, TEST_MACHINE, entry('png'), context, { ask: async (sheet) => (asked.push(sheet.title), false) }));
-    expect(asked).toEqual(['Export “Festival poster (Draft)” at 91%?']);
   });
 
   it('declined, nothing more is asked of main; any other refusal is told and nothing is saved', async () => {

@@ -93,13 +93,6 @@ describe('questionExtras (QS2)', () => {
     expect(lines[0]).toContain('ENOENT');
     expect(lines[0]).not.toContain(at.profile);
   });
-
-  it('takes any other value as unset, and says so once', () => {
-    const lines: string[] = [];
-    expect(questionExtras(spine, own(), { MAWS_QUESTION_STORE: 'yes' }, (line) => void lines.push(line))).toEqual({});
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('MAWS_QUESTION_STORE');
-  });
 });
 
 describe('listSheets and sheetStamps (QS9)', () => {

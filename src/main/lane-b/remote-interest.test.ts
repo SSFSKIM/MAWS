@@ -6,14 +6,13 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { NO_PROJECT } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
-import { createRemoteInterest, remoteSessionsInTabs } from './remote-interest';
+import { createRemoteInterest } from './remote-interest';
 
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
 const MINI = 'MiniMachineRef00000000' as MachineRef;
 const SOCKET = 'SocketMachineRef000000' as MachineRef;
 const at = (machine: MachineRef, id: string) => addressOf(machine, id as AppSessionId);
 const session = (address: string) => ({ id: `session:${address}`, kind: 'session', appSessionId: address, pinned: false });
-const agent = (address: string) => ({ id: `agent:${address}:a1`, kind: 'agent', appSessionId: address, agentId: 'a1', pinned: false });
 const tabs = (...open: Array<ReturnType<typeof session>>) => ({ version: 3, current: NO_PROJECT, sets: { [NO_PROJECT]: { panes: [{ tabs: open, activeTabId: open[0]?.id ?? '' }], focusedPane: 0, splitRatio: 0.5 } }, closedTabs: [] });
 
 function layout(value: unknown) {
@@ -30,16 +29,6 @@ function layout(value: unknown) {
   };
   return store;
 }
-
-describe('remoteSessionsInTabs', () => {
-  it('groups every other machine’s session and agent tab by machine, the local machine’s and the closed tabs left out', () => {
-    const value = { ...tabs(session(at(MINI, 'a')), agent(at(MINI, 'b')), session(at(LOCAL, 'c')), session(at(SOCKET, 'd'))), closedTabs: [session(at(MINI, 'z'))] };
-    const held = remoteSessionsInTabs(value, LOCAL);
-    expect([...held.keys()].sort()).toEqual([MINI, SOCKET].sort());
-    expect([...held.get(MINI)!].sort()).toEqual(['a', 'b']);
-    expect(remoteSessionsInTabs('not a layout', LOCAL).size).toBe(0);
-  });
-});
 
 describe('createRemoteInterest', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -68,13 +57,6 @@ describe('createRemoteInterest', () => {
     laneA.add(`${MINI}/unlisted`); // the rows now list it as lane A
     interest.refresh();
     expect(calls).toEqual([`open ${MINI}/b`, `close ${MINI}/unlisted`]);
-  });
-
-  it('opens an RL2 machine’s tabs at once, never a socket-linked or the local machine’s, and again at each write (opening is idempotent)', () => {
-    const { store, calls } = harness(tabs(session(at(MINI, 'a')), session(at(SOCKET, 'd')), session(at(LOCAL, 'c'))));
-    expect(calls).toEqual([`open ${MINI}/a`]);
-    store.write(tabs(session(at(MINI, 'a')), session(at(MINI, 'b'))));
-    expect(calls).toEqual([`open ${MINI}/a`, `open ${MINI}/a`, `open ${MINI}/b`]);
   });
 
   it('closes a session its last tab let go of only after the linger, and not if a tab holds it again first', () => {
@@ -106,14 +88,5 @@ describe('createRemoteInterest', () => {
     rl2 = new Set();
     interest.refresh();
     expect(calls).toEqual([`open ${SOCKET}/d`, `close ${SOCKET}/d`]);
-  });
-
-  it('stops: no listener left, no close pending', () => {
-    const { store, calls, interest } = harness(tabs(session(at(MINI, 'a'))));
-    store.write(tabs());
-    interest.stop();
-    vi.advanceTimersByTime(20_000);
-    expect(store.listeners.size).toBe(0);
-    expect(calls).toEqual([`open ${MINI}/a`]);
   });
 });

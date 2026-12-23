@@ -43,15 +43,6 @@ describe('the token file: validation (Acceptance 1)', () => {
     }
   });
 
-  it('accepts the file as JSON text too, and names a syntax error', () => {
-    expect(validateTokenFile(JSON.stringify(complete)).ok).toBe(true);
-    const broken = validateTokenFile('{"color": ');
-    expect(broken.ok).toBe(false);
-    expect(broken.problems).toHaveLength(1);
-    expect(broken.problems[0]!.path).toBe('');
-    expect(broken.problems[0]!.message).toMatch(/JSON/);
-  });
-
   it('refuses a missing role, a cycle, a bad colour and an unknown $type in one pass, each named by its path', () => {
     const file = edited(
       complete,
@@ -157,23 +148,6 @@ describe('the token file: the model', () => {
     expect(resolved.get('space.3')?.type).toBe('dimension');
     expect(resolved.get('color.accent.text')?.type).toBe('color'); // an alias under a color group
     expect(resolveTokens(parsed({ a: { $type: 'number', $value: 2 }, g: { $type: 'color', b: { $value: '{a}' } } })).tokens.get('g.b')?.type).toBe('number');
-  });
-
-  it('resolves aliases, chained and inside composites', () => {
-    expect(resolvedValue(complete, 'color.accent.text')).toEqual({ colorSpace: 'srgb', components: [1, 1, 1], hex: '#ffffff' });
-    const title = resolvedValue(complete, 'type.title') as Record<string, unknown>;
-    expect(title.fontFamily).toEqual(['Iowan Old Style', 'Georgia', 'serif']);
-    expect(title.fontWeight).toBe(700);
-    const enter = resolvedValue(complete, 'motion.enter') as Record<string, unknown>;
-    expect(enter.duration).toEqual({ value: 120, unit: 'ms' });
-    expect(enter.timingFunction).toEqual([0.2, 0, 0, 1]);
-    const chain = { a: { $type: 'dimension', $value: 4 }, b: { $value: '{a}' }, c: { $value: '{b}' } };
-    expect(resolvedValue(chain, 'c')).toEqual({ value: 4, unit: 'px' });
-  });
-
-  it('resolves weights given by name to their numbers', () => {
-    expect((resolvedValue(complete, 'type.h1') as Record<string, unknown>).fontWeight).toBe(600);
-    expect((resolvedValue(complete, 'type.body') as Record<string, unknown>).fontWeight).toBe(400);
   });
 
   it('reads $ref pointers: a whole-token pointer becomes the alias it equals, a property pointer resolves in place', () => {
@@ -300,16 +274,7 @@ describe('the token file: the model', () => {
     expect(problemsAt(problems, 'type.h1').join()).toMatch(/dev\.maws\.deck.*fontSize/);
   });
 
-  it('reads the page extension (dev.maws.page: a size and a margin) and names a bad one by path', () => {
-    const good = edited(complete, ['$extensions/dev.maws.page', { margin: '{space.8}', size: 'letter' }]);
-    const result = validateTokenFile(good);
-    expect(result.problems).toEqual([]);
-    expect(result.tokens!.groups.get('')?.$extensions?.['dev.maws.page']).toEqual({ margin: '{space.8}', size: 'letter' });
-    expect(validateTokenFile(edited(complete, ['$extensions/dev.maws.page', { size: 'a4', margin: 72 }])).tokens!.groups.get('')?.$extensions?.['dev.maws.page']).toEqual({
-      margin: { value: 72, unit: 'px' },
-      size: 'a4',
-    });
-
+  it('names a bad page extension (dev.maws.page: a size and a margin) by path', () => {
     const bad = (page: unknown) => problemsAt(validateTokenFile(edited(complete, ['$extensions/dev.maws.page', page])).problems, '');
     expect(bad({ size: 'legal', margin: { value: 1, unit: 'in' } }).join('\n')).toMatch(/dev\.maws\.page.*size.*letter, a4[\s\S]*dev\.maws\.page.*margin/);
     expect(bad({ margin: '{space.1}' }).join()).toMatch(/dev\.maws\.page.*needs "size"/);

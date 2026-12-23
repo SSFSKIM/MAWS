@@ -24,7 +24,7 @@ import * as Y from '../yjs/slides';
 import { boardFrame, isMissingSource } from './model';
 
 /** The export limits (the parent's §1 "Limits" and XE9); `pngSide` is the schema's EXPORT_SIZE_MAX. */
-export const DESIGN_EXPORT_LIMITS = { pngSide: 8_192, pdfSide: 19_200, scaleMin: 0.1, scaleMax: 4 } as const;
+const DESIGN_EXPORT_LIMITS = { pngSide: 8_192, pdfSide: 19_200, scaleMin: 0.1, scaleMax: 4 } as const;
 
 export interface DesignExportBoard {
   id: string;
@@ -79,7 +79,7 @@ export function designExportOf(model: Doc, fallbackTitle: string): DesignExportS
 }
 
 /** The largest scale (to four places, at most 4) at which the board's longer side stays within `side` px. */
-export function fittingScale(w: number, h: number, side: number): number {
+function fittingScale(w: number, h: number, side: number): number {
   return Math.min(DESIGN_EXPORT_LIMITS.scaleMax, Math.floor((side / Math.max(w, h)) * 10_000) / 10_000);
 }
 

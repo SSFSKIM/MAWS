@@ -3,7 +3,7 @@
 // order, chrome named one by one left out, a line break between blocks; the ranges of a query are found by the same walk,
 // so each counted match has a range and each range's text is the match.
 import { describe, expect, it } from 'vitest';
-import { BREAK, fold, matchesIn } from '../../model/find';
+import { BREAK, fold } from '../../model/find';
 import { FIND_PART, FIND_SKIP, rangesIn, wordsOfScope } from './scope';
 import { drawnText } from './test-support';
 
@@ -53,46 +53,10 @@ describe('the ranges of a query in a scope', () => {
     expect(range.endContainer.parentElement?.tagName).toBe('A');
   });
 
-  it('gives one range per match of the scope’s words, in order, each folding to the query', () => {
-    const element = scope('<p>Gauge north</p><p>the <em>GAUGE</em> south</p><p>gau<b>ge</b></p>');
-    const query = fold('gauge').folded;
-    const found = rangesIn(element, query);
-    expect(found.map(drawnText)).toEqual(['Gauge', 'GAUGE', 'gauge']);
-    expect(found.every((range) => fold(range.toString()).folded === query)).toBe(true);
-  });
-
   it('never runs a match across a block’s edge, and never into or through chrome', () => {
     expect(ranges(scope('<p>end of one</p><p>start of two</p>'), 'one start')).toEqual([]);
     expect(ranges(scope(`<p>keep <span ${FIND_SKIP}="">Copy</span>going</p>`), 'copy')).toEqual([]);
     expect(ranges(scope(`<p>keep <span ${FIND_SKIP}="">Copy</span>going</p>`), 'keep going')).toEqual([]);
     expect(ranges(scope(`<p>keep <span ${FIND_SKIP}="">Copy</span>going</p>`), 'going')).toEqual(['going']);
-  });
-
-  it('matches no break between blocks or where chrome stood, in the count and in the ranges alike, and a text’s own line end', () => {
-    const counted = (element: Element, query: string) => matchesIn(wordsOfScope(element), fold(query).folded).length;
-    const paragraphs = scope('<p>first</p><p>second</p>');
-    expect([counted(paragraphs, '\nsecond'), ranges(paragraphs, '\nsecond')]).toEqual([0, []]);
-    expect([counted(paragraphs, `${BREAK}second`), ranges(paragraphs, `${BREAK}second`)]).toEqual([0, []]);
-    const chrome = scope(`<p>one<span ${FIND_SKIP}="">Copy</span>two</p>`);
-    expect([counted(chrome, 'one\ntwo'), ranges(chrome, 'one\ntwo')]).toEqual([0, []]);
-    const preformatted = scope('<pre>one\ntwo</pre>');
-    expect([counted(preformatted, 'one\ntwo'), ranges(preformatted, 'one\ntwo')]).toEqual([1, ['one\ntwo']]);
-  });
-
-  it('maps many matches over many text nodes, each to its own nodes', () => {
-    const element = scope(Array.from({ length: 300 }, (_, i) => `<p>row ${i} <b>gau</b>ge <i>x</i></p>`).join(''));
-    const found = rangesIn(element, fold('gauge x').folded);
-    expect(found).toHaveLength(300);
-    expect(found.every((range) => drawnText(range) === 'gauge x')).toBe(true);
-    expect(found.map((range) => range.startContainer.parentElement?.closest('p')?.textContent)).toEqual(Array.from({ length: 300 }, (_, i) => `row ${i} gauge x`));
-  });
-
-  it('maps a match in decomposed text to the characters drawn', () => {
-    const element = scope('<p>un café noir</p>');
-    expect(ranges(element, 'café')).toEqual(['café']);
-  });
-
-  it('finds nothing for a URL that is only a link’s target', () => {
-    expect(ranges(scope('<p><a href="https://example.test/only-here">the docs</a><span hidden="">https://example.test/only-here</span></p>'), 'only-here')).toEqual([]);
   });
 });

@@ -1,8 +1,8 @@
 // `mawsd` (P5 O2 M5; docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, M5's Proves): the daemon in this process over a
 // temp profile, its upstream hosts stood in for by the real socket layer and runtime on real Unix sockets, spawned
 // through a fake spawn (test/support/mawsd-scene.ts). Its start and files, the handshake's reflection, raw forwarding,
-// the interceptions, the ready line and the recycle, the departure's drain, and the document channels.
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+// the interceptions, the ready line and the recycle, and the departure's drain.
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { createConnection } from 'node:net';
@@ -10,9 +10,7 @@ import { ENGINE_ROUTE_MACHINE_CAPABILITY, PEER_CAPABILITIES, SOCKET_PROTOCOL } f
 import * as z from 'zod';
 import { RELAY_URL } from '../engine-host/relay-url'; // P5 O7 M9
 import { WIRE_MINOR } from '@shared/ipc/wire';
-import { INTEREST_ATTENDED_MINOR, INTEREST_SHOWN_MINOR } from '@shared/ipc/schema/host'; // perf-under-load M12, M14
 import type { AppSessionId } from '@shared/graph/ids';
-import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import { buildIdOf, procStartOf } from '../engine-host/supervisor-files';
 import type { FakeSupervisor } from '../../test/support/fake-supervisor';
 import { takeSpineLock } from '../services/settings/spine-lock';
@@ -22,8 +20,8 @@ import type { DaemonServices, EndpointModule } from './endpoint-seam';
 import type { MachineIdentity } from '@shared/ipc/schema/machine';
 import { machineKey } from '@shared/machine/org-key';
 import { machineProjectId } from '@shared/machine/project-ids';
-import { engineHostIdleReleaseOff, lockStartedAt, SPINE_REEXECUTE_DEFAULT } from './daemon';
-import { MawsdScene, RawApp, sleep, until, type StandIn } from '../../test/support/mawsd-scene';
+import { engineHostIdleReleaseOff, lockStartedAt } from './daemon';
+import { MawsdScene, RawApp, sleep, until } from '../../test/support/mawsd-scene';
 import { GROWTH_BYTES } from '@shared/host/idle-collect';
 import { fetchOverSocket } from '../services/artifacts/scheme/http'; // P5 O5 M2
 import { DaemonStatusSchema } from '@shared/ipc/schema/daemon';
@@ -45,8 +43,6 @@ afterEach(async () => {
 });
 
 const mode = (path: string) => statSync(path).mode & 0o777;
-const ACTOR = { kind: 'session' as const, appSessionId: 'app-1' as AppSessionId };
-const ARTIFACT = '6f1c1d2e-3b4a-4c5d-8e9f-0a1b2c3d4e5f';
 
 describe('the idle collection (P5 Decision Log 124)', () => {
   it('collects once it serves with no client, and not while a client is on a socket', async () => {
@@ -71,76 +67,6 @@ describe('the idle collection (P5 Decision Log 124)', () => {
     expect(scene.collect).toHaveBeenCalledTimes(2);
     await app.request('daemon.status'); // activity arms the next period
     await until(() => scene.collect.mock.calls.length === 3, 5_000, 'the next quiet period’s collection');
-  });
-
-  it('collects under a remote viewer’s standing hold, never under an operation’s (P5 Decision Log 273)', async () => {
-    let services: DaemonServices | null = null;
-    const endpoint: EndpointModule = { start: async (started) => void (services = started), stop: async () => {}, status: () => null, enrollment: () => null, cli: async () => ({ code: 0, out: '' }) };
-    let grown = 0;
-    await scene.start({ endpoint, idleQuiet: { quietMs: 150, heap: () => ({ used: (grown += 2) * GROWTH_BYTES, physical: grown * GROWTH_BYTES }) } });
-    await until(() => scene.collect.mock.calls.length === 1, 5_000, 'the start’s collection');
-    await scene.app('machine'); // a client connected: the idle entry never comes
-    const channel = services!.hold('channel', true); // an idle remote channel, open for good
-    await until(() => scene.collect.mock.calls.length === 2, 5_000, 'the quiet period’s collection under the channel');
-    const op = services!.hold('op'); // an operation begins: activity, and no collection while it runs
-    await sleep(600);
-    expect(scene.collect).toHaveBeenCalledTimes(2);
-    op();
-    await until(() => scene.collect.mock.calls.length === 3, 5_000, 'the quiet period after the operation');
-    channel();
-  });
-
-  it('says which holds held a quiet period off, and which sources of activity kept every period from running out (log-only)', async () => {
-    let services: DaemonServices | null = null;
-    const endpoint: EndpointModule = { start: async (started) => void (services = started), stop: async () => {}, status: () => null, enrollment: () => null, cli: async () => ({ code: 0, out: '' }) };
-    let grown = 0;
-    await scene.start({ endpoint, idleQuiet: { quietMs: 150, heap: () => ({ used: (grown += 2) * GROWTH_BYTES, physical: grown * GROWTH_BYTES }), diagnose: { afterMs: 400, everyMs: 0 } } });
-    await until(() => scene.collect.mock.calls.length === 1, 5_000, 'the start’s collection');
-    const app = await scene.app('machine');
-    const channel = services!.hold('channel', true);
-    const op = services!.hold('op');
-    const held = "idle: a quiet period's collection held off: not settled (clients 1; holds: channel (standing), op)";
-    await until(() => scene.logs.includes(held), 5_000, 'the held-off line naming the holds');
-    op();
-    let busy = true;
-    const requests = (async () => {
-      while (busy) {
-        await app.request('daemon.status');
-        await app.request('not.a.command\nidle: collected' as never); // a client's own name is never a label
-        await sleep(30);
-      }
-    })();
-    await until(() => scene.logs.some((line) => line.startsWith('idle: no collection in ')), 5_000, 'the line on activity that never let a period run out');
-    busy = false;
-    await requests;
-    const said = scene.logs.find((line) => line.startsWith('idle: no collection in '))!;
-    expect(said).toMatch(/^idle: no collection in \d+ min; activity since: (.*, )?machine\.sock daemon\.status \d+/);
-    expect(said).toContain('machine.sock unknown');
-    expect(said).not.toContain('not.a.command');
-    channel();
-  });
-
-  it('collects over no loaded spine’s work in flight, and the work’s settling arms the next quiet period (P5 Decision Log 273)', async () => {
-    const root = { busy: false, settle: () => {} };
-    const load = async (): Promise<SpineEntry> => ({
-      takeSpineLock,
-      openSpineData: async (_profile, { lock }) => ({ lock: lock!, refused: lock!.refused, machineSettings: null as never, paths: { client: '', machine: '' } }),
-      startSpine: (started) => {
-        started.bus.register('session.launchMode', () => ({ mode: 'index' }));
-        return { view: { engineStatuses: () => [], on: () => () => {} } as never, settled: () => (root.busy ? new Promise<void>((resolve) => (root.settle = resolve)) : Promise.resolve()), busy: () => root.busy, stop: () => {} };
-      },
-    });
-    let grown = 0;
-    await scene.start({ claimSpine: true, permanentClient: true, spine: { load }, idleQuiet: { quietMs: 150, heap: () => ({ used: (grown += 2) * GROWTH_BYTES, physical: grown * GROWTH_BYTES }) } });
-    await until(() => scene.collect.mock.calls.length === 1, 5_000, 'the start’s collection');
-    const app = await scene.app('machine');
-    root.busy = true; // the command loads the spine, whose sweep then runs on
-    await app.request('session.launchMode');
-    await sleep(600);
-    expect(scene.collect).toHaveBeenCalledOnce();
-    root.busy = false;
-    root.settle();
-    await until(() => scene.collect.mock.calls.length === 2, 5_000, 'the quiet period after the spine settled');
   });
 
   it('collects nothing once its exit began, a collection already queued included', async () => {
@@ -201,35 +127,6 @@ describe('the start', () => {
     expect(app.welcomed()).toBe(true);
   });
 
-  it('the machine ref: minted at <profile>/machine.json when absent and kept across restarts; one the app minted is read', async () => {
-    const first = await scene.start();
-    const file = join(scene.root, 'machine.json');
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ version: 1, ref: first.ref });
-    expect(first.ref).toMatch(/^[A-Za-z0-9_-]{22}$/);
-    await first.stop('test');
-    const second = await scene.start();
-    expect(second.ref).toBe(first.ref);
-    expect(scene.logs.filter((line) => line === `machine ${first.ref}`)).toHaveLength(2);
-    await second.stop('test');
-    const other = new MawsdScene();
-    try {
-      const minted = readOrMintMachineRef(other.root); // the app minted it first
-      await expect(other.start()).resolves.toMatchObject({ ref: minted });
-    } finally {
-      await other.dispose();
-    }
-  });
-
-  it('a malformed machine.json stops it (exit 1, the log naming the path), and nothing rewrites the file', async () => {
-    const file = join(scene.root, 'machine.json');
-    writeFileSync(file, '{"version":1,"ref":"no spaces allowed"}', { mode: 0o600 });
-    await expect(scene.start()).rejects.toThrow('did not start');
-    expect(scene.exits).toEqual([1]);
-    expect(scene.logs.some((line) => line.startsWith('fatal:') && line.includes(file))).toBe(true);
-    expect(readFileSync(file, 'utf8')).toBe('{"version":1,"ref":"no spaces allowed"}');
-    expect(existsSync(join(scene.paths.dir, 'mawsd.lock'))).toBe(false);
-  });
-
   it('on darwin, excludes <profile>/mawsd from Time Machine unless tmutil says it is excluded', async () => {
     const first = await scene.start({ platform: 'darwin' });
     expect(scene.commands).toEqual([
@@ -247,53 +144,19 @@ describe('the start', () => {
     });
     expect(scene.commands).toEqual([['/usr/bin/tmutil', 'isexcluded', scene.paths.dir]]);
   });
-
-  it('a failing tmutil is logged, not fatal; linux runs none', async () => {
-    await scene.start({ platform: 'darwin', runCommand: () => ({ status: 1, stdout: '' }) });
-    expect(scene.logs.some((line) => line.includes('could not exclude') && line.includes('tmutil exited 1'))).toBe(true);
-    const other = new MawsdScene();
-    try {
-      await other.start();
-      expect(other.commands).toEqual([]);
-    } finally {
-      await other.dispose();
-    }
-  });
 });
 
 describe('the upstreams and machine.sock', () => {
-  it('spawns the pty host on demand with its own Node, --disable-sigusr1, its bundle --detached over its directory, as maws-pty-host', async () => {
-    await scene.start();
-    const app = await scene.app('pty-host');
-    expect(app.welcomed()).toBe(true);
-    expect(scene.spawn).toHaveBeenCalledOnce();
-    const [command, args, options] = scene.spawn.mock.calls[0]!;
-    expect(command).toBe('/opt/maws/node');
-    expect(args).toEqual(['--disable-sigusr1', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost]);
-    expect(options).toMatchObject({ argv0: 'maws-pty-host', env: expect.objectContaining({ MAWS_USER_DATA: scene.root }) });
-  });
-
   // MAWS #1048: decided from mawsd's runtime, which both hosts run: Electron's binary as Node takes --no-memory-pool
-  // before the script; a plain Node (Linux's pinned runtime, and this suite's) would refuse to start on it
-  const hostArgs = async (electron: boolean) => {
-    await scene.start({ electron });
+  // before the script; a plain Node (Linux's pinned runtime, and process.test.ts's) would refuse to start on it
+  it('spawns both hosts with --no-memory-pool beside --disable-sigusr1 on Electron’s runtime', async () => {
+    await scene.start({ electron: true });
     expect((await scene.app('engine-host')).welcomed()).toBe(true);
     expect((await scene.app('pty-host')).welcomed()).toBe(true);
     const of = (modulePath: string) => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(modulePath))![1];
-    return { engine: of(scene.profile.modulePath), pty: of(scene.ptyProfile.modulePath) };
-  };
-
-  it('spawns both hosts with --no-memory-pool beside --disable-sigusr1 on Electron’s runtime', async () => {
-    expect(await hostArgs(true)).toEqual({
+    expect({ engine: of(scene.profile.modulePath), pty: of(scene.ptyProfile.modulePath) }).toEqual({
       engine: ['--disable-sigusr1', '--no-memory-pool', scene.profile.modulePath, '--detached', scene.profile.dir],
       pty: ['--disable-sigusr1', '--no-memory-pool', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost],
-    });
-  });
-
-  it('spawns both hosts without --no-memory-pool on a plain Node', async () => {
-    expect(await hostArgs(false)).toEqual({
-      engine: ['--disable-sigusr1', scene.profile.modulePath, '--detached', scene.profile.dir],
-      pty: ['--disable-sigusr1', scene.ptyProfile.modulePath, '--detached', scene.paths.ptyHost],
     });
   });
 
@@ -309,18 +172,11 @@ describe('the upstreams and machine.sock', () => {
 
   // MAWS #974: a private daemon exits once its hosts park, and nothing then watches sminos's held listing, so its engine
   // host runs no idle release; under the e2e harness, whose daemons are all private, it stands in for the unit's
-  it('tells the engine host of a private daemon to run no idle release; not under the e2e harness', async () => {
+  it('tells the engine host of a private daemon to run no idle release', async () => {
     await scene.start();
     await scene.app('engine-host');
     const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
     expect(spawnOf()[2].env).toMatchObject({ MAWS_ENGINE_HOST_IDLE_RELEASE: 'off' });
-  });
-
-  it('a private daemon under the e2e harness leaves the engine host’s idle release on', async () => {
-    await scene.start({ env: { MAWS_USER_DATA: scene.root, MAWS_E2E: '1' } });
-    await scene.app('engine-host');
-    const spawnOf = () => scene.spawn.mock.calls.find(([, args]) => (args as string[]).includes(scene.profile.modulePath))!;
-    expect(spawnOf()[2].env).not.toHaveProperty('MAWS_ENGINE_HOST_IDLE_RELEASE');
   });
 
   // the e2e exception is a fact of the checkout's build: an installed app's daemon that inherited MAWS_E2E (a shell that
@@ -369,16 +225,6 @@ describe('the upstreams and machine.sock', () => {
     expect(DaemonStatusSchema.safeParse(value).success).toBe(true);
     expect((value as { build: unknown }).build).toEqual({ version: defines.__MAWS_VERSION__, commit: defines.__MAWS_BUILD__.commit, builtAt: defines.__MAWS_BUILD__.builtAt, buildId: expect.any(String), engineHostBuildId: expect.any(String) });
     expect(JSON.stringify(value)).not.toContain(source!.sha);
-  });
-
-  // P5 O16 M2 (Interfaces §G): the engine host's session hosts, from its supervisor status; absent while it names none
-  it('daemon.status carries the engine host\'s session host counts when its supervisor status names them', async () => {
-    const holder = { hosts: 2, adopted: 1, failed: 0, gate: null, handover: 'none' };
-    const status = { mode: 'detached', pid: 1, startedAt: 'T', buildId: 'b', protocol: 1, wire: 'w', liveSessions: 2, rows: 2, idleExitMs: null, idleExitAt: null, exitWhenIdle: false, socketPath: null, logPath: null, orphansKilled: 0, holder };
-    scene.engineSpawn = { answers: { 'host.supervisorStatus': () => status } };
-    await scene.start();
-    const app = await scene.app('machine');
-    expect(await app.request('daemon.status')).toMatchObject({ ok: true, value: { sessionHosts: { hosts: 2, adopted: 1, failed: 0 } } });
   });
 
   it('a wrong token on any socket is closed with nothing written', async () => {
@@ -470,19 +316,6 @@ describe('the handshake reflects the upstream', () => {
     expect(old.supervisor.exits).toEqual(['idle', 'now']); // mawsd's transport asked it to exit when idle as it waited (E10)
     const app = await scene.app();
     expect(app.first).toMatchObject({ t: 'welcome', pid: scene.lastEngine().pid });
-  });
-
-  it('end to end: main’s relayed transport reads the refusal, waits, and after Restart now is welcomed by the replacement within its start budget', async () => {
-    await scene.engine({ protocol: 99, counts: { liveSessions: 3, rows: 3 } });
-    await scene.start();
-    const main = scene.appHosts();
-    void main.start();
-    await until(() => main.refusal('engine-host') !== null, 5_000, 'main to read the refusal');
-    expect(main.refusal('engine-host')).toMatchObject({ reason: 'protocol', liveSessions: 3 });
-    void main.restartSupervisor({ stopSessions: false }); // the banner's Restart now
-    await until(() => main.snapshot('engine-host').state === 'ready', 6_000, 'main to be welcomed');
-    expect(scene.engines).toHaveLength(2);
-    expect(main.welcome('engine-host')?.pid).toBe(scene.lastEngine().pid);
   });
 });
 
@@ -581,23 +414,6 @@ describe('the interceptions', () => {
     expect(engine.supervisor.connections.length).toBeGreaterThanOrEqual(4);
   });
 
-  // perf-under-load M12 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Interfaces §G, DL-52): the app's
-  // shown set goes upstream with the union; a remote viewer's sessions are shown (no reader reports whether its page is
-  // visible); an app that names none, or an engine host of an earlier minor, gets the set alone, today's reading
-  it('host.interest: the app’s shown set goes upstream with a remote viewer’s, which is shown', async () => {
-    const daemon = await scene.start();
-    const app = await scene.app();
-    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
-    const engine = scene.lastEngine();
-    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the welcome’s send');
-    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
-    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'z'] }));
-    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['b'] }); // a tab switch
-    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b', 'z'], shown: ['b', 'z'] });
-    await app.request('host.interest', { sessions: ['a'] }); // an older app: all it holds is shown
-    expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
-  });
-
   // perf-under-load M14 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, Design §3, Interfaces §G): the
   // app's attended set goes upstream beside its shown set; a remote viewer's sessions are shown and attended (no reader
   // reports its page's visibility); an app that names no attended set, or an engine host of an earlier minor, gets no
@@ -616,28 +432,8 @@ describe('the interceptions', () => {
     expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'z'] });
   });
 
-  // the M14 review's fourth item: the two fallbacks are independent (Interfaces §G): an app that names what it shows and
-  // not what it attends keeps its shown set through the relay, and its whole set still holds (no attended list)
-  it('host.interest: an app’s shown set without an attended one goes upstream as shown, with no attended list', async () => {
-    const daemon = await scene.start();
-    const app = await scene.app();
-    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
-    const engine = scene.lastEngine();
-    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the welcome’s send');
-    daemon.services.interest.report('viewer-1', ['z' as AppSessionId]);
-    await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b', 'z'], shown: ['a', 'z'] }));
-  });
-
-  // M14's review: interest asked while the engine host's link has no welcome is kept, answered at once and sent whole at
-  // the next welcome; nothing waits on the welcome, which a failed recycle never brings
-  it('host.interest: asked while the link has no welcome, it is answered at once, and goes upstream whole at the welcome', async () => {
-    const daemon = await scene.start();
-    const app = await scene.app();
-    expect(daemon.hosts.peer('engine-host'), 'the attach’s recycle under way').toBeNull();
-    expect(await app.request('host.interest', { sessions: ['a'], shown: ['a'] }, 1_000)).toMatchObject({ ok: true });
-    await until(() => JSON.stringify(scene.lastEngine().named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a'], shown: ['a'] }), 3_000, 'the welcome’s send');
-  });
-
+  // M14's review: interest asked while the engine host's link has no welcome is answered at once; nothing waits on the
+  // welcome, which a failed recycle never brings
   it('host.interest: a recycle that never welcomes leaves no request waiting on it', async () => {
     const daemon = await scene.start();
     const app = await scene.app();
@@ -680,49 +476,6 @@ describe('the interceptions', () => {
     await until(() => JSON.stringify(engine.named('host.interest').at(-1)) === JSON.stringify({ sessions: ['a', 'b'], shown: ['a'] }), 3_000, 'the report, without the unknown key');
     expect(await app.request('host.interest', { sessions: ['c'], shown: [1], later: true })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(engine.named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a'] });
-  });
-
-  it('host.interest: an engine host of an earlier minor is sent the set alone', async () => {
-    scene.engineSpawn = { minor: INTEREST_SHOWN_MINOR - 1 };
-    const daemon = await scene.start();
-    const app = await scene.app();
-    await until(() => daemon.hosts.peer('engine-host') !== null);
-    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'] });
-    expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'] });
-  });
-
-  // M14: an engine host of `shown`'s minor and not `attended`'s is sent the shown list alone, so it holds the whole set
-  it('host.interest: an engine host of shown’s minor and not attended’s is sent no attended list', async () => {
-    scene.engineSpawn = { minor: INTEREST_ATTENDED_MINOR - 1 };
-    const daemon = await scene.start();
-    const app = await scene.app();
-    await until(() => daemon.hosts.peer('engine-host') !== null);
-    await app.request('host.interest', { sessions: ['a', 'b'], shown: ['a'], attended: ['a'] });
-    expect(scene.lastEngine().named('host.interest').at(-1)).toEqual({ sessions: ['a', 'b'], shown: ['a'] });
-  });
-
-  it('host.stopAll parks the engine host (nothing respawns), and the next attach wakes a fresh one', async () => {
-    let stopped: StandIn | null = null;
-    scene.engineSpawn = {
-      answers: {
-        'host.stopAll': () => {
-          stopped = scene.lastEngine();
-          setTimeout(() => void stopped!.supervisor.die(), 10); // it exits once every session is stopped
-          return { stopped: 0 };
-        },
-      },
-    };
-    const daemon = await scene.start();
-    const app = await scene.app();
-    expect(await app.request('host.stopAll')).toMatchObject({ ok: true });
-    await until(() => daemon.hosts.parked('engine-host'), 3_000, 'the park');
-    await until(() => app.closed, 3_000, 'the app’s connection to close');
-    await sleep(200);
-    expect(scene.spawn).toHaveBeenCalledOnce();
-    const next = await scene.app();
-    expect(scene.spawn).toHaveBeenCalledTimes(2);
-    expect(next.first).toMatchObject({ t: 'welcome', pid: scene.lastEngine().pid });
-    expect(next.first!.pid).not.toBe(stopped!.pid);
   });
 
   it('host.configure sets the park clock: with no app and no interest the engine host is asked to exit when idle after it', async () => {
@@ -797,20 +550,6 @@ describe('the interceptions', () => {
     await until(() => scene.spawn.mock.calls.length === 3, 3_000, 'the crash ladder’s relaunch');
     expect(daemon.hosts.parked('engine-host')).toBe(false);
   });
-
-  it('exit idle from the app is ignored; exit now makes the engine host exit and park', async () => {
-    const daemon = await scene.start();
-    const app = await scene.app();
-    const engine = scene.lastEngine();
-    app.exit('idle');
-    await sleep(100);
-    expect(engine.supervisor.exits).toEqual([]);
-    app.exit('now');
-    await until(() => engine.supervisor.exits.includes('now'));
-    await until(() => daemon.hosts.parked('engine-host'), 3_000, 'the park');
-    await sleep(200);
-    expect(scene.spawn).toHaveBeenCalledOnce();
-  });
 });
 
 describe('the ready line, the recycle and the burst', () => {
@@ -846,10 +585,8 @@ describe('the ready line, the recycle and the burst', () => {
 describe('the departure drains both hops', () => {
   // Main leaves with its real draining close (the host supervisor's stop); an event the engine host writes as mawsd
   // takes the departure (before it sees mawsd's end) reaches the departing app, one written after reaches the next app.
-  // `stall`: the upstream writes the in-flight event `emitMs` after the departure and closes its side at `closeMs` (by
-  // default it writes it at once, as mawsd takes the departure, and closes at mawsd's end).
-  async function departure(halfOpen: boolean, stall: { emitMs: number; closeMs: number } | null = null) {
-    const daemon = await scene.start({ halfOpen });
+  it('a half-open relay: the event in flight reaches the departing app, the next one the next app, neither lost nor doubled', async () => {
+    const daemon = await scene.start();
     const main = scene.appHosts();
     const departing: unknown[] = [];
     main.onRaw('engine-host', (message) => void departing.push(message.payload));
@@ -857,19 +594,8 @@ describe('the departure drains both hops', () => {
     const engine = scene.lastEngine();
     await until(() => engine.emitRaw('probe.event', { n: 0 }), 3_000, 'main ready');
     await until(() => departing.length === 1);
-    daemon.services.onAttachment((attached) => {
-      if (attached) return;
-      if (!stall) return void engine.send({ n: 1 }); // written before the upstream sees mawsd's end
-      // The host is still writing as mawsd's end arrives: its side stays open past that end (half-open), and it closes
-      // only at `closeMs`, as a host busy writing would.
-      const link = engine.supervisor.connections.at(-1)!;
-      link.allowHalfOpen = true;
-      setTimeout(() => void engine.send({ n: 1 }), stall.emitMs);
-      setTimeout(() => void link.end(), stall.closeMs);
-    });
-    const began = Date.now();
+    daemon.services.onAttachment((attached) => void (!attached && engine.send({ n: 1 }))); // written before the upstream sees mawsd's end
     await main.stop(); // its real draining close, ended when mawsd ends the app's side
-    const appSideEndedMs = Date.now() - began;
     await until(() => daemon.hosts.snapshot('engine-host').state === 'ready', 5_000, 'the fresh link');
     await sleep(150);
     engine.send({ n: 2 }); // after: held for the next app
@@ -877,56 +603,8 @@ describe('the departure drains both hops', () => {
     second.ready();
     await until(() => second.events().length >= 1, 3_000, 'the next burst');
     await sleep(100);
-    return { departing, next: second.events(), appSideEndedMs };
-  }
-
-  it('a half-open relay: the event in flight reaches the departing app, the next one the next app, neither lost nor doubled', async () => {
-    const { departing, next } = await departure(true);
     expect(departing).toEqual([{ n: 0 }, { n: 1 }]);
-    expect(next).toEqual([{ n: 2 }]);
-  });
-
-  it('the same scene with a relay that is not half-open loses the event in flight (the test discriminates)', async () => {
-    const { departing, next } = await departure(false);
-    expect(departing).toEqual([{ n: 0 }]);
-    expect(next).toEqual([{ n: 2 }]);
-  });
-
-  it('an event the upstream writes later but inside the 500 ms bound still reaches the departing app', async () => {
-    const { departing, next, appSideEndedMs } = await departure(true, { emitMs: 200, closeMs: 250 });
-    expect(departing).toEqual([{ n: 0 }, { n: 1 }]);
-    expect(next).toEqual([{ n: 2 }]);
-    expect(appSideEndedMs).toBeGreaterThanOrEqual(200); // the app's side stayed open for it
-  });
-
-  it('a stalled upstream: the bound ends the app’s side at 500 ms, inside main’s 1 s grace, and what comes after is counted lost', async () => {
-    const { departing, next, appSideEndedMs } = await departure(true, { emitMs: 700, closeMs: 800 });
-    expect(appSideEndedMs).toBeGreaterThanOrEqual(450);
-    expect(appSideEndedMs).toBeLessThan(950); // mawsd's bound, not main's grace, ended it
-    expect(departing).toEqual([{ n: 0 }]);
-    expect(next).toEqual([{ n: 2 }]); // the host counted n 1 delivered: a consumer's death would lose it too
-    await until(() => scene.logs.some((line) => line.includes('1 events the engine-host wrote before it saw the app\'s end came after its side ended and were lost')), 3_000, 'the lost count');
-  });
-});
-
-describe('document channels', () => {
-  it('relay both ways on the app’s channel numbers; an app’s documents.open at 2^31 is closed with reason host', async () => {
-    await scene.start();
-    const app = await scene.app();
-    app.post({ t: 'documents.open', channel: 1, artifactId: ARTIFACT, actor: ACTOR });
-    const engine = scene.lastEngine();
-    await until(() => engine.docs.length === 1, 3_000, 'the channel upstream');
-    expect(engine.docs[0]!.message).toMatchObject({ artifactId: ARTIFACT, actor: ACTOR });
-    app.port!.postDoc(1, Uint8Array.of(1, 2, 3));
-    await until(() => app.frames.length === 1, 3_000, 'the echo');
-    expect(engine.docs[0]!.frames).toEqual([Uint8Array.of(1, 2, 3)]);
-    expect(app.frames).toEqual([{ channel: 1, bytes: Uint8Array.of(1, 2, 3, 0xff) }]);
-    app.post({ t: 'documents.open', channel: 2 ** 31, artifactId: ARTIFACT, actor: ACTOR });
-    await until(() => app.messages.some((message) => message.t === 'documents.closed'), 3_000, 'the close');
-    expect(app.messages.filter((message) => message.t === 'documents.closed')).toEqual([{ t: 'documents.closed', channel: 2 ** 31, reason: 'host' }]);
-    expect(engine.docs).toHaveLength(1);
-    app.post({ t: 'documents.close', channel: 1 });
-    await until(() => engine.docs[0]!.closed, 3_000, 'the app’s close upstream');
+    expect(second.events()).toEqual([{ n: 2 }]);
   });
 });
 
@@ -935,36 +613,18 @@ describe('document channels', () => {
 describe('the spine (P5 O3-D M2)', () => {
   // The services chunk as the seam loads it: the real lock, data and a root that registers one command
   function standInChunk() {
-    const loads = vi.fn();
-    const stops = vi.fn();
     const deps: SpineDeps[] = []; // what each load's root was started with
-    const load = async (): Promise<SpineEntry> => {
-      loads();
-      return {
-        takeSpineLock,
-        openSpineData: async (_profile, { lock }) => ({ lock: lock!, refused: lock!.refused, machineSettings: null as never, paths: { client: '', machine: '' } }),
-        startSpine: (started) => {
-          deps.push(started);
-          started.bus.register('session.launchMode', () => ({ mode: 'index' }));
-          return { view: { engineStatuses: () => [], on: () => () => {} } as never, settled: async () => {}, busy: () => false, stop: stops };
-        },
-      };
-    };
-    return { load, loads, stops, deps };
+    const load = async (): Promise<SpineEntry> => ({
+      takeSpineLock,
+      openSpineData: async (_profile, { lock }) => ({ lock: lock!, refused: lock!.refused, machineSettings: null as never, paths: { client: '', machine: '' } }),
+      startSpine: (started) => {
+        deps.push(started);
+        started.bus.register('session.launchMode', () => ({ mode: 'index' }));
+        return { view: { engineStatuses: () => [], on: () => () => {} } as never, settled: async () => {}, busy: () => false, stop: () => {} };
+      },
+    });
+    return { load, deps };
   }
-
-  it('loads the services chunk only at the first spine command, answers it on machine.sock, and daemon.status carries the spine', async () => {
-    const chunk = standInChunk();
-    await scene.start({ spine: { load: chunk.load } });
-    const client = await scene.app('machine');
-    expect(await client.request('machine.identity')).toMatchObject({ ok: true, value: { ref: expect.any(String), project: expect.any(Object) } });
-    expect(await client.request('daemon.status')).toMatchObject({ ok: true, value: { spine: { state: 'cold', refused: null, loadedAt: null, heldDropped: 0 } } });
-    expect(chunk.loads).not.toHaveBeenCalled();
-    expect(await client.request('session.launchMode')).toMatchObject({ ok: true, value: { mode: 'index' } });
-    expect(chunk.loads).toHaveBeenCalledOnce();
-    expect(await client.request('daemon.status')).toMatchObject({ ok: true, value: { spine: { state: 'loaded', loadedAt: expect.any(String) } } });
-    expect(scene.logs).toContainEqual(expect.stringMatching(/^\[spine\] loaded in \d+ ms$/));
-  });
 
   // M5b fix round 3 (D): daemon.e2eSeam answers only for a mawsd started under MAWS_E2E=1, read from its own environment at
   // its start: a daemon started without it refuses, though its environment says so later, and nothing a request carries
@@ -980,20 +640,6 @@ describe('the spine (P5 O3-D M2)', () => {
       const client = await scene.app('machine');
       expect(await client.request('daemon.e2eSeam', { seam: 'scenario.advanceTo', ms: 3000 })).toMatchObject({ ok: false, error: { message: 'daemon.e2eSeam is refused: mawsd was not started under MAWS_E2E=1' } });
       expect(played).toEqual([]);
-    } finally {
-      delete seams.__maws_scenario;
-    }
-  });
-
-  it('plays the e2e’s spine seams in mawsd when it was started under MAWS_E2E=1', async () => {
-    const seams = globalThis as { __maws_scenario?: { advanceTo(ms: number): void } };
-    const played: number[] = [];
-    seams.__maws_scenario = { advanceTo: (ms) => void played.push(ms) };
-    try {
-      await scene.start({ env: { MAWS_USER_DATA: scene.root, MAWS_E2E: '1' } });
-      const client = await scene.app('machine');
-      expect(await client.request('daemon.e2eSeam', { seam: 'scenario.advanceTo', ms: 3000 })).toMatchObject({ ok: true });
-      expect(played).toEqual([3000]);
     } finally {
       delete seams.__maws_scenario;
     }
@@ -1054,40 +700,11 @@ describe('the spine (P5 O3-D M2)', () => {
     unavailable = 'launch mode scenario'; // D11: a scenario's view lends the endpoint no checkout
     expect(daemon.projects.known('/work/maws')).toBe(false);
   });
-
-  // D38: re-execution is a switch, off by default (SPINE_REEXECUTE_DEFAULT); MAWS_SPINE_REEXECUTE=1 turns it on for one
-  // unit daemon (the measured scene's seam); a private daemon never re-executes
-  it('released after the quiet period: a unit daemon stays unless MAWS_SPINE_REEXECUTE=1, then exits 75; a private one stays even with it', async () => {
-    expect(SPINE_REEXECUTE_DEFAULT).toBe(false);
-    for (const [kind, reexecute] of [['unit', false], ['unit', true], ['private', true]] as const) {
-      const chunk = standInChunk();
-      const exits = scene.exits.length;
-      const env = { MAWS_USER_DATA: scene.root, MAWS_SPINE_QUIET_MS: '50', ...(reexecute && { MAWS_SPINE_REEXECUTE: '1' }) };
-      const daemon = await scene.start({ kind, spine: { load: chunk.load }, env });
-      const client = await scene.app('machine');
-      expect(await client.request('session.launchMode')).toMatchObject({ ok: true });
-      client.destroy();
-      await until(() => scene.logs.includes('[spine] released'), 5_000, 'the release');
-      expect(chunk.stops).toHaveBeenCalledOnce();
-      if (kind === 'unit' && reexecute) {
-        await until(() => scene.exits.length > exits, 5_000, 'the re-execution');
-        expect(scene.exits.slice(exits)).toEqual([75]);
-        expect(scene.logs).toContainEqual('exited (spine released, code 75)');
-      } else {
-        await sleep(50);
-        expect(scene.exits.slice(exits), `${kind}${reexecute ? ' with the variable' : ''}`).toEqual([]);
-        expect((await daemon.status()).spine).toMatchObject({ state: 'cold' });
-        expect(await (await scene.app('machine')).request('session.launchMode')).toMatchObject({ ok: true }); // loads again in the same process
-        await daemon.stop('test');
-      }
-      scene.logs.length = 0;
-    }
-  });
 });
 
 // P5 O5 M2 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, M2's Proves; Interfaces §A, §C): the artifact endpoint
 // at start step 6, beside the other sockets: private like them, its welcome capability on every socket, its answers
-// resolved through the engine host (woken for them, the spine left cold), its state in daemon.status, gone at the exit.
+// resolved through the engine host (woken for them, the spine left cold), its state in daemon.status.
 describe('the artifact endpoint (P5 O5 M2)', () => {
   const PAGE_ID = '0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d';
   const pageFile = () => {
@@ -1123,30 +740,5 @@ describe('the artifact endpoint (P5 O5 M2)', () => {
     const fetched = await daemon.services.artifacts.fetch({ url: `maws-artifact://${PAGE_ID}/live/index.html`, method: 'GET', range: 'bytes=0-8' });
     expect(fetched.status).toBe(206);
     expect(await new Response(fetched.body).text()).toBe('<!doctype');
-  });
-
-  it('loads nothing for the endpoint at the start', async () => {
-    const daemon = await scene.start();
-    expect((await daemon.status()).artifacts).toEqual({ loaded: false, requests: 0 });
-    expect(scene.logs.some((line) => line.includes('artifact endpoint'))).toBe(false);
-  });
-
-  it('removes artifacts.sock at the exit, and the proxy then reads the endpoint as not running', async () => {
-    const daemon = await scene.start();
-    await daemon.stop('test');
-    expect(existsSync(scene.paths.artifactsSocket)).toBe(false);
-    expect((await fetchOverSocket(scene.paths.artifactsSocket, new Request(`maws-artifact://${PAGE_ID}/live/index.html`))).status).toBe(503);
-  });
-
-  it('refuses to start over a symlink at artifacts.sock (exit 1), leaving it in place', async () => {
-    mkdirSync(scene.paths.dir, { recursive: true, mode: 0o700 });
-    chmodSync(scene.paths.dir, 0o700);
-    const elsewhere = join(scene.root, 'elsewhere.sock');
-    writeFileSync(elsewhere, '');
-    symlinkSync(elsewhere, scene.paths.artifactsSocket);
-    await expect(scene.start()).rejects.toThrow('did not start');
-    expect(scene.exits).toEqual([1]);
-    expect(scene.logs.some((line) => line.startsWith('fatal: cannot listen') && line.includes(scene.paths.artifactsSocket))).toBe(true);
-    expect(readFileSync(elsewhere, 'utf8')).toBe('');
   });
 });

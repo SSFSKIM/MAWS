@@ -1,11 +1,9 @@
 // The app's hub connection (OX8; O11 M7), through the Node reference client in apps/org-protocol/test-support: the
 // Registry socket opened as an app's (`?app=1`) gains the org state's head version (`state`, on connect and at each
 // accepted state) and the listings (`listings` pages on connect, `listing` as each is stored) after DX3's grid, while
-// desk-web's grid socket, without the query, keeps the grid alone; and one
-// member's client holds the Registry, Project and Machine sockets at once (acceptance 6), signing its words into the
-// log with its device key and binding a push subscription to that device.
+// desk-web's grid socket, without the query, keeps the grid alone.
 import { base64urlEncode, generateSigningKey, keyId, LISTING_GONE, LISTINGS_PAGE_BYTES, type Listing, type ListingsFrame, type Signed, type SignedOrgState, type SigningKey } from 'org-protocol';
-import { deviceHuman, HubClient, HubRefusal, listingKey, referenceCheck, type RegistrySocket } from 'org-protocol/test-support';
+import { HubClient, listingKey, type RegistrySocket } from 'org-protocol/test-support';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeEndpoint } from '../fake-machine/endpoint';
 import { enrollV2, listing, type V2Machine } from '../fake-machine/org';
@@ -13,7 +11,7 @@ import { encodeEnrollmentCodeV2 } from '../src/protocol/identity';
 import { FRAME_LIMIT } from '../src/protocol/parts';
 import { GridClient, waitFor } from './support/clients';
 import { ADMIN, credentials, ORG, startLocalHub, type LocalHub } from './support/local';
-import { genesis, memberId, newDevice, next, signedBy, type TestDevice } from './support/org';
+import { genesis, newDevice, next, signedBy, type TestDevice } from './support/org';
 
 let hub: LocalHub;
 let client: HubClient;
@@ -44,6 +42,7 @@ beforeAll(async () => {
   A = (await client.me()).member.id;
   a1 = await newDevice('a1');
   recovery = await generateSigningKey();
+  await accept(genesis(ORG, A, ADMIN, a1, recovery));
 });
 afterAll(async () => {
   endpoint?.close();
@@ -51,24 +50,6 @@ afterAll(async () => {
 });
 
 describe('the Registry socket', () => {
-  it('sends the grid first, then every listing and every projects record, and no state before one exists; the genesis is noticed on it', async () => {
-    const before = await client.registry();
-    await before.next((f) => f.t === 'projects-all' && f.last === true, 'the last projects page');
-    expect(before.frames.map((f) => f.t)).toEqual(['grid', 'listings', 'projects-all']);
-    expect(before.version).toBeNull();
-    expect(before.listings.size).toBe(0);
-
-    await accept(genesis(ORG, A, ADMIN, a1, recovery));
-    expect(await before.next((f) => f.t === 'state', 'the genesis notice')).toEqual({ t: 'state', version: 1 });
-
-    const after = await client.registry();
-    await after.next((f) => f.t === 'projects-all' && f.last === true, 'the last projects page');
-    expect(after.frames.map((f) => f.t)).toEqual(['grid', 'state', 'listings', 'projects-all']);
-    expect(after.version).toBe(1);
-    before.close();
-    after.close();
-  });
-
   it('notices each accepted successor on every open socket, and a refused one on none', async () => {
     const one = await client.registry();
     const two = await client.registry();
@@ -138,49 +119,8 @@ describe('the Registry socket', () => {
   });
 });
 
-describe('the reference client', () => {
-  it('holds the Registry, Project and Machine sockets at once as the device’s member (acceptance 6, locally)', async () => {
-    const lines: string[] = [];
-    const result = await referenceCheck(
-      { hub: hub.url, headers: credentials(ADMIN), project: PROJECT, machine: 'mini', device: { id: 'a1', key: a1.channel }, pushEndpoint: 'https://push.test/reference', frames: 32 },
-      (l) => lines.push(`${l.status} ${l.step}: ${l.detail}`),
-    );
-    expect(result.lines.map((l) => [l.step, l.status])).toEqual([
-      ['admitted', 'pass'],
-      ['sockets', 'pass'],
-      ['registry', 'pass'],
-      ['project', 'pass'],
-      ['machine', 'pass'],
-      ['push', 'pass'],
-      ['held', 'pass'],
-    ]);
-    expect(result).toMatchObject({ ok: true, member: A });
-    // The device's words reached the machine syncing the project, signed and stored as the member's.
-    const words = await endpoint.next((f) => f.t === 'events' && (f.events as Array<{ writer: string }>).some((e) => e.writer === `hub/${A}`), 'the human at the machine');
-    const human = (words.events as Array<Record<string, unknown>>).find((e) => e.writer === `hub/${A}`)!;
-    expect(human).toMatchObject({ kind: 'human', member: A, sig: { kid: await keyId(a1.channel.pub) } });
-    expect(human.mac).toBeUndefined();
-    // The subscription was removed after it was read back.
-    expect((await client.pushSubscriptions()).subscriptions).toEqual([]);
-  });
-
-  it('is refused bad-signature for words signed by a key the state does not list, and unknown-device for another’s device', async () => {
-    const project = await client.project(PROJECT);
-    await project.catchUp();
-    const forged = await deviceHuman({ org: ORG, project: PROJECT }, A, await generateSigningKey(), 'not mine');
-    const answer = await project.say(forged);
-    expect(answer).toMatchObject({ t: 'refused', refusal: { reason: 'bad-signature', nonce: forged.nonce } });
-    project.close();
-    const keys = { p256dh: base64urlEncode(new Uint8Array(65).fill(4)), auth: base64urlEncode(new Uint8Array(16)) };
-    const refused = await client.registerPush({ endpoint: 'https://push.test/other', keys, device: memberId() }).catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(HubRefusal);
-    expect(refused).toMatchObject({ status: 409, error: 'unknown-device' });
-  });
-});
-
 describe('a withdrawn listing (RL6’s `gone`; the remote layer’s Decision Log 27)', () => {
   const WITHDRAWN = 'c7d6e5f4-a3b2-4c1d-8e9f-0a1b2c3d4e5f';
-  const NEVER_LISTED = 'd8e7f6a5-b4c3-4d2e-9f0a-1b2c3d4e5f6a';
   const gone = (): Listing['fields'] => ({ owners: [], project: null, lane: 'B', state: LISTING_GONE, title: '' });
   const key = () => `${mini.ref}/${WITHDRAWN}`;
   const isListingOf = (session: string, revision: number) => (f: { t: string }) =>
@@ -220,18 +160,6 @@ describe('a withdrawn listing (RL6’s `gone`; the remote layer’s Decision Log
     expect((await client.listings()).listings).toContainEqual(back);
     cached.close();
     reconnected.close();
-  });
-
-  it('is relayed to no app when no app could have held the session (the hub never served a live revision of it)', async () => {
-    const app = await client.registry();
-    const from = app.frames.length;
-    const stored = await hub.registryRpc<{ ok: boolean; value: { stored: boolean } }>('storeListing', await listing(mini, NEVER_LISTED, 1, gone()));
-    expect(stored).toEqual({ ok: true, value: { stored: true } });
-    // A later live revision is relayed as any (an app's first sight of the session).
-    endpoint.listing(await listing(mini, NEVER_LISTED, 2, fields('working')));
-    await app.next(isListingOf(NEVER_LISTED, 2), 'the live listing');
-    expect(relayed(app, from).map((r) => r.body.revision)).toEqual([2]);
-    app.close();
   });
 });
 

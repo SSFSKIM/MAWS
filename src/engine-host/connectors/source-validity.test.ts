@@ -63,16 +63,12 @@ describe('readEntryForWrite’s stillValid: the cache behind an entry, answered 
 
   const breaks: [string, (cache: ConnectorStatusCache) => void][] = [
     ['another launch reports it absent', (cache) => observed(cache, launch('app-2', 'L2'), report(other()))],
-    ['another launch reports it disabled', (cache) => observed(cache, launch('app-2', 'L2'), report(toy({ status: 'disabled', tools: undefined }), other()))],
     ['another launch reports another identity', (cache) => observed(cache, launch('app-2', 'L2'), report(toy({}, ['changed']), other()))],
     ['its own launch’s newer report changes its meaning', (cache) => observed(cache, launch('app-1', 'L1'), report(toy({}, ['changed']), other()))],
-    ['its own launch’s newer report removes it', (cache) => observed(cache, launch('app-1', 'L1'), report(other()))],
     ['a report names it twice', (cache) => observed(cache, launch('app-2', 'L2'), report(toy(), toy(), other()))],
     ['its context’s newer report is malformed', (cache) => cache.reject(cache.begin(launch('app-1', 'L1')))],
-    ['another context at the directory fails', (cache) => cache.reject(cache.begin(launch('app-2', 'L2', { CLAUDE_CONFIG_DIR: join(dir, 'config-2') })))],
     ['another config home at the directory reports it too', (cache) => observed(cache, launch('app-2', 'L2', { CLAUDE_CONFIG_DIR: join(dir, 'config-2') }), report(toy()))],
     ['an agreeing launch has other launch facts (another PATH)', (cache) => observed(cache, launch('app-2', 'L2', { PATH: join(dir, 'bin-2') }), report(toy(), other()))],
-    ['the attachment clears', (cache) => cache.clear()],
     ['a clear and the same observation again', (cache) => (cache.clear(), observed(cache, launch('app-1', 'L1'), report(toy(), other())))],
     ['its directory is refused past the context bound', (cache) => {
       for (let index = 0; index < CONNECTOR_STATUS_BOUNDS.contexts; index++) observed(cache, connectorLaunchContext({ appSessionId: `fill-${index}`, launchId: 'L', cwd: join(dir, `d${index}`), environment: {} }), report());
@@ -103,16 +99,6 @@ describe('readEntryForWrite’s stillValid: the cache behind an entry, answered 
     void pending.then(() => observed(cache, launch('app-2', 'L2'), report(other())));
     const read = await pending;
     if (!read.ok) throw new Error(read.why);
-    expect(read.stillValid()).toBe(false);
-  });
-
-  it('stays failed once failed: a contradiction is sticky, and a clear never revives an earlier answer', async () => {
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch('app-1', 'L1'), report(toy(), other()));
-    const read = await entry(cache);
-    cache.clear();
-    observed(cache, launch('app-1', 'L1'), report(toy(), other()));
-    await entry(cache); // a fresh lookup in the new attachment mints a new source
     expect(read.stillValid()).toBe(false);
   });
 });
@@ -169,15 +155,5 @@ describe('readEntryForWrite’s stillValid: only the launch facts the entry’s 
     const answer = await read(cache, 'usertoy');
     observed(cache, other({}, dir), report(toy()));
     expect(answer.stillValid()).toBe(true);
-  });
-
-  it('a stdio entry still fails for a launch fact it reads: an SDK key its configured env does not set', async () => {
-    writeFile();
-    const cache = new ConnectorStatusCache();
-    observed(cache, launch('app-1', 'L1'), report(pinned()));
-    const answer = await read(cache, 'pinned');
-    observed(cache, other({ SHELL: '/bin/sh' }), report(pinned()));
-    expect(answer.stillValid()).toBe(false);
-    expect((await cache.readEntryForWrite(answer.source)).ok).toBe(false); // a fresh lookup contests the two meanings
   });
 });

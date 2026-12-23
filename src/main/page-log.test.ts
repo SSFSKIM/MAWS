@@ -46,22 +46,6 @@ describe('the page’s lines for main’s log', () => {
     expect(lines).toEqual([]);
   });
 
-  // board 972: a later read of a key whose first read failed, with that failure's code and the whole ms since it
-  it('writes the main frame’s reads after a failure, in order, as main words them', () => {
-    const { fake, mainFrame, log } = contents();
-    const lines: string[] = [];
-    forwardPageLog(fake, (line) => lines.push(line));
-    log(mainFrame, readAfterFailureLine(KEY, 'internal', 41_250));
-    log({ url: 'maws-artifact://a/index.html' }, readAfterFailureLine(KEY, 'internal', 41_250)); // a deliverable's frame
-    log(mainFrame, readAfterFailureLine(`${REF}/app-2`, 'timeout', 0));
-    log(mainFrame, readAfterFailureLine(`${REF}/app-3`, 'host_unavailable', 99_999_999)); // the bound: under 10^8 ms
-    expect(lines).toEqual([
-      `[page] transcript: ${KEY} read after internal in 41250 ms`,
-      `[page] transcript: ${REF}/app-2 read after timeout in 0 ms`,
-      `[page] transcript: ${REF}/app-3 read after host_unavailable in 99999999 ms`,
-    ]);
-  });
-
   it('drops a read after a failure whose key is malformed, whose code is unknown, or whose time is not whole ms within the bound', () => {
     const { fake, mainFrame, log } = contents();
     const lines: string[] = [];

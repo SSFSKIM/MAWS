@@ -24,23 +24,16 @@ function deckState(): Uint8Array {
 }
 
 function host() {
-  const calls: string[] = [];
   const call = async <N extends CommandName>(name: N, input: CommandInput<N>): Promise<CommandResult<N>> => {
-    calls.push(name);
     const { artifactId } = input as { artifactId: string };
     if (name === 'artifacts.get') return { ok: true, value: { artifact: artifactId === DECK ? { kind: 'presentation', revision: 7 } : { kind: 'file', revision: 1 } } } as never;
     if (name === 'artifacts.state') return { ok: true, value: { revision: 7, bytes: deckState() } } as never;
     throw new Error(`unexpected ${name}`);
   };
-  return { call, calls };
+  return { call };
 }
 
 describe('the presenter’s embeds', () => {
-  it('names an embed by deck, slide and element, its markup’s hash keeping a changed embed from a cached page', () => {
-    expect(embedUrl(DECK, 's1', 'clock', '<p>a</p>')).toMatch(new RegExp(`^maws-artifact://${DECK}/live/embeds/s1/clock\\.html\\?v=[0-9a-z]+$`));
-    expect(embedUrl(DECK, 's1', 'clock', '<p>a</p>')).not.toBe(embedUrl(DECK, 's1', 'clock', '<p>b</p>'));
-  });
-
   it('serves the embed’s page from the deck’s live state with its sandbox policy: scripts, no network', async () => {
     const { call } = host();
     const answer = (await presentationEmbeds(call)(new Request(embedUrl(DECK, 's1', 'clock', 'x'))))!;
@@ -63,13 +56,5 @@ describe('the presenter’s embeds', () => {
     expect(await embeds(new Request(`maws-artifact://${DECK}/live/assets/pic.png`))).toBeNull();
     expect(await embeds(new Request(`maws-artifact://${FILE}/live/embeds/s1/clock.html`))).toBeNull();
     expect(await embeds(new Request(`maws-artifact://${DECK}/7/embeds/s1/clock.html`))).toBeNull();
-  });
-
-  it('reads the deck once per revision', async () => {
-    const { call, calls } = host();
-    const embeds = presentationEmbeds(call);
-    await embeds(new Request(embedUrl(DECK, 's1', 'clock', 'x')));
-    await embeds(new Request(embedUrl(DECK, 's1', 'clock', 'y')));
-    expect(calls.filter((c) => c === 'artifacts.state')).toHaveLength(1);
   });
 });

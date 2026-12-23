@@ -1,7 +1,7 @@
 // The callers of the UX wave's U6f differential (docs/doperpowers/plans/2026-11-15-ux-wave-U6f-outside-file-another-machine.md,
 // condition (a)), for an authorizer taken without a channel: the real `Authorizer` over a signed head, the machine's
-// policy, the grant ledger's rights and the offer and grade seams, asked about one act of one name from one caller at a
-// time. Read by test/endpoint/outside-rows.test.ts and test/endpoint/outside-offers.test.ts.
+// policy and the grant ledger's rights, asked about one act of one name from one caller at a
+// time. Read by test/endpoint/outside-rows.test.ts.
 //
 // The org: A, an admin who owns the machine (a1); B, a member a grant names with `shell` (b1; b2 is a device the head
 // no longer lists); C, a member whose grant names `spawn` alone (c1); D, a member who holds `view` on the session the
@@ -9,10 +9,8 @@
 import { base64urlEncode, generateSigningKey, memoryOrgView, NO_CERTIFICATES, type Right, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { SoftwareAuthenticator } from '../../apps/org-protocol/test-support/authenticator.ts';
 import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
-import type { GradeSpec } from '@shared/ipc/grades';
 import { Authorizer, type AuthorizeContext, type Decision, type Who } from '../../src/endpoint/authorize';
 import { MACHINE_RIGHTS } from '../../src/endpoint/grants';
-import type { Offers } from '../../src/endpoint/offers';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { endorsed, genesis, memberId, newDevice, successor, type TestDevice } from './org-fixtures';
 
@@ -23,7 +21,7 @@ export const APP = 'app-elsewhere';
 const ENGINE = 'eng-elsewhere';
 
 /** A schema-valid input of each name the differential asks about: the terminal's spawn and the four outside acts. */
-export const INPUTS: Readonly<Record<string, Record<string, unknown>>> = {
+const INPUTS: Readonly<Record<string, Record<string, unknown>>> = {
   'pty.spawn': { appSessionId: APP, label: 't1', cwd: '/work/u6f', cols: 80, rows: 24 },
   'files.readOutside': { appSessionId: APP, path: '/srv/elsewhere/notes.txt' },
   'files.listOutside': { appSessionId: APP, path: '/srv/elsewhere' },
@@ -39,8 +37,6 @@ export type World = {
   /** The decision on an act of `name` (its input from INPUTS unless given) from `caller`, without `stands` (a function). */
   decide(name: string, caller: Caller, input?: unknown, kind?: 'act' | 'call' | 'stream'): Promise<Omit<Extract<Decision, { ok: true }>, 'stands'> | Extract<Decision, { ok: false }>>;
 };
-
-export type WorldOptions = { offers?: Offers; gradeOf?(name: string): GradeSpec | undefined; readOnly?: boolean; tooOld?: boolean };
 
 let org: Promise<{ A: string; B: string; C: string; D: string; a1: TestDevice; b1: TestDevice; b2: TestDevice; c1: TestDevice; d1: TestDevice; dw: TestDevice; passkey: SoftwareAuthenticator; recovery: SigningKey }> | null = null;
 
@@ -58,7 +54,7 @@ function members() {
   return org;
 }
 
-export async function outsideWorld(options: WorldOptions = {}): Promise<World> {
+export async function outsideWorld(): Promise<World> {
   const { A, B, C, D, a1, b1, b2, c1, d1, dw, passkey, recovery } = await members();
   const ref = 'R'.repeat(22);
   const key = await generateSigningKey();
@@ -76,9 +72,9 @@ export async function outsideWorld(options: WorldOptions = {}): Promise<World> {
   const record: SessionRecord = { lane: 'B', session: ENGINE, owners: [A], shares: [{ member: D, grade: 'view' }] };
   const ctx: AuthorizeContext = {
     ref: () => ref,
-    org: () => ({ head: s2.state, certificates: NO_CERTIFICATES, tooOld: options.tooOld === true }),
+    org: () => ({ head: s2.state, certificates: NO_CERTIFICATES, tooOld: false }),
     rights: async (member) => (member === A ? MACHINE_RIGHTS : (grants[member] ?? [])),
-    policy: () => ({ read_only: options.readOnly === true, ceiling: 'settings' }),
+    policy: () => ({ read_only: false, ceiling: 'settings' }),
     settingsMode: () => 'default',
     records: { record: (t: SessionTarget) => (t.lane === 'B' && t.session === ENGINE ? record : null), onChange: () => () => {} },
     checkouts: { known: () => true },
@@ -90,8 +86,6 @@ export async function outsideWorld(options: WorldOptions = {}): Promise<World> {
     },
     log: () => {},
     webauthn: { origin: () => HUB, counter: () => 0, setCounter: () => {} },
-    ...(options.offers === undefined ? {} : { offers: options.offers }),
-    ...(options.gradeOf === undefined ? {} : { gradeOf: options.gradeOf }),
   };
   const authorizer = new Authorizer(ctx);
   const caller = (name: string, member: string, device: TestDevice, stepUp = false): Caller => ({ name, member, device, stepUp });

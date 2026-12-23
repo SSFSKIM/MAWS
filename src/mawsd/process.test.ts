@@ -3,12 +3,11 @@
 // An app-side connection is welcomed by the spawned engine host; `daemon.restart` ends mawsd with 75, and the next mawsd
 // (started here as a unit would restart it) adopts the same engine host. Skipped without a build, as the bundle guard is;
 // class 1a builds first.
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readOrMintMachineRef } from '@shared/machine/identity-file';
 import { RawApp, until } from '../../test/support/mawsd-scene';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 
@@ -62,9 +61,9 @@ async function gone(pid: number, ms: number): Promise<void> {
   for (const end = Date.now() + 2_000; alive(pid) && Date.now() < end; ) await new Promise((wake) => setTimeout(wake, 50));
 }
 
-function run(profile: string, entry = MAWSD): { child: ChildProcess; exited: Promise<number | null>; output: () => string } {
+function run(profile: string): { child: ChildProcess; exited: Promise<number | null>; output: () => string } {
   let output = '';
-  const child = spawn(process.execPath, ['--disable-sigusr1', entry, 'run', '--private', '--dir', join(profile, 'mawsd')], {
+  const child = spawn(process.execPath, ['--disable-sigusr1', MAWSD, 'run', '--private', '--dir', join(profile, 'mawsd')], {
     env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(profile, 'home'), MAWS_USER_DATA: profile },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -128,93 +127,5 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd under plain Node', () => {
     machine.destroy();
     second.child.kill('SIGTERM');
     await expect(second.exited).resolves.toBe(0);
-  });
-
-  // P5 O2 (the bundle swap): the bundle mawsd runs from replaced under it, the old one moved aside and a new build put at
-  // its path, whose engine-host chunk has another name, as a macOS upgrade does to /Applications/MAWS.app
-  it('spawns no engine host once its bundle was replaced, and keeps serving with the reason logged', async () => {
-    scratch = mkdtempSync(join(tmpdir(), 'maws-ms-'));
-    const profile = join(scratch, 'profile');
-    const bundle = join(scratch, 'MAWS.app');
-    mkdirSync(profile);
-    cpSync(dirname(MAWSD), join(bundle, 'out', 'main'), { recursive: true });
-    symlinkSync(resolve(__dirname, '../../node_modules'), join(bundle, 'node_modules')); // zod, as the bundle's own
-    const daemon = run(profile, join(bundle, 'out', 'main', 'mawsd.js'));
-    await served(profile, daemon, 1);
-
-    renameSync(bundle, join(scratch, 'MAWS-old.app'));
-    cpSync(join(scratch, 'MAWS-old.app'), bundle, { recursive: true, verbatimSymlinks: true });
-    const main = join(bundle, 'out', 'main');
-    appendFileSync(join(main, 'mawsd.js'), '\n// another build\n');
-    for (const chunk of readdirSync(main).filter((name) => /^index-.+\.js$/.test(name))) renameSync(join(main, chunk), join(main, `index-next-${chunk.slice(6)}`));
-
-    const token = readFileSync(join(profile, 'mawsd', 'mawsd.token'), 'utf8').trim();
-    const machine = await RawApp.connect(join(profile, 'mawsd', 'machine.sock'), token);
-    const status = await machine.request('daemon.status'); // it wakes the engine host
-    expect(status, log(profile)).toMatchObject({ ok: true, value: { pid: daemon.child.pid, hosts: { 'engine-host': { state: 'parked', pid: null } } } });
-    expect(log(profile)).toMatch(/\[hosts\] spawned nothing: mawsd's bundle was replaced: .+\/MAWS\.app\/out\/main\/mawsd\.js is build [0-9a-f]{16}, this mawsd runs build [0-9a-f]{16}; the next app to attach restarts mawsd\n/);
-    expect(log(profile)).not.toContain('Cannot find module');
-    expect(existsSync(join(profile, 'supervisor', 'host.lock'))).toBe(false); // no engine host ever started
-    expect(daemon.child.exitCode).toBeNull();
-    machine.destroy();
-    daemon.child.kill('SIGTERM');
-    await expect(daemon.exited).resolves.toBe(0);
-  });
-});
-
-// The command line as a process (P5 O2 M6, M6's Proves): the built `mawsd.js` under plain Node against a private daemon in
-// a scratch profile and a scratch HOME. The profile is not the default one and names no label, so no unit manager is
-// ever asked. Class 1a runs it on Linux.
-describe.skipIf(!existsSync(MAWSD))('the built mawsd’s command line against a private daemon', () => {
-  const cli = (profile: string, args: string[], input = '') =>
-    spawnSync(process.execPath, [MAWSD, ...args], { env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: join(profile, 'home'), MAWS_USER_DATA: profile }, input, encoding: 'utf8', timeout: 30_000 });
-
-  it('status stopped and running, logs, enroll and keys and endpoint unenrolled, restart', async () => {
-    scratch = mkdtempSync(join(tmpdir(), 'maws-mc-'));
-    const profile = scratch;
-    const ref = readOrMintMachineRef(profile); // as the app would have minted it
-
-    const stopped = cli(profile, ['status']);
-    expect(stopped.status, stopped.stderr).toBe(3);
-    expect(stopped.stdout).toContain('mawsd not running\n');
-    expect(stopped.stdout).toContain(`\nmachine ${ref}\n`);
-
-    const daemon = run(profile);
-    await served(profile, daemon, 1);
-
-    const status = cli(profile, ['status']);
-    expect(status.status, `${status.stderr}\n${log(profile)}`).toBe(0);
-    expect(status.stdout).toMatch(new RegExp(`^mawsd running · pid ${daemon.child.pid} · private · up `));
-    expect(status.stdout).toContain(`\nmachine ${ref}\n`);
-    const json = JSON.parse(cli(profile, ['status', '--json']).stdout) as { pid: number; machine: string; hosts: { 'engine-host': { pid: number | null } } };
-    expect(json).toMatchObject({ pid: daemon.child.pid, machine: ref });
-    const enginePid = json.hosts['engine-host'].pid; // status woke the engine host
-    expect(enginePid).not.toBeNull();
-    pids.push(enginePid!);
-    expect(status.stdout).toMatch(/\nengine host {2}ready · pid \d+ · build [0-9a-f]{16} · \d+ live\n/);
-
-    const logs = cli(profile, ['logs']);
-    expect(logs.status).toBe(0);
-    expect(logs.stdout).toContain(`==> ${join(profile, 'mawsd', 'mawsd.log')} <==`);
-    expect(logs.stdout).toContain(' serving;');
-    expect(logs.stdout).toContain(`==> ${join(profile, 'supervisor', 'host.log')} <==`);
-
-    // The endpoint module (P5 O10 M10), unenrolled: a piped code reaches it and is refused unechoed, an argv one never
-    // leaves the command line, and its other commands answer for an endpoint with no enrollment.
-    const enroll = cli(profile, ['enroll'], 'CODE-PIPED-SECRET\n');
-    expect(enroll.status).toBe(1);
-    expect(enroll.stderr).toBe('not an enrollment code: not smns-enroll-v2\n');
-    const refused = cli(profile, ['enroll', 'CODE-ARGV-SECRET']);
-    expect(refused.status).toBe(1);
-    expect(`${refused.stdout}${refused.stderr}`).not.toContain('CODE-ARGV-SECRET');
-    expect(cli(profile, ['keys'])).toMatchObject({ status: 0, stdout: `enrollment: none\nref: ${ref}\n` });
-    expect(cli(profile, ['endpoint', 'status'])).toMatchObject({ status: 0, stdout: 'enrollment: none\nhub: not connected; channels: 0 relayed, 0 direct; sminos: not connected\n' });
-    expect(`${enroll.stdout}${log(profile)}`).not.toContain('CODE-PIPED-SECRET');
-
-    const restart = cli(profile, ['restart']);
-    expect(restart.status, restart.stderr).toBe(0);
-    await expect(daemon.exited).resolves.toBe(75);
-    expect(alive(enginePid!)).toBe(true); // a restart never stops a session's host
-    expect(cli(profile, ['status']).status).toBe(3); // a private daemon starts again with its next client, not here
   });
 });

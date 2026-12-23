@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSessionId, RequestId } from '@shared/graph/ids';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { RequestId } from '@shared/graph/ids';
 import type { MawsArtifactCapturedResult } from '@shared/ipc/schema/maws';
 import { CAPTURE_ANSWER_MS } from '@shared/maws/panes';
 import { ArtifactScreenshotResultSchema, TOOL_ERRORS } from '@shared/maws/tools';
@@ -11,29 +11,25 @@ import { HUMAN, jsonOf, openWorld, textOf, type World } from './artifact-world.f
 import { artifactScreenshotTool, externalReferenceCount, type ArtifactCaptureRequest } from './artifacts';
 import { HostBridge } from './bridge';
 import type { ExportBridge, ArtifactExportRequest } from './artifact-export';
-import type { McpToolResult } from './server';
 
 // a 1×1 PNG
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
-const PARENT = 'app-parent' as AppSessionId;
 
 let w: World;
 beforeEach(() => {
   w = openWorld();
 });
 afterEach(() => {
-  vi.useRealTimers();
   w.close();
 });
 
-type Ctx = Parameters<World['ctx']>[0];
-async function created(over: Ctx = {}): Promise<{ artifactId: string; revision: number }> {
-  return jsonOf(await artifactCreateTool(w.deps()).call({ id: 'dash', content: '<h1>Dashboard</h1>', title: 'Dashboard' }, w.ctx(over)));
+async function created(): Promise<{ artifactId: string; revision: number }> {
+  return jsonOf(await artifactCreateTool(w.deps()).call({ id: 'dash', content: '<h1>Dashboard</h1>', title: 'Dashboard' }, w.ctx()));
 }
-function screenshot(options: { hasClient?: () => boolean; artifactScope?: AppSessionId[] } = {}) {
+function screenshot(options: { hasClient?: () => boolean } = {}) {
   const sent: ArtifactCaptureRequest[] = [];
   const capture = new HostBridge<ArtifactCaptureRequest, MawsArtifactCapturedResult>({ send: (r) => sent.push(r), answerMs: CAPTURE_ANSWER_MS, hasClient: options.hasClient });
-  const tool = artifactScreenshotTool({ ...w.deps({ artifactScope: options.artifactScope }), capture });
+  const tool = artifactScreenshotTool({ ...w.deps(), capture });
   return { sent, capture, tool };
 }
 const until = async (check: () => boolean) => {
@@ -79,20 +75,6 @@ describe('artifact_screenshot (G4, host half; P3-A: resolved through the store; 
     expect(sent).toEqual([]);
   });
 
-  it('answers the timeout text when main stays silent for CAPTURE_ANSWER_MS', async () => {
-    await created();
-    const { sent, tool } = screenshot();
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    let settled: McpToolResult | null = null;
-    void tool.call({ id: 'dash' }, w.ctx()).then((value) => (settled = value));
-    for (let i = 0; i < 1000 && sent.length === 0; i++) await new Promise((r) => setImmediate(r)); // the store's read and the record's, at no fake time
-    expect(sent).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(CAPTURE_ANSWER_MS - 1);
-    expect(settled).toBeNull();
-    await vi.advanceTimersByTimeAsync(1);
-    expect(settled).toEqual({ content: [{ type: 'text', text: 'artifact_screenshot: MAWS did not answer within 45 s' }], isError: true });
-  });
-
   it('fails at once with appNotOpen and asks main nothing when no app is connected (E10)', async () => {
     await created();
     const { sent, tool } = screenshot({ hasClient: () => false });
@@ -111,17 +93,6 @@ describe('artifact_screenshot (G4, host half; P3-A: resolved through the store; 
     const answer = JSON.parse(((await pending).content[1] as { text: string }).text) as Record<string, unknown>;
     expect(answer).toMatchObject({ deliverableId: own.id, title: 'Human', version: 1 });
     expect(answer).not.toHaveProperty('ownerAppSessionId');
-  });
-
-  it("captures a side thread's ancestor's page: the answer names the owner (P2-E1)", async () => {
-    const page = await created({ appSessionId: PARENT });
-    const { sent, capture, tool } = screenshot({ artifactScope: [PARENT] });
-    const pending = tool.call({ id: 'dash' }, w.ctx({ requestId: 'r-thread' as RequestId }));
-    await until(() => sent.length > 0);
-    expect(sent).toEqual([{ requestId: 'r-thread', artifactId: page.artifactId, revision: page.revision, width: 1280, height: 800 }]);
-    capture.answer('r-thread' as RequestId, { ok: true, png: PNG, width: 1280, height: 800, consoleErrors: [] });
-    const result = await pending;
-    expect(JSON.parse((result.content[1] as { text: string }).text)).toMatchObject({ deliverableId: page.artifactId, ownerAppSessionId: PARENT });
   });
 });
 

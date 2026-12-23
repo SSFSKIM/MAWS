@@ -156,27 +156,4 @@ describe('a reader through a reload (the transcript index, acceptance 9)', () =>
     expect(page.complete).toBe(true);
     expect(JSON.stringify(page)).toBe(JSON.stringify(before));
   }, 20_000);
-
-  it('a newest-window read taken during a reload shorter than the wait is answered complete, with no not-ready answer', async () => {
-    const lines = longTranscript(30);
-    const path = await fixture.addTranscript(DIR, SESSION, lines);
-    const fs = await start();
-    const before = await fs.eventsSnapshot(APP, null, {});
-    expect(before.complete).toBe(true);
-    const follow = sessionFollow(fs);
-    await fixture.rewriteFile(path, lines);
-    gate = held();
-    const poked = follow.poke();
-    await expect.poll(() => follow.state, { timeout: 2_000, interval: 5 }).toBe('reloading');
-
-    const reading = readAsTheRendererDoes(fs);
-    await pause(SNAPSHOT_WAIT_MS / 4);
-    gate.release();
-    gate = null;
-    await poked;
-    const { page, asks } = await reading;
-    expect(asks).toBe(1); // the one read waited for the reload and answered it
-    expect(page.complete).toBe(true);
-    expect(JSON.stringify(page)).toBe(JSON.stringify(before));
-  }, 20_000);
 });

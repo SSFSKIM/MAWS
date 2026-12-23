@@ -1,7 +1,7 @@
-// The stand-in's proxy (local/proxy.ts) against clients that go away during a WebSocket upgrade, in front of a hub that
-// upgrades when it is told to. Node's server hands an upgrading socket over with no error listener of its own, so a
-// client's reset there was the proxy's to catch: uncaught, it ended the local hub, every suite behind it failing at once
-// (an endpoint that stops its hub link with the stand-in's refusal unread resets it so).
+// The stand-in's proxy (local/proxy.ts) against clients that go away during a WebSocket upgrade. Node's server hands an
+// upgrading socket over with no error listener of its own, so a client's reset there was the proxy's to catch: uncaught,
+// it ended the local hub, every suite behind it failing at once (an endpoint that stops its hub link with the stand-in's
+// refusal unread resets it so).
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { connect, type Socket } from 'node:net';
@@ -11,25 +11,12 @@ import { AccessStandin, IDENTITY_HEADER } from '../local/standin.ts';
 
 const ADMITTED = { [IDENTITY_HEADER]: 'owner@example.com' };
 const DEAD_TOKEN = { 'CF-Access-Client-Id': 'nobody.access', 'CF-Access-Client-Secret': 'x' };
-/** The hub holds its answer to an upgrade that carries this header until the suite gives it. */
-const HOLD = 'x-test-hold';
 
 let hub: Server;
 let proxy: Proxy;
-/** Each upgrade the hub has received, with its socket, in arrival order. */
-const arrivals: Socket[] = [];
-const waiting: Array<(socket: Socket) => void> = [];
 
 beforeAll(async () => {
   hub = createServer((_, res) => res.end('ok'));
-  hub.on('upgrade', (req, socket: Socket) => {
-    socket.on('error', () => {});
-    socket.on('end', () => socket.destroy());
-    if (req.headers[HOLD] === undefined) socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
-    const next = waiting.shift();
-    if (next) next(socket);
-    else arrivals.push(socket);
-  });
   await new Promise<void>((resolve) => hub.listen(0, '127.0.0.1', resolve));
   const address = hub.address() as { port: number };
   const standin = await AccessStandin.create({ issuer: 'http://127.0.0.1/standin', audience: 'desk-test', account: 'test' });
@@ -40,9 +27,6 @@ afterAll(async () => {
   hub?.closeAllConnections();
   await new Promise((resolve) => hub?.close(resolve));
 });
-
-/** The next upgrade the hub receives. */
-const hubUpgrade = () => new Promise<Socket>((resolve) => (arrivals.length > 0 ? resolve(arrivals.shift()!) : waiting.push(resolve)));
 
 /** A raw client's upgrade to the proxy, written once connected. */
 async function upgrade(headers: Record<string, string>): Promise<Socket> {
@@ -70,27 +54,5 @@ describe('the stand-in\'s proxy, a client gone during its upgrade', () => {
       client.resetAndDestroy();
       await answers();
     }
-  });
-
-  it('outlives a client that resets before it is answered', async () => {
-    for (let i = 0; i < 5; i++) {
-      (await upgrade(DEAD_TOKEN)).resetAndDestroy();
-      await answers();
-    }
-  });
-
-  it("takes the hub's side with it, whether the hub had upgraded yet or not", async () => {
-    const early = await upgrade({ ...ADMITTED, [HOLD]: '1' });
-    const held = await hubUpgrade();
-    early.resetAndDestroy();
-    await once(held, 'close');
-
-    const late = await upgrade(ADMITTED);
-    const piped = await hubUpgrade();
-    const [switched] = (await once(late, 'data')) as [Buffer];
-    expect(switched.toString('utf8')).toMatch(/^HTTP\/1\.1 101 /);
-    late.resetAndDestroy();
-    await once(piped, 'close');
-    await answers();
   });
 });

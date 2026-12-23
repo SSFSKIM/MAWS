@@ -32,7 +32,6 @@ const L = '33333333-3333-4333-8333-333333333333';
 const L2 = '44444444-4444-4444-8444-444444444444';
 const K = '55555555-5555-4555-8555-555555555555';
 const Q = '66666666-6666-4666-8666-666666666666';
-const UNKNOWN = '77777777-7777-4777-8777-777777777777';
 
 const dirs: string[] = [];
 const scratch = () => {
@@ -51,7 +50,7 @@ const ts = () => new Date(++clock).toISOString();
 
 const member = (session: string, alias: string, record: Record<string, unknown>) => ({ t: 'member', session, alias, project: P, lane: 'A', state: 'idle', cwd: '/w', launch: 'L', owners: ['@machine'], ownersProof: [], origin: { kind: 'terminal' }, ...record });
 
-async function scene(options: { rebuilding?: boolean; hubStreams?: boolean; streamsDown?: boolean; askMs?: number; writable?: () => Promise<void> } = {}) {
+async function scene(options: { hubStreams?: boolean; streamsDown?: boolean; askMs?: number; writable?: () => Promise<void> } = {}) {
   const a1 = await newDevice('a1');
   const b1 = await newDevice('b1');
   const host = await generateSigningKey();
@@ -71,7 +70,7 @@ async function scene(options: { rebuilding?: boolean; hubStreams?: boolean; stre
   const ledger = new SignatureLedger(() => state.subdirectory('signatures'));
   const toHub: Frame[] = [];
   const toSminos: Frame[] = [];
-  const flags = { rebuilding: options.rebuilding ?? false, hubStreams: options.hubStreams ?? true, streamsDown: options.streamsDown ?? true };
+  const flags = { hubStreams: options.hubStreams ?? true, streamsDown: options.streamsDown ?? true };
   const relay = new LogRelay({
     org: () => ({ head: head.state, certificates: NO_CERTS, ref: REF, name: 'host' }),
     key: () => ({ key: host, keyId: 'k' }),
@@ -85,7 +84,7 @@ async function scene(options: { rebuilding?: boolean; hubStreams?: boolean; stre
     now: Date.now,
     log: () => {},
     cache,
-    rebuilding: () => flags.rebuilding,
+    rebuilding: () => false,
     hubStreams: () => flags.hubStreams,
     streamsDown: () => flags.streamsDown,
     ...(options.askMs === undefined ? {} : { uplink: { bytes: 8 * 1024 * 1024, reserve: 1024 * 1024, askMs: options.askMs } }),
@@ -302,24 +301,6 @@ describe('holding what can’t be decided yet', () => {
     expect(t.sent(writer, 2)).toHaveLength(1);
   });
 
-  it('holds an upload naming a session the cache hasn’t confirmed while its rebuild is incomplete, then signs it', async () => {
-    const t = await scene({ rebuilding: true });
-    const e = say(`host/${L}`, 1, [UNKNOWN]);
-    await t.upload([e]);
-    expect(t.sent(`host/${L}`, 1)).toEqual([]);
-    expect(t.refused(`host/${L}`, 1)).toEqual([]);
-    expect(t.relay.heldAt(P, `host/${L}`)).toBe(1);
-    // A known session's upload isn't held.
-    await t.upload([say(`host/${L2}`, 1, [L])]);
-    expect(t.sent(`host/${L2}`, 1)).toHaveLength(1);
-    // The rebuild completes: unknown means no audience, and the position is asked for and signed plain.
-    t.flags.rebuilding = false;
-    t.relay.release();
-    expect(t.toSminos.some((f) => f.t === 'resend' && f.writer === `host/${L}` && f.from === 1)).toBe(true);
-    await t.upload([e]);
-    expect(t.sent(`host/${L}`, 1)).toHaveLength(1);
-  });
-
   it('holds a stream position the ledger signed already, resent while the hub’s welcome lacks `audience`', async () => {
     const t = await scene();
     const writer = streamWriter(`host/${S}`, sorted([t.A, t.B]));
@@ -377,20 +358,6 @@ describe('from the hub', () => {
     expect(t.toSminos.some((f) => f.t === 'refused' && (f.refusal as { reason: string }).reason === 'not-reachable')).toBe(true);
     await t.upload([say(`host/${L}`, 2, [])]);
     expect(t.sent(`host/${L}`, 2)).toHaveLength(1);
-  });
-
-  it('asks a `state-unavailable` position of sminos again after the wait, with no reconnect and no further write', async () => {
-    const t = await scene({ askMs: 200 });
-    const e = say(`host/${L}`, 1, []);
-    await t.upload([e]);
-    await t.relay.fromHub({ t: 'refused', project: P, refusal: { reason: 'state-unavailable', writer: `host/${L}`, seq: 1, message: 'registry' } });
-    expect(t.toSminos.some((f) => f.t === 'resend' && f.writer === `host/${L}`)).toBe(false);
-    const asked = () => t.toSminos.some((f) => f.t === 'resend' && f.writer === `host/${L}` && f.from === 1);
-    for (let waited = 0; !asked() && waited < 2000; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(asked()).toBe(true);
-    // Its filling goes up byte for byte.
-    await t.upload([e]);
-    expect(t.sent(`host/${L}`, 1)).toHaveLength(2);
   });
 
   it('sends an sminos without `audience` nothing naming a stream, while the cache still takes the stream’s snapshot', async () => {

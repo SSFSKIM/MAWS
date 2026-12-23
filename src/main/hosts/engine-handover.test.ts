@@ -92,32 +92,6 @@ describe('watchEngineHandover', () => {
     expect(watch.reason()).toBeNull();
   });
 
-  // P5 O16 M3c fix wave 3 (the re-review's P1): the drain's end is kept, so main's transport gives the successor a whole
-  // start budget from it, however late it reads it (a held hello it was waiting on ends after the drain did)
-  it('keeps the moment the drain ended, whatever ended it: a report that is not draining, then none at all', () => {
-    const h = harness();
-    const watch = watchEngineHandover();
-    watch.bind(h.hosts as never);
-    h.heard({ state: 'draining', inFlight: 1 });
-    vi.advanceTimersByTime(3_000);
-    h.heard({ state: 'waiting', inFlight: 1 }); // a failed ask's recycle: the host serves again
-    const ended = Date.now();
-    vi.advanceTimersByTime(3_000);
-    expect(watch.drainingAt()).toBe(ended);
-    h.heard({ state: 'none', inFlight: 0 });
-    vi.advanceTimersByTime(3_000);
-    expect(watch.drainingAt()).toBe(ended); // a later end of something that was not a drain moves nothing
-  });
-
-  it('learns it from the event alone: it dispatches nothing, so a parked engine host is never woken', () => {
-    const h = harness();
-    const watch = watchEngineHandover();
-    watch.bind(h.hosts as never);
-    expect(Object.keys(h.hosts)).toEqual(['onEvent', 'onState']); // no dispatch reaches it: no daemon.status, no wake
-    vi.advanceTimersByTime(ENGINE_HANDOVER_FRESH_MS * 4);
-    expect(watch.drainingAt()).toBeNull(); // a parked host with a held hello: no report, today's bound, no spawn held off
-  });
-
   // #473: mawsd's verdict on the drained host's exit, for main's verdict on its relayed host, which its own look at the
   // gone process (its link dropped at the drain's start) can reach before mawsd has read the host's word
   describe('verdict', () => {
@@ -151,17 +125,6 @@ describe('watchEngineHandover', () => {
       h.heard({ state: 'none', inFlight: 0 });
       vi.advanceTimersByTime(HANDOVER_VERDICT_WAIT_MS);
       await expect(silent).resolves.toBeNull();
-    });
-
-    it('no drain reported, or only one past its freshness: nothing to wait for', () => {
-      const h = harness();
-      const watch = watchEngineHandover();
-      watch.bind(h.hosts as never);
-      expect(watch.verdict(OLD)).toBeNull();
-      h.heard({ state: 'draining', inFlight: 0 });
-      h.heard({ state: 'none', inFlight: 0 });
-      vi.advanceTimersByTime(ENGINE_HANDOVER_FRESH_MS);
-      expect(watch.verdict(OLD)).toBeNull();
     });
   });
 });

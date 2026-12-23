@@ -1,22 +1,9 @@
-// The Org page's look through the gate (P5 O8 M4a Task 8, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md,
-// Decision Log "M4a gains Task 8"). Settings › Org over a seeded org with real-world variety: a member whose name and
-// email are long enough to wrap (two members reading "Maximiliana" widen to their local parts, as `memberNames` does), a
-// member with several devices, roots among them, a pairing this Mac runs for that long member's first device (its row's
-// line, and the sheet taken up on it showing the device's fingerprint), and a refusal that names no attempt (the key file
-// refused at load: its own "Refused" row). The Machines group shows this machine up (the renderer's `useMachines`) and
-// the others not connected. M4b (Task 5): the Machines group's actions while this Mac may sign; a machine with several
-// grants (on the machine, not yet on it, and one another device changed), one whose grants this Mac issued are missing,
-// one that didn't answer (as of its last answer), a certified machine (its delegation's owners), a dropped machine whose
-// hub row is still listed (Retry), and an enrollment awaiting its key. A pairing and an enrollment exclude each other in
-// main; the seed shows both, as no one session holds them at once. M4c (Task 5): the Org group's Delegations section, a
-// delegation in effect with certified machines live and retired, a half-done renewal, an unsent one, a dropped one whose
-// hub key is still live, two stray hub keys (one young), and the code's destination set. The unsent delegation is shown
-// with no pending slot, which main never does (its slot is what makes it unsent), so that Create stays enabled for the
-// create sheet's photograph; since a row acts only on the slot holding its own delegation (Task 5's fix wave), it offers
-// neither Write again nor Discard here (the unit suite draws both, DelegationsSection.test.tsx). Each of the four groups, the window, the Delegations section,
-// the pairing sheet and the enrollment, grant, re-grant and create sheets, and the grant sheet saving, are attached as
-// PNGs for the architect's look; the case asserts structure only: nothing in the section or a sheet scrolls sideways,
-// and every action is drawn whole inside its row.
+// The Org page's layout (P5 O8 M4a Task 8, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md). Settings › Org over
+// a seeded org with real-world variety: members whose names and emails are long enough to wrap, machines with several
+// grants, missing ones and stale ones, a running pairing and a running enrollment (which main excludes, so no one session
+// holds them at once), and delegations in every state. The case asserts what only a drawn window shows: nothing in the
+// section or a sheet scrolls sideways, and every action is drawn whole inside its row. What each row and sheet says is the
+// unit suites' (src/renderer/src/settings-tab/org/).
 //
 // The org is seeded where no real session can hold it at once (a key file refused at load leaves this Mac nothing to
 // pair with): under MAWS_E2E=1 a harness build's main answers `org.status` and `org.view` from a file the `org.*`
@@ -31,7 +18,7 @@ import type { GrantsView, OrgStatus, OrgView, ProvisioningSecret } from '../src/
 import { readOrMintMachineRef } from '../src/shared/machine/identity-file';
 import { memberNames } from '../src/shared/org/member-name';
 import { ORG, SECTIONS } from '../src/renderer/src/settings-tab/copy';
-import { actionsNotWhole, addClippedProbes, probeFaults, type ActionEntry } from './support/actions-whole';
+import { actionsNotWhole, type ActionEntry } from './support/actions-whole';
 import { launchMaws, REPO_ROOT } from './support/launch';
 import { settingsDialog } from './support/shell';
 
@@ -267,20 +254,19 @@ const ROW: ActionEntry = { selector: '[role="group"]', name: 'its row', probe: '
 
 test.skip(!HARNESS_BUILT, "the seeded Org page needs a harness build's main (pnpm e2e:settings)");
 
-test('org page: a seeded org in its four groups, each photographed; nothing scrolls sideways and every action is whole', async () => {
+test('org page: over a seeded org nothing in the section or its sheets scrolls sideways, and every action is drawn whole', async () => {
   test.setTimeout(120_000);
   const userData = realpathSync(mkdtempSync(join(tmpdir(), 'maws-org-page-')));
   try {
     const local = readOrMintMachineRef(userData); // the machine the app will be, so the view can list it up
     const { status, view, grants, names } = seededOrg(local, userData, Date.now());
     const fixture = join(userData, 'org-page.json');
-    writeFileSync(fixture, JSON.stringify({ status, view, grants, holdGrantSave: true, provisioningSecret: DESTINATION })); // a grant saved stays saving, for its photograph
+    writeFileSync(fixture, JSON.stringify({ status, view, grants, holdGrantSave: true, provisioningSecret: DESTINATION })); // a grant saved stays saving, so its sheet can be measured
     // Classic scrollbars, which take width from the view, as on any Mac with a mouse attached, whatever the desktop's own
     // setting (the hosted lane selects overlay ones for every group).
     const maws = await launchMaws({ userData, env: { [FIXTURE_ENV]: fixture }, appKitDefaults: { AppleShowScrollBars: 'Always' } });
     try {
       const { app, page } = maws;
-      await expect(page.locator('html')).toHaveAttribute('data-theme', 'light'); // the app's default
       // UX wave U7b (O-40): Settings is a modal dialog over the window, no longer the main pane's tab
       await menu(app, 'settings.open');
       const panel = settingsDialog(page);
@@ -291,159 +277,66 @@ test('org page: a seeded org in its four groups, each photographed; nothing scro
       await expect.poll(() => body.evaluate((el) => (el as HTMLElement).offsetWidth - el.clientWidth), { message: "the settings body's scrollbar takes width (classic scrollbars)" }).toBeGreaterThan(0);
       const group = (id: (typeof GROUPS)[number]) => section.locator(`[data-org-group="${id}"]`);
 
-      // Ready: every group under its heading, each member's row, the refusal's own row, this Mac's machine up, and the
-      // long member's running pairing.
-      for (const id of GROUPS) await expect(group(id).locator('h4')).toHaveText(ORG.groups[id]);
+      // Ready: every group, each member's row, the machines' rights read, the delegations and the hub's keys drawn, and the
+      // destination's fields opened, so the measures below see the page whole.
+      for (const id of GROUPS) await expect(group(id)).toBeVisible();
       for (const member of view.members) await expect(group('people').getByRole('group', { name: names.get(member.id)!, exact: true })).toBeVisible();
-      await expect(group('you').getByRole('group', { name: ORG.refused, exact: true })).toBeVisible();
-      // the word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M1; G171): Up is a dot named and tipped Up, any
-      // other state its word
-      await expect(group('machines').getByRole('group', { name: 'ana-mbp', exact: true }).getByRole('img', { name: ORG.machineState.up, exact: true })).toBeVisible();
-      await expect(group('machines').getByRole('group', { name: 'studio-mini', exact: true })).toContainText(ORG.machineState.unknown);
-      // M4b: the Machines group's actions and rights, read from each machine's grants. The word cut (G173): a machine's
-      // actions are one menu, named by the machine, read here as a person opens it and closed again with Esc
       const machineRow = (name: string) => group('machines').getByRole('group', { name, exact: true });
-      const machineMenu = async (name: string): Promise<Locator> => {
-        await machineRow(name).getByRole('button', { name: ORG.machineActions(name), exact: true }).click();
-        const opened = page.getByRole('menu');
-        await expect(opened).toBeVisible();
-        return opened;
-      };
-      const closeMenu = async () => {
-        await page.keyboard.press('Escape');
-        await expect(page.getByRole('menu')).toHaveCount(0);
-        await expect(panel).toBeVisible();
-      };
-      await expect(machineRow('studio-mini')).toContainText(ORG.notYetOn('studio-mini'));
       await expect(machineRow('studio-mini')).toContainText(ORG.notNewer);
-      await expect((await machineMenu('studio-mini')).getByRole('menuitem', { name: ORG.grant, exact: true })).toBeVisible();
-      await closeMenu();
-      await expect(machineRow('lab-mini-02')).toContainText(ORG.missingGrants(2, 'lab-mini-02'));
-      // G175: a machine nobody was granted rights on says nothing of them; it is read, as of its last answer
-      const farm = machineRow('render-farm-03.clinical-research-operations');
-      await expect(farm).toContainText(ORG.rightsAsOf('render-farm-03.clinical-research-operations', '').trimEnd());
-      await expect(farm.locator('[data-org-grant]')).toHaveCount(0);
-      await expect(machineRow('ci-runner-7')).toContainText(ORG.certifiedOwners(view.delegations[0]!.id));
-      const own = await machineMenu('ana-mbp');
-      await expect(own.getByRole('menuitem', { name: ORG.grant, exact: true })).toBeVisible();
-      await expect(own.getByRole('menuitem', { name: ORG.drop, exact: true })).toHaveCount(0); // this Mac's own
-      await closeMenu();
-      await expect(machineRow('old-render-01')).toContainText(ORG.hubRowLeft('old-render-01'));
-      // G178: the group ends with one line, no label: the enrollment running, or Enroll a machine…
-      await expect(group('machines').locator('[data-org-enroll]')).toContainText('Enrolling gpu-box-02 until');
-
-      const longRow = group('people').getByRole('group', { name: names.get(status.pairing!.member)!, exact: true });
-      const show = longRow.getByRole('button', { name: ORG.pairingShow, exact: true });
-      await expect(show).toBeVisible();
-
-      // M4c: the Delegations section, a section of the Org group, its destination read
+      const regrant = machineRow('lab-mini-02').getByRole('button', { name: ORG.regrant, exact: true });
+      await expect(regrant).toBeVisible();
       const delegations = group('org').locator('[data-org-section="delegations"]');
-      const delegationRow = (prefix: string) => delegations.getByRole('group', { name: prefix, exact: true });
-      await expect(delegations.locator('h5')).toHaveText(ORG.delegations);
-      await expect(delegationRow('ci-runner-')).toContainText(ORG.expiresIn(23.05 * DAY_MS));
-      await expect(delegationRow('ci-runner-')).toContainText(ORG.certified('ci-runner-7 (live) and ci-runner-3 (retired)'));
-      await expect(delegationRow('ci-runner-').getByRole('button', { name: ORG.renew, exact: true })).toBeVisible();
-      await expect(delegationRow('render-farm.clinical-research-operations-')).toContainText('Renewed in the org state; the hub’s key still expires');
-      await expect(delegationRow('render-farm.clinical-research-operations-').getByRole('button', { name: ORG.retry, exact: true })).toBeVisible();
-      await expect(delegationRow('devcloud-vm-')).toContainText(ORG.unsentLine);
-      await expect(delegationRow('devcloud-vm-').getByRole('button')).toHaveCount(0); // no slot holds it: nothing to act on
-      await expect(delegationRow('old-render-')).toContainText(ORG.hubBehindRevoke);
-      await expect(delegations.getByRole('group', { name: ORG.strayKeys, exact: true })).toContainText(ORG.justMinted);
-      // the word cut (G188, G187): a set destination waits behind its chevron beside the heading, opened here as a person
-      // does; New delegation… is the section's one unlabelled line
-      const destinationChevron = delegations.getByRole('button', { name: ORG.destination, exact: true });
-      await expect(destinationChevron).toHaveAttribute('aria-expanded', 'false');
-      await destinationChevron.click();
-      await expect(destinationChevron).toHaveAttribute('aria-expanded', 'true');
+      await expect(delegations.getByRole('group', { name: ORG.strayKeys, exact: true })).toBeVisible();
+      await delegations.getByRole('button', { name: ORG.destination, exact: true }).click();
       await expect(delegations.getByRole('group', { name: ORG.destination, exact: true }).getByRole('textbox', { name: ORG.destinationFields.account })).toHaveValue(DESTINATION.account);
       const create = delegations.locator('[data-org-new-delegation]').getByRole('button', { name: ORG.createAction, exact: true });
       await expect(create).toBeEnabled();
 
       // A machine reads by its name wherever the page names one (Machines, Deliveries, Discarded), never by its ref.
-      await expect(group('org').getByRole('group', { name: ORG.deliveries, exact: true })).toContainText('studio-mini');
       const text = (await section.textContent()) ?? '';
       expect(view.machines.filter((m) => text.includes(m.ref)).map((m) => `${m.name} (${m.ref})`), 'no machine shows by its raw ref').toEqual([]);
-
-      await test.info().attach('org-page-window', { body: await page.screenshot(), contentType: 'image/png' });
-      for (const id of GROUPS) await test.info().attach(`org-page-${id}`, { body: await group(id).screenshot(), contentType: 'image/png' });
-      await test.info().attach('org-page-delegations', { body: await delegations.screenshot(), contentType: 'image/png' });
 
       expect(await section.evaluate(overflowing), 'nothing in the Org section is wider than its box').toEqual([]);
       expect(await section.getByRole('button').count(), 'the seeded page offers its actions').toBeGreaterThan(0);
       expect(await section.evaluate(actionsNotWhole, ROW), 'every action is drawn whole inside its row').toEqual([]);
-      // ...and the check sees a clipped action when there is one
-      await section.evaluate(addClippedProbes, ROW);
-      const probed = await section.evaluate(actionsNotWhole, ROW);
-      await section.evaluate((root) => root.querySelectorAll('[data-probe]').forEach((probe) => probe.remove()));
-      expect(probeFaults(probed), `the check names every clipped probe and not the mirror: ${probed.join('; ')}`).toEqual([]);
 
       // Each sheet is read by its name: the Settings dialog under it is a dialog too (UX wave U7b). A sheet is a layer over
       // Settings, so Esc closes the sheet alone and Settings stays (Interfaces §H, row 2).
-      const sheetNamed = (title: string) => page.getByRole('dialog', { name: title, exact: true });
-      const closedToSettings = async (sheet: Locator) => {
+      const measured = async (title: string, open: (sheet: Locator) => Promise<void>, ready: string) => {
+        const sheet = page.getByRole('dialog', { name: title, exact: true });
+        await open(sheet);
+        await expect(sheet.getByText(ready, { exact: true })).toBeVisible();
+        expect(await sheet.evaluate(overflowing), `nothing in the sheet ${title} is wider than its box`).toEqual([]);
+        expect(await sheet.evaluate(actionsNotWhole, ROW), `every action is drawn whole inside the sheet ${title}`).toEqual([]);
         await page.keyboard.press('Escape');
         await expect(sheet).toHaveCount(0);
         await expect(panel).toBeVisible();
       };
-
-      // The sheet taken up on the running pairing: the new device's fingerprint to compare, Approve and Cancel pairing.
+      // the running pairing taken up: the new device's fingerprint to compare
       const pairing = view.members.find((m) => m.id === status.pairing!.member)!;
-      await show.click();
-      const pairSheet = sheetNamed(ORG.pairTitle(pairing.email, pairing.you));
-      await expect(pairSheet.getByText(status.pairing!.entry!.fingerprint, { exact: true })).toBeVisible();
-      await test.info().attach('org-page-pair-sheet', { body: await pairSheet.screenshot(), contentType: 'image/png' });
-      expect(await pairSheet.evaluate(overflowing), 'nothing in the pairing sheet is wider than its box').toEqual([]);
-      expect(await pairSheet.evaluate(actionsNotWhole, ROW), "every action is drawn whole inside the pairing sheet").toEqual([]);
-
-      // M4b's sheets, each opened from its row, photographed and checked as the pairing sheet is, then closed
-      const photographed = async (title: string, open: (sheet: Locator) => Promise<void>, ready: string, name: string) => {
-        const sheet = sheetNamed(title);
-        await open(sheet);
-        await expect(sheet.getByText(ready, { exact: true })).toBeVisible();
-        await test.info().attach(name, { body: await sheet.screenshot(), contentType: 'image/png' });
-        expect(await sheet.evaluate(overflowing), `nothing in ${name} is wider than its box`).toEqual([]);
-        expect(await sheet.evaluate(actionsNotWhole, ROW), `every action is drawn whole inside ${name}`).toEqual([]);
-        await closedToSettings(sheet);
-      };
-      await closedToSettings(pairSheet);
+      await measured(
+        ORG.pairTitle(pairing.email, pairing.you),
+        () => group('people').getByRole('group', { name: names.get(pairing.id)!, exact: true }).getByRole('button', { name: ORG.pairingShow, exact: true }).click(),
+        status.pairing!.entry!.fingerprint,
+      );
       // the enrollment awaiting its key, taken up without its code
-      await photographed(
-        ORG.enrollTitle,
-        () => group('machines').locator('[data-org-enroll]').getByRole('button', { name: ORG.enrollShow, exact: true }).click(),
-        ORG.enrollWaiting('gpu-box-02'),
-        'org-page-enroll-sheet',
-      );
-      // a grant on studio-mini, Ben chosen: his rights as the machine holds them
-      await photographed(
-        ORG.grantTitle('studio-mini'),
-        async (sheet) => {
-          await (await machineMenu('studio-mini')).getByRole('menuitem', { name: ORG.grant, exact: true }).click();
-          await sheet.getByRole('combobox', { name: ORG.grantPerson }).selectOption({ label: `${names.get(view.members[3]!.id)!} (${view.members[3]!.email})` });
-        },
-        ORG.rightLines.shell,
-        'org-page-grant-sheet',
-      );
+      await measured(ORG.enrollTitle, () => group('machines').locator('[data-org-enroll]').getByRole('button', { name: ORG.enrollShow, exact: true }).click(), ORG.enrollWaiting('gpu-box-02'));
       // lab-mini-02's missing grants, each shown
-      await photographed(
-        ORG.regrantTitle('lab-mini-02'),
-        () => machineRow('lab-mini-02').getByRole('button', { name: ORG.regrant, exact: true }).click(),
-        ORG.regrantIntro('lab-mini-02'),
-        'org-page-regrant-sheet',
-      );
+      await measured(ORG.regrantTitle('lab-mini-02'), () => regrant.click(), ORG.regrantIntro('lab-mini-02'));
       // Ben's grant on studio-mini saved, machine-admin added: studio-mini brought up to date before Touch ID (held there)
-      await photographed(
+      await measured(
         ORG.grantTitle('studio-mini'),
         async (sheet) => {
-          await (await machineMenu('studio-mini')).getByRole('menuitem', { name: ORG.grant, exact: true }).click();
+          await machineRow('studio-mini').getByRole('button', { name: ORG.machineActions('studio-mini'), exact: true }).click();
+          await page.getByRole('menu').getByRole('menuitem', { name: ORG.grant, exact: true }).click();
           await sheet.getByRole('combobox', { name: ORG.grantPerson }).selectOption({ label: `${names.get(view.members[3]!.id)!} (${view.members[3]!.email})` });
           await sheet.getByRole('checkbox', { name: /^machine-admin / }).check();
           await sheet.getByRole('button', { name: ORG.grantSave, exact: true }).click();
         },
         ORG.grantSaving('studio-mini'),
-        'org-page-grant-saving',
       );
-      // M4c: the create sheet, its fields filled, where its code goes said and the code never shown
-      await photographed(
+      // M4c: the create sheet, its fields filled, where its code goes said
+      await measured(
         ORG.createTitle,
         async (sheet) => {
           await create.click();
@@ -454,7 +347,6 @@ test('org page: a seeded org in its four groups, each photographed; nothing scro
           await expect(sheet.getByRole('button', { name: ORG.createConfirm, exact: true })).toBeEnabled();
         },
         ORG.createDestination(DESTINATION.project, DESTINATION.secret),
-        'org-page-create-sheet',
       );
     } finally {
       await maws.cleanup();

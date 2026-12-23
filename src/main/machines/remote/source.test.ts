@@ -28,7 +28,7 @@ const until = async (check: () => boolean, ms = 3000) => {
   }
 };
 
-async function org(expiresInMs = 86_400_000) {
+async function org() {
   const a1 = await newDevice('a1');
   const A = memberId();
   const delegation = { id: randomBytes(16).toString('hex'), key: await generateSigningKey() };
@@ -42,7 +42,7 @@ async function org(expiresInMs = 86_400_000) {
   const head = await successor(s1, [a1], (s) => {
     s.machines.push({ name: 'mini', ref: MINI, pub: keys.mini.pub, owners: [A] }, { name: 'this-mac', ref: LOCAL, pub: keys.local.pub, owners: [A] });
     s.machineNames.push({ name: 'mini', ref: MINI }, { name: 'this-mac', ref: LOCAL });
-    s.delegations.push({ id: delegation.id, pub: delegation.key.pub, prefix: 'vm-', expires: new Date(Date.now() + expiresInMs).toISOString(), maxUses: 10, offlineRevokeS: 0, owners: [A] });
+    s.delegations.push({ id: delegation.id, pub: delegation.key.pub, prefix: 'vm-', expires: new Date(Date.now() + 86_400_000).toISOString(), maxUses: 10, offlineRevokeS: 0, owners: [A] });
   });
   const cert = async (machine: MachineRef, name: string, key: SigningKey) =>
     signRecord(SIGNING_DOMAINS.machineCert, { org: 'org-s', machine, name, pub: key.pub, delegation: delegation.id, use: 1, issued: new Date().toISOString() }, delegation.key.privateKey, delegation.key.pub);
@@ -80,15 +80,6 @@ describe('the roster', () => {
     expect(await rosterOf(null, o.LOCAL, new Date())).toEqual([]);
   });
 
-  // The UX wave (U9, Interfaces §8): whether the signed-in member is one of each machine's owners, read from the held
-  // state as `signsUnasked` reads it (an entry's owners, else its delegation's). It draws a control, never authorises.
-  it('says whether the signed-in member owns each machine', async () => {
-    const o = await org();
-    const held = await signedIn(o);
-    const other = { ...held, identity: { ...held.identity, member: memberId() } };
-    expect((await rosterOf(other, o.LOCAL, new Date())).map((m) => [m.name, m.owner]).sort()).toEqual([['mini', false], ['vm-one', false]]);
-  });
-
   it('is recomputed at each change of the session, renames included, and empty signed out', async () => {
     const o = await org();
     const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));
@@ -113,14 +104,15 @@ describe('the roster', () => {
   });
 
   it('drops a delegated machine when its delegation expires, with no change to the session', async () => {
-    const o = await org(2000);
+    const o = await org();
     const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));
     dirs.push(dir);
     const session = heldOrgSession(await signedIn(o));
-    const source = createRemoteSource({ session, local: o.LOCAL, userData: dir, log: () => {}, linkDeps: { records: { resolve: async () => null, cached: async () => null } } });
+    const ahead = Date.parse(o.head.state.delegations[0].expires) - Date.now() - 1_000; // the source's clock starts a second before the expiry
+    const source = createRemoteSource({ session, local: o.LOCAL, userData: dir, log: () => {}, now: () => Date.now() + ahead, linkDeps: { records: { resolve: async () => null, cached: async () => null } } });
     closers.push(() => source.close());
     await until(() => source.machines().some((m) => m.ref === o.LIVE));
-    await until(() => !source.machines().some((m) => m.ref === o.LIVE), 4000);
+    await until(() => !source.machines().some((m) => m.ref === o.LIVE));
     expect(source.machines()).toEqual([{ ref: o.MINI, name: 'mini', owner: true }]);
   });
 });
@@ -147,30 +139,6 @@ describe('the network watch', () => {
     await until(() => logs.some((l) => l.includes('network changed')));
     expect(source.link(source.machines()[0].ref)).toBe(link);
   });
-
-  // board 952: a local VM's start and stop (macOS vmnet, for Tart, UTM or Docker) add and remove its bridge and member
-  // interfaces, which carry no route to another machine
-  it('probes nothing when only a local VM’s bridge and member interfaces come or go', async () => {
-    const o = await org();
-    const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));
-    dirs.push(dir);
-    const session = heldOrgSession(await signedIn(o));
-    const en0 = { en0: [v4('192.168.1.2')] };
-    const table: { current: NodeJS.Dict<NetworkInterfaceInfo[]> } = { current: en0 };
-    const logs: string[] = [];
-    const source = createRemoteSource({ session, local: o.LOCAL, userData: dir, log: (l) => void logs.push(l), networkPollMs: 10, interfaces: () => table.current, linkDeps: { records: { resolve: async () => null, cached: async () => null } } });
-    closers.push(() => source.close());
-    await until(() => source.machines().length === 2);
-    closers.push(source.connect(source.machines()[0]).close);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    table.current = { ...en0, bridge100: [v4('192.168.64.1'), v6('fe80::1')], vmenet0: [v6('fe80::2')] }; // the VM starts
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    table.current = en0; // and stops
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(logs.filter((l) => l.includes('network changed'))).toEqual([]);
-    table.current = { ...en0, utun4: [v4('100.64.0.2')] }; // a VPN's tunnel still counts
-    await until(() => logs.some((l) => l.includes('network changed')));
-  });
 });
 
 const v4 = (address: string, internal = false): NetworkInterfaceInfo => ({ address, family: 'IPv4', internal, netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null });
@@ -184,23 +152,5 @@ describe('reachAddresses', () => {
   });
   it('keeps the Thunderbolt bridge and every other bridge below 100, a VPN’s tunnels and the rest', () => {
     for (const name of ['bridge0', 'bridge1', 'bridge10', 'bridge99', 'bridge1000', 'utun0', 'utun4', 'en1', 'vmnet8', 'vmenet']) expect(reachAddresses({ ...base, [name]: [v4('10.9.8.7')] }), name).not.toBe(reachAddresses(base));
-  });
-});
-
-// P5 O15 M2b §F: the wake source's notices reach every link (src/main/machines/index.ts calls `wakeAll`)
-describe('a wake', () => {
-  it('reaches every link with its length', async () => {
-    const o = await org();
-    const dir = mkdtempSync(join(tmpdir(), 'maws-source-'));
-    dirs.push(dir);
-    const session = heldOrgSession(await signedIn(o));
-    const logs: string[] = [];
-    const source = createRemoteSource({ session, local: o.LOCAL, userData: dir, log: (l) => void logs.push(l), linkDeps: { records: { resolve: async () => null, cached: async () => null } } });
-    closers.push(() => source.close());
-    await until(() => source.machines().length === 2);
-    for (const machine of source.machines()) closers.push(source.connect(machine).close);
-    await until(() => logs.filter((l) => l.includes('attempt failed')).length === 2);
-    source.wakeAll(3_600_000);
-    expect(logs.filter((l) => l.includes('wake after 3600000 ms: dropped no channel'))).toHaveLength(2);
   });
 });

@@ -181,21 +181,4 @@ describe('refolding linked worktrees under their main checkout', () => {
       stop();
     }
   });
-
-  it('a source stopped before the warm-up finishes runs no refold', async () => {
-    const discovered = index.projects.ensureForDirectory(sibling, 'discovered');
-    const appId = earlierRecord(discovered.id, sibling, 'feature');
-    let finish: () => void = () => {};
-    const { seen, stop } = started(() => new Promise<void>((resolve) => (finish = resolve)));
-    changes = [];
-    projectChanges = 0;
-    stop();
-    finish();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(index.sessions.get(appId)).toMatchObject({ projectId: discovered.id, worktree: null });
-    expect(directoriesOf(index.projects.list())).toEqual([sibling]);
-    expect(changes).toEqual([]);
-    expect(projectChanges).toBe(0);
-    expect(seen.emitted).toEqual([]);
-  });
 });

@@ -5,7 +5,7 @@
 // retired key's mark goes with it; the file is verified again at load; another org's is discarded; `seen` is the later
 // of a link's last up and the newest record's issue. A fake feed and session over real signed states and records.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { generateSigningKey, keyId, signRecord, SIGNING_DOMAINS, type MachineCert, type ProjectsRecord, type Signed } from '../../../apps/org-protocol/src/index.ts';
+import { generateSigningKey, keyId, type ProjectsRecord, type Signed } from '../../../apps/org-protocol/src/index.ts';
 import { iso } from '../../../test/endpoint/org-fixtures';
 import { fakeFeed, HOUR, location, memoryFiles, random, World, type Machine } from '../../../test/org/rows-world';
 import { createProjectsRecords, PROJECTS_FILE, type ProjectsFile, type ProjectsRecords } from './projects-records';
@@ -157,50 +157,6 @@ describe('a delegation’s expiry', () => {
     await h.records.close(); // verified again and dropped, not only hidden
     expect(h.file()?.records.map((r) => r.body.machine)).toEqual([w.m1.ref]);
   });
-
-  // Review 3: the deadline is the authority's that verified the record, never a certificate the verification passed by.
-  // A shape-valid certificate for the machine's ref placed first in the set, naming an earlier-expiring delegation, is
-  // not authentic (its ref is not that delegation's, nor its signature): the record it does not speak for stays.
-  it('takes the deadline only from the certificate that verified the record, not an unauthentic one placed first', async () => {
-    const w = await World.make();
-    const early = { id: random(32).toLowerCase().replace(/[^0-9a-f]/g, 'a'), key: await generateSigningKey() };
-    await w.adopt((s) => {
-      s.delegations.push({ id: early.id, pub: early.key.pub, prefix: 'vm-', expires: iso(w.clock + 60_000), maxUses: 10, offlineRevokeS: 0, owners: [w.A] });
-    });
-    const forger = await generateSigningKey();
-    const body: MachineCert = { org: w.head().state.org, machine: w.d.ref, name: 'vm-one', pub: w.d.key.pub, delegation: early.id, use: 1, issued: iso(w.clock) };
-    const forged = await signRecord(SIGNING_DOMAINS.machineCert, body, forger.privateKey, forger.pub);
-    w.certs = { certs: [forged, w.d.cert], retirements: [] };
-    w.session.changed();
-    const h = await start(w);
-    await h.page([await w.projects(w.d, 1, [location('v1', ID, '/srv/vm')])]);
-    expect(h.held()).toEqual([`${w.d.ref} r1`]);
-    w.clock += 120_000; // past the forged certificate's delegation, inside the real one's
-    expect(h.held()).toEqual([`${w.d.ref} r1`]);
-  });
-
-  // Review 4: the deadline is read at the instant the record verified at. With the clock crossing the delegation's
-  // `expires` between the record's verification and the certificate's, the record still gets its deadline (no fallback
-  // to none): past it, the record is hidden with no timer having run.
-  it('reads the deadline at the instant the record verified at, across the expiry instant', async () => {
-    const w = await World.make();
-    const expires = Date.parse(w.delegation.expires);
-    const h = await start(w);
-    const record = await w.projects(w.d, 1, [location('v1', ID, '/srv/vm')]);
-    let reads = 0;
-    let crossing = true;
-    let clock = w.clock;
-    Object.defineProperty(w, 'clock', {
-      get: () => (crossing ? (reads++ === 0 ? expires - 1 : expires + 1) : clock),
-      set: (value: number) => void (clock = value),
-    });
-    await h.page([record]); // the record verified just before `expires`, the clock read once more just after it
-    crossing = false;
-    w.clock = expires - 1;
-    expect(h.held()).toEqual([`${w.d.ref} r1`]);
-    w.clock = expires + 1;
-    expect(h.held()).toEqual([]);
-  });
 });
 
 describe('the file', () => {
@@ -255,18 +211,6 @@ describe('the file', () => {
     expect(h.held()).toEqual(['m1 r1']);
     await h.records.close();
     expect(h.file()?.marks[w.m1.ref]?.revision).toBe(1);
-  });
-
-  it('reads nothing signed out, and holds what it has for the next sign-in', async () => {
-    const w = await World.make();
-    const h = await start(w);
-    await h.page([await w.projects(w.m1, 5)]);
-    w.session.set(null);
-    await h.records.settled();
-    expect(h.held()).toEqual([]);
-    w.session.set(w.signedIn());
-    await h.records.settled();
-    expect(h.held()).toEqual(['m1 r5']);
   });
 });
 

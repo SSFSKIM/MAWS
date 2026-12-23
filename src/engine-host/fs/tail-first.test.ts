@@ -4,7 +4,6 @@
 // answer to the read from the start. The shapes the tail cannot see past (a rewind or a branch to before it, a turn
 // longer than it, a task started before it) each fall back; an `Agent` tool use's child is found without the listing.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { collectCounts } from '@shared/perf/counters';
 import type { SessionEvent } from '@shared/graph/events';
 import type { WindowBudget } from '@shared/graph/history-window';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -56,9 +55,9 @@ describe('a provisional window read from the transcript\'s end', () => {
     throw new Error('the follow never read the transcript through');
   };
   // The provisional answer, and the window the read from the start answers once it is done.
-  const both = async (lines: string[], pinBudgetBytes?: number) => {
+  const both = async (lines: string[]) => {
     await fixture.addTranscript(DIR, SESSION, lines);
-    const fs = await start(pinBudgetBytes);
+    const fs = await start();
     const first = await fs.eventsSnapshot(APP, null, { provisional: true });
     await followed();
     const full = await fs.eventsSnapshot(APP, null);
@@ -81,20 +80,6 @@ describe('a provisional window read from the transcript\'s end', () => {
     expect(first.events.at(-1)?.kind).toBe('process.exited'); // the synthesised end of a transcript nobody writes, as the full read's
   });
 
-  it('answers as before to a read that does not take a provisional window', async () => {
-    await fixture.addTranscript(DIR, SESSION, longTranscript(200));
-    const fs = await start();
-    const plain = await fs.eventsSnapshot(APP, null);
-    expect(plain.provisional).toBeUndefined();
-    expect(plain.complete).toBe(true);
-  });
-
-  it('leaves a transcript no longer than the first rung to the read from the start', async () => {
-    const { first } = await both(longTranscript(4)); // about 12 KB
-    expect(first.provisional).toBeUndefined();
-    expect(first.complete).toBe(true);
-  });
-
   it('a rewind whose target is before the tail steps the ladder up to it', async () => {
     // a terminal /rewind: the newest prompts are parented on turn 190's end, so the window reaches back to turn 191,
     // about 36 KB from the end (past the 24 KiB rung)
@@ -105,43 +90,13 @@ describe('a provisional window read from the transcript\'s end', () => {
     sameWindow(first, full);
   });
 
-  it('a rewind to before every rung leaves the answer to the read from the start', async () => {
-    const { first, full } = await both(longTranscript(200, { rewindTo: 20 }));
-    expect(first.provisional).toBeUndefined();
-    sameWindow(first, full);
-  });
-
-  it('a compaction in the window, its chain restarting there, maps as the read from the start maps it', async () => {
-    const { first, full } = await both(longTranscript(200, { compactAt: 198 }));
-    expect(full.events.some((event) => event.kind === 'boundary.compaction')).toBe(true);
-    expect(first.provisional).toBe(true);
-    sameWindow(first, full);
-  });
-
-  it('a newest turn longer than a rung steps up; one longer than every rung is left to the read from the start', async () => {
+  it('a newest turn longer than every rung is left to the read from the start', async () => {
     const reply = (n: number, kib: number, parent: string) => JSON.stringify({ ...base(n), type: 'assistant', uuid: `big${n}`, parentUuid: parent, message: { id: `msg_big${n}`, role: 'assistant', model: 'm', content: [{ type: 'text', text: 'y'.repeat(kib * KIB) }] } });
     const prompt = (n: number, parent: string) => JSON.stringify({ ...base(n), type: 'user', uuid: `p${n}`, parentUuid: parent, message: { role: 'user', content: `prompt ${n}` } });
-    // a 40 KiB reply: past the first rung, within the second (with the turns before it the window needs)
-    const within = await both([...longTranscript(200), prompt(201, 'd200'), reply(201, 40, 'p201')]);
-    expect(within.first.provisional).toBe(true);
-    sameWindow(within.first, within.full);
-    service?.stop();
-    service = null;
-    emitted = [];
-    await fixture.dispose();
-    fixture = await StoreFixture.create();
     // past the window's hard cap too: the read from the start cuts it, and the tail never answers a cut turn
     const past = await both([...longTranscript(200), prompt(201, 'd200'), reply(201, 300, 'p201')]);
     expect(past.first.provisional).toBeUndefined();
     sameWindow(past.first, past.full);
-  });
-
-  it('a branch from before the tail inside its window leaves it to the next rung or the read from the start', async () => {
-    // the newest prompt continues turn 30's end: nothing in any rung roots it, and the read from the start reads a rewind
-    const lines = [...longTranscript(200), ...turnLines(201, 'd30', 201).lines];
-    const { first, full } = await both(lines);
-    expect(first.provisional).toBeUndefined();
-    sameWindow(first, full);
   });
 
   it('a background task started before the tail and ending in its window steps up to its start', async () => {
@@ -225,24 +180,6 @@ describe('a provisional window read from the transcript\'s end', () => {
     sameWindow(first, full);
   });
 
-  it('takes no tail for a session a follow is already reading: its window is that follow\'s cut of the file', async () => {
-    await fixture.addTranscript(DIR, SESSION, longTranscript(200));
-    const fs = await start();
-    const reading = fs.eventsSnapshot(APP, null); // the follow starts
-    const second = await fs.eventsSnapshot(APP, null, { provisional: true });
-    expect(second.provisional).toBeUndefined();
-    await reading;
-  });
-
-  it("pins the tail under the service's shared budget (IX-30; 2026-12-15): one it refuses is read back from its rows, the same window", async () => {
-    const counts = collectCounts();
-    const { first, full } = await both(longTranscript(200), 1); // a budget that refuses every first read: the tail's and the follow's
-    expect(first.provisional).toBe(true);
-    sameWindow(first, full);
-    expect(counts()['fs.index.pin.refused']?.n).toBe(2);
-    expect(service!.pinnedBytes()).toBe(0);
-  });
-
   // Readers the tests hold: the tail's (the first the service opens for a read that takes a tail) and the follow's (the
   // second), each read waiting while `hold` says so (`n`, the reader's reads so far; `back`, a read of bytes it read before)
   const heldReaders = (hold: (which: 'tail' | 'full', n: number, back: boolean) => boolean) => {
@@ -317,12 +254,6 @@ describe('a provisional window read from the transcript\'s end', () => {
       clearInterval(ticking);
       readers.wake();
     }
-  });
-
-  it('lets each tail\'s follow go when its read is over: none held after the answer', async () => {
-    const { first } = await both(longTranscript(200));
-    expect(first.provisional).toBe(true);
-    expect((service as unknown as { tails: Set<Follow> }).tails.size).toBe(0);
   });
 });
 

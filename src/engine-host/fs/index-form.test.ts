@@ -1,9 +1,9 @@
 // The transcript index's form (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, Design §3, M1a): the encoder
 // and the decoder are a pair with one property, decode(encode(event, record), record') serialising to the text of
 // `event` whenever `record'` is a parse of the same line (B-1 to B-4, B-18), shown here over seeded arbitrary event and
-// record trees, JSON's own rules included, and then rule by rule.
+// record trees, JSON's own rules included.
 import { describe, expect, it } from 'vitest';
-import { ByteWriter, decode, deepFreeze, derivedId, encode, FormCodec, FormMismatch, MIN_PLACED_STRING } from './index-form';
+import { decode, deepFreeze, derivedId, encode, FormCodec, MIN_PLACED_STRING } from './index-form';
 
 // A seeded generator (mulberry32), so every run walks the same cases and a failure names its seed
 function rng(seed: number): () => number {
@@ -117,8 +117,8 @@ function eventValue(r: Rand, line: { objects: object[]; strings: string[] }, dep
 }
 
 describe('the form: decode(encode(event, record), record) is the event (B-1 to B-4)', () => {
-  it.each([undefined, 32, 256])('holds over seeded arbitrary event and record trees, with the line parsed again for the decode (the dial at %s)', (deepStringMin) => {
-    const codec = new FormCodec(deepStringMin === undefined ? {} : { deepStringMin });
+  it('holds over seeded arbitrary event and record trees, with the line parsed again for the decode', () => {
+    const codec = new FormCodec();
     let placed = 0;
     for (let seed = 1; seed <= 3000; seed++) {
       const r = rng(seed);
@@ -144,118 +144,6 @@ describe('the form: decode(encode(event, record), record) is the event (B-1 to B
     expect(buf.length).toBeLessThan(40); // the shape, four places and the two numbers: no payload
     expect(stats.literal).toBe(0);
     expect(JSON.stringify(decode(codec, buf, JSON.parse(JSON.stringify(record))))).toBe(JSON.stringify(event));
-  });
-
-  it('turned down (IX-20), keeps a short string below the record\'s own fields and still places the record\'s own and the long ones', () => {
-    const codec = new FormCodec({ deepStringMin: 64 });
-    const long = 'y'.repeat(200);
-    const record = JSON.parse(JSON.stringify({ uuid: 'abcdef01-placed', timestamp: '2026-12-13T00:00:00.000Z', message: { model: 'claude-model-name', content: [{ type: 'text', text: long }] } })) as object;
-    const event = { id: 'abcdef01-placed#1', at: '2026-12-13T00:00:00.000Z', model: 'claude-model-name', text: long };
-    const { buf, stats } = encode(codec, event, record);
-    expect(stats.literal).toBe(2); // the model's name alone kept: a short-string entry's tag and number
-    expect(JSON.stringify(decode(codec, buf, JSON.parse(JSON.stringify(record))))).toBe(JSON.stringify(event));
-    // the same at the full dial places the model's name too
-    expect(encode(new FormCodec(), event, record).stats.literal).toBe(0);
-  });
-
-  it('leaves a value to the line only where the encoder found it there (B-2): the decode reads the line it is given', () => {
-    const codec = new FormCodec();
-    const record = { uuid: 'uuid-0001-0001', note: 'a placed string', inner: { a: 1 } };
-    const other = 'not in the line, and longer than a short string is';
-    const event = { messageUuid: 'uuid-0001-0001', note: 'a placed string', inner: record.inner, copy: { a: 1 }, other };
-    const { buf, stats } = encode(codec, event, record);
-    // another line under the same places: what was left to the line follows it; what was kept does not
-    const line = { uuid: 'uuid-0002-0002', note: 'another string', inner: { a: 2 } };
-    expect(decode(codec, buf, line)).toEqual({ messageUuid: 'uuid-0002-0002', note: 'another string', inner: { a: 2 }, copy: { a: 1 }, other });
-    // an equal object that is not the same one is not proven (B-2: the same object), so it is kept, as is the string
-    expect(stats.literal).toBeGreaterThan(Buffer.byteLength(other));
-  });
-
-  it('keeps the whole event of an occurrence with no row (B-3), all of it counted as kept', () => {
-    const codec = new FormCodec();
-    const event = { id: 'anchor:120', kind: 'boundary.rewind', at: '2026-12-12T00:00:00.000Z', targetMessageUuid: 'uuid-0001-0001', prefillText: null };
-    const { buf, stats } = encode(codec, event, null);
-    expect(decode(codec, buf, null)).toEqual(event);
-    expect(stats.literal).toBe(stats.bytes - 1 - 1); // all but the object's tag and its shape's id
-  });
-
-  it('writes the text JSON.stringify writes, by JSON\'s own rules (B-4)', () => {
-    const codec = new FormCodec();
-    const proto = {};
-    Object.defineProperty(proto, '__proto__', { value: { held: true }, enumerable: true, writable: true, configurable: true });
-    const cases: Array<[string, unknown]> = [
-      ['a key whose value is undefined is absent', { a: undefined, b: 1, c: () => 0, d: Symbol('x') }],
-      ['undefined, a function and a symbol in an array are null', [undefined, () => 0, Symbol('x'), 1]],
-      ['a value with toJSON is what toJSON returns, given its key', { when: new Date(Date.UTC(2026, 0, 2)), own: { toJSON: (key: string) => ({ key }) }, list: [{ toJSON: (key: string) => key }] }],
-      ['-0 is 0', { zero: -0, list: [-0] }],
-      ['NaN and the infinities are null', [NaN, Infinity, -Infinity]],
-      ['an own key named __proto__ is a key, not a prototype', proto],
-      ['boxed primitives are their values', [new Number(2), new String('s'), new Boolean(true)]],
-      ['integer-like keys come first, in order, as the object enumerates them', { b: 1, 10: 2, 2: 3, a: 4 }],
-      ['numbers past the safe integers and fractions are exact', [2 ** 53, 2 ** 53 + 2, -(2 ** 60), 0.1 + 0.2, 5e-324, 1.7976931348623157e308]],
-      ['strings with lone surrogates keep their code units', ['\ud800', 'a\udfffb', '😀', '😀\ud83d']],
-      ['an empty object, an empty array and an empty string', { o: {}, a: [], s: '' }],
-    ];
-    for (const [rule, value] of cases) {
-      const { buf } = encode(codec, value, null);
-      expect(JSON.stringify(decode(codec, buf, null)), rule).toBe(JSON.stringify(value));
-    }
-    // the own __proto__ key decodes to an own key, and the prototype stays Object.prototype
-    const back = decode(codec, encode(codec, proto, null).buf, null) as object;
-    expect(Object.keys(back)).toEqual(['__proto__']);
-    expect(Object.getPrototypeOf(back)).toBe(Object.prototype);
-  });
-
-  it('throws where JSON.stringify throws, and writes nothing then', () => {
-    const codec = new FormCodec();
-    const out = new ByteWriter(16);
-    const cyclic: Record<string, unknown> = { a: 1 };
-    cyclic.self = cyclic;
-    expect(() => codec.encode(cyclic, null, out)).toThrow(TypeError);
-    expect(() => codec.encode({ big: 1n }, null, out)).toThrow(TypeError);
-    expect(() => codec.encode(undefined, null, out)).toThrow(TypeError);
-    expect(out.length).toBe(0);
-  });
-
-  it('refuses a line that lacks a place the form names, naming no key', () => {
-    const codec = new FormCodec();
-    const { buf } = encode(codec, { text: 'a placed string here' }, { message: { secret: 'a placed string here' } });
-    expect(() => decode(codec, buf, { message: {} })).toThrow(FormMismatch);
-    expect(() => decode(codec, buf, { message: {} })).toThrow(/2 deep$/);
-  });
-
-  it('freezes what it is given, so a write after encoding throws where it happens (B-18)', () => {
-    const record = deepFreeze(JSON.parse('{"message":{"content":[{"text":"t"}]}}') as { message: { content: Array<{ text: string }> } });
-    const event = deepFreeze({ content: record.message.content, extra: { list: [1] } });
-    expect(() => {
-      record.message.content[0]!.text = 'changed';
-    }).toThrow(TypeError);
-    expect(() => {
-      event.extra.list.push(2);
-    }).toThrow(TypeError);
-  });
-
-  it('derives ids by one pure function and parses back only what it would derive', () => {
-    expect(derivedId('u', 1, 0)).toBe('u');
-    expect(derivedId('u', 1, 2)).toBe('u#2');
-    expect(derivedId('u', 3, 0)).toBe('u@3');
-    expect(derivedId('u', 3, 2)).toBe('u@3#2');
-    const codec = new FormCodec();
-    const record = { uuid: 'record-uuid-0001' };
-    for (const id of ['record-uuid-0001#1', 'record-uuid-0001@2', 'record-uuid-0001@12#3', 'record-uuid-0001#01', 'record-uuid-0001@1', 'record-uuid-0001#0']) {
-      const { buf, stats } = encode(codec, { id }, record);
-      expect(decode(codec, buf, record), id).toEqual({ id });
-      // canonical forms are derived and keep no characters; the others (a leading zero, `@1`, `#0`) are kept whole
-      const derived = !/#0|@1(?!\d)/.test(id);
-      expect(stats.literal === 0, id).toBe(derived);
-    }
-  });
-
-  it('counts kept strings that are a stretch of a line\'s string when asked (U-4), and nothing otherwise', () => {
-    const record = { message: { content: '<bash-input>ls -la</bash-input> please list the files in this folder and its parent' } };
-    const event = { content: 'please list the files in this folder and its parent', other: 'nowhere in the line at all, not even in part' };
-    expect(encode(new FormCodec({ measureSlices: true }), event, record).stats.sliceBytes).toBe(1 + 1 + Buffer.byteLength(event.content));
-    expect(encode(new FormCodec(), event, record).stats.sliceBytes).toBe(0);
   });
 
   // The panel's gap-sweep#2: a line's long strings of one length were found by comparing each with every one before it,

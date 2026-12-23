@@ -12,7 +12,7 @@
 #
 # Any change to what this removes, rewrites or adds, or to the overlay's mapping, bumps the version.
 set -euo pipefail
-FILTER=v2
+FILTER=v3
 
 (($# == 3)) || { echo "usage: maws-app-tree.sh <MAWS git dir> <sha> <empty dir>" >&2; exit 2; }
 git_dir=$1 sha=$2 out=$3
@@ -42,15 +42,9 @@ cd "$out"
 # The self-hosted gate and any workflow a branch adds: the overlay's is the only workflow maws-app runs.
 rm -rf .github/workflows
 # The sminos project file, which names the desk hub; the analyses of the reference apps' bundles; the bench's recordings
-# of the owner's sittings; the mockups' screenshots.
-rm -rf .smns research mockups/shots spikes/p4-parity-bench/record-*
+# of the owner's sittings; the mockups' screenshots; the evidence, which no suite reads.
+rm -rf .smns research mockups/shots spikes/p4-parity-bench/record-* docs/doperpowers/evidence
 if [[ -d mockups/desk ]]; then find mockups/desk -type f -iname '*.png' -delete; fi
-# The evidence, but for the one file a suite reads: src/shared/plugins/cli.test.ts (gate-affected.mjs's READ_AS_DATA).
-probe=docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt
-if [[ -d docs/doperpowers/evidence ]]; then
-  find docs/doperpowers/evidence -mindepth 1 \( -type f -o -type l \) ! -path "$probe" -delete
-  find docs/doperpowers/evidence -mindepth 1 -depth -type d -empty -delete
-fi
 
 # The overlay, from the commit's objects to its places, then gone.
 mkdir -p .github/workflows

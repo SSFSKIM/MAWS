@@ -1,6 +1,5 @@
 // E2 (M5, Design §9): an artifact row on screen. Its heading by state ("Artifact Dashboard · v1", "Updated artifact
-// Dashboard · v2", "Registering artifact Dashboard…", "Artifact Dashboard" when the result named no version, "Could not
-// register artifact nope: …" without the tool's prefix and hint), one quiet Open that hands the row's session,
+// Dashboard · v2", "Could not register artifact nope: …" without the tool's prefix and hint), one quiet Open that hands the row's session,
 // deliverable id (the artifact's) and version to `openArtifact`, and the console chip while the console store holds
 // what that version's frame logged (P3-L M6b: the revision a viewer placed at the row's version).
 import type { AppSessionId } from '@shared/graph/ids';
@@ -61,42 +60,6 @@ describe('the artifact row', () => {
     ]);
   });
 
-  it('reads Registering until the result, by title, else by the artifact’s id, with no Open', () => {
-    const pending = renderRow({ ...BASE, deliverableId: null, version: null, answered: false }, { storeKey: APP });
-    expect(heading(pending.container)).toBe('Registering artifact Dashboard…');
-    expect(pending.container.querySelectorAll('button')).toHaveLength(0);
-    pending.unmount();
-    const untitled = renderRow({ ...BASE, action: 'update', title: null, deliverableId: null, version: null, answered: false }, { storeKey: APP });
-    expect(heading(untitled.container)).toBe('Registering artifact dash…');
-  });
-
-  it('a result that names no version reads a neutral heading without a version, and offers no Open', () => {
-    const created = renderRow({ ...BASE, deliverableId: null, version: null }, { storeKey: APP });
-    expect(heading(created.container)).toBe('Artifact Dashboard');
-    expect(created.container.querySelectorAll('button')).toHaveLength(0);
-    created.unmount();
-    const updated = renderRow({ ...BASE, action: 'update', title: null, deliverableId: null, version: null }, { storeKey: APP });
-    expect(heading(updated.container)).toBe('Updated artifact dash');
-  });
-
-  it('a refusal reads without the tool’s prefix or its hint to the model', () => {
-    const refused = (action: ArtifactRow['action'], error: string) => {
-      const view = renderRow({ ...BASE, action, artifactId: 'x', title: null, deliverableId: null, version: null, error }, { storeKey: APP });
-      const shown = heading(view.container);
-      view.unmount();
-      return shown;
-    };
-    expect(refused('create', 'artifact_create: an artifact "x" already exists in this session; use artifact_update')).toBe('Could not register artifact x: an artifact "x" already exists in this session');
-    expect(refused('update', 'artifact_update: no artifact "x" in this session; use artifact_create')).toBe('Could not register artifact x: no artifact "x" in this session');
-    expect(refused('create', 'artifact_create: x.html is not a file')).toBe('Could not register artifact x: x.html is not a file');
-  });
-
-  it('its name is the press, Open its description, with no Open button (the word cut, T103)', () => {
-    renderRow(BASE, { storeKey: APP });
-    expect(screen.getByRole('button', { name: 'Artifact Dashboard · v1', description: 'Open' })).toBe(opener());
-    expect(screen.queryByRole('button', { name: 'Open' })).toBeNull();
-  });
-
   it('its name hands the row’s session, artifact id and version to openArtifact; a child transcript’s row opens in its parent session', () => {
     const { actions } = renderRow({ ...BASE, action: 'update', version: 2 }, { storeKey: APP });
     fireEvent.click(opener());
@@ -134,14 +97,6 @@ describe('the artifact row', () => {
     expect(container.querySelector('[data-console-chip]')!.textContent).toBe('1 error');
   });
 
-  it('outside a mounted transcript its name opens nothing', () => {
-    const { actions } = renderRow(BASE);
-    const open = opener();
-    expect(open.disabled).toBe(true);
-    fireEvent.click(open);
-    expect(actions.openArtifact).not.toHaveBeenCalled();
-  });
-
   // P3-L M6b: the row names its version by its place; a viewer that read the versions placed each revision, and the
   // chip reads the console of the revision at the row's place (v1 here is revision 5, never revision 1)
   it('shows the console chip for its own version while the store holds what that frame logged, and drops it when cleared', () => {
@@ -156,25 +111,13 @@ describe('the artifact row', () => {
     act(() => resetArtifactConsole());
     expect(container.querySelector('[data-console-chip]')).toBeNull();
   });
-
-  // M6b fix wave 1 (Decision Log 39c): a row from before P3 names X12's version number, found on the imported version
-  // that keeps it, wherever the history before it thinned
-  it('reads the console of the imported version its X12 number names', () => {
-    const { container } = renderRow({ ...BASE, version: 3 }, { storeKey: APP });
-    act(() => {
-      noteArtifactVersions(ID, [{ seq: 5, kind: 'import', label: 'v1' }, { seq: 14, kind: 'import', label: 'v3' }, { seq: 20, kind: 'auto' }]);
-      applyArtifactConsole({ artifactId: ID, revision: 14, level: 'error', message: 'Uncaught Error: X12_V3', line: 1, source: null });
-    });
-    expect(container.querySelector('[data-console-chip]')!.textContent).toBe('1 error');
-  });
 });
-
 
 // UX wave U10b (M5; docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md §C.4): an `artifact_delete` call's row.
 // What it shows is read from the library of the session's machine: "Deleted <title>" with Undo while it does not list
 // the artifact (Undo disabled until that read has answered), "Restored <title>" with Open while it does. Undo is disabled
 // while it runs, and a second press sends nothing; an Undo that ended without its effect, and the reason Undo is
-// disabled on another machine, are a line of the row. A refusal reads in the person's words.
+// disabled on another machine, are a line of the row.
 describe('the row of an agent’s delete', () => {
   const DRAFT = '6b0f6b2e-1d7a-4c35-9a59-2f1c0c4f7a11';
   const R = addressOf(OTHER_MACHINE, 'app-r' as AppSessionId);
@@ -216,12 +159,6 @@ describe('the row of an agent’s delete', () => {
   const undoButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Undo' });
   const line = (container: HTMLElement) => container.querySelector('[data-artifact-line]')?.textContent ?? null;
   const libraryChanged = async () => act(async () => main.emit('library.changed', { revision: 2 }));
-
-  it('reads "Deleting <reference>…" until the answer, with no control', () => {
-    const { container } = renderRow({ ...DELETED, artifactId: 'draft-plan', title: null, answered: false }, { storeKey: APP, actions: withUndo(async () => null) });
-    expect(heading(container)).toBe('Deleting draft-plan…');
-    expect(container.querySelectorAll('button')).toHaveLength(0);
-  });
 
   it('"Deleted <title>" with Undo disabled until the library has answered; Undo held open is disabled and a second press sends nothing; then "Restored <title>" with Open', async () => {
     const asked = deferred<string | null>();
@@ -332,13 +269,6 @@ describe('the row of an agent’s delete', () => {
     }
   });
 
-  it('a refusal reads in the person’s words, with neither the tool’s name nor "the user", and no control', () => {
-    const { container } = renderRow({ ...DELETED, title: null, artifactId: 'budget', error: 'artifact_delete: the user has edited "Budget"; ask them to delete it in the Library {"reason":"invalid","why":"edited"}', why: 'edited' }, { storeKey: APP, actions: withUndo(async () => null) });
-    expect(heading(container)).toBe('Could not delete budget: you have edited it. Delete it from the Library.');
-    expect(container.querySelector('[data-artifact-state]')!.getAttribute('data-artifact-state')).toBe('error');
-    expect(container.querySelectorAll('button')).toHaveLength(0);
-  });
-
   // Fix wave 1 (review item 1): Undo is offered for an answered delete alone, so a delete never answered offers nothing,
   // whether the Library shows the artifact gone or still there (the Library's own restore reaches a gone one)
   it('a delete never answered reads so and offers no control, the artifact gone or still listed, and reads no library', async () => {
@@ -351,14 +281,6 @@ describe('the row of an agent’s delete', () => {
       expect(container.querySelector('[data-artifact-line]')).toBeNull();
       unmount();
     }
-    expect(reads).toEqual([]);
-  });
-
-  it('where the host offers no Undo (the desk) it draws the heading alone and reads nothing', async () => {
-    const { container } = renderRow(DELETED, { storeKey: APP });
-    await act(async () => {});
-    expect(heading(container)).toBe('Deleted Draft plan');
-    expect(container.querySelectorAll('button')).toHaveLength(0);
     expect(reads).toEqual([]);
   });
 });

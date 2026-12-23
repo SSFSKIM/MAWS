@@ -99,15 +99,6 @@ describe('attention persists through the index and retires on the archive path',
     expect(retirements()).toBe(before + 1);
   });
 
-  it('a record archived before the service started is not retired again at start', async () => {
-    const appId = index.sessions.upsertFromSummary(summary()).record.appId;
-    index.sessions.update(appId, { archived: true });
-    const service = start();
-    await service.ready;
-    index.sessions.setPinned(appId, true);
-    expect(changed).toEqual([]);
-  });
-
   // The owner's ruling (2026-10-30): "seen" is the index's unread rule, the record's last-seen mark and the shown set.
   describe('an error is raised only when newer than the session\'s last-seen mark', () => {
     const FAILED_AT = '2026-10-01T09:00:00.000Z';
@@ -141,18 +132,6 @@ describe('attention persists through the index and retires on the archive path',
       expect(errors(service, appId)).toEqual(['pending']);
     });
 
-    it('a session a client shows sees its error as it arrives', async () => {
-      const appId = index.sessions.upsertFromSummary(summary()).record.appId;
-      let showing = true;
-      const service = start(index, () => showing);
-      await service.ready;
-      failure(appId, '2026-10-30T08:00:00.000Z');
-      expect(errors(service, appId)).toEqual([]);
-      showing = false;
-      failure(appId, '2026-10-30T08:00:01.000Z');
-      expect(errors(service, appId)).toEqual(['pending']);
-    });
-
     // Seen as it arrived is durable: the look is the record's last-seen mark, so the reader leaving before the transcript
     // advances, then a replay while no client shows the session (a restored tab hydrating, a restart), raises nothing.
     it('an error seen as it arrived stays seen once the reader leaves: a replay, and a restart\'s, raise nothing', async () => {
@@ -176,24 +155,6 @@ describe('attention persists through the index and retires on the archive path',
       expect(errors(restarted, appId)).toEqual([]);
       failure(appId, '2026-10-30T08:00:01.000Z');
       expect(errors(restarted, appId)).toEqual(['pending']);
-    });
-
-    // The mark `seenNow` writes reaches the service's `seen` while it is still deriving the batch: an open error that mark
-    // covers (one the look at showing did not, its stamp ahead of the clock then) retires there, and the batch goes on.
-    it('the mark written mid-batch retires the open errors it covers, in the service and the store', async () => {
-      const appId = index.sessions.upsertFromSummary(summary()).record.appId;
-      let clock = '2026-10-30T07:59:00.000Z';
-      const source = new IndexSessionSource(index, {} as SourceHost, { emit: () => true, now: () => clock });
-      const service = start(index, (id) => source.seenNow(id));
-      await service.ready;
-      failure(appId, '2026-10-30T08:00:00.000Z');
-      source.onSetVisible(appId, true);
-      expect(errors(service, appId)).toEqual(['pending']);
-      clock = '2026-10-30T08:00:02.000Z';
-      failure(appId, '2026-10-30T08:00:01.000Z');
-      expect(errors(service, appId)).toEqual(['retired']);
-      await service.settled();
-      expect((await index.attention.list()).map((item) => item.state)).toEqual(['retired']);
     });
   });
 

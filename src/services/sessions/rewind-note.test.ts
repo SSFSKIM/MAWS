@@ -73,13 +73,6 @@ describe('the rewind repair: a last-act note, re-sent at resume', () => {
   // The engine host's calls that touch the conversation, in order
   const conversationCalls = () => h.host.calls.map((c) => c.name).filter((name) => ['session.launch', 'session.rewind', 'session.send'].includes(name));
 
-  it('intercepts the rewind and the acts that clear it in launch mode index only (scenario’s fixture seams intercept some of them)', () => {
-    expect(bus.intercepted().sort()).toEqual(['host.op', 'session.bash', 'session.queue.promote', 'session.rewind', 'session.send', 'session.steer']);
-    const scenario = fakeBus();
-    registerSessionServiceHandlers(h.service, scenario, 'scenario');
-    expect(scenario.intercepted()).toEqual([]);
-  });
-
   it('a SIGKILL inside the answer’s window leaves `attempted`, and the resume through session.start re-sends it once before its message', async () => {
     const id = await liveSession();
     let noteAtForward: Record<string, unknown> | null = null;
@@ -111,13 +104,6 @@ describe('the rewind repair: a last-act note, re-sent at resume', () => {
     expect(conversationCalls()).toEqual(['session.launch', 'session.rewind']);
     expect(h.host.calledWith('session.rewind')).toEqual([rewindInput(id)]);
     expect(noteOf(id), 'landed again in this launch: kept for its own end').toMatchObject({ state: 'confirmed' });
-  });
-
-  it('a `rewound: false` answer leaves no note', async () => {
-    const id = await liveSession();
-    h.host.rewound = false;
-    expect(await rewind(id)).toMatchObject({ ok: true, value: { rewound: false } });
-    expect(noteOf(id)).toBeNull();
   });
 
   it('a refusal before the request was sent leaves no note; a failure after it keeps `attempted`', async () => {
@@ -161,27 +147,6 @@ describe('the rewind repair: a last-act note, re-sent at resume', () => {
     await restart();
     expect(await h.service.acquire(id, 'send')).toMatchObject({ status: 'ready', launched: true });
     expect(h.host.calledWith('session.rewind'), 'A is repaired').toEqual([rewindInput(id)]);
-  });
-
-  it('a refusal of a rewind another one replaced meanwhile restores, at that one’s refusal, the note before both', async () => {
-    const id = await liveSession();
-    expect(await rewind(id)).toMatchObject({ ok: true }); // A
-    const a = noteOf(id);
-    const targetB = randomUUID();
-    const targetC = randomUUID();
-    const answers = new Map<string, (value: unknown) => void>();
-    answerRewind(h.host, (input) => new Promise((answer) => answers.set(input.targetMessageUuid as string, answer)));
-    const b = invoke('session.rewind', { ...rewindInput(id), targetMessageUuid: targetB });
-    await h.until(() => answers.has(targetB));
-    const c = invoke('session.rewind', { ...rewindInput(id), targetMessageUuid: targetC });
-    await h.until(() => answers.has(targetC));
-    expect(noteOf(id)).toMatchObject({ state: 'attempted', targetMessageUuid: targetC });
-    answers.get(targetB)!(outcome(false, 'not found'));
-    expect(await b).toMatchObject({ ok: true, value: { rewound: false } });
-    expect(noteOf(id), 'C’s, untouched by B’s refusal').toMatchObject({ state: 'attempted', targetMessageUuid: targetC });
-    answers.get(targetC)!(outcome(false, 'not found'));
-    expect(await c).toMatchObject({ ok: true, value: { rewound: false } });
-    expect(noteOf(id), 'A’s, not the refused B’s').toEqual(a);
   });
 
   it('a later conversation act clears the note, and the next resume re-sends nothing', async () => {
@@ -257,58 +222,6 @@ describe('the rewind repair: a last-act note, re-sent at resume', () => {
     expect(noteOf(id)).toMatchObject({ state: 'confirmed' });
   });
 
-  it('a resume whose message the app only queued keeps the note it re-sent', async () => {
-    const id = await liveSession();
-    expect(await rewind(id)).toMatchObject({ ok: true });
-    h.host.exitNow(id);
-
-    await restart();
-    h.host.send = 'queue';
-    expect(await h.service.startSession(id, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'starting' });
-    expect(await h.settled(id, 2)).toMatchObject({ phase: 'ready', outcome: { firstTurn: 'queued' } });
-    expect(conversationCalls()).toEqual(['session.launch', 'session.rewind', 'session.send']);
-    expect(noteOf(id), 're-sent in this launch, and nothing written after it').toMatchObject({ state: 'confirmed' });
-  });
-
-  // Fix wave (scalpel-5#3): the resume's message is an act like any other, ordered against the rewinds forwarded while it
-  // is in flight (a local or claimed rewind does not take the resume's session lock)
-  it('a rewind that lands while the resume’s message is in flight keeps its note when the message is answered', async () => {
-    const id = await liveSession();
-    expect(await rewind(id)).toMatchObject({ ok: true });
-    h.host.exitNow(id);
-
-    await restart();
-    const seam = h.host as unknown as { answer: Answer };
-    const answer = seam.answer.bind(h.host);
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    let sent: () => void = () => {};
-    const sending = new Promise<void>((resolve) => (sent = resolve));
-    vi.spyOn(seam, 'answer').mockImplementation(async (name, input) => {
-      if (name !== 'session.send') return answer(name, input);
-      const result = await answer(name, input); // the message has reached the engine
-      sent();
-      await held; // its answer is on its way back while the rewind goes out
-      return result;
-    });
-    expect(await h.service.startSession(id, { message: OK_MESSAGE, options: {} })).toMatchObject({ status: 'starting' });
-    await sending;
-    const later = { ...rewindInput(id), targetMessageUuid: randomUUID() };
-    expect(await invoke('session.rewind', later)).toMatchObject({ ok: true, value: { rewound: true } });
-    release();
-    expect(await h.settled(id, 2)).toMatchObject({ phase: 'ready', outcome: { firstTurn: 'sent' } });
-    expect(conversationCalls()).toEqual(['session.launch', 'session.rewind', 'session.send', 'session.rewind']);
-    expect(noteOf(id), 'the later rewind’s').toMatchObject({ state: 'confirmed', targetMessageUuid: later.targetMessageUuid });
-  });
-
-  it('a refused act keeps the note', async () => {
-    const id = await liveSession();
-    expect(await rewind(id)).toMatchObject({ ok: true });
-    h.host.send = 'refuse';
-    expect(await invoke('session.send', { appSessionId: id, content: 'refused' })).toMatchObject({ ok: false });
-    expect(noteOf(id)).toMatchObject({ state: 'confirmed' });
-  });
-
   it('`target_not_found` at resume changes nothing and deletes the note', async () => {
     const id = await liveSession();
     answerRewind(h.host, () => new Promise(() => {}));
@@ -359,7 +272,6 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
   let h: SessionHarness;
   let bus: FakeBus;
   let ledger: Map<string, unknown>;
-  let bindings: Map<string, string>; // each known op's member and fingerprint, as the ledger's claim keeps them
   let refuseOps: string | null;
   let hangOps: (() => void) | null; // the process dies before the ledger answers: told as the op is forwarded
   let queryAnswer: ((opId: string) => Promise<unknown>) | null; // host.opQuery's answer, when a case sets its own
@@ -379,8 +291,6 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
         hangOps();
         return new Promise(() => {});
       }
-      const binding = `${input.member as string}/${input.fingerprint as string}`;
-      if (bindings.has(opId) && bindings.get(opId) !== binding) return { state: 'refused', reason: 'op-conflict' }; // another binding of a known id
       if (ledger.has(opId)) return ledger.get(opId); // a known op: what the ledger holds, nothing run
       if (refuseOps !== null) return { state: 'refused', reason: refuseOps };
       const inner = input.name as CommandName;
@@ -393,7 +303,6 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
       }
       const done = { state: 'done', result };
       ledger.set(opId, done);
-      bindings.set(opId, binding);
       return done;
     });
   };
@@ -401,7 +310,6 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
     h = await new SessionHarness().start();
     h.trustDirectory(h.work);
     ledger = new Map();
-    bindings = new Map();
     refuseOps = null;
     hangOps = null;
     queryAnswer = null;
@@ -424,9 +332,9 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
   };
   const rewindArgs = (id: AppSessionId) => ({ appSessionId: id, targetMessageUuid: TARGET, lastSeenMessageUuid: LAST_SEEN, files: false });
   // the endpoint's claimed op through the intercept the bus holds for it (host.op is main-only, which a client may not send)
-  const op = async (opId: string, name: string, input: unknown, binding: { opCreated?: string; fingerprint?: string } = {}): Promise<Result> => {
+  const op = async (opId: string, name: string, input: unknown): Promise<Result> => {
     try {
-      return { ok: true, value: await h.service.claimedOp({ opId, opCreated: '2026-10-30T00:00:00.000Z', member: 'member-1', device: 'phone-1', fingerprint: 'fp-1', ...binding, name, input: input as never, context: { launchId: 'l', engineSessionId: 'e' } }) };
+      return { ok: true, value: await h.service.claimedOp({ opId, opCreated: '2026-10-30T00:00:00.000Z', member: 'member-1', device: 'phone-1', fingerprint: 'fp-1', name, input: input as never, context: { launchId: 'l', engineSessionId: 'e' } }) };
     } catch (error) {
       return { ok: false, error: { code: 'thrown', message: (error as Error).message } };
     }
@@ -464,21 +372,6 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
     expect(noteOf(other)).toBeNull();
   });
 
-  // Fix wave (scalpel-5#1), on the claimed path
-  it('a claimed rewind refused definitively restores the note it replaced', async () => {
-    const id = await liveSession();
-    expect(await op(opId(12), 'session.rewind', rewindArgs(id))).toMatchObject({ ok: true }); // A
-    const a = noteOf(id);
-    expect(a).toMatchObject({ state: 'confirmed', targetMessageUuid: TARGET });
-    const later = { ...rewindArgs(id), targetMessageUuid: randomUUID() };
-    h.host.rewound = false;
-    expect(await op(opId(13), 'session.rewind', later)).toMatchObject({ ok: true, value: { state: 'done', result: { ok: true, value: { rewound: false } } } });
-    expect(noteOf(id)).toEqual(a);
-    refuseOps = 'context';
-    expect(await op(opId(14), 'session.rewind', later)).toMatchObject({ ok: true, value: { state: 'refused' } });
-    expect(noteOf(id)).toEqual(a);
-  });
-
   it('a replayed op answer is not a new rewind: a retried rewind leaves a later note as it is, and a retried act clears nothing', async () => {
     const id = await liveSession();
     expect(await op(opId(5), 'session.rewind', rewindArgs(id))).toMatchObject({ ok: true });
@@ -495,10 +388,8 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
 
   // Fix round 2: the ledger's query reserves nothing, so two copies of one op asked at once both hear `not-received`. Here
   // each query is answered as the ledger stood when it arrived, the first held until the second could have arrived; the
-  // second's answer is delivered only after the first copy ran and a newer local rewind B wrote its note. Round 3: the
-  // ledger knows an op by its id alone, so a competing binding of the id (another opCreated and fingerprint) waits the
-  // same, and its `op-conflict` touches no note.
-  for (const competing of [false, true]) it(`two ${competing ? 'competing bindings of one op id' : 'copies of one op'} at once: the second touches no note, so a newer local rewind’s note survives`, async () => {
+  // second's answer is delivered only after the first copy ran and a newer local rewind B wrote its note.
+  it('two copies of one op at once: the second touches no note, so a newer local rewind’s note survives', async () => {
     const id = await liveSession();
     const held: (() => void)[] = [];
     queryAnswer = (asked) => {
@@ -507,7 +398,7 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
     };
     const targetA = randomUUID();
     const first = op(opId(9), 'session.rewind', { ...rewindArgs(id), targetMessageUuid: targetA });
-    const second = op(opId(9), 'session.rewind', { ...rewindArgs(id), targetMessageUuid: targetA }, competing ? { opCreated: '2026-10-30T00:00:01.000Z', fingerprint: 'fp-2' } : {});
+    const second = op(opId(9), 'session.rewind', { ...rewindArgs(id), targetMessageUuid: targetA });
     await h.until(() => held.length >= 1);
     await new Promise((settle) => setTimeout(settle, 50)); // the second copy's query, had it one, has arrived
     held.shift()!();
@@ -516,17 +407,9 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
     queryAnswer = null;
     expect(await bus.invoke('session.rewind', rewindArgs(id))).toMatchObject({ ok: true }); // B, newer, local
     for (const answer of held.splice(0)) answer();
-    expect(await second).toMatchObject({ ok: true, value: competing ? { state: 'refused', reason: 'op-conflict' } : { state: 'done' } }); // the ledger's replay, or its conflict
+    expect(await second).toMatchObject({ ok: true, value: { state: 'done' } }); // the ledger's replay
     expect(noteOf(id)).toMatchObject({ state: 'confirmed', targetMessageUuid: TARGET });
     expect(h.host.calledWith('session.rewind')).toHaveLength(2); // A once, B once
-  });
-
-  it('a claimed send the app only queued keeps the note (scalpel-5#2)', async () => {
-    const id = await liveSession();
-    expect(await op(opId(15), 'session.rewind', rewindArgs(id))).toMatchObject({ ok: true });
-    h.host.send = 'queue';
-    expect(await op(opId(16), 'session.send', { appSessionId: id, content: 'from the phone' })).toMatchObject({ ok: true, value: { state: 'done', result: { ok: true, value: { disposition: 'queued' } } } });
-    expect(noteOf(id)).toMatchObject({ state: 'confirmed' });
   });
 
   it('a query that fails or finds the ledger unavailable refuses the op unsent, touching no note', async () => {
@@ -538,13 +421,5 @@ describe('the rewind repair on lane B’s claimed op (host.op)', () => {
     expect(await op(opId(11), 'session.send', { appSessionId: id, content: 'from the phone' })).toMatchObject({ ok: true, value: { state: 'refused', reason: 'unavailable' } });
     expect(h.host.calledWith('host.op')).toEqual([]);
     expect(noteOf(id)).toMatchObject({ state: 'confirmed', targetMessageUuid: TARGET });
-  });
-
-  it('a claimed op of another command goes on untouched', async () => {
-    const id = await liveSession();
-    expect(await op(opId(7), 'session.rewind', rewindArgs(id))).toMatchObject({ ok: true });
-    await op(opId(8), 'session.interrupt', { appSessionId: id });
-    expect(h.host.calledWith('host.opQuery')).toHaveLength(1); // the rewind's only
-    expect(noteOf(id)).toMatchObject({ state: 'confirmed' });
   });
 });

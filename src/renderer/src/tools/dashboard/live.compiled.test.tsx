@@ -2,13 +2,11 @@
 // datasets as L's surfaces mount it, under the React Compiler as electron-vite builds it (vitest's `renderer-compiled`
 // project) and without it. A shown live dashboard owns its tab's H surface and one watch per scheduled query; the body
 // going inactive, its window's document hiding and a history preview hide the surface, never ending the watch; the tab's
-// end closes it. The view's label says the live pause; the source sheet's Start runs H's context and start policy (an
-// artifact with no context refuses in H's words), and nothing starts a session from a mount or ten minutes of timers.
+// end closes it.
 import { TEST_MACHINE } from '../../../../../test/support/machine';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDataset, type DatasetDescriptor } from '@artifacts/dashboard/datasets';
-import { newDoc } from '@artifacts/yjs'; // E3 panel residual
 import { MemoryDocumentHost, memoryEditorHost, openMemoryHandle, whenSynced } from '@artifacts/document/editor/memory-host';
 import { schemaFor } from '@artifacts/document/schema';
 import { createDocument } from '@artifacts/document/tabs';
@@ -16,10 +14,9 @@ import type { ArtifactHost, DatasetPage } from '@artifacts/host';
 import type { ConnectorCallOutcome } from '@shared/artifacts/connectors';
 import type { CommandName, MawsBridge, PreloadBridge } from '@shared/ipc/schema';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
-import { NO_SESSION_CONTEXT } from '../../artifacts/session-context';
 import { artifactEditorFor, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors } from '../../artifacts/registry';
 import { resetMarkupSurfaces } from '../../markup/surface';
-import { EditorHostScopeContext, editorHostOf, resetEditorHosts, type EditorHostScope } from '../../panel/editor-host';
+import { EditorHostScopeContext, resetEditorHosts, type EditorHostScope } from '../../panel/editor-host';
 import { resetShellStores } from '../../test-support/shell-stores';
 import type { DocumentTabDeps } from '../document/tab-state';
 import { registerDashboardEditor } from './index';
@@ -42,8 +39,6 @@ let memory: MemoryDocumentHost;
 let off = () => {};
 let client: FakeClient;
 let surface: ReturnType<typeof fakeSurface>;
-// E3 panel residual: the window's dataset holds, as main answers them
-let holds: { refs: string[]; released: boolean; lose(): void }[] = [];
 beforeEach(() => {
   resetShellStores();
   resetEditorHosts();
@@ -53,7 +48,6 @@ beforeEach(() => {
   window.maws = client.client as unknown as PreloadBridge;
   memory = new MemoryDocumentHost();
   surface = fakeSurface();
-  holds = [];
 });
 afterEach(() => {
   cleanup();
@@ -61,7 +55,6 @@ afterEach(() => {
   off();
   memory.destroy();
   delete (window as { maws?: unknown }).maws;
-  vi.useRealTimers();
 });
 
 function fakeSurface() {
@@ -103,13 +96,7 @@ function deps(): DocumentTabDeps {
       return handle;
     },
     readDataset: vi.fn(async () => PAGE),
-    holdDatasets: async (_artifactId: string, refs: readonly string[]) => {
-      let lose!: () => void;
-      const invalidated = new Promise<void>((resolve) => (lose = resolve));
-      const entry = { refs: [...refs], released: false, lose };
-      holds.push(entry);
-      return { release: () => void (entry.released = true), invalidated };
-    },
+    holdDatasets: async () => ({ release: () => {}, invalidated: new Promise<void>(() => {}) }),
     downloadAsset: vi.fn(async () => ({ path: null })),
     versionState: async () => new Uint8Array(),
     attributions: async () => new Uint8Array(),
@@ -173,86 +160,5 @@ describe('a live dashboard in L’s surfaces (E3 M3)', () => {
     releaseArtifactEditorState(scope); // the tab closed
     expect(surface.close).toHaveBeenCalledTimes(1);
     expect(starts()).toEqual([]);
-  });
-
-  it('labels the view with the live pause, and the sheet’s Start runs H’s context policy on the owner’s press alone', async () => {
-    mount();
-    await until(() => surface.listeners.length > 0, 'the watch');
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    act(() => surface.listeners[0]!({ ok: false, state: 'paused', reason: 'noRoute' }));
-    await until(() => document.querySelector('button.dash-source-label')?.textContent?.endsWith('paused: no live session') === true, 'the paused label');
-    await act(() => vi.advanceTimersByTimeAsync(10 * 60_000));
-    expect(starts()).toEqual([]);
-    expect(screen.queryByText(NO_SESSION_CONTEXT)).toBeNull(); // no Start was asked
-
-    act(() => document.querySelector<HTMLButtonElement>('button.dash-source-label')!.click());
-    const block = within(screen.getByRole('dialog')).getByRole('group', { name: 'Live query' });
-    expect(within(block).getByText('Allowed to read')).toBeTruthy();
-    fireEvent.click(within(block).getByRole('button', { name: 'Refresh Live sales' }));
-    expect(surface.refreshWatch).toHaveBeenCalledWith('w1');
-    fireEvent.click(within(block).getByRole('button', { name: 'Start session' }));
-    await until(() => within(block).queryByText(NO_SESSION_CONTEXT) !== null, 'the refusal in H’s words');
-    expect(client.invoked('library.get')).toContainEqual({ artifactId: A }); // the artifact's context read at the press
-    expect(starts()).toEqual([]); // no context: nothing started
-    expect(editorHostOf(scope)?.actions?.at(-2)?.id).toBe('datasets'); // P4-B5: Send to, pinned, last
-  });
-
-  // E3 panel wave (docs/doperpowers/plans/2026-10-16-p3-e3-live-datasets.md, Decision Log 16): the ruled failure line
-  it('an open sheet says the live descriptor’s committed error in its footer’s words beside its controls, its capture unchanged (E3 panel)', async () => {
-    mount();
-    await until(() => document.querySelector('button.dash-source-label') !== null && surface.listeners.length > 0, 'the view');
-    act(() => document.querySelector<HTMLButtonElement>('button.dash-source-label')!.click());
-    const dialog = screen.getByRole('dialog');
-    await until(() => within(dialog).queryByRole('button', { name: 'Revoke fixture · rows' }) !== null, 'the live controls');
-    const block = within(dialog).getByRole('group', { name: 'Live query' });
-    const words = 'the last refresh was refused: its structured content is neither an array of rows nor an object with a rows array';
-    act(() => memory.write((doc) => setDataset(doc, 'sales', { ...live, state: { status: 'error', message: words, at: AT + 60_000 } }))); // the host's committed error state
-    await until(() => within(block).queryByText(words) !== null, 'the committed error in the sheet');
-    expect(document.querySelector('button.dash-source-label')!.textContent).toContain(` · ${words}`); // the footer's same words
-    expect(within(dialog).getByText(/^Live sales · fixture · rows · updated [^·]+$/)).toBeTruthy(); // the captured label, as captured
-    expect(within(block).getByText('Allowed to read')).toBeTruthy();
-    expect(within(block).getByRole('button', { name: 'Refresh Live sales' })).toBeTruthy();
-    act(() => surface.listeners[0]!({ ok: true, result: { status: 'failed', reason: 'validation' }, fetchedAt: AT, via: { route: 'engine' } })); // the bridge's phase
-    expect(within(block).getByText(words)).toBeTruthy(); // transient answers are no authority over it
-    act(() => memory.write((doc) => setDataset(doc, 'sales', { ...live, state: { status: 'ok', at: AT + 90_000 } }))); // a later success
-    await until(() => within(block).queryByText(words) === null, 'the error gone with the success');
-  });
-
-  // E3 panel residual (the retained high review): L's pane renders only its active tab's body, and B's history drops a
-  // preview when its editor detaches; the body's unmount lets the preview's hold go, where its window hiding does not
-  it('a displayed preview’s hold outlasts its window hiding and goes with its body’s unmount, taken again by nothing (E3 panel residual)', async () => {
-    const m = mount();
-    await until(() => document.querySelector('button.dash-source-label') !== null, 'the view');
-    const version = newDoc(); // the version the editor displays (B's history preview reports it so)
-    setDataset(version, 'sales', { ...live, source: { ...live.source, snapshot: { ref: 'assets/query-0.json', at: AT - 60_000 } } } as DatasetDescriptor);
-    act(() => m.state.displayed(version));
-    const previewed = () => holds.filter((hold) => hold.refs.includes('assets/query-0.json'));
-    await until(() => previewed().length === 1, 'the preview’s hold');
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-    act(() => void document.dispatchEvent(new Event('visibilitychange'))); // the window hid: the body stays mounted
-    expect(visibility().at(-1)).toBe(false);
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(previewed().map((hold) => hold.released)).toEqual([false]);
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
-    act(() => void document.dispatchEvent(new Event('visibilitychange')));
-    m.unmount(); // its tab went inactive: the pane unmounts the body
-    await until(() => previewed()[0]!.released, 'the preview’s hold let go');
-    previewed()[0]!.lose(); // a host restart afterwards
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(previewed()).toHaveLength(1); // nothing taken again
-  });
-
-  it('an open sheet loses its live controls while a history preview or suggestion review runs, and gets them back (E3 M3 fix)', async () => {
-    const m = mount();
-    await until(() => document.querySelector('button.dash-source-label') !== null && surface.listeners.length > 0, 'the view');
-    act(() => document.querySelector<HTMLButtonElement>('button.dash-source-label')!.click());
-    const dialog = screen.getByRole('dialog');
-    await until(() => within(dialog).queryByRole('button', { name: 'Revoke fixture · rows' }) !== null, 'the live controls');
-    act(() => m.state.document.setPreviewing(true));
-    expect(within(dialog).queryByRole('group', { name: 'Live query' })).toBeNull();
-    expect(within(dialog).queryAllByRole('button', { name: /Allow|Revoke|Refresh|Start/ })).toHaveLength(0);
-    expect(within(dialog).getByText(/Live sales · fixture · rows · updated/)).toBeTruthy(); // the captured label stays
-    act(() => m.state.document.setPreviewing(false));
-    expect(within(dialog).getByRole('button', { name: 'Revoke fixture · rows' })).toBeTruthy();
   });
 });

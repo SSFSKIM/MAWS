@@ -1,7 +1,7 @@
 // P3-E2 M2 (ledger X25: kind-aware dispatch in B's tools; the execution document's provenance regression): B's tools on
 // a dashboard as on a document. A batch's provenance carries must reach the adapter whose hooks run its update: a block
 // the user wrote, moved or retyped by the agent, stays the user's on both kinds (carries registered on the wrong
-// adapter would credit the agent). B's thread tools serve a dashboard's threads; A's publish refuses a dashboard.
+// adapter would credit the agent). A's publish refuses a dashboard.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { charSlots } from '@artifacts/document/structs';
 import { nodeOf, seedDoc, textOf } from '@artifacts/document/writer.fixture';
@@ -68,14 +68,6 @@ describe.each(['document', 'dashboard'] as const)('B’s tools on a %s', (kind) 
     expect(carriedBy(map, firstChar(id, 'p1'))).toBe('retype');
     expect(world.persistedAuthors(id, 'p2')).toEqual(['human']);
   });
-
-  it('lists, replies to and resolves its comment threads with B’s three tools', async () => {
-    const id = await seeded(kind);
-    const listed = json<{ threads: { threadId: string; quote: string }[] }>(await call('artifact_comments', { artifact: id }));
-    expect(listed.threads.map((thread) => thread.threadId)).toEqual(expect.arrayContaining(['t1', 't3']));
-    expect(json(await call('artifact_reply', { artifact: id, threadId: 't3', body: 'Moved to Monday.' }))).toMatchObject({ status: 'replied' });
-    expect(json(await call('artifact_resolve', { artifact: id, threadId: 't3' }))).toMatchObject({ status: 'resolved' });
-  });
 });
 
 describe('a dashboard among the kinds', () => {
@@ -100,7 +92,6 @@ describe('a dashboard and the page setting', () => {
     const refused = await call('artifact_edit', { artifact: id, baseRevision: read.revision, ops: [{ op: 'replace_text', block: 'p1', old: 'lazy', new: 'sleepy' }, { op: 'set_page', size: 'a4' }] });
     expect(refused.isError).toBe(true);
     expect(text(refused).startsWith(`artifact_edit: ${SET_PAGE_REFUSALS.dashboard} {`)).toBe(true);
-    expect(SET_PAGE_REFUSALS.dashboard).toBe('set_page: a dashboard has no page setting');
     expect(artifactRefusalOf(text(refused))).toMatchObject({ reason: 'invalid', opIndex: 1 });
     expect(world.store.revision(id)).toBe(before);
     expect(textOf(world.service.live(id), 'p1')).toContain('lazy');

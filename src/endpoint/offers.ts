@@ -101,7 +101,7 @@ const pty: OfferRow = { kind: 'act', executor: 'pty-host', target: 'machine' };
  * machine's services. Every member the grading function reads is the row it is handed, so a change of the terminal's
  * row moves the four with it.
  */
-export const outsideRows = (terminal: OfferRow): Record<(typeof OUTSIDE_ACTS)[number], OfferRow> =>
+const outsideRows = (terminal: OfferRow): Record<(typeof OUTSIDE_ACTS)[number], OfferRow> =>
   Object.fromEntries(OUTSIDE_ACTS.map((name) => [name, { ...terminal, executor: 'machine' }])) as Record<(typeof OUTSIDE_ACTS)[number], OfferRow>;
 /**
  * P5 O7 M5b: the read open's name for each of its kinds, the stream row that admits it (an endpoint name, not a

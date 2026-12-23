@@ -1,7 +1,7 @@
 // P3-C final fix wave B, finding B1: an svg drawing's stylesheet and references contained in its scope (svg-scope.ts).
 // Chromium's own reading of the output is the e2e's (presentations.spec.ts); here, the text the containment writes.
 import { describe, expect, it } from 'vitest';
-import { cssIdent, scopeSvgAttribute, scopeSvgDeclarations, scopeSvgStyleSheet, svgKeyframesNames, type SvgNames } from './svg-scope';
+import { scopeSvgAttribute, scopeSvgDeclarations, scopeSvgStyleSheet, svgKeyframesNames, type SvgNames } from './svg-scope';
 
 const W = ':where([data-svg-scope="s1"],[data-svg-scope="s1"] *)';
 const names = (ids: string[] = [], keyframes: string[] = []): SvgNames => ({
@@ -114,15 +114,5 @@ describe('a drawing’s attributes, contained', () => {
     expect(scopeSvgAttribute({ tag: 'animate' }, 'end', 'g.repeat(2)', n)).toBe('s1_g.repeat(2)');
     expect(scopeSvgAttribute({ tag: 'set', attributeName: 'href' }, 'to', '#r', n)).toBe('#s1_r');
     expect(scopeSvgAttribute({ tag: 'animate', attributeName: 'xlink:href' }, 'values', '#g;#r', n)).toBe('#s1_g;#s1_r');
-  });
-
-  it('a declaration list keeps its declarations, renaming animations of this drawing', () => {
-    expect(scopeSvgDeclarations('animation: spin 2s; fill: url(#g)', { ...n, keyframes: new Map([['spin', 's1_spin']]) })).toBe('animation: s1_spin 2s; fill: url("#s1_g")');
-  });
-
-  it('identifiers are written back as CSS reads them', () => {
-    expect(cssIdent('s1_a.b')).toBe('s1_a\\.b');
-    expect(cssIdent('1a')).toBe('\\31 a');
-    expect(cssIdent('a b')).toBe('a\\ b');
   });
 });

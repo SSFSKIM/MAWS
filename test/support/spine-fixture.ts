@@ -1,5 +1,5 @@
-// The spine's profile-sized fixture (P5 O3-C, docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, D19): what
-// e2e:daemon-idle-spine composes the spine over, a profile the size of the owner's. Sessions discovered over project
+// The spine's profile-sized fixture (P5 O3-C, docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, D19): a
+// profile the size of the owner's, which the load scene (e2e/support/load-scene.ts) opens the app on. Sessions discovered over project
 // folders (no repositories, so no git runs at the spine's start but the org refresh's one per project), attention items
 // some of them pending, library rows each linked to the session that made it, composer drafts and the prompt history's
 // lines, all from a seeded generator and written through the code that writes them in the app: the index's own stores
@@ -8,8 +8,8 @@
 // time) differs from one profile to the next.
 // P5 O3-D M6 (fix round 1; the architect's ruling (a) on the discovery wake): with `transcripts` (an engine config
 // directory), each session's transcript is written there too, its row's size and mtime the file's own stat and its
-// search text stamped ready, so the store on disk matches the index exactly and an engine host's scan finds nothing to
-// summarise, remove or re-index. Without it (the unit suite's cases that never scan) no file is written, as before.
+// search text stamped ready, with the facts of the person its file holds, so the store on disk matches the index exactly
+// and an engine host's scan finds nothing to summarise, remove or re-index. Without it (the unit suite's cases that never scan) no file is written, as before.
 import { mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ArtifactKind, ArtifactSessionLink } from '@shared/artifacts/entity';
@@ -18,6 +18,7 @@ import type { AttentionKind, AttentionState } from '@shared/graph/enums';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { LibraryEntry } from '@shared/ipc/schema/library';
+import { PERSON_FACTS_VERSION, type PersonFacts } from '@shared/triage/facts';
 import { PromptHistory } from '../../src/services/history/prompt-history';
 import { Index } from '../../src/services/index/index';
 import { item } from './builders';
@@ -71,6 +72,10 @@ function writeTranscript(folder: string, t: { sessionId: string; directory: stri
   return { transcriptPath, size: stat.size, mtimeMs: stat.mtimeMs };
 }
 
+// What the engine host reads of the person in such a transcript: their prompt, and no word to them, as its answer names no
+// reason it stopped for (the test holds this to the reader itself).
+const factsOf = (first: number): PersonFacts => ({ v: PERSON_FACTS_VERSION, promptAt: new Date(first).toISOString(), presentAt: null, addressed: null, error: null, unsure: null, script: false });
+
 const uuid = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
 
 // Writes the fixture into `profile` (its index and its prompt history) with its project folders under `folders`, and
@@ -119,6 +124,7 @@ export async function writeSpineFixture({ profile, folders, counts = PROFILE_SIZ
           aiTitle,
           firstPrompt,
           lastAssistantText,
+          ...(transcripts !== undefined && { person: factsOf(first) }), // a row without them is read again at the first scan
         })).record;
         if (transcripts !== undefined) index.sessionSearch.replace(record.appId, sessionId, stamp.size, stamp.mtimeMs, `${firstPrompt}\n${lastAssistantText}`, true);
         return record;

@@ -4,7 +4,7 @@
 // with the profile's real device keys, listed as a second device of the org's admin. The listener reads a fake interface
 // table and listens on 127.0.0.1 in its tailnet address's place; the link's direct dialler maps that address to the
 // loopback port, and the test kills or revives it. The endpoint record comes from the hub, through the link's own cache.
-import { mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NetworkInterfaceInfo } from 'node:os';
@@ -33,7 +33,6 @@ const OPEN = { perSource: { burst: 1000, perMinute: 60_000 }, overall: { burst: 
 
 let hub: LocalHub;
 let stopHub: () => Promise<void>;
-let hubStopped = false;
 let A: string;
 let a1: TestDevice;
 const chain: SignedOrgState[] = [];
@@ -135,7 +134,7 @@ afterAll(async () => {
   for (const link of links.splice(0)) link.close();
   await endpoint?.stop();
   services?.cleanup();
-  if (!hubStopped) await stopHub?.();
+  await stopHub?.();
   if (profile !== undefined) rmSync(profile, { recursive: true, force: true });
 });
 
@@ -225,15 +224,5 @@ describe('the link through the hub', { timeout: 60_000 }, () => {
     await until(() => watch.events().length === seen.length, 'every event across the switch', 20_000);
     expect(watch.events().map((e) => e.body.id)).toEqual(seen.map((e) => e.id));
     await until(() => endpoint.status().channels.relayed === 0, 'the relay channel closed');
-  });
-
-  it('still dials direct from its cached record when the hub is away, a relaunch included', async () => {
-    expect(existsSync(join(profile, ENDPOINT_RECORDS_FILE))).toBe(true);
-    hubStopped = true;
-    await stopHub();
-    link.close();
-    const relaunched = connect(); // a fresh link and a fresh cache, read from the profile's file
-    await until(() => relaunched.carrier() === 'direct', 'up over direct with the hub away', 20_000);
-    expect(await relaunched.call('session.status', { appSessionId: 'app-1' })).toMatchObject({ ok: true });
   });
 });

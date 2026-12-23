@@ -28,7 +28,7 @@ type Side = (typeof SIDES)[number];
 
 const caseOf = (name: string) => readJson(join(FIXTURES, name, 'case.json')) as { session: string };
 // The cases new in version 4 (§W9): each publishes what a reader of version 3 computes beside what this reader does. From
-// version 5 (the question sheet's C9, M1) two more publish an earlier model, a reader of version 4's: preview-format.test.ts's
+// version 5 (the question sheet's C9, M1) two more publish an earlier model, a reader of version 4's
 const NEW = [
   'press-after-earlier-step',
   'press-answer-applied',

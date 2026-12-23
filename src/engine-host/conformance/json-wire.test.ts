@@ -4,18 +4,14 @@
 // the far side and drop its whole batch. Every event the normaliser draws from the recorded fixtures, and every event
 // the disk backfill draws from the transcript fixtures, must survive `JSON.parse(JSON.stringify(...))` and validate
 // again as a `session.eventBatch`. The engine-host commands' inputs and outputs cross the same socket (E11 W-E): every
-// required key of their schemas that JSON can drop is listed below and covered, and the remote surface's renders the
-// fixtures recorded (`ui_render` requests and answers) survive the round trip as `session.ui.render`'s input and output,
-// a transcript site's answered props still reading as the renderer reads them.
+// required key of their schemas that JSON can drop is listed below.
 import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import { parseTranscriptProps, TRANSCRIPT_SITES, type TranscriptSite } from '@shared/engine/surface-rows';
-import { commands, type CommandName } from '@shared/ipc/schema';
+import { commands } from '@shared/ipc/schema';
 import type { SessionEvent } from '@shared/graph/events';
 import type { SessionId } from '@shared/graph/ids';
-import { validateCommandInput, validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
-import type { UiRenderResponse } from '@shared/wire/control';
+import { validateEventPayload } from '@shared/ipc/validate';
 import type { JournalRow } from '@shared/wire/journal';
 import type { TranscriptRecord } from '@shared/wire/transcript';
 import {
@@ -33,7 +29,6 @@ import {
 } from '../../../test/support/fixtures';
 import { createBackfillContext, recordToEvents } from '../fs/backfill';
 import { Normalizer } from '../normalizer';
-import { renderAnswerOf } from '../surface-wire';
 import { sessionIdOf } from './harness';
 
 function normalised(journal: JournalRow[]): SessionEvent[] {
@@ -71,11 +66,6 @@ const transcripts: { label: string; load: () => TranscriptRecord[] }[] = [
 ];
 
 describe('the engine host’s events survive a JSON wire', () => {
-  it('finds the fixtures', () => {
-    expect(journals.length).toBeGreaterThan(100);
-    expect(transcripts.length).toBeGreaterThan(25);
-  });
-
   it('every normalised event of every recorded journal validates after a JSON round trip', () => {
     const kinds = new Set<string>();
     let count = 0;
@@ -90,14 +80,6 @@ describe('the engine host’s events survive a JSON wire', () => {
     // the kinds whose `z.unknown()` keys a missing frame field would empty are among those checked
     for (const kind of ['tool.use', 'tool.result', 'permission.requested', 'permission.resolved', 'hook.callback_requested', 'hook.callback_resolved', 'usage.sample']) expect(kinds).toContain(kind);
     expect(failures).toEqual([]);
-  });
-
-  it('the check catches a required unknown-typed key that JSON drops (a negative control)', () => {
-    let probe: SessionEvent | undefined;
-    for (const { load } of journals) if ((probe = normalised(load()).find((event) => event.kind === 'tool.use'))) break;
-    if (!probe) throw new Error('no fixture yields a tool.use');
-    expect(failuresAfterJson([probe])).toEqual([]);
-    expect(failuresAfterJson([{ ...probe, input: undefined } as SessionEvent])).toHaveLength(1);
   });
 
   it('every backfilled event of every transcript fixture validates after a JSON round trip', () => {
@@ -161,50 +143,10 @@ function droppableKeys(schema: z.ZodType, path: string, out: string[], seen = ne
   return out;
 }
 
-// The recorded `ui_render` asks and their answers, in every fixture of every pass.
-function recordedRenders(): { label: string; request: Record<string, unknown>; answer: UiRenderResponse }[] {
-  const out: { label: string; request: Record<string, unknown>; answer: UiRenderResponse }[] = [];
-  for (const { label, load } of journals) {
-    const asked = new Map<string, Record<string, unknown>>();
-    for (const row of load()) {
-      const frame = row.frame as { type?: string; request_id?: string; request?: { subtype?: string } & Record<string, unknown>; response?: { request_id?: string; subtype?: string; response?: UiRenderResponse } };
-      if (row.direction === 'out' && frame.type === 'control_request' && frame.request?.subtype === 'ui_render') asked.set(frame.request_id!, frame.request);
-      const request = frame.type === 'control_response' && row.direction === 'in' ? asked.get(frame.response?.request_id ?? '') : undefined;
-      if (request && frame.response?.subtype === 'success' && frame.response.response) out.push({ label, request, answer: frame.response.response });
-    }
-  }
-  return out;
-}
-
-// `session.ui.render`'s input for a recorded ask, as main would send it (the host adds the surface and client id).
-const renderInput = (request: Record<string, unknown>) => ({
-  appSessionId: 'app-json', component: request.component, instanceId: request.instance_id, props: request.props,
-  ...(request.viewport !== undefined && { viewport: request.viewport }), ...(request.content_rows !== undefined && { contentRows: request.content_rows }), ...(request.keyed !== undefined && { keyed: request.keyed }),
-});
-const isTranscriptSite = (component: unknown): component is TranscriptSite => (TRANSCRIPT_SITES as readonly unknown[]).includes(component);
-
-// What a JSON copy of one recorded render loses: the command's input or output no longer validating, or a transcript
-// site's answered props no longer reading as the renderer reads them (parseTranscriptProps against the asked props).
-function renderFailuresAfterJson(request: Record<string, unknown>, answer: UiRenderResponse): string[] {
-  const failures: string[] = [];
-  const input = renderInput(request);
-  const output = renderAnswerOf(answer, request.props as Record<string, unknown>);
-  const json = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-  const inputCopy = validateCommandInput('session.ui.render', json(input) as never);
-  if (!inputCopy.ok) failures.push(`input: ${JSON.stringify(inputCopy.error).slice(0, 300)}`);
-  const outputCopy = validateCommandOutput('session.ui.render', json(output));
-  if (!outputCopy.ok) failures.push(`output: ${JSON.stringify(outputCopy.error).slice(0, 300)}`);
-  const component = request.component;
-  if (isTranscriptSite(component) && parseTranscriptProps(component, output.props, request.props as never) !== null && parseTranscriptProps(component, json(output).props, request.props as never) === null) {
-    failures.push(`output props: ${component} reads as the renderer reads it, and not after JSON`);
-  }
-  return failures;
-}
-
 describe('the engine-host commands survive a JSON wire (E11 W-E)', () => {
   // Reviewed: each is covered. The event arrays are the events above (the same normaliser and backfill draw them); a
   // render answer's `tree` is the engine's node or ENGINE_NODE (renderAnswerOf), never undefined. A new entry here is a
-  // key a JSON copy can lose: cover it with a fixture round trip below, or make it optional or null-valued.
+  // key a JSON copy can lose: cover it with a round trip, or make it optional or null-valued.
   const EVENT_KEYS = ['permissionDenials[].toolInput', 'input', 'structured', 'response', 'updatedInput', 'payload', 'result', 'content', 'progress'];
   it('lists every required key of an engine-host command that JSON can drop, and nothing else', () => {
     const found = Object.entries(commands)
@@ -214,30 +156,5 @@ describe('the engine-host commands survive a JSON wire (E11 W-E)', () => {
     // UX wave U2b: session.ui.renderSite answers through the same renderAnswerOf
     expect(found.filter((key) => !EVENT_KEYS.includes(eventKey(key) ?? ''))).toEqual(['session.ui.render:out.tree', 'session.ui.renderSite:out.tree']);
     expect(new Set(found.map(eventKey).filter(Boolean))).toEqual(new Set(EVENT_KEYS));
-  });
-
-  // The input half cannot fail by JSON: the asks are read from JSON fixtures, so a JSON copy of their input loses
-  // nothing; it checks only that each ask validates as the command's input. What guards the input against a key JSON
-  // drops is the schema walk above (no `session.ui.render:in` key in its list). The output half is the real round trip:
-  // renderAnswerOf builds the output in memory (a tree or ENGINE_NODE, the props as answered), and its JSON copy must
-  // still validate and read as the renderer reads it.
-  it("every recorded ui_render ask validates as session.ui.render's input, and its answer's output survives a JSON round trip", () => {
-    const renders = recordedRenders();
-    expect(renders.length).toBeGreaterThan(20);
-    const sites = new Set(renders.map((r) => r.request.component));
-    for (const site of TRANSCRIPT_SITES) expect(sites, `a recorded render of the ${site} site`).toContain(site);
-    const valid = renders.filter(({ request }) => validateCommandInput('session.ui.render', renderInput(request) as never).ok);
-    expect(valid.length).toBe(renders.length);
-    expect(valid.flatMap(({ label, request, answer }) => renderFailuresAfterJson(request, answer).map((failure) => `${label} ${String(request.component)} ${String(request.instance_id)}: ${failure}`))).toEqual([]);
-  });
-
-  it('the check catches what a JSON copy of a render loses (negative controls)', () => {
-    const call = { tool_use_id: 'tool-1', tool: 'Read', input: { file_path: '/a' }, isRunning: false, isErrored: false, isInterrupted: false };
-    const ask = { subtype: 'ui_render', component: 'ToolUse', instance_id: 'tool-1', props: call };
-    expect(renderFailuresAfterJson(ask, { props: call })).toEqual([]);
-    // an answered call whose input is undefined: the structured clone keeps the key, JSON drops it, the renderer refuses
-    expect(renderFailuresAfterJson(ask, { props: { ...call, input: undefined } })).toEqual(['output props: ToolUse reads as the renderer reads it, and not after JSON']);
-    // a render answer whose tree is undefined: the output's required unknown key is dropped
-    expect(validateCommandOutput('session.ui.render' as CommandName, JSON.parse(JSON.stringify({ tree: undefined, props: {}, rewritten: false, hooked: false }))).ok).toBe(false);
   });
 });

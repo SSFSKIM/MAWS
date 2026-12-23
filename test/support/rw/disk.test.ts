@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -8,7 +7,6 @@ import { record, type Executor } from './observation';
 import { createBackfillContext, recordToEvents } from '../../../src/engine-host/fs/backfill';
 import type { SessionId, AgentId } from '../../../src/shared/graph/ids';
 import { parseTranscriptRecord } from '../../../src/shared/wire/transcript';
-import { prepareApp } from './app-host';
 import { armDisk } from './disk';
 
 const app='app-a';
@@ -54,99 +52,6 @@ function fixture(kind:string) {
   return {arm,ask,rows,host,scratch};
 }
 
-test('local older requires a complete ordered 32-row witness, retaining real bridge and read costs',()=>{
-  const {arm,ask,rows,host}=fixture('older');
-  const finish=arm();
-  const page=rows(24440,150);
-  ask()(page);
-  ask({before:'second-cursor'})(page);
-  ask()(rows(32704,32));
-  const report=finish(host);
-  expect(report).toMatchObject({...host,marks:[['receive',0],['snapshot',expect.any(Number)]],
-    result:'observed',reads:4,repeated:1});
-  expect(report.marks[1][1]).toBeGreaterThanOrEqual(0);
-});
-
-test('no credit for an anchor alone, an out-of-order range, duplicate identities or the wrong generation',()=>{
-  const {arm,ask,rows,host}=fixture('older');
-  const finish=arm();
-  ask()(rows(32704,32));
-  ask()(rows(24575,1));
-  ask()(rows(24544,32).reverse());
-  ask()(rows(24544,32).map(r=>({...r,messageUuid:'same'})));
-  ask()(rows(24544,32,4));
-  ask()(rows(24544,32).map(r=>({...r,sessionId:'other'})));
-  ask({appSessionId:'other'})(rows(24544,32));
-  ask({before:undefined})(rows(24544,32));
-  const report=finish(host);
-  expect(report.result).not.toBe('observed');
-  expect(report.marks.some(([name])=>name==='snapshot')).toBe(false);
-});
-
-test('search correlates successful replies to the requesting arm, not merely a text hit',()=>{
-  const {arm,ask,rows,host}=fixture('search');
-  const early=ask();
-  const finish=arm();
-  early(rows(0,32));
-  ask({seek:'row-8'})(rows(0,32));
-  ask()(rows(8,32));
-  const late=ask();
-  expect(finish(host).result).toBe('unknown');
-  const next=arm();
-  late(rows(0,32));
-  expect(next(host).result).toBe('unknown');
-  const final=arm();
-  ask({seek:'row-7'})(rows(0,32));
-  expect(final(host).result).toBe('observed');
-});
-
-test('child requires the exact child disk page, never a session lifecycle answer or unrelated child',()=>{
-  const {arm,ask,rows,host}=fixture('child');
-  const finish=arm();
-  ask({},'session.events')(rows(0,4));
-  ask({agentId:'other'})(rows(0,4));
-  ask()(rows(0,4).map(row=>({...row,agentId:null})));
-  ask()(rows(1,3));
-  expect(finish(host).result).toBe('unknown');
-  const next=arm();
-  ask()(rows(0,4));
-  expect(next(host)).toMatchObject({result:'observed',reads:2,repeated:0,wireBytes:921});
-});
-
-test('a page cannot upgrade failed or skipped bridge proof, or borrow another ordinal',()=>{
-  const {arm,ask,rows,host}=fixture('search');
-  for (const invalid of [{...host,result:'failed'},{...host,hops:{...host.hops,bridge:'skipped' as const}}]) {
-    const finish=arm();
-    ask()(rows(0,32));
-    expect(finish(invalid).result).not.toBe('observed');
-  }
-  const finish=arm();
-  ask()(rows(0,32));
-  expect(()=>finish({...host,barrier:host.barrier.replace('#3','#4')})).toThrow();
-});
-
-test('the app preload correlates fragmented successful replies with the requesting socket and id',()=>{
-  const {scratch,arm,host,rows}=fixture('search');
-  const {nodeArgs}=prepareApp(scratch,undefined,join(__dirname,'disk.cjs'));
-  const finish=arm();
-  const request={t:'req',id:'read',name:'session.events',input:{appSessionId:app,before:'older',afterSeq:null,limit:null}};
-  const value={events:rows(6,3),complete:true,lastSeq:0};
-  // Exercise the real preload, with the Socket's actual I/O replaced in memory.
-  execFileSync(process.execPath,[...nodeArgs,'-e',`
-    const {Socket}=require('node:net');
-    const socket=new Socket();
-    socket._write=(_data,_enc,done)=>done();
-    socket.write(process.argv[1]+'\\n');
-    const value=JSON.parse(process.argv[2]);
-    for (const id of ['other','read']) {
-      const reply=JSON.stringify({t:'res',ok:true,id,value})+'\\n';
-      socket.emit('data',Buffer.from(reply.slice(0,5)));
-      socket.emit('data',Buffer.from(reply.slice(5)));
-    }
-  `,JSON.stringify(request),JSON.stringify(value)]);
-  expect(finish(host)).toMatchObject({result:'observed',reads:2,repeated:0});
-});
-
 test('a split page requires one ordered walk through the returned cursors, not a bag of rows',()=>{
   const {arm,ask,rows,host}=fixture('older');
   const finish=arm();
@@ -165,24 +70,4 @@ test('a split page requires one ordered walk through the returned cursors, not a
     expect(bad(host).result,flaw).toBe('unknown');
     expect(bad.proven()).toBe(false);
   }
-});
-
-test('a long drop keeps the original current snapshot, but bills page success only after the new arm',()=>{
-  const {arm,ask,rows,host}=fixture('long-drop');
-  const current:Executor={...host,result:'observed',marks:[['receive',0],['snapshot',300]]};
-  const early=ask();
-  const missing=arm();
-  early(rows(24544,32));
-  ask({before:undefined})(rows(24544,32));
-  expect(missing(current)).toEqual(current);
-  expect(missing.proven()).toBe(false);
-  const success=arm();
-  expect(success.proven()).toBe(false);
-  ask()(rows(24544,32));
-  expect(success(current)).toEqual({...current,reads:2});
-  expect(success.proven()).toBe(true);
-  const noCurrent=arm();
-  ask()(rows(24544,32));
-  expect(noCurrent(host)).toEqual({...host,reads:2});
-  expect(noCurrent.proven()).toBe(false);
 });

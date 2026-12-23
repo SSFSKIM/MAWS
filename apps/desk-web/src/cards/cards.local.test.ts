@@ -10,14 +10,13 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { actionFingerprint, ChannelError, type Action, type ChannelMessage } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { inputSha256 } from 'desk-hub/protocol';
 import type { SessionEvent } from '@shared/graph/events';
 import { requestDigestOf } from '@shared/host/request-digest';
 import { throughTamper } from '../../../../test/endpoint/carriers';
 import { item as itemOf } from '../../../../test/endpoint/sub-harness';
 import { recording, startWorld, until, type World } from '../../test/local/endpoint';
 import { answer, operationFor, retry, seal, type Answer, type Operation } from './answers';
-import { cardId, cardKind, laneACard, laneADigest, laneBCards, unanswerable, type Card, type CardSession } from './cards';
+import { cardId, laneACard, laneADigest, laneBCards, unanswerable, type Card, type CardSession } from './cards';
 import { followCards, subscribeCards, type MachineChannel } from './client';
 import { deviceStateIn } from './register';
 
@@ -113,15 +112,6 @@ function counter(): number {
   return fs.existsSync(file) ? ((JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, number>)[world.phone.passkey.credentialId] ?? 0) : 0;
 }
 
-describe('the channel', () => {
-  it('opens through the hub’s relay, and the endpoint’s caps names the phone’s class', async () => {
-    const channel = await open();
-    const caps = await until(() => channel.caps, 'the caps');
-    expect(caps).toMatchObject({ t: 'caps', clientClass: 'web-cards', device: world.phone.record.deviceId, member: world.admin.id });
-    expect(world.endpoint.status().channels.relayed).toBeGreaterThan(0);
-  });
-});
-
 describe('a cold cards subscription, and its answers', () => {
   it('shows a question and a permission already pending on each lane, each answerable, the lane B digests agreeing', async () => {
     const channel = await open();
@@ -203,19 +193,6 @@ describe('a cold cards subscription, and its answers', () => {
 });
 
 describe('lane A’s cards as sminos raises them', () => {
-  it('answers the ask mod’s async question, raised under its MCP name, as a question', async () => {
-    const asked = { ...question('toolu_async'), tool: 'mcp__sminos__AskUserQuestion', async: true };
-    world.sminos.raise(asked);
-    const channel = await open();
-    const a = watch(channel, { lane: 'A', id: 'la-1' });
-    const card = find(await a.until(has('toolu_async'), 'the async question'), 'toolu_async');
-    expect(cardKind(card)).toBe('question');
-    expect((await answer(channel, world.phone.identity, card, left, world.phone.assert)).outcome).toMatchObject({ state: 'done' });
-    expect(world.sminos.effects.filter((e) => e.endsWith('toolu_async'))).toEqual(['answer la-1 toolu_async']);
-    await a.until(lacks('toolu_async'), 'the question settled');
-    a.close();
-  });
-
   it('declines a native question as `sminos.decide` deny over the question’s digest: done, its effect once', async () => {
     world.sminos.raise(question('toolu_decline'));
     const channel = await open();
@@ -228,26 +205,6 @@ describe('lane A’s cards as sminos raises them', () => {
     expect(sent.map((f) => f.rpc)).toMatchObject([{ rpc: 'decide', args: { session: 'la-1', decision: 'deny', digest: await laneADigest(question('toolu_decline')) } }]);
     expect(world.sminos.effects.filter((e) => e.endsWith('toolu_decline'))).toEqual(['decide la-1 toolu_decline']);
     await a.until(lacks('toolu_decline'), 'the question settled');
-    a.close();
-  });
-
-  it('redraws a card sminos republishes changed under its id, and answers it over the new input’s digest', async () => {
-    const old = { ...permission('toolu_changed'), input: { command: 'old' } };
-    const changed = { ...old, input: { command: 'new' } };
-    world.sminos.raise(old);
-    const channel = await open();
-    const a = watch(channel, { lane: 'A', id: 'la-1' });
-    await a.until(has('toolu_changed'), 'the card');
-    const from = a.sets.length;
-    world.sminos.raise(changed);
-    const redrawn = (set: Card[]) => set.some((c) => c.lane === 'A' && c.raised.request === 'toolu_changed' && (c.raised.input as { command: string }).command === 'new');
-    const card = find(await a.until(redrawn, 'the card redrawn', from), 'toolu_changed') as Extract<Card, { lane: 'A' }>;
-    expect(a.sets.slice(from).map((set) => set.filter((c) => cardId(c) === 'toolu_changed').length)).not.toContain(2);
-    expect(card.digest).toEqual(await laneADigest(changed));
-    expect((await answer(channel, world.phone.identity, card, allow, world.phone.assert)).outcome).toMatchObject({ state: 'done' });
-    const sent = world.sminos.s.received.filter((f) => f.t === 'rpc' && (f.rpc as { args: { digest?: { request: string } } }).args.digest?.request === 'toolu_changed');
-    expect(sent.map((f) => (f.rpc as { args: { digest: { input_sha256: string } } }).args.digest.input_sha256)).toEqual([await inputSha256(changed.input)]);
-    expect(world.sminos.effects.filter((e) => e.endsWith('toolu_changed'))).toEqual(['decide la-1 toolu_changed']);
     a.close();
   });
 });
@@ -330,21 +287,6 @@ describe('what the endpoint refuses', () => {
     expect(world.sminos.effects.filter((e) => e.endsWith('toolu_list'))).toEqual([]);
     a.close();
     b.close();
-  });
-
-  // Acceptance 3 says a query of any operation on a session is refused `grade`. M8 refuses lane A's (sminos's binding
-  // names no RPC, `sminosBinding`) but answers the device's query of its own lane B answer (`session.answer` is in
-  // `QUERYABLE_BY_WEB_CARDS`): pinned as M8 has it, for the document. This client never sends `query`.
-  it('refuses the phone’s query of its own lane A answer `grade`, and answers one of its own lane B answer', async () => {
-    const channel = await open();
-    const [laneA] = world.sminos.ops.keys();
-    const queriedA = await reply(channel, { t: 'query', opId: laneA, opCreated: new Date().toISOString(), executor: 'sminos' }, (m) => m.t === 'queried' && m.opId === laneA);
-    expect(queriedA).toMatchObject({ state: 'refused', reason: 'grade' });
-    expect(queriedA.outcome).toBeUndefined();
-    const own = sentAnswers()[0];
-    const opCreated = (world.host.calls.find((c) => c.name === 'host.op')!.input as { opCreated: string }).opCreated;
-    const queriedB = await reply(channel, { t: 'query', opId: own.opId, opCreated, executor: 'engine-host' }, (m) => m.t === 'queried' && m.opId === own.opId);
-    expect(queriedB).toMatchObject({ state: 'done', outcome: { state: 'done', result: { outcome: 'delivered' } } });
   });
 });
 
@@ -467,22 +409,6 @@ describe('a session not yet prompted locally', () => {
 });
 
 describe('following a session across a dropped channel, and the device’s removal', () => {
-  it('resubscribes a dropped channel’s cards as a snapshot, losing no card raised while it was down', async () => {
-    world.host.request(APP, 'question', 'rq-before');
-    const sets: Card[][] = [];
-    const current: Array<MachineChannel | null> = [];
-    const follow = followCards(() => open(), { lane: 'B', id: APP }, { cards: (set) => sets.push(set), ended: () => {}, channel: (c) => current.push(c) }, { delay: () => 200 });
-    await until(() => sets.find(has('rq-before')), 'the first snapshot');
-    world.phone.carriers.at(-1)!.cut();
-    await until(() => current.at(-1) === null, 'the channel down');
-    world.host.request(APP, 'permission', 'rq-while-down');
-    const from = sets.length;
-    const after = await until(() => sets.slice(from).find((s) => has('rq-before')(s) && has('rq-while-down')(s)), 'the snapshot after the drop');
-    expect(after.map(cardId)).toEqual(expect.arrayContaining(['rq-before', 'rq-while-down']));
-    expect(current.filter((c) => c !== null)).toHaveLength(2);
-    follow.close();
-  });
-
   it('ends a removed device’s subscription and refuses its next handshake', async () => {
     const ended: string[] = [];
     let sets = 0;

@@ -7,7 +7,6 @@ import { compilerEvents, refusalOf } from './support/react-compiler';
 /** Each file, and the components it must compile (besides its other functions refusing none). */
 const FILES: Record<string, string[]> = {
   'src/artifacts/slides/editor/present/Presentation.tsx': ['Presentation'],
-  'src/renderer/src/tools/presentation/DeckBody.tsx': ['DeckBody'],
   'src/artifacts/slides/editor/Filmstrip.tsx': ['Filmstrip'],
   'src/artifacts/design/editor/BoardList.tsx': ['BoardList'],
   'src/artifacts/comments/ThreadPopover.tsx': ['ThreadPopover'], // P4-B2 M5

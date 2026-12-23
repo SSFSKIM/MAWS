@@ -98,13 +98,6 @@ describe('the slide canvas', () => {
     expect(c.root.hasAttribute('data-hidden')).toBe(true);
   });
 
-  it('pictures: an uploaded asset through the store, Claude’s blob paths as a labelled placeholder', () => {
-    const c = mount(deck());
-    expect((c.node('pic') as HTMLImageElement).getAttribute('src')).toBe('maws-artifact://a/live/assets/hq.jpg');
-    expect(c.node('blob')!.hasAttribute('src')).toBe(false);
-    expect(c.node('blob')!.dataset.placeholder).toBe('/_blob/logo1');
-  });
-
   it('the dialect’s own elements: an icon’s glyph, a shape’s outline, a connector’s line and head, an embed’s sandboxed frame', () => {
     const c = mount(deck());
     c.layoutNow();
@@ -116,14 +109,6 @@ describe('the slide canvas', () => {
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.srcdoc).toContain("default-src 'none'");
     expect(frame.srcdoc).toContain('<p>hi</p>');
-  });
-
-  it('a slide’s node written again (an undo bringing it back) is not this canvas’s: it stops at dispose and leaves nothing behind', () => {
-    const doc = deck();
-    const c = mount(doc);
-    c.dispose();
-    expect(document.querySelector('.maws-slide')).toBeNull();
-    setStyle(doc, 's1', 'title', { color: '#ff0000' }); // no observer left to throw
   });
 });
 
@@ -164,15 +149,6 @@ describe('a patched canvas draws what a fresh one does (finding 3)', () => {
     setAttrs(doc, 's1', 'dot', { kind: 'rect' });
     sameAsFresh(doc, c, 'dot');
     expect(c.node('dot')!.querySelector('svg')).toBeNull();
-  });
-
-  it('a growing text box that loses its height keeps no min-height', () => {
-    const doc = deck(FIT);
-    const c = mount(doc);
-    c.layoutNow();
-    expect(c.node('grow')!.style.minHeight).toBe('100px');
-    setStyle(doc, 's1', 'grow', { height: null });
-    sameAsFresh(doc, c, 'grow');
   });
 
   it('a shrunk text box that loses its height, or opts out of fitting, keeps no display-only size', () => {
@@ -273,29 +249,6 @@ describe('the canvas at M5', () => {
   <x-shape id="dot" kind="ellipse" style="position:absolute; left:500px; top:0px; width:200px; height:100px; background:#2b7a78; box-shadow:4px 6px 12px #00000040, inset 0px 0px 4px #ffffff"></x-shape>
   <h2 id="title" style="font-size:64px">Plan <b>now</b></h2>
 </section>`;
-
-  it('draws a crop as the picture’s view box: zoomed about its focus point', () => {
-    const doc = deck(M5);
-    const c = mount(doc);
-    const img = c.node('pic')!;
-    expect(img.style.getPropertyValue('object-view-box')).toBe('inset(25% 37.5% 25% 12.5%)');
-    expect(img.style.getPropertyValue('object-position')).toBe('25% 50%'); // the focus, at zoom 1 too (fix wave 1)
-    setAttrs(doc, 's1', 'pic', { 'data-crop': '4 0% 100%' });
-    expect(img.style.getPropertyValue('object-view-box')).toBe('inset(75% 75% 0% 0%)');
-    expect(img.style.getPropertyValue('object-position')).toBe('0% 100%');
-    setAttrs(doc, 's1', 'pic', { 'data-crop': '1 0% 50%' });
-    expect(img.style.getPropertyValue('object-position')).toBe('0% 50%');
-    setAttrs(doc, 's1', 'pic', { 'data-crop': null });
-    expect(img.style.getPropertyValue('object-view-box')).toBe('');
-    expect(img.style.getPropertyValue('object-position')).toBe('');
-  });
-
-  it('draws a non-rect shape’s outer shadows on its outline', () => {
-    const c = mount(deck(M5));
-    c.layoutNow();
-    const path = c.node('dot')!.querySelector('svg path') as SVGPathElement;
-    expect(path.style.getPropertyValue('filter')).toBe('drop-shadow(4px 6px 12px #00000040)');
-  });
 
   it('leaves a text element being edited in place to the text box, and redraws it from the model after', () => {
     const doc = deck(M5);

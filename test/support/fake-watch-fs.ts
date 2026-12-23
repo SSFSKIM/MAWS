@@ -26,8 +26,6 @@ export class FakeWatchFs {
   readonly watches: FakeDirWatch[] = [];
   watchCalls = 0;
   listings = 0;
-  lstats: string[] = []; // the paths lstat was asked, in order
-  lstatSyncs: string[] = []; // the paths lstatSync was asked, in order
   // Answers the error a watch call throws, by its path and the call's ordinal (1-based), or null to let it open.
   failWatch: (path: string, call: number) => NodeJS.ErrnoException | null = () => null;
   private readonly gates = new Map<string, { promise: Promise<void>; open: () => void }>();
@@ -117,12 +115,10 @@ export class FakeWatchFs {
         .map(([key, child]) => ({ name: key.slice(path.length + 1), isDirectory: () => child.kind === 'dir', isSymbolicLink: () => child.kind === 'link' }));
     },
     lstatSync: (path: string) => {
-      this.lstatSyncs.push(path);
       const node = this.nodes.get(path);
       return node === undefined ? undefined : { isDirectory: () => node.kind === 'dir', isSymbolicLink: () => node.kind === 'link', dev: 1, ino: node.ino, birthtimeMs: node.born };
     },
     lstat: async (path: string) => {
-      this.lstats.push(path);
       const node = this.nodes.get(path);
       if (node === undefined) throw errno('ENOENT', path);
       return { isDirectory: () => node.kind === 'dir', isSymbolicLink: () => node.kind === 'link', dev: 1, ino: node.ino, birthtimeMs: node.born };

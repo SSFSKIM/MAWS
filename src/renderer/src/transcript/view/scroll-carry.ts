@@ -36,3 +36,23 @@ export function takeTranscriptCarry(key: string): TranscriptScroll | null {
   if (!marked.delete(key)) return null;
   return recorded.get(key) ?? null;
 }
+
+// Ticket 1046: the heights a transcript's rows had as its last mount measured them, by row id: the next mount's first
+// guesses, so it opens with its rows where they stood. Unlike the place, they need no mark: every mount rendered after
+// that one left takes them, in a pane of another width too, which measures its rows again as it mounts them and for which
+// a height from the other width is still the better guess. A card's float or dock does not: its new mount renders before
+// the old one, removed in the same commit, has recorded. Kept for the transcripts left last; one left longer ago opens at
+// `estimateRow`'s guesses, as a first open does.
+const SIZES_KEPT = 32;
+const sizes = new Map<string, ReadonlyMap<string, number>>(); // the least lately left first
+
+export function recordRowSizes(key: string, measured: ReadonlyMap<string, number>): void {
+  sizes.delete(key);
+  sizes.set(key, measured);
+  for (const oldest of sizes.keys()) {
+    if (sizes.size <= SIZES_KEPT) break;
+    sizes.delete(oldest);
+  }
+}
+
+export const rowSizesOf = (key: string): ReadonlyMap<string, number> | undefined => sizes.get(key);

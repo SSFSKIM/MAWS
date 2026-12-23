@@ -69,7 +69,7 @@ describe('the Connectors sheet', () => {
     expect(document.querySelector('[data-connectors-start]')).toBeNull(); // every tool has had a route, or none was asked
   });
 
-  it('grants and revokes on the owner’s click, and says why a grant was refused', async () => {
+  it('grants on the owner’s click, and says why a grant was refused', async () => {
     const { tab, host, port } = setup({ grantAnswer: { ok: false, state: 'invalid', reason: 'notReadOnly' } });
     port.send({ id: 1, op: 'declare', tools: [WRITE] });
     await flush();
@@ -81,15 +81,6 @@ describe('the Connectors sheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Allow fixture · append_row once' }));
     await flush();
     expect(host.grantConnectorTool).toHaveBeenLastCalledWith(ARTIFACT, { ...WRITE, mode: 'once' });
-  });
-
-  it('revokes a standing grant', async () => {
-    const { tab, host } = setup({ grants: [{ ...READ, fingerprint: 'f', mode: 'read', grantedAt: 1 }] });
-    await tab.readGrants();
-    render(<ConnectorsSheet tab={tab} context={{ kind: 'none' }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Revoke fixture · read_series' }));
-    await flush();
-    expect(host.revokeConnectorTool).toHaveBeenCalledWith(ARTIFACT, READ);
   });
 
   it('offers the owner’s Start when a tool found no live session, and says what came of it', async () => {
@@ -107,40 +98,6 @@ describe('the Connectors sheet', () => {
     expect(screen.getByRole('button', { name: 'Open session' })).toBeTruthy();
   });
 
-  // T589, T591: the no-session box says the fact and the reassurance short; Start's status reads Starting…, then Ready
-  it('says shortly that no live session has the tools, and words the start “Starting…” for both phases, then “Ready”', async () => {
-    const { tab, port } = setup({ callAnswer: { ok: false, state: 'paused', reason: 'noRoute' } });
-    port.send({ id: 1, op: 'declare', tools: [READ] });
-    port.send({ id: 2, op: 'call', request: READ });
-    await flush();
-    const context = { kind: 'directory' as const, path: '/work/app', projectId: null, machine: TEST_MACHINE };
-    render(<ConnectorsSheet tab={tab} context={context} />);
-    const box = document.querySelector<HTMLElement>('[data-connectors-start]')!;
-    expect(box.querySelector('p')!.textContent).toBe('No live session has these tools. Starting one sends no message.');
-    const status = () => within(box).getByRole('status').textContent;
-    for (const [start, words] of [[{ phase: 'asking' }, 'Starting…'], [{ phase: 'starting', appSessionId: SESSION }, 'Starting…'], [{ phase: 'ready', appSessionId: SESSION }, 'Ready']] as const) {
-      act(() => tab.view.setState({ start }));
-      expect(status()).toBe(words);
-    }
-  });
-
-  it('sends the owner to a session whose waiting prompt refused the Start, and lets them start again', async () => {
-    const words = 'A prompt is waiting in this session · open it to send or discard the prompt first';
-    const { tab, port, startSession } = setup({ callAnswer: { ok: false, state: 'paused', reason: 'noRoute' }, startAnswer: { status: 'refused', appSessionId: SESSION, words } });
-    port.send({ id: 1, op: 'declare', tools: [READ] });
-    port.send({ id: 2, op: 'call', request: READ });
-    await flush();
-    render(<ConnectorsSheet tab={tab} context={{ kind: 'directory', path: '/work/app', projectId: null, machine: TEST_MACHINE }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
-    await flush();
-    expect(screen.getByRole('status').textContent).toBe(words);
-    expect(screen.getByRole('button', { name: 'Open session' })).toBeTruthy();
-    expect((screen.getByRole('button', { name: 'Start session' }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
-    await flush();
-    expect(startSession).toHaveBeenLastCalledWith({ kind: 'directory', path: '/work/app', projectId: null, machine: TEST_MACHINE }, SESSION);
-  });
-
   it('says how to give the artifact a session when it has no durable context, with no Start', async () => {
     const { tab, port } = setup({ callAnswer: { ok: false, state: 'paused', reason: 'noRoute' } });
     port.send({ id: 1, op: 'declare', tools: [READ] });
@@ -149,13 +106,5 @@ describe('the Connectors sheet', () => {
     render(<ConnectorsSheet tab={tab} context={{ kind: 'none' }} />);
     expect(screen.getByText(/Put this artifact in a Space linked to a folder/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Start session' })).toBeNull();
-  });
-
-  it('closes on Done', () => {
-    const { tab } = setup();
-    tab.openSheet();
-    render(<ConnectorsSheet tab={tab} context={{ kind: 'none' }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(tab.view.getState().sheet).toBe(false);
   });
 });

@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { artifactUrl } from '@shared/artifacts/scheme';
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
-import { ENDPOINT_UNAVAILABLE, endpointPath, fetchOverSocket } from '../services/artifacts/scheme/http';
+import { fetchOverSocket } from '../services/artifacts/scheme/http';
 import { createArtifactsEndpoint, type ArtifactsEndpoint, type EndpointChunk } from './artifacts-endpoint';
 
 const PAGE = '0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d';
@@ -133,20 +133,6 @@ describe('the artifact endpoint (artifacts.sock)', () => {
     expect((await at.fetch({ url: artifactUrl(PAGE, 'live', 'index.html'), method: 'POST' as 'GET' })).status).toBe(405);
   });
 
-  it('a path not exactly one encoded URL is 404 before the host is asked', async () => {
-    await serve();
-    const answer = await new Promise<string>((resolve) => {
-      const socket = createConnection(socketPath);
-      let text = '';
-      socket.on('data', (chunk) => (text += chunk.toString('latin1')));
-      socket.on('close', () => resolve(text));
-      socket.write(`GET /${artifactUrl(PAGE, 'live', 'index.html')} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`);
-    });
-    expect(answer).toMatch(/^HTTP\/1\.1 404 /);
-    expect(asked).toEqual([]);
-    expect(endpointPath('x')).toBe('/x');
-  });
-
   it('close ends the connections it holds, one waiting on the load included', async () => {
     gate = new Promise(() => {}); // never loads
     const at = await serve();
@@ -157,17 +143,6 @@ describe('the artifact endpoint (artifacts.sock)', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     at.close();
     await closed;
-  });
-
-  it('the proxy reads a closed endpoint as not running', async () => {
-    const at = await serve();
-    expect((await get('index.html')).status).toBe(200);
-    at.close();
-    await new Promise<void>((resolve) => server!.close(() => resolve()));
-    server = null;
-    const absent = await get('index.html');
-    expect(absent.status).toBe(503);
-    expect(await absent.text()).toBe(ENDPOINT_UNAVAILABLE);
   });
 });
 

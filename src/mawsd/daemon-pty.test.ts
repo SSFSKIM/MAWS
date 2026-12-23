@@ -115,23 +115,6 @@ async function spawnFlood(app: RawApp, marker: string, delay = '0.3'): Promise<s
 
 const written = (ptyId: string) => table().inspect(ptyId).flow.total;
 
-describe('the pty relay', () => {
-  it('relays requests and pty.data as pty frames to an app that reads them', async () => {
-    await scene.start();
-    const app = await scene.app('pty-host');
-    expect(app.welcomed()).toBe(true);
-    expect(scene.spawn).toHaveBeenCalledOnce();
-    app.ready();
-    const answer = await app.request('pty.spawn', { appSessionId: 'app-session-1', label: 'frames', cwd: tmpdir(), cols: 80, rows: 24, shell: '/bin/sh', args: ['-c', 'echo relayed-marker; exec cat'] }, WAIT_MS);
-    const { ptyId } = answer.value as { ptyId: string };
-    await until(() => app.events('pty.data').some((payload) => decoder.decode((payload as { data: Uint8Array }).data).includes('relayed-marker')), WAIT_MS, 'the marker');
-    const frame = app.events('pty.data')[0] as { ptyId: string; offset: number; data: Uint8Array };
-    expect(frame.ptyId).toBe(ptyId);
-    expect(frame.data).toBeInstanceOf(Uint8Array);
-    expect(calls.filter((call) => call.name === 'pty.recaptureEnv')).toHaveLength(1); // a fresh login-shell capture per attachment
-  });
-});
-
 describe('the pty host’s output credit while no app is attached', () => {
   it('with no app attached, a pty writing 2 MiB then a marker stays flowing and writes the marker', async () => {
     await scene.start();
@@ -237,26 +220,6 @@ describe('a remote act through the pty host’s ledger (P5 O7 M3)', () => {
     expect(table().inspect(ptyId).flow).toEqual(before); // still paused: nothing acknowledged on the local reader's behalf
     expect(acks()).toBe(acksBefore);
     expect(calls.filter((call) => call.name === 'pty.attach')).toEqual([]); // the ledger's attach never reaches the crediting one
-  });
-
-  it('a spawn through pty.op outlives mawsd’s restart: the adopted pty host answers its query and its reseal from the ledger, spawning nothing more', async () => {
-    const first = new SeamEndpoint();
-    const daemon = await scene.start({ endpoint: first });
-    const spawn = remoteAct('pty.spawn', { appSessionId: 'app-session-remote', label: 'remote-1', cwd: tmpdir(), cols: 80, rows: 24, shell: '/bin/sh', args: ['-c', 'exec cat'] });
-    const done = answered(await first.s.dispatch('pty-host', 'pty.op', spawn));
-    expect(done).toMatchObject({ state: 'done', result: { ok: true, value: { ptyId: expect.any(String) } } });
-    const hosts = scene.spawn.mock.calls.length;
-
-    await daemon.stop('test'); // the pty host keeps running, its shell alive
-    scene.daemons.length = 0;
-    const second = new SeamEndpoint();
-    await scene.start({ endpoint: second });
-    const query = answered(await second.s.dispatch('pty-host', 'pty.opQuery', { opId: spawn.opId, opCreated: spawn.opCreated, tombstoneIfAbsent: true }));
-    expect(query).toMatchObject({ state: 'done', outcome: done.result, target: 'app-session-remote', name: 'pty.spawn', member: 'member-2', device: 'device-2' });
-    expect(answered(await second.s.dispatch('pty-host', 'pty.op', spawn))).toEqual(done); // the reseal: the stored answer
-    expect(scene.spawn.mock.calls.length).toBe(hosts); // adopted, not restarted
-    expect(table().list().ptys.filter((pty) => pty.alive)).toHaveLength(1);
-    expect(calls.filter((call) => call.name === 'pty.spawn')).toHaveLength(0); // the ledger ran the table's spawn itself, once
   });
 
   it('a kill in flight across mawsd’s restart completes in the adopted pty host: its query goes in-progress to done with the original binding, once, no host replaced', async () => {

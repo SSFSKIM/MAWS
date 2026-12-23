@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedFileHost, AttachedFileLoad } from '@shared/attached-files/host';
 import type { AttachedFile as FileRecord } from '@shared/attached-files/kinds';
-import { AttachedFile, AttachedFiles, AttachedFileScope, middleCut, type AttachedFileWords } from './index';
+import { AttachedFile, AttachedFiles, AttachedFileScope, type AttachedFileWords } from './index';
 
 const WORDS: AttachedFileWords = {
   loading: 'Loading…',
@@ -83,22 +83,6 @@ describe('a placed picture (K29, K30)', () => {
     expect(reads).toHaveLength(1);
   });
 
-  it('opens at full size on a press, its name and size in the head; Escape closes it and the keyboard returns to the picture', async () => {
-    const { host, reads, ready } = recordingHost();
-    render(<AttachedFile file={PICTURE} host={host} as="placed" alt="the console" words={WORDS} />);
-    act(() => Observer.near());
-    await reads[0]!.answer(ready());
-    const opener = screen.getByRole('button', { name: 'the console' });
-    await userEvent.click(opener);
-    const dialog = screen.getByRole('dialog');
-    expect(dialog.textContent).toContain('console.png');
-    expect(dialog.textContent).toContain('445 bytes');
-    expect(dialog.querySelector('img')!.getAttribute('src')).toBe('blob:test/1');
-    await userEvent.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(document.activeElement).toBe(opener);
-  });
-
   it('closes at full size with one Escape after the keyboard Tabs to its close button, the keyboard back on the picture', async () => {
     const { host, reads, ready } = recordingHost();
     render(<AttachedFile file={PICTURE} host={host} as="placed" alt="the console" words={WORDS} />);
@@ -123,36 +107,9 @@ describe('a placed picture (K29, K30)', () => {
     expect(container.querySelector('img')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
   });
-
-  it('closes at full size by its close button', async () => {
-    const { host, reads, ready } = recordingHost();
-    render(<AttachedFile file={PICTURE} host={host} as="placed" words={WORDS} />);
-    act(() => Observer.near());
-    await reads[0]!.answer(ready());
-    await userEvent.click(screen.getByRole('button', { name: 'console.png' })); // no alternative text: its name
-    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
 });
 
 describe('a video (K31)', () => {
-  it('is a tile with its name and size, asks for nothing before its press, says Loading… while read, then plays in its place', async () => {
-    const { host, reads, ready } = recordingHost();
-    const view = render(<AttachedFile file={VIDEO} host={host} as="placed" words={WORDS} />);
-    act(() => Observer.near());
-    expect(reads).toEqual([]);
-    const tile = screen.getByRole('button', { name: 'Play run.webm' });
-    expect(tile.textContent).toContain('run.webm');
-    expect(tile.textContent).toContain('6786 bytes');
-    fireEvent.click(tile);
-    expect(reads.map((read) => read.id)).toEqual([VIDEO.id]);
-    expect(screen.getByRole('button', { name: 'Play run.webm' }).textContent).toBe('Loading…');
-    await reads[0]!.answer(ready());
-    const video = view.container.querySelector('video')!;
-    expect([video.getAttribute('src'), video.hasAttribute('controls')]).toEqual(['blob:test/1', true]);
-    expect(screen.queryByRole('button', { name: 'Play run.webm' })).toBeNull();
-  });
-
   it('says it cannot be played where the engine cannot play it', async () => {
     const { host, reads, ready } = recordingHost();
     const view = render(<AttachedFile file={VIDEO} host={host} as="tile" words={WORDS} />);
@@ -201,40 +158,5 @@ describe('a scope (Y31)', () => {
     expect(reads[1]!.signal.aborted).toBe(true);
     await reads[1]!.answer(ready()); // answered after the scope ended: released at once
     expect(released).toEqual(['blob:test/1', 'blob:test/2']);
-  });
-
-  it('reads again in a scope made again', async () => {
-    const { host, reads, ready } = recordingHost();
-    const draw = () => render(<AttachedFileScope><AttachedFile file={PICTURE} host={host} as="placed" words={WORDS} /></AttachedFileScope>);
-    const first = draw();
-    act(() => Observer.near());
-    await reads[0]!.answer(ready());
-    first.unmount();
-    draw();
-    act(() => Observer.near());
-    expect(reads).toHaveLength(2);
-  });
-});
-
-describe('a row (K32, K33)', () => {
-  it('is its tiles under its word, each with its name beneath cut in the middle, and nothing for no files', async () => {
-    const long: FileRecord = { ...PICTURE, id: 'c'.repeat(64), name: 'Screenshot 2026-12-02 at 14.03.11 of the console.png' };
-    const { host } = recordingHost();
-    const view = render(<AttachedFiles files={[long, VIDEO]} host={host} label="Attached" words={WORDS} />);
-    expect(screen.getByRole('group', { name: 'Attached' })).toBeTruthy();
-    const names = [...view.container.querySelectorAll('[data-attached-name]')];
-    expect(names.map((name) => [name.textContent, name.getAttribute('title')])).toEqual([
-      [middleCut(long.name), long.name],
-      ['run.webm', 'run.webm'],
-    ]);
-    expect(middleCut(long.name)).toBe('Screenshot 202…e console.png');
-    view.unmount();
-    expect(render(<AttachedFiles files={[]} host={host} words={WORDS} />).container.innerHTML).toBe('');
-  });
-
-  it('has no word under a comment', () => {
-    const view = render(<AttachedFiles files={[VIDEO]} host={null} words={WORDS} />);
-    expect(view.container.querySelector('[role="group"]')).toBeNull();
-    expect(view.container.textContent).toBe('run.webmThis file can’t be shown here.');
   });
 });

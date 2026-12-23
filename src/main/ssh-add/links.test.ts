@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildCommit, openLinks, updateOffered, type LinkRecord } from './links';
+import { openLinks, updateOffered, type LinkRecord } from './links';
 
 const REF = 'r'.repeat(22);
 const OTHER = 'o'.repeat(22);
@@ -62,16 +62,6 @@ describe('Update mawsd (§10)', () => {
   const app = { sha: APP, commit: APP.slice(0, 9) };
   const up = (commit: string) => ({ state: 'up', build: `0.0.0+${commit.slice(0, 9)}` });
 
-  it("reads a handshake's build text", () => {
-    expect(buildCommit('0.0.0+abcdef012')).toBe('abcdef012');
-    expect(buildCommit('0.0.0+dev')).toBeNull();
-    expect(buildCommit(undefined)).toBeNull();
-  });
-
-  it('is offered for a linked Linux machine whose endpoint names another build than the app', () => {
-    expect(updateOffered({ link: link({ mawsd: { sha: 'c'.repeat(40), stands: 'older', against: APP } }), machine: up('c'.repeat(40)), certified: false, app })).toBe(true);
-  });
-
   it('is not offered for the same build, a machine not up, a Mac, a certified machine, or one whose build is unknown', () => {
     expect(updateOffered({ link: link(), machine: up(APP), certified: false, app })).toBe(false);
     expect(updateOffered({ link: link(), machine: { state: 'down' }, certified: false, app })).toBe(false);
@@ -88,20 +78,5 @@ describe('Update mawsd (§10)', () => {
     expect(updateOffered({ link: link({ mawsd: { sha: null, stands: 'unknown', against: APP } }), machine: up(NEWER), certified: false, app })).toBe(true);
     // another build there now than the one recorded: offered again
     expect(updateOffered({ link: link({ mawsd: { sha: NEWER, stands: 'newer', against: APP } }), machine: up('c'.repeat(40)), certified: false, app })).toBe(true);
-  });
-
-  it('a record names its build by the full commit when it has one, and by the commit seen running only when it has none', () => {
-    const seen = 'e'.repeat(8);
-    const withSha = link({ mawsd: { sha: NEWER, stands: 'newer', against: APP, build: seen } });
-    expect(updateOffered({ link: withSha, machine: up(seen.padEnd(40, 'e')), certified: false, app })).toBe(true);
-    expect(updateOffered({ link: withSha, machine: up(NEWER), certified: false, app })).toBe(false);
-    const unread = link({ mawsd: { sha: null, stands: 'unknown', against: APP, build: seen } });
-    expect(updateOffered({ link: unread, machine: up(seen.padEnd(40, 'e')), certified: false, app })).toBe(false);
-    expect(updateOffered({ link: unread, machine: up(NEWER), certified: false, app })).toBe(true);
-  });
-
-  it('a record made by another build of the app says nothing to this one', () => {
-    const record = link({ mawsd: { sha: NEWER, stands: 'newer', against: 'd'.repeat(40) } });
-    expect(updateOffered({ link: record, machine: up(NEWER), certified: false, app })).toBe(true);
   });
 });

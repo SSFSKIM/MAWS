@@ -6,7 +6,6 @@
 // The member's side is ES modules that read `import.meta` and import TypeScript by its extension (apps/desk-hub's deploy
 // tools, org-protocol), which Playwright's CommonJS transform cannot load; so, as apps/desk-hub/deploy/bin.ts does,
 // local-hub.ts is bundled with esbuild first, here to CommonJS, with its one `import.meta.dirname` given, and required.
-// test/support/local-org.test.ts enrolls a built mawsd through it.
 //
 // P5 O7 M2 (e2e:remote's scene, e2e/support/remote-scene.ts): the admin's side also lists a device of its own member in
 // the state (an app profile's keys, as the admin's app approves a pairing) and reads the chain from genesis with the

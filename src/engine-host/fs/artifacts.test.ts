@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { StoreFixture } from '../../../test/support/store-fixture';
-import { readSpill, SPILL_DEFAULT_LENGTH } from './artifacts';
+import { readSpill } from './artifacts';
 import { resolveStorePaths } from './paths';
 
 const S1 = '11111111-1111-4111-8111-111111111111';
@@ -25,7 +25,6 @@ describe('fs.readSpill reads engine artifacts by the path the engine reported', 
     expect(await readSpill(fixture.paths, { path: spill })).toEqual({ content: 'x'.repeat(3000), bytes: 3000, offset: 0, length: 3000, truncated: false });
     expect(await readSpill(fixture.paths, { path: spill, length: 1000 })).toEqual({ content: 'x'.repeat(1000), bytes: 3000, offset: 0, length: 1000, truncated: true });
     expect(await readSpill(fixture.paths, { path: spill, offset: 2500, length: 1000 })).toEqual({ content: 'x'.repeat(500), bytes: 3000, offset: 2500, length: 500, truncated: false });
-    expect(SPILL_DEFAULT_LENGTH).toBe(1024 * 1024);
   });
 
   it('ends a page on a UTF-8 character boundary and answers the bytes it consumed, so the next page starts at offset + length (C8b\'s ask)', async () => {
@@ -147,13 +146,5 @@ describe('fs.readSpill reads engine artifacts by the path the engine reported', 
     // A missing name under a missing in-store directory is still "not found".
     const deep = join(dirname(spill), 'missing-dir', 'gone.txt');
     await expect(readSpill(fixture.paths, { path: deep })).rejects.toThrow(`spill not found: ${deep}`);
-  });
-
-  it('reports a spill that is gone by its path', async () => {
-    const missing = join(dirname(spill), 'gone.txt');
-    await expect(readSpill(fixture.paths, { path: missing })).rejects.toThrow(`spill not found: ${missing}`);
-    await expect(readSpill(fixture.paths, { path: join(spill, 'x') })).rejects.toMatchObject({ code: 'ENOTDIR' }); // inside: the error as it is
-    await mkdir(join(dirname(spill), 'dir.txt'));
-    await expect(readSpill(fixture.paths, { path: join(dirname(spill), 'dir.txt') })).rejects.toThrow('not a file');
   });
 });

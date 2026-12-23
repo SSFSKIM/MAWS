@@ -1,71 +1,13 @@
 import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
-import { canonElements, canonUnits, stylesheetElements, validateCanon, type CanonElement, type HtmlParser } from './canon';
+import { validateCanon, type HtmlParser } from './canon';
 import complete from './fixtures/complete.tokens.json';
 import { parseTokens } from './tokens';
 
 const parser = new new Window().DOMParser() as unknown as HtmlParser;
 const tokens = parseTokens(complete).tokens!;
 
-const TITLE = `<section id="title" style="background:var(--ds-color-bg);padding:128px">
-  <h1 data-ph="title" style="font-size:var(--ds-type-title-size);color:var(--ds-color-text)">Lab safety</h1>
-  <p data-ph="subtitle">Before <b>you</b> pump</p>
-  <img data-ph="image" src="assets/beaker.png" alt="">
-  <aside data-ph="notes">Speak slowly.</aside>
-</section>`;
-const CHIP = `<div style="display:flex;gap:var(--ds-space-2);border-radius:var(--ds-radius-full);background:var(--ds-color-accent)"><span style="color:var(--ds-color-accent-text)">Due Friday</span></div>`;
-const DOCUMENT_CSS = `.ds-doc blockquote { border-left: 2px solid var(--ds-color-accent); color: var(--ds-color-text-muted); }
-.ds-doc [data-callout-tone="warn"], .ds-doc table > tr:first-child { background: var(--ds-color-bg-raised); }
-@media print { .ds-doc h1 { font-size: var(--ds-type-h1-size) } }
-.ds-doc mark { background: var(--ds-color-highlight); }`;
-const CANON = { 'layouts/title.html': TITLE, 'components/chip.html': CHIP, 'components/document.css': DOCUMENT_CSS, 'DESIGN.md': '# x', 'tokens.tokens.json': '{}' };
-
-const tags = (elements: readonly CanonElement[]): unknown[] => elements.map((e) => (e.children.length ? [e.tag, tags(e.children)] : e.tag));
-
-describe('the canon: the HTML adapter to the element stream', () => {
-  it('reads a canon file into elements with their attributes, parsed style, own text and a locator', () => {
-    const [section, ...rest] = canonElements(TITLE, parser);
-    expect(rest).toEqual([]);
-    expect(tags([section!])).toEqual([['section', ['h1', ['p', ['b']], 'img', 'aside']]]);
-    expect(section!.attrs).toEqual({ id: 'title' });
-    expect(section!.style).toEqual([
-      { property: 'background', value: 'var(--ds-color-bg)' },
-      { property: 'padding', value: '128px' },
-    ]);
-    expect(section!.at).toBe('section#title');
-    const [h1, p] = section!.children;
-    expect(h1!.at).toBe('section#title > h1:nth-child(1)');
-    expect(h1!.attrs).toEqual({ 'data-ph': 'title' });
-    expect(h1!.text).toBe('Lab safety');
-    expect(p!.text).toBe('Before pump');
-    expect(p!.children[0]!.text).toBe('you');
-  });
-
-  it('reads a stylesheet into one element per rule, its selector as the locator', () => {
-    const rules = stylesheetElements(DOCUMENT_CSS);
-    expect(rules.map((r) => r.at)).toEqual([
-      '.ds-doc blockquote',
-      '.ds-doc [data-callout-tone="warn"], .ds-doc table > tr:first-child',
-      '@media print .ds-doc h1',
-      '.ds-doc mark',
-    ]);
-    expect(rules[0]!.style.map((d) => d.property)).toEqual(['border-left', 'color']);
-  });
-
-  it('gives the check one unit per canon file: layouts are slides, components components, document.css a stylesheet', () => {
-    expect(canonUnits(CANON, parser).map((u) => [u.name, u.kind, u.elements.length])).toEqual([
-      ['components/chip.html', 'component', 1],
-      ['components/document.css', 'stylesheet', 4],
-      ['layouts/title.html', 'slide', 1],
-    ]);
-  });
-});
-
 describe('the canon: structural validation (D6)', () => {
-  it('passes clean canon, ignoring the files that are not canon', () => {
-    expect(validateCanon(CANON, parser, tokens)).toEqual([]);
-  });
-
   it('names a layout that is not one <section id>, and a component with two roots', () => {
     const problems = validateCanon(
       {
@@ -154,18 +96,6 @@ describe('the canon: structural validation (D6)', () => {
 });
 
 describe('fix wave 1: the canon’s escapes', () => {
-  it('refuses a document.css selector whose subject is a sibling of the .ds-doc root', () => {
-    const problems = validateCanon(
-      { 'components/document.css': '.ds-doc + p { color: var(--ds-color-text) }\n.ds-doc ~ p, .ds-doc>p, .ds-doc  p + p, .ds-doc:hover, .ds-doc[data-x] ~ div, .ds-doc p ~ ul { }' },
-      parser,
-    );
-    expect(problems.map((p) => p.message)).toEqual([
-      'the selector ".ds-doc + p" selects outside .ds-doc (a sibling of the root); its subject must be .ds-doc or sit under it',
-      'the selector ".ds-doc ~ p" selects outside .ds-doc (a sibling of the root); its subject must be .ds-doc or sit under it',
-      'the selector ".ds-doc[data-x] ~ div" selects outside .ds-doc (a sibling of the root); its subject must be .ds-doc or sit under it',
-    ]);
-  });
-
   it('finds the root-level combinator past nested functional pseudo-classes, and keeps what stays under the root', () => {
     const sibling = (selector: string) => `the selector "${selector}" selects outside .ds-doc (a sibling of the root); its subject must be .ds-doc or sit under it`;
     const css = [

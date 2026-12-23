@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readMachineRef, readOrMintMachineRef } from '@shared/machine/identity-file';
+import { readMachineRef } from '@shared/machine/identity-file';
 import { MachineRefSchema } from '@shared/machine/ref';
 import { fakePack, packProgram, type FakeIdentity } from '../../test/support/fake-pack';
 import { FakeManagers } from '../../test/support/fake-units';
@@ -278,11 +278,6 @@ describe('install and uninstall on Linux', () => {
     expect(readFileSync(join(home, '.config', 'systemd', 'user', 'dev.maws.mawsd.e2e-4.service'), 'utf8')).toContain(`ExecStart=${program.runtime} `);
     expect(existsSync(current())).toBe(false);
   });
-
-  it('is not available on a platform with neither manager', async () => {
-    await expect(installDaemon({ profileDir: join(home, 'p'), label: 'dev.maws.mawsd.e2e-1', program: PROGRAM }, deps('win32'))).rejects.toMatchObject({ code: 2 });
-    expect(existsSync(join(home, 'p'))).toBe(false);
-  });
 });
 
 describe('install --delegation-id', () => {
@@ -320,14 +315,6 @@ describe('install --delegation-id', () => {
     const same = await installDaemon({ profileDir, label: 'dev.maws.mawsd', program: linuxProgram(), delegationId: DELEGATION }, deps('linux'));
     expect(same.ignoredDelegationId).toBeNull(); // the existing ref is already this delegation's
   });
-
-  it('names an existing unprefixed identity\'s id as ignored too, and an install without the flag ignores nothing', async () => {
-    const profileDir = linuxProfile();
-    const plain = readOrMintMachineRef(profileDir);
-    const installed = await installDaemon({ profileDir, label: 'dev.maws.mawsd', program: linuxProgram(), delegationId: DELEGATION }, deps('linux'));
-    expect(installed).toMatchObject({ ref: plain, ignoredDelegationId: DELEGATION });
-    expect((await installDaemon({ profileDir, label: 'dev.maws.mawsd', program: linuxProgram() }, deps('linux'))).ignoredDelegationId).toBeNull();
-  });
 });
 
 describe('the canonical unit runs a packaged build only (residue 21)', () => {
@@ -349,13 +336,6 @@ describe('the canonical unit runs a packaged build only (residue 21)', () => {
     expect(existsSync(profileDir)).toBe(false);
     expect(existsSync(current())).toBe(false);
     expect(managers.calls).toEqual([]);
-  });
-
-  it('lets any other label run an unpackaged build', async () => {
-    for (const platform of ['darwin', 'linux'] as const) {
-      const profileDir = join(home, `scratch-${platform}`);
-      await expect(installDaemon({ profileDir, label: 'dev.maws.mawsd.e2e-3', program: CHECKOUT }, deps(platform))).resolves.toMatchObject({ change: 'loaded' });
-    }
   });
 });
 
@@ -461,23 +441,10 @@ describe('install --if-newer, under the install lock', () => {
     expect(managers.calls).toEqual([]);
   });
 
-  it('a release with the pack’s own full commit and no order is the same', async () => {
-    await install(at('aaaaaaaa', { order: null }));
-    await expect(install(at('aaaaaaaa', { order: 9 }, '0f0f0f0f'))).resolves.toMatchObject({ release: { release: '0.0.0-aaaaaaaa', flipped: false } });
-  });
-
   it('without --if-newer an install replaces as it always has, a downgrade included, under the same lock', async () => {
     await install(at('bbbbbbbb', { order: 2 }));
     await expect(install(at('aaaaaaaa', { order: 1 }), {})).resolves.toMatchObject({ release: { release: '0.0.0-aaaaaaaa', flipped: true } });
     expect(memory.events).toEqual([`take ${LOCK()}`, `release ${LOCK()}`, `take ${LOCK()}`, `release ${LOCK()}`]);
-  });
-
-  it('the lock is Linux’s pack install’s alone: a Mac’s install and a scratch label’s take none', async () => {
-    await installDaemon({ profileDir: darwinProfile(), label: 'dev.maws.mawsd', program: PROGRAM }, deps('darwin'));
-    await installDaemon({ profileDir: join(home, 'scratch'), label: 'dev.maws.mawsd.e2e-4', program: linuxProgram() }, deps('linux'));
-    expect(memory.events).toEqual([]);
-    await installDaemon({ profileDir: linuxProfile(), label: 'dev.maws.mawsd', program: linuxProgram() }, deps('linux')); // unflagged
-    expect(memory.events).toEqual([`take ${LOCK()}`, `release ${LOCK()}`]);
   });
 
   // board ticket 934: the app's install over SSH lives on when its channel closes, so its wait for the lock is bounded

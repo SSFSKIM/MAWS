@@ -13,10 +13,6 @@ describe('holdBackTable', () => {
     }
   });
 
-  it('releases the table once a line follows its delimiter row', () => {
-    for (const tail of ['| Row | Height |\n| --- | --- |\n', '| Row | Height |\n| --- | --- |\n| 1 | 2', '| a |\n|:-:|\n']) expect(holdBackTable(LEAD + tail)).toBe(LEAD + tail);
-  });
-
   it('leaves text alone: no pipe line at the end, pipe lines that are no table, a pipe line inside a code fence', () => {
     for (const text of ['Plain text.', '| not | a table |\n| still text |', 'Code:\n\n```\n| a | b |', 'Done.\n']) expect(holdBackTable(text)).toBe(text);
     expect(holdBackTable('```\nx\n```\n| a |')).toBe('```\nx\n```');

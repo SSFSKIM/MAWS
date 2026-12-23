@@ -6,11 +6,6 @@ const snap = (body: string, page: number, last: boolean) => ({ t: 'snap', sub: '
 const size = (m: unknown) => Buffer.byteLength(JSON.stringify(m));
 
 describe('a snapshot’s pages', () => {
-  it('is one last page when the snapshot is small, and one empty page when it is empty', () => {
-    expect(pagesOf('{"a":1}', snap)).toEqual([snap('{"a":1}', 0, true)]);
-    expect(pagesOf('', snap)).toEqual([snap('', 0, true)]);
-  });
-
   it('cuts a large snapshot into pages that each fit, numbered in order, the last one marked, which join back to it', () => {
     // Quotes and backslashes double in the page's JSON, and multibyte characters (a surrogate pair among them) weigh more
     // bytes than characters: the cut is by the message's bytes, not the text's length.

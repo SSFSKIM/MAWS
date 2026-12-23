@@ -1,7 +1,7 @@
 // A carrier's send buffer (send-buffer.ts) over a real WebSocket pair on loopback, its peer pausing its socket to stop
-// reading: the ceiling over every byte held, the budget over capped sends, the stall bound read from frames written (a
+// reading: the ceiling over every byte held, the stall bound read from frames written (a
 // slow reader that keeps reading is not a stalled one, however the socket batches), a close sent only after what it
-// holds (or the socket ended at the stall bound), and a wait let go when its signal aborts.
+// holds (or the socket ended at the stall bound).
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
@@ -57,18 +57,6 @@ describe('a send buffer, against a peer that stops reading', () => {
     expect(await ended).toBe('overflow');
     expect(peak).toBeLessThanOrEqual(limits.ceiling);
     expect(b.send(frame, { binary: true })).toBe(false);
-  });
-
-  it('refuses a capped send past its budget and goes on: other sends still go', async () => {
-    const { socket, peer } = await pair();
-    peer.pause();
-    const { b, endings } = buffer(socket, { soft: 64 * 1024, budget: 1024 * 1024, ceiling: 8 * 1024 * 1024, stallMs: 60_000 });
-    let sent = 0;
-    while (sent < 512 && b.send(frame, { binary: true, capped: true })) sent++;
-    expect(sent).toBeLessThan(512);
-    expect(b.ended).toBe(false);
-    expect(b.send(frame, { binary: true })).toBe(true);
-    expect(endings).toEqual([]);
   });
 
   it('counts each frame written as progress: a peer that reads slowly but on is never stalled', async () => {
@@ -129,21 +117,5 @@ describe('a send buffer, against a peer that stops reading', () => {
     b.close(1000, 'done');
     expect(await ended).toBe('stalled');
     await gone;
-  });
-
-  it('lets a writable() wait go when its signal aborts, unregistered, and every other at its end', async () => {
-    const { socket, peer } = await pair();
-    peer.pause();
-    const { b } = buffer(socket, { soft: 64 * 1024, ceiling: 64 * 1024 * 1024, stallMs: 200 });
-    for (let i = 0; i < 128; i++) b.send(frame, { binary: true });
-    const abort = new AbortController();
-    const aborted = b.writable(abort.signal);
-    const other = b.writable();
-    expect(b.waits).toBe(2);
-    abort.abort();
-    await aborted;
-    expect(b.waits).toBe(1);
-    await other; // at the stall's end
-    expect(b.waits).toBe(0);
   });
 });

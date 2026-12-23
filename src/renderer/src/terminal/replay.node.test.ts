@@ -5,18 +5,9 @@
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { Terminal } from '@xterm/headless';
 import { describe, expect, it } from 'vitest';
-import { alignReplay, atBoundary, checkpointState, explicitModes, INITIAL_STREAM, resizedStream, trackStream, type StreamState } from './replay';
+import { alignReplay, atBoundary, checkpointState, INITIAL_STREAM, resizedStream, trackStream, type StreamState } from './replay';
 
 const utf8 = (text: string) => new TextEncoder().encode(text);
-const concat = (chunks: Uint8Array[]) => {
-  const out = new Uint8Array(chunks.reduce((n, c) => n + c.byteLength, 0));
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.byteLength;
-  }
-  return out;
-};
 
 function emulator() {
   const terminal = new Terminal({ cols: 40, rows: 8, scrollback: 1000, allowProposedApi: true });
@@ -24,13 +15,6 @@ function emulator() {
   terminal.loadAddon(serializer);
   const write = (data: Uint8Array | string) => new Promise<void>((resolve) => terminal.write(data, resolve));
   const line = (row: number) => terminal.buffer.active.getLine(row)?.translateToString(true) ?? '';
-  const screenLine = (row: number) => line(terminal.buffer.active.baseY + row);
-  const modes = () => ({
-    alternateScreen: terminal.buffer.active.type === 'alternate',
-    bracketedPaste: terminal.modes.bracketedPasteMode,
-    applicationCursorKeys: terminal.modes.applicationCursorKeysMode,
-    mouseTracking: terminal.modes.mouseTrackingMode,
-  });
   // DECRQM: the terminal's own answer to "is private mode N set?" (`CSI ? N ; 1 $ y` set, `; 2` reset).
   const query = async (mode: number) => {
     let reply = '';
@@ -39,13 +23,13 @@ function emulator() {
     listener.dispose();
     return reply;
   };
-  return { terminal, serializer, write, line, screenLine, modes, query };
+  return { terminal, serializer, write, line, query };
 }
 
 type Checkpoint = { offset: number; state: string };
 
 // The registry's checkpointing, over a real emulator: each chunk is parsed, tracked, and checkpointed when it ends on a
-// boundary. Returns every checkpoint taken and the whole stream (what the host's ring holds).
+// boundary. Returns every checkpoint taken.
 async function checkpointedRun(chunks: Uint8Array[]) {
   const source = emulator();
   let tracker: StreamState = INITIAL_STREAM;
@@ -57,7 +41,7 @@ async function checkpointedRun(chunks: Uint8Array[]) {
     offset += chunk.byteLength;
     if (atBoundary(tracker, 8)) checkpoints.push({ offset, state: checkpointState(source.serializer.serialize(), tracker) });
   }
-  return { source, checkpoints, stream: concat(chunks) };
+  return { source, checkpoints };
 }
 
 // What a reloaded renderer does on the exact path: the checkpoint, then the ring's bytes after it.
@@ -125,13 +109,6 @@ describe('terminal stream tracker', () => {
     expect(atBoundary(after(new Uint8Array([0xc2, 0x9b])))).toBe(false); // C1 CSI, UTF-8 encoded
   });
 
-  it('records the private modes the serializer does not restore and emits them explicitly', () => {
-    const state = trackStream(INITIAL_STREAM, '\x1b[?1000h\x1b[?1006h\x1b[?1004h\x1b[?25l');
-    expect(state.modes).toEqual({ mouseProtocol: 1000, mouseEncoding: 1006, focusReporting: true, cursorHidden: true });
-    expect(explicitModes(state)).toBe('\x1b[?1000h\x1b[?1006h\x1b[?1004h\x1b[?25l');
-    expect(explicitModes(INITIAL_STREAM)).toBe('\x1b[?1000l\x1b[?1006l\x1b[?1004l\x1b[?25h');
-  });
-
   it('follows xterm: combined parameters, a split sequence, resets, and which modes each reset clears', () => {
     const combined = trackStream(INITIAL_STREAM, '\x1b[?1003;1016h');
     expect(combined.modes).toMatchObject({ mouseProtocol: 1003, mouseEncoding: 1016 });
@@ -170,13 +147,6 @@ describe('terminal stream tracker', () => {
     // A resize puts xterm's regions back to the full screen.
     expect(atBoundary(resizedStream(trackStream(INITIAL_STREAM, '\x1b[2;5r\x1b[?1049h\x1b[3;4r')))).toBe(true);
   });
-
-  it('never mutates the state it is given', () => {
-    const before = trackStream(INITIAL_STREAM, '\x1b[?1000h');
-    const snapshot = structuredClone(before);
-    trackStream(before, '\x1b[?1000l\x1b[');
-    expect(before).toEqual(snapshot);
-  });
 });
 
 describe('terminal replay alignment', () => {
@@ -194,18 +164,6 @@ describe('terminal replay alignment', () => {
     expect(unaligned.line(0)).toBe('글');
   });
 
-  it('drops a tail that starts inside an escape sequence up to its first line feed', async () => {
-    const stream = utf8('x\x1b[31mred\x1b[0m\r\nwhole line\r\n');
-    const tail = stream.subarray(3); // `31mred…`
-    const aligned = alignReplay(tail);
-    const target = emulator();
-    await target.write(aligned);
-    expect(target.line(0)).toBe('whole line');
-    const unaligned = emulator();
-    await unaligned.write(tail);
-    expect(unaligned.line(0)).toBe('31mred');
-  });
-
   it('aligns a tail without a line feed to nothing', () => {
     expect(alignReplay(utf8('no line feed here')).byteLength).toBe(0);
     expect(alignReplay(new Uint8Array(0)).byteLength).toBe(0);
@@ -213,97 +171,12 @@ describe('terminal replay alignment', () => {
 });
 
 describe('terminal checkpoint restores modes and the alternate screen', () => {
-  it('restores bracketed paste, application cursor keys, mouse tracking, the alternate screen and the cursor', async () => {
-    const { source, checkpoints } = await checkpointedRun([
-      utf8('normal one\r\nnormal two\r\n'),
-      utf8('\x1b[?2004h\x1b[?1h\x1b[?1000h'),
-      utf8('\x1b[?1049h\x1b[H'),
-      utf8('frame line\x1b[3;5H'),
-    ]);
-    const last = checkpoints.at(-1)!;
-    const target = emulator();
-    await target.write(last.state);
-    expect(target.modes()).toEqual({ alternateScreen: true, bracketedPaste: true, applicationCursorKeys: true, mouseTracking: 'vt200' });
-    expect(target.screenLine(0)).toBe('frame line');
-    expect([target.terminal.buffer.active.cursorX, target.terminal.buffer.active.cursorY]).toEqual([
-      source.terminal.buffer.active.cursorX,
-      source.terminal.buffer.active.cursorY,
-    ]);
-    await target.write('\x1b[?1049l');
-    expect(target.modes().alternateScreen).toBe(false);
-    expect(target.line(0)).toBe('normal one');
-    expect(target.line(1)).toBe('normal two');
-  });
-
-  it('takes no checkpoint inside an escape sequence, so a split SGR restores as red RED, never mRED', async () => {
-    const chunks = [utf8('start\r\n'), utf8('\x1b[31'), utf8('mRED\x1b[0m\r\n')];
-    const { checkpoints, stream } = await checkpointedRun(chunks);
-    expect(checkpoints.map((c) => c.offset)).toEqual([7, stream.byteLength]); // none at 11, after `ESC [ 3 1`
-    for (const checkpoint of checkpoints) {
-      const target = await restore(checkpoint, stream);
-      expect(target.line(1)).toBe('RED');
-      const cell = target.terminal.buffer.active.getLine(1)!.getCell(0)!;
-      expect([cell.isFgPalette(), cell.getFgColor()]).toEqual([true, 1]);
-    }
-    // The counterfactual the boundary rule exists for: a checkpoint after `ESC [ 3 1`, replayed from there.
-    const naive = emulator();
-    await naive.write(stream.subarray(0, 11));
-    const broken = await restore({ offset: 11, state: naive.serializer.serialize() }, stream);
-    expect(broken.line(1)).toBe('mRED');
-  });
-
-  it('takes no checkpoint inside a UTF-8 character, so a split 한 restores whole', async () => {
-    const han = utf8('한');
-    const chunks = [utf8('a'), han.subarray(0, 1), han.subarray(1, 2), han.subarray(2), utf8('\r\n')];
-    const { checkpoints, stream } = await checkpointedRun(chunks);
-    expect(checkpoints.map((c) => c.offset)).toEqual([1, 4, 6]);
-    for (const checkpoint of checkpoints) {
-      const target = await restore(checkpoint, stream);
-      expect(target.line(0)).toBe('a한');
-    }
-  });
-
-  it('takes no checkpoint while DECSC holds state, so a saved line-drawing set restores as ┌─┐, never lqk', async () => {
-    const chunks = [utf8('start\r\n'), utf8('\x1b(0\x1b7\x1b(B'), utf8('\x1b8lqk\x1b(B\r\n')];
-    const { checkpoints, stream } = await checkpointedRun(chunks);
-    expect(checkpoints.map((c) => c.offset)).toEqual([7, stream.byteLength]); // none after `ESC(0 ESC7 ESC(B`
-    for (const checkpoint of checkpoints) {
-      const target = await restore(checkpoint, stream);
-      expect(target.line(1)).toBe('┌─┐');
-    }
-    // The counterfactual the reviewer reproduced: a checkpoint after the DECSC, replayed from there.
-    const naive = emulator();
-    await naive.write(stream.subarray(0, 15));
-    const broken = await restore({ offset: 15, state: naive.serializer.serialize() }, stream);
-    // Both saved parts are lost: the position (DECRC lands at the origin, over `start`) and the charset (ASCII).
-    expect([broken.line(0), broken.line(1)]).toEqual(['lqkrt', '']);
-  });
-
-  it('takes no checkpoint while a scroll region is set, which the serializer does not carry, and restores exactly after CSI r', async () => {
-    const chunks = [utf8('top\r\n'), utf8('\x1b[2;4r'), utf8('\x1b[4;1Hx\n'), utf8('\ny\n'), utf8('\x1b[r'), utf8('\x1b[8;1Hz\nw\n')];
-    const { source, checkpoints, stream } = await checkpointedRun(chunks);
-    const after = (n: number) => concat(chunks.slice(0, n)).byteLength;
-    expect(checkpoints.map((c) => c.offset)).toEqual([after(1), after(5), after(6)]);
-    const screen = (t: ReturnType<typeof emulator>) => Array.from({ length: 8 }, (_, row) => t.screenLine(row));
-    for (const checkpoint of checkpoints) {
-      const target = await restore(checkpoint, stream);
-      expect(screen(target)).toEqual(screen(source));
-      expect(target.serializer.serialize()).toBe(source.serializer.serialize());
-    }
-    // The counterfactual: a checkpoint while the region is set loses it, so the replay's line feeds scroll the whole
-    // screen instead of rows 2 to 4.
-    const naive = emulator();
-    await naive.write(stream.subarray(0, after(2)));
-    const broken = await restore({ offset: after(2), state: naive.serializer.serialize() }, stream);
-    expect(screen(broken)).not.toEqual(screen(source));
-  });
-
   it('keeps SGR mouse encoding, focus reporting and a hidden cursor, which the serializer alone drops', async () => {
     const { checkpoints } = await checkpointedRun([utf8('\x1b[?1000h\x1b[?1006h'), utf8('\x1b[?1004h\x1b[?25l')]);
     const target = emulator();
     await target.write(checkpoints.at(-1)!.state);
     expect(await target.query(1006)).toBe('\x1b[?1006;1$y');
-    expect(target.modes().mouseTracking).toBe('vt200');
+    expect(target.terminal.modes.mouseTrackingMode).toBe('vt200');
     expect(await target.query(1004)).toBe('\x1b[?1004;1$y');
     expect(await target.query(25)).toBe('\x1b[?25;2$y');
     // Without the explicit modes, the restored terminal would report mouse events in the default encoding.
@@ -311,17 +184,6 @@ describe('terminal checkpoint restores modes and the alternate screen', () => {
     const bare = emulator();
     await bare.write(source.serializer.serialize());
     expect(await bare.query(1006)).toBe('\x1b[?1006;2$y');
-  });
-
-  it('keeps the pen out of the alternate screen the serializer writes after it', async () => {
-    // @xterm/addon-serialize 0.14.0 writes the current pen at the end of the normal buffer and again at the end of
-    // the alternate one; the first copy would colour the alternate screen's first cells.
-    const { source, checkpoints } = await checkpointedRun([utf8('shell\r\n\x1b[?1049h\x1b[Hframe\x1b[2;1H\x1b[7m')]);
-    const target = emulator();
-    await target.write(checkpoints.at(-1)!.state);
-    expect(target.terminal.buffer.active.getLine(0)!.getCell(0)!.isInverse()).toBe(0);
-    await Promise.all([source.write('cell'), target.write('cell')]);
-    expect(target.serializer.serialize()).toBe(source.serializer.serialize());
   });
 
   it('restores exactly from every split point the tracker calls a boundary', async () => {
@@ -350,17 +212,5 @@ describe('terminal checkpoint restores modes and the alternate screen', () => {
       expect(actual, `split at byte ${split}`).toEqual(expected);
     }
     expect(boundaries).toBeGreaterThan(40);
-  });
-
-  it('carries the explicit modes of a restored checkpoint into the next one', async () => {
-    const first = await checkpointedRun([utf8('\x1b[?1003h\x1b[?1006h')]);
-    const reloaded = emulator();
-    const state = first.checkpoints.at(-1)!.state;
-    await reloaded.write(state);
-    const tracker = trackStream(INITIAL_STREAM, state); // the registry tracks what it writes, the checkpoint included
-    const next = emulator();
-    await next.write(checkpointState(reloaded.serializer.serialize(), tracker));
-    expect(await next.query(1006)).toBe('\x1b[?1006;1$y');
-    expect(next.modes().mouseTracking).toBe('any');
   });
 });

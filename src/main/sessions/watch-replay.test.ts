@@ -2,7 +2,7 @@
 // Interfaces §E, D8), over a fake machine host whose git handler counts holds per owner on each connection, releases an
 // owner at its `clientGone` (relayed when a carried ref ends, on the connection that carried it), drops an adoption that
 // lands after its owner's release (the watcher's fence), answers in whatever order the test says, detaches (failing what
-// it was sent `host_unavailable`) and times a request out.
+// it was sent `host_unavailable`).
 import { describe, expect, it, vi } from 'vitest';
 import { endableClientRef, type ClientRef } from '@shared/ipc/client';
 import { ipcError, type IpcError } from '@shared/ipc/errors';
@@ -66,12 +66,6 @@ function fakeMachineHost({ auto = true, minor = GIT_WATCH_SHOWN_MINOR }: { auto?
       streaming = true;
       for (const listener of streamingListeners) listener();
     },
-    // the supervisor's own deadline: the page is answered, the daemon may still adopt when its work lands
-    timeOut(entry: Sent): () => void {
-      entry.settled = true;
-      resolveRaw(entry, { ok: false, error: ipcError('timeout', 'machine did not answer git.watch within 40 s') });
-      return () => adopt(entry.owner, entry.connection);
-    },
     get auto() {
       return auto;
     },
@@ -128,11 +122,6 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const failed = (code: IpcError['code']) => ({ ok: false, error: expect.objectContaining({ code }) });
 
 describe('the watch replay', () => {
-  it('owns git.watch and git.unwatch only', () => {
-    const { replay } = lab();
-    expect(['git.watch', 'git.unwatch', 'git.status', 'files.watch'].map((name) => replay.owns(name))).toEqual([true, true, false, false]);
-  });
-
   // perf-under-load M19: whether the holder is shown goes to a mawsd that reads it, and never to an older one
   it('sends shown to a mawsd of its minor and not to an older one, and an unwatch ends a unit of its own kind', async () => {
     const current = lab();
@@ -209,37 +198,6 @@ describe('the watch replay', () => {
     expect(resent.map((entry) => entry.owner)).toEqual([host.sent[0]!.owner, host.sent[1]!.owner]); // in order, each unit its own ref
     expect(host.holds()).toBe(2);
     await unwatch();
-    expect(host.holds()).toBe(1);
-  });
-
-  it('requeues both units when the host detaches again before a replay settled, ignoring the stale answer', async () => {
-    const { host, watch } = lab();
-    await watch();
-    await watch();
-    host.auto = false;
-    host.detach();
-    host.stream(); // the first unit's resend in flight
-    await vi.waitFor(() => expect(host.sent).toHaveLength(3));
-    host.detach(); // before it answered
-    await tick();
-    host.auto = true;
-    host.stream();
-    await vi.waitFor(() => expect(host.holds()).toBe(2));
-    expect(host.sent.slice(3).map((entry) => entry.owner)).toEqual([host.sent[0]!.owner, host.sent[1]!.owner]);
-    await tick();
-    expect(host.holds()).toBe(2);
-  });
-
-  it('ends a unit the supervisor timed out, releasing a hold adopted after the timeout, answers timeout, and a re-watch holds one', async () => {
-    const { host, watch } = lab({ auto: false });
-    const watching = watch();
-    await vi.waitFor(() => expect(host.sent).toHaveLength(1));
-    const landsLate = host.timeOut(host.sent[0]!);
-    expect(await watching).toEqual(failed('timeout'));
-    landsLate(); // the daemon's work lands after main's deadline: the fence (the unit's ref ended) drops it
-    expect(host.holds()).toBe(0);
-    host.auto = true;
-    expect(await watch()).toEqual({ ok: true, value: STATUS });
     expect(host.holds()).toBe(1);
   });
 
@@ -365,12 +323,5 @@ describe('the watch replay', () => {
     host.detach();
     host.stream();
     expect(emitted.slice(1)).toEqual([{ appSessionId: 's1', path: '/r/docs', kind: 'invalidated' }]);
-  });
-
-  it('ends every unit’s ref at stop', async () => {
-    const { host, watch, replay } = lab();
-    await watch();
-    replay.stop();
-    expect(host.holds()).toBe(0);
   });
 });

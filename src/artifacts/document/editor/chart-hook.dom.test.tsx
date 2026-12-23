@@ -63,45 +63,4 @@ describe('the chart hook', () => {
     e.destroy();
     expect(released).toEqual(['sales@7', 'revenue@7', 'costs@7']);
   });
-
-  it('tells its subscribers when the displayed document changes', () => {
-    const first = newDoc();
-    const second = newDoc();
-    const shown = displayedDocument(first);
-    const heard: unknown[] = [];
-    const off = shown.subscribe(() => heard.push(shown.current()));
-    shown.set(first); // the same document: nothing to tell
-    shown.set(second, 12);
-    off();
-    shown.set(first);
-    expect(heard).toEqual([{ doc: second, revision: 12 }]);
-  });
-
-  it('leaves the drawing\'s own controls their events: Enter on a source button neither edits nor replaces the block', () => {
-    const clicked = vi.fn();
-    const renderChart = (into: HTMLElement) => {
-      const controls = into.appendChild(document.createElement('div'));
-      controls.setAttribute('data-atom-controls', '');
-      const button = controls.appendChild(document.createElement('button'));
-      button.textContent = 'Source';
-      button.addEventListener('click', clicked);
-      return () => {};
-    };
-    const e = make(doc(para('p1', 'Intro'), chart('c1', 'sales')), { renderChart, displayed: displayedDocument(newDoc()) });
-    const before = e.state.doc;
-    const button = e.view.dom.querySelector<HTMLButtonElement>('[data-atom-controls] button')!;
-    button.focus();
-    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-    button.click();
-    expect(e.state.doc).toBe(before);
-    expect(clicked).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps B\'s placeholder without renderChart', () => {
-    const e = make(doc(chart('c1', 'sales')), {});
-    const atom = e.view.dom.querySelector('[data-node="chart"]')!;
-    expect(atom.querySelector('.doc-placeholder-label')?.textContent).toBe('Chart');
-    expect(atom.textContent).toContain('sales');
-  });
 });

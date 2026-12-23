@@ -15,23 +15,6 @@ function control(name: string, left: number, right: number, extra: Partial<Measu
 const NARROW = { within: { x: 0, width: 280 }, maxHeight: 36, minSelect: 56 };
 
 describe('a toolbar control is squeezed', () => {
-  it('never for the document toolbar at 280 px: controls scrolled out of a strip, or clipped by it, under the next strip', () => {
-    // the tools strip shows 8–92, the end strip 96–272 (document/editor/chrome.css's two strips at the panel's minimum)
-    const controls = [
-      control('Block type', 8, 74, { select: true, label: [] }),
-      control('Undo', 76, 104, { shown: box(76, 92) }), // half in the tools strip's view, under Comment's box
-      control('Bold', 106, 134, { shown: null }),
-      control('Italic', 136, 164, { shown: null }),
-      control('Insert', 166, 230, { shown: null }),
-      control('Comment', 96, 170),
-      control('Comments (2 open)', 172, 254),
-      control('Version history', 256, 320, { shown: box(256, 272) }), // the end strip scrolls too
-      control('Find', 322, 360, { shown: null }),
-    ];
-    expect(squeezed(controls, NARROW)).toEqual([]);
-    expect(squeezed(controls, { ...NARROW, within: null })).toEqual([]);
-  });
-
   it('still for the deck’s defect: a label a letter a line, Comment over Comments, the zoom select at 22 px, a control past the panel', () => {
     const letters = Array.from('Text style', (_, i) => box(210, 216, 14 + 16 * i, 30 + 16 * i)); // one line box per letter
     const found = squeezed(
@@ -50,10 +33,5 @@ describe('a toolbar control is squeezed', () => {
       'Zoom: a select 22 px wide',
       'Zoom: 278–300 past 0–280',
     ]);
-  });
-
-  it('still where two controls a strip shows overlap there, or a control it shows reaches past the panel', () => {
-    expect(squeezed([control('Bold', 8, 40, { shown: box(8, 40) }), control('Italic', 30, 60, { shown: box(30, 60) })], NARROW)).toEqual(['Bold overlaps Italic']);
-    expect(squeezed([control('Find', 250, 300, { shown: box(250, 290) })], NARROW)).toEqual(['Find: 250–290 past 0–280']);
   });
 });

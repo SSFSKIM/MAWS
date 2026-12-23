@@ -37,7 +37,7 @@ export const PENDING_POLL_MS = 5000;
 export class RegisterError extends Error {}
 
 /** A Forget the browser's storage could not tell the other tabs of (it stays full with the sheet keys removed). */
-export const FORGET_UNTOLD = 'This browser’s storage is full, so its other tabs could not be told to stop using this pairing. The pairing is kept: close this app’s other tabs, or free some storage, and Forget again.';
+const FORGET_UNTOLD = 'This browser’s storage is full, so its other tabs could not be told to stop using this pairing. The pairing is kept: close this app’s other tabs, or free some storage, and Forget again.';
 
 /** What the Device panel draws. `record` holds the channel key, a CryptoKey no script can read. */
 export type DeviceView = {

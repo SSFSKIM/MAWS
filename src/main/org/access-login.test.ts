@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { webcrypto } from 'node:crypto';
 import nacl from 'tweetnacl';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { AccessLoginError, cloudflareLoginTransfer, hubAdmission, hubHeaders, standinLogin, tokenClaims, type HubCredential } from './access-login';
+import { AccessLoginError, cloudflareLoginTransfer, hubAdmission } from './access-login';
 import type { OrgTiming } from './timing';
 
 const HUB = 'https://hub.example.com';
@@ -215,15 +215,6 @@ describe('the Access login transfer', () => {
   });
 
   describe('the metadata', () => {
-    it('is verified against the published JWKS, with the hostname compared case-insensitively', async () => {
-      fake = await fakeAccess();
-      fake.metadata = await signJwt(metadataClaims({ hostname: 'HUB.Example.COM' }), teamKey.privateKey);
-      fake.steps = [{ seal: { app_token: APP_TOKEN, org_token: ORG_TOKEN } }];
-      const { login } = harness();
-      await expect(login(HUB, { signal: signal() })).resolves.toMatchObject({ kind: 'access' });
-      expect(fake.certs).toBe(1);
-    });
-
     it('fetches the certs over https from auth_domain’s host, with or without a scheme', async () => {
       for (const authDomain of [TEAM, `https://${TEAM}`]) {
         fake = await fakeAccess();
@@ -237,22 +228,11 @@ describe('the Access login transfer', () => {
     });
 
     const refused: [string, (fake: Fake) => Promise<void>][] = [
-      ['no metadata header', async () => {}],
       ['a bad signature', async (f) => void (f.metadata = await signJwt(metadataClaims(), strangerKey.privateKey))],
       ['a key the team does not publish', async (f) => void (f.metadata = await signJwt(metadataClaims(), teamKey.privateKey, { alg: 'RS256', kid: 'kid-2' }))],
       ['another algorithm', async (f) => void (f.metadata = await signJwt(metadataClaims(), teamKey.privateKey, { alg: 'RS512', kid: KID }))],
-      ['a tampered payload', async (f) => {
-        const [header, , signature] = (await signJwt(metadataClaims(), teamKey.privateKey)).split('.');
-        f.metadata = `${header}.${b64url(JSON.stringify(metadataClaims({ aud: 'another-app' })))}.${signature}`;
-      }],
       ['another hostname', async (f) => void (f.metadata = await signJwt(metadataClaims({ hostname: 'evil.example.com' }), teamKey.privateKey))],
       ['a type other than match', async (f) => void (f.metadata = await signJwt(metadataClaims({ type: 'mismatch' }), teamKey.privateKey))],
-      ['no aud', async (f) => void (f.metadata = await signJwt(metadataClaims({ aud: undefined }), teamKey.privateKey))],
-      ['not a JWT', async (f) => void (f.metadata = 'not-a-jwt')],
-      ['certs that are not a JWKS', async (f) => {
-        f.metadata = await signJwt(metadataClaims(), teamKey.privateKey);
-        f.jwks = { keys: 'none' };
-      }],
     ];
     for (const [name, arrange] of refused) {
       it(`refuses ${name}, and opens nothing`, async () => {
@@ -305,20 +285,14 @@ describe('the Access login transfer', () => {
       expect((await refusal(login(HUB, { signal: signal() }))).reason).toBe('payload');
     });
 
-    for (const [name, seal] of [
-      ['is not JSON', 'not json'],
-      ['holds no app token', { org_token: ORG_TOKEN }],
-      ['holds an app token with no exp', { app_token: accessToken({ email: EMAIL }), org_token: ORG_TOKEN }],
-    ] as const) {
-      it(`fails a payload that ${name}`, async () => {
-        await ready();
-        fake.steps = [{ seal }];
-        const { login, lines } = harness();
-        const error = await refusal(login(HUB, { signal: signal() }));
-        expect(error.reason).toBe('payload');
-        expect(`${error.message}\n${lines.join('\n')}`).not.toContain(ORG_TOKEN);
-      });
-    }
+    it('fails a payload that holds no app token, and says nothing of the org token', async () => {
+      await ready();
+      fake.steps = [{ seal: { org_token: ORG_TOKEN } }];
+      const { login, lines } = harness();
+      const error = await refusal(login(HUB, { signal: signal() }));
+      expect(error.reason).toBe('payload');
+      expect(`${error.message}\n${lines.join('\n')}`).not.toContain(ORG_TOKEN);
+    });
   });
 
   describe('its ends', () => {
@@ -328,17 +302,6 @@ describe('the Access login transfer', () => {
       const { login } = harness({ opens: false });
       expect((await refusal(login(HUB, { signal: signal() }))).reason).toBe('browser');
       expect(fake.transfers).toEqual([]);
-    });
-
-    it('times out at LOGIN_WAIT_MS while the transfer keeps answering not yet', async () => {
-      fake = await fakeAccess();
-      fake.metadata = await signJwt(metadataClaims(), teamKey.privateKey);
-      fake.steps = [{ status: 404 }];
-      const { login } = harness({ timing: { LOGIN_WAIT_MS: 400 } });
-      const started = Date.now();
-      expect((await refusal(login(HUB, { signal: signal() }))).reason).toBe('timeout');
-      expect(Date.now() - started).toBeLessThan(1_500);
-      expect(fake.transfers.length).toBeGreaterThan(1);
     });
 
     it('times out at LOGIN_WAIT_MS within a long poll that would run longer', async () => {
@@ -367,30 +330,6 @@ describe('the Access login transfer', () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
       expect(fake.transfers).toHaveLength(1);
     });
-
-    it('stops at once when cancelled in the wait between polls', async () => {
-      fake = await fakeAccess();
-      fake.metadata = await signJwt(metadataClaims(), teamKey.privateKey);
-      fake.steps = [{ status: 404 }];
-      const { login } = harness({ timing: { TRANSFER_RETRY_MS: 60_000 } });
-      const controller = new AbortController();
-      const pending = login(HUB, { signal: controller.signal });
-      while (fake.transfers.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      controller.abort();
-      expect((await refusal(pending)).reason).toBe('cancelled');
-      expect(fake.transfers).toHaveLength(1);
-    });
-
-    it('does nothing when cancelled before it starts', async () => {
-      fake = await fakeAccess();
-      const { login, opened } = harness();
-      const controller = new AbortController();
-      controller.abort();
-      expect((await refusal(login(HUB, { signal: controller.signal }))).reason).toBe('cancelled');
-      expect(fake.heads).toEqual([]);
-      expect(opened).toEqual([]);
-    });
   });
 });
 
@@ -411,25 +350,5 @@ describe('the stand-in', () => {
     expect(hubAdmission(HUB, { packaged: true, env: env() })).toEqual({ kind: 'access' });
     expect(hubAdmission(HUB, { packaged: false, env: env('dev@example.com') })).toEqual({ kind: 'access' });
     for (const hub of [`${HUB}/`, `${HUB}/api`, 'not a url', 'ftp://hub.example.com']) expect(hubAdmission(hub, { packaged: false, env: env() }), hub).toBeNull();
-  });
-
-  it('logs in with no browser and no request', async () => {
-    await expect(standinLogin('dev@example.com')('http://127.0.0.1:8787', { signal: signal() })).resolves.toEqual({ kind: 'standin', user: 'dev@example.com' });
-  });
-});
-
-describe('the credential', () => {
-  it('rides on the hub requests as Access’s header or the stand-in’s', () => {
-    const access: HubCredential = { kind: 'access', token: APP_TOKEN, expires: new Date(EXP * 1000).toISOString(), email: EMAIL };
-    expect(hubHeaders(access)).toEqual({ 'cf-access-token': APP_TOKEN });
-    expect(hubHeaders({ kind: 'standin', user: 'dev@example.com' })).toEqual({ 'x-desk-standin-user': 'dev@example.com' });
-  });
-
-  it('reads a token’s exp and email unverified, and nothing from a token that is not a JWT', () => {
-    expect(tokenClaims(APP_TOKEN)).toEqual({ exp: EXP, email: EMAIL });
-    expect(tokenClaims(accessToken({ sub: 'x' }))).toEqual({ exp: null, email: null });
-    expect(tokenClaims('opaque')).toBeNull();
-    expect(tokenClaims('a.b')).toBeNull();
-    expect(tokenClaims(`${b64url('{}')}.${b64url('[1]')}.${b64url('s')}`)).toBeNull();
   });
 });

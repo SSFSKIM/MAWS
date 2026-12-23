@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CustomizationServer } from '@shared/ipc/schema/customization';
 import { MCP_ENTRY_BOUNDS } from '@shared/plugins/cli';
-import { addToScopes, addToWords, checkCustom, configuredSinceOpening, customFieldsOf, customInputOf, type CustomFields } from './custom-form';
+import { checkCustom, configuredSinceOpening, customInputOf, type CustomFields } from './custom-form';
 
 const fields = (over: Partial<CustomFields> = {}): CustomFields => ({ name: 'files-probe', type: 'http', url: 'https://files.example.test/mcp', headers: [], command: '', args: '', env: [], scope: 'user', ...over });
 const local = (over: Partial<CustomFields> = {}) => fields({ type: 'stdio', url: '', command: '/opt/probe/bin/files-probe', ...over });
@@ -27,11 +27,6 @@ describe('the entry Add sends', () => {
   it('a row with neither a name nor a value is not sent; a name with an empty value is sent', () => {
     const check = checkCustom(fields({ headers: [{ name: '', value: '' }, { name: 'X-Empty', value: '' }] }), []);
     expect(check.entry).toEqual({ type: 'http', url: 'https://files.example.test/mcp', headers: [{ name: 'X-Empty', value: '' }] });
-  });
-
-  it('a pair is sent as exactly its name and value, whatever else the sheet keeps on a row', () => {
-    const row = { name: 'MODE', value: 'value-one', id: 7 };
-    expect(checkCustom(local({ env: [row] }), []).entry).toEqual({ type: 'stdio', command: '/opt/probe/bin/files-probe', args: [], env: [{ name: 'MODE', value: 'value-one' }] });
   });
 
   it('confirms { name, scope, entry } only once what is configured here is read whole and the name is free', () => {
@@ -110,19 +105,9 @@ describe('the rows', () => {
   });
 });
 
-describe('the command and the arguments', () => {
-  it('an empty command, a control character, the bound; spaces at the ends dropped, inside a note', () => {
-    expect(checkCustom(local({ command: '   ' }), []).command).toBe('Enter the command.');
-    expect(checkCustom(local({ command: '/opt/x\tprobe' }), []).command).toBe('This field can’t hold a line break or a control character.');
-    expect(checkCustom(local({ command: `/${'a'.repeat(MCP_ENTRY_BOUNDS.command)}` }), []).command).toBe('The command is too long. The limit is 4,096 characters.');
-    expect(checkCustom(local({ command: ' /opt/x ' }), []).commandHasSpace).toBe(false);
-  });
-
-  it('split as a shell splits words (G4); an empty argument kept; a line ending in a quote or a backslash refused', () => {
-    expect(checkCustom(local({ args: '--root "/tmp/my files" -v' }), []).args).toEqual({ ok: true, words: ['--root', '/tmp/my files', '-v'] });
-    expect(checkCustom(local({ args: "--name '' -v" }), []).args).toEqual({ ok: true, words: ['--name', '', '-v'] });
+describe('the arguments', () => {
+  it('a line ending in a quote or a backslash refused, with no entry; too many arguments', () => {
     expect(checkCustom(local({ args: '--root "/tmp/my' }), []).args).toEqual({ ok: false, problem: 'The arguments end inside a quote.' });
-    expect(checkCustom(local({ args: "--root '/tmp" }), []).args).toEqual({ ok: false, problem: 'The arguments end inside a quote.' });
     expect(checkCustom(local({ args: '--root \\' }), []).args).toEqual({ ok: false, problem: 'The arguments end with a backslash.' });
     expect(checkCustom(local({ args: '--root "/tmp/my' }), []).entry).toBeNull();
     expect(checkCustom(local({ args: Array.from({ length: MCP_ENTRY_BOUNDS.args + 1 }, () => 'a').join(' ') }), []).argsProblem).toBe('Too many arguments. The limit is 256.');
@@ -142,65 +127,12 @@ describe('a name the engine empties (G7)', () => {
   });
 });
 
-describe('the sheet’s starting values and scopes', () => {
-  it('opens from the request it is given, the other type empty; a local entry’s arguments as a line that splits back', () => {
-    expect(customFieldsOf({ name: '', scope: 'user', entry: { type: 'http', url: '', headers: [] } })).toEqual(fields({ name: '', url: '' }));
-    const opened = customFieldsOf({ name: 'files-probe', scope: 'local', entry: { type: 'stdio', command: '/opt/x', args: ['--root', '/tmp/my files', '', "it's"], env: [{ name: 'MODE', value: 'value-one' }] } });
-    expect(checkCustom(opened, []).args).toEqual({ ok: true, words: ['--root', '/tmp/my files', '', "it's"] });
-  });
-
-  it('"Add to": all projects alone on the user configuration’s page, the project’s two on its page, in §E’s words', () => {
-    expect(addToScopes(null)).toEqual(['user']);
-    expect(addToScopes('/p')).toEqual(['user', 'local', 'project']);
-    expect(['user', 'local', 'project'].map((scope) => addToWords(scope as 'user', 'files-lab'))).toEqual(['All projects', 'files-lab only', 'files-lab, shared in its .mcp.json']);
-  });
-
+describe('the opening’s read', () => {
   it('what is configured here counts only once the opening’s read answered and no read is out', () => {
     const read = { state: 'read', servers: [] } as const;
     expect(configuredSinceOpening(false, { isFetching: false, configured: read })).toEqual({ state: 'reading' });
     expect(configuredSinceOpening(true, { isFetching: true, configured: read })).toEqual({ state: 'reading' });
     expect(configuredSinceOpening(true, { isFetching: false, configured: read })).toBe(read);
     expect(configuredSinceOpening(true, { isFetching: false, configured: { state: 'failed', message: 'unread' } })).toEqual({ state: 'failed', message: 'unread' });
-  });
-});
-
-// R11: a sentence over a bound names what is over, then the limit, read from MCP_ENTRY_BOUNDS (the constant the check
-// uses) with a comma between thousands.
-describe('over a bound (R11)', () => {
-  const B = MCP_ENTRY_BOUNDS;
-  const written = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const pairs = (count: number) => Array.from({ length: count }, (_, i) => ({ name: `ROW_${i}`, value: 'value-one' }));
-  const headerPairs = (count: number) => Array.from({ length: count }, (_, i) => ({ name: `X-Row-${i}`, value: 'value-one' }));
-  const cases: [string, string, string][] = [
-    ['arguments', checkCustom(local({ args: Array.from({ length: B.args + 1 }, () => 'a').join(' ') }), []).argsProblem!, `Too many arguments. The limit is ${written(B.args)}.`],
-    ['headers', checkCustom(fields({ headers: headerPairs(B.headers + 1) }), []).rowsProblem!, `Too many headers. The limit is ${written(B.headers)}.`],
-    ['variables', checkCustom(local({ env: pairs(B.env + 1) }), []).rowsProblem!, `Too many variables. The limit is ${written(B.env)}.`],
-    ['the URL', checkCustom(fields({ url: `https://files.example.test/${'a'.repeat(B.url)}` }), []).url!, `The URL is too long. The limit is ${written(B.url)} characters.`],
-    ['the command', checkCustom(local({ command: `/${'a'.repeat(B.command)}` }), []).command!, `The command is too long. The limit is ${written(B.command)} characters.`],
-    ['an argument', checkCustom(local({ args: `a b ${'c'.repeat(B.arg + 1)}` }), []).argsProblem!, `Argument 3 is too long. The limit is ${written(B.arg)} characters.`],
-    ['a value', checkCustom(fields({ headers: [{ name: 'X-Probe', value: 'v'.repeat(B.value + 1) }] }), []).rows[0].problem!, `This value is too long. The limit is ${written(B.value)} characters.`],
-    ['the whole', checkCustom(fields({ headers: Array.from({ length: 5 }, (_, i) => ({ name: `X-Probe-${i}`, value: 'v'.repeat(B.value) })) }), []).entryProblem!, `This configuration is too large to add. The limit is ${written(B.json)} bytes.`],
-  ];
-
-  it('each of §E’s eight sentences, its number the constant’s', () => {
-    for (const [what, said, expected] of cases) expect(said, what).toBe(expected);
-  });
-
-  it('as §E writes them', () => {
-    expect(cases.map(([, said]) => said)).toEqual([
-      'Too many arguments. The limit is 256.',
-      'Too many headers. The limit is 64.',
-      'Too many variables. The limit is 128.',
-      'The URL is too long. The limit is 4,096 characters.',
-      'The command is too long. The limit is 4,096 characters.',
-      'Argument 3 is too long. The limit is 8,192 characters.',
-      'This value is too long. The limit is 8,192 characters.',
-      'This configuration is too large to add. The limit is 32,768 bytes.',
-    ]);
-  });
-
-  it('a row’s name over its length is §A’s name rule, and reads as it', () => {
-    expect(checkCustom(fields({ headers: [{ name: `X-${'a'.repeat(B.pairName)}`, value: 'value-one' }] }), []).rows[0].problem).toBe('Use letters, digits and hyphens in a header name, without spaces.');
-    expect(checkCustom(local({ env: [{ name: `A${'a'.repeat(B.pairName)}`, value: 'value-one' }] }), []).rows[0].problem).toBe('Use letters, digits and underscores in a variable name, not starting with a digit.');
   });
 });

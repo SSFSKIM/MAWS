@@ -84,5 +84,3 @@ export function carriesImage(k: number, every: number): boolean;
 export function kindOf(frame: unknown): string;
 export function planDirective(profiles: Profiles, name: string, seconds: number, options?: { sessionId?: string }): Plan;
 export function expectedFrames(profiles: Profiles, name: string, seconds: number, options?: { complete?: boolean }): Record<string, number>;
-// A counts file's directives, or anything carrying their four fields
-export function framesOfDirectives<D extends Pick<LoadDirective, 'profile' | 'seconds' | 'endedAt' | 'playedSeconds'>>(profiles: Profiles, directives: readonly D[]): Record<string, number>;

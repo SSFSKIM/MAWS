@@ -9,7 +9,7 @@
 import { open, stat, type FileHandle } from 'node:fs/promises';
 import { ACTIVITY_WINDOW_MS, type AccountActivity, type UsageActivity } from '@shared/usage/types';
 
-export const FIRST_TAIL_BYTES = 4 * 1024 * 1024; // ten busy minutes are well under this
+const FIRST_TAIL_BYTES = 4 * 1024 * 1024; // ten busy minutes are well under this
 export const STALL_SECONDS = 10; // TelemetryLedger.stallThreshold: the silence after which Claude Code shows its indicator red
 
 interface Request {

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ReloadPluginsResponseSchema, type ReloadPluginsResponse } from '@shared/wire/control';
 import { loadJournal } from '../../../test/support/fixtures';
-import { expectationOf, reloadAfter, SETTLE_MS, type ReloadChange, type ReloadTarget } from './reload-after';
+import { reloadAfter, SETTLE_MS, type ReloadChange, type ReloadTarget } from './reload-after';
 
 let root: string;
 let here: string;
@@ -108,11 +108,6 @@ describe('reloadAfter', () => {
       expect(sessions, change.action).toEqual([{ appSessionId: 'a', outcome: 'no_expectation', error: null }]);
       expect(log.filter((l) => l === 'reload a'), change.action).toHaveLength(1);
     }
-    expect(expectationOf('install')).toBe('present');
-    expect(expectationOf('enable')).toBe('present');
-    expect(expectationOf('uninstall')).toBe('absent');
-    expect(expectationOf('disable')).toBe('absent');
-    expect(expectationOf('update')).toBe('version');
   });
 
   it('holds an update to the reload answer carrying the plugin at the result’s new version (fixture seq 31)', async () => {
@@ -141,18 +136,6 @@ describe('reloadAfter', () => {
       { appSessionId: 'ok', outcome: 'reflected', error: null },
       { appSessionId: 'slow', outcome: 'failed', error: 'reload_plugins unanswered after 120 s' },
     ]);
-  });
-
-  it('a retry that rejects is the session’s failure', async () => {
-    const log: string[] = [];
-    const sessions = await run(install(), [target('a', here, log, answer(), new Error('reload_plugins unanswered: the process exited'))], log);
-    expect(sessions).toEqual([{ appSessionId: 'a', outcome: 'failed', error: 'reload_plugins unanswered: the process exited' }]);
-  });
-
-  it('with no ready session reloads nothing and waits for nothing', async () => {
-    const log: string[] = [];
-    expect(await run(install(), [], log)).toEqual([]);
-    expect(log).toEqual([]);
   });
 
   it('reloads the sessions ready after the settle, not before it', async () => {

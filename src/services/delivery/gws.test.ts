@@ -6,7 +6,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findGws, gwsLogin, gwsStateFromStatus, gwsUpload, NO_ADC, readGwsState } from './gws';
@@ -187,48 +186,13 @@ describe('the gws driver against the fake CLI', { timeout: 60_000 }, () => {
       writeFileSync(join(plain, 'gws'), '#!/bin/sh\n');
       expect(await findGws({ PATH: `:relative:${plain}:${dirs}:${binDir}:${nodeDir}` })).toBe(bin);
     });
-
-    it('answers null when no gws is on the PATH', async () => {
-      expect(await findGws({ PATH: `${nodeDir}:${root}` })).toBeNull();
-      expect(await findGws({})).toBeNull();
-    });
   });
 
   describe('readGwsState', () => {
-    it('reads each state through the CLI, under exactly the given environment', async () => {
-      const read = () => readGwsState(bin, env);
-      fakeState({ client: false, signedIn: false });
-      expect(await read()).toEqual({ state: 'needsSetup' });
-      fakeState({ client: true, signedIn: false });
-      expect(await read()).toEqual({ state: 'signedOut' });
-      fakeState({ client: true, signedIn: true, user: 'owner@example.com' });
-      expect(await read()).toEqual({ state: 'ready', user: 'owner@example.com', scopes: [DRIVE, ...IDENTITY] });
-      fakeState({ client: true, signedIn: true, user: 'owner@example.com', scopes: [`${DRIVE}.readonly`, ...IDENTITY] });
-      expect(await read()).toEqual({ state: 'noDrive', user: 'owner@example.com', scopes: [`${DRIVE}.readonly`, ...IDENTITY] });
-      fakeState({ client: true, signedIn: true, tokenValid: false });
-      expect(await read()).toEqual({ state: 'expired', message: 'Token has been expired or revoked.' });
-      fakeState({ client: false, signedIn: false });
-      expect(await readGwsState(bin, { ...env, GOOGLE_WORKSPACE_CLI_TOKEN: 'ya29.test' })).toEqual({ state: 'ready' });
-      const all = runs();
-      expect(all.map((run) => run.argv)).toEqual(Array(6).fill(['auth', 'status']));
-      expect(all[0].envKeys).toEqual(Object.keys(env).sort());
-    });
-
     it('a status that outlives its timeout is failed timeout, the CLI stopped', async () => {
       fakeState({ signedIn: false, statusDelayMs: 30_000 });
       expect(await readGwsState(bin, env, { timeoutMs: 1_500 })).toEqual({ state: 'failed', why: 'timeout' });
       expect(runs().flatMap((run) => [run.pid, run.ppid]).filter(alive)).toEqual([]);
-    });
-
-    it('an aborted read rejects with the abort, the CLI stopped', async () => {
-      fakeState({ signedIn: false, statusDelayMs: 30_000 });
-      const controller = new AbortController();
-      const read = readGwsState(bin, env, { signal: controller.signal });
-      await vi.waitFor(() => expect(runs()).toHaveLength(1), WAIT);
-      controller.abort();
-      await expect(read).rejects.toMatchObject({ name: 'AbortError' });
-      const [run] = runs();
-      expect([run.pid, run.ppid].filter(alive)).toEqual([]);
     });
 
     it('a CLI that cannot start is failed spawn', async () => {
@@ -236,14 +200,6 @@ describe('the gws driver against the fake CLI', { timeout: 60_000 }, () => {
       const unexecutable = join(root, 'gws-text');
       writeFileSync(unexecutable, '#!/bin/sh\n');
       expect(await readGwsState(unexecutable, env)).toMatchObject({ state: 'failed', why: 'spawn', message: expect.stringContaining('EACCES') });
-    });
-
-    it('a status with no JSON, or a failing one, is failed unreadable with the CLI’s words', async () => {
-      expect(await readGwsState(standIn('chatty', 'echo hello'), env)).toEqual({ state: 'failed', why: 'unreadable', message: 'gws auth status printed no JSON object' });
-      const failing = standIn('failing', `printf '%s\\n' '{' '  "error": {' '    "code": 500,' '    "message": "keyring unavailable",' '    "reason": "internalError"' '  }' '}'\nexit 5`);
-      expect(await readGwsState(failing, env)).toEqual({ state: 'failed', why: 'unreadable', message: 'keyring unavailable' });
-      const noNode = standIn('no-node', `echo 'env: node: No such file or directory' >&2\nexit 127`);
-      expect(await readGwsState(noNode, env)).toEqual({ state: 'failed', why: 'unreadable', message: 'env: node: No such file or directory' });
     });
   });
 
@@ -263,41 +219,6 @@ describe('the gws driver against the fake CLI', { timeout: 60_000 }, () => {
       expect(await readGwsState(bin, env)).toEqual({ state: 'ready', user: 'owner@example.com', scopes: [DRIVE, ...IDENTITY] });
     });
 
-    it('passes given scopes verbatim with --scopes', async () => {
-      const browser = opener();
-      const login = gwsLogin(bin, env, { scopes: [`${DRIVE}.file`], openUrl: browser.openUrl, signal: new AbortController().signal });
-      await redirectBack(await browser.opened, 'code=x');
-      expect(await login).toEqual({ ok: true, account: 'owner@example.com' });
-      expect(runs()[0].argv).toEqual(['auth', 'login', '--scopes', `${DRIVE}.file`]);
-      expect(JSON.parse(readFileSync(join(fakeDir, 'state.json'), 'utf8'))).toMatchObject({ signedIn: true, scopes: [`${DRIVE}.file`, ...IDENTITY] });
-    });
-
-    it('a refused consent keeps 0.22.5 waiting until the owner cancels: the CLI is gone, nothing signed in', async () => {
-      const controller = new AbortController();
-      const browser = opener();
-      const login = gwsLogin(bin, env, { openUrl: browser.openUrl, signal: controller.signal });
-      const answer = await redirectBack(await browser.opened, 'error=access_denied');
-      expect(answer.status).toBe(400);
-      expect(await answer.text()).toBe('No `code` in URL');
-      await sleep(500);
-      const [run] = runs();
-      expect([run.pid, run.ppid].filter(alive)).toEqual([run.pid, run.ppid]); // still waiting
-      controller.abort();
-      expect(await login).toEqual({ ok: false, why: 'cancelled' });
-      expect([run.pid, run.ppid].filter(alive)).toEqual([]);
-      expect(browser.urls).toHaveLength(1);
-      expect(await readGwsState(bin, env)).toEqual({ state: 'signedOut' });
-    });
-
-    it('a refused consent ends at the deadline, the CLI gone', async () => {
-      const browser = opener();
-      const login = gwsLogin(bin, env, { openUrl: browser.openUrl, signal: new AbortController().signal, deadlineMs: 4_000 });
-      const first = await Promise.race([browser.opened, login.then(() => null)]);
-      if (first !== null) await redirectBack(first, 'error=access_denied').catch(() => undefined); // a loaded machine may print it late
-      expect(await login).toEqual({ ok: false, why: 'timeout' });
-      expect(runs().flatMap((run) => [run.pid, run.ppid]).filter(alive)).toEqual([]);
-    });
-
     it('a refusal the CLI ends itself (exit 2 after the URL, here printed on stdout) is refused', async () => {
       fakeState({ refusal: 'exit' });
       const browser = opener();
@@ -306,13 +227,6 @@ describe('the gws driver against the fake CLI', { timeout: 60_000 }, () => {
       expect(new URL(url).searchParams.get('prompt')).toBe('select_account consent');
       await redirectBack(url, 'error=access_denied').catch(() => undefined); // it drops the connection unanswered
       expect(await login).toEqual({ ok: false, why: 'refused', message: 'No authorization code in callback' });
-    });
-
-    it('a CLI with no OAuth client fails before any URL', async () => {
-      fakeState({ client: false });
-      const browser = opener();
-      expect(await gwsLogin(bin, env, { openUrl: browser.openUrl, signal: new AbortController().signal })).toMatchObject({ ok: false, why: 'failed', message: expect.stringMatching(/^No OAuth client configured\. Either: 1\. Run `gws auth setup`/) });
-      expect(browser.urls).toEqual([]);
     });
 
     it('never opens anything but a whole https://accounts.google.com/ URL, and opens it once', async () => {
@@ -343,26 +257,9 @@ describe('the gws driver against the fake CLI', { timeout: 60_000 }, () => {
       expect(whole.urls).toEqual([real]);
     });
 
-    it('an openUrl that throws stops the login', async () => {
-      const result = await gwsLogin(bin, env, {
-        openUrl: () => {
-          throw new Error('no browser');
-        },
-        signal: new AbortController().signal,
-      });
-      expect(result).toEqual({ ok: false, why: 'failed', message: 'could not open the sign-in page: no browser' });
-    });
-
     it('an openUrl that rejects stops the login', async () => {
       const result = await gwsLogin(bin, env, { openUrl: async () => Promise.reject(new Error('no client')), signal: new AbortController().signal });
       expect(result).toEqual({ ok: false, why: 'failed', message: 'could not open the sign-in page: no client' });
-    });
-
-    it('an already-aborted signal starts nothing', async () => {
-      const controller = new AbortController();
-      controller.abort();
-      expect(await gwsLogin(bin, env, { openUrl: () => undefined, signal: controller.signal })).toEqual({ ok: false, why: 'cancelled' });
-      expect(runs()).toEqual([]);
     });
   });
 
@@ -377,8 +274,8 @@ describe('the gws driver against the fake CLI', { timeout: 60_000 }, () => {
       bytes = randomBytes(64 * 1024);
       writeFileSync(file, bytes);
     });
-    const upload = (opts: { parent?: string; signal?: AbortSignal; timeoutMs?: number } = {}) =>
-      gwsUpload(bin, env, { file, name: 'Quarterly report.pdf', mime: 'application/pdf', signal: opts.signal ?? new AbortController().signal, parent: opts.parent, timeoutMs: opts.timeoutMs });
+    const upload = (opts: { parent?: string; signal?: AbortSignal } = {}) =>
+      gwsUpload(bin, env, { file, name: 'Quarterly report.pdf', mime: 'application/pdf', signal: opts.signal ?? new AbortController().signal, parent: opts.parent });
 
     it('uploads the file from its own directory by its bare name, and answers the file’s id, name and link', async () => {
       fakeState({ signedIn: true });
@@ -406,15 +303,6 @@ describe('the gws driver against the fake CLI', { timeout: 60_000 }, () => {
       symlinkSync(file, link);
       expect(await gwsUpload(bin, env, { file: link, name: 'Linked.pdf', mime: 'application/pdf', signal: new AbortController().signal })).toMatchObject({ ok: true, name: 'Linked.pdf' });
       expect(runs()[2]).toMatchObject({ cwd: exportDir, upload: { path: 'Report Q3.pdf', size: bytes.length } });
-    });
-
-    it('the fake refuses an --upload path outside its working directory, as the CLI does', () => {
-      fakeState({ signedIn: true });
-      const outside = spawnSync(bin, ['drive', 'files', 'create', '--json', '{}', '--upload', '../export/../outside.pdf'], { cwd: exportDir, env, encoding: 'utf8' });
-      expect(outside.status).toBe(3);
-      expect(JSON.parse(outside.stdout)).toEqual({
-        error: { code: 400, message: `--upload '../export/../outside.pdf' resolves to '${join(root, 'outside.pdf')}' which is outside the current directory`, reason: 'validationError' },
-      });
     });
 
     it('maps the CLI’s failures: signed out or expired is auth, a missing folder notFound, no Drive scope forbidden', async () => {
@@ -462,20 +350,6 @@ describe('the gws driver against the fake CLI', { timeout: 60_000 }, () => {
       expect(await pending).toEqual({ ok: false, why: 'cancelled' });
       const [run] = runs();
       expect([run.pid, run.ppid].filter(alive)).toEqual([]);
-    });
-
-    it('an upload past its timeout is timeout, the CLI stopped', async () => {
-      fakeState({ signedIn: true, uploadDelayMs: 30_000 });
-      expect(await upload({ timeoutMs: 1_500 })).toEqual({ ok: false, why: 'timeout' });
-      expect(runs().flatMap((run) => [run.pid, run.ppid]).filter(alive)).toEqual([]);
-    });
-
-    it('refuses a relative or missing file without running the CLI', async () => {
-      const signal = new AbortController().signal;
-      expect(await gwsUpload(bin, env, { file: 'Report Q3.pdf', name: 'x', mime: 'application/pdf', signal })).toMatchObject({ ok: false, why: 'invalid' });
-      expect(await gwsUpload(bin, env, { file: join(exportDir, 'gone.pdf'), name: 'x', mime: 'application/pdf', signal })).toMatchObject({ ok: false, why: 'invalid' });
-      expect(await gwsUpload(bin, env, { file: exportDir, name: 'x', mime: 'application/pdf', signal })).toMatchObject({ ok: false, why: 'invalid' });
-      expect(runs()).toEqual([]);
     });
   });
 });

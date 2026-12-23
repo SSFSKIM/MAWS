@@ -2,20 +2,19 @@
 // endpoint.md): `out/main/mawsd.js` under plain Node on scratch profiles (a scratch HOME and SMINOS_HOME each), against
 // desk-hub's Worker in Miniflare on loopback (test/endpoint/miniflare-hub.ts). A daemon enrolls with its code on stdin,
 // `keys --json` shows it listed, a test device opens a channel over the hub's multiplex and over the direct listener,
-// `mawsd restart` closes both with `restart`, and the device resumes by cursor on the daemon that comes back. The O6 scene
-// beside it: two private daemons on one machine, each enrolled, neither binding the direct listener, each with its own
-// state and key.
+// `mawsd restart` closes both with `restart`, and the device resumes by cursor on the daemon that comes back. Each
+// endpoint command by itself is test/endpoint/cli.test.ts's.
 //
 // The direct listener binds only tailnet addresses, which a test host may not have and must never offer: each daemon
 // is started with a preload (`fakeTailnet`) that gives it a one-address interface table, a tailnet-shaped address that
 // it listens on through 127.0.0.1. Nothing binds a real interface, so no firewall prompt is raised. Skipped without a
 // build, as the bundle guard is; class 1a builds first.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { connect, createServer, type AddressInfo } from 'node:net';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, signRecord, SIGNING_DOMAINS, type ByteDuplex, type Channel, type ChannelMessage, type Grant, type SignedOrgState } from 'org-protocol';
+import { base64urlEncode, generateSigningKey, keyId, memoryOrgView, type ByteDuplex, type Channel, type ChannelMessage, type SignedOrgState } from 'org-protocol';
 import { encodeEnrollmentCodeV2, type EnrollmentIssued, type EnrollmentKey, type MachineEndpoint } from 'desk-hub/protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
@@ -132,9 +131,9 @@ async function runDaemon(profile: string, env: NodeJS.ProcessEnv, nth = 1): Prom
 }
 
 /** The command line as a process; `input` on its stdin. */
-function cli(env: NodeJS.ProcessEnv, args: string[], input = '', cwd?: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
+function cli(env: NodeJS.ProcessEnv, args: string[], input = ''): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [MAWSD, ...args], { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [MAWSD, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (chunk: Buffer) => void (stdout += chunk.toString()));
@@ -157,7 +156,7 @@ async function endpointStatus(env: NodeJS.ProcessEnv): Promise<EndpointStatus> {
 }
 
 /** `name` enrolled on `profile`'s running daemon with its code on stdin, the member listing it as its app would. */
-async function enroll(profile: string, env: NodeJS.ProcessEnv, name: string): Promise<{ ref: string; stdout: string }> {
+async function enroll(profile: string, env: NodeJS.ProcessEnv, name: string): Promise<{ ref: string }> {
   const issued = (await (await hub.fetchAs(ADMIN, '/api/enrollments', { body: {} })).json()) as EnrollmentIssued;
   const code = encodeEnrollmentCodeV2({ hub: hub.url, token: issued.token, roots: [await keyId(a1.stepUp.pub)], recoveryPub: chain[0].state.root.recoveryPub, k: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) });
   const enrolling = cli(env, ['enroll', '--name', name, '--wait', '60', '--json'], `${code}\n`);
@@ -176,7 +175,7 @@ async function enroll(profile: string, env: NodeJS.ProcessEnv, name: string): Pr
   expect(JSON.parse(done.stdout)).toMatchObject({ enrollment: 'org-listed', name, org: ORG, ref: key.ref });
   // The code reached the daemon on stdin and over machine.sock alone: no log line holds it.
   expect(log(profile)).not.toContain(code);
-  return { ref: key.ref, stdout: done.stdout };
+  return { ref: key.ref };
 }
 
 // --- sminos and the device ---------------------------------------------------------------------------------------
@@ -336,74 +335,6 @@ describe.skipIf(!existsSync(MAWSD))('the built mawsd with its endpoint', () => {
     s.close();
     relay.close();
   });
-
-  it('runs every endpoint command through the command line, on a scratch profile', async () => {
-    const { profile, env } = newProfile('commands');
-    await runDaemon(profile, env);
-    const home = join(profile, 'home');
-    const run = async (args: string[], code = 0, input = '') => {
-      const answer = await cli(env, ['endpoint', ...args], input, home); // run from the scratch home, as a person's shell would
-      expect(answer.status, `${args.join(' ')}: ${answer.stdout}${answer.stderr}`).toBe(code);
-      return answer.stdout;
-    };
-    expect(JSON.parse(await run(['keys', '--json']))).toMatchObject({ enrollment: 'none' });
-    expect(await run(['legacy', 'status'])).toBe('none\n');
-    const { ref } = await enroll(profile, env, 'm10-commands');
-    const shown = JSON.parse(await run(['keys', '--json'])) as { enrollment: string; keyId: string };
-    expect(shown).toMatchObject({ enrollment: 'org-listed', ref });
-    expect(await run(['status'])).toMatch(/^enrollment: org-listed/);
-
-    // The policy, set and read back, as `sminos daemon policy` does it.
-    expect(JSON.parse(await run(['policy', '--read-only', 'on', '--ceiling', 'plan', '--json']))).toEqual({ read_only: true, ceiling: 'plan', source: 'set' });
-    expect(await run(['policy'])).toMatch(/read-only/);
-    expect(JSON.parse(await run(['policy', '--read-only', 'off', '--ceiling', 'settings', '--json']))).toEqual({ read_only: false, ceiling: 'settings', source: 'set' });
-
-    // A signed state delivered by hand (a revocation's path), from a file named relative to the caller's directory (the
-    // scratch home; the daemon runs in this suite's): the daemon reads the path the command line made absolute.
-    const next = await successor(chain[chain.length - 1], [a1]);
-    writeFileSync(join(home, 'state.json'), JSON.stringify(next), { mode: 0o600 });
-    expect(await run(['revoke', 'state.json'])).toBe(`adopted: the org state is at version ${next.state.version}\n`);
-    await publish(next);
-    // And one on stdin.
-    const after = await successor(next, [a1]);
-    expect(await run(['revoke', '-'], 0, JSON.stringify(after))).toBe(`adopted: the org state is at version ${after.state.version}\n`);
-    await publish(after);
-    // A grant the owner signs for the machine's key, on stdin.
-    const grant: Grant = { org: ORG, machine: ref, machineKey: shown.keyId, member: A, rights: ['shell'], version: 1, issued: new Date().toISOString() };
-    expect(await run(['grant', '-'], 0, JSON.stringify(await signRecord(SIGNING_DOMAINS.grant, grant, a1.stepUp.privateKey, a1.stepUp.pub)))).toBe(`kept: version 1 for member ${A}, shell\n`);
-    // The hub holds no phase-1 history for this machine: nothing to check, and the check says so.
-    await run(['attest-history', '--check', '--json']);
-
-    // Unenrolled on this machine alone, then nothing to retire.
-    expect(JSON.parse(await run(['unenroll', '--json']))).toMatchObject({ enrollment: 'none', destroyed: [shown.keyId] });
-    expect(JSON.parse(await run(['keys', '--json']))).toMatchObject({ enrollment: 'none', ref });
-    expect(JSON.parse(await run(['retire', '--json']))).toMatchObject({ kind: 'nothing' });
-  });
-
-  it('two private daemons on one machine (O6’s two profiles): each enrolled under its own key and state, neither binding the direct listener', async () => {
-    const port = await freePort();
-    const one = newProfile('first');
-    const two = newProfile('second');
-    const envs = [one, two].map(({ env }) => ({ ...env, MAWS_ENDPOINT_PORT: String(port) })); // no MAWS_ENDPOINT_DIRECT
-    await runDaemon(one.profile, envs[0]);
-    await runDaemon(two.profile, envs[1]);
-    const refs = [(await enroll(one.profile, envs[0], 'o6-first')).ref, (await enroll(two.profile, envs[1], 'o6-second')).ref];
-    expect(refs[0]).not.toBe(refs[1]);
-    const keys: string[] = [];
-    for (const [i, { profile }] of [one, two].entries()) {
-      // Listed and linked, with a tailnet address in sight: a private daemon still binds nothing.
-      await until(async () => (await endpointStatus(envs[i])).hub.connected, () => `hub link of ${profile}:\n${log(profile)}`);
-      expect(await endpointStatus(envs[i])).toMatchObject({ enrollment: 'org-listed', listener: { bound: false } });
-      expect(log(profile)).not.toContain('the direct listener is bound');
-      const stateDir = join(profile, 'mawsd', 'endpoint');
-      expect(statSync(stateDir).mode & 0o777).toBe(0o700);
-      expect(statSync(join(stateDir, 'machine-key.json')).mode & 0o777).toBe(0o600);
-      keys.push((JSON.parse((await cli(envs[i], ['keys', '--json'])).stdout) as { keyId: string }).keyId);
-    }
-    expect(keys[0]).not.toBe(keys[1]);
-    expect(readFileSync(join(one.profile, 'mawsd', 'endpoint', 'machine-key.json'), 'utf8')).not.toBe(readFileSync(join(two.profile, 'mawsd', 'endpoint', 'machine-key.json'), 'utf8'));
-    await expect(answers(port)).resolves.toBe(false);
-  });
 });
 
 function freePort(): Promise<number> {
@@ -414,12 +345,5 @@ function freePort(): Promise<number> {
       const { port } = server.address() as AddressInfo;
       server.close(() => done(port));
     });
-  });
-}
-
-function answers(port: number): Promise<boolean> {
-  return new Promise((done) => {
-    const socket = connect({ host: '127.0.0.1', port }, () => (socket.destroy(), done(true)));
-    socket.on('error', () => done(false));
   });
 }

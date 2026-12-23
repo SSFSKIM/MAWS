@@ -15,7 +15,7 @@
 // MAWS launch per form (uxwave-common-arrivals.mjs mawsLaunch; a fresh session, so no earlier expansion is in context),
 // whose first and only message is `/<form> now`. It ran when the wire replays the command (`<command-name>`), the
 // session's transcript holds the skill's body as a user row (the wire does not carry it) and the result is the codeword. Written: the journals fixtures/uxwave/<tag>-<form>.jsonl and the
-// record fixtures/uxwave/<tag>.ndjson; the scratch HOME is kept for the inventory read (uxwave-u11-skill-inventory.test.ts).
+// record fixtures/uxwave/<tag>.ndjson; the scratch HOME is kept, for a read of its inventory.
 import {mawsLaunch,turn,delay,BIN,ENGINE_VERSION,FIXTURES,textOf,rowsOf} from './uxwave-common-arrivals.mjs';
 import {redact} from '../../harness.mjs';
 import {execFileSync} from 'node:child_process';

@@ -32,7 +32,7 @@ import {
 import type { ClientId } from '@shared/ipc/client';
 import type { SshAddStatus } from '@shared/ipc/schema/ssh';
 import { sheetConfirmation } from '../device/step-up-sheet';
-import { createStateSigner, type Confirmation, type StepUpPrompt } from '../device/step-up';
+import { createStateSigner, type StepUpPrompt } from '../device/step-up';
 import { createEnrollment, type Enrollment } from '../org/enroll';
 import { createEnrollPort, type EnrollPort } from '../org/enroll-port';
 import { orgFiles } from '../org/files';
@@ -205,7 +205,6 @@ export type Harness = {
   dialogs: number;
   dialogAnswer: number;
   touchIds: StepUpPrompt[];
-  touchAnswer: Confirmation;
   /** Every status the run published, and the last one. */
   statuses: SshAddStatus[];
   logs: string[];
@@ -214,7 +213,6 @@ export type Harness = {
   members: { OWNER: string; BEA: string };
   online: boolean;
   links: Links;
-  linksFile: string;
   /** A successor of the hub's head signed by the admin's device, adopted here. */
   moveHead(edit: (s: OrgState) => void): Promise<void>;
   /** A successor of the hub's head that this Mac does not adopt: the hub is ahead of it. */
@@ -374,7 +372,6 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     dialogs: 0,
     dialogAnswer: 0,
     touchIds: [],
-    touchAnswer: { ok: true },
     statuses: [],
     logs: [],
     clock: { now: Date.parse('2026-12-01T12:00:00.000Z') },
@@ -382,7 +379,6 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     members: { OWNER: o.OWNER, BEA: o.BEA },
     online: true,
     links: openLinks({ file: linksFile, log: (line) => void h.logs.push(line) }),
-    linksFile,
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   } as unknown as Harness;
 
@@ -397,7 +393,7 @@ export async function harness(options: { machine?: Partial<Machine> } = {}): Pro
     },
     prompt: async (prompt) => {
       h.touchIds.push(prompt);
-      return h.touchAnswer;
+      return { ok: true };
     },
   });
   const stateSigner = await createStateSigner({ key: o.app.stepUp, confirm });

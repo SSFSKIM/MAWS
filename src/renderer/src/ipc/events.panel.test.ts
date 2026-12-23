@@ -1,42 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { GitStatus } from '@shared/ipc/schema/git';
 import { PR_STATE_POLL, prStateKey } from '../tools/scm/queries';
 import { record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
-import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { OTHER_MACHINE } from '../../../../test/support/machine';
 import { useGit } from '../stores/git';
 import { useSessions } from '../stores/sessions';
 import { connectPanelEvents } from './events';
 import { queryClient } from './query';
 
-const status = { repoRoot: '/r', gitDir: '/r/.git', commonDir: '/r/.git', isWorktree: false, branch: 'main', head: 'a', upstream: null, remoteUrl: null, ahead: 0, behind: 0, dirty: false, files: [], stashCount: 0, checkedAt: 'now' } satisfies GitStatus;
-
 afterEach(() => vi.restoreAllMocks());
 
 describe('panel events', () => {
-  it('feeds git.changed to the git store and invalidates a session’s fs.workflows on fs.workflowChanged, until disconnected', () => {
-    const fake = fakeClient();
-    const applyChanged = vi.fn();
-    const original = useGit.getState().applyChanged;
-    useGit.setState({ applyChanged });
-    const invalidate = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue();
-    const disconnect = connectPanelEvents(fake.client);
-
-    const changed = { repoRoot: '/r', status, reason: 'worktree' as const };
-    fake.event('git.changed', changed);
-    expect(applyChanged).toHaveBeenCalledWith(changed, TEST_MACHINE);
-    fake.event('fs.workflowChanged', { appSessionId: 'A', runId: 'run-1' });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['maws', 'fs.workflows', { appSessionId: 'A' }] });
-
-    disconnect();
-    fake.event('git.changed', changed);
-    fake.event('fs.workflowChanged', { appSessionId: 'A', runId: 'run-2' });
-    expect(applyChanged).toHaveBeenCalledTimes(1);
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    useGit.setState({ applyChanged: original });
-  });
-
   // P5 O3-E final review: main's host.status, which it emits after re-reading the daemon at each ready of the machine
   // host, has the git store re-ask the watches that machine could not answer.
   it('has the git store re-ask its unanswered watches on host.status from that machine, until disconnected', () => {

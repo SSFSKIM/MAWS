@@ -17,7 +17,7 @@ export interface HostConfigureDeps {
 }
 
 // The idle time to push: the e2e seam, else the setting in minutes (null: never).
-export function idleExitMsOf(settings: Pick<MachineSettings, 'supervisor'>, env: Record<string, string | undefined>): number | null {
+function idleExitMsOf(settings: Pick<MachineSettings, 'supervisor'>, env: Record<string, string | undefined>): number | null {
   const seam = env.MAWS_E2E === '1' ? env.MAWS_E2E_SUPERVISOR_IDLE_MS : undefined;
   if (seam !== undefined) {
     const ms = Number(seam);

@@ -12,11 +12,12 @@ import type { StoreMachine } from '@shared/store-host/host';
 import { isDeferred, showsLater, type BoardRead, type BoardTask } from '@shared/task-board/model';
 import { taskKey } from '@shared/task-board/presses';
 import { BOARD_CLASSES, closedCompare, laterCompare, openCompare, taskFilter, type BoardClass, type BoardFilters, type BoardView } from '@shared/task-board/view';
-import type { BoardStub } from './parts';
+import { keyRef, type BoardStub } from './parts';
 
 /** What the view reads of a part. */
 export interface ViewPart {
   machine: StoreMachine | null;
+  home?: true; // `BoardPart.home`: its tasks are keyed by their ids alone
   board: BoardRead | null;
   closed: BoardRead | null;
   stubs: readonly BoardStub[];
@@ -76,7 +77,7 @@ function lowestSet(reads: readonly BoardRead[]): number | undefined {
 
 /** The list's three tabs, from the parts, the view, the search and the Mac filter (a ref, or null for every Mac). */
 export function listView(parts: readonly ViewPart[], view: BoardView, search: string, machine: string | null): ListView {
-  const keyOf = (index: number, id: string) => taskKey(parts[index]!.machine?.ref ?? null, id);
+  const keyOf = (index: number, id: string) => taskKey(keyRef(parts[index]!), id);
   const onMac = (index: number) => machine === null || parts[index]!.machine?.ref === machine;
   const rowsOf = (read: (part: ViewPart) => BoardRead | null, open: boolean): TaskRow[] =>
     parts.flatMap((part, index) => {

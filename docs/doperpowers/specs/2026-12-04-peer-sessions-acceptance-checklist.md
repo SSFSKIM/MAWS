@@ -105,7 +105,7 @@ Needs a VM whose sminos is 1.84.0 or later.
     changing for five minutes, it counts at most three. The watch half (a drill-in opened, then the panel collapsed) is
     pinned by `src/main/peers/peers.test.ts`.
 - The live wake cases (9's first half and 17's first half against a real sminos on a scratch home):
-  `test/live/peers-wake.live.test.ts`, run on a Mac by CI-opt.
+  `test/live/peers-wake.live.test.ts`, run on a Mac by CI-opt on 2026-12-06 (deleted since; git history has it).
 
 ## E. Proven by tests, not by hand
 

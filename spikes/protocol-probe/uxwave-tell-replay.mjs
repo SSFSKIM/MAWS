@@ -1,6 +1,6 @@
 // The direct tell's replay (docs/charter.md, Decision Log 2026-11-24): MAWS's engine host replaying the shipped mod's
 // probe of a running background child (fixtures/uxwave/uxwave-tell-builtin-live-bg.jsonl), for the replay transport and
-// the stub engine (src/engine-host/replay-transport.ts) that the e2e scene and src/engine-host/tell-replay.test.ts drive.
+// the stub engine (src/engine-host/replay-transport.ts) that the e2e scene drives (e2e/agent-tools.spec.ts).
 // Derived, not recorded: the probe's own writes the host never makes are left out (its initialize, which the host's
 // handshake prelude answers, its mcp_status polls, its answer to the child's permission request with that request and
 // the state frames around it, and its end_session), the notes go, and the stream is left open at its end (no exit row),

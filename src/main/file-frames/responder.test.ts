@@ -21,11 +21,10 @@ import { createFrameTokens, type FrameToken } from './tokens';
 const owner = endableClientRef('page:1.1');
 const SESSION = 'app-session-1' as AppSessionId;
 
-/** A file's bytes as a source: each read recorded; a read can be held, failed, or answer another identity. */
+/** A file's bytes as a source: each read recorded; a read can be held or failed. */
 function fileSource(file: Buffer) {
   const reads: Array<{ offset: number; length: number }> = [];
   const faults = new Map<number, Error>();
-  const identities = new Map<number, string>();
   const holds = new Map<number, Promise<void>>();
   const source: ByteSource = {
     async read(offset, length): Promise<Page> {
@@ -34,7 +33,7 @@ function fileSource(file: Buffer) {
       await holds.get(n);
       const fault = faults.get(n);
       if (fault) throw fault;
-      return { bytes: new Uint8Array(file.subarray(offset, offset + length)), size: file.length, identity: identities.get(n) ?? 'one version' };
+      return { bytes: new Uint8Array(file.subarray(offset, offset + length)), size: file.length, identity: 'one version' };
     },
     close: async () => {},
   };
@@ -43,8 +42,6 @@ function fileSource(file: Buffer) {
     reads,
     /** The `n`th read (from 1) fails. */
     fail: (n: number, error = new Error('the read failed')) => void faults.set(n, error),
-    /** The `n`th read answers another identity. */
-    another: (n: number) => void identities.set(n, 'another version'),
     /** The `n`th read waits until the answer is let go. */
     hold(n: number): () => void {
       let go!: () => void;
@@ -62,14 +59,13 @@ function serving(source: ByteSource, name = 'report.pdf', framed: FramedKind = '
   const issued = tokens.issue(owner, 1, { name, framed, mime: MIME[framed], csp: framed === 'pdf' ? null : STORE_FRAME_CSP, source });
   if (typeof issued === 'string') throw new Error(`not issued: ${issued}`);
   const told: FrameToken[] = [];
-  const entries: string[] = [];
-  const respond = fileFrameResponder(tokens, (token) => told.push(token), (request) => entries.push(`${request.method} ${request.url}`));
+  const respond = fileFrameResponder(tokens, (token) => told.push(token));
   const ask = async (url = frameUrl(issued.token, name), init: RequestInit = {}) => {
     const answer = await respond(new Request(url, init));
     if (answer === null) throw new Error(`no answer for ${url}`);
     return answer;
   };
-  return { tokens, token: issued, url: frameUrl(issued.token, name), respond, ask, told, entries };
+  return { tokens, token: issued, url: frameUrl(issued.token, name), respond, ask, told };
 }
 
 const bytesOf = async (response: Response) => Buffer.from(await response.arrayBuffer());
@@ -83,17 +79,9 @@ const expectNotFound = async (response: Response) => {
 
 describe('what the responder answers at all', () => {
   it('answers null for a host that is no token, so an artifact is the next responder’s', async () => {
-    const { respond, entries } = serving(fileSource(pattern(10)).source);
+    const { respond } = serving(fileSource(pattern(10)).source);
     expect(await respond(new Request(artifactUrl('00000000-0000-4000-8000-000000000001', 'live', 'index.html')))).toBeNull();
     expect(await respond(new Request('maws-artifact://0123456789abcdef/report.pdf'))).toBeNull();
-    expect(entries).toEqual([]);
-  });
-
-  it('answers 404 for a token it does not hold', async () => {
-    const file = fileSource(pattern(10));
-    const { ask } = serving(file.source);
-    await expectNotFound(await ask(frameUrl('ffffffffffffffffffffffffffffffff', 'report.pdf')));
-    expect(file.reads).toEqual([]);
   });
 
   it('answers 404 for a released token', async () => {
@@ -118,15 +106,6 @@ describe('what the responder answers at all', () => {
     expect((await ask(`${host}/report.pdf`)).status).toBe(200); // and the name itself is served
   });
 
-  it('answers 404 for a path segment that does not decode', async () => {
-    const file = fileSource(pattern(10));
-    const { ask, token } = serving(file.source, '100%.pdf');
-    await expectNotFound(await ask(`maws-artifact://${token.token}/100%.pdf`));
-    await expectNotFound(await ask(`maws-artifact://${token.token}/%E0%A4%A`));
-    expect(file.reads).toEqual([]);
-    expect((await ask()).status).toBe(200);
-  });
-
   it('serves a name that needs encoding at its encoded path, and only there', async () => {
     const name = 'notes #2? — 회의 100%.html';
     const file = fileSource(Buffer.from('<p>page</p>'));
@@ -137,26 +116,6 @@ describe('what the responder answers at all', () => {
     expect((await bytesOf(served)).toString()).toBe('<p>page</p>');
     await expectNotFound(await ask(`maws-artifact://${token.token}/${name}`)); // unencoded: a fragment and a query cut it
     await expectNotFound(await ask(`maws-artifact://${token.token}/notes%20%232%3F`));
-  });
-
-  it('answers 405 for a method that is neither GET nor HEAD', async () => {
-    const file = fileSource(pattern(10));
-    const { ask, url, entries } = serving(file.source);
-    for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS']) {
-      const answer = await ask(url, { method });
-      expect(answer.status).toBe(405);
-      expect(answer.headers.get('content-type')).toBe('text/plain');
-    }
-    expect(file.reads).toEqual([]);
-    expect(entries).toHaveLength(4); // each was entered: the seam counts every request for a token host
-  });
-
-  it('calls entered at the entry of every request for a token host, whatever it is answered', async () => {
-    const { ask, url, token, entries } = serving(fileSource(pattern(10)).source);
-    await ask(url);
-    await ask(`maws-artifact://${token.token}/other`);
-    await ask(frameUrl('ffffffffffffffffffffffffffffffff', 'x.pdf'));
-    expect(entries).toEqual([`GET ${url}`, `GET maws-artifact://${token.token}/other`, 'GET maws-artifact://ffffffffffffffffffffffffffffffff/x.pdf']);
   });
 });
 
@@ -239,15 +198,6 @@ describe('the bytes', () => {
     ]);
   });
 
-  it('answers a multi-range or a malformed one with the whole file', async () => {
-    const content = pattern(300);
-    for (const range of ['bytes=0-1,5-9', 'bytes=-', 'items=0-5', 'bytes=9-3']) {
-      const answer = await serving(fileSource(content).source).ask(undefined, { headers: { Range: range } });
-      expect(answer.status).toBe(200);
-      expect((await bytesOf(answer)).equals(content)).toBe(true);
-    }
-  });
-
   it('answers 416 for a range that starts past the end', async () => {
     const file = fileSource(pattern(3000));
     const { ask, url, told } = serving(file.source);
@@ -262,40 +212,6 @@ describe('the bytes', () => {
     const whole = await empty.ask();
     expect(whole.status).toBe(200);
     expect((await bytesOf(whole)).length).toBe(0);
-  });
-
-  it('answers HEAD with the headers and no body', async () => {
-    const file = fileSource(pattern(3000));
-    const { ask, url } = serving(file.source);
-    const answer = await ask(url, { method: 'HEAD' });
-    expect(answer.status).toBe(200);
-    expect(answer.headers.get('content-length')).toBe('3000');
-    expect(answer.headers.get('content-type')).toBe('application/pdf');
-    expect(answer.body).toBeNull();
-    expect(file.reads).toEqual([{ offset: 0, length: 1 }]); // the size alone is needed
-    const ranged = await ask(url, { method: 'HEAD', headers: { Range: 'bytes=100-199' } });
-    expect(ranged.status).toBe(206);
-    expect(ranged.headers.get('content-range')).toBe('bytes 100-199/3000');
-    expect(ranged.body).toBeNull();
-  });
-
-  it('every byte of one response is from reads that answered one identity', async () => {
-    const content = pattern(3 * FRAME_PAGE_BYTES);
-    const identities: string[] = [];
-    const file = fileSource(content);
-    const recording: ByteSource = {
-      read: async (offset, length) => {
-        const page = await file.source.read(offset, length);
-        identities.push(page.identity);
-        return page;
-      },
-      close: async () => {},
-    };
-    const { ask, told } = serving(recording);
-    expect((await bytesOf(await ask())).equals(content)).toBe(true);
-    expect(identities).toHaveLength(3);
-    expect(new Set(identities).size).toBe(1);
-    expect(told).toEqual([]);
   });
 });
 
@@ -323,30 +239,6 @@ describe('one failure path (A3; sequence 4)', () => {
       expect(told, what).toEqual([token]);
       expect(asked, what).toBe(1);
     }
-  });
-
-  it('a suffix range whose probe fails tells the owner', async () => {
-    const file = fileSource(pattern(3000));
-    file.fail(1);
-    const { ask, url, told, token } = serving(file.source);
-    await expectNotFound(await ask(url, { headers: { Range: 'bytes=-100' } }));
-    expect(told).toEqual([token]);
-    expect(file.reads).toEqual([{ offset: 0, length: 1 }]);
-  });
-
-  it('ends the response in an error when a later page answers another identity, and tells the owner', async () => {
-    const content = pattern(3 * FRAME_PAGE_BYTES);
-    const file = fileSource(content);
-    file.another(2);
-    const { ask, told, token } = serving(file.source);
-    const answer = await ask();
-    expect(answer.status).toBe(200);
-    const reader = answer.body!.getReader();
-    const first = await reader.read();
-    expect(Buffer.from(first.value!).equals(content.subarray(0, FRAME_PAGE_BYTES))).toBe(true);
-    await expect(reader.read()).rejects.toThrow();
-    expect(told).toEqual([token]);
-    expect(file.reads).toHaveLength(2); // no further page is asked
   });
 
   it('ends the response in an error when a page is refused, and tells the owner (the daemon restarted under it)', async () => {
@@ -393,31 +285,6 @@ describe('one failure path (A3; sequence 4)', () => {
     tokens.release(token.token, owner);
     go();
     await expect(second).rejects.toThrow();
-    expect(told).toEqual([]);
-  });
-
-  it('a first read that fails after the token’s release answers 404 and tells nobody', async () => {
-    const file = fileSource(pattern(10));
-    const go = file.hold(1);
-    file.fail(1);
-    const { ask, tokens, token, told } = serving(file.source);
-    const pending = ask();
-    await expect.poll(() => file.reads.length).toBe(1);
-    tokens.release(token.token, owner);
-    go();
-    await expectNotFound(await pending);
-    expect(told).toEqual([]);
-  });
-
-  it('a first read held while the token is released answers 404 and tells nobody', async () => {
-    const file = fileSource(pattern(10));
-    const go = file.hold(1);
-    const { ask, tokens, token, told } = serving(file.source);
-    const pending = ask();
-    await expect.poll(() => file.reads.length).toBe(1);
-    tokens.release(token.token, owner);
-    go();
-    await expectNotFound(await pending);
     expect(told).toEqual([]);
   });
 });

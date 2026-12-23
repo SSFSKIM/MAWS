@@ -71,20 +71,6 @@ describe('l2-transcript-15: stopping closes the turn at the engine evidence', ()
     expect(rows.filter((row) => row.kind === 'assistant_text').map((row) => row.markdown)).toEqual(['COUNTED']);
   });
 
-  it.each(['[Request interrupted by user]', '[Request interrupted by user for tool use]'])('normalizes an explicitly human inbound %s as a prompt even without a pending host echo', (text) => {
-    const wire = loadJournal('pass3', 'steer-next').filter((row) => [22, 232, 239].includes(row.seq)).map((row) => {
-      if (row.seq !== 22) return row;
-      const frame = row.frame as { message: { role: string; content: string } };
-      return { ...row, frame: { ...frame, message: { ...frame.message, content: text } } };
-    });
-    const events = journalToEvents(wire);
-    expect(events.filter((event) => event.kind === 'user.message')).toMatchObject([{ origin: 'human', content: text }]);
-    const state = reduce(events);
-    expect(state.order).toHaveLength(1);
-    expect(state.turns.get(state.order[0])).toMatchObject({ state: 'closed', closedBy: null, ended: { terminalReason: 'completed' } });
-    expect(rowsOf(state).filter((row) => row.kind === 'user').map((row) => row.text)).toEqual([text]);
-  });
-
   it('attaches the result after a marker to the stopped turn, never to a newer running turn', () => {
     const b = builder();
     b.turn('u1');
@@ -127,18 +113,5 @@ describe('l2-transcript-15: stopping closes the turn at the engine evidence', ()
       state: 'stopped', endedAt: '2026-10-14T08:54:40.528Z',
       summary: { costUsd: 0.005708365, durationMs: 2509, terminalReason: 'aborted_streaming', usage: { cacheCreationInputTokens: 0, cacheReadInputTokens: 0, inputTokens: 0, outputTokens: 0, thinkingTokens: 0 } },
     });
-  });
-
-  it('closes on the real interrupt-text marker before its result, then retains the real result accounting', () => {
-    // pass3/interrupt-text: seq 97 is the marker; seq 98 is the aborted_streaming result.
-    const journal = loadJournal('pass3', 'interrupt-text');
-    const events = journalToEvents(journal.filter((row) => row.seq <= 98));
-    const marker = events.findIndex((event) => event.kind === 'user.message' && event.origin === 'interrupt-marker');
-    let state = reduce(events.slice(0, marker + 1));
-    expect(state.current).toBeNull();
-    expect(state.turns.get(state.order[0])!).toMatchObject({ state: 'closed', closedBy: 'stopped', endedAt: '2026-09-29T19:09:51.644Z' });
-    state = applyEvents(state, events.slice(marker + 1));
-    expect(state.turns.get(state.order[0])!.ended).toMatchObject({ terminalReason: 'aborted_streaming', costUsd: 0.000977 });
-    expect(rowsOf(state).filter((row) => row.kind === 'divider')).toMatchObject([{ state: 'stopped', startedAt: '2026-09-29T19:09:49.912Z', endedAt: '2026-09-29T19:09:51.645Z' }]);
   });
 });

@@ -29,8 +29,8 @@ export const OTHER = 'https://other.test';
 const HOSTS = ['site.test', 'frames.test', 'other.test'];
 
 export type RigRequest = { host: string; method: string; path: string; headers: Record<string, string>; body: Buffer };
-/** An answer the rig makes itself, before the hub is asked. */
-export type OwnAnswer = { status: number; headers?: Record<string, string | string[]>; body?: string };
+/** An answer the rig makes itself. */
+type OwnAnswer = { status: number; headers?: Record<string, string | string[]>; body?: string };
 
 export type Rig = {
   /** Chromium's flags for the certificate and the hosts. */
@@ -39,13 +39,6 @@ export type Rig = {
   requests: RigRequest[];
   /** Whom Access signs the site's requests in as from now on; null for no one. */
   as(email: string | null): void;
-  /** Answers the requests `own` takes, before the hub is asked (a spec's own observation); null to stop. */
-  answer(own: ((request: RigRequest) => OwnAnswer | null) | null): void;
-  /** Hands the WebSocket upgrades `to` names, at the URL it answers, to the hub's Miniflare in place of the site's URL
-   * (a test endpoint for the bridge itself, `testSockets`); null to stop. */
-  upgradeTo(to: ((request: RigRequest) => string | null) | null): void;
-  /** The bridge's test endpoint (e2e/hub.ts): echoes, and closes with the code it is sent. */
-  testSockets: string;
   hub: RigHub['hub'];
   close(): Promise<void>;
 };
@@ -106,8 +99,6 @@ export async function startRig(): Promise<Rig> {
   const requests: RigRequest[] = [];
   // The org's admin: the member the rig signs Access's assertion for unless told.
   let identity: string | null = module.ADMIN;
-  let own: ((request: RigRequest) => OwnAnswer | null) | null = null;
-  let upgradeTo: ((request: RigRequest) => string | null) | null = null;
   const sockets = new Set<Duplex>();
 
   /** The headers the hub's Miniflare is handed for a request to `host`: the browser's, with Access's part played. */
@@ -127,8 +118,6 @@ export async function startRig(): Promise<Rig> {
     const host = (req.headers.host ?? '').replace(/:\d+$/, '');
     const request: RigRequest = { host, method: req.method ?? 'GET', path: req.url ?? '/', headers: headersOf(req), body: await bodyOf(req) };
     requests.push(request);
-    const mine = own?.(request) ?? null;
-    if (mine) return write(res, mine);
     if (host === 'other.test') return write(res, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' }, body: OTHER_PAGE });
     if (host !== 'site.test' && host !== 'frames.test') return write(res, { status: 421, body: 'not a host of the rig' });
     const response = (await hub.mf().dispatchFetch(`https://${host}${request.path}`, {
@@ -165,8 +154,7 @@ export async function startRig(): Promise<Rig> {
       if (host !== 'site.test') return socket.end('HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n');
       const headers = await forwarded(host, headersOf(req));
       headers.upgrade = 'websocket';
-      const target = upgradeTo?.(request) ?? `https://${host}${request.path}`;
-      const response = (await hub.mf().dispatchFetch(target, { headers })) as unknown as Response & {
+      const response = (await hub.mf().dispatchFetch(`https://${host}${request.path}`, { headers })) as unknown as Response & {
         webSocket: (WebSocket & { accept(): void }) | null;
       };
       const hubSide = response.webSocket;
@@ -212,9 +200,6 @@ export async function startRig(): Promise<Rig> {
     args: [`--ignore-certificate-errors-spki-list=${spki}`, `--host-resolver-rules=${HOSTS.map((host) => `MAP ${host}:443 127.0.0.1:${port}`).join(',')}`],
     requests,
     as: (email) => void (identity = email),
-    answer: (handler) => void (own = handler),
-    upgradeTo: (to) => void (upgradeTo = to),
-    testSockets: module.TEST_SOCKETS,
     hub,
     async close() {
       upgrades.close();

@@ -15,7 +15,7 @@ import { excludeUploads, removeFiles, rootOf, saveFiles, Unsafe, uploadId, uploa
 import type { GitRun } from '../git/runner';
 import type { PostResult } from './deliveries';
 
-export { EXCLUDE_LINE, excludeUploads, rootOf, SWEEP_AFTER_MS, Unsafe, UPLOADS, uploadId, type UploadRecords } from '../fs/upload-roots';
+export { EXCLUDE_LINE, excludeUploads, rootOf, SWEEP_AFTER_MS, Unsafe, UPLOADS, type UploadRecords } from '../fs/upload-roots';
 
 // DX6 `media`'s types, each with its stored extension.
 export const MEDIA_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'application/pdf': 'pdf' } as const;

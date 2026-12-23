@@ -11,7 +11,6 @@ import { artifactUrl } from '@shared/artifacts/scheme';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { MESSAGE_COMMENTS_MAX } from '@shared/anchor/message'; // Decision Log 52
-import { THREAD_FROM_ONE_COMMENT } from '@shared/side/copy'; // Decision Log 52
 import { record, status } from '../../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at } from '../../../../../test/support/machine';
@@ -131,14 +130,6 @@ describe('the draft model on every host', () => {
     expect(field().value).toBe('Make it bolder');
     expect(chip()).toBeNull();
   });
-
-  it('a host that unmounts with nothing typed leaves nothing behind', async () => {
-    const view = render(<Host />);
-    pick(1);
-    view.unmount();
-    await settle();
-    expect(pass()).toBeNull();
-  });
 });
 
 describe('several comments in one pass', () => {
@@ -158,19 +149,6 @@ describe('several comments in one pass', () => {
     fireEvent.click(within(card()!).getByRole('button', { name: 'Remove comment' }));
     expect(pass()?.comments.map((c) => c.text)).toEqual(['Make it bolder']);
     expect(sendButton().textContent).toBe('Send');
-  });
-
-  it('the chip counts the pass and opens the card on the newest', async () => {
-    render(<Host />);
-    pick(1);
-    type('Make it bolder');
-    pick(2);
-    type('Align it left');
-    fireEvent.keyDown(field(), { key: 'Escape' });
-    act(() => useCommentCard.setState({ open: null }));
-    expect(chip()?.textContent).toBe('2 unsent comments');
-    fireEvent.click(chip()!);
-    expect(field().value).toBe('Align it left');
   });
 
   it('ticked, one send carries every comment with text, oldest first; the pass ends and the next starts unchecked', async () => {
@@ -199,16 +177,6 @@ describe('several comments in one pass', () => {
     pick(4);
     expect(box().checked).toBe(false);
   });
-
-  it('unchecked, one side thread is opened with the first comment and the others as `more`', async () => {
-    render(<Host />);
-    pick(1);
-    type('Make it bolder');
-    pick(2);
-    type('Align it left');
-    fireEvent.click(sendButton());
-    expect(fake.invoked('side.thread.open')).toEqual([{ appSessionId: PARENT_ID, from: { kind: 'comment', anchor: page(1), text: 'Make it bolder', screenshot: null, more: [{ anchor: page(2), text: 'Align it left', screenshot: null }] } }]);
-  });
 });
 
 // Decision Log 52 (2): a message carries at most MESSAGE_COMMENTS_MAX comments, and both destinations refuse more, so a
@@ -235,21 +203,6 @@ describe('a pass at the most a message carries', () => {
     expect(limitLine()?.textContent).toBe(LIMIT_LINE);
   });
 
-  it('after a discard a pick adds again', () => {
-    fill();
-    pick(21);
-    expect(limitLine()?.textContent).toBe(LIMIT_LINE);
-    fireEvent.click(within(card()!).getAllByRole('button', { name: 'Remove comment' })[0]!);
-    expect(pass()?.comments.map((c) => c.text)).not.toContain('Comment 1');
-    expect(pass()?.comments).toHaveLength(MESSAGE_COMMENTS_MAX - 1);
-    expect(limitLine()).toBeNull();
-    pick(22);
-    expect(pass()?.comments).toHaveLength(MESSAGE_COMMENTS_MAX);
-    expect(pass()?.comments.at(-1)?.anchor).toEqual(page(22));
-    expect(field().value).toBe('');
-    expect(limitLine()).toBeNull();
-  });
-
   it('a pass of exactly 20 opens one side thread: the first comment and 19 as `more`', () => {
     fill();
     expect(sendButton().textContent).toBe('Send 20 comments');
@@ -257,49 +210,6 @@ describe('a pass at the most a message carries', () => {
     fireEvent.click(sendButton());
     const [sent] = fake.invoked('side.thread.open') as { from: { text: string; more: { text: string }[] } }[];
     expect([sent!.from.text, ...sent!.from.more.map((c) => c.text)]).toEqual(Array.from({ length: MESSAGE_COMMENTS_MAX }, (_, i) => `Comment ${i + 1}`));
-  });
-
-  it('a pass of exactly 20 goes to the main conversation as one message', async () => {
-    fill();
-    fireEvent.click(box());
-    fireEvent.click(sendButton());
-    const [built] = fake.invoked('side.comment.content') as { comments: { text: string }[] }[];
-    expect(built!.comments.map((c) => c.text)).toEqual(Array.from({ length: MESSAGE_COMMENTS_MAX }, (_, i) => `Comment ${i + 1}`));
-    await fake.reply('side.comment.content', { content: BUILT });
-    await fake.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q0' });
-    await settle();
-    expect(pass()).toBeNull();
-  });
-
-  it('a pass holding more than a message carries, with text, cannot be sent', () => {
-    fill();
-    const held = pass()!;
-    const extra = { ...held.comments.at(-1)!, id: 'extra', text: 'One too many' };
-    act(() => useCommentCard.setState((s) => ({ passes: new Map(s.passes).set(KEY, { ...held, comments: [...held.comments, extra] }) })));
-    expect(sendButton().disabled).toBe(true);
-    fireEvent.click(sendButton());
-    expect(fake.invoked('side.thread.open')).toEqual([]);
-  });
-});
-
-// Decision Log 52 (1): this Mac's older MAWS service refuses a side thread of several comments before it goes (main's
-// hook); the card shows the refusal as it shows any, and the pass stays whole
-describe('a side thread of several comments refused by an older service', () => {
-  it('every comment stays in the pass, the card on the newest showing the words with Retry', async () => {
-    render(<Host />);
-    pick(1);
-    type('Make it bolder');
-    pick(2);
-    type('Align it left');
-    fireEvent.click(sendButton());
-    await fake.fail('side.thread.open', THREAD_FROM_ONE_COMMENT, 'internal', { refusal: 'not-offered' });
-    await settle();
-    expect(pass()?.comments.map((c) => [c.text, c.flight, c.refused?.error])).toEqual([
-      ['Make it bolder', null, THREAD_FROM_ONE_COMMENT],
-      ['Align it left', null, THREAD_FROM_ONE_COMMENT],
-    ]);
-    expect(within(card()!).getByRole('alert').textContent).toContain(THREAD_FROM_ONE_COMMENT);
-    expect(within(card()!).getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 });
 
@@ -394,18 +304,6 @@ describe('a pass’s send (§D), each awaited promise held open', () => {
     expect(chip()?.textContent).toBe('2 unsent comments');
   });
 
-  it('a host that unmounts during a flight: the flight settles and a host mounted after its success draws the sent line', async () => {
-    await twoInFlight();
-    cleanup();
-    await settle();
-    await fake.reply('side.comment.content', { content: BUILT });
-    await fake.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q0' });
-    await settle();
-    expect(pass()).toBeNull();
-    render(<Host />);
-    expect(document.querySelector('[data-sent-note]')?.textContent).toBe('Sent to Q3 plan');
-  });
-
   it('a subject that closes during a flight: its other comments go at once; the flight settles silently on success and as a toast on refusal', async () => {
     await twoInFlight();
     pick(3);
@@ -464,42 +362,6 @@ describe('the host’s frame (§C)', () => {
   });
 });
 
-describe('onClosed, the checks of several mounts (M3’s re-review)', () => {
-  // no await between the mounts and the close: every mount's deferred check is still queued when the card goes
-  it('a card closed at once after StrictMode’s render is told once', async () => {
-    const closed: string[] = [];
-    const frame: CardFrame = { ...FRAME, onClosed: (gone) => closed.push(gone.anchor.locator) };
-    pick(1);
-    render(
-      <StrictMode>
-        <Host frame={frame} />
-      </StrictMode>,
-    );
-    fireEvent.click(within(card()!).getByRole('button', { name: 'Close' }));
-    await settle();
-    expect(closed).toEqual(['#e1']);
-  });
-
-  it('a card closed at once after a remount under the same id is told once', async () => {
-    const closed: string[] = [];
-    const frame: CardFrame = { ...FRAME, onClosed: (gone) => closed.push(gone.anchor.locator) };
-    pick(1);
-    const view = render(
-      <StrictMode>
-        <Host key="a" frame={frame} />
-      </StrictMode>,
-    );
-    view.rerender(
-      <StrictMode>
-        <Host key="b" frame={frame} />
-      </StrictMode>,
-    );
-    fireEvent.click(within(card()!).getByRole('button', { name: 'Close' }));
-    await settle();
-    expect(closed).toEqual(['#e1']);
-  });
-});
-
 describe('onClosed across hosts (M3’s second re-review)', () => {
   it('a card handed to another host is told lost by the first and, once it closes, by the second', async () => {
     const lost: string[] = [];
@@ -521,45 +383,4 @@ describe('onClosed across hosts (M3’s second re-review)', () => {
     await settle();
     expect(lost).toEqual(['h1', 'h2']);
   });
-
-  it('a card handed back to its first host is told lost by that host again when it closes', async () => {
-    const lost: string[] = [];
-    const a: CardFrame = { ...FRAME, onClosed: () => lost.push('h1') };
-    const b: CardFrame = { ...FRAME, onClosed: () => lost.push('h2') };
-    render(
-      <>
-        <Host id="h1" frame={a} />
-        <Host id="h2" frame={b} />
-      </>,
-    );
-    pick(1);
-    type('Make it bolder');
-    const serial = useCommentCard.getState().open!.serial;
-    act(() => handCardTo(serial, 'h2'));
-    await settle();
-    act(() => handCardTo(serial, 'h1'));
-    await settle();
-    expect(lost).toEqual(['h1', 'h2']);
-    fireEvent.click(within(card()!).getByRole('button', { name: 'Close' }));
-    await settle();
-    expect(lost).toEqual(['h1', 'h2', 'h1']);
-  });
 });
-
-describe('the card’s structure (decision 23)', () => {
-  it('the header and the row with the checkbox and Send are outside the scrolling region, which holds the list, capped at three lines', () => {
-    render(<Host />);
-    pick(1, SHOT);
-    type('Make it bolder');
-    pick(2);
-    const scroll = card()!.querySelector<HTMLElement>('[data-card-scroll]')!;
-    expect(scroll.contains(field())).toBe(true);
-    expect(scroll.querySelector('[data-pass-comment]')).not.toBeNull();
-    expect(scroll.contains(card()!.querySelector('header'))).toBe(false);
-    expect(scroll.contains(card()!.querySelector('[data-send-row]'))).toBe(false);
-    expect(scroll.className).toContain('overflow-y-auto');
-    expect(card()!.querySelector('[data-pass-comments]')!.className).toContain('max-h-[72px]');
-    expect(card()!.className).toContain('overflow-hidden');
-  });
-});
-

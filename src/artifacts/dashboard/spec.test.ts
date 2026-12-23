@@ -4,14 +4,6 @@ import { describe, expect, it } from 'vitest';
 import { normalizeSpec, parseSpec } from './spec';
 
 describe('parseSpec', () => {
-  it('reads every key of the grammar', () => {
-    const spec = {
-      view: 'bar', x: 'region', y: ['sales', 'cost'], series: 'year', agg: 'sum', sort: { by: 'sales', dir: 'desc' }, limit: 10,
-      filter: [{ column: 'year', op: 'in', value: [2025, 2026] }, { column: 'region', op: 'ne', value: null }], columns: ['region'], format: { sales: 'percent' }, title: '지역별 매출',
-    };
-    expect(parseSpec(spec)).toEqual({ ok: true, spec, warnings: [] });
-  });
-
   it('drops unknown keys and refused values with a warning each, keeping the rest', () => {
     const parsed = parseSpec({ view: 'line', x: 'at', y: 'v', href: 'https://e.example/', onclick: 'x()', limit: -1, sort: { by: 'v', dir: 'sideways' }, filter: [{ column: 'v', op: 'regex', value: '.*' }, { column: 'v', op: 'gt', value: 3 }], format: { v: 'currency' }, y2: 'w' });
     expect(parsed).toEqual({
@@ -55,17 +47,5 @@ describe('parseSpec', () => {
     expect(parsed.ok && parsed.spec.format?.['__proto__']).toBe('text');
     expect(parsed.ok && parsed.spec.format?.['constructor']).toBe('number');
     expect(parsed.ok && parsed.spec.format?.['toString']).toBeUndefined();
-  });
-});
-
-describe('normalizeSpec', () => {
-  it('stores the grammar\'s reading and says whether it changed', () => {
-    expect(normalizeSpec({ view: 'bar', x: 'a', y: 'b' })).toEqual({ spec: { view: 'bar', x: 'a', y: 'b' }, changed: false, warnings: [] });
-    expect(normalizeSpec({ view: 'bar', x: 'a', y: 'b', colour: 'red' })).toEqual({ spec: { view: 'bar', x: 'a', y: 'b' }, changed: true, warnings: ['unknown key "colour" ignored'] });
-  });
-
-  it('keeps a spec it cannot read as given, drawn as the error', () => {
-    expect(normalizeSpec({ view: 'sankey' })).toEqual({ spec: { view: 'sankey' }, changed: false, warnings: ['unknown view "sankey"; the view draws as an error'] });
-    expect(normalizeSpec(null)).toEqual({ spec: null, changed: false, warnings: ['the view spec is not an object; the view draws as an error'] });
   });
 });

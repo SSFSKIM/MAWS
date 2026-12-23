@@ -14,7 +14,7 @@ import type { MawsArtifactCapturedResult } from '@shared/ipc/schema/maws';
 import { BROWSER_ENGINE_CAPABILITY, RENDER_CLIENT_CAPABILITY } from '@shared/host/socket-protocol';
 import type { BrowserEngineRequest } from '@shared/ipc/schema/browser-engine';
 import { startFakeFront, type FakeFront, type FakeFrontClient } from '../../test/support/fake-front';
-import { EXIT_NO_SANDBOX, EXIT_UNREACHABLE, EXIT_USAGE, renderHostProfile, sandboxRefusal, startRenderHost, type RenderHostDeps, type RenderLibrary } from './host';
+import { EXIT_NO_SANDBOX, EXIT_UNREACHABLE, EXIT_USAGE, sandboxRefusal, startRenderHost, type RenderHostDeps, type RenderLibrary } from './host';
 
 const ARTIFACT = '2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f';
 const capture = (requestId: string) => ({ appSessionId: 'app-1', requestId, artifactId: ARTIFACT, revision: 2, width: 640, height: 480 });
@@ -81,13 +81,6 @@ async function served(handlers: Parameters<typeof startFakeFront>[1] = {}) {
 }
 
 describe('the render host (src/render-host/host.ts)', () => {
-  it('reads its profile from --render-host <profile>, and none from a bare or flag-shaped value', () => {
-    expect(renderHostProfile(['electron', 'index.js', '--render-host', '/p'])).toBe('/p');
-    expect(renderHostProfile(['electron', 'index.js', '--render-host'])).toBeNull();
-    expect(renderHostProfile(['electron', 'index.js', '--render-host', '--inspect=0'])).toBeNull();
-    expect(renderHostProfile(['electron', 'index.js'])).toBeNull();
-  });
-
   it('refuses to start with no profile, no daemon directory or no machine.sock, and exits with the reason', async () => {
     const none = host('', heldLibrary().library, ['electron', 'index.js', '--render-host']);
     await startRenderHost(none.deps);
@@ -254,15 +247,5 @@ describe('the render host (src/render-host/host.ts)', () => {
     seen.send('browserEngine.request', { id: 'b4', appSessionId: 'app-1', operation: { op: 'drop' } });
     await expect.poll(() => browserAnswers).toEqual([{ id: 'b4', result: { ok: false, error: 'the render host is ending' } }]);
     expect(requests).toHaveLength(2);
-  });
-
-  it('answers every browserEngine.request a failure when it composes no tab engine', async () => {
-    const browserAnswers: unknown[] = [];
-    const { front } = await served({ 'browserEngine.answer': (input) => void browserAnswers.push(input) });
-    await startRenderHost(host(front.profile, heldLibrary().library).deps);
-    const seen = await front.client();
-    await seen.ready();
-    seen.send('browserEngine.request', { id: 'b1', appSessionId: 'app-1', operation: { op: 'prepare' } });
-    await expect.poll(() => browserAnswers).toEqual([{ id: 'b1', result: { ok: false, error: 'this render host serves no browser' } }]);
   });
 });

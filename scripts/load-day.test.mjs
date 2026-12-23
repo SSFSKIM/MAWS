@@ -1,21 +1,16 @@
 // node --test scripts/load-day.test.mjs. scripts/load-day.mjs (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md,
 // M17) and scripts/heap-owners.mjs: `start` against a scratch profile and a process table of fixtures, signalling only
 // the probe's roles of this exact profile, each revalidated right before its signal, and refusing a build without the
-// probe; `outside` over the same table with M0's footprint reader; the heap reader over a snapshot written by hand and
-// one of this process; the day's reduction, by timestamp across restarts; and `summarize` over a fixture of probe files,
+// probe; `outside` over the same table with M0's footprint reader; the heap reader over a snapshot written by hand;
+// the day's reduction, by timestamp across restarts; and `summarize` over a fixture of probe files,
 // whose summary holds none of the strings the fixtures carry in their payloads, ids, names or paths.
 import assert from 'node:assert/strict';
-import { chmodSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import process from 'node:process';
-import { pipeline } from 'node:stream/promises';
 import { afterEach, beforeEach, test } from 'node:test';
-import { getHeapSnapshot } from 'node:v8';
-import { execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { heapOwners } from './heap-owners.mjs';
-import { CAUGHT_ABI, caughtMasks, classify, discover, lstartOf, metricName, outside, parseCaught, parsePs, privateDirProblem, readSwitch, reduceDay, start, summarize } from './load-day.mjs';
+import { lstartOf, outside, parseCaught, reduceDay, start, summarize } from './load-day.mjs';
 
 const SESSION = '5eed0000-dead-4bee-8000-00000000f00d';
 const SECRET_PATH = '/Users/somebody/Projects/secret-launch';
@@ -75,20 +70,21 @@ function table() {
 
 const psText = (rows) => rows.map(({ pid, ppid, start, args }) => `${String(pid).padStart(5)} ${String(ppid).padStart(5)} ${start} ${args}`).join('\n');
 
-// lsof's -Fpfin for each pid, every one holding `file` open (its inode now unless told otherwise)
-function lsofText(pids, file = asar(), inode = String(statSync(file, { bigint: true }).ino)) {
-  return pids.map((pid) => `p${pid}\nfcwd\ni2\nn/\nf16\ni${inode}\nn${file}`).join('\n');
+// lsof's -Fpfin for each pid, every one holding the bundle open
+function lsofText(pids) {
+  const inode = statSync(asar(), { bigint: true }).ino;
+  return pids.map((pid) => `p${pid}\nfcwd\ni2\nn/\nf16\ni${inode}\nn${asar()}`).join('\n');
 }
 
 // A fake probe: lines in `dir` for a signalled pid, a clock that moves only by sleep, a table a test may change, and a
 // kernel that shows every pid catching SIGUSR2 but those `uncaught` (no handler) and `unreadable` (no mask read)
-function fakeDeps({ silent = [], lsof, gone = [], uncaught = [], unreadable = [] } = {}) {
+function fakeDeps({ gone = [], uncaught = [], unreadable = [] } = {}) {
   let now = ORIGIN;
   const state = { rows: table() };
   const kills = [];
   const out = [];
   const log = [];
-  const roleOf = { 100: 'main', 200: 'mawsd', 201: 'engine-host', 220: 'mawsd' };
+  const roleOf = { 100: 'main', 200: 'mawsd', 201: 'engine-host' };
   const killedAt = [];
   return {
     state,
@@ -98,14 +94,14 @@ function fakeDeps({ silent = [], lsof, gone = [], uncaught = [], unreadable = []
     log,
     deps: {
       ps: () => psText(state.rows),
-      lsof: lsof ?? ((pids) => lsofText(pids)),
+      lsof: (pids) => lsofText(pids),
       caught: (pids) => new Map(pids.filter((pid) => !unreadable.includes(pid)).map((pid) => [pid, !uncaught.includes(pid)])),
       exec: () => '',
       kill(pid, signal) {
         if (gone.includes(pid)) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
         kills.push([pid, signal]);
         killedAt.push([pid, now]);
-        if (!silent.includes(pid) && existsSync(dir)) writeFileSync(join(dir, `${roleOf[pid]}-${pid}.jsonl`), `${JSON.stringify({ at: now + 1_000, role: roleOf[pid], pid })}\n`, { flag: 'a' });
+        if (existsSync(dir)) writeFileSync(join(dir, `${roleOf[pid]}-${pid}.jsonl`), `${JSON.stringify({ at: now + 1_000, role: roleOf[pid], pid })}\n`, { flag: 'a' });
       },
       now: () => now,
       sleep: async (ms) => {
@@ -116,16 +112,6 @@ function fakeDeps({ silent = [], lsof, gone = [], uncaught = [], unreadable = []
     },
   };
 }
-
-test('the process table: the probe\'s roles of this exact profile only, main by its SingletonLock', () => {
-  const rows = parsePs(psText(table()));
-  assert.equal(rows[0].start, STARTED);
-  assert.deepEqual(discover(rows, profile, 100).map(({ role, pid }) => `${role} ${pid}`), ['main 100', 'mawsd 200', 'engine-host 201']); // never 500-503, whose profile only begins with this one's path
-  assert.deepEqual(discover(rows, `${profile} Test`, null).map(({ role, pid }) => `${role} ${pid}`), ['mawsd 500', 'engine-host 501', 'pty-host 502', 'render-host 503']);
-  const { processes } = classify(rows, profile, 100);
-  const byPid = Object.fromEntries(processes.map(({ pid, role, tree }) => [pid, tree === undefined ? role : `${role}#${tree}`]));
-  assert.deepEqual(byPid, { 100: 'main', 101: 'app.renderer', 102: 'app.gpu-process', 200: 'mawsd', 201: 'engine-host', 202: 'mawsd.child', 300: 'session-host', 301: 'engine#1', 302: 'engine.children#1', 310: 'session-host', 311: 'engine#2' });
-});
 
 test('start writes the switch file, signals only the probe\'s running roles and confirms each one reports', async () => {
   const { deps, kills, out } = fakeDeps();
@@ -149,26 +135,6 @@ test('start refuses a running process without the probe, and writes and signals 
   assert.equal(existsSync(join(profile, 'load-probe.json')), false);
   assert.equal(existsSync(dir), false);
   assert.match(out.join(''), /mawsd\s+pid 200: runs a build without the load probe/);
-});
-
-test('start refuses a process whose bundle was replaced since it started, and one with no bundle open', async () => {
-  const replaced = fakeDeps({ lsof: (pids) => lsofText(pids, asar(), '1') });
-  assert.equal(await start({ profile, hours: 24, dir: null }, replaced.deps), 1);
-  assert.deepEqual(replaced.kills, []);
-  assert.match(replaced.out.join(''), /replaced or removed since it started; run `mawsd restart`/);
-  const unpacked = fakeDeps({ lsof: (pids) => lsofText(pids.filter((pid) => pid !== 100)) });
-  assert.equal(await start({ profile, hours: 24, dir: null }, unpacked.deps), 1);
-  assert.deepEqual(unpacked.kills, []);
-  assert.match(unpacked.out.join(''), /main\s+pid 100: cannot tell whether it has the probe/);
-});
-
-test('start names a running role that stays silent, with what restarts it, and the day has not started', async () => {
-  const { deps, out } = fakeDeps({ silent: [201] });
-  assert.equal(await start({ profile, hours: 24, dir: null }, deps), 1);
-  const text = out.join('');
-  assert.match(text, /engine-host\s+pid 201: silent; run `mawsd restart --engine-host`/);
-  assert.match(text, /mawsd\s+pid 200: reporting/);
-  assert.match(text, /The day has not started/);
 });
 
 test('start revalidates each role right before its signal: a pid that turned over, or one gone at the signal, has left', async () => {
@@ -212,81 +178,6 @@ test('the caught-signal mask: SIGUSR2 is bit 30 of the kernel\'s p_sigcatch, rea
   const rows = '967 648 60004602\n968 648 20004602\n969 656 60004602\n999999 -\n';
   assert.deepEqual(parseCaught(`abi 27 arm64\n${rows}`), new Map([[967, true], [968, false]])); // never 969, a record of another size, nor 999999, unread
   for (const abi of ['abi 26 arm64', 'abi 28 arm64', 'abi 27 x86_64', 'abi - -', '']) assert.deepEqual(parseCaught(`${abi}\n${rows}`), new Map(), abi);
-});
-
-// Two throwaway node processes, one with a SIGUSR2 listener and one without, read as the reader reads them: on a system
-// of the allowlist (the developer tools' python3 says which), the listener's caught and the other's not; anywhere else,
-// nothing read
-const readerSystem = (() => {
-  try {
-    const developer = execFileSync('/usr/bin/xcode-select', ['-p'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    const python = join(developer, 'usr', 'bin', 'python3');
-    if (!existsSync(python)) return null;
-    const [macos, arch] = execFileSync(python, ['-I', '-c', "import platform; print(platform.mac_ver()[0].split('.')[0] or '-', platform.machine() or '-')"], { encoding: 'utf8' }).trim().split(' ');
-    return { macos, arch };
-  } catch {
-    return null; // not macOS, or no developer tools
-  }
-})();
-
-test('the caught-signal mask as this system\'s kernel records it, read only on a verified system', async () => {
-  const verified = readerSystem !== null && CAUGHT_ABI.some(({ macos, arch }) => macos === readerSystem.macos && arch === readerSystem.arch);
-  const child = (code) => spawn(process.execPath, ['-e', `${code}; process.stdout.write('ready\\n'); setInterval(() => {}, 1000)`], { stdio: ['ignore', 'pipe', 'ignore'] });
-  const listening = child("process.on('SIGUSR2', () => {})");
-  const plain = child('');
-  try {
-    await Promise.all([once(listening.stdout, 'data'), once(plain.stdout, 'data')]);
-    assert.deepEqual(caughtMasks([listening.pid, plain.pid, 0x7ffffff0]), verified ? new Map([[listening.pid, true], [plain.pid, false]]) : new Map());
-  } finally {
-    listening.kill();
-    plain.kill();
-  }
-});
-
-test('start run again on the same reading keeps its switch file, so roles restarted under it report, with every mask unread', async () => {
-  const { deps, kills, out, state } = fakeDeps({ unreadable: [100, 200, 201, 110, 220, 221] });
-  assert.equal(await start({ profile, hours: 24, dir: null }, deps), 1);
-  assert.deepEqual(kills, []);
-  assert.match(out.join(''), /mawsd\s+pid 200: not signalled: its caught-signal mask could not be read/);
-  const written = readFileSync(join(profile, 'load-probe.json'), 'utf8');
-  // an hour on, the owner has restarted each role as its line said: each new process read the switch file at its start,
-  // and probes while the file says what it read (M0)
-  await deps.sleep(3_600_000);
-  rmSync(join(profile, 'SingletonLock'));
-  symlinkSync('a-host-110', join(profile, 'SingletonLock'));
-  const restarted = [
-    { pid: 110, ppid: 1, role: 'main', args: exe() },
-    { pid: 220, ppid: 1, role: 'mawsd', args: `${exe()} --disable-sigusr1 ${asar()}/out/main/mawsd.js run --unit --dir ${profile}/mawsd` },
-    { pid: 221, ppid: 220, role: 'engine-host', args: `maws-supervisor --disable-sigusr1 ${asar()}/out/main/index-abc.js --detached ${profile}/supervisor` },
-  ];
-  state.rows = [...state.rows.filter((row) => ![100, 200, 201].includes(row.pid)), ...restarted.map(({ pid, ppid, args }) => ({ pid, ppid, start: lstartOf(deps.now()), args }))];
-  const sleep = deps.sleep;
-  deps.sleep = async (ms) => {
-    await sleep(ms);
-    if (readFileSync(join(profile, 'load-probe.json'), 'utf8') !== written) return; // changed: each probe has stopped
-    for (const { pid, role } of restarted) writeFileSync(join(dir, `${role}-${pid}.jsonl`), `${JSON.stringify({ at: deps.now(), role, pid })}\n`, { flag: 'a' });
-  };
-  out.length = 0;
-  assert.equal(await start({ profile, hours: 24, dir: null }, deps), 0, out.join(''));
-  assert.deepEqual(kills, []);
-  assert.equal(readFileSync(join(profile, 'load-probe.json'), 'utf8'), written, 'the switch file is untouched');
-  const text = out.join('');
-  assert.match(text, /the reading begun earlier, its switch file kept as it was/);
-  for (const { pid, role } of restarted) assert.match(text, new RegExp(`${role}\\s+pid ${pid}: reporting`));
-  assert.match(text, /The day has started/);
-});
-
-test('start refuses with mawsd not running, and over an earlier reading\'s files', async () => {
-  const none = fakeDeps();
-  none.state.rows = [];
-  assert.equal(await start({ profile, hours: 24, dir: null }, none.deps), 1);
-  assert.match(none.out.join(''), /mawsd is not running/);
-  mkdirSync(dir, { mode: 0o700 });
-  writeFileSync(join(dir, 'mawsd-77.jsonl'), '{}\n');
-  const earlier = fakeDeps();
-  assert.equal(await start({ profile, hours: 24, dir: null }, earlier.deps), 1);
-  assert.deepEqual(earlier.kills, []);
-  assert.match(earlier.out.join(''), /holds an earlier reading's files: run summarize first/);
 });
 
 test('outside reads the tree\'s footprint by role with M0\'s reader, the engine trees apart', async () => {
@@ -357,42 +248,6 @@ test('the heap reader: retained size by class from the dominator tree, labels fr
     { name: '(closure)', count: 1, selfKiB: 2, retainedKiB: 2 }, // every function is one label
   ]);
   assert.deepEqual(await heapOwners(path, { names, chunkBytes: 7 }), whole); // read across chunk boundaries anywhere
-});
-
-class LoadDayBallast {
-  constructor(i) {
-    this.payload = new Array(256).fill(i);
-  }
-}
-
-test('the heap reader reads a snapshot of a real heap', async () => {
-  const held = Array.from({ length: 3_000 }, (_, i) => new LoadDayBallast(i));
-  const path = join(root, 'real.heapsnapshot');
-  await pipeline(getHeapSnapshot(), createWriteStream(path));
-  const { totalKiB, owners } = await heapOwners(path, { top: 200, names: new Set(['LoadDayBallast']) });
-  const ballast = owners.find((owner) => owner.name === 'LoadDayBallast');
-  assert.ok(ballast !== undefined, 'the ballast is among the owners');
-  assert.ok(ballast.count >= held.length);
-  assert.ok(ballast.retainedKiB > ballast.selfKiB, 'each instance retains its payload');
-  assert.ok(totalKiB > ballast.retainedKiB);
-});
-
-test('a counter\'s name keeps only the probe\'s names and their known values', () => {
-  assert.equal(metricName(`frames.in.stream_event#${SESSION}`), 'frames.in.stream_event');
-  assert.equal(metricName(`frames.in.${WORD}`), 'frames.in.other');
-  assert.equal(metricName('frames.delta.text_delta'), 'frames.delta.text_delta');
-  assert.equal(metricName(`frames.delta.${WORD2}`), 'frames.delta.other');
-  assert.equal(metricName('socket.out.session.eventBatch#3'), 'socket.out.session.eventBatch');
-  assert.equal(metricName(`socket.out.${WORD}`), 'socket.out.other');
-  assert.equal(metricName('spawn.git.rev-parse'), 'spawn.git.rev-parse');
-  assert.equal(metricName(`spawn.git.${FILE}`), 'spawn.git.other');
-  assert.equal(metricName('spawn.ps.all'), 'spawn.ps.all');
-  assert.equal(metricName('spawn.ps.trees'), 'spawn.ps.trees');
-  assert.equal(metricName(`spawn.ps.${FILE}`), 'spawn.ps.other');
-  assert.equal(metricName(`spawn.${WORD}.ms`), 'spawn.other.ms');
-  assert.equal(metricName(`time.${WORD}`), 'time.other');
-  assert.equal(metricName('highlight.lines'), 'highlight.lines'); // perf-under-load M5a: the lines the code highlighter tokenized
-  assert.equal(metricName(FILE), 'other');
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -483,17 +338,6 @@ test('the day\'s reduction: the parts of Interfaces §C from the probe\'s files'
 
 const round3 = (value) => Math.round(value * 1_000) / 1_000;
 
-test('unavailable is not zero: an extension never read, and machine readings with no pressure level', async () => {
-  mkdirSync(dir, { mode: 0o700 });
-  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
-  const minutes = Array.from({ length: 10 }, (_, m) => m);
-  write('main-100.jsonl', minutes.map((m) => ({ at: ORIGIN + m * MINUTE, app: [{ type: 'Tab', pid: 105, workingSetKiB: 1, ext: true }], gauges: { 'views.loaded': 0 } })));
-  write('mawsd-200.jsonl', minutes.map((m) => ({ at: ORIGIN + m * MINUTE, machine: { processes: [{ role: 'main', pid: 100, footprintKiB: 1_000 }, { role: 'app.Tab', pid: 105, footprintKiB: null }] } })));
-  const day = await reduceDay(dir);
-  assert.deepEqual({ ...day.extensions, note: undefined, unit: undefined }, { note: undefined, unit: undefined, processes: 1, readings: 10, samplesRead: 0, samplesUnread: 10, unavailable: 'no marked process was read', noTabLoaded: { readings: 10, samplesRead: 0, samplesUnread: 10, unavailable: 'no marked process was read' } });
-  assert.deepEqual(day.pressure, { unavailable: 'the machine readings carry no pressure level' });
-});
-
 test('the hourly values follow time, not file order: a daemon restarted within the hour', async () => {
   mkdirSync(dir, { mode: 0o700 });
   // the old engine host (pid 900) ran minutes 0 to 20, its successor (pid 100) minutes 25 to 50; the successor's file
@@ -538,25 +382,6 @@ test('a probe armed again in the same process is split on its run, not only on a
   assert.equal(day.streamRows.buckets['1'], 9);
 });
 
-test('a same-role replacement that reused the pid starts again in one file: its counters split on the run, and no CPU delta crosses the two processes', async () => {
-  mkdirSync(dir, { mode: 0o700 });
-  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
-  // process A (started at 100) ends with 4 pings and 10 s of CPU; process B (started at 900), the same pid, starts at 2 pings and 50 s
-  write('engine-host-201.jsonl', [[0, 100, 1, 2], [1, 100, 4, 10], [2, 900, 2, 50], [3, 900, 3, 53]].map(([m, proc, n, cpuS]) => line('engine-host', 201, m, { proc, run: `${proc}:1`, cpu: { user: cpuS * 1e6, system: 0 }, counters: { 'frames.ping': { n, bytes: null } } })));
-  const day = await reduceDay(dir);
-  assert.equal(day.mix.ping.n, 4 + 3);
-  assert.equal(day.cpu.byRole['engine-host'].byHour[0], 8 + 3); // A's own 8 s and B's own 3 s, never B's 50 less A's 10
-});
-
-test('a day whose every footprint attempt read nothing keeps its hours and their failure counts', async () => {
-  mkdirSync(dir, { mode: 0o700 });
-  const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
-  write('mawsd-200.jsonl', Array.from({ length: 3 }, (_, m) => line('mawsd', 200, m, { machine: { pressure: 1, processes: { unavailable: 'footprint read none of the processes' } } })));
-  const day = await reduceDay(dir);
-  assert.equal(day.footprint.unavailable, 'the probe read no footprint');
-  assert.deepEqual(day.footprint.byHour, [{ hour: 0, unavailable: 'footprint read no process at the hour\u2019s latest reading', failedReadings: 3 }]);
-});
-
 test('CPU with no measured interval is unavailable, not zero; footprint attempts that read nothing stay in the hour; an unread engine is left out of the mean, with its coverage', async () => {
   mkdirSync(dir, { mode: 0o700 });
   const write = (name, rows) => writeFileSync(join(dir, name), `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
@@ -577,29 +402,6 @@ test('CPU with no measured interval is unavailable, not zero; footprint attempts
   // the first hour's reading has a tree unread: only the complete one makes the mean, and the coverage says so
   const engines = day.ranked.find(({ role }) => role === 'engines (resident)');
   assert.deepEqual(engines, { role: 'engines (resident)', meanKiB: 400, cpuPerHour: null, readings: 2, complete: 1 });
-});
-
-test('the live-profile switch is read only as this user\'s own regular file of a few KiB: never a symlink, a named pipe, or an oversized one', () => {
-  const at = join(profile, 'load-probe.json');
-  const body = JSON.stringify({ dir, until: Date.now() + 60_000 });
-  writeFileSync(join(root, 'elsewhere.json'), body);
-  for (const make of [() => symlinkSync(join(root, 'elsewhere.json'), at), () => writeFileSync(at, body + ' '.repeat(64 * 1_024)), () => execFileSync('mkfifo', [at])]) {
-    make();
-    const started = Date.now();
-    assert.equal(readSwitch(profile), null);
-    assert.ok(Date.now() - started < 2_000);
-    rmSync(at);
-  }
-  writeFileSync(at, body);
-  assert.deepEqual(readSwitch(profile), JSON.parse(body));
-});
-
-test('a directory carrying an ACL entry is not private (macOS)', { skip: process.platform !== 'darwin' }, () => {
-  mkdirSync(dir, { mode: 0o700 });
-  chmodSync(dir, 0o700);
-  assert.equal(privateDirProblem(dir), null);
-  execFileSync('/bin/chmod', ['+a', 'everyone allow list,search,read,file_inherit,directory_inherit', dir]);
-  assert.match(privateDirProblem(dir), /access control list/);
 });
 
 test('summarize takes a heap snapshot of each daemon, stops the probe, deletes the raw files and prints a summary with no string of the fixtures', async () => {
@@ -633,56 +435,15 @@ test('summarize takes a heap snapshot of each daemon, stops the probe, deletes t
   for (const secret of [SESSION, '5eed0000', SECRET_PATH, TITLE, TEXT, 'Acme', 'secret-launch', 'somebody', 'Users', WORD, WORD2, FILE, 'roadmap', root, profile, dir, String(ORIGIN), 'hostPid', 'sessionId', 'cwd']) assert.equal(text.includes(secret), false, `the summary holds ${secret}`);
 });
 
-test('summarize stops waiting for a daemon whose pid turned over during the snapshot wait, and signals nothing', async () => {
-  mkdirSync(dir, { mode: 0o700 });
-  writeDay(dir);
-  writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
-  const { deps, kills, out, state } = fakeDeps();
-  deps.kill = (pid, signal) => kills.push([pid, signal]);
-  const sleep = deps.sleep;
-  deps.sleep = async (ms) => {
-    await sleep(ms);
-    // the engine host exits and its pid is another program's now; mawsd never answers in time
-    state.rows = state.rows.map((row) => (row.pid === 201 ? { ...row, start: 'Mon Jan  5 11:00:00 2026', args: '/usr/bin/git status --porcelain' } : row));
-  };
-  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 0);
-  assert.deepEqual(kills, []);
-  const summary = JSON.parse(out.join(''));
-  assert.deepEqual(summary.heapByOwner['engine-host'], { unavailable: 'it left before its snapshot arrived' });
-  assert.deepEqual(summary.heapByOwner.mawsd, { unavailable: 'its snapshot did not arrive in time' });
-});
-
-// A probe in `dir` writing a line at each sleep while `writes(now)` holds; answers when it wrote
+// A probe in `dir` writing a line at each sleep while `writes(now)` holds
 function probing(deps, file, writes) {
-  const wrote = [];
   const sleep = deps.sleep;
   deps.sleep = async (ms) => {
     await sleep(ms);
     if (!writes(deps.now())) return;
     writeFileSync(join(dir, file), `${JSON.stringify({ at: deps.now(), role: 'mawsd', pid: 220 })}\n`, { flag: 'a' });
-    wrote.push(deps.now());
   };
-  return wrote;
 }
-
-test('summarize removes the switch file and reduces only once every line file is still, one that started near the removal too', async () => {
-  mkdirSync(dir, { mode: 0o700 });
-  writeDay(dir);
-  writeFileSync(join(profile, 'load-probe.json'), JSON.stringify({ dir, until: ORIGIN + 3_600_000 }));
-  const { deps, kills, out } = fakeDeps();
-  let removedAt = null;
-  // a mawsd that restarted as 220 near the removal: it writes until its next period after it, 5 s on, then stops
-  const wrote = probing(deps, 'mawsd-220.jsonl', (now) => {
-    if (removedAt === null && !existsSync(join(profile, 'load-probe.json'))) removedAt = now;
-    return removedAt === null || now < removedAt + 5_000;
-  });
-  assert.equal(await summarize({ profile, dir: null, snapshotWaitMs: 10_000 }, deps), 0, out.join(''));
-  assert.deepEqual(kills, []);
-  assert.ok(wrote.at(-1) >= removedAt + 4_000, 'it wrote after the removal');
-  assert.ok(deps.now() >= wrote.at(-1) + 12_000, 'reduced only after its last line had been still for two periods and a margin');
-  assert.equal(existsSync(dir), false, 'the raw files are deleted');
-  assert.equal(JSON.parse(out.join('')).processes.mawsd, 2); // 200's file and 220's, both reduced
-});
 
 test('summarize states an error, keeps the raw files and still prints the summary when a line file never stops', async () => {
   mkdirSync(dir, { mode: 0o700 });

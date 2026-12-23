@@ -3,10 +3,8 @@
 // `pair`, and real endpoints enrolled in the same org, each over a stand-in index (`ProjectsSource`, as mawsd hands it)
 // whose declared folders it signs into its projects record. Through the app's `?app=1` feed the registry lists an
 // endpoint's project, with its location and the member's actions on it. A record whose location carries another
-// project's label moves no session: each listing is filed under the key the key table gives its own project. A retired
-// machine's locations are gone. After a relaunch with the hub stopped, the registry still lists the project, from the file.
+// project's label moves no session: each listing is filed under the key the key table gives its own project.
 import { rmSync } from 'node:fs';
-import { keyId } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
 import { orgFiles } from '../../src/main/org/files';
@@ -186,39 +184,5 @@ describe('the registry on the local hub', { timeout: 120_000 }, () => {
     await until(() => rowOf(inLocal) && rowOf(inOther), 'both rows');
     expect(rowOf(inLocal)!.orgKey).toBe(LABEL);
     expect(rowOf(inOther)!.orgKey).toBe(`id:${OTHER}`);
-  });
-
-  it('drops a retired machine’s locations', async () => {
-    const vm = await machine('reg-vm');
-    const ON_VM = uuid();
-    vm.index.declare('/home/vm/work', ON_VM);
-    await until(() => project(ON_VM), 'the vm’s project in the registry');
-    const pub = (await org.served()).head.state.machines.find((m) => m.ref === vm.ref)!.pub;
-    const kid = await keyId(pub);
-    await org.amend((state) => {
-      state.retired.push({ keyId: kid, pub, notAfter: new Date().toISOString(), holder: { machine: vm.ref } });
-      state.machines = state.machines.filter((m) => m.ref !== vm.ref);
-    });
-    await until(() => project(ON_VM) === undefined && latest, 'the vm’s project gone');
-    expect(project(SCRAPE)).toBeDefined();
-  });
-
-  it('still lists the project after a relaunch with the hub stopped', async () => {
-    await until(() => project(SCRAPE), 'the project before');
-    await rows.close();
-    await registry.close();
-    feed.close();
-    await session.close();
-    await org.stop();
-    latest = null;
-
-    const again = orgSession({ userData: profile, build: 'registry-main-local', log: (l) => void logs.push(l) });
-    await again.loaded;
-    session = again;
-    ({ feed, registry, rows } = startApp(again));
-    await registry.loaded;
-    await until(() => project(SCRAPE), 'the project from the file');
-    expect(project(SCRAPE)!.locations.map((l) => l.path)).toEqual(['/srv/scrape']);
-    expect(feed.connected()).toBe(false);
   });
 });

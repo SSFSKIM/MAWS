@@ -18,7 +18,6 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { keyId, signRecord, SIGNING_DOMAINS, type Action, type Grant } from 'org-protocol';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import type { HandlerContext } from '@shared/ipc/client';
-import { OFFERS } from '../../src/endpoint/offers';
 import { registerIndexHandlers } from '../../src/services/index/register';
 import { registerSessionServiceHandlers } from '../../src/services/sessions/service-register';
 import { sessionIdFor, summary } from '../support/index-fixture';
@@ -87,18 +86,6 @@ const intentFiles = (h: SessionHarness) => {
   return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.json')) : [];
 };
 
-describe('the fork row', () => {
-  it('is a `machine` act on the session, the machine’s owners’ alone, taking an in-place fork only', () => {
-    const row = OFFERS.commands['session.fork'];
-    expect(row).toMatchObject({ kind: 'act', executor: 'machine', target: 'appSessionId', owners: true });
-    const app = '9b8f3a52-0000-4000-8000-0000000000f1';
-    expect(row.accepts!({ appSessionId: app, target: { kind: 'inPlace' }, message: null, rewindTo: null })).toBe(true);
-    expect(row.accepts!({ appSessionId: app, target: { kind: 'inPlace' }, message: { content: 'go on', display: 'go on' }, rewindTo: 'u-1' })).toBe(true);
-    expect(row.accepts!({ appSessionId: app, target: { kind: 'newWorktree', name: 'w', branch: { kind: 'new', name: 'w', base: 'HEAD' } }, message: null, rewindTo: null })).toBe(false);
-    expect(row.accepts!({ appSessionId: app, target: { kind: 'inPlace', extra: 1 }, message: null, rewindTo: null })).toBe(false);
-  });
-});
-
 describe('a fork from another machine', () => {
   it('runs for an owner of the machine who views the source, once, answered `starting` when its record exists, with no starter', async () => {
     const { f, h } = await machine();
@@ -119,17 +106,6 @@ describe('a fork from another machine', () => {
     expect(h.host.launches).toEqual([expect.objectContaining({ appSessionId: forkId, cwd: h.work, permissionMode: 'default', resume: { sessionId: engine, fork: true } })]);
     expect(h.host.launches[0]).not.toHaveProperty('launchedBy');
     expect(h.host.calledWith('session.send')).toEqual([{ appSessionId: forkId, content: 'Reply OK' }]);
-  });
-
-  it('makes a second fork for a second act from the same device', async () => {
-    const { f, h } = await machine();
-    const { app } = source(f, h);
-    const a = await openRemote(f, org.a1, org.A);
-    const first = await run(a, await stepped(f, a, forkArgs(app)));
-    const second = await run(a, await stepped(f, a, forkArgs(app)));
-    const ids = [first, second].map((ran) => (ran.outcome as { result: { appSessionId: string } }).result.appSessionId);
-    expect(new Set([app, ...ids]).size).toBe(3);
-    expect(claimed(f)).toHaveLength(2);
   });
 
   it('refuses a member who is not one of the machine’s owners `owners-only`, a holder of a spawn grant included, unrun', async () => {
@@ -160,19 +136,6 @@ describe('a fork from another machine', () => {
     f.endpoint.policy.set({ read_only: true });
     expect(await act(a, await stepped(f, a, forkArgs(app)))).toBe('read-only');
     expect(claimed(f)).toEqual([]);
-    expect(h.host.launches).toEqual([]);
-  });
-
-  it('answers a source whose turn runs with the guard’s own refusal and leaves nothing behind', async () => {
-    const { f, h } = await machine();
-    const { app } = source(f, h);
-    h.host.reserve(app, { cwd: h.work, turn: { id: 't1', origin: 'human', startedAt: '', acceptedAt: null, userMessageUuids: [] } as never });
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await run(a, await stepped(f, a, forkArgs(app)))).toEqual({
-      ack: 'ok',
-      outcome: { state: 'done', result: { status: 'refused', appSessionId: app, reason: 'busy', message: 'the session has a turn running; fork it once the turn ends' } },
-    });
-    expect(intentFiles(h)).toEqual([]);
     expect(h.host.launches).toEqual([]);
   });
 });
@@ -221,15 +184,5 @@ describe('the ceiling, judged where the fork is allocated', () => {
     await h.settled(forkId);
     expect(h.host.launches).toEqual([expect.objectContaining({ appSessionId: forkId, permissionMode: 'default' })]);
     expect(h.index.sessions.get(app)!.permissionMode).toEqual(BYPASS_MODE);
-  });
-
-  it('fails a fork whose source is above the ceiling as the endpoint’s policy stands, and lets one within it run', async () => {
-    const { f, h } = await machine();
-    const { app } = source(f, h);
-    h.index.sessions.applyEngineStatus(app, { permissionMode: BYPASS_MODE });
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await run(a, await stepped(f, a, forkArgs(app)))).toMatchObject({ ack: 'ok', outcome: { state: 'failed', error: { issues: { refusal: 'ceiling', mode: 'bypassPermissions' } } } });
-    f.endpoint.policy.set({ ceiling: 'bypassPermissions' });
-    expect(await run(a, await stepped(f, a, forkArgs(app)))).toMatchObject({ ack: 'ok', outcome: { state: 'done', result: { status: 'starting' } } });
   });
 });

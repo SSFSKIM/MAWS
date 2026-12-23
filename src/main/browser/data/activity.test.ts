@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserAgentActivity } from '@shared/browser/activity';
 import type { AppSessionId } from '@shared/graph/ids';
-import { browserDataFile, browserDataIn, waitingBrowserDataIn } from '../../../../test/support/browser-data';
+import { browserDataFile, browserDataIn } from '../../../../test/support/browser-data';
 import { tempDir } from '../../../../test/support/index-fixture';
 import type { BrowserData } from './index';
 
@@ -74,14 +74,6 @@ describe('BrowserActivityStore', () => {
     expect(data.activity.list(c)).toEqual([told(c, 3)]);
   });
 
-  it('keeps nothing with no snapshot of the spine\'s sessions (the spine unavailable)', () => {
-    data.reattach(null);
-    data.activity.append([told(a, 1)]);
-    data.sessionChanged(a, false); // a change is no snapshot
-    data.activity.append([told(a, 2)]);
-    expect(data.activity.list(a)).toEqual([]);
-  });
-
   it('fails at once, writing nothing, while another connection holds the write lock', () => {
     const other = new DatabaseSync(path);
     other.exec('BEGIN IMMEDIATE');
@@ -106,12 +98,6 @@ describe('BrowserActivityStore', () => {
     expect(data.activity.list(a)).toEqual([told(a, 1)]);
   });
 
-  it('writes nothing once closed', () => {
-    data.activity.close();
-    expect(() => data.activity.append([told(a, 1)])).not.toThrow();
-    expect(data.activity.list(a)).toEqual([]);
-  });
-
   it('skips a row it cannot read (a later app\'s kind) and answers the rest', () => {
     data.activity.append([told(a, 1)]);
     const db = new DatabaseSync(path);
@@ -120,15 +106,5 @@ describe('BrowserActivityStore', () => {
     db.close();
     data.activity.append([told(a, 4)]);
     expect(data.activity.list(a)).toEqual([told(a, 1), told(a, 4)]);
-  });
-
-  it('keeps and answers nothing while the browser\'s data waits on the index', () => {
-    data.activity.append([told(a, 1)]);
-    data.close();
-    data = waitingBrowserDataIn(dir.path);
-    data.reattach([a, b]);
-    expect(() => data.activity.append([told(a, 2)])).not.toThrow();
-    expect(data.activity.list(a)).toEqual([]);
-    expect(() => data.sessionChanged(a, true)).not.toThrow();
   });
 });

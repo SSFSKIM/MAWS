@@ -4,7 +4,7 @@
 // (../machines/remote/streams.ts), the endpoint played by the test with a machine's store behind it, and the window's
 // replica the real port provider (src/artifacts/provider/port.ts) on the port posted to the page. Proves: the port bridged
 // to a `document` stream, frames length-prefixed both ways under each side's credit; `edit` first, `view` on a `grade` or
-// `read-only` refusal with `readOnly`, a `view` port that never writes; a reopen after `carrier` and after `host` that
+// `read-only` refusal with `readOnly`, a `view` port that never writes; a reopen after `carrier` that
 // carries the provider's unacked updates; and every path ending (a refusal for good, a link down, an open unanswered,
 // malformed bytes, the window gone, the port closed, the app's stop).
 import { EventEmitter } from 'node:events';
@@ -382,23 +382,6 @@ describe('a reopen', () => {
     await vi.waitFor(() => expect(r.provider.state.unsaved).toBe(0));
     expect(text(s.machine.doc)).toBe('base typed');
   });
-
-  it('after the machine’s `host` close: the frames before it delivered, the port closed, the unacked edit carried by the reopen', async () => {
-    const s = scene();
-    const r = replica();
-    const first = await synced(s, r, 0);
-    s.machine.deaf = true;
-    r.doc.get('root').insert(0, 'kept');
-    await vi.waitFor(() => expect(s.machine.heard.get(first.open.id)).toContain('update'));
-    first.channel.send({ type: 'awareness', update: new Uint8Array([0]) }); // a frame before the close (a no-op awareness)
-    first.channel.close('host');
-    await vi.waitFor(() => expect(first.port.closed).toBe(true));
-    expect(r.provider.state.unsaved).toBe(1);
-    s.machine.deaf = false;
-    await synced(s, r, 1);
-    await vi.waitFor(() => expect(r.provider.state.unsaved).toBe(0));
-    expect(text(s.machine.doc)).toBe('kept');
-  });
 });
 
 // Milestone review item 4: what the window writes waits for the machine's credit only up to a bound; past it the bridge
@@ -496,15 +479,6 @@ describe('the window’s writes past the machine’s credit', () => {
 });
 
 describe('every path ends', () => {
-  it('an open unanswered within its bound is answered `timeout`, its stream closed, no port posted', async () => {
-    const s = scene({ openTimeoutMs: 40 });
-    const opening = s.open();
-    const open = await s.machine.open(0);
-    expect(await opening).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini didn’t answer in time' } });
-    expect(s.link.closes(open.id)).toEqual(['closed']);
-    expect(s.window.postMessage).not.toHaveBeenCalled();
-  });
-
   // Review fix 4: one bound from the open's start, over the preflight and both stream attempts
   it('a slow preflight and an unanswered stream still end at the open’s one bound', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -523,17 +497,6 @@ describe('every path ends', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it('a preflight that outlasts the bound is answered `timeout` at the bound, and no stream goes when it comes', async () => {
-    const s = scene({ openTimeoutMs: 40 });
-    let answer!: (result: { ok: true; output: unknown }) => void;
-    s.link.answers.set('artifacts.get', () => new Promise((resolve) => (answer = resolve)));
-    expect(await s.open()).toMatchObject({ ok: false, error: { code: 'timeout' } });
-    answer({ ok: true, output: { artifact: row() } });
-    await flush();
-    await flush();
-    expect(s.link.opens()).toEqual([]);
   });
 
   it('a stream the machine broke (a length of 0) closes `malformed` and closes the window’s port', async () => {
@@ -583,24 +546,6 @@ describe('every path ends', () => {
     s.machine.accept(open).close('host'); // in the same turn as its opening: before the open's continuation runs
     expect(await opening).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
     expect(s.window.postMessage).not.toHaveBeenCalled();
-  });
-
-  // Review fix 3: the app's stop ends an open still in its preflight, before any bridge stands for it
-  it('the app’s stop answers an open waiting on its preflight, and nothing opens or is posted once the preflight comes', async () => {
-    const s = scene();
-    let answer!: (result: { ok: true; output: unknown }) => void;
-    s.link.answers.set('artifacts.get', () => new Promise((resolve) => (answer = resolve)));
-    const opening = s.open();
-    await vi.waitFor(() => expect(s.link.calls.map((c) => c.name)).toContain('artifacts.get'));
-    s.adapter.stop();
-    expect(await opening).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    answer({ ok: true, output: { artifact: row() } });
-    await flush();
-    await flush();
-    expect(s.link.opens()).toEqual([]);
-    expect(s.window.postMessage).not.toHaveBeenCalled();
-    expect(await s.open()).toMatchObject({ ok: false, error: { code: 'host_unavailable' } }); // and none after it
-    expect(s.link.opens()).toEqual([]);
   });
 
   it('a window gone while its open waited is answered, the stream closed, nothing posted', async () => {

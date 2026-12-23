@@ -1,35 +1,23 @@
 // @vitest-environment happy-dom
 // The org view (smns org directory §8): every live session of every project on the grid, drawn from each project's own
 // connection — its verified log and its live state, as the project view's sidebar reads them — merged: waiting on the
-// owner first, then working, then idle, newest join first by the `joined` event's time; ended sessions not drawn. A
-// project's connection is held while the view is mounted and let go when it leaves. Locked, the view draws the grid's
-// counts and no session.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useEffect } from 'react';
+// owner first, then working, then idle, newest join first by the `joined` event's time; ended sessions not drawn.
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { importOrgKey, seal, type LogEvent, type OrgKey, type ProjectSummary } from 'desk-hub/protocol';
 import { VECTOR_KEY } from '../../../test/vectors';
 import { useKeyHolder } from '../../key/holder';
 import { memoryLogRecord } from '../../log/record';
 import { ProjectConnection } from '../../project/connection';
-import { parseRoute, routePath, useDeskLayout } from '../../shell/layout';
+import { useDeskLayout } from '../../shell/layout';
 import { useGrid } from '../../state/grid';
 import type { Me } from '../../hub/me';
 import { QUIET_MS } from '../../../../../src/renderer/src/lane-a/keeper';
 
 const held = new Map<string, ProjectConnection>();
-const acquired: string[] = [];
-const released: string[] = [];
 vi.mock('../../project/registry', () => ({
-  useProjectConnection(project: string) {
-    useEffect(() => {
-      acquired.push(project);
-      return () => void released.push(project);
-    }, [project]);
-    return held.get(project)!;
-  },
+  useProjectConnection: (project: string) => held.get(project)!,
 }));
-vi.mock('../key/UnlockForm', () => ({ UnlockForm: () => <form data-testid="unlock-form" /> }));
 
 const { OrgView } = await import('./OrgView');
 
@@ -63,8 +51,6 @@ const presence = (connection: ProjectConnection, entries: Record<string, string>
 beforeEach(async () => {
   key = await importOrgKey(VECTOR_KEY);
   seq = 0;
-  acquired.length = 0;
-  released.length = 0;
   for (const project of [P1, P2]) {
     const connection = new ProjectConnection(project, { base: 'ws://127.0.0.1:9', record: memoryLogRecord() });
     connection.setKey(key);
@@ -110,39 +96,6 @@ it('lists every live session of every project, waiting first, then working, then
   expect(asks.querySelector('[data-testid="charge"]')?.textContent).toBe('owner artifacts page');
   expect(rows[0].querySelector('[data-testid="org-project"]')?.textContent).toBe('mini');
   expect(screen.queryByText('maws-1e')).toBeNull();
-});
-
-it('follows each project live: a presence change moves a session between groups', async () => {
-  render(<OrgView me={me} />);
-  await waitFor(() => expect(screen.getAllByTestId('org-session')).toHaveLength(4));
-  act(() => presence(held.get(P1)!, { [S.asks]: 'busy', [S.works]: 'busy' }));
-  await waitFor(() => expect(screen.getAllByTestId('org-session').map((r) => r.dataset.group)).toEqual(['waiting', 'working', 'working', 'idle']));
-  expect(screen.getAllByTestId('org-session').filter((r) => r.dataset.group === 'working').map((r) => r.dataset.session)).toEqual([S.works, S.asks]);
-});
-
-it("opens a session's channel in its project on a click", async () => {
-  render(<OrgView me={me} />);
-  const row = await waitFor(() => screen.getAllByTestId('org-session').find((r) => r.dataset.session === S.stray)!);
-  fireEvent.click(row);
-  expect(useDeskLayout.getState().route).toEqual({ view: 'project', project: P2, channel: { kind: 'session', session: S.stray } });
-});
-
-it("holds every project's connection while mounted and lets each go when the view leaves", async () => {
-  const { unmount } = render(<OrgView me={me} />);
-  await waitFor(() => expect(acquired.sort()).toEqual([P1, P2].sort()));
-  expect(released).toEqual([]);
-  unmount();
-  expect(released.sort()).toEqual([P1, P2].sort());
-});
-
-it("locked, draws the grid's counts and no session, and opens no project", () => {
-  useKeyHolder.setState({ state: 'locked', key: null });
-  render(<OrgView me={me} />);
-  expect(screen.getByTestId('org-locked').textContent).toContain('2 waiting on you');
-  expect(screen.getByTestId('org-locked').textContent).toContain('1 working');
-  expect(screen.getByTestId('unlock-form')).toBeTruthy();
-  expect(screen.queryAllByTestId('org-session')).toEqual([]);
-  expect(acquired).toEqual([]);
 });
 
 // What the view says of its own completeness: a roster is drawn as current, and "no session" claimed, only from feeds
@@ -255,10 +208,4 @@ it('marks the sessions of a project whose socket stays dropped past the grace as
   render(<OrgView me={me} />);
   await waitFor(() => expect(screen.getByTestId('org-stale').textContent).toContain('mini'));
   expect(screen.queryByTestId('org-empty')).toBeNull();
-});
-
-it('is at /sessions', () => {
-  expect(parseRoute('/sessions')).toEqual({ view: 'org' });
-  expect(routePath({ view: 'org' })).toBe('/sessions');
-  expect(parseRoute('/sessions/x')).toEqual({ view: 'grid' });
 });

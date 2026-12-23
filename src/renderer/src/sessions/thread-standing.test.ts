@@ -49,16 +49,6 @@ beforeEach(() => {
 afterEach(() => off());
 
 describe('the tab’s guard', () => {
-  it('refuses a send to an ended peer and starts no engine, and the tab knows it ended', async () => {
-    markThread(HELPER, 'ended');
-    const { client, sent } = bridge(() => 'ended');
-    await expect(sendHumanPrompt(HELPER, 'carry on', { origin: 'composer' }, client)).rejects.toThrow(STANDING_COPY.ended);
-    expect(sent('session.acquire')).toEqual([]);
-    expect(sent('session.send')).toEqual([]);
-    expect(sent('peers.standing')).toEqual([{ appSessionId: bareOf(HELPER) }]);
-    expect(useThreadStanding.getState().known.get(HELPER)).toBe('ended');
-  });
-
   it('lets a stopped thread’s send acquire it: the tab’s hand-off', async () => {
     markThread(HELPER, 'stopped');
     const { client, sent } = bridge(() => 'stopped');

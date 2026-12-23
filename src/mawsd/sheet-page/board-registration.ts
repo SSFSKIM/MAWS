@@ -8,13 +8,10 @@
 // made changes nothing the readers say, and its sweep of `tasks/.tmp-*` does not reach `surfaces/`. At a clean stop the
 // file is removed if it still names this process; after a death it stays, not alive to `board_of` by its pid and, past
 // 30 s, by its heartbeat.
-import { join } from 'node:path';
 import { CONFINED_FILE_MAX, removeConfined, writeConfined, type ConfinedWrite } from './confined-file';
 import type { Registration } from './registration';
 
 const DIRS = ['tasks', 'surfaces'] as const;
-
-export const boardSurfacesDir = (home: string): string => join(home, ...DIRS);
 
 /** Writes the board's registration by replace. Throws only for a failure of the write itself, which the caller logs. */
 export function writeBoardRegistration(home: string, registration: Registration): ConfinedWrite {

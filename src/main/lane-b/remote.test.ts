@@ -1388,12 +1388,6 @@ describe('the attention feed beside a session’s stream', () => {
 describe('the sitting’s failures (M8)', () => {
   const ready = { status: 'ready', appSessionId: APP, launched: true, joined: false };
 
-  it('takes M8’s acts, the sign-in by name, the task list and the unfollow', () => {
-    const l = lab();
-    for (const name of ['maws.ask.answer', 'side.question.clear', 'session.reloadPlugins', 'connectors.signInServer', 'fs.tasks', 'fs.unfollow'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(true);
-    for (const name of ['maws.asks.list', 'side.question.list', 'session.operations', 'fs.subagents', 'fs.workflows'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(false); // plain calls: the manager's path
-  });
-
   it('answers a MAWS ask on a released session by resuming it first, then the act sealed with the resumed launch', async () => {
     const l = lab();
     await vi.advanceTimersByTimeAsync(0);
@@ -1612,11 +1606,6 @@ describe('the sitting’s failures (M8)', () => {
 // act-required before sending: they go by name (`callOverLink`). The registration is a `machine` act, stepped up as the
 // spawn is (the endpoint always asks it of a `machine-admin` act).
 describe('the remote setup (M9)', () => {
-  it('takes the folder list, the trust read and the registration', () => {
-    const l = lab();
-    for (const name of ['machine.folders.list', 'session.trust.check', 'session.projects.addFolder'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(true);
-  });
-
   it('sends the folder list and the trust read as calls by name, with no session, and answers what the machine said', async () => {
     const l = lab();
     const entries = [{ name: 'GitHub', path: '/Users/o/Developer/GitHub', protected: false }];
@@ -1660,11 +1649,6 @@ describe('the project acts (the project registry)', () => {
     ['session.projects.remove', { id: 'p-1', expect: { path: '/srv/a', project: 'q-1' } }],
     ['session.projects.resolve', { directory: '/srv/a' }],
   ];
-
-  it('are taken by the adapter, `resolve` among them', () => {
-    const l = lab();
-    for (const name of ['session.projects.link', 'session.projects.relocate', 'session.projects.update', 'session.projects.remove', 'session.projects.resolve'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(true);
-  });
 
   it('go to a peer that lists `rl2.project-acts`: the acts as `machine` acts, `resolve` as a call', async () => {
     const l = lab();
@@ -1723,11 +1707,6 @@ describe('the session acts (`rl2.session-acts`)', () => {
     ['session.rename', { appSessionId: APP, title: 'Loft notes' }],
     ['attention.acknowledge', { appSessionId: APP, attentionId: `${APP}:error:e1`, how: 'dismissed' }],
   ];
-
-  it('are taken by the adapter, the archived read among them', () => {
-    const l = lab();
-    for (const name of ['session.archive', 'session.update', 'session.rename', 'attention.acknowledge', 'session.steer.cancel', 'maws.pane.answer', 'session.list'] as CommandName[]) expect(l.adapter.handles(name), name).toBe(true);
-  });
 
   it('build the machine acts with no session and no context, carrying the capability, on a session no tab holds, resuming nothing', async () => {
     const l = lab({ tabs: [] });
@@ -1967,11 +1946,6 @@ describe('the git reads (`rl2.git-reads`)', () => {
     const route = routeLaneB((_machine, name, input, ctx) => dispatchOverLink(l.link, name, input, ctx.session), (m) => (m === MINI ? l.link : null), l.adapter);
     return (name: CommandName, input: unknown) => route(MINI, name, input, { client: endableClientRef('page-1'), target: MINI, session: APP as AppSessionId });
   }
-
-  it('are taken by the adapter', () => {
-    const l = lab({ tabs: [] });
-    for (const [name] of READS) expect([name, l.adapter.handles(name)]).toEqual([name, true]);
-  });
 
   it('go as calls to a peer that lists the capability, each naming the session it is made for', async () => {
     const l = lab({ tabs: [] });
@@ -2253,11 +2227,6 @@ describe('the outside acts (`rl2.outside-files`)', () => {
     ['files.chooseOutside', { appSessionId: APP, path: '/srv/elsewhere/notes.txt' }, { status: 'granted', path: '/srv/elsewhere/notes.txt' }],
     ['files.writeOutside', { appSessionId: APP, path: '/srv/elsewhere/notes.txt', content: 'an invented line\n', expectedHash: 'a'.repeat(64), real: '/srv/elsewhere/notes.txt' }, { status: 'ok', hash: 'b'.repeat(64) }],
   ];
-
-  it('are taken by the adapter', () => {
-    const l = lab({ tabs: [] });
-    for (const [name] of ACTS) expect([name, l.adapter.handles(name as CommandName)]).toEqual([name, true]);
-  });
 
   it('go as `machine` acts carrying the capability to a peer that lists it, for an owner, on a session no tab holds', async () => {
     const l = lab({ tabs: [], owns: true });

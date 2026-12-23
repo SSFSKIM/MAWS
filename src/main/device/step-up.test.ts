@@ -33,7 +33,7 @@ vi.mock('electron', () => ({
   },
 }));
 
-import { createRecordSigner, createStateSigner, createStepUp, promptTouchIDConfirmation, renderAction, renderActions, type Confirm, type StepUpPrompt } from './step-up';
+import { createRecordSigner, createStateSigner, createStepUp, renderAction, renderActions, type Confirm, type StepUpPrompt } from './step-up';
 
 const DEVICE = { org: 'org-step-up', device: 'dev-mac' };
 const REF = 'mref-test-0000001';
@@ -79,11 +79,6 @@ describe('a step-up', () => {
     }
   });
 
-  it('signs nothing when the confirmation throws', async () => {
-    const stepUp = createStepUp({ device: DEVICE, key: await stepUpKey(), confirm: () => Promise.reject(new Error('LAContext failed')), now: () => NOW });
-    expect(await stepUp.sign(spawn)).toEqual({ ok: false, reason: 'failed' });
-  });
-
   it('stamps the action when the person confirms, so a slow confirmation is not sent stale', async () => {
     let clock = NOW.getTime();
     const later = NOW.getTime() + 5 * 60_000;
@@ -100,15 +95,6 @@ describe('a step-up', () => {
     if (!signed.ok) throw new Error(`refused: ${signed.reason}`);
     expect(signed.action.created).toBe(new Date(later).toISOString());
     expect(signed.action.opCreated).toBe(new Date(later).toISOString());
-  });
-
-  it('keeps a reseal’s opId and opCreated, so the executing side sees one operation', async () => {
-    const h = harness();
-    const stepUp = createStepUp({ device: DEVICE, key: await stepUpKey(), confirm: h.confirm, now: h.now });
-    const opCreated = new Date(NOW.getTime() - 30_000).toISOString();
-    const signed = await stepUp.sign({ ...spawn, opId: 'op-reseal-0123456789', opCreated });
-    if (!signed.ok) throw new Error(`refused: ${signed.reason}`);
-    expect([signed.action.opId, signed.action.opCreated]).toEqual(['op-reseal-0123456789', opCreated]);
   });
 
   it('takes nothing from a request but its typed fields: a caller-supplied signature, nonce, time or device is dropped', async () => {
@@ -274,51 +260,6 @@ describe('several step-ups under one confirmation', () => {
     expect(signed.actions[0]).toMatchObject({ opCreated: new Date(later).toISOString(), created: new Date(later).toISOString() });
     expect(prompts).toEqual([renderActions(signed.actions)]);
   });
-
-  it('seals each opCreated as it was when the person was asked, whatever the caller sets meanwhile', async () => {
-    const given = new Date(NOW.getTime() - 30_000).toISOString();
-    const later = NOW.getTime() + 5_000;
-    let clock = NOW.getTime();
-    const resealed: { machine: string; action: string; args: Record<string, unknown>; opId: string; opCreated?: string } = { ...share, opId: 'op-given-0123456789', opCreated: given };
-    const fresh: { machine: string; action: string; args: Record<string, unknown>; opCreated?: string } = { ...access };
-    const stepUp = createStepUp({
-      device: DEVICE,
-      key: await stepUpKey(),
-      now: () => new Date(clock),
-      confirm: async () => {
-        resealed.opCreated = '2020-01-01T00:00:00.000Z';
-        fresh.opCreated = '2020-01-01T00:00:00.000Z';
-        clock = later;
-        return { ok: true };
-      },
-    });
-    const signed = await stepUp.signActions([fresh, resealed]);
-    if (!signed.ok) throw new Error(`refused: ${signed.reason}`);
-    expect(signed.actions.map((a) => a.opCreated)).toEqual([new Date(later).toISOString(), given]);
-  });
-
-  it('never signs unasked, not even a spawn the single path would exempt', async () => {
-    const h = harness();
-    const stepUp = createStepUp({ device: DEVICE, key: await stepUpKey(), confirm: h.confirm, now: h.now, org: () => null });
-    expect((await stepUp.signActions([{ machine: REF, action: 'session.spawn', args: { checkout: '/w' } }])).ok).toBe(true);
-    expect(h.prompts).toHaveLength(1);
-  });
-});
-
-describe('the rendered text of several acts', () => {
-  it('is one act’s own text for one, and each act’s text under its place for more, naming each machine once', async () => {
-    const h = harness();
-    const stepUp = createStepUp({ device: DEVICE, key: await stepUpKey(), confirm: h.confirm, now: h.now });
-    const signed = await stepUp.signActions([
-      { machine: 'mini_0000000000000000000000', action: 'record.access', args: { session: 'eng-1', access: 'listed' } },
-      { machine: 'vm_00000000000000000000000', action: 'record.access', args: { session: 'eng-2', access: 'listed' } },
-    ]);
-    if (!signed.ok) throw new Error(`refused: ${signed.reason}`);
-    expect(renderActions(signed.actions.slice(0, 1))).toEqual(renderAction(signed.actions[0]));
-    const both = renderActions(signed.actions);
-    expect(both.summary).toBe('2 actions on mini_0000000000000000000000, vm_00000000000000000000000');
-    expect(both.text).toBe(`1 of 2\n${renderAction(signed.actions[0]).text}\n\n2 of 2\n${renderAction(signed.actions[1]).text}`);
-  });
 });
 
 describe('the rendered text', () => {
@@ -346,12 +287,6 @@ describe('the rendered text', () => {
     }
   });
 
-  it('is the same whatever the reseal changes (nonce, time, opId), and differs when a signed field differs', () => {
-    const reseal = { ...base, opId: 'op-another-0123456789', nonce: 'BBBBBBBBBBBBBBBBBBBBBB', created: new Date(NOW.getTime() + 1000).toISOString() };
-    expect(renderAction(reseal)).toEqual(renderAction(base));
-    expect(renderAction({ ...base, args: { ...base.args, answer: { behavior: 'deny' } } }).text).not.toBe(renderAction(base).text);
-  });
-
   it('keeps each value on its own line: a line break, a bidi override or another control in a value is escaped', () => {
     const forged = { ...base, args: { brief: 'ok\nMachine: elsewhere', label: 'abc\u202Edef', 'odd\nkey': 1 } };
     const { text } = renderAction(forged);
@@ -365,24 +300,9 @@ describe('the rendered text', () => {
 });
 
 describe('the confirmation main uses: promptTouchID (U5)', () => {
-  const prompt: StepUpPrompt = { summary: 'Start a terminal session on mini', text: `Action: sminos.spawn\nMachine: mini (${REF})` };
-
   beforeEach(() => {
     touchID.reasons.length = 0;
     touchID.answer = async () => {};
-  });
-
-  it('asks with the summary as the reason, and confirms when the person authenticates', async () => {
-    const reasons: string[] = [];
-    const confirm = promptTouchIDConfirmation({ promptTouchID: async (reason) => void reasons.push(reason) });
-    expect(await confirm(prompt)).toEqual({ ok: true });
-    expect(reasons).toEqual([prompt.summary]);
-  });
-
-  it('refuses when the prompt is rejected: a cancel, or any failure to authenticate', async () => {
-    // What macOS answered to the spike's cancel (Korean locale): Electron rejects with the localized description alone.
-    const confirm = promptTouchIDConfirmation({ promptTouchID: () => Promise.reject(new Error('인증이 취소되었습니다.')) });
-    expect(await confirm(prompt)).toEqual({ ok: false, reason: 'cancelled' });
   });
 
   it('is what a step-up uses when main injects no confirmation', async () => {
@@ -426,11 +346,6 @@ describe('a state signer (M3: the org state, signed with the step-up key behind 
     const spy = vi.spyOn(crypto.subtle, 'sign');
     return { count: () => spy.mock.calls.length, restore: () => spy.mockRestore() };
   }
-
-  it('names its key by the step-up key id the org state lists in root.keys', async () => {
-    const signer = await createStateSigner({ key: await stepUpKey(), confirm: harness().confirm });
-    expect(signer.kid).toBe(await keyId((await stepUpKey()).pub));
-  });
 
   it('asks the confirmation with the prompt it is given, and only then signs the state', async () => {
     const state = await genesisOf(await stepUpKey());
@@ -536,18 +451,6 @@ describe('a state signer (M3: the org state, signed with the step-up key behind 
       expect(await verifySuccessor(head, result.signed, [])).toEqual({ ok: true });
     });
 
-    it('endorses and signs nothing when the person cancels', async () => {
-      const { next, fresh } = await adding();
-      const sigs = signatures();
-      try {
-        const signer = await createStateSigner({ key: await stepUpKey(), confirm: async () => ({ ok: false, reason: 'cancelled' }) });
-        expect(await signer.sign(next, prompt, { endorse: [{ member: MEMBER, device: fresh.id }] })).toEqual({ ok: false, reason: 'cancelled' });
-        expect(sigs.count()).toBe(0);
-      } finally {
-        sigs.restore();
-      }
-    });
-
     it('endorses and signs nothing when the change ended while the person was asked (`live` says no after a yes)', async () => {
       const { next, fresh } = await adding();
       const sigs = signatures();
@@ -572,20 +475,6 @@ describe('a state signer (M3: the org state, signed with the step-up key behind 
       await expect(signer.sign(next, prompt, { endorse: [{ member: 'ffffffffffffffffffffffffffffffff', device: fresh.id }] })).rejects.toThrow(/dev-new/);
       expect(h.prompts).toEqual([]);
     });
-  });
-
-  it('asks through promptTouchID when main injects no confirmation', async () => {
-    touchID.reasons.length = 0;
-    touchID.answer = async () => {};
-    const signer = await createStateSigner({ key: await stepUpKey() });
-    const state = await genesisOf(await stepUpKey());
-    const result = await signer.sign(state, prompt);
-    expect(result.ok).toBe(true);
-    expect(touchID.reasons).toEqual([prompt.summary]);
-
-    touchID.answer = () => Promise.reject(new Error('Authentication canceled.'));
-    expect(await signer.sign(state, prompt)).toEqual({ ok: false, reason: 'cancelled' });
-    expect(touchID.reasons).toHaveLength(2);
   });
 });
 

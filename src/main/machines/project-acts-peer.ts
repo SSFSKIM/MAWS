@@ -35,7 +35,7 @@ export const PROJECT_ACT_COMMANDS: readonly CommandName[] = ['session.projects.a
  * This Mac's machine's capabilities as far as the acts go: served by a daemon whose welcome is of the acts' minor or
  * later; none by an older one; null while no daemon has welcomed.
  */
-export function localProjectActs(peer: Pick<WirePeer, 'minor'> | null): readonly string[] | null {
+function localProjectActs(peer: Pick<WirePeer, 'minor'> | null): readonly string[] | null {
   if (peer === null) return null;
   return peer.minor >= PROJECT_ACTS_MINOR ? [PROJECT_ACTS_CAPABILITY] : [];
 }

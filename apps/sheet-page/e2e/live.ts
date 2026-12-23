@@ -254,16 +254,14 @@ export class Daemon {
 // ---- the terminal ----------------------------------------------------------------------------------------------------
 /**
  * Where and how one pane starts, beyond the scratch's defaults: its directory (else the project), variables exported over
- * the env file's, the plugin it loads (else the scratch's), the engine's debug log, and `hop`, which gives the pane's
- * argv for the shell script that starts it, run elsewhere (C6.4's SSH hop, test/live/support/ssh-hop.ts); without one
- * the script runs under `env -i` in the pane itself.
+ * the env file's, the plugin it loads (else the scratch's) and the engine's debug log. The script that starts it runs
+ * under `env -i` in the pane itself.
  */
 export interface PaneOptions {
   cwd?: string;
   env?: Record<string, string>;
   plugin?: string;
   debugFile?: string;
-  hop?: (script: string) => string[];
 }
 
 /** The terminal sessions of this run, in a tmux server of its own, each started from the env file alone (`env -i`). */
@@ -294,7 +292,7 @@ export class Terminals {
     for (const name of Object.keys(options.env ?? {})) if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`the pane ${name === '' ? 'refuses an empty name' : `refuses ${JSON.stringify(name)}`}: an export's name is a shell identifier`);
     const exports = Object.entries(options.env ?? {}).map(([k, v]) => `export ${k}=${quote(v)}; `).join('');
     const inner = `set -e; . ${quote(this.s.envFile)}; ${exports}cd ${quote(options.cwd ?? this.s.work)}; exec ${command}`;
-    const argv = options.hop?.(inner) ?? ['/usr/bin/env', '-i', '/bin/bash', '--noprofile', '--norc', '-c', inner];
+    const argv = ['/usr/bin/env', '-i', '/bin/bash', '--noprofile', '--norc', '-c', inner];
     // the pane's command as an argv, which tmux runs without a shell; the server's own default shell is /bin/sh besides
     this.tmuxSync(['new-session', '-d', '-s', name, '-x', '200', '-y', '50', ...argv]);
   }

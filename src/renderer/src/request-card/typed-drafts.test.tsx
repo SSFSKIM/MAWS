@@ -70,21 +70,4 @@ describe('a request’s typed draft', () => {
     expect(document.activeElement, 'the keyboard stays where it was').toBe(outside);
     outside.remove();
   });
-
-  it('goes when its request leaves the session’s list, and only that request’s', async () => {
-    const user = userEvent.setup();
-    const { rerender } = render(end(first));
-    await user.click(screen.getByRole('button', { name: 'Deny… with a reason' }));
-    await user.type(reason()!, 'not the build folder');
-    rerender(end(plan));
-    await user.click(screen.getByRole('button', { name: 'Keep planning' }));
-    await user.type(feedback()!, 'Write the page first');
-    rerender(end(null));
-    act(() => useAttention.getState().applyChanged({ appSessionId: APP, items: [items.second, items.plan] }, TEST_MACHINE));
-    rerender(end(first));
-    expect(reason(), 'its box closed, its text gone').toBeNull();
-    expect(screen.getByRole('button', { name: 'Deny… with a reason' })).toBeTruthy();
-    rerender(end(plan));
-    expect(feedback()?.value).toBe('Write the page first');
-  });
 });

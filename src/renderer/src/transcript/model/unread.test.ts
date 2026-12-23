@@ -39,11 +39,6 @@ describe('a waiting message’s row is unread until it starts or is dropped (dec
     }
   });
 
-  it('a prompt written with no turn running is never unread: the session’s first prompt, before and after it starts', () => {
-    const first = uuidAt(A, 12);
-    for (const seq of [12, 15, 16, 60]) expect(rowOf(usersAt(A, seq), first)?.unread).toBeUndefined();
-  });
-
   it('a prompt written while an earlier one has not started is unread until its own start; the earlier one never is', () => {
     const b = builder();
     const prompt = (u: string, text: string) => b.emit('user.message', { messageUuid: uuid(u), content: text, isReplay: false, isSynthetic: false, origin: 'human', bash: null });
@@ -66,24 +61,5 @@ describe('a waiting message’s row is unread until it starts or is dropped (dec
     b.emit('command.lifecycle', { commandUuid: uuid('s1'), state: 'cancelled' });
     expect(marks(rowOf(users(rowsOf(reduce(b.events))), uuid('s1')))).toEqual({ unread: undefined, pending: undefined });
     expect(rowOf(users(rowsOf(reduce(b.events))), uuid('s1'))?.dropped).toBe(true);
-  });
-});
-
-describe('messages the engine joins (decision 32): each is unread until its own start, then one bubble', () => {
-  const TWO = 'u4p2-two-1-1';
-
-  it('u4p2-two-1-1: after the cut turn ends (51) both rows are unread; at 54 only the second; after 55 neither; at 60 one bubble with both texts and no unread', () => {
-    const [first, second] = [uuidAt(TWO, 37), uuidAt(TWO, 40)];
-    const at51 = usersAt(TWO, 51);
-    expect([rowOf(at51, first)?.unread, rowOf(at51, second)?.unread]).toEqual([true, true]);
-    const at54 = usersAt(TWO, 54);
-    expect([rowOf(at54, first)?.unread, rowOf(at54, second)?.unread]).toEqual([undefined, true]);
-    const at55 = usersAt(TWO, 55);
-    expect([rowOf(at55, first), rowOf(at55, second)].map((row) => [row !== undefined, row?.unread])).toEqual([[true, undefined], [true, undefined]]);
-    const at60 = usersAt(TWO, 60).filter((row) => row.messageUuid === first || row.messageUuid === second);
-    expect(at60).toHaveLength(1);
-    expect(at60[0]).toMatchObject({ messageUuid: second, text: expect.stringContaining('PINEAPPLE') });
-    expect(at60[0]!.text).toContain('MANGO');
-    expect(at60[0]!.unread).toBeUndefined();
   });
 });

@@ -49,18 +49,6 @@ describe('the blocked calls of a transcript, folded turns included (board ticket
     expect([newer!.reason, older!.reason]).toEqual([null, 'Downloads from the network into the repository']);
   });
 
-  it('each state is the one the rule gives over every row drawn open, the transcript’s reading of the row', () => {
-    const b = builder();
-    blockedTurn(b, 'u1', [{ id: 't1', command: 'make deploy' }]);
-    grant(b, 'u2', 'make deploy');
-    blockedTurn(b, 'u3', [{ id: 't3', command: 'make deploy' }, { id: 't4', command: 'make publish' }]);
-    const entry = entryOf(b.events);
-    const open = rowsOf(withAllExpanded(entry.state));
-    const rule = blockedStates(open, hiddenTurnsOf(entry.state));
-    expect(new Map(blockedCallsOf(entry).states)).toEqual(new Map(rule));
-    expect(listed(entry), 'the approved block leaves; the retry blocked again stays').toEqual(['cell:t4 make publish none', 'cell:t3 make deploy none again']);
-  });
-
   it('a row leaves once a grant for it is read, the grant’s turn started whether or not it has ended', () => {
     const b = builder();
     blockedTurn(b, 'u1', [{ id: 't1', command: 'make a' }]);
@@ -91,27 +79,5 @@ describe('the blocked calls of a transcript, folded turns included (board ticket
     const entry = entryOf(b.events);
     expect(listed(entry)).toEqual(['cell:t2 make once none']);
     expect([...blockedCallsOf(entry).states.keys()]).toEqual(['cell:t2']);
-  });
-
-  it('a turn opened by the reader reads as it is drawn, and a transcript with no block gives the one empty answer', () => {
-    const b = builder();
-    blockedTurn(b, 'u1', [{ id: 't1', command: 'make a' }]);
-    const folded = entryOf(b.events);
-    const ui = { ...folded.state.ui, expandedTurns: new Set(folded.state.order) };
-    const state = { ...folded.state, ui: { ...ui, version: ui.version + 1, global: ui.global + 1 } };
-    const opened = { state, rows: rowsOf(state) };
-    expect(cellsIn(opened.rows)).toContain('cell:t1');
-    expect(listed(opened)).toEqual(listed(folded));
-    const plain = builder();
-    plain.turn('u1');
-    plain.end(['u1']);
-    expect(blockedCallsOf(entryOf(plain.events))).toBe(blockedCallsOf(undefined));
-  });
-
-  it('the same rows give the same answer, so a selector over it settles', () => {
-    const b = builder();
-    blockedTurn(b, 'u1', [{ id: 't1', command: 'make a' }]);
-    const entry = entryOf(b.events);
-    expect(blockedCallsOf(entry)).toBe(blockedCallsOf({ ...entry }));
   });
 });

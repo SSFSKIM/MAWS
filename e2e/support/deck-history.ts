@@ -1,26 +1,24 @@
 // The heavy deck history the deck scale gate previews (P3-F W-E; docs/doperpowers/plans/2026-10-18-p3-f-finish.md
 // §Measured bounds and Decision Log 6): S7a's heavy deck soak, generated inside the job with the soak's opt-in final-month
 // export (spikes/p3-store/s7/soak/soak.mjs --export), never committed or fetched, then checked before the gate applies
-// it. Free of Playwright, so test/support/deck-history.test.ts runs it under vitest.
+// it.
 // - generation runs the repository's supported S7a command with Node's own executable, refused unless that Node strips
 //   `.ts` types by default (22.18 or later; the soak's deck is `.ts`), within a time budget; its wall time, the 1-minute loads around it, its exit and its
 //   output's tail are answered whether it succeeds or not;
 // - the check refuses by name a missing or empty file, a meta.json that is not JSON, a consumer field that is not finite
 //   or a version timestamp that does not parse, and, for a generated export, a soak descriptor other than the one asked;
-//   it answers each file's size and SHA-256 (integrity evidence) and the meta's workload and filesView fingerprints;
-// - one descriptor's generations agree on `deckHistoryLogic` (P4: the soak is seeded and its restores author under ids
-//   of its own); runs are compared by it, not by the files' bytes.
+//   it answers each file's size and SHA-256 (integrity evidence) and the meta's workload and filesView fingerprints.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { join } from 'node:path';
 
-export const DECK_HISTORY_FILES = ['prev.bin', 'next.bin', 'attrs.bin', 'meta.json'] as const;
+const DECK_HISTORY_FILES = ['prev.bin', 'next.bin', 'attrs.bin', 'meta.json'] as const;
 /** The soak the gate generates: S7a's heavy deck, three months, its preview inputs from the third. */
-export const DECK_HISTORY_SOAK = { kind: 'deck', profile: 'heavy', encoding: 'delta', months: 3, month: 3, seed: 11 } as const;
-export const DECK_HISTORY_SOAK_SCRIPT = 'spikes/p3-store/s7/soak/soak.mjs';
-export const DECK_HISTORY_SOAK_ARGS = ['--kind', 'deck', '--profile', 'heavy', '--encoding', 'delta', '--months', '3'] as const;
+const DECK_HISTORY_SOAK = { kind: 'deck', profile: 'heavy', encoding: 'delta', months: 3, month: 3, seed: 11 } as const;
+const DECK_HISTORY_SOAK_SCRIPT = 'spikes/p3-store/s7/soak/soak.mjs';
+const DECK_HISTORY_SOAK_ARGS = ['--kind', 'deck', '--profile', 'heavy', '--encoding', 'delta', '--months', '3'] as const;
 /** The version kinds S7a's store records (its `version` calls), which meta.json's `kind` names. */
 export const VERSION_KINDS = ['import', 'auto', 'turn', 'named', 'restore'] as const;
 
@@ -28,7 +26,7 @@ const load1 = () => +loadavg()[0]!.toFixed(2);
 const tail = (text: string, lines = 20) => text.trimEnd().split('\n').slice(-lines).join('\n');
 
 /** Whether this Node runs the soak's `.ts` files without a flag: its own report (`process.features.typescript`). */
-export function nodeStripsTypes(typescript: unknown = (process.features as { typescript?: unknown }).typescript): boolean {
+function nodeStripsTypes(typescript: unknown): boolean {
   return typescript === 'strip' || typescript === 'transform';
 }
 
@@ -48,10 +46,11 @@ export interface DeckHistoryGeneration {
 
 /**
  * Runs the soak into `dir` (its stores under `dir/db`), from `root`, with Node's own executable, killed after
- * `timeoutMs`. `script` and `args` stand in for the soak's in tests.
+ * `timeoutMs`.
  */
-export async function generateDeckHistory(dir: string, { root, timeoutMs, script = DECK_HISTORY_SOAK_SCRIPT, args = DECK_HISTORY_SOAK_ARGS, typescript = (process.features as { typescript?: unknown }).typescript }: { root: string; timeoutMs: number; script?: string; args?: readonly string[]; typescript?: unknown }): Promise<DeckHistoryGeneration> {
-  const command = [process.execPath, script, ...args, '--export', dir];
+export async function generateDeckHistory(dir: string, { root, timeoutMs }: { root: string; timeoutMs: number }): Promise<DeckHistoryGeneration> {
+  const typescript = (process.features as { typescript?: unknown }).typescript;
+  const command = [process.execPath, DECK_HISTORY_SOAK_SCRIPT, ...DECK_HISTORY_SOAK_ARGS, '--export', dir];
   const loadStart = load1();
   const started = performance.now();
   const base = { command, timeoutMs, loadStart };
@@ -89,11 +88,6 @@ export interface DeckHistoryMeta {
   soak?: typeof DECK_HISTORY_SOAK;
   workload?: unknown;
   filesView?: unknown;
-}
-
-/** What two generations of one descriptor agree on: the meta less its timings and the restores' sizes. */
-export function deckHistoryLogic({ month, versionAt, kind, enc, provenanceRows, s7aWalk, restores, soak, workload, filesView }: DeckHistoryMeta) {
-  return { month, versionAt, kind, enc, provenanceRows, s7aWalk, restores: restores?.map(({ at, from }) => ({ at, from })), soak, workload, filesView };
 }
 
 export type DeckHistoryCheck = { ok: true; meta: DeckHistoryMeta; files: Record<string, { bytes: number; sha256: string }> } | { ok: false; reason: string };

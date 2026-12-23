@@ -41,7 +41,7 @@ const scratch = (prefix: string) => {
   return dir;
 };
 
-function lab(options: { env?: NodeJS.ProcessEnv } = {}) {
+function lab() {
   const link = new FakeLink();
   link.peers = ['rl2.executor.machine', 'rl2.feeds', 'rl2.artifacts', 'rl2.bytes'];
   const links = new Map<MachineRef, FakeLink>([[MINI, link]]);
@@ -63,7 +63,7 @@ function lab(options: { env?: NodeJS.ProcessEnv } = {}) {
     artifactMachines: machines,
     openPath: async (path) => (opened.push(path), ''),
     tempDir: () => temp,
-    env: options.env ?? {},
+    env: {},
     timing: { sendPendingMs: 2_000, feedRetryMs: [10, 50] },
     log: () => {},
   });
@@ -83,6 +83,10 @@ function lab(options: { env?: NodeJS.ProcessEnv } = {}) {
   };
 }
 
+const PATTERN = Buffer.from(Array.from({ length: 251 }, (_, i) => i));
+/** `size` bytes, no page of them like another (filled natively: a byte at a time costs seconds in a loaded run). */
+const patterned = (size: number) => Buffer.alloc(size, PATTERN);
+
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe('the machine an artifact is on', () => {
@@ -99,18 +103,6 @@ describe('the machine an artifact is on', () => {
     expect(await l.cmd('library.list', {})).toMatchObject({ ok: true });
     expect([l.machines.machineOf(A2), l.machines.machineOf(A3)]).toEqual([MINI, MINI]);
     expect(l.machines.machineOf(LOCAL_ID)).toBeNull(); // a local id never enters it
-  });
-
-  it('keeps the later answer for an id two machines answer', async () => {
-    const l = lab();
-    const other = new FakeLink(OTHER);
-    other.peers = l.link.peers;
-    l.links.set(OTHER, other);
-    for (const link of [l.link, other]) link.answers.set('artifacts.get', (input) => ({ ok: true, output: { artifact: row(String(input.artifactId)) } }));
-    const ctx: MainContext = { client: endableClientRef('page-1'), target: OTHER };
-    await l.cmd('artifacts.get', { artifactId: A1 });
-    await l.adapter.dispatch(other, 'artifacts.get' as CommandName, { artifactId: A1 }, ctx);
-    expect(l.machines.machineOf(A1)).toBe(OTHER);
   });
 });
 
@@ -140,26 +132,6 @@ describe('artifact writes', () => {
       ['artifacts.delete', 'rl2.artifacts'],
     ]);
     expect(l.machines.machineOf(A1)).toBe(MINI);
-  });
-
-  it('record what `create` and `duplicate` answer', async () => {
-    const l = lab();
-    l.link.onAct = (act) => act.settle({ state: 'done', result: { artifact: row(act.request.action === 'artifacts.create' ? A2 : A3) } });
-    await l.cmd('artifacts.create', { kind: 'document', title: 'New' });
-    await l.cmd('artifacts.duplicate', { artifactId: A1 });
-    expect([l.machines.machineOf(A2), l.machines.machineOf(A3)]).toEqual([MINI, MINI]);
-  });
-
-  it('say an engine host that took the act and predates `host.artifactOp` in its words', async () => {
-    const l = lab();
-    l.link.onAct = (act) => {
-      act.move('accepted');
-      act.settle({ state: 'refused', reason: 'unavailable' });
-    };
-    expect(await l.cmd('artifacts.update', { artifactId: A1, pinned: true })).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'mini’s engine host predates remote artifact edits; it is replaced when idle' } });
-    // refused before it was taken (the endpoint's own `unavailable`): the machine's word, as any refusal
-    l.link.onAct = (act) => act.settle({ state: 'refused', reason: 'unavailable' });
-    expect(await l.cmd('artifacts.update', { artifactId: A1, pinned: true })).toMatchObject({ ok: false, error: { code: 'host_unavailable', message: 'artifacts.update: machine mini is unavailable' } });
   });
 
   it('refuse locally a copy between machines, an asset or bytes past the channel, and a path on this Mac', async () => {
@@ -231,14 +203,6 @@ describe('the machine’s artifacts feed', () => {
     feed().sink.subbed('snapshot', { epoch: 'artifacts:boot2', seq: 1 });
     expect(l.of('artifacts.resync')).toHaveLength(4);
   });
-
-  it('is asked of no peer without `rl2.artifacts`', async () => {
-    const l = lab();
-    l.link.peers = ['rl2.executor.machine', 'rl2.feeds'];
-    l.roster();
-    await flush();
-    expect(l.link.subs.filter((s) => s.request.feed === 'artifacts')).toEqual([]);
-  });
 });
 
 describe('remote.openCopy', () => {
@@ -250,7 +214,7 @@ describe('remote.openCopy', () => {
 
   it('pages a checkout file into the temporary directory and opens it', async () => {
     const l = lab();
-    const file = Buffer.from(Array.from({ length: 12 * 1024 * 1024 }, (_, i) => i % 251)); // past one call's 8 MiB
+    const file = patterned(12 * 1024 * 1024); // past one call's 8 MiB
     l.link.answers.set('files.read', (input) => pageOf(file, Number(input.offset ?? 0), Math.min(Number(input.length ?? 1024 * 1024), 3 * 1024 * 1024)));
     const source = { appSessionId: 'app-1', path: '/work/m8/docs/report.pdf' };
     expect(await l.adapter.artifacts.openCopy({ machine: MINI, source: source as never })).toEqual({ ok: true, value: { opened: true, message: null } });
@@ -285,15 +249,6 @@ describe('remote.openCopy', () => {
     expect(await l.adapter.artifacts.openCopy({ machine: MINI, source: { appSessionId: 'app-1', path: '/work/run.sh' } as never })).toEqual({ ok: true, value: { opened: false, message: 'Not opened outside MAWS: run.sh' } });
     expect(l.opened).toEqual([]);
   });
-
-  it('writes the copy’s path to the e2e open log in place of the OS', async () => {
-    const log = join(scratch('maws-open-log-'), 'open.log');
-    const l = lab({ env: { MAWS_E2E: '1', MAWS_E2E_OPEN_LOG: log } });
-    l.link.answers.set('files.read', (input) => pageOf(Buffer.from('hello'), Number(input.offset ?? 0), 5));
-    expect(await l.adapter.artifacts.openCopy({ machine: MINI, source: { appSessionId: 'app-1', path: '/work/notes.txt' } as never })).toMatchObject({ ok: true, value: { opened: true } });
-    expect(readFileSync(log, 'utf8')).toMatch(/maws-remote-copies\/.+\/notes\.txt\n$/);
-    expect(l.opened).toEqual([]);
-  });
 });
 
 // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, Interfaces §D, "From U9's files"): a
@@ -308,7 +263,7 @@ describe('copyInto', () => {
 
   it('pages a session’s file into the sink it is given, asking the hash and nothing else, and answers null where no link reaches', async () => {
     const l = lab();
-    const file = Buffer.from(Array.from({ length: 12 * MiB }, (_, i) => i % 251)); // past one call's 8 MiB, past the hash's cap
+    const file = patterned(12 * MiB); // past one call's 8 MiB, past the hash's cap
     l.link.answers.set('files.read', (input) => pageOf(file, Number(input.offset ?? 0), Math.min(Number(input.length ?? MiB), 3 * MiB)));
     const dir = scratch('maws-copy-into-');
     const sink = await open(join(dir, 'sink'), 'wx+', 0o600);

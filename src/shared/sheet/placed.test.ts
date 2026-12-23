@@ -2,7 +2,7 @@
 // 2026-12-06-question-sheet-c9.md E7, §I5; M6's Proves): each rule of `placedOf`, over invented files.
 import { describe, expect, it } from 'vitest';
 import type { SheetFile, SheetReference, SheetVideo } from './model';
-import { nameOf, placedKindOf, placedOf } from './placed';
+import { placedOf } from './placed';
 
 const base = { bytes: 68, size: 68, mtimeMs: 1, changed: null };
 const image = (path: string, sha: string, mediaType = 'image/png'): SheetReference => ({ ...base, kind: 'image', path, abs: `/Users/me/work/proj/${path}`, sha256: sha.repeat(64), mediaType });
@@ -78,27 +78,5 @@ describe('placedOf', () => {
     expect(placedOf('http://example.com/run.mp4', FILES)).toBeNull();
     expect(placedOf('data:image/png;base64,iVBORw0KGgo=', FILES)).toBeNull();
     expect(placedOf('file:///Users/me/work/proj/recordings/run.mp4', FILES)).toBeNull();
-  });
-
-  it('names nothing by an empty destination, or by one that names no file', () => {
-    expect(placedOf('', FILES)).toBeNull();
-    expect(placedOf('./', FILES)).toBeNull();
-    expect(placedOf('docs/other.png', FILES)).toBeNull();
-    expect(placedOf('run.mp4', [])).toBeNull();
-  });
-});
-
-describe('placedKindOf and nameOf', () => {
-  it('draws a picture and a video as their stored types, and nothing else', () => {
-    expect(placedKindOf(SHOT)).toBe('image/png');
-    expect(placedKindOf(RUN)).toBe('video/mp4');
-    expect(placedKindOf(NOTES)).toBeNull();
-    expect(placedKindOf(DIAGRAM)).toBeNull();
-    expect(placedKindOf(image('a.mp4', '4', 'video/mp4')), 'an image reference that says it is a video').toBeNull();
-  });
-
-  it('names a file by its path’s last part', () => {
-    expect(nameOf(RUN)).toBe('run.mp4');
-    expect(nameOf({ path: 'top.png' })).toBe('top.png');
   });
 });

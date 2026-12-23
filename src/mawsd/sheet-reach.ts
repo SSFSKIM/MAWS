@@ -41,10 +41,10 @@ export interface RemoteRegistration {
 }
 
 /** A removal leaves a file past this at the name unread, as not one this daemon wrote (a full list is about 17 KiB). */
-export const REMOTE_REGISTRATION_MAX = 64 * 1024;
+const REMOTE_REGISTRATION_MAX = 64 * 1024;
 
 /** A written file's count of projects is logged once it has held this long (a start's hellos land within seconds). */
-export const SHEET_REACH_COUNT_SETTLE_MS = 2_000;
+const SHEET_REACH_COUNT_SETTLE_MS = 2_000;
 
 const DIRS: ConfinedDirs = ['sheet', 'surfaces'];
 
@@ -54,13 +54,7 @@ export const remoteRegistrationName = (defaultProfile: boolean, profileDir: stri
 const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException | null)?.code;
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** The sink's timer seam: the global timers unless the suites give theirs. The handle is unref'd when it can be. */
-interface SettleTimers {
-  set(fire: () => void, ms: number): { unref?(): unknown };
-  clear(handle: unknown): void;
-}
-
-export function sheetReachSink(deps: { home(): Promise<string | null>; name: string; pid: number; now(): number; log(line: string): void; timers?: SettleTimers }): SheetReachSink & { spineState(state: SpineState): void; yielding(on: boolean): void } {
+export function sheetReachSink(deps: { home(): Promise<string | null>; name: string; pid: number; now(): number; log(line: string): void }): SheetReachSink & { spineState(state: SpineState): void; yielding(on: boolean): void } {
   const { name, pid } = deps;
   const file = `${name}.json`;
   /** The home once resolved (null: none); undefined until then. */
@@ -73,15 +67,14 @@ export function sheetReachSink(deps: { home(): Promise<string | null>; name: str
   /** This process may have a file at the name: a write was tried, and no removal has settled it since. */
   let maybeOnDisk = false;
   let logged: string | null = null;
-  const timers: SettleTimers = deps.timers ?? { set: (fire, ms) => setTimeout(fire, ms), clear: (handle) => clearTimeout(handle as NodeJS.Timeout) };
   const WRITTEN = `written as ${name}, at each judgment`;
   /** The count the last write named, the count logged since this run of writes began (null: none yet), and the settle timer. */
   let seen: number | null = null;
   let countLogged: number | null = null;
-  let settle: ReturnType<SettleTimers['set']> | null = null;
+  let settle: NodeJS.Timeout | null = null;
 
   const disarm = () => {
-    if (settle !== null) timers.clear(settle);
+    if (settle !== null) clearTimeout(settle);
     settle = null;
   };
 
@@ -134,13 +127,13 @@ export function sheetReachSink(deps: { home(): Promise<string | null>; name: str
       if (began || count !== seen) {
         seen = count;
         disarm();
-        settle = timers.set(() => {
+        settle = setTimeout(() => {
           settle = null;
           if (seen === null || seen === countLogged) return;
           countLogged = seen;
           deps.log(`the cards registration: naming ${seen} project(s)`);
         }, SHEET_REACH_COUNT_SETTLE_MS);
-        settle.unref?.();
+        settle.unref();
       }
       return;
     }

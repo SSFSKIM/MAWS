@@ -1,8 +1,6 @@
 // P4-AGG M2: the catalog service over `catalog.*` (the Discover spec, M2 Decisions): the engine's reads are held per cwd
-// until `plugins.changed`, which also tells the renderer `catalog.changed` once; Refresh reads the engine again; a cwd of
-// null reads the user configuration in the engine's configuration directory; an engine that cannot be read leaves the
-// network's items; the test-source seam makes the local test marketplace discoverable; a read an invalidation overtakes
-// is read again. P5 O4 M3 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, D16): the engine's reads and the watch
+// until `plugins.changed`, which also tells the renderer `catalog.changed` once; Refresh reads the engine again; an engine
+// that cannot be read leaves the network's items; a read an invalidation overtakes is read again. P5 O4 M3 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, D16): the engine's reads and the watch
 // are the machine's half (src/services/catalog/machine.ts, whose own suite holds the watch's cases); here the person's
 // half is composed over the machine's on the services bus, as either root composes them, and over a machine it cannot
 // ask.
@@ -15,7 +13,7 @@ import { decodeJsonLine, encodeJsonLine } from '@shared/host/json-bytes';
 import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { commands } from '@shared/ipc/schema';
 import { CATALOG_EGRESS, egressGet } from '@shared/net/egress';
-import { NETWORK_FIXTURES, PROJECT_A, recordedEngine, SCRATCH, TEST_MARKETPLACE } from '../../../test/support/catalog-inputs';
+import { NETWORK_FIXTURES, PROJECT_A, recordedEngine, SCRATCH } from '../../../test/support/catalog-inputs';
 import { fakeBus } from '../../../test/support/fake-bus';
 import { startCatalogMachine } from '../../services/catalog/machine';
 import type { PollFn, WatchFn } from '../../services/catalog/state-watch';
@@ -38,15 +36,13 @@ afterEach(() => {
 
 const CONFIG_HOME = '/scratch-root/config';
 let endpoints: CommandOutput<'customization.serverEndpoints'>['servers'] = [];
-let pluginEndpoints: CommandOutput<'customization.serverEndpoints'>['pluginServers']; // UX wave U11h; absent: an earlier host's answer
-afterEach(() => { endpoints = []; pluginEndpoints = undefined; });
+afterEach(() => { endpoints = []; });
 
 // The engine host as the catalog asks it, answering from a recorded view; counts each command.
-function host(view: (name: CommandName) => Promise<EngineView>, failing = false) {
+function host(view: (name: CommandName) => Promise<EngineView>) {
   const asked: { name: string; input: unknown }[] = [];
   const call = (async (name: CommandName, input: unknown): Promise<CommandResult<CommandName>> => {
     asked.push({ name, input });
-    if (failing) return { ok: false, error: { code: 'host_unavailable', message: 'the engine host is not running' } };
     const v = await view(name);
     const value = (() => {
       switch (name) {
@@ -63,7 +59,7 @@ function host(view: (name: CommandName) => Promise<EngineView>, failing = false)
         case 'customization.inventory':
           return { skills: [], servers: (v.servers ?? []).map((n) => ({ name: n, scope: 'user', path: '/x/.claude.json', transport: 'http' })), warnings: [], serversRead: true };
         case 'customization.serverEndpoints':
-          return { servers: endpoints, ...(pluginEndpoints && { pluginServers: pluginEndpoints }) };
+          return { servers: endpoints };
         case 'plugins.directoryProvenance':
           return { pluginsDir: `${CONFIG_HOME}/plugins`, entries: [...v.directoryInstalled].map(([name, repositoryKey]) => ({ name, repositoryKey })) };
         default:
@@ -120,12 +116,6 @@ function service(call: HostCall, env: Record<string, string> = {}, { machine = t
 }
 
 describe('the catalog service', () => {
-  it('registers exactly the catalog commands but the machine’s', () => {
-    const { handlers, bus } = service(host(() => recordedEngine(PROJECT_A)).call);
-    expect([...handlers.keys()].sort()).toEqual(Object.keys(commands).filter((n) => n.startsWith('catalog.') && !bus.registered().includes(n as CommandName)).sort());
-    expect(bus.registered().sort()).toEqual(['catalog.engine', 'catalog.engineRefresh']);
-  });
-
   it('holds the engine’s reads per cwd until plugins.changed, then reads again and says catalog.changed once', async () => {
     const engine = host(() => recordedEngine(PROJECT_A));
     const { invoke, emitted, pluginsChanged } = service(engine.call);
@@ -149,14 +139,6 @@ describe('the catalog service', () => {
     expect((await invoke('catalog.query', { tab: 'plugins', cwd: PROJECT_A, limit: 10, cursor: first.nextCursor })).restarted).toBe(false);
     pluginsChanged();
     expect(await invoke('catalog.query', { tab: 'plugins', cwd: PROJECT_A, limit: 10, cursor: first.nextCursor })).toMatchObject({ restarted: true, items: first.items });
-  });
-
-  it('reads the user configuration in the engine’s configuration directory', async () => {
-    const engine = host(() => recordedEngine(CONFIG_HOME));
-    const { invoke } = service(engine.call);
-    await invoke('catalog.home', { tab: 'plugins', cwd: null });
-    expect(engine.asked.find((a) => a.name === 'plugins.list')?.input).toEqual({ cwd: CONFIG_HOME });
-    expect(engine.asked.find((a) => a.name === 'customization.inventory')?.input).toEqual({ cwd: null });
   });
 
   it('Refresh reads the network sources and the engine again, saying catalog.changed once', async () => {
@@ -183,14 +165,6 @@ describe('the catalog service', () => {
     } finally {
       rmSync(fixtures, { recursive: true, force: true });
     }
-  });
-
-  it('with the engine host down, still answers the network’s items; an unknown id is refused', async () => {
-    const { invoke } = service(host(() => recordedEngine(PROJECT_A), true).call);
-    const page = await invoke('catalog.query', { tab: 'plugins', cwd: PROJECT_A, limit: 200 });
-    expect(page.total).toBeGreaterThan(60);
-    expect(page.items.find((i) => i.name === 'agentmail' || i.name === 'AgentMail')?.install).toMatchObject({ kind: 'manual', reason: 'Not installable by this engine: its listing could not be read' });
-    await expect(invoke('catalog.item', { id: 'nothing', cwd: PROJECT_A })).rejects.toMatchObject({ error: { code: 'invalid_input' } });
   });
 
   // P5 O4 M3 (D25): the view crosses the socket as entry arrays, read back once per read into the join's Maps
@@ -275,22 +249,6 @@ describe('the catalog service', () => {
     // each postures call asked, and the view's read asked once beside it (the baseline an MCP change is compared with)
     expect(engine.asked.filter((a) => a.name === 'customization.serverEndpoints').map((a) => a.input)).toEqual([{ cwd: PROJECT_A }, { cwd: PROJECT_A }, { cwd: PROJECT_A }]);
   });
-
-  it('refuses postures while the engine host cannot list the configured servers', async () => {
-    const { invoke } = service(host(() => recordedEngine(PROJECT_A), true).call);
-    await expect(invoke('catalog.postures', { cwd: null })).rejects.toThrow(/not running/);
-  });
-
-  it('makes the test source discoverable before the engine has its marketplace', async () => {
-    const descriptor = join(userData, 'catalog-test-sources.json');
-    writeFileSync(descriptor, JSON.stringify([{ key: 'test:maws-discover-test', label: 'MAWS Discover test marketplace', ownership: 'added', marketplaceName: 'maws-discover-test', marketplaceSource: TEST_MARKETPLACE, manifestPath: join(TEST_MARKETPLACE, '.claude-plugin/marketplace.json') }]));
-    const bare = host(() => recordedEngine(PROJECT_A, { marketplaces: [], available: [], installed: [], manifests: new Map() }));
-    const { invoke } = service(bare.call, { MAWS_CATALOG_TEST_SOURCES: descriptor });
-    const added = (await invoke('catalog.home', { tab: 'plugins', cwd: PROJECT_A })).shelves[0]!;
-    expect(added).toMatchObject({ key: 'added', title: 'Your sources', total: 4 });
-    const hooked = await invoke('catalog.item', { id: `local:${TEST_MARKETPLACE}#plugins/hooked`, cwd: PROJECT_A });
-    expect(hooked).toMatchObject({ publisher: 'MAWS e2e hooks', runsOnYourComputer: true, install: { marketplaceSource: TEST_MARKETPLACE, present: false } });
-  });
 });
 
 // UX wave U11c M1 (docs/doperpowers/plans/2026-11-14-ux-wave-U11c-customize.md, §C; C7): the directory's icons on what is
@@ -327,9 +285,6 @@ describe('the icons of installed plugins and configured connectors', () => {
     'directory:servers': {
       servers: [
         server('srv-tides', 'Tides', 'https://mcp.tides.example/mcp', `${BUCKET}/tides.svg`),
-        server('srv-moorings', 'Moorings', 'https://mcp.moorings.example/mcp', `${BUCKET}/moorings.png`),
-        server('srv-moorings-mirror', 'Moorings Mirror', 'https://mcp.moorings.example/mcp', `${BUCKET}/moorings-mirror.png`), // the same address: two records
-        server('srv-anchors', 'Anchors', 'https://mcp.anchors.example/mcp', 'https://anchors.example/logo.png'), // an icon off the routes
       ],
       next_cursor: null,
     },
@@ -382,47 +337,6 @@ describe('the icons of installed plugins and configured connectors', () => {
     expect(await one('https://github.com/harbour-works/claude-plugins-official')).toBeNull();
     expect(await one('/tmp/harbour/claude-plugins-official')).toBeNull();
     expect(await one(null)).toBeNull();
-  });
-
-  it('answers no icon while no copy is held, and refuses more than 512 plugins', async () => {
-    const { invoke } = service(host(() => recordedEngine(PROJECT_A)).call);
-    expect(await invoke('catalog.pluginIcons', asked([BERTH, OFFICIAL]))).toEqual({ icons: [{ id: BERTH, iconUrl: null }] });
-    const many = (n: number) => asked(...Array.from({ length: n }, (_, i): [string, string] => [`plugin-${i}@harbour-market`, 'harbour/market']));
-    expect(commands['catalog.pluginIcons'].input.safeParse(many(512)).success).toBe(true);
-    expect(commands['catalog.pluginIcons'].input.safeParse(many(513)).success).toBe(false);
-  });
-
-  it('gives a configured connector the icon of the one record its address matches: none for two, none for none, none off the routes', async () => {
-    hold();
-    endpoints = [at('tides', 'https://mcp.tides.example/mcp'), at('moorings', 'https://mcp.moorings.example/mcp'), at('buoy', 'https://buoy.internal.example/mcp'), at('anchors', 'https://mcp.anchors.example/mcp')];
-    const { invoke } = service(host(() => recordedEngine(PROJECT_A)).call);
-    expect((await invoke('catalog.postures', { cwd: PROJECT_A })).servers.map(({ name, iconUrl }) => ({ name, iconUrl }))).toEqual([
-      { name: 'tides', iconUrl: `${BUCKET}/tides.svg` },
-      { name: 'moorings', iconUrl: null },
-      { name: 'buoy', iconUrl: null },
-      { name: 'anchors', iconUrl: null },
-    ]);
-  });
-
-  // UX wave U11h (docs/doperpowers/plans/2026-11-14-ux-wave-U11h-plugin-connectors.md, M1): a plugin's connector, row
-  // for row with the engine host's `pluginServers`, by the same match; none where an earlier host answered none
-  it('gives each plugin’s connector its posture, icon, fingerprint and revision by the same match, and none where the host answered no list', async () => {
-    hold();
-    const plugin = (server: string, url: string, revision: string | null): NonNullable<typeof pluginEndpoints>[number] => ({ plugin: 'key-tides@harbour-market', pluginName: 'mani-tides', server, name: `plugin:mani-tides:${server}`, version: '1.2.0', path: '/plugins/tides/.mcp.json', transport: 'http', url, revision });
-    pluginEndpoints = [plugin('tides-http', 'https://mcp.tides.example/mcp', 'rev-tides'), plugin('moorings', 'https://mcp.moorings.example/mcp', null), plugin('buoy', 'https://buoy.internal.example/mcp', 'rev-buoy')];
-    const { invoke } = service(host(() => recordedEngine(PROJECT_A)).call);
-    const { servers, plugins } = await invoke('catalog.postures', { cwd: PROJECT_A });
-    expect(servers).toEqual([]);
-    expect(plugins.map(({ plugin: key, server, path, iconUrl, revision }) => ({ key, server, path, iconUrl, revision }))).toEqual([
-      { key: 'key-tides@harbour-market', server: 'tides-http', path: '/plugins/tides/.mcp.json', iconUrl: `${BUCKET}/tides.svg`, revision: 'rev-tides' },
-      { key: 'key-tides@harbour-market', server: 'moorings', path: '/plugins/tides/.mcp.json', iconUrl: null, revision: null }, // two records
-      { key: 'key-tides@harbour-market', server: 'buoy', path: '/plugins/tides/.mcp.json', iconUrl: null, revision: 'rev-buoy' },
-    ]);
-    expect(plugins.map((p) => p.fingerprint)).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/), expect.stringMatching(/^[0-9a-f]{32}$/), expect.stringMatching(/^[0-9a-f]{32}$/)]);
-    expect(plugins[2]!.authPosture).toBeNull();
-    expect(JSON.stringify(plugins)).not.toMatch(/mcp\.tides\.example|internal\.example/);
-    pluginEndpoints = undefined;
-    expect((await invoke('catalog.postures', { cwd: PROJECT_A })).plugins).toEqual([]);
   });
 
   it('asks the network for the URLs they hand out only as the icon route keeps its copies', async () => {

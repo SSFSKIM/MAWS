@@ -2001,9 +2001,9 @@ test('(pre-O17 app, unit mawsd) the peer’s app over this build’s unit mawsd:
 //   |                                               | no frame; the peer's daemon drops `raw`, refuses      | peer from before O4 is refused by this build's     |
 //   |                                               | nothing, and its Open externally reaches the seam;    | mawsd: "not run: <reason>", held by                |
 //   |                                               | on this build's own mawsd the tab draws the PDF       | service.test.ts "a plain read's answer is what it  |
-//   |                                               |                                                       | was" and files.test.ts "an answer with identity is |
-//   |                                               |                                                       | read by a reader that does not know it as the      |
-//   |                                               |                                                       | answer without it". Both peers (F, M) run it       |
+//   |                                               |                                                       | was" and src/shared/ipc/tolerant.test.ts (a reader |
+//   |                                               |                                                       | drops a key it does not know). Both peers (F, M)   |
+//   |                                               |                                                       | run it                                             |
 //   | UX wave U5b-2: Review's and Source control's  | no new stored form; the reads, lineage and the        | no new stored form; the same block, below          |
 //   | view state stays in the window's memory       | commit's tag, below                                   |                                                    |
 //   | ticket 733a: a form with a segment (a         | (composed forms, to the peer): the peer draws the     | no older build writes a segment into a form; this  |
@@ -2035,16 +2035,16 @@ test('(pre-O17 app, unit mawsd) the peer’s app over this build’s unit mawsd:
 //   | `worktreeKind`, in answers and in             | `git.changed`                                         | repository sends no `worktreeKind`). Every peer    |
 //   | `git.changed`                                 |                                                       | the gate crosses runs both halves: none is skipped |
 //   | U6f: nothing stored on this Mac; on the other | (another machine's outside file, the peer as that     | not staged: an older app sends none of the four    |
-//   | machine U6e's grants file, ledger records of  | machine): the peer's `mawsd` as B lists no            | acts, whose names its registry does not hold;      |
-//   | four names, log lines; sent: four acts behind | `rl2.outside-files`, so this build's app sends it     | the endpoint's half is test/endpoint/outside-      |
-//   | `rl2.outside-files`                           | none: Open File… and a link say to update B, B's      | offers.test.ts over both builds' committed tables  |
+//   | machine U6e's grants file, ledger records of  | machine): the peer's `mawsd` as B lists no            | acts, whose names its registry does not hold       |
+//   | four names, log lines; sent: four acts behind | `rl2.outside-files`, so this build's app sends it     |                                                    |
+//   | `rl2.outside-files`                           | none: Open File… and a link say to update B, B's      |                                                    |
 //   |                                               | ledger and log hold nothing of them, a save inside    |                                                    |
 //   |                                               | B's checkout lands. Both peers (F, M) run it          |                                                    |
 //   | U6b-4c: `sessions/file-links.json`, a profile | (a followed link, both ways), for F and for M: the    | the return: both files read and savable again, the |
 //   | file the peer does not know; the tab of a     | peer draws its Files tree beside the chat and no      | one beside the chat saving once more; the links    |
 //   | followed file (a Files tab, a main `file`     | viewer, the main tab's refusal, refuses no value,     | file as this build left it. An older window on     |
 //   | tab)                                          | writes its pin, and leaves the links file's bytes as  | this build's daemon is not staged; at the schema   |
-//   |                                               | they were. On the wire, `files.follow`: (outside      | (test/cross-build/files-schema.test.ts,            |
+//   |                                               | they were. On the wire, `files.follow`: (outside      | (src/shared/ipc/tolerant.test.ts, and              |
 //   |                                               | file, on the peer's daemon), for F and for M: the     | src/shared/ipc/schema.test.ts): F's and M's        |
 //   |                                               | click shows the first notice and a direct             | readers drop the whole `outside` object (F also    |
 //   |                                               | `files.follow` through the page's bridge answers      | `named`), while a wave reader from before U6b-4c   |
@@ -4503,7 +4503,7 @@ test('(space instructions, both ways) the instructions this build keeps in the a
 //                                         opens nothing, since neither knows `files.grant`; `files.writeOutside` through
 //                                         the page's bridge answers `unknown_command` and both files' bytes are unchanged.
 // The two pairings no scene stages (a page of an older build on this build's daemon) are proved at the schema
-// (test/cross-build/files-schema.test.ts), as §A says.
+// (src/shared/ipc/tolerant.test.ts), as §A says.
 const U6E_PEERS = { dropsNamed: 'build F’s files service, which drops `named`', answersNamed: 'a master from before U6e, whose files service answers `named` with no `outside`' } as const;
 type U6ePeer = keyof typeof U6E_PEERS;
 const peerSource = (build: Build, path: string) => readFileSync(join(build.root ?? REPO_ROOT, path), 'utf8');
@@ -5642,7 +5642,7 @@ test('(a video, the peer’s phone page) the peer’s desk-web, paired to a mach
 // host's build makes, drawn by the attacher's build (U3b's light line, or the earlier "Command output" card), nothing
 // refused and no gap. Where both builds hand over (this tree, build G and build F all list `host.holder`), the window's
 // build is the reading build, so this build's entry never reaches an older window here: what an older reader does with it
-// is held by acceptance 14's unit cases (src/shared/graph/arrival-builds.test.ts). The recorded rows are the probe's own,
+// is its tolerant reader's (src/shared/ipc/tolerant.test.ts). The recorded rows are the probe's own,
 // with the scene's name for the session in place of the recorded one.
 const COMMAND_ROWS = { fixture: 'spikes/protocol-probe/fixtures/uxwave/u3-commands-r1.jsonl', from: 198, to: 208, named: 'uxw renamed' };
 const COMMAND = '/rename crossing check';
@@ -5809,7 +5809,7 @@ test('(file frame, both ways) this build’s window on the peer’s unit mawsd d
 
     // the second half: the peer's app on this build's unit mawsd
     if (!appObeysConnectors(peer)) {
-      const why = `not run: ${here.label}'s mawsd refuses an app from before O4 (${peer.label}, wire ${wireOf(peer)}); held by service.test.ts "a plain read's answer is what it was" and files.test.ts "an answer with identity is read by a reader that does not know it as the answer without it"`;
+      const why = `not run: ${here.label}'s mawsd refuses an app from before O4 (${peer.label}, wire ${wireOf(peer)}); held by service.test.ts "a plain read's answer is what it was" and src/shared/ipc/tolerant.test.ts (a reader drops a key it does not know)`;
       test.info().annotations.push({ type: 'skipped check', description: `the second half, ${why}` });
       said.push(`  the second half ${why}`);
       record(said);
@@ -6656,8 +6656,7 @@ test('(to-human, the switch said to the peer) the peer’s window on this build�
 // `git.watch`'s and `git.status`'s answers and in the event `git.changed`. A daemon of an older build sends none, so
 // this build's window dims nothing and draws a dirty submodule as a file's row; an older app's main drops each key with
 // its tolerant reader and logs it once. This scene's repository holds no link and no path its work tree lost, so it
-// sends no `worktreeKind`: test/cross-build/git-status-schema.test.ts holds that key's drop against both peers'
-// schemas. The scene's repository holds an ignored folder with a file in it and a submodule (a second scratch repository
+// sends no `worktreeKind`; that a reader drops a key it does not know is src/shared/ipc/tolerant.test.ts's. The scene's repository holds an ignored folder with a file in it and a submodule (a second scratch repository
 // added from its path) whose working tree has a tracked file modified, dirty through all three steps; and three tracked
 // files committed clean, one per step, each the witness of that step's `git.changed`: its row is read as absent in the
 // surface already open, the file is written, and its row is waited on, with nothing shown, reopened or reloaded between,

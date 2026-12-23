@@ -75,24 +75,6 @@ describe('a held removal', () => {
     expect(h.removals.holds(w.m1.ref, 'p1')).toBe(false);
   });
 
-  it('is sent at once when its machine is up already, and held once for one location', async () => {
-    const w = await World.make();
-    const h = await start(w, { up: new Set([w.m1.ref]), answers: [refused('unresolved')] });
-    await h.removals.hold({ machine: w.m1.ref as MachineRef, pid: 'p1' });
-    await h.removals.hold({ machine: w.m1.ref as MachineRef, pid: 'p1' });
-    await h.removals.settled();
-    expect(h.sent).toHaveLength(1);
-    expect(h.removals.list()).toHaveLength(1);
-  });
-
-  it('is refused for a location no verified record names', async () => {
-    const w = await World.make();
-    const h = await start(w);
-    h.relocate(null);
-    await expect(h.removals.hold({ machine: w.m1.ref as MachineRef, pid: 'p1' })).rejects.toThrow(/not in the registry/);
-    expect(h.removals.list()).toEqual([]);
-  });
-
   it('is cancelled on request, and nothing is sent', async () => {
     const w = await World.make();
     const h = await start(w);

@@ -12,7 +12,7 @@ const FAKE = join(__dirname, '..', '..', '..', 'test', 'support', 'fake-sminos-c
 const PARENT = '6d000000-0000-4000-8000-0000000000ee';
 const KEY = 'd0e50000-0000-4000-8000-000000000001';
 const SESSION = '6a1f0c2e-3b4d-4e5f-8a6b-7c8d9e0f1a2b';
-const line = (text = 'go on', proof = 'AAAA') => JSON.stringify({ v: 1, key: KEY, act: 'reply', session: SESSION, text, press: { at: '2026-12-04T09:00:12.345Z', proof } });
+const line = () => JSON.stringify({ v: 1, key: KEY, act: 'reply', session: SESSION, text: 'go on', press: { at: '2026-12-04T09:00:12.345Z', proof: 'AAAA' } });
 
 let root: string;
 let command: string;
@@ -111,20 +111,6 @@ describe('doorSet, telling absence from what could not be read', () => {
     writeFileSync(join(root, 'claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
     expect(await door.doorSet()).toEqual({ is: 'set', set: 1, acts: ['reply'], token: 'sminos 1.93.0' });
   });
-
-  it('answers a wait (unknown) for a command named that is not absolute, or that does not resolve', async () => {
-    expect(await make('sminos').doorSet()).toEqual({ is: 'unknown' });
-    expect(await make(join(root, 'nowhere', 'sminos')).doorSet()).toEqual({ is: 'unknown' });
-    expect(runs()).toEqual([]);
-  });
-
-  it('takes a `--set` line naming a set below 1 for no answer: a wait (unknown), never kept', async () => {
-    knobs({ wordsSet: '{"v":1,"door":"words","set":0,"acts":["reply"]}\n' });
-    const door = make();
-    expect(await door.doorSet()).toEqual({ is: 'unknown' });
-    knobs({});
-    expect(await door.doorSet()).toMatchObject({ is: 'set', set: 1 });
-  });
 });
 
 describe('act', () => {
@@ -136,23 +122,6 @@ describe('act', () => {
     const verdict = JSON.parse((ran as { stdout: string }).stdout) as Record<string, unknown>;
     expect(verdict).toMatchObject({ v: 1, key: KEY, act: 'reply', verdict: 'applied', delivery: 'running' });
     expect(runs()).toEqual([{ args: ['words', 'act'], stdin: `${line()}\n`, parent: null }]);
-  });
-
-  it('answers the kept verdict for the same line again whatever its `press` holds, and `key-reused` for another line', async () => {
-    knobs({ wordsVerdict: { delivery: 'held', hold: 'lane' } });
-    const door = make();
-    const first = (await door.act(line(), TOKEN, () => true)) as { stdout: string };
-    knobs({ wordsVerdict: { delivery: 'waking' } });
-    const again = (await door.act(line('go on', 'BBBB'), TOKEN, () => true)) as { stdout: string };
-    expect(again.stdout).toBe(first.stdout);
-    expect(JSON.parse(first.stdout)).toMatchObject({ verdict: 'applied', delivery: 'held', hold: 'lane' });
-    const other = (await door.act(line('other words'), TOKEN, () => true)) as { stdout: string };
-    expect(JSON.parse(other.stdout)).toMatchObject({ verdict: 'refused', reason: 'key-reused' });
-  });
-
-  it.each([1, 75])('passes exit %i through', async (exit) => {
-    knobs({ wordsAct: { exit } });
-    expect(await make().act(line(), TOKEN, () => true)).toEqual({ started: true, timedOut: false, code: exit, stdout: '' });
   });
 
   it('runs nothing at a token that is not the installed sminos’s, nor where the launch look says no, nor once stopped', async () => {

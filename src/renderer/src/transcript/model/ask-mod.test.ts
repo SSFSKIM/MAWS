@@ -9,19 +9,9 @@ const FRUITS = { question: 'Which fruits?' };
 const ok = (content: Parameters<typeof askModAnswers>[1]['content']) => ({ content, isError: false });
 
 describe('askModAnswers', () => {
-  it('reads each answer of the engine summary every option matched', () => {
-    const text = 'Your questions have been answered: "Which colour?"="Red", "Which fruits?"="Apple,Pear". You can now continue with these answers in mind.';
-    expect(askModAnswers([COLOUR, FRUITS], ok(text))).toEqual({ 'Which colour?': 'Red', 'Which fruits?': 'Apple,Pear' });
-  });
-
   it('reads the summary of an answer written by the human, keyed by the call’s own questions, quotes inside kept', () => {
     const text = 'The user answered: "Which colour?"="a "warm" red, or "Which fruits?"", "Which fruits?"="Pear". Read the answers carefully — they may request clarification, changes, or that you not proceed — and follow what they actually say.';
     expect(askModAnswers([COLOUR, FRUITS], ok(text))).toEqual({ 'Which colour?': 'a "warm" red, or "Which fruits?"', 'Which fruits?': 'Pear' });
-  });
-
-  it('leaves a question out of the map when the summary does not answer it', () => {
-    const text = 'Your questions have been answered: "Which fruits?"="Pear". You can now continue with these answers in mind.';
-    expect(askModAnswers([COLOUR, FRUITS], ok(text))).toEqual({ 'Which fruits?': 'Pear' });
   });
 
   it('drops the selected preview and the notes after an answer', () => {

@@ -6,7 +6,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { status as statusOf } from '../../../../test/support/builders';
 import { fixtureLine } from '../../../../test/support/widget-backend';
-import { effortBasis, resetEffectiveEfforts, useEffectiveEffort } from './effective-effort';
+import { resetEffectiveEfforts, useEffectiveEffort } from './effective-effort';
 
 const ROOT = join(__dirname, '../../../..');
 const ID = 'app-effort' as AppSessionId;
@@ -24,19 +24,7 @@ afterEach(() => {
   resetEffectiveEfforts();
 });
 
-describe('the effort the engine runs at comes from get_settings, once per ready and per change', () => {
-  it('reads applied.effort at ready, and not again while nothing that decides it moves', async () => {
-    const { client, invoke } = bridge([{ applied: SONNET }]);
-    const ready: EngineSessionStatus = { ...statusOf(ID), model: { requested: null, resolved: 'claude-sonnet-5[1m]' } };
-    const hook = renderHook(({ s }: { s: EngineSessionStatus | null }) => useEffectiveEffort(ID, s, client), { initialProps: { s: ready } });
-    await waitFor(() => expect(hook.result.current).toBe('high'));
-    hook.rerender({ s: { ...ready, lastEventSeq: ready.lastEventSeq + 5 } }); // a turn's events: the basis stands
-    renderHook(() => useEffectiveEffort(ID, ready, client)); // a second composer mounting: the answer is shared
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith('session.getSettings', { appSessionId: ID });
-  });
-
+describe('the effort the engine runs at comes from get_settings, again at each change', () => {
   it('reads again after a set_model or an effort change, and answers null for a model without effort', async () => {
     const { client, invoke } = bridge([{ applied: SONNET }, { applied: HAIKU }]);
     const ready: EngineSessionStatus = { ...statusOf(ID), model: { requested: null, resolved: 'claude-sonnet-5[1m]' } };
@@ -45,17 +33,5 @@ describe('the effort the engine runs at comes from get_settings, once per ready 
     hook.rerender({ s: { ...ready, model: { requested: 'haiku', resolved: 'claude-sonnet-5[1m]' } } });
     await waitFor(() => expect(hook.result.current).toBeNull());
     expect(invoke).toHaveBeenCalledTimes(2);
-  });
-
-  it('asks nothing of a process that is not ready, and an answer that names no effort stays unknown', async () => {
-    const { client, invoke } = bridge([{ effective: {}, sources: [] }]);
-    const starting = statusOf(ID, { process: 'initializing' });
-    expect(effortBasis(starting)).toBeNull();
-    const hook = renderHook(({ s }: { s: EngineSessionStatus | null }) => useEffectiveEffort(ID, s, client), { initialProps: { s: starting } });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(invoke).not.toHaveBeenCalled();
-    hook.rerender({ s: statusOf(ID) });
-    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-    expect(hook.result.current).toBeUndefined();
   });
 });

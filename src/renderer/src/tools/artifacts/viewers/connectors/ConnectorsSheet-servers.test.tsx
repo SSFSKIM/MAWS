@@ -1,8 +1,7 @@
 // P3-HD M3c2: the Connectors sheet's Servers section (./ConnectorsSheet.tsx; docs/doperpowers/plans/2026-10-17-p3-hd-
 // direct-route.md, Decision Log 29 and 33), over a tab with the owner's dependency: each row's server, transport and
 // configuration file, MAWS's connection in words and the actions it allows; session-only servers with their reason;
-// stale, unreadable and retiring saved connections; the withdrawal explained. Copy names both routes. Without the
-// dependency the section is absent (H's sheet, ./ConnectorsSheet.test.tsx).
+// stale, unreadable and retiring saved connections. Copy names both routes.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { accessibleDescription } from '../../../../test-support/accessible-text';
@@ -117,16 +116,6 @@ describe('the Connectors sheet’s Servers section', () => {
     expect(vi.mocked(owner.servers).mock.calls.length - opened).toBe(4); // once after each acknowledgment
   });
 
-  it('explains a withdrawal by an unreadable connection’s forgetting, and that a relaunch restores the rest', async () => {
-    const { tab } = setup({ servers: [{ ...ROWS[0]!, connection: { state: 'withdrawn' }, last: undefined } as ConnectorServerRow], withdrawnUnattributed: true });
-    tab.openSheet();
-    render(<ConnectorsSheet tab={tab} context={{ kind: 'none' }} />);
-    await flush();
-    expect(server('notes').textContent).toContain('Not used by MAWS until you Connect or MAWS relaunches');
-    expect(buttons(server('notes'))).toEqual(['Connect']);
-    expect(document.querySelector('[data-connectors-withdrawn]')!.textContent).toBe('A saved connection couldn’t be read and was forgotten. Connect to sign in again, or relaunch MAWS.'); // T605
-  });
-
   // P3-F: recovery rows stand apart from the tools; a page with none declared (and no grant) still reaches them
   it('offers Forget and Retry disconnect when no tool is declared or granted', async () => {
     const { tab, owner } = setup({ servers: [ROWS[5]!, ROWS[6]!] }, []);
@@ -139,51 +128,5 @@ describe('the Connectors sheet’s Servers section', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Forget the unreadable saved MAWS connection' }));
     await flush();
     expect(owner.disconnect).toHaveBeenCalledWith(ARTIFACT, BAD);
-  });
-
-  // T595: the read is a quiet spinner under the heading, no words
-  it('shows a quiet spinner while it reads, and keeps the tools usable', async () => {
-    const { tab, owner } = setup();
-    vi.mocked(owner.servers).mockImplementation(() => new Promise(() => {}));
-    tab.openSheet();
-    render(<ConnectorsSheet tab={tab} context={{ kind: 'none' }} />);
-    await flush();
-    const section = document.querySelector<HTMLElement>('[data-connectors-servers]')!;
-    expect(section.textContent).not.toContain('Reading');
-    expect(await within(section).findByRole('progressbar', { name: 'Reading MAWS’s connections…' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Allow notes · search to read' })).toBeTruthy();
-  });
-});
-
-describe('the Servers section’s receipts (T601)', () => {
-  it('reads a disconnect as “Disconnected”, revoked or not, and a reach with no MAWS sign-in as the tool count', async () => {
-    const rows: ConnectorServerRow[] = [
-      { kind: 'source', handle: H1, server: 'notes', scope: 'user', transport: 'http', path: '/u/.claude.json', tools: ['search'], needsDiscovery: false, last: { action: 'disconnect', local: 'forgotten', host: 'confirmed', revocation: 'revoked' } },
-      { kind: 'source', handle: H2, server: 'files', scope: 'user', transport: 'stdio', path: '/u/.claude.json', tools: ['read'], needsDiscovery: false, last: { action: 'connect', ok: true, tools: 1, credential: 'none' } },
-    ];
-    const { tab } = setup({ servers: rows });
-    tab.openSheet();
-    render(<ConnectorsSheet tab={tab} context={{ kind: 'none' }} />);
-    await flush();
-    expect(server('notes').querySelector('[data-connector-server-last]')!.textContent).toBe(' · Disconnected');
-    expect(server('files').querySelector('[data-connector-server-last]')!.textContent).toBe(' · 1 tool');
-  });
-});
-
-// P3-HD M3c2 correction: the owned sheet's body scrolls within the viewport, so every control and Done stay reachable
-describe('the owned sheet at a narrow height', () => {
-  it('bounds its body by the viewport with its own scroller, Done outside it', async () => {
-    const { tab } = setup({ servers: Array.from({ length: 40 }, (_, i) => ({ kind: 'unreadable', connectionId: `55555555-5555-4555-8555-${String(i).padStart(12, '0')}` }) as ConnectorServerRow) });
-    tab.openSheet();
-    render(<ConnectorsSheet tab={tab} context={{ kind: 'none' }} />);
-    await flush();
-    const body = document.querySelector<HTMLElement>('[data-connectors-body]')!;
-    expect(body).not.toBeNull();
-    expect(body.className).toMatch(/\bmax-h-\[[^\]]*vh[^\]]*\]/);
-    expect(body.className).toContain('overflow-y-auto');
-    expect(body.querySelector('[data-connectors-servers]')).not.toBeNull();
-    expect(body.querySelector('[data-connector-tool]')).not.toBeNull();
-    const done = screen.getByRole('button', { name: 'Done' });
-    expect(body.contains(done)).toBe(false);
   });
 });

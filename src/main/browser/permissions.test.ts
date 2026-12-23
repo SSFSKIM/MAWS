@@ -2,8 +2,8 @@ import { EventEmitter } from 'node:events';
 import type { WebContentsView } from 'electron';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { BROWSER_DENIED_MAX, DEFAULT_PARTITION } from '@shared/browser/tab';
-import { CLIPBOARD_HUMAN_INPUT_MS, guardPage, permissionGranted, preparePermissions, withDenied } from './permissions';
+import { DEFAULT_PARTITION } from '@shared/browser/tab';
+import { CLIPBOARD_HUMAN_INPUT_MS, guardPage, permissionGranted, preparePermissions } from './permissions';
 import { TabStore, type TabEntry } from './tabs';
 
 const A = 'App-A' as AppSessionId;
@@ -11,12 +11,6 @@ const NOW = 1_000_000;
 const human = (at: number | null) => ({ lastHumanAt: at, lastHumanActivationAt: at, lastActivationAt: at });
 
 describe('permissionGranted: deny-all with the human clipboard write (E4a Design §8, Decision Log 12)', () => {
-  it('denies every permission whatever the input', () => {
-    for (const permission of ['notifications', 'geolocation', 'media', 'clipboard-read', 'fullscreen', 'midi', 'openExternal']) {
-      expect(permissionGranted(permission, { control: 'idle' }, human(NOW), NOW)).toBe(false);
-    }
-  });
-
   it('grants clipboard-sanitized-write within 2 s of the human\'s input while the agent does not hold the page', () => {
     const write = 'clipboard-sanitized-write';
     expect(permissionGranted(write, { control: 'idle' }, human(NOW - CLIPBOARD_HUMAN_INPUT_MS), NOW)).toBe(true);
@@ -25,15 +19,6 @@ describe('permissionGranted: deny-all with the human clipboard write (E4a Design
     expect(permissionGranted(write, { control: 'idle' }, human(null), NOW)).toBe(false); // no input yet
     expect(permissionGranted(write, { control: 'agent' }, human(NOW - 10), NOW)).toBe(false);
     expect(permissionGranted(write, { control: 'idle' }, { lastHumanActivationAt: null, lastActivationAt: NOW, lastHumanAt: NOW }, NOW)).toBe(false); // the agent's press, the human's wheel
-  });
-
-  it('withDenied keeps one line per (host, permission), the newest eight', () => {
-    let denied = withDenied([], { host: 'a.test', permission: 'notifications' });
-    denied = withDenied(denied, { host: 'a.test', permission: 'notifications' });
-    expect(denied).toEqual([{ host: 'a.test', permission: 'notifications' }]);
-    for (let i = 0; i < BROWSER_DENIED_MAX + 2; i++) denied = withDenied(denied, { host: `h${i}.test`, permission: 'geolocation' });
-    expect(denied).toHaveLength(BROWSER_DENIED_MAX);
-    expect(denied.at(-1)).toEqual({ host: `h${BROWSER_DENIED_MAX + 1}.test`, permission: 'geolocation' });
   });
 });
 

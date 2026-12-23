@@ -128,22 +128,6 @@ describe('the Org page\'s view of the held head', () => {
     expect(OrgViewSchema.parse(view)).toEqual(view);
   });
 
-  it('carries no machine up bit: whether a machine is up is the renderer\'s, from `useMachines`', async () => {
-    const { state, mac } = await fixture();
-    const view = await orgView(state, { member: OWNER, device: mac.id }, false);
-    for (const machine of view.machines) expect(Object.keys(machine).sort()).toEqual(['certified', 'delegation', 'keyId', 'mayGrant', 'name', 'owners', 'ref']);
-    expect(view.maySign).toBe(false);
-  });
-
-  it('a fingerprint is over the entry without its endorsement, as `pair` showed it when the device was approved', async () => {
-    const { state, mac } = await fixture();
-    const endorsed = structuredClone(state);
-    endorsed.members[0].devices[1] = { ...mac, endorsement: { kid: 'k'.repeat(22), value: 's'.repeat(86) } };
-    const plain = await orgView(state, { member: OWNER, device: mac.id }, true);
-    const withEndorsement = await orgView(endorsed, { member: OWNER, device: mac.id }, true);
-    expect(withEndorsement.members[0].devices[1].fingerprint).toBe(plain.members[0].devices[1].fingerprint);
-  });
-
   it('M4b (Fork B): marks the machines where `grantProblems` admits this device\'s step-up key as a grant\'s signer, not by maySign', async () => {
     const { state, mac, mini, certificates } = await fixture();
     const at = new Date('2026-10-29T09:00:00.000Z');

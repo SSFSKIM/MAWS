@@ -3,8 +3,7 @@
 // two writers as an agent's create batches would be, then roughened by a third typing 6,000 words a keystroke per
 // transaction at random places, deleting about 400 words and bolding about 300 runs, the three replicas synced as they
 // go (S2's seed method), so the item structure is a typed-and-edited document rather than one import. Every third
-// section holds a commented passage, its thread written first. Used by the patch writer's bench (M2,
-// test/artifacts/document-writer-bench.test.ts) and the scale gate (M9). Deterministic: one PRNG, fixed ids.
+// section holds a commented passage, its thread written first. Used by the scale gate (M9). Deterministic: one PRNG, fixed ids.
 import type { JSONContent } from '@tiptap/core';
 import { applyV1, diffV1, newDoc, stateV2, stateVector, transact, type Doc, type Node } from '@artifacts/yjs';
 import { YNode } from '@artifacts/yjs/document';

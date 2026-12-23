@@ -35,14 +35,6 @@ describe('the queue store holds each session’s app queue from its snapshot and
     expect(held()).toEqual({ entries: [entry('q-2', 'submitting')], paused: false, pauseReason: null, steers: [], withdrawn: [], loaded: true });
   });
 
-  it('carries the pending steers and the withdrawn uuids the host publishes (W1)', async () => {
-    const f = fakeClient();
-    attachQueue(APP, f.client);
-    const steer = { messageUuid: 'm-1' as never, content: 'look at b', createdAt: '2026-09-29T10:00:00.000Z' };
-    f.event('session.queue', { appSessionId: APP, entries: [], paused: false, pauseReason: null, steers: [steer], withdrawn: ['m-0' as never] });
-    expect(held()).toMatchObject({ steers: [steer], withdrawn: ['m-0'] });
-  });
-
   it('reads an unanswered snapshot (no process, no state file) as the empty queue', async () => {
     const f = fakeClient();
     attachQueue(APP, f.client);

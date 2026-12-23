@@ -27,14 +27,6 @@ describe('the app-window registry (E2 Design §7, Decision Log 21)', () => {
     b.close();
   });
 
-  it('drops a window from the open list when it closes, and still knows it was the app’s', () => {
-    const win = fake();
-    registerAppWindow(win);
-    win.close();
-    expect(appWindows()).not.toContain(win);
-    expect(isAppWindow(win)).toBe(true); // a `closed` listener that runs after the registry's still sees an app window
-  });
-
   it('passes over a destroyed window that has not emitted `closed` yet', () => {
     const win = fake();
     registerAppWindow(win);

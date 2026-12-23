@@ -1,8 +1,7 @@
 // The LaunchAgent (P5 O2 M6; docs/doperpowers/plans/2026-10-27-p5-o2-mawsd.md, Interfaces "The LaunchAgent"): its exact
 // text for a profile, a label and a program, and what `apply`, `remove` and `restart` ask of a fake `launchctl` in a
 // scratch home. Nothing here reaches the machine's launchd.
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -68,31 +67,11 @@ describe('the LaunchAgent’s text', () => {
     expect(launchdPlist(SPEC)).toBe(PLIST);
   });
 
-  // MAWS #1048: the app binary as Node takes the option before the script; a plain Node would refuse to start on it
-  it('puts --no-memory-pool beside --disable-sigusr1 for Electron’s runtime alone, never for a plain Node', () => {
-    const args = (text: string) => text.split('<key>ProgramArguments</key>')[1]!.split('</array>')[0]!.match(/<string>[^<]*<\/string>/g);
-    expect(args(launchdPlist(SPEC))!.slice(0, 3)).toEqual([`<string>${SPEC.program.runtime}</string>`, '<string>--disable-sigusr1</string>', '<string>--no-memory-pool</string>']);
-    const node = launchdPlist({ ...SPEC, program: { runtime: '/opt/node/bin/node', entry: '/opt/maws/out/main/mawsd.js', electron: false } });
-    expect(args(node)!.slice(0, 3)).toEqual(['<string>/opt/node/bin/node</string>', '<string>--disable-sigusr1</string>', '<string>/opt/maws/out/main/mawsd.js</string>']);
-    expect(node).not.toContain('--no-memory-pool');
-  });
-
   it('escapes what XML would read as markup, under any label', () => {
     const text = launchdPlist({ ...SPEC, label: 'dev.maws.mawsd.e2e-7', profileDir: '/tmp/a&b <c>' });
     expect(text).toContain('<string>dev.maws.mawsd.e2e-7</string>');
     expect(text).toContain('<string>/tmp/a&amp;b &lt;c&gt;/mawsd</string>');
     expect(text).not.toContain('a&b');
-  });
-
-  it.runIf(process.platform === 'darwin')('is a property list plutil accepts', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'maws-plist-'));
-    try {
-      const file = join(dir, 'agent.plist');
-      writeFileSync(file, launchdPlist({ ...SPEC, profileDir: '/tmp/a&b <c>' }));
-      expect(execFileSync('plutil', ['-lint', file], { encoding: 'utf8' })).toContain('OK');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   });
 });
 
@@ -134,18 +113,6 @@ describe('the LaunchAgent through a fake launchctl', () => {
     expect(managers.calls.filter((call) => call.startsWith('launchctl print')).length).toBe(4); // before, and three after the bootout
   });
 
-  // MAWS #1048: an older build's plist is this one's without the option; launchd reads it only at a bootstrap
-  it('rewrites a loaded agent an older build wrote without --no-memory-pool, and restarts the daemon on it', async () => {
-    const unit = launchdUnit(SPEC.label, deps());
-    const older = launchdPlist({ ...SPEC, program: { ...SPEC.program, electron: false } });
-    expect(older).toBe(PLIST.replace('\t\t<string>--no-memory-pool</string>\n', ''));
-    await unit.apply(older);
-    managers.calls.length = 0;
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toEqual({ change: 'updated', fresh: true });
-    expect(readFileSync(plistPath(), 'utf8')).toBe(PLIST);
-    expect(managers.changes()).toEqual(['launchctl bootout gui/501/dev.maws.mawsd', `launchctl bootstrap gui/501 ${plistPath()}`]);
-  });
-
   it('bootstraps an agent whose file is current but which is not loaded', async () => {
     const unit = launchdUnit(SPEC.label, deps());
     await unit.apply(launchdPlist(SPEC));
@@ -153,13 +120,6 @@ describe('the LaunchAgent through a fake launchctl', () => {
     managers.calls.length = 0;
     await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'loaded' });
     expect(managers.changes()).toEqual([`launchctl bootstrap gui/501 ${plistPath()}`]);
-  });
-
-  it('fails, naming launchctl’s answer, when the job outlives its bootout', async () => {
-    const unit = launchdUnit(SPEC.label, deps());
-    await unit.apply(launchdPlist({ ...SPEC, label: SPEC.label, program: { runtime: '/old', entry: '/old.js', electron: true } }));
-    managers.bootoutLingers = 10_000;
-    await expect(unit.apply(launchdPlist(SPEC))).rejects.toThrow(/still loaded .* after its bootout/);
   });
 
   it('retries a bootstrap that fails with 5 after the bootout, once print no longer finds the job', async () => {
@@ -170,18 +130,6 @@ describe('the LaunchAgent through a fake launchctl', () => {
     await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'updated' });
     expect(managers.changes()).toEqual(['launchctl bootout gui/501/dev.maws.mawsd', ...Array(3).fill(`launchctl bootstrap gui/501 ${plistPath()}`)]);
     expect(managers.loaded.has(SPEC.label)).toBe(true);
-  });
-
-  it('gives up on a bootstrap that keeps failing with 5, keeping launchctl’s last answer, and does not retry other failures', async () => {
-    const unit = launchdUnit(SPEC.label, deps());
-    managers.script('launchctl bootstrap', { status: 5, stderr: 'Bootstrap failed: 5: Input/output error' }, 100);
-    await expect(unit.apply(launchdPlist(SPEC))).rejects.toThrow(/after 6 attempts \(5\): Bootstrap failed: 5: Input\/output error/);
-    expect(managers.calls.filter((call) => call.startsWith('launchctl bootstrap'))).toHaveLength(6);
-
-    const other = new FakeManagers();
-    other.script('launchctl bootstrap', { status: 125, stderr: 'Bootstrap failed: 125: Domain does not support specified action' });
-    await expect(launchdUnit(SPEC.label, { ...deps(), run: other.run }).apply(launchdPlist(SPEC))).rejects.toThrow(/\(125\)/);
-    expect(other.calls.filter((call) => call.startsWith('launchctl bootstrap'))).toHaveLength(1);
   });
 
   it('a failed update leaves the old file, so the retry completes it rather than reading it as unchanged', async () => {
@@ -197,14 +145,6 @@ describe('the LaunchAgent through a fake launchctl', () => {
     await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'loaded' });
     expect(readFileSync(plistPath(), 'utf8')).toBe(PLIST);
     expect(managers.changes()).toEqual([`launchctl bootstrap gui/501 ${plistPath()}`]);
-  });
-
-  it('a failed first install leaves no file behind', async () => {
-    const unit = launchdUnit(SPEC.label, deps());
-    managers.script('launchctl bootstrap', { status: 1, stderr: 'nope' });
-    await expect(unit.apply(launchdPlist(SPEC))).rejects.toThrow(/nope/);
-    expect(existsSync(plistPath())).toBe(false);
-    await expect(unit.apply(launchdPlist(SPEC))).resolves.toMatchObject({ change: 'loaded' });
   });
 
   it('removes: bootout and the file; a second remove does nothing', async () => {

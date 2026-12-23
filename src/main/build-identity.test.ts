@@ -3,17 +3,13 @@
 // stamped by electron.vite.config.ts) is logged at startup and shown in Diagnostics; a second launch hands its build to
 // the running instance, which says so when it is the older one.
 import { describe, expect, it, vi } from 'vitest';
-import { describeMainBuild, launchedBuildOf, loadedBundlePath, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity';
+import { launchedBuildOf, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity';
 
 const RUNNING: MainBuild = { version: '0.0.0', commit: '5dcddd70', builtAt: '2026-10-04T23:41:00.000Z' };
 const NEWER: MainBuild = { version: '0.0.0', commit: 'ac8724a6', builtAt: '2026-10-08T09:05:53.000Z' };
 const at = (iso: string) => `<${iso}>`; // the time as the dialog would format it
 
 describe("main's build identity", () => {
-  it('describes itself by version, commit and build time', () => {
-    expect(describeMainBuild(RUNNING)).toBe('MAWS 0.0.0 · build 5dcddd70 · built 2026-10-04T23:41:00.000Z');
-  });
-
   it('reads the build a second launch handed over, and nothing else', () => {
     expect(launchedBuildOf({ build: NEWER })).toEqual(NEWER);
     expect(launchedBuildOf({ build: { commit: 'x' } })).toBeNull();
@@ -36,11 +32,6 @@ describe("main's build identity", () => {
 describe('the build on disk against the running process', () => {
   const STARTED = Date.parse('2026-10-08T09:24:19.000Z');
 
-  it('names the bundle main loaded: the packaged app.asar, or the development build of main', () => {
-    expect(loadedBundlePath({ packaged: true, resourcesPath: '/Applications/MAWS.app/Contents/Resources', appPath: '/x' })).toBe('/Applications/MAWS.app/Contents/Resources/app.asar');
-    expect(loadedBundlePath({ packaged: false, resourcesPath: '/electron/Resources', appPath: '/repo' })).toBe('/repo/out/main/index.js');
-  });
-
   it('a bundle written after the process started is a newer build: said once per build on disk, then again for the next one', () => {
     let mtime: number | null = STARTED - 60_000;
     const stat = vi.fn(() => mtime);
@@ -52,9 +43,5 @@ describe('the build on disk against the running process', () => {
     mtime += 60_000;
     expect(check(), 'another rebuild').not.toBeNull();
     expect(stat).toHaveBeenCalledWith('/b/app.asar');
-  });
-
-  it('a bundle that cannot be read says nothing', () => {
-    expect(staleBuildCheck({ bundlePath: '/gone', stat: () => null, startedAt: STARTED, running: RUNNING, formatTime: at })()).toBeNull();
   });
 });

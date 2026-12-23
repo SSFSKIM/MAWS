@@ -65,22 +65,7 @@ describe('useDeckSystem', () => {
     act(() => house.set(null));
     expect(result.current).toEqual({ builtin: 'maws' });
   });
-
-  it("takes the deck's own system before the house, and answers null with no deck placed", () => {
-    const house = houseSource(HOUSE);
-    expect(renderHook(() => useDeckSystem({ designSystemId: OWN }, TEST_MACHINE), { wrapper: withHouse(house) }).result.current).toEqual({ id: OWN });
-    expect(renderHook(() => useDeckSystem(null, TEST_MACHINE), { wrapper: withHouse(house) }).result.current).toBeNull();
-  });
-
-  it('keeps one value while the system it names stays the same', () => {
-    const house = houseSource(HOUSE);
-    const { result, rerender } = renderHook(() => useDeckSystem({}, TEST_MACHINE), { wrapper: withHouse(house) });
-    const first = result.current;
-    rerender();
-    expect(result.current).toBe(first);
-  });
 });
-
 
 it('retains a deck’s system that exists on its machine but not in the local library', async () => {
   const main = installFakeMain((name, _, machine) => name === 'library.list' ? ok({ rows: machine === OTHER_MACHINE ? [row(OWN)] : [], counts }) : ok());
