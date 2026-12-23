@@ -1726,6 +1726,9 @@ test('scene c9v: [c9-video] real model: a MAWS-run session asks one question wit
  * PATH lists the agents and refuses the rest, so a session that comes back was started by MAWS. It runs from the plugin's
  * copy, so its command names the scratch. Answers its end, which waits for it. */
 async function sminosDaemon(w: World): Promise<() => Promise<void>> {
+  // the engine's folder of running sessions, there on any machine that has run one: a sminos daemon started before it
+  // exists hears of a session's return only at its sweep, up to a minute later, past this rig's idle time
+  mkdirSync(join(w.s.config, 'sessions'), { recursive: true, mode: 0o700 });
   const shims = join(w.s.root, 'daemon-bin');
   mkdirSync(shims, { recursive: true });
   writeFileSync(join(shims, 'claude'), `#!/bin/sh\n[ "$1" = agents ] && exec '${w.cfg.engine}' "$@"\necho "the live check: sminos starts no engine" >&2\nexit 64\n`, { mode: 0o755 });
