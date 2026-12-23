@@ -3915,6 +3915,106 @@ test('Code-mode transcript rows keep labels, counts and inline diffs without a f
   await testInfo.attach('Recorded create diff', { path: testInfo.outputPath('transcript-create-diff-1280x820.png'), contentType: 'image/png' });
 });
 
+// The tool rows (docs/doperpowers/specs/2026-12-23-tool-rows-design.md) as mockups/tool-rows.html draws them, over an
+// invented fixture that tells its story (test/fixtures/transcript/events/tool-rows; project "acme", its results in the
+// formats the engine, gh, the task board and the sminos plugin print): the lines that matter, and the whole transcript in
+// pictures, its runs closed and with every row opened, in both themes, at the usual width and a narrow one. The harness
+// knows no session, so no name is drawn as a button and no standing beside one.
+// Every row's text from the list's top to its end, brought in a viewport at a time; `each` is called at each stop.
+async function walkRows(page: Page, each?: () => Promise<void>): Promise<string[]> {
+  const scroller = page.locator('[data-transcript-scroller]').first();
+  await scroller.evaluate((el) => {
+    el.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 })); // a reader, so the list follows nothing
+    el.scrollTop = 0;
+  });
+  const texts = new Map<string, string>();
+  for (let guard = 0; guard < 100; guard += 1) {
+    await settle(page, 200);
+    await each?.();
+    for (const [id, text] of await scroller.locator('[data-row-id]').evaluateAll((rows) => rows.map((row) => [row.getAttribute('data-row-id')!, (row as HTMLElement).innerText.replace(/\s+/g, ' ').trim()] as const))) texts.set(id, text);
+    const more = await scroller.evaluate((el) => {
+      if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) return false;
+      el.scrollTop += el.clientHeight - 60;
+      return true;
+    });
+    if (!more) return [...texts.values()];
+  }
+  throw new Error('the list did not end within 100 viewports');
+}
+
+test('the tool rows, as the picture has them', async ({ harness }, testInfo) => {
+  test.setTimeout(300_000);
+  const { app, page } = harness;
+  await harnessReady(page);
+  await blockHumanInput(page);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((win) => !win.isDestroyed())!.setContentSize(1280, 1000));
+  await page.waitForFunction(() => window.innerWidth === 1280);
+  const pane = page.locator('.transcript').first();
+  const pictures = async (state: 'closed' | 'open') => {
+    for (const [name, width] of [['usual', 860], ['narrow', 420]] as const) {
+      await paneWidth(page, width);
+      for (const theme of ['light', 'dark'] as const) {
+        await page.evaluate((to) => (document.documentElement.dataset.theme = to), theme);
+        let part = 0;
+        await walkRows(page, async () => {
+          part += 1;
+          await testInfo.attach(`tool-rows-${state}-${name}-${theme}-${part}`, { body: await pane.screenshot({ animations: 'disabled' }), contentType: 'image/png' });
+        });
+      }
+    }
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'light'));
+    await paneWidth(page, 860);
+  };
+
+  // Both turns opened, every run, call, list and message in them closed.
+  await loadAll(page, 'events/tool-rows');
+  await paneWidth(page, 860);
+  for (const n of [1, 2]) await page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.expandTurn(turn), n);
+  const closed = await walkRows(page);
+  const line = (words: RegExp) => expect(closed.filter((text) => words.test(text)), `one line reads ${words}`).toHaveLength(1);
+  line(/^Edited 3 files, checked the types ?\+33 ?−7 ?412 passed ?8 steps$/); // the check that failed was repaired: the run says nothing of it
+  line(/^Looked up 5 sessions in acme ?2 working · 1 needs you$/);
+  line(/^Sent to planner and builder ?The import dropped rows whose date is empty/); // its words, without the names it opens with
+  line(/^Started 3 agents ?1 still working ?.*Research date handling/); // open while one works, each agent with what it said
+  line(/^Message from planner ?4 min later ?(?:Reply ?)?Yes, same helper, same bug\./);
+  line(/^Opened pull request #214 Keep rows with an empty date/);
+  line(/^Sign the release build The signing certificate “Acme Inc\.” expired on 2026-12-20 ?1m 04s$/);
+  line(/^Put a task on your board: Renew the signing certificate/);
+  line(/^14m 20s · 3 files \+33 ?−7 · 412 tests passed ?·? ?#214 ?·? ?signing the release build failed/);
+  line(/^Sent to Started suite-runner on studio ?Run the whole test suite/);
+  line(/^Sent to planner and nightly-build ?1 not delivered/);
+  for (const text of closed) {
+    expect(text, 'a message is its words, never its tool').not.toMatch(/Used (?:MessageAgent|AgentRegistry|SpawnThread|ListEnv)/);
+    expect(text, 'no closed line shows data').not.toContain('{"');
+  }
+  await pictures('closed');
+
+  // The turn's last line says in red what still fails, with why as its description, and leads to the call, its reason red.
+  const danger = await tokenValue(page, 'color', 'var(--danger)');
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(2));
+  const failure = page.locator('.transcript-divider-failure').filter({ hasText: 'signing the release build failed' });
+  await mounted(page, failure);
+  await expect(failure).toHaveCSS('color', danger);
+  await expect(failure).toHaveAccessibleDescription('The signing certificate “Acme Inc.” expired on 2026-12-20');
+  await failure.click();
+  const signed = page.locator('[data-cell-id="cell:toolu_tr_sign"]');
+  await expect(signed).toBeInViewport();
+  await expect(signed.locator('.transcript-reason')).toHaveText('The signing certificate “Acme Inc.” expired on 2026-12-20');
+  await expect(signed.locator('.transcript-reason')).toHaveCSS('color', danger);
+
+  // Every row opened: the runs, their calls and the lists by the harness, a long message and the agents by their own press.
+  await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandAll({ cells: true }));
+  const shut = page.locator('.transcript-peer-more[aria-expanded="false"], .transcript-subagent > .transcript-run-line[aria-expanded="false"]');
+  const opened = await walkRows(page, async () => {
+    for (let guard = 0; guard < 20 && (await shut.count()) > 0; guard += 1) await shut.first().click();
+    await settle(page, 200);
+  });
+  expect(opened.filter((text) => /a file survives an export and an import unchanged/.test(text)), 'the message whole').toHaveLength(1);
+  expect(opened.filter((text) => /Expected 2 arguments, but got 1/.test(text)), 'the repaired check, in its run').toHaveLength(1);
+  await pictures('open');
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
 // UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, §I; the child's probe 4; docs/tech-debt-
 // tracker.md's row of 2026-10-27, "At a zoom other than 100% a follower sits at the browser's reachable maximum"). The
 // scene's journal: turnsJournal's `fill` human turns, then one human turn per zoom whose reply streams in `holds + 1`
