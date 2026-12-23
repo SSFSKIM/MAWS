@@ -1217,7 +1217,8 @@ test.describe('the product host over a scenario derived from C5’s records', ()
       // is an entry of it like any tool (A3), and Background tasks is the tool's name (M7; the word cut's T152 and T153:
       // Agents and Background). The question sheet's C3 M4 (S12): the session's Sheet is offered here like any tool, and so
       // is Peers (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6).
-      expect((await page.getByRole('menuitem').allTextContents()).sort()).toEqual(['Agents', 'Peers', 'Background', 'Session info', 'Tasks', 'Source control', 'Side', 'Artifacts', 'Sheet', 'Session actions'].sort());
+      // The sidebar's pages stand after them, the task board's while it is on.
+      expect((await page.getByRole('menuitem').allTextContents()).filter((name) => name !== 'Tasks for you').sort()).toEqual(['Agents', 'Peers', 'Background', 'Session info', 'Tasks', 'Source control', 'Side', 'Artifacts', 'Sheet', 'Session actions', 'Projects', 'Pull requests', 'All artifacts', 'Customize'].sort());
       await page.keyboard.press('Escape');
       expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
     });

@@ -8,9 +8,10 @@
 // one more kind of token in the same table, marked `sealed`, owned, bounded and released as any; `sealedOf` is what the
 // request filter asks of a host, beside `ownerOf`.
 // The mod client repair's U5 (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md): a code frame's token answers at several names (`code`),
-// its document and its scripts, whose addresses hold the token, so what is fixed is made once the token is drawn.
+// its document and its scripts, whose addresses hold the token, so what is fixed is made once the token is drawn;
+// `codeScriptAt` is what the request filter asks of an address a worker wants.
 import { randomBytes } from 'node:crypto';
-import { FRAME_TOKEN, type FramedKind } from '@shared/files/framed';
+import { FRAME_TOKEN, frameTokenOf, frameUrl, type FramedKind } from '@shared/files/framed';
 import type { ClientRef } from '@shared/ipc/client';
 import type { ByteSource } from './source';
 
@@ -45,6 +46,8 @@ export interface FrameTokens {
   ownerOf(host: string): number | null | undefined;
   // true for a host that is a held sealed token, false for anything else: a file's token, one released, an artifact's id
   sealedOf(host: string): boolean;
+  // true for the address of a held code frame's script, exactly as it is served; false for its document and all else
+  codeScriptAt(url: string): boolean;
   // false: not this page's, known or not (the same answer for both)
   release(token: string, by: ClientRef): boolean;
   releaseAll(owner: ClientRef): void; // the page's end
@@ -104,6 +107,11 @@ export function createFrameTokens(random: () => string = drawToken): FrameTokens
       return byToken.get(host)?.contentsId ?? null;
     },
     sealedOf: (host) => FRAME_TOKEN.test(host) && byToken.get(host)?.sealed === true,
+    codeScriptAt(url) {
+      const token = frameTokenOf(url);
+      const held = token === null ? undefined : byToken.get(token);
+      return held?.code !== undefined && [...held.code.keys()].some((name) => name !== held.name && url === frameUrl(held.token, name));
+    },
     release(token, by) {
       if (byToken.get(token)?.owner.id !== by.id) return false;
       drop(token);

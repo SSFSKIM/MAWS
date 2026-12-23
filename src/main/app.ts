@@ -31,7 +31,7 @@ import { captureMainLog } from './log-file'; // P5 O15 M2b §H: main's log file
 import { describeMainBuild, loadedBundlePath, mainBuildOf, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity'; // E11 §2.7; F2b 2.7b
 import { builtAtLabel } from '@shared/app/build-time'; // E11 §2.7
 import { registerPtyOpenLink } from './pty-links'; // C9
-import { applyLookGround, appUrl, createWindow, installContentSecurityPolicy, prepareHarness } from './window'; // C9: prepareHarness
+import { applyLookGround, appUrl, createWindow, installContentSecurityPolicy, isDeveloperApp, prepareHarness } from './window'; // C9: prepareHarness
 // C3 start (the attention service is the spine's: src/services/spine-root.ts)
 import { emit, emitFrom, emitTo } from './ipc/events'; // P5 O9 M9: emitFrom, remote lane A's events; P5 O17 M9b: emitTo, the remote view's
 import { registerMachineHandler, registerMainHandler } from './ipc/router'; // P5 O6 M1: registerMachineHandler
@@ -86,6 +86,7 @@ import { tellWindowFocus } from './attention/window-focus'; // ticket 979
 import { openRemoteQuestions } from './attention/remote-questions'; // the question sheet's C6.2 (Z8)
 import { LayoutFileStore } from './layout/store';
 import { registerChatPanels } from './sessions/panel-lifetime';
+import { ModDrawings } from './layout/mod-drawings';
 import { askToQuit, installQuitGuard, type BusyReport } from './lifecycle/quit-guard';
 import { registerMenuHandlers, startMenu } from './menu';
 import { openForMachine, registerOpenExternal } from './open-external'; // P5 O7 M5c: openForMachine
@@ -710,8 +711,9 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   shutdown.add('file frames', fileFrames.stop);
   // E2's frame policies on the window's session and the capture partition, before any window loads (P3-L M6b: the
   // artifact scheme's, `installStorePolicies`; the deliverable store's reader, scheme and IPC are gone). UX wave U6b-2:
-  // with the file frames' owner's check first. The Task Board's B7 (§34, J6): and their sealed tokens' passage to the web
-  installStorePolicies(process.env, appUrl, fileFrames.tokens.ownerOf, fileFrames.tokens.sealedOf);
+  // with the file frames' owner's check first. The Task Board's B7 (§34, J6): and their sealed tokens' passage to the web.
+  // The mod client repair's U5: and the scripts a code frame's worker imports
+  installStorePolicies(process.env, appUrl, fileFrames.tokens.ownerOf, fileFrames.tokens.sealedOf, fileFrames.tokens.codeScriptAt);
 
   // P5 O8 M2: the roster of other machines (declared above), for the org rows composed over the spine's view below
   machines.onRemote((refs) => {
@@ -867,15 +869,17 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       log: (line) => console.log(line),
     }),
   });
-  const stopChatPanels = registerChatPanels(layout, view, local); // P5 O6 M2: local; P5 O3-C (reader R4): the view
+  const modDrawings = new ModDrawings(join(app.getPath('userData'), 'mod-drawings'));
+  const stopChatPanels = registerChatPanels(layout, view, local, modDrawings); // P5 O6 M2: local; P5 O3-C (reader R4): the view
   shutdown.add('chat panels', stopChatPanels);
   shutdown.add('layout', () => layout.flush());
+  shutdown.add('mod drawings', () => modDrawings.settled());
   // P5 O2 M2; P5 O3-C (D11): the sessions this app holds open (its tabs and the sessions on screen), one memoized set the
   // interest report sends and the inactive sweep keeps
   const interest = appInterest(layout, view, local); // P5 O6: the local machine's
 
   // The application menu from the action table, rebuilt on settings and on the page's registered handlers.
-  registerMenuHandlers(startMenu({ settings: () => settings.state().settings, emit }));
+  registerMenuHandlers(startMenu({ settings: () => settings.state().settings, emit, developer: isDeveloperApp() }));
   // Window bounds persist under `window.main`; a window opens where the last one was left, if that is still on screen.
   const placement = () =>
     restoreWindowState(layout.get('window.main'), screen.getAllDisplays().map((d) => d.workArea), screen.getPrimaryDisplay().workArea);

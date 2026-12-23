@@ -119,6 +119,8 @@ import { registerTranscriptActions as registerMawsTranscriptActions } from './tr
 import { registerScmTool } from './tools/scm';
 // E6 end
 import { pullTool } from './pulls/PullTool';
+import { pageTools } from './pages/PageTab';
+import { connectPageActions } from './pages/ways';
 // E3 start
 import { CommentComposerHost } from './side/CommentComposer';
 import { connectSide, registerSidePane } from './side/register';
@@ -352,6 +354,8 @@ export function App() {
   }, []);
   // E6 end
   useEffect(() => void registerPanelTool(pullTool), []); // a pull request as a tab of a session's space
+  useEffect(() => pageTools.forEach((tool) => void registerPanelTool(tool)), []); // the sidebar's pages as tabs
+  useEffect(() => connectPageActions(), []);
   // E3 start: side threads (E3 execution document, M3): the Side pane, registered once and never unregistered (C8a's
   // rule above); the comment composer in E5's seam and the transcript's summary-row Open
   useEffect(() => {

@@ -110,6 +110,8 @@ import { registerObservedFacts } from './sessions/observed';
 import { readRecentTurns } from './sessions/recent-turns';
 import { ReplaySeam } from './sessions/replay-seam';
 import { readRestoredCost } from './sessions/restored-cost';
+import { withEffectiveWindows } from '../engine-host/context-window';
+import { effectiveWindowOf } from '@shared/sessions/models';
 import { SessionService } from './sessions/service';
 import { prestartSwitchedOn } from './sessions/prestart'; // ticket 851, M3
 import { engineHostSettled, registerSessionServiceHandlers } from './sessions/service-register';
@@ -870,7 +872,16 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     service.start().catch((error: unknown) => console.error('[sessions] the session service failed to start:', error));
     parts.push(['session service', () => (unintercept(), service.dispose())]); // P5 O3-D M2: a startup still waiting resumes into nothing
   }
-  registerObservedFacts(hosts.dispatch, bus); // P2-A (X17): the engine host's observed facts, beside session.digests
+  // P2-A (X17): the engine host's observed facts, beside session.digests, and what the session's transcript says of itself
+  registerObservedFacts(hosts.dispatch, bus, {
+    pathOf: async (appSessionId) => (index.unavailable === null ? transcriptOfRecord(index.sessions, appSessionId, await engineEnv) : null),
+    windowOf: async (appSessionId, model) => {
+      const cwd = index.sessions.get(appSessionId)?.directory || null;
+      const [row] = await withEffectiveWindows([{ value: model }], { env: await engineEnv, cwd, systemRoot: data.systemRoot });
+      return effectiveWindowOf(row!);
+    },
+    cost: (appSessionId, totalUsd) => sessions.model.recordedCost(appSessionId, totalUsd),
+  });
   // W7: a live MAWS process yields when a terminal or job that resumed its session starts writing into it; E3: each
   // live turn end of a side thread summarises it in its parent's transcript. Neither in a run refused the spine.
   if (spineRuns) {

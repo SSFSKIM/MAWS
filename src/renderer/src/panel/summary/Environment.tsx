@@ -9,6 +9,7 @@
 // "moved from <the launch folder's name>" sits directly under it. Every other row describes the checkout (`path`).
 import { EffortSchema } from '@shared/engine/launch-spec';
 import type { AppSessionId } from '@shared/graph/ids';
+import { TRANSCRIPT_LAUNCH } from '@shared/engine/observed-facts';
 import type { SessionRecord } from '@shared/graph/session';
 import { modelName } from '@shared/sessions/model-label';
 import type { WorkingFolder } from '@shared/sessions/working-folder';
@@ -18,6 +19,7 @@ import { catalogueRoute } from '../../gateway/observed-route'; // P5 O7 M9
 import { machineFor } from '../../ipc/machine';
 import { useCommand } from '../../ipc/query';
 import { NOT_A_REPOSITORY } from '../../sessions/branch-label'; // C4's message (W9: one constant for every reader)
+import { FRESHNESS, useObservedFacts } from '../../sessions/observed';
 import { useSessionControls } from '../../session/controls/controls-for';
 import { entryOf, useGit, type GitEntry } from '../../stores/git';
 import { useLaneAState } from '../../stores/lane-a';
@@ -78,7 +80,8 @@ export function Environment({ appSessionId, record, folder, fold }: { appSession
 // Session info has the rest. UX wave U4a (decision 19): in
 // `modelName`'s words, "Opus 5.5 High", and "Fast" while a live process's status says fast mode is on (the record holds
 // no fast-mode state, so a session with no live process says none).
-// A session a terminal runs is read from its bridge's port, whose record holds at best an earlier MAWS run's model.
+// A session a terminal runs is read from its bridge's port, and at rest from its transcript's last request, with when in
+// the tooltip: its record holds at best an earlier MAWS run's model.
 function ModelLine({ record, directory }: { record: SessionRecord; directory: string }) {
   const status = useSessions((s) => s.engine.get(record.appId) ?? null);
   const fast = status !== null && status.process !== 'exited' && status.fastMode.state === 'on';
@@ -86,11 +89,18 @@ function ModelLine({ record, directory }: { record: SessionRecord; directory: st
   const catalogue = useCommand('engine.models', route === null ? { refresh: false } : { refresh: false, gateway: route, cwd: directory }, { staleTime: 60_000 }, { machine: machineFor(record.appId) });
   const controls = useSessionControls(record.appId);
   const terminal = useLaneAState(record.appId);
-  const driven = controls !== null && controls.turn() !== null ? controls.bindings().model.name ?? null : undefined; // undefined: not driven
-  const id = driven === undefined ? (record.model.resolved ?? record.model.requested) : (terminal?.override?.model ?? terminal?.model ?? null);
-  const named = driven !== undefined ? driven : modelName(id, catalogue.data?.models ?? [], { effort: EffortSchema.safeParse(record.effort).data ?? null, fast });
+  const bridged = controls !== null && controls.turn() !== null;
+  const driven = bridged ? (controls.bindings().model.name ?? null) : null; // null: not driven, or its bridge has not said yet
+  // no process here and no bridge to ask: what the transcript last said, over the record of an earlier MAWS run
+  const { facts } = useObservedFacts(record.appId, { enabled: status?.process !== 'ready' && driven === null });
+  const own = bridged ? null : (record.model.resolved ?? record.model.requested);
+  const last = driven === null && facts?.model && (own === null || facts.model.launchId === TRANSCRIPT_LAUNCH) ? facts.model : null;
+  const id = driven !== null ? (terminal?.override?.model ?? terminal?.model ?? null) : (last?.value ?? own);
+  const effort = last ? (facts?.effort?.value ?? null) : bridged ? null : (EffortSchema.safeParse(record.effort).data ?? null);
+  const named = driven ?? modelName(id, catalogue.data?.models ?? [], { effort, fast });
+  const tip = last ? `${last.value} · ${FRESHNESS.lastObserved(last.at)}` : id;
   return (
-    <Tip content={id} description={id}>
+    <Tip content={tip} description={tip}>
       <span tabIndex={id ? 0 : undefined} className="block truncate rounded-sm text-fg-muted outline-accent focus-visible:outline-2">
         {named?.text ?? SUMMARY_COPY.modelUnknown}
       </span>

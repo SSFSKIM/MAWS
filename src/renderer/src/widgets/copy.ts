@@ -276,7 +276,7 @@ export const OPERATION = {
 export const MODEL = {
   group: { claude: 'Claude', gateway: 'Gateway' } as const,
   list: (group: string) => `${group} models`,
-  oneM: '1M',
+  window: (size: string) => `Context window ${size}`, // the chip shows the size alone
   cannotHoldAuto: 'Cannot hold auto mode', // L99: the mode it runs in is the chip's (and the setup note's), which the launch's fallback decides
   current: 'current',
   pending: 'setting…', // the word cut (C39): a change on its way, under the effort slider and on the fast-mode row
@@ -304,7 +304,7 @@ export const MODEL = {
   fast: 'Fast mode',
   fastForOpus: 'Fast mode is for Opus',
   cooldown: 'on · cooling down',
-  fastWarning: 'Fast mode disables the auto-mode server lane: reviews then run locally on Sonnet 5 and count against usage',
+  fastWarning: 'Fast mode disables the auto-mode server lane: reviews then run locally and count against usage',
   keepAuto: 'Keep auto mode',
   cancel: 'Cancel',
   turnOn: 'Turn on fast mode',

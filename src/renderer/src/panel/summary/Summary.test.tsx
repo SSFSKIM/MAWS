@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { applyLaneAState, noteLaneAUsage, resetLaneAStore, useLaneA, type LaneAUsage } from '../../stores/lane-a';
+import { applyLaneAState, noteLaneAReading, noteLaneAUsage, resetLaneAStore, useLaneA, type LaneAUsage } from '../../stores/lane-a';
 import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
 import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -268,7 +268,7 @@ describe('floating session cards', () => {
       useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(A, laneACatalog({ models: { options: ['opus'], aliases: { opus: 'claude-opus-5-5[1m]' } } })) }));
     });
     mount();
-    const line = within(region('Environment')).getByText('Opus High');
+    const line = within(region('Environment')).getByText('Opus 5.5 High');
     expect(accessibleDescription(line)).toBe('claude-opus-5-5[1m]');
     expect(within(region('Environment')).queryByText(SUMMARY_COPY.modelUnknown)).toBeNull();
     act(() => resetLaneAStore());
@@ -288,11 +288,45 @@ describe('floating session cards', () => {
 
   it('reads a terminal session’s context from its bridge, as the composer’s ring does, over an old sample', async () => {
     act(() => useSessions.setState({ engine: new Map(), digests: new Map([[A, digest(A, { context: { percent: 21.4, totalTokens: 42_812, maxTokens: 200_000, autoCompactThreshold: null } })]]) }));
-    act(() => noteLaneAUsage(A, { context: { percent: 14, window: 550_000 } } as unknown as LaneAUsage));
+    // the pushed usage counts against the most the model can hold; the engine's reading names the window in force
+    const usage: LaneAUsage = { context: { tokens: 110_000, percent: 11, window: 1_000_000 }, cost: null };
+    act(() => {
+      applyLaneAState(A, laneAState(A, { model: 'claude-opus-5-6[1m]' }));
+      noteLaneAUsage(A, usage);
+    });
     mount();
     await open('Context');
-    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context14%');
-    expect(within(region('Context')).getByText('14% of 550k used')).toBeTruthy();
+    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context');
+    expect(within(region('Context')).getByText('110,000 tokens used')).toBeTruthy(); // the window not known yet: nothing said of it
+    act(() => noteLaneAReading(A, { of: usage, answer: { categories: [], totalTokens: 110_000, maxTokens: 550_000, percentage: 20, autoCompactThreshold: 517_000, isAutoCompactEnabled: true, model: 'claude-opus-5-6' } }));
+    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context20%');
+    expect(within(region('Context')).getByText('110,000 of 550,000 tokens')).toBeTruthy();
+    expect(within(region('Context')).getByText('Autocompacts at 517,000 tokens')).toBeTruthy();
+    act(() => resetLaneAStore());
+  });
+
+  it('reads a terminal session at rest from its transcript: its model, and its context with when, the tokens alone where the window is not known', async () => {
+    const at = new Date(Date.now() - 2 * 3_600_000 - 60_000).toISOString();
+    const fact = <T,>(value: T) => ({ value, at, launchId: 'transcript' });
+    const context = (maxTokens: number) => fact({ percent: maxTokens === 0 ? 0 : 20, totalTokens: 110_000, maxTokens, autoCompactThreshold: null });
+    let maxTokens = 550_000;
+    fake = fakeClient({
+      'session.observedFacts': () => ({ version: 1, appSessionId: MAIN.A, engineSessionId: null, writtenAt: at, source: 'journal', launches: [], engineVersion: fact('2.1.357'), model: fact('claude-opus-5-6[1m]'), effort: fact('high'), mode: null, outputStyle: null, plugins: null, contextUsage: context(maxTokens), complete: true }),
+      'git.watch': GIT, 'git.unwatch': undefined, 'layout.get': { value: null }, 'layout.set': undefined,
+    });
+    window.maws = preloadOf(fake);
+    const terminal = (updatedAt: string) => record(A, { projectId: P, holder: { kind: 'none' }, model: { requested: null, resolved: null }, effort: null, updatedAt });
+    act(() => useSessions.setState((s) => ({ engine: new Map(), digests: new Map(), records: new Map(s.records).set(A, terminal('2026-12-01T10:00:00.000Z')) })));
+    mount();
+    expect(await within(region('Environment')).findByText('Opus 5.6 High')).toBeTruthy();
+    await open('Context');
+    expect(within(region('Context')).getByText('110,000 of 550,000 tokens')).toBeTruthy();
+    expect(within(region('Context')).getByText(/^as of /)).toBeTruthy();
+    maxTokens = 0;
+    act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(A, terminal('2026-12-01T10:05:00.000Z')) }))); // the transcript grew
+    expect(await within(region('Context')).findByText('110,000 tokens used')).toBeTruthy();
+    act(() => applyLaneAState(A, laneAState(A, { model: 'claude-opus-5-6[1m]' }))); // a live bridge's word stands, or nothing does
+    expect(within(region('Context')).queryByText('110,000 tokens used')).toBeNull();
     act(() => resetLaneAStore());
   });
 

@@ -7,13 +7,15 @@
 // The list's view is the store's, kept across launches under the layout key `taskBoard.view` (B6's W17).
 import { useCallback, useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { usePlaced } from '../app/shown';
 import { ipc } from '../ipc/client';
-import { useLayout } from '../stores/layout';
+import { usePagePlace } from '../pages/place';
 import { useSessions } from '../stores/sessions';
 import { cardOf, chosenOf, takesDeferOf, takesDismissOf, takesFilesOf, takesReopenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
 import { TaskBoard, type TaskBoardHost } from '../task-board';
 import { TASKS } from './copy';
 import { sessionOfEngine, windowTaskBoardHost } from './host';
+import { ANEW, useListLeftHere, useTabView, useTabViewHere } from './tab-view';
 
 // The window's host, answering what the board draws from the store with what the page read and subscribed to: whether
 // the chosen card's read is current, whether MAWS wakes its sessions, and whether the door takes a reopen, files, a
@@ -64,12 +66,20 @@ export function TaskBoardPage({ task }: { task: string | null }) {
   const takesDefer = useTaskBoard(takesDeferOf);
   const takesDismiss = useTaskBoard(takesDismissOf);
   const view = useTaskBoard((s) => s.view);
+  // as a tab of a session, the board goes and is left by itself (`tab-view.ts`)
+  const place = usePagePlace();
+  const tabView = useTabView();
+  const ownView = useTabViewHere();
+  const left = useListLeftHere();
+  const { tab } = place;
+  useEffect(() => (tab === null ? () => left.setState(ANEW) : undefined), [tab, left]);
   // B7c: whether a card's writer is a session of this machine, from the window's sessions; a new host when they move, so
   // a relative path link is drawn open once its writer's session is here
   const records = useSessions((s) => s.records);
   const writerHere = useCallback((session: string) => sessionOfEngine(session, records, ipc.localMachine) !== null, [records]);
   const host = useMemo(() => withRead(windowTaskBoardHost(), task, chosenCurrent, wakes, takesReopen, takesFiles, takesDefer, takesDismiss, writerHere), [task, chosenCurrent, wakes, takesReopen, takesFiles, takesDefer, takesDismiss, writerHere]);
-  useEffect(() => taskBoard.show({ task }), [task]);
+  const placed = usePlaced(); // a tab in a hidden sidebar, or under a page, reads nothing
+  useEffect(() => taskBoard.show(placed ? { task } : null), [task, placed]);
   useEffect(() => () => taskBoard.show(null), []);
 
   if (on === false) {
@@ -87,9 +97,10 @@ export function TaskBoardPage({ task }: { task: string | null }) {
       closedTrouble={closedTrouble}
       card={(id) => (id === task ? chosenCard : chosenOf(useTaskBoard.getState(), id))}
       chosen={task}
-      onChoose={(chosen) => useLayout.getState().openDestination({ kind: 'taskBoard', task: chosen })}
-      view={view}
-      onView={taskBoard.setView}
+      onChoose={(chosen) => place.go({ kind: 'taskBoard', task: chosen })}
+      view={place.tab === null ? view : tabView}
+      onView={place.tab === null ? taskBoard.setView : ownView.setState}
+      left={left}
       host={host}
       memory={memory}
       onMemory={taskBoard.remember}

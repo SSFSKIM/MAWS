@@ -892,9 +892,9 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
     listed();
     const listeners = new Map<string, (payload: unknown, machine: string) => void>();
     let reads = 0;
-    const invoke = vi.fn((name: string) => {
+    const invoke = vi.fn((name: string, input?: { kind?: string }) => {
       if (name === 'laneA.watch') return Promise.resolve({ ok: true, value: { watch: 'w1' } });
-      if (name === 'laneA.read') return Promise.resolve({ ok: true, value: ++reads === 1 ? { ok: false, code: 'failed', message: 'mini isn’t reachable' } : { ok: true, result: { requested: true } } });
+      if (name === 'laneA.read' && input?.kind === 'rows') return Promise.resolve({ ok: true, value: ++reads === 1 ? { ok: false, code: 'failed', message: 'mini isn’t reachable' } : { ok: true, result: { requested: true } } });
       return Promise.resolve({ ok: false, error: { code: 'internal', message: 'unexpected' } });
     });
     const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (listeners.set(name, listener), () => {}));

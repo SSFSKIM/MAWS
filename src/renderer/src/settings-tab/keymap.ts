@@ -3,6 +3,7 @@
 // and punctuation, `key` for named keys, exactly as C5's `Chord` matches), the capture's outcome for one action, and
 // the action table as the section lists it. U6a: every row is listed, and a row takes a rebinding only when it is
 // rebindable (`isRebindable`: not a fixed key of an editor, and an action build F knows, UC-14).
+import { offered } from '../keymap/offered';
 import { ACTIONS, effectiveChord, heldChords, idsOf, isRebindable, tabChords, type ActionId, type ActionSpec, type ActionTable, type KeymapOverrides } from '@shared/keymap/actions';
 import { formatChord, parseChord, type Chord, type KeyEventLike } from '@shared/keymap/chord';
 import { MENU_ROLE_CHORDS } from '@shared/keymap/menu-roles';
@@ -147,7 +148,7 @@ const SCOPE_ORDER: ActionSpec['scope'][] = ['app', 'pane', 'composer'];
 // labelled with its path (`View › Tabs`, as the app writes a menu path); then the rows no menu holds by scope, fixed
 // keys among them. Within a group by scope, then the table's own order.
 export function keymapGroups(overrides: KeymapOverrides, table: ActionTable = ACTIONS): KeymapGroup[] {
-  const ids = idsOf(table);
+  const ids = idsOf(table).filter((id) => offered(id));
   const row = (id: ActionId): KeymapRow => {
     const chord = effectiveChord(id, overrides, table);
     const rebindable = isRebindable(id, table);

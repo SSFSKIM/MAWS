@@ -8,7 +8,7 @@ import type { BoardStub } from '@shared/task-board/presses';
 import type { BoardView } from '@shared/task-board/view';
 import type { StoreBoardHost, TaskBoardHost } from './host';
 import type { BoardMemory } from './memory';
-import type { OneBoardProps } from './TaskBoard';
+import type { LeftStore, OneBoardProps } from './TaskBoard';
 
 /** A task among several machines' (S3): `machine` is a `StoreMachine.ref`. */
 export type TaskRef = { machine: string; task: string };
@@ -49,4 +49,5 @@ export interface BoardPartsProps {
   onMemory(update: (memory: BoardMemory) => BoardMemory): void;
   onClosedShown?(shown: boolean): void;
   onActed?(task: TaskRef): void;
+  left?: LeftStore; // how the list was left, where the surface keeps it
 }

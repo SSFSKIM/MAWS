@@ -7,6 +7,7 @@ import { TasksIcon } from '../ui/workspace-icons';
 import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { TASK_MARK } from '@shared/task-board/counts';
 import { openTaskBoard } from '../main/task-board';
+import { PageRowMenu, pageRowPress } from '../pages/ways';
 import { useLayout } from '../stores/layout';
 import { useTaskBoard } from '../stores/task-board';
 import { TASKS } from './copy';
@@ -24,11 +25,12 @@ export function TasksRow() {
   if (state === null || !state.on) return null;
   const count = rowCount(state.counts);
   return (
+    <PageRowMenu kind="taskBoard">
     <button
       type="button"
       data-tasks-row=""
       aria-current={current ? 'page' : undefined}
-      onClick={() => openTaskBoard()}
+      {...pageRowPress('taskBoard', openTaskBoard)}
       className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-accent select-none hover:bg-bg-hover focus-visible:outline-2 ${current ? 'bg-bg-active' : ''}`}
     >
       <TasksIcon />
@@ -41,5 +43,6 @@ export function TasksRow() {
         </span>
       )}
     </button>
+    </PageRowMenu>
   );
 }

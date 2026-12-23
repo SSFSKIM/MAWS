@@ -692,7 +692,7 @@ test.describe('interactive', () => {
     const fast = fastRow.getByRole('switch', { name: 'Fast mode' });
     await expect(fast).toBeEnabled(); // opus has fast mode
     await fast.click();
-    await expect(selector).toContainText('Fast mode disables the auto-mode server lane: reviews then run locally on Sonnet 5 and count against usage');
+    await expect(selector).toContainText('Fast mode disables the auto-mode server lane: reviews then run locally and count against usage');
     expect((await calls(backend)).filter((c) => c.subtype === 'apply_flag_settings')).toEqual([]); // nothing before the answer
     await selector.getByRole('button', { name: 'Turn on fast mode' }).click();
     await expect.poll(async () => (await calls(backend)).filter((c) => c.subtype === 'apply_flag_settings')).toEqual([{ subtype: 'apply_flag_settings', input: { appSessionId: READY, settings: { fastMode: true } } }]);
@@ -728,7 +728,7 @@ test.describe('interactive', () => {
     // The word cut (P558): a toast says the name and the new value, with no "set · the next init frame confirms it".
 
     await typeCommand(page, '/model opus');
-    await expect(page.getByText('Model · Opus 5.5 (1M context)', { exact: true })).toBeVisible();
+    await expect(page.getByText('Model · Opus 5.5', { exact: true })).toBeVisible();
     await noWidget();
     expect(await inputsOf('session.setModel')).toEqual([{ appSessionId: READY, model: 'opus' }]);
 
@@ -802,7 +802,7 @@ test.describe('interactive', () => {
 
     await pick(page, 'model'); // W3: the selector in the model chip's menu, on its model view
     await widget(page, 'model').getByRole('menuitemradio', { name: /^Haiku/ }).click();
-    await expect(widget(page, 'model').getByRole('button', { name: 'Haiku · Select model' })).toBeVisible(); // applied, back on the effort view
+    await expect(widget(page, 'model').getByRole('button', { name: 'Haiku 4.5 · Select model' })).toBeVisible(); // applied, back on the effort view
 
     await pick(page, 'permissions');
     // W3 (C5): Haiku's live row omits supportsAutoMode (reads.jsonl seq 3), which the gate reads as no auto: the item says why
@@ -1001,7 +1001,7 @@ test.describe('interactive', () => {
       const turn = b.emitTurnStarted(id as never);
       b.emitStatus(id as never, { gateway: { ...b.status(id as never).gateway, localLane: { observedInTurn: turn, at: new Date().toISOString() } } });
     }, READY);
-    await expect(lane).toHaveAccessibleDescription(/^Local · Sonnet 5 through .+ · counted as usage · the engine's notice is in the transcript$/);
+    await expect(lane).toHaveAccessibleDescription(/^Local · through .+ · counted as usage · the engine's notice is in the transcript$/);
     await expect(lane).toHaveText('Local');
 
     // the next turn on Sonnet: C3 cleared the observation at its turn.started

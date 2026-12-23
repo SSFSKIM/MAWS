@@ -11,6 +11,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { record } from '../../../test/support/builders';
 import { fakeSpineView, type FakeSpineView } from '../../../test/support/fake-spine-view';
 import { intentFor } from '../../../test/support/session-host';
+import { ModDrawings } from '../layout/mod-drawings';
 import { LayoutFileStore, PANEL_DROP_DELAY_MS } from '../layout/store';
 import { registerChatPanels } from './panel-lifetime';
 
@@ -52,7 +53,7 @@ describe('a session’s chat panels', () => {
 
   it('layout.set writes a panel key only while the view knows the session: a record, or an intent before its first send', () => {
     const store = new LayoutFileStore(file);
-    registerChatPanels(store, view, LOCAL);
+    registerChatPanels(store, view, LOCAL, new ModDrawings(join(dir, 'mod-drawings')));
     const set = handlers.get('layout.set')!;
     expect(() => set({ key: panelOf(A), value: panel })).toThrow(/no such session/);
     view.putIntent(intentFor('app-new'));
@@ -66,7 +67,7 @@ describe('a session’s chat panels', () => {
   // writes the tabs of every session then, and one refused is told to nobody.
   it('writes every session’s keys while the view is not read yet, and refuses an unknown one’s once it is', () => {
     const store = new LayoutFileStore(file);
-    registerChatPanels(store, view, LOCAL);
+    registerChatPanels(store, view, LOCAL, new ModDrawings(join(dir, 'mod-drawings')));
     const space = `space.${addressOf(LOCAL, A)}` as const;
     const commit = (value: unknown) => handlers.get('layout.commit')!({ entries: [{ key: space, value }] });
     view.setUnavailable('the machine daemon is starting');
@@ -77,9 +78,23 @@ describe('a session’s chat panels', () => {
     expect(store.get(space)).toBe(1);
   });
 
+  it('a removed session’s mod drawings go with it, and a write on its way then brings none back', async () => {
+    const drawings = new ModDrawings(join(dir, 'mod-drawings'));
+    registerChatPanels(new LayoutFileStore(file), view, LOCAL, drawings);
+    const session = addressOf(LOCAL, A);
+    const keep = (text: string) => handlers.get('layout.keepDrawings')!({ session, text });
+    view.putRecord(record(A));
+    await keep('one');
+    expect(await handlers.get('layout.readDrawings')!({ session })).toEqual({ text: 'one' });
+    view.removeRecord(A);
+    vi.advanceTimersByTime(PANEL_DROP_DELAY_MS);
+    await keep('two');
+    expect(await handlers.get('layout.readDrawings')!({ session })).toEqual({ text: null });
+  });
+
   it('a removed record’s keys leave layout.json once the renderer has heard it, and only that session’s', () => {
     const store = new LayoutFileStore(file);
-    registerChatPanels(store, view, LOCAL);
+    registerChatPanels(store, view, LOCAL, new ModDrawings(join(dir, 'mod-drawings')));
     store.set(panelOf(A), panel);
     store.set('panel.app-a', panel); // P5 O6 M2: a bare key the renderer has not migrated yet goes too
     store.set(panelOf('app-b'), panel);
@@ -98,7 +113,7 @@ describe('a session’s chat panels', () => {
 
   it('a discarded intent’s keys go too, unless a record took the session over meanwhile', () => {
     const store = new LayoutFileStore(file);
-    registerChatPanels(store, view, LOCAL);
+    registerChatPanels(store, view, LOCAL, new ModDrawings(join(dir, 'mod-drawings')));
     view.putIntent(intentFor('app-new'));
     view.putIntent(intentFor('app-bound'));
     store.set(panelOf('app-new'), panel);
@@ -113,7 +128,7 @@ describe('a session’s chat panels', () => {
   // P5 O15 M1 (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): main-wiring.test.ts's case, on the view
   it('an unstarted chat’s panel is written, outlives its provisional record’s removal while its intent stands, and goes with the intent', () => {
     const store = new LayoutFileStore(file);
-    registerChatPanels(store, view, LOCAL);
+    registerChatPanels(store, view, LOCAL, new ModDrawings(join(dir, 'mod-drawings')));
     const set = handlers.get('layout.set')!;
     view.putIntent(intentFor(A));
     set({ key: panelOf(A), value: panel });
@@ -130,7 +145,7 @@ describe('a session’s chat panels', () => {
 
   it('keeps the key of a session removed and recreated under the same id before the delete falls due; stopping cancels a delete', () => {
     const store = new LayoutFileStore(file);
-    const stop = registerChatPanels(store, view, LOCAL);
+    const stop = registerChatPanels(store, view, LOCAL, new ModDrawings(join(dir, 'mod-drawings')));
     store.set(panelOf(A), { tabs: [], activeTabId: null });
     view.putRecord(record(A));
     view.removeRecord(A);
@@ -147,7 +162,7 @@ describe('a session’s chat panels', () => {
   it('a failed delete is logged, never thrown into the view', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const store = new LayoutFileStore(file);
-    registerChatPanels(store, view, LOCAL);
+    registerChatPanels(store, view, LOCAL, new ModDrawings(join(dir, 'mod-drawings')));
     store.set(panelOf(A), { tabs: [], activeTabId: null });
     view.putRecord(record(A));
     disk.full = true;

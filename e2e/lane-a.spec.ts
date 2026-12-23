@@ -37,6 +37,7 @@ import { stopRecord } from './support/stop-record';
 import { endProfileProcesses, processesNaming } from './support/processes'; // board 940: a restart ends the profile's daemon too; B8: the daemon found to restart it
 import { markPixels, minimalPdf } from './support/media-fixtures'; // UX wave U6b-2
 import { created } from './support/nothing-created'; // UX wave U6b-2: B8
+import { shootThemes } from './support/maws-tools';
 import { listHeading, showView, sidebarOf, sidebarRow, waitingRow } from './support/sidebar';
 import { FINISHED_TURN_LINE } from './support/turn-line'; // the word cut (T1)
 import { FAKE_SMINOS, asked, fixtureSession, rewriteState, seedRecord, stageOutcome, stepToAfter, withdrawn } from '../test/support/sheet-records'; // the question sheet's C3 M4; C8: stepToAfter
@@ -2468,6 +2469,114 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     expect(c.relaunched.consoleErrors()).toEqual([]);
   });
 
+  // The sidebar's pages as tabs of a session (src/renderer/src/pages). The pictures are attached to the run's report.
+  test('the sidebar’s pages as tabs: the board beside the chat at 420 px and wide in the main space, at its own task and there after a relaunch; Projects, Pull requests, Artifacts and Customize each fit there too', async () => {
+    test.setTimeout(300_000);
+    const c = await begin(undefined, undefined, { sid: BOARD_ASKER, env: boardEnv({ store: 'done-current' }) });
+    const { page } = c;
+    mkdirSync(join(c.repo.root, '.claude/skills/outline-notes'), { recursive: true });
+    writeFileSync(join(c.repo.root, '.claude/skills/outline-notes/SKILL.md'), '---\nname: outline-notes\ndescription: Outlines a page of notes as headings.\n---\nReply with an outline.\n');
+    await wideWindows(c);
+    const picture = (name: string) => shootThemes(page, (theme) => test.info().outputPath(`${name}-${theme}.png`)).then(async () => {
+      for (const theme of ['light', 'dark']) await test.info().attach(`${name}-${theme}`, { path: test.info().outputPath(`${name}-${theme}.png`), contentType: 'image/png' });
+    });
+    const pageTab = (on: Page, kind: string) => on.locator(`[data-page-tab="${kind}"]`);
+    const width = async (kind: string) => Math.round((await pageTab(page, kind).boundingBox())!.width);
+    const fits = (kind: string) => pageTab(page, kind).evaluate((element) => element.scrollWidth <= element.clientWidth);
+    const destination = (name: string) => page.getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name, exact: true });
+
+    await (await sidebarRow(page, { appSessionId: c.appId })).click();
+    await expect(tasksRow(page)).toBeVisible({ timeout: 30_000 });
+    await tasksRow(page).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Open as a tab', exact: true }).click();
+    const board = pageTab(page, 'taskBoard');
+    await expect(board.locator('[data-task-row="t2"]')).toBeVisible({ timeout: 15_000 });
+    await expect(boardPage(page), 'the page was not opened').toHaveCount(0);
+    const resizer = page.getByRole('separator', { name: 'Resize right panel' });
+    const handle = (await resizer.boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + handle.width / 2 + (await width('taskBoard')) - 420, handle.y + 200, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.abs((await width('taskBoard')) - 420), { message: 'about 420 px wide' }).toBeLessThan(12);
+    await picture('tasks-narrow-list');
+
+    // one column: the task takes the list's place, with the way back over it
+    await board.locator('[data-task-row="t2"]').getByRole('button').first().click();
+    await expect(board.locator('[data-task-card="t2"]')).toBeVisible({ timeout: 10_000 });
+    expect(await fits('taskBoard')).toBe(true);
+    await picture('tasks-narrow-card');
+    await board.getByRole('button', { name: 'All tasks', exact: true }).click();
+    await expect(board.locator('[data-task-list]')).toBeVisible();
+    await board.locator('[data-task-row="t2"]').getByRole('button').first().click();
+
+    // in the main space, with room for the card beside the list
+    const strip = page.getByRole('tab', { name: 'Tasks for you', exact: true });
+    await strip.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
+    await expect(board.locator('[data-task-board="wide"]')).toBeVisible({ timeout: 10_000 });
+    await expect(board.locator('[data-task-row="t2"]')).toBeVisible();
+    await expect(board.locator('[data-task-card="t2"]')).toBeVisible();
+    await expect(board.getByRole('button', { name: 'All tasks', exact: true })).toBeHidden();
+    await picture('tasks-wide');
+
+    // the page is left apart from it, and the tab comes back to its task
+    await tasksRow(page).click();
+    await expect(boardPage(page).locator('[data-task-list]')).toBeVisible();
+    await expect(boardPage(page).locator('[data-task-card="t2"]')).toHaveCount(0);
+    await backToTabs(page);
+    await expect(board.locator('[data-task-card="t2"]')).toBeVisible();
+    await strip.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
+
+    for (const [name, kind] of [['Projects', 'projects'], ['Pull requests', 'pulls'], ['Artifacts', 'library'], ['Customize', 'customize']] as const) await test.step(name, async () => {
+      await destination(name).click({ modifiers: ['Meta'] });
+      await expect(pageTab(page, kind)).toBeVisible({ timeout: 15_000 });
+      expect(Math.abs((await width(kind)) - 420), 'at the same width').toBeLessThan(12);
+      await page.mouse.move(700, 12);
+      await picture(`${kind}-narrow`);
+      expect(await fits(kind), `${name} fits 420 px`).toBe(true);
+    });
+
+    // Customize's rows in one column there: every name whole, what ends a row at its right, a path on one line; wide, the columns
+    const customize = pageTab(page, 'customize');
+    const rows = customize.locator('[data-customize-all] li');
+    await expect(rows).toHaveCount(3); // MAWS's mod, the skill and the repository's connector: no engine runs here to list plugins
+    await expect(rows.locator('[data-narrow-row]')).toHaveCount(3);
+    const drawn = await rows.evaluateAll((items) => items.map((item) => {
+      const end = item.querySelector('[role="switch"], button[aria-label^="Remove "]');
+      const path = item.querySelector('[data-path-line]');
+      return {
+        cut: Array.from(item.querySelectorAll('.font-medium.truncate')).filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent),
+        fromTheRight: end === null ? null : Math.round(item.getBoundingClientRect().right - end.getBoundingClientRect().right),
+        pathHeight: path === null ? null : Math.round(path.getBoundingClientRect().height),
+      };
+    }));
+    expect(drawn.flatMap(({ cut }) => cut), 'no name is cut').toEqual([]);
+    for (const { fromTheRight } of drawn) if (fromTheRight !== null) expect(fromTheRight, 'at the right end').toBeLessThanOrEqual(12);
+    const [pathHeight] = drawn.flatMap(({ pathHeight: height }) => height ?? []);
+    expect(pathHeight, 'the path on one line').toBeLessThan(26);
+    const tab = page.getByRole('tab', { name: 'Customize', exact: true });
+    await tab.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to main space', exact: true }).click();
+    await expect(rows.locator('[data-narrow-row]')).toHaveCount(0);
+    await expect(rows).toHaveCount(3);
+    await picture('customize-wide');
+    await tab.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Move to right sidebar', exact: true }).click();
+    await sideColumn(page).getByRole('tab', { name: 'Tasks for you', exact: true }).click();
+    await expect(board.locator('[data-task-card="t2"]')).toBeVisible();
+    await expect.poll(() => readFileSync(join(c.maws.userData, 'layout.json'), 'utf8'), { message: 'the tabs are stored on disk', timeout: 15_000 }).toContain('page-customize');
+    expect(c.maws.consoleErrors()).toEqual([]);
+    await c.maws.app.close();
+    c.relaunched = await launchMaws({ env: c.env, userData: c.maws.userData });
+    const again = c.relaunched.page;
+    await expect(sidebarOf(again)).toBeVisible({ timeout: 60_000 });
+    await (await sidebarRow(again, { appSessionId: c.appId })).click();
+    await expect(pageTab(again, 'taskBoard').locator('[data-task-card="t2"]'), 'at its task').toBeVisible({ timeout: 30_000 });
+    expect(c.relaunched.consoleErrors()).toEqual([]);
+  });
+
   test('the Task Board: a MAWS-run asker that is gone draws its sentence and no box, and a Done carries wake false (Q7)', async () => {
     const c = await begin(undefined, undefined, { env: boardEnv({ store: 'done-current', targets: { state: 'gone', runner: 'maws', project_name: 'quayside' } }) });
     const { page } = c;
@@ -3785,13 +3894,14 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskCard(page, 't1'), 'the board at t1').toBeVisible({ timeout: 15_000 });
     await backToTabs(page);
 
-    // The session's other open task, needed, stands on its Tasks for you card, which does not repeat t1; a press shows the board at it
+    // The session's other open task, needed, stands on its Tasks for you card, which does not repeat t1; a press shows the board
+    // at it beside the chat, as a tab of the session at the right
     const own = cards.getByRole('region', { name: 'Tasks for you', exact: true }).getByRole('button');
     await expect(own).toHaveCount(1);
     await expect(own).toHaveAccessibleName(/^t2 .* Needed$/);
     await own.click();
-    await expect(taskCard(page, 't2'), 'the board at t2').toBeVisible({ timeout: 15_000 });
-    await backToTabs(page);
+    await expect(sideColumn(page).locator('[data-page-tab="taskBoard"] [data-task-card="t2"]'), 'the board at t2').toBeVisible({ timeout: 15_000 });
+    await expect(boardPage(page)).toHaveCount(0);
 
     // Q12: the row's hover card names the task, and its Open shows the board at it and moves no tab
     const hoverTask = page.locator(`[data-hover-card] [data-hover-task="${await addressed(page, 'board:t1')}"]`);

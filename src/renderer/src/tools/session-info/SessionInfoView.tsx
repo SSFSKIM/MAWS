@@ -36,7 +36,8 @@ import { DormantGesture } from '../../widgets/DormantGesture'; // P2-A M3
 import { FRAME } from '../../widgets/copy'; // P2-A M3
 import { INFO } from './copy';
 import { autoModeLane, reviewsOf } from './lane';
-import { drivenModeRow, drivenSection, sessionInfoSections, type InfoRow } from './model';
+import { drivenSection, sessionInfoSections, terminalSections, type InfoRow } from './model';
+import { useTerminalFacts } from '../../lane-a/bridge-facts';
 import { RouteSwitch } from './RouteSwitch';
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M5
 import { useRemoteLaneA } from '../../lane-a/remote-session'; // P5 O9 M9
@@ -122,18 +123,21 @@ function SessionInfo({ appSessionId, visible, fallback }: { appSessionId: AppSes
   return <SessionInfoBody appSessionId={appSessionId} visible={visible} record={record} />;
 }
 
-// P5 O9 M9: another machine's terminal session has its listed row alone here, and no engine this machine reads: the mode
-// it reported (sminos 1.27.14), and what this device can't do to it, each control with the reason its port gives (Q2: in
+// P5 O9 M9: another machine's terminal session has its listed row alone here, and no engine this machine reads: what
+// it says of itself through its bridge (its model, mode, rules, cost and connectors), and what this device can't do to it, each control with the reason its port gives (Q2: in
 // place, never missing).
 function RemoteSessionInfo({ appSessionId }: { appSessionId: AppSessionId }) {
   const controls = useSessionControls(appSessionId);
   const now = useNow(POPOVER_TICK_MS);
   const unavailable = controls === null ? null : drivenSection((key) => controls.capability(key));
-  const mode = controls === null ? null : drivenModeRow(controls, now);
+  const terminal = useTerminalFacts(appSessionId, controls !== null);
+  const sections = controls === null ? [] : terminalSections(controls, now, terminal);
   const folds = useFolds();
   return (
     <div data-session-info={appSessionId} className="h-full overflow-auto p-3 text-ui text-fg">
-      {mode && <SectionFold appSessionId={appSessionId} section={{ title: INFO.sections.permissions, rows: [mode] }} folds={folds} />}
+      {sections.map((section) => (
+        <SectionFold key={section.title} appSessionId={appSessionId} section={section} folds={folds} />
+      ))}
       {unavailable && <SectionFold appSessionId={appSessionId} section={unavailable} folds={folds} />}
     </div>
   );
@@ -169,6 +173,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   // a start (the 30 s reads above stay enabled only while the process is ready)
   const controls = useSessionControls(appSessionId); // P5 O9 M5
   const driven = controls !== null && controls.turn() !== null ? controls : null;
+  const terminal = useTerminalFacts(appSessionId, visible && driven !== null);
   const observed = useObservedFacts(appSessionId, { enabled: visible && !live });
 
   // W2: a session whose first launch C10 still runs (its intent, no status) chooses its route on the intent (the model
@@ -200,6 +205,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
     now,
     ...(live ? {} : { observed }), // P2-A
     driven, // P5 O9 M5
+    terminal,
     reads: { status: statusRead.data ?? null, rules: rules.data ?? null, hooks: hooks.data ?? null, mcp: mcp.data ?? null },
   });
   const folds = useFolds();

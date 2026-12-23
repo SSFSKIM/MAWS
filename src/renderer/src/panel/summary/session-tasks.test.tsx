@@ -12,6 +12,8 @@ import { fakeClient } from '../../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
 import { queryClient } from '../../ipc/query';
+import { pageTools } from '../../pages/PageTab';
+import { registerPanelTool } from '../host';
 import { useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { useSessions, type ListedSession } from '../../stores/sessions';
@@ -79,6 +81,15 @@ describe('what it lists', () => {
     board(task(163), task(164));
     fireEvent.click(within(card()!).getByRole('button', { name: /t164.*Task 164.*Needed/ }));
     expect(useLayout.getState().destination).toEqual({ kind: 'taskBoard', task: 't164' });
+  });
+
+  it('a press opens that task beside the chat where the board can be a tab', () => {
+    for (const tool of pageTools) registerPanelTool(tool);
+    mount();
+    board(task(163), task(164));
+    fireEvent.click(within(card()!).getByRole('button', { name: /t164/ }));
+    const { destination, panelParams } = useLayout.getState();
+    expect([destination, Object.values(panelParams)]).toEqual([null, [{ at: { kind: 'taskBoard', task: 't164' } }]]);
   });
 
   it('leaves out a blocking task the “Waiting for you” card shows, and no other', () => {

@@ -401,7 +401,10 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       tick();
       if (next === null) return readOwed();
       readView();
-      if (before === null) readBoard();
+      if (before === null) {
+        readBoard();
+        if (closedShown && (stale.closed || get().closed === null)) readClosed(); // a list left at its Closed tab
+      }
       if (before === null || before.task !== next.task) readPlaced();
     },
     showClosed(shown) {

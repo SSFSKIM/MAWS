@@ -13,7 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
 import { useShownEffort } from '../composer/effective-effort';
 import { intentBindings } from '../composer/frame/bindings';
-import { aliasOf, DEFAULT_ROW, EFFORT_WORDS, modelAsk, rowFor } from '@shared/sessions/model-label';
+import { aliasOf, DEFAULT_ROW, EFFORT_WORDS, modelAsk, rowFor, titleOf } from '@shared/sessions/model-label';
 import { useSetupIntent, type ModelListOrigin } from '../composer/setup-intent';
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { availabilityRefusal, useAvailability } from '../sessions/availability'; // P2-A
@@ -24,8 +24,10 @@ import { isStarting, listedModelsOf, rememberListedModels, setChipView, useCompo
 import { digitOf } from '../statusline/ModeMenu'; // UX wave U4a M5: the menus' one digit rule
 import { useSessions } from '../stores/sessions';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
-import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
+import { readMachineModels, useLaneAContext, useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M5
+import { rowRunning } from '../session/controls/lane-a';
+import { tokens } from '../statusline/format';
 import { useUsage } from '../stores/usage';
 import { QuietSpinner } from '../ui/spinner';
 import { Tip, UnavailableButton } from '../ui/tip';
@@ -168,17 +170,22 @@ function useIntentBinding(appSessionId: AppSessionId): Binding | null {
 function useDrivenBinding(appSessionId: AppSessionId): Binding | null {
   const controls = useSessionControls(appSessionId);
   const terminal = useLaneAState(appSessionId);
+  const reads = controls !== null && controls.turn() !== null;
+  useEffect(() => {
+    if (reads) readMachineModels(appSessionId); // as the menu opens: a list the engine host learned since the last read
+  }, [appSessionId, reads]);
   if (!controls || controls.turn() === null) return null;
   const bound = controls.bindings().model;
   const { model, effort } = bound.value;
+  const running = rowRunning(bound.options, model ?? terminal?.model ?? null)?.value ?? null; // the row of an id, which is what both report
   const write = async (next: { model: string | null; effort: Effort | null }): Promise<ControlAnswer> => {
     const result = await bound.set(next);
     return result.ok ? ok : { ok: false, error: result.error, caption: null };
   };
   return {
     models: bound.options,
-    current: model,
-    shown: model ?? terminal?.model ?? null,
+    current: model === null ? null : running,
+    shown: running ?? terminal?.model ?? null,
     pending: false,
     effort: effort ?? EffortSchema.safeParse(terminal?.effort).data ?? null, // what it runs at, as the chip says; Reset is the override's alone
     overridden: effort !== null,
@@ -371,7 +378,11 @@ function ModelItem({ entry, position, checked, proposed, pending, locked, choose
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
           <span className="truncate font-medium">{entry.displayName}</span>
-          {entry.oneM && !/\b1M\b/i.test(entry.displayName) && <span className="shrink-0 rounded-sm border border-border px-1 text-ui-sm text-fg-muted">{MODEL.oneM}</span>}
+          {entry.window !== null && (
+            <span aria-label={MODEL.window(tokens(entry.window))} title={MODEL.window(tokens(entry.window))} className="shrink-0 rounded-sm border border-border px-1 text-ui-sm text-fg-muted">
+              {tokens(entry.window)}
+            </span>
+          )}
         </span>
         {entry.description && <span className="truncate text-ui-sm text-fg-muted" title={entry.description}>{entry.description}</span>}
         {entry.cannotHoldAuto && <span className="text-ui-sm text-fg-faint">{MODEL.cannotHoldAuto}</span>}
@@ -402,6 +413,15 @@ function LastKnownList({ at }: { at: string | null }) {
   const age = at === null ? NaN : now - Date.parse(at);
   if (!(age >= 0)) return SELECTOR.lastKnown;
   return SELECTOR.lastKnownAt(age < 60_000 ? SELECTOR.underMinute : formatAgo(age, { narrow: true }));
+}
+
+// The context window in force in a running session, as its engine last said it; null for one that runs nothing. Both
+// belong to the model that runs: the engine host samples again as the model changes, and a terminal's reading of another
+// model says no window (`laneAContextOf`).
+function useWindowInForce(appSessionId: AppSessionId): number | null {
+  const live = useSessions((s) => (s.engine.get(appSessionId)?.process === 'ready' ? (s.digests.get(appSessionId)?.context?.maxTokens ?? null) : null));
+  const terminal = useLaneAContext(appSessionId)?.window?.maxTokens ?? null;
+  return live ?? terminal;
 }
 
 function SelectorBody({ name, args, binding, state, error, appSessionId, focusSlider }: { name: Name; args: string; binding: Binding; state: string; error: string | null; appSessionId: AppSessionId; focusSlider: boolean }) {
@@ -440,8 +460,11 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
     }
   };
 
-  const { claude, gateway } = presentModels(binding.models.filter((m) => m.value !== DEFAULT_ROW), { autoUnreported: binding.autoUnreported });
   const shownRow = rowFor(binding.models, binding.shown) ?? rowOf(binding.models, binding.shown);
+  // the running model's window is the one the engine reports for the session; the others' what the machine's settings give
+  const inForce = useWindowInForce(appSessionId);
+  const running = inForce === null || binding.pending || shownRow === undefined ? null : { value: shownRow.value, window: inForce };
+  const { claude, gateway } = presentModels(binding.models.filter((m) => m.value !== DEFAULT_ROW), { autoUnreported: binding.autoUnreported, running });
   // the row checked: the one asked for, else (the session's default) the one it runs or will start on, when that is known
   const checked = binding.current !== null && binding.current !== DEFAULT_ROW ? binding.current : binding.startUnknown === true ? null : (shownRow?.value ?? null);
   const list = useRef<HTMLDivElement>(null);
@@ -466,7 +489,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
 
   const levels = effortLevelsOf(shownRow);
   const unset = binding.unstarted ? SELECTOR.effortDefault : SELECTOR.effortUnknown; // the effort's words with no level to show
-  const modelName = shownRow?.displayName ?? binding.shownName ?? aliasOf(binding.shown, binding.models) ?? SELECTOR.model;
+  const modelName = (shownRow && titleOf(shownRow)) ?? binding.shownName ?? aliasOf(binding.shown, binding.models) ?? SELECTOR.model;
 
   // UX wave U4a (decision 20): the fast-mode row, where the model offers it, it is on or a change is on its way; its line
   // the pending word, then why this route has no switch (before the engine's own reason), today's reason or cooling
@@ -500,7 +523,8 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   // choice cannot start it. The word cut (P535): a start or a read under way is a quiet spinner named by its words
   const status = state === 'unavailable' || state === 'error' ? error : null;
   const wait = state === 'starting' ? FRAME.starting : state === 'loading' || binding.loading === true ? SELECTOR.reading : null;
-  const observedName = binding.observed ? (rowFor(binding.models, binding.observed.model)?.displayName ?? binding.observed.model) : null;
+  const observedRow = binding.observed ? rowFor(binding.models, binding.observed.model) : undefined;
+  const observedName = observedRow ? titleOf(observedRow) : (binding.observed?.model ?? null);
 
   const effortView = (
     <div data-view="effort" role="group" aria-label={SELECTOR.effortView} className="flex flex-col gap-1 p-1.5">

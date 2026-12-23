@@ -66,6 +66,10 @@ function placementOptions(placement: WindowState | null) {
 }
 // ---- end C5 -----------------------------------------------------------------------------------------------------------
 
+// A window for a developer: any build not packaged, and the end-to-end harness's. A packaged app offers no
+// `DEVELOPER_ACTIONS` (its menu here, its page by the address).
+export const isDeveloperApp = (): boolean => !app.isPackaged || process.env.MAWS_E2E === '1';
+
 export function createWindow(theme: ResolvedTheme, placement: WindowState | null = null): BrowserWindow {
   // UX wave U6b-5b (P7; M1's rows c, f): the page's zoom is its own (isolated), at the stored factor from its first show
   const zoom = openAt();
@@ -114,7 +118,7 @@ export function createWindow(theme: ResolvedTheme, placement: WindowState | null
   }
   // P3-A M4: under MAWS_E2E=1 the page learns it serves the e2e harness from its URL too (`e2e=1`: the artifact store's
   // seam, renderer/src/artifacts/e2e-seam.ts)
-  const query: Record<string, string> = { ...(traced ? { imeTrace: '1' } : {}), ...(process.env.MAWS_E2E === '1' ? { e2e: '1' } : {}) };
+  const query: Record<string, string> = { ...(traced ? { imeTrace: '1' } : {}), ...(process.env.MAWS_E2E === '1' ? { e2e: '1' } : {}), ...(isDeveloperApp() ? { developer: '1' } : {}) };
   const search = new URLSearchParams(query).toString();
   if (pageUrl) void win.loadURL(search ? `${pageUrl}${pageUrl.includes('?') ? '&' : '?'}${search}` : pageUrl);
   else void win.loadFile(pageFile, { query });

@@ -73,7 +73,7 @@ describe('the switch sheet', () => {
     const models = await within(sheet).findByRole('radiogroup', { name: 'Claude models' });
     const names = within(models).getAllByRole('radio').map((r) => r.firstChild?.textContent);
     // pass2/auto-routed seq 143: the five Claude rows, none of the seven claude/… rows
-    expect(names).toEqual(['Opus 5.5 (1M context)Default', 'Opus 5.5 (1M context)', 'Fable 5.1', 'Sonnet 5', 'Haiku']); // W3: `default` named by what it runs, with its badge
+    expect(names).toEqual(['Opus 5.5Default', 'Opus 5.5', 'Fable 5.1', 'Sonnet 5', 'Haiku 4.5']); // W3: `default` named by what it runs, with its badge
     const button = within(sheet).getByRole('button', { name: 'Stop them and switch' }) as HTMLButtonElement;
     expect(button.disabled, 'no model picked yet').toBe(true);
     fireEvent.click(within(models).getByRole('radio', { name: /^Sonnet/ }));
@@ -143,8 +143,8 @@ describe('pickDirectModel', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Choose a Claude model' });
     expect(dialog.textContent).toContain("Direct can't use a gateway model."); // the word cut (C151): why, in one short line
     expect(dialog.textContent).not.toContain('choose one from the Claude group');
-    await waitFor(() => expect(within(dialog).getByRole('radio', { checked: true }).firstChild?.textContent).toBe('Opus 5.5 (1M context)Default')); // `default`, preselected
-    fireEvent.click(within(dialog).getByRole('radio', { name: /^Opus 5.5 \(1M context\)$/ }));
+    await waitFor(() => expect(within(dialog).getByRole('radio', { checked: true }).firstChild?.textContent).toBe('Opus 5.5Default')); // `default`, preselected
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Opus 5.5$/ }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Use this model' }));
     expect(await picked).toEqual({ model: 'opus', effort: null });
 
@@ -166,6 +166,25 @@ describe('pickDirectModel', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Use this model' }));
     expect(await picked).toEqual({ model: 'sonnet', effort: 'high' });
     useSetup.setState({ intents: new Map() });
+  });
+
+  it('keeps “(1M context)” on the row it tells from another of the same name, and on no other', async () => {
+    backend.script('engine.models', () => ({
+      models: [
+        { value: 'opus', displayName: 'Opus 5.6', resolvedModel: 'claude-opus-5-6' },
+        { value: 'opus[1m]', displayName: 'Opus 5.6 (1M context)', resolvedModel: 'claude-opus-5-6[1m]' },
+        { value: 'sonnet[1m]', displayName: 'Sonnet 5.6 (1M context)', resolvedModel: 'claude-sonnet-5-6[1m]' },
+      ],
+      source: 'live',
+      at: null,
+    }));
+    wrap(<GatewayDialogs />);
+    const picked = pickDirectModel(ID);
+    const dialog = await screen.findByRole('dialog', { name: 'Choose a Claude model' });
+    await within(dialog).findByRole('radio', { name: /^Sonnet/ });
+    expect(within(dialog).getAllByRole('radio').map((radio) => radio.firstChild?.textContent)).toEqual(['Opus 5.6', 'Opus 5.6 (1M context)', 'Sonnet 5.6']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(await picked).toBeNull();
   });
 
   // L99 (P2-F): a model's auto verdict is the engine's alone. The built-in list (no engine has answered yet) claims none,

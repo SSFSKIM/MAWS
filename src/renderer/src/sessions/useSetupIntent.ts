@@ -9,7 +9,7 @@ import type { UserEngineDefaults } from '@shared/ipc/schema/settings';
 import type { PermissionMode } from '@shared/graph/enums';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ModelCatalogue, ModelCatalogueEntry } from '@shared/sessions/models';
-import { autoModeNote } from '@shared/sessions/models';
+import { autoModeNote, effectiveWindowOf } from '@shared/sessions/models';
 import type { FirstMessage, Location, SetupIntent, SetupIntentPatch } from '@shared/sessions/intent';
 import type { SetupEvent } from '@shared/sessions/setup';
 import { defaultBranchName, type WorktreeInfo } from '@shared/sessions/worktree';
@@ -146,8 +146,6 @@ export function modelsOf(catalogue: ModelCatalogue): ModelInfo[] {
   return catalogue.models.map((listed) => {
     const entry = autoVerdictOf(catalogue, listed);
     const info: ModelInfo = { value: entry.value, displayName: entry.displayName };
-    // The built-in wire row kept reads.jsonl’s older title. The matching pair is in p4/p4-tool-summaries-live.jsonl:4.
-    if (catalogue.source === 'builtin' && entry.value === 'sonnet' && entry.displayName === 'Sonnet 5' && entry.resolvedModel === 'claude-sonnet-5-5[1m]') info.displayName = 'Sonnet 5.5';
     if (typeof entry.resolvedModel === 'string') info.resolvedModel = entry.resolvedModel;
     if (typeof entry.description === 'string') info.description = entry.description;
     if (typeof entry.supportsEffort === 'boolean') info.supportsEffort = entry.supportsEffort;
@@ -155,6 +153,8 @@ export function modelsOf(catalogue: ModelCatalogue): ModelInfo[] {
     if (entry.supportsFastMode !== undefined) info.supportsFastMode = entry.supportsFastMode;
     const levels: unknown = entry.supportedEffortLevels;
     if (Array.isArray(levels) && levels.every((level) => typeof level === 'string')) info.supportedEffortLevels = levels;
+    const window = effectiveWindowOf(entry);
+    if (window !== null) info.effectiveWindow = window;
     return info;
   });
 }

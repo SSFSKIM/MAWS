@@ -2,7 +2,7 @@
 // Each control's capability is drawn from the session's capability list, never from its lane; each method reaches its
 // `laneA.*` command with the inputs Interfaces §A gives and maps the answer into the port's (lane B's) types.
 import type { Catalog } from 'desk-hub/protocol';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
 import type { LaneARaised, LaneAState } from '@shared/ipc/schema/lane-a';
@@ -10,12 +10,14 @@ import { item, record, T0 } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { at } from '../../../../../test/support/machine';
 import { EMPTY_CATALOG } from '../../stores/catalog';
-import { applyLaneAState, resetLaneAStore, useLaneA } from '../../stores/lane-a';
+import { applyLaneAState, connectLaneA, laneAModelsOf, readMachineModels, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
 import { resetUploadFollows } from '../../lane-a/uploads';
 import { resetLaneAWatches } from '../../lane-a/watches';
 import { TERMINAL_KEEPS_NO_QUEUE } from '../../composer/submit/submit-state'; // UX wave U4a
-import { laneAAnswerCapability, laneAControls, LANE_A_WORDS, modelRows } from './lane-a';
+import type { ModelInfo } from '../../composer/setup-intent';
+import { useSessions } from '../../stores/sessions';
+import { laneAAnswerCapability, laneAControls, LANE_A_WORDS, modelRows, rowRunning } from './lane-a';
 
 const APP = at('app-a') as AppSessionId;
 const terminal = { kind: 'terminal', pid: 4242 } as const;
@@ -246,49 +248,92 @@ describe('the other controls', () => {
 });
 
 describe('the chips', () => {
-  it('names the override, else the session’s model, and lists the catalog’s models with fable', () => {
+  it('names the override, else the session’s model, with its version, and lists what the terminal’s aliases run', () => {
     const { controls } = port({ override: { model: 'haiku', effort: 'low' } });
     const model = controls.bindings().model;
-    expect(model.label).toBe('Haiku Low');
+    expect(model.label).toBe('Haiku 4.5 Low');
     expect(model.value).toEqual({ model: 'haiku', effort: 'low' });
-    expect(model.options.map((o) => o.value)).toEqual(['opus', 'sonnet', 'haiku', 'fable']);
-    expect(port().controls.bindings().model.label).toBe('Opus');
-    // UX wave U4a (decision 19): the bridge's catalog has no display names, so MAWS names each alias; no status,
-    // so no Fast; the tooltip keeps the alias
-    expect(port().controls.bindings().model.name).toMatchObject({ name: 'Opus', fast: false, display: 'Opus', alias: 'opus' });
+    expect(model.options.map((o) => [o.value, o.displayName])).toEqual([['opus', 'Opus 4.5'], ['sonnet', 'Sonnet 4.5'], ['haiku', 'Haiku 4.5']]);
+    // UX wave U4a (decision 19): no status, so no Fast; the tooltip keeps the alias
+    expect(port().controls.bindings().model.name).toMatchObject({ name: 'Opus 4.5', fast: false, display: 'Opus 4.5', alias: 'opus' });
   });
 
-  it('names the engine’s aliases as a person would read them, says what the two composite ones run, and claims nothing about auto mode', () => {
-    const rows = modelRows({ models: { options: ['default', 'opus', 'best', 'sonnet[1m]', 'opusplan', 'claude/vendor/some-model'], aliases: { opus: null } } } as unknown as Catalog);
-    expect(rows.map((r) => [r.value, r.displayName])).toEqual([
-      ['default', 'default'],
-      ['opus', 'Opus'],
-      ['best', 'Best'],
-      ['sonnet[1m]', 'Sonnet (1M context)'],
-      ['opusplan', 'Opus for planning'],
-      ['claude/vendor/some-model', 'claude/vendor/some-model'],
-      ['fable', 'Fable'],
+  // the ten aliases a real bridge sends, over what the machine lists for a session MAWS runs there
+  const OPTIONS = ['default', 'sonnet', 'opus', 'haiku', 'fable', 'best', 'sonnet[1m]', 'opus[1m]', 'fable[1m]', 'opusplan'];
+  const catalogOf = (aliases: Record<string, string | null>, options = OPTIONS) => ({ models: { options, aliases } }) as unknown as Catalog;
+  const MAPPED = { sonnet: 'claude-sonnet-5-6[1m]', opus: 'claude-opus-5-6[1m]', haiku: 'claude-haiku-5-5[1m]' };
+  const MACHINE: ModelInfo[] = [
+    { value: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-6', effectiveWindow: 400_000 },
+    { value: 'opus', displayName: 'Opus 5.6', resolvedModel: 'claude-opus-5-6', description: 'Custom Opus model (claude-opus-5-6[1m])', supportsEffort: true, effectiveWindow: 400_000 },
+    { value: 'fable', displayName: 'Fable 5.2', resolvedModel: 'claude-fable-5-2', description: 'Custom Fable model (claude-fable-5-2[1m])', supportsEffort: true, effectiveWindow: 400_000 },
+    { value: 'sonnet', displayName: 'Sonnet 5.6', resolvedModel: 'claude-sonnet-5-6', supportsEffort: true, effectiveWindow: 400_000 },
+    { value: 'haiku', displayName: 'Haiku 5.5', resolvedModel: 'claude-haiku-5-5', supportsEffort: true },
+    { value: 'opusplan', displayName: 'Opus Plan Mode', resolvedModel: 'claude-opus-5-6' },
+    { value: 'lab/custom-one', displayName: 'Custom One', resolvedModel: 'lab/custom-one' },
+    { value: 'claude/vendor/some-model[1m]', displayName: 'Some Model (Vendor)', resolvedModel: 'claude/vendor/some-model[1m]', effectiveWindow: 400_000 },
+  ];
+  const shown = (rows: ModelInfo[]) => rows.map((r) => [r.value, r.displayName]);
+
+  it('lists the machine’s models as a session MAWS runs has them, each by a name the bridge’s model op takes', () => {
+    const rows = modelRows(catalogOf(MAPPED), MACHINE, 'claude-opus-5-6');
+    expect(shown(rows)).toEqual([
+      ['opus', 'Opus 5.6'],
+      ['claude-fable-5-2[1m]', 'Fable 5.2'], // the catalog maps no fable, and the op refuses the alias unmapped: by its id
+      ['sonnet', 'Sonnet 5.6'],
+      ['haiku', 'Haiku 5.5'],
+      ['lab/custom-one', 'Custom One'],
+      ['claude/vendor/some-model[1m]', 'Some Model (Vendor)'],
     ]);
-    expect(rows.find((r) => r.value === 'opusplan')?.description).toBe('Opus in plan mode, Sonnet otherwise');
-    expect(rows.some((r) => 'supportsAutoMode' in r)).toBe(false);
+    expect(rowRunning(rows, 'claude-opus-5-6')?.value).toBe('opus');
+    expect(rowRunning(rows, 'claude-opus-5-6[1m]')?.value).toBe('opus'); // one engine names the context, another does not
   });
 
-  it('lists an alias that already runs with the 1M context once, its [1m] twin only while that is the model in use', () => {
-    const models = { options: ['default', 'sonnet', 'opus', 'haiku', 'sonnet[1m]', 'opus[1m]', 'fable[1m]'], aliases: { sonnet: 'claude-sonnet-5-5[1m]', opus: 'claude-opus-5-5[1m]', haiku: 'claude-haiku-5-5', 'opus[1m]': null } };
-    const values = (chosen?: string) => modelRows({ models } as unknown as Catalog, chosen).map((r) => r.value);
-    expect(values()).toEqual(['default', 'sonnet', 'opus', 'haiku', 'fable[1m]', 'fable']);
-    expect(values('opus[1m]')).toEqual(['default', 'sonnet', 'opus', 'haiku', 'opus[1m]', 'fable[1m]', 'fable']);
-    const { controls } = port({ override: { model: 'opus[1m]', effort: null } });
-    useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(APP, laneACatalog({ models })) }));
-    expect(controls.bindings().model.options.map((o) => o.value)).toContain('opus[1m]');
+  it('takes an alias’s model from the terminal over a list of another engine version, and claims the window only for the same model', () => {
+    const rows = modelRows(catalogOf({ ...MAPPED, opus: 'claude-opus-5-7[1m]', sonnet: 'claude-sonnet-5-6' }), MACHINE);
+    expect(rows[0]).toMatchObject({ value: 'opus', displayName: 'Opus 5.7', resolvedModel: 'claude-opus-5-7[1m]' });
+    expect(rows[0]).not.toHaveProperty('effectiveWindow');
+    expect(rows.find((r) => r.value === 'sonnet')).not.toHaveProperty('effectiveWindow'); // the terminal's asks for no 1M context
+    expect(rows.find((r) => r.value === 'claude-fable-5-2[1m]')).toMatchObject({ effectiveWindow: 400_000 });
+  });
+
+  it('chooses an alias the terminal does not map by the id the list gives it', () => {
+    expect(modelRows(catalogOf({ sonnet: null, opus: null, haiku: null }), MACHINE).slice(0, 4).map((r) => r.value)).toEqual(['claude-opus-5-6[1m]', 'claude-fable-5-2[1m]', 'claude-sonnet-5-6', 'claude-haiku-5-5']);
+  });
+
+  it('names what the terminal says it runs where the machine’s list is not known, and offers no alias the op refuses', () => {
+    expect(shown(modelRows(catalogOf(MAPPED), null))).toEqual([['opus', 'Opus 5.6'], ['sonnet', 'Sonnet 5.6'], ['haiku', 'Haiku 5.5']]);
+    expect(shown(modelRows(catalogOf({ opus: null }), null, 'claude-fable-5-2[1m]'))).toEqual([['claude-fable-5-2[1m]', 'Fable 5.2']]);
+    expect(shown(modelRows(catalogOf({ opus: 'house-model' }), null))).toEqual([['opus', 'house-model']]);
+  });
+
+  it('lists the model the session runs when nothing else does, and no name or model twice', () => {
+    const rows = modelRows(catalogOf(MAPPED), [...MACHINE, { value: 'opus[1m]', displayName: 'Opus 5.6 (1M context)', resolvedModel: 'claude-opus-5-6[1m]' }], 'claude-opus-5-5');
+    expect(rows.at(-1)).toMatchObject({ value: 'claude-opus-5-5', displayName: 'Opus 5.5' });
+    expect(new Set(rows.map((r) => r.displayName)).size).toBe(rows.length);
+    expect(new Set(rows.map((r) => r.resolvedModel)).size).toBe(rows.length);
+  });
+
+  it('reads the machine’s list for the session shown, for the route a terminal takes there, and names the chip from it', async () => {
+    const state = laneAState(APP, { model: 'claude/vendor/some-model[1m]' });
+    const fake = fakeClient({ 'laneA.list': { states: [state] }, 'laneA.catalog': laneACatalog({ models: { options: OPTIONS, aliases: MAPPED } }), 'engine.models': { models: MACHINE, source: 'cached', at: null } });
+    useSessions.setState((s) => ({ records: new Map(s.records).set(APP, rec) }));
+    const off = connectLaneA(fake.client);
+    await vi.waitFor(() => expect(useLaneA.getState().catalogs.has(APP)).toBe(true));
+    readMachineModels(APP);
+    await vi.waitFor(() => expect(laneAModelsOf(APP)).not.toBeNull());
+    expect(fake.invoked('engine.models')).toEqual([{ refresh: false, route: 'machine', cwd: '/work/here' }]);
+    const { model } = laneAControls(state, rec, { appSessionId: APP, client: fake.client }).bindings();
+    expect(model.label).toBe('Some Model');
+    expect(model.options.map((o) => o.displayName)).toContain('Fable 5.2');
+    off();
   });
 
   // The O9 sitting (item 4): after `/model haiku` and `/effort low` in the terminal the chip still read Opus. It names
   // what the session's latest request ran on; an override MAWS set names itself before the next request carries it.
   it('names the model and effort the session runs on, an override MAWS set winning, each part on its own', () => {
-    expect(port({ model: 'claude-haiku-5-5', effort: 'low' }).controls.bindings().model.label).toBe('Haiku Low');
-    expect(port({ model: 'claude-haiku-5-5', effort: 'low', override: { model: 'sonnet', effort: null } }).controls.bindings().model.label).toBe('Sonnet Low');
-    expect(port({ model: 'claude-haiku-5-5', effort: 'low', override: { model: null, effort: 'high' } }).controls.bindings().model.label).toBe('Haiku High');
+    expect(port({ model: 'claude-haiku-5-5', effort: 'low' }).controls.bindings().model.label).toBe('Haiku 5.5 Low');
+    expect(port({ model: 'claude-haiku-5-5', effort: 'low', override: { model: 'sonnet', effort: null } }).controls.bindings().model.label).toBe('Sonnet 4.5 Low');
+    expect(port({ model: 'claude-haiku-5-5', effort: 'low', override: { model: null, effort: 'high' } }).controls.bindings().model.label).toBe('Haiku 5.5 High');
     // what MAWS set stays the selector's choice: the terminal's own is its Default
     expect(port({ model: 'claude-haiku-5-5', effort: 'low' }).controls.bindings().model.value).toEqual({ model: null, effort: null });
   });
@@ -335,9 +380,9 @@ describe('the chips', () => {
 describe('the palette', () => {
   it('lists the bridge’s catalog with why each command it can’t run is closed, and opens only the widgets lane A backs', () => {
     const { controls } = port();
-    const { catalog, widgets } = controls.slash(EMPTY_CATALOG, new Set(['model', 'effort', 'compact', 'mcp', 'btw', 'rename', 'usage', 'rewind']));
+    const { catalog, widgets } = controls.slash(EMPTY_CATALOG, new Set(['model', 'effort', 'compact', 'context', 'mcp', 'btw', 'rename', 'usage', 'rewind']));
     expect(catalog.commands.map((c) => c.name)).toEqual(['rename', 'cost', 'config', 'doctor', 'mcp', 'model', 'compact', 'review']);
-    expect([...widgets].sort()).toEqual(['btw', 'compact', 'effort', 'mcp', 'model']);
+    expect([...widgets].sort()).toEqual(['btw', 'compact', 'context', 'effort', 'mcp', 'model']);
     expect(catalog.unavailable?.doctor).toBe('runs only in the terminal');
     expect(catalog.unavailable?.config).toContain('opens a panel in the terminal');
     expect(catalog.unavailable?.rename).toBeUndefined();

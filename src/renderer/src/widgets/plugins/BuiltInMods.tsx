@@ -22,6 +22,7 @@ import { REPORT } from '../../owner/view/copy'; // UX wave U2b: the view's words
 import { ItemImage } from '../../customize/image/ItemImage';
 import { RowNote, useRowNote } from '../../ui/row-note';
 import { KindWord, NoMenu } from '../../customize/KindWord';
+import { NarrowRow, useNarrowRow } from '../../customize/narrow';
 import { LIBRARY as L } from '../copy';
 import { useBuiltInMods, type BuiltInModsState, type ModRowsRead } from './builtin-mods';
 import { Switch } from './manage';
@@ -93,6 +94,37 @@ export function BuiltInModRow({ row, mods, appSessionId, kindWord = false, summa
   const [opened, setOpened] = useState({ session: appSessionId, open: rule });
   if (opened.session !== appSessionId) setOpened({ session: appSessionId, open: rule });
   const open = override !== null && (opened.session === appSessionId ? opened.open : rule);
+  const narrow = useNarrowRow();
+  const image = <ItemImage kind="mod" seed={row.name} iconUrl={null} size="row" />;
+  const name = (
+    <>
+      <span className="truncate font-medium text-fg">{row.name}</span>
+      <span className="shrink-0 rounded-sm bg-bg-active px-1.5 text-ui-sm text-fg-muted">{L.builtIn}</span>
+    </>
+  );
+  const version = (
+    <span data-mod-version="" className="text-ui-sm text-fg-muted tabular-nums">
+      {L.mod.version(row.version)}
+    </span>
+  );
+  const appSwitch = <Switch checked={row.enabled} label={L.mod.appSwitch(row.name)} disabled={false} describedBy={describedBy} onClick={() => void setEnabled(row.id, !row.enabled)} />;
+  const under = (
+    <>
+      {open && override !== null && (
+        <span className="mt-1 flex flex-wrap items-center gap-2">
+          <span>{L.mod.session}</span>
+          <Segment label={L.mod.sessionOverride(row.name)} value={override} options={L.mod.override(row.enabled)} onChange={(value) => void setOverride(row.id, value)} />
+        </span>
+      )}
+      {pending !== undefined && <span id={pendingId} data-mod-pending={pending}>{L.mod.pending[pending]}</span>}
+      {row.mismatch !== undefined && <span role="note">{REPORT.mismatch(row.mismatch.observed, row.mismatch.resolved)}</span>}
+      {failure !== null && (
+        <span role="alert" className="text-danger [overflow-wrap:anywhere]">
+          {L.mod.refused(failure)}
+        </span>
+      )}
+    </>
+  );
   return (
     <li data-mod-row={row.id} className="border-b border-border last:border-b-0">
       <div
@@ -105,39 +137,32 @@ export function BuiltInModRow({ row, mods, appSessionId, kindWord = false, summa
         }}
       >
         {override !== null && <button type="button" data-row-open aria-label={row.name} aria-expanded={open} aria-describedby={describedBy} className="absolute inset-0 rounded-sm outline-accent -outline-offset-2 focus-visible:outline-2" />}
-        <ItemImage kind="mod" seed={row.name} iconUrl={null} size="row" />
-        <div className="relative flex min-w-0 flex-1 flex-col gap-0.5 text-ui-sm text-fg-muted">
-          <span className="flex min-h-9 min-w-0 items-center gap-2 text-ui">
-            <span className="truncate font-medium text-fg">{row.name}</span>
-            <span className="shrink-0 rounded-sm bg-bg-active px-1.5 text-ui-sm text-fg-muted">{L.builtIn}</span>
-          </span>
-          {open && override !== null && (
-            <span className="mt-1 flex flex-wrap items-center gap-2">
-              <span>{L.mod.session}</span>
-              <Segment label={L.mod.sessionOverride(row.name)} value={override} options={L.mod.override(row.enabled)} onChange={(value) => void setOverride(row.id, value)} />
-            </span>
-          )}
-          {pending !== undefined && <span id={pendingId} data-mod-pending={pending}>{L.mod.pending[pending]}</span>}
-          {row.mismatch !== undefined && <span role="note">{REPORT.mismatch(row.mismatch.observed, row.mismatch.resolved)}</span>}
-          {failure !== null && (
-            <span role="alert" className="text-danger [overflow-wrap:anywhere]">
-              {L.mod.refused(failure)}
-            </span>
-          )}
-        </div>
+        {narrow ? (
+          <NarrowRow image={image} name={name} kind={kindWord && <KindWord kind="mod" />} end={appSwitch} facts={[version]}>
+            <div className="flex flex-col gap-0.5 text-ui-sm text-fg-muted empty:hidden">{under}</div>
+          </NarrowRow>
+        ) : (
+          <>
+            {image}
+            <div className="relative flex min-w-0 flex-1 flex-col gap-0.5 text-ui-sm text-fg-muted">
+              <span className="flex min-h-9 min-w-0 items-center gap-2 text-ui">{name}</span>
+              {under}
+            </div>
+          </>
+        )}
         {noted && (
           <RowNote note={note} className="pl-14">
             {row.description}
           </RowNote>
         )}
-        <span className="relative flex h-9 shrink-0 items-center gap-3">
-          <span data-mod-version="" className="text-ui-sm text-fg-muted tabular-nums">
-            {L.mod.version(row.version)}
+        {!narrow && (
+          <span className="relative flex h-9 shrink-0 items-center gap-3">
+            {version}
+            {kindWord && <KindWord kind="mod" />}
+            {appSwitch}
+            <NoMenu />
           </span>
-          {kindWord && <KindWord kind="mod" />}
-          <Switch checked={row.enabled} label={L.mod.appSwitch(row.name)} disabled={false} describedBy={describedBy} onClick={() => void setEnabled(row.id, !row.enabled)} />
-          <NoMenu />
-        </span>
+        )}
       </div>
       {summaries !== undefined && <SummariesLine on={summaries} onToggle={() => void setFoldSummaries(!summaries)} />}
     </li>
