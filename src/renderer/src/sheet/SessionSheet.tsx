@@ -315,7 +315,7 @@ export function SessionSheet(props: SessionSheetProps) {
         <div key={act.key} role="status" data-sheet-note={act.key} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1 pr-1 pl-2.5 text-fg">
           <span className="min-w-0 flex-1">
             {act.note}
-            <SentAnswer act={goneAct(act)} />
+            <SentAnswer act={act.apart === true ? act : goneAct(act)} />
             {door === null && act.successor !== undefined && sheetHref !== undefined && (
               <a href={sheetHref(act.successor)} data-sheet-successor={act.successor} className="block text-ui-sm text-accent underline-offset-2 outline-accent hover:underline focus-visible:outline-2">
                 {S.movedOn}

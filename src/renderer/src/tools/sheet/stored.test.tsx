@@ -299,6 +299,21 @@ describe('a Send that was not applied is told once', () => {
     }
   });
 
+  it('taken back here with another answer in the field: the field keeps it, and a note shows the one that was sent', async () => {
+    draft('q1', ['No']);
+    const fate = { key: 'press-0001', state: 'answered' as const, at: ago(0), end: 'cancelled' as const };
+    await held([questionRead(S, { open: ['q1'] })], { untold: [act1({ fate })] });
+    await main([asked('q1')], [{ session: S, row: ROW }]);
+    mountTool();
+    await settle();
+    expect(memoryOf().drafts.get('q1')).toMatchObject({ picks: ['No'] });
+    const note = screen.getByRole('status');
+    expect(note.textContent).toContain(W.notApplied.takenBack);
+    expect(note.textContent).toContain('and soon');
+    fireEvent.click(within(note).getByRole('button', { name: SHEET_WORDS.closeNote }));
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it.each([
     ['receipt', { receipt: { sheet: 'set-adrift' }, verdicts: {} }],
     ['verdict', { receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'line-0001-0001': { verdict: 'put-off', id: 'q1', kind: 'answer', at: ago(0) } } }],

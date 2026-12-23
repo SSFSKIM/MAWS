@@ -152,6 +152,7 @@ export const SHEET_WORDS = {
       neverArrived: (mac: string) => `Not applied: it never reached ${mac}.`, // own, as the board's (H8): the hub refused it as it came in, or never had it
       unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
       unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer.`, // own: a receipt this build cannot read
+      takenBack: 'Taken back. Its field holds another answer.', // own (H8): over the answer that was sent
       tooLateElsewhere: 'A Take back sent from another page came too late.', // KS12: a retract's `too-late` that names no question here
     },
     // KS10's kin on a sheet (S14): in Send's place, where the part takes no press
