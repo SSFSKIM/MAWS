@@ -350,7 +350,7 @@ describe('session info of a session with no live process', () => {
     );
     mount(ctxOf(READY));
     unfold();
-    await waitFor(() => expect(valueOf('Main')).toBe('Haiku'));
+    await waitFor(() => expect(valueOf('Main')).toBe('Haiku 4.5'));
     expect(tipOf('Main')).toBe(`claude-haiku-4-5-20251001 · Last observed ${REL.ago(2, 'day')}`);
     expect([valueOf('Effort'), tipOf('Effort')]).toEqual(['High', `Last observed ${REL.ago(3, 'hour')}`]); // its own age, not the model's
     expect([valueOf('Output style'), tipOf('Output style')]).toEqual(['Explanatory', `Last observed ${REL.ago(2, 'day')}`]);

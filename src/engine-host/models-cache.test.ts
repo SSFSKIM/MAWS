@@ -25,16 +25,13 @@ const DIRECT = modelsKey('2.1.283', 'direct');
 const FINGERPRINT = expect.stringMatching(/^[0-9a-f]{64}$/); // ticket 851, M3's review: the gateway values' digest
 
 describe('models catalogue cache', () => {
-  it('answers the built-in list before any catalogue was seen: the five entries of reads.jsonl, no relay alias', async () => {
+  it('answers the built-in list before any catalogue was seen: the engine’s five entries, no relay alias', async () => {
     const cache = new ModelsCache(userData);
     await cache.load();
     const answer = cache.answer();
     expect(ModelCatalogueSchema.parse(answer)).toEqual(answer);
     expect(answer).toEqual({ source: 'builtin', at: null, models: BUILTIN_MODELS });
     expect(BUILTIN_MODELS.map((m) => m.value)).toEqual(['default', 'opus', 'fable', 'sonnet', 'haiku']);
-    expect(BUILTIN_MODELS.filter((m) => m.supportsAutoMode === false).map((m) => m.value)).toEqual(['haiku']);
-    const recorded = readsModels() as { value: string; displayName: string }[];
-    for (const entry of BUILTIN_MODELS) expect(recorded.find((m) => m.value === entry.value)?.displayName).toBe(entry.displayName);
   });
 
   it('keeps each catalogue under its key temp-then-rename and answers it as cached, across a restart', async () => {

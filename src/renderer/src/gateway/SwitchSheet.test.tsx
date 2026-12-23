@@ -73,7 +73,7 @@ describe('the switch sheet', () => {
     const models = await within(sheet).findByRole('radiogroup', { name: 'Claude models' });
     const names = within(models).getAllByRole('radio').map((r) => r.firstChild?.textContent);
     // pass2/auto-routed seq 143: the five Claude rows, none of the seven claude/… rows
-    expect(names).toEqual(['Opus 5.5Default', 'Opus 5.5', 'Fable 5.1', 'Sonnet 5', 'Haiku']); // W3: `default` named by what it runs, with its badge
+    expect(names).toEqual(['Opus 5.5Default', 'Opus 5.5', 'Fable 5.1', 'Sonnet 5', 'Haiku 4.5']); // W3: `default` named by what it runs, with its badge
     const button = within(sheet).getByRole('button', { name: 'Stop them and switch' }) as HTMLButtonElement;
     expect(button.disabled, 'no model picked yet').toBe(true);
     fireEvent.click(within(models).getByRole('radio', { name: /^Sonnet/ }));

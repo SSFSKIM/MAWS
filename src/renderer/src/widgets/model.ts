@@ -12,7 +12,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { ListModelsResponse } from '@shared/wire/control';
 import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
-import { unsized } from '@shared/sessions/model-label';
+import { titleOf, unsized } from '@shared/sessions/model-label';
 import { effectiveWindowOf, isGatewayModel } from '@shared/sessions/models';
 import { MODEL } from './copy';
 import { transportWords } from './read';
@@ -68,7 +68,7 @@ export function presentModels(models: readonly ModelRow[], { autoUnreported = fa
   const view = (m: ModelRow): ModelEntryView => ({
     value: m.value,
     // a title keeps "(1M context)" only where it tells two rows of one model apart
-    displayName: models.some((other) => other !== m && other.displayName === unsized(m.displayName)) ? m.displayName : unsized(m.displayName),
+    displayName: models.some((other) => other !== m && other.displayName === unsized(m.displayName)) ? m.displayName : titleOf(m),
     description: m.description && !ENGINE_MADE.test(m.description) ? m.description.replace(MAXIMUM, '') || null : null,
     window: running?.value === m.value ? running.window : effectiveWindowOf(m),
     cannotHoldAuto: !autoUnreported && m.supportsAutoMode !== true,

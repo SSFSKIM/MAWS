@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { CustomizationInventory } from '@shared/ipc/schema/customization';
+import type { InstalledPlugin } from '@shared/ipc/schema/plugins';
 import type { MachineRef } from '@shared/machine/ref';
 import { addressOf } from '@shared/machine/address';
 import { project, record, status } from '../../../../test/support/builders';
@@ -594,7 +595,7 @@ describe('the "+" › Connectors submenu', () => {
     expect(invoked('customization.inventory')).toEqual([]);
   });
 
-  it('lists no plugin rows and no unavailable sentence in the Plugins submenu before the start', async () => {
+  const openPlugins = async () => {
     const user = userEvent.setup();
     render(<QueryClientProvider client={client()}><PlusMenu appSessionId={ID} cwd={ATLAS} editor={{ current: null }} /></QueryClientProvider>);
     await user.click(screen.getByRole('button', { name: 'Add files, photos or commands' }));
@@ -603,5 +604,31 @@ describe('the "+" › Connectors submenu', () => {
     expect(await screen.findByRole('menuitem', { name: /^In this chat…/ })).toBeTruthy(); // the word cut (C18)
     expect(screen.getByRole('menuitem', { name: 'Manage…' })).toBeTruthy();
     expect(screen.queryByText('Session not running')).toBeNull();
+  };
+  const plugin = (name: string, over: Partial<InstalledPlugin> = {}): InstalledPlugin => ({ id: `${name}@fx-market`, name, marketplace: 'fx-market', version: null, scope: 'user', enabled: true, projectPath: null, installPath: `/disk/${name}`, errors: [], notes: [], installedAt: null, lastUpdated: null, projectEnabled: false, here: false, coversHere: false, ...over });
+  const pluginRows = () => screen.getAllByRole('menuitem').map((item) => item.textContent).filter((text) => text?.startsWith('fx-'));
+
+  it('lists the installed plugins the chat would load in the Plugins submenu before the start, asked as it opens', async () => {
+    profileOff(['fx-left-out@fx-market']);
+    const offHere = plugin('fx-off', { enabled: false });
+    backend.script('plugins.list', () => ({ plugins: [plugin('fx-kit'), plugin('fx-kit', { scope: 'project', here: true, projectPath: ATLAS }), offHere, plugin('fx-left-out')] }));
+    await openPlugins();
+    await waitFor(() => expect(pluginRows()).toEqual(['fx-kit']));
+    expect(invoked('plugins.list')).toEqual([{ cwd: ATLAS }]);
+  });
+
+  it('says why the Plugins submenu has no rows: none installed, a failed read, another machine', async () => {
+    await openPlugins();
+    expect(await screen.findByText('No plugins')).toBeTruthy();
+    cleanup();
+    backend.script('plugins.list', () => Promise.reject(new WidgetBackendError({ code: 'internal', message: 'the plugin list was not read' })));
+    await openPlugins();
+    expect(await screen.findByText('the plugin list was not read')).toBeTruthy();
+    cleanup();
+    useRemoteSpawn.setState({ chosen: new Map([[ID, { machine: OTHER_MACHINE as MachineRef, name: 'studio', checkout: null, key: null }]]) });
+    const before = invoked('plugins.list').length;
+    await openPlugins();
+    expect(await screen.findByText('Shown once the chat starts on studio')).toBeTruthy();
+    expect(invoked('plugins.list')).toHaveLength(before);
   });
 });

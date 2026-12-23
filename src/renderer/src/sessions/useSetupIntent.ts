@@ -146,8 +146,6 @@ export function modelsOf(catalogue: ModelCatalogue): ModelInfo[] {
   return catalogue.models.map((listed) => {
     const entry = autoVerdictOf(catalogue, listed);
     const info: ModelInfo = { value: entry.value, displayName: entry.displayName };
-    // The built-in wire row kept reads.jsonl’s older title. The matching pair is in p4/p4-tool-summaries-live.jsonl:4.
-    if (catalogue.source === 'builtin' && entry.value === 'sonnet' && entry.displayName === 'Sonnet 5' && entry.resolvedModel === 'claude-sonnet-5-5[1m]') info.displayName = 'Sonnet 5.5';
     if (typeof entry.resolvedModel === 'string') info.resolvedModel = entry.resolvedModel;
     if (typeof entry.description === 'string') info.description = entry.description;
     if (typeof entry.supportsEffort === 'boolean') info.supportsEffort = entry.supportsEffort;

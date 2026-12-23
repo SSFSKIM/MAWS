@@ -15,7 +15,7 @@ import { autoUnavailableReason, MODE_OPTIONS } from '../statusline';
 import { listedModelsOf, rememberListedModels, useComposerStore, type ListedModel } from '../stores/composer';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
-import { unsized } from '@shared/sessions/model-label';
+import { titleOf } from '@shared/sessions/model-label';
 import { isGatewayModel } from '@shared/sessions/models';
 import { TYPED } from './copy';
 import { applyFlagSettings, effortLevelsOf, rowNamed, rowOf, setEffort, setModel, type ControlAnswer } from './model';
@@ -60,7 +60,7 @@ const applyModel: TypedApply = async (id, args, tooLate) => {
   const auto = status.permissionMode.effective === 'auto';
   if (isGatewayModel(row.value) && auto) return false; // the local-lane note first
   // in auto, a model that cannot hold it says so, as the widget's caption does (absent `supportsAutoMode` is not `false`)
-  report(setModel({ appSessionId: id, model: row.value }), TYPED.model(unsized(row.displayName), auto && row.supportsAutoMode !== true));
+  report(setModel({ appSessionId: id, model: row.value }), TYPED.model(titleOf(row), auto && row.supportsAutoMode !== true));
   return true;
 };
 

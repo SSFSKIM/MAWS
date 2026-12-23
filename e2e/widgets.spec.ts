@@ -802,7 +802,7 @@ test.describe('interactive', () => {
 
     await pick(page, 'model'); // W3: the selector in the model chip's menu, on its model view
     await widget(page, 'model').getByRole('menuitemradio', { name: /^Haiku/ }).click();
-    await expect(widget(page, 'model').getByRole('button', { name: 'Haiku · Select model' })).toBeVisible(); // applied, back on the effort view
+    await expect(widget(page, 'model').getByRole('button', { name: 'Haiku 4.5 · Select model' })).toBeVisible(); // applied, back on the effort view
 
     await pick(page, 'permissions');
     // W3 (C5): Haiku's live row omits supportsAutoMode (reads.jsonl seq 3), which the gate reads as no auto: the item says why

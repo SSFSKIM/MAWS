@@ -47,7 +47,7 @@ describe('the model is named as Claude Desktop names it', () => {
     expect(text('claude-opus-5-5[1m]', { effort: 'high', fast: true })).toBe('Opus 5.5 Fast High');
     expect(text('fable', { effort: 'xhigh' })).toBe('Fable 5.1 Extra high');
     expect(text('claude/astra', { effort: 'high' })).toBe('astra High');
-    expect(text('haiku', { effort: null })).toBe('Haiku');
+    expect(text('haiku', { effort: null })).toBe('Haiku 4.5'); // the title is the family alone: its version from the id
     expect(text('claude/deepseek/deepseek-v4.1-flash[1m]', { effort: 'max' })).toBe('DeepSeek V4.1 Flash Max'); // "(OpenRouter)" is a qualifier too
     expect(text('opus', { effort: 'turbo' })).toBe('Opus 5.5 turbo'); // a value outside the table as it is
     expect(text('opus', { fast: false })).toBe('Opus 5.5');
@@ -61,7 +61,7 @@ describe('the model is named as Claude Desktop names it', () => {
     expect(text('default', { effort: 'high' })).toBe('Opus 5.5 High');
     expect(text('default', { effort: 'high' }, [])).toBeNull();
     expect(text(null)).toBeNull();
-    expect(text('default', {}, BUILTIN_MODELS)).toBe('Opus 5.5');
+    expect(text('default', {}, BUILTIN_MODELS)).toBe('Opus 5.6');
   });
 
   it('keeps the alias for a row whose display name is its own value or empty, and names an id by its version', () => {

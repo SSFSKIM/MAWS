@@ -54,9 +54,9 @@ describe('the frame binds its chips to the setup intent or to the live session',
     const b = intentBindings(unknown, { starting: false }, { model: null, effortLevel: null, defaultMode: null });
     expect([b.model.label, b.model.name, b.mode.autoUnavailable]).toEqual(['Model', null, null]);
     const known = intentBindings({ ...unknown, options: { ...unknown.options, defaults: { model: null, effortLevel: null, defaultMode: null } } }, { starting: false });
-    expect([known.model.label, known.mode.autoUnavailable]).toEqual(['Haiku', 'This model does not support auto mode']); // the default's model, once known
+    expect([known.model.label, known.mode.autoUnavailable]).toEqual(['Haiku 4.5', 'This model does not support auto mode']); // the default's model, once known
     const picked = intentBindings({ ...unknown, intent: { ...unknown.intent, model: 'haiku' } }, { starting: false });
-    expect([picked.model.label, picked.mode.autoUnavailable]).toEqual(['Haiku', 'This model does not support auto mode']);
+    expect([picked.model.label, picked.mode.autoUnavailable]).toEqual(['Haiku 4.5', 'This model does not support auto mode']);
   });
 
   it('New chat: the project row carries the hook’s project facts and writes through them', async () => {
@@ -350,7 +350,7 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(liveBindings(null, record(APP, { model: { requested: 'opus', resolved: 'claude-opus-5-5[1m]' } }), { modelNames: rows, asked: { value: 'fable' } }).model).toMatchObject({ label: 'Fable 5.1', requested: true });
     // Default asked for while Haiku runs: the status's requested is null either way; the held request tells them apart
     const onHaiku = { ...status(APP), model: { requested: null, resolved: 'claude-haiku-5-5' }, effort: null };
-    expect(liveBindings(onHaiku, record(APP), { modelNames: rows }).model).toMatchObject({ label: 'Haiku', requested: false });
+    expect(liveBindings(onHaiku, record(APP), { modelNames: rows }).model).toMatchObject({ label: 'Haiku 5.5', requested: false });
     const asked = liveBindings(onHaiku, record(APP), { modelNames: rows, asked: { value: null } }).model;
     expect(asked).toMatchObject({ label: 'Opus 5.5', requested: true }); // what Default runs, never "default"
     expect(asked.value.model).toBeNull();

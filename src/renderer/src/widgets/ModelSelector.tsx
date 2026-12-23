@@ -13,7 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
 import { useShownEffort } from '../composer/effective-effort';
 import { intentBindings } from '../composer/frame/bindings';
-import { aliasOf, bareModel, DEFAULT_ROW, EFFORT_WORDS, modelAsk, rowFor, unsized } from '@shared/sessions/model-label';
+import { aliasOf, bareModel, DEFAULT_ROW, EFFORT_WORDS, modelAsk, rowFor, titleOf } from '@shared/sessions/model-label';
 import { useSetupIntent, type ModelListOrigin } from '../composer/setup-intent';
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { availabilityRefusal, useAvailability } from '../sessions/availability'; // P2-A
@@ -489,7 +489,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
 
   const levels = effortLevelsOf(shownRow);
   const unset = binding.unstarted ? SELECTOR.effortDefault : SELECTOR.effortUnknown; // the effort's words with no level to show
-  const modelName = (shownRow && unsized(shownRow.displayName)) ?? binding.shownName ?? aliasOf(binding.shown, binding.models) ?? SELECTOR.model;
+  const modelName = (shownRow && titleOf(shownRow)) ?? binding.shownName ?? aliasOf(binding.shown, binding.models) ?? SELECTOR.model;
 
   // UX wave U4a (decision 20): the fast-mode row, where the model offers it, it is on or a change is on its way; its line
   // the pending word, then why this route has no switch (before the engine's own reason), today's reason or cooling
@@ -523,7 +523,8 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
   // choice cannot start it. The word cut (P535): a start or a read under way is a quiet spinner named by its words
   const status = state === 'unavailable' || state === 'error' ? error : null;
   const wait = state === 'starting' ? FRAME.starting : state === 'loading' || binding.loading === true ? SELECTOR.reading : null;
-  const observedName = binding.observed ? (rowFor(binding.models, binding.observed.model)?.displayName ?? binding.observed.model) : null;
+  const observedRow = binding.observed ? rowFor(binding.models, binding.observed.model) : undefined;
+  const observedName = observedRow ? titleOf(observedRow) : (binding.observed?.model ?? null);
 
   const effortView = (
     <div data-view="effort" role="group" aria-label={SELECTOR.effortView} className="flex flex-col gap-1 p-1.5">

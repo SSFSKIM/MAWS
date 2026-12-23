@@ -213,6 +213,9 @@ export const ACTIONS = {
   'markup.start':            { title: 'Mark up',                  chord: null,           sink: 'renderer', menu: null, scope: 'app' },
 } as const satisfies Record<string, ActionSpec>;
 
+// Rows for a developer's window alone: a packaged app offers none of them, in its menus, palette or shortcut lists.
+export const DEVELOPER_ACTIONS: ReadonlySet<keyof typeof ACTIONS> = new Set(['diagnostics.open']);
+
 export type ActionId = keyof typeof ACTIONS;
 export const ACTION_IDS = Object.keys(ACTIONS) as [ActionId, ...ActionId[]];
 

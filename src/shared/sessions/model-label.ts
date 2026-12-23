@@ -120,6 +120,14 @@ export const NO_MODEL = 'Model';
 // (`effectiveWindowOf`): a name says nothing of it.
 export const unsized = (title: string): string => title.replace(/\s*\(1M context\)$/i, '') || title;
 
+// A row's title as every place names it: without those words, and a Claude model's with its version where the engine's own
+// title is the family alone ("Opus", which it runs as `claude-opus-5-6`) or the id itself.
+export function titleOf(row: Row): string {
+  const title = unsized(row.displayName);
+  const runs = claudeName(row.resolvedModel ?? '');
+  return claudeName(title) ?? (runs?.startsWith(`${title} `) ? runs : title);
+}
+
 const QUALIFIER = /\s*\([^()]*\)$/; // one parenthesised qualifier at the end: "(1M context)", "(OpenRouter)"
 
 export function modelName(id: string | null, rows: readonly Row[], state: { effort?: string | null; fast?: boolean } = {}): ModelName | null {
@@ -127,10 +135,8 @@ export function modelName(id: string | null, rows: readonly Row[], state: { effo
   if (alias === null || alias === DEFAULT_ROW) return null;
   const row = rowFor(rows, id);
   const titled = row !== undefined && row.displayName !== '' && row.displayName !== row.value;
-  // a title that is itself an id (an older engine's row for a model a setting names) is read as that id is
-  const versioned = titled ? claudeName(row.displayName) : claudeName(row?.resolvedModel ?? row?.value ?? id ?? '');
-  const display = versioned ?? (titled ? unsized(row.displayName) : alias);
-  const name = versioned ?? (titled ? row.displayName.replace(QUALIFIER, '') || row.displayName : alias);
+  const display = titled ? titleOf(row) : (claudeName(row?.resolvedModel ?? row?.value ?? id ?? '') ?? alias);
+  const name = titled ? display.replace(QUALIFIER, '') || display : display;
   const effort = state.effort ? ((EFFORT_WORDS as Record<string, string>)[state.effort] ?? state.effort) : null;
   const fast = state.fast === true;
   const text = [name, fast ? 'Fast' : null, effort].filter((part) => part !== null).join(' ');
@@ -140,9 +146,9 @@ export function modelName(id: string | null, rows: readonly Row[], state: { effo
 // A catalogue row's name in a list: `default` is named by the model it runs (its own display name is the engine's
 // "Default (recommended)", which MAWS never shows), and the list marks it with the Default badge.
 export function listName(row: Row, rows: readonly Row[]): string {
-  if (row.value !== DEFAULT_ROW) return unsized(row.displayName);
+  if (row.value !== DEFAULT_ROW) return titleOf(row);
   const target = defaultTarget(rows);
-  return (target && unsized(target.displayName)) ?? aliasOf(DEFAULT_ROW, rows) ?? row.value;
+  return (target && titleOf(target)) ?? aliasOf(DEFAULT_ROW, rows) ?? row.value;
 }
 
 // The effort levels in words (Claude Desktop's labels), for the selector's title.

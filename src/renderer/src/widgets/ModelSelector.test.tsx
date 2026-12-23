@@ -110,7 +110,7 @@ describe('the effort view: the effort in words over the model, a slider over its
   it('offers no slider for a model without effort levels (Haiku’s live row lists none)', async () => {
     setStatus({ model: { requested: 'haiku', resolved: 'claude-haiku-4-5-20251001' } });
     mount('effort');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Haiku · Select model' })).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Haiku 4.5 · Select model' })).toBeTruthy());
     expect(screen.queryByRole('slider')).toBeNull();
     expect(screen.getByText('No effort setting')).toBeTruthy();
     expect(effortLevelsOf({ value: 'haiku' } as never)).toEqual([]);
@@ -304,7 +304,7 @@ describe('the model view: Model, the catalogue with the model the session runs c
     expect(screen.getByRole('heading', { name: 'Model' })).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Select model' })).toBeTruthy();
     const claude = await screen.findByRole('group', { name: 'Claude models' });
-    expect(names(claude)).toEqual(['Opus 5.5', 'Fable 5.1', 'Sonnet 5', 'Haiku']); // `default` is no row
+    expect(names(claude)).toEqual(['Opus 5.5', 'Fable 5.1', 'Sonnet 5', 'Haiku 4.5']); // `default` is no row
     expect(within(screen.getByRole('group', { name: 'Gateway models' })).getAllByRole('menuitemradio')).toHaveLength(7);
     expect(item(/^astra/).textContent).toContain('From gateway');
     expect(within(item(/^Haiku/)).getByText('Cannot hold auto mode')).toBeTruthy(); // L99: the mode it runs in is the chip's and the note's, not the caption's
@@ -514,7 +514,7 @@ describe('an unstarted session writes its intent, with no route segment and no D
     const patches = stub({}, INTENT, { defaults: { model: 'haiku', effortLevel: null, defaultMode: null } });
     mount('model', '', INTENT);
     await screen.findByRole('group', { name: 'Claude models' });
-    expect(screen.getAllByRole('menuitemradio', { checked: true }).map((r) => r.querySelector('.truncate')?.textContent)).toEqual(['Haiku']);
+    expect(screen.getAllByRole('menuitemradio', { checked: true }).map((r) => r.querySelector('.truncate')?.textContent)).toEqual(['Haiku 4.5']);
     fireEvent.click(item(/^Haiku/));
     await waitFor(() => expect(view()).toBe('effort'));
     expect(patches).toEqual([]);
@@ -556,7 +556,7 @@ describe('an unstarted session writes its intent, with no route segment and no D
     const patches = stub({ model: 'haiku' }, INTENT, { defaults: null });
     mount('model', '', INTENT);
     await screen.findByRole('group', { name: 'Claude models' });
-    expect(screen.getAllByRole('menuitemradio', { checked: true }).map((r) => r.querySelector('.truncate')?.textContent)).toEqual(['Haiku']);
+    expect(screen.getAllByRole('menuitemradio', { checked: true }).map((r) => r.querySelector('.truncate')?.textContent)).toEqual(['Haiku 4.5']);
     fireEvent.click(item(/^Haiku/));
     await waitFor(() => expect(view()).toBe('effort'));
     expect(patches).toEqual([]);

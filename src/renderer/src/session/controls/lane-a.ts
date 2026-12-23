@@ -39,7 +39,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { ipcError } from '@shared/ipc/errors';
 import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
-import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortAlias } from '@shared/sessions/model-label';
+import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortAlias, titleOf } from '@shared/sessions/model-label';
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
@@ -186,7 +186,10 @@ function idOf(row: ModelInfo): string | null {
 // listed whether or not the list has it, so the menu always checks one; no name is listed twice.
 export function modelRows(catalog: Catalog | null, machine: readonly ModelInfo[] | null, running: string | null = null): ModelInfo[] {
   const mapped = (alias: string): string | null => catalog?.models.aliases[alias]?.trim() || null;
-  const nameOf = (id: string): string => machine?.find((row) => row.resolvedModel === id && row.value !== DEFAULT_ROW)?.displayName ?? claudeName(id) ?? shortAlias(id);
+  const nameOf = (id: string): string => {
+    const row = machine?.find((r) => r.resolvedModel === id && r.value !== DEFAULT_ROW);
+    return row ? titleOf(row) : (claudeName(id) ?? shortAlias(id));
+  };
   const rows: ModelInfo[] = [];
   const add = (row: ModelInfo): void => {
     if (!rows.some((r) => r.value === row.value || r.displayName === row.displayName || (row.resolvedModel !== undefined && r.resolvedModel === row.resolvedModel))) rows.push(row);
@@ -197,7 +200,7 @@ export function modelRows(catalog: Catalog | null, machine: readonly ModelInfo[]
     const from: ModelInfo = same ?? { value, displayName: nameOf(id), supportsEffort: true };
     const { effectiveWindow, ...facts } = from;
     const titled = facts.displayName !== '' && facts.displayName !== facts.value;
-    return { ...facts, value, displayName: claudeName(facts.displayName) ?? (titled ? facts.displayName : nameOf(id)), resolvedModel: id, ...(effectiveWindow !== undefined && LONG.test(id) && { effectiveWindow }) };
+    return { ...facts, value, displayName: titled ? titleOf(from) : nameOf(id), resolvedModel: id, ...(effectiveWindow !== undefined && LONG.test(id) && { effectiveWindow }) };
   };
   if (machine !== null) {
     for (const row of machine) {

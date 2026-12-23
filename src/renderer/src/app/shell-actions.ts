@@ -4,6 +4,7 @@
 import type { MawsBridge } from '@shared/ipc/schema';
 import { ipc } from '../ipc/client';
 import { registerAction, requestCloseTab } from '../keymap/actions-runtime';
+import { offered } from '../keymap/offered';
 import { focusPaneElement } from '../main/pane-dom';
 import { focusOverview } from '../overview/OverviewPanel';
 import { togglePalette } from '../palette/CommandPalette';
@@ -101,7 +102,7 @@ export function registerShellActions(client: MawsBridge = ipc): () => void {
       layout().showPane(other); // U13a (rule 7): a pane the person chose
       focusPaneElement(other);
     }),
-    registerAction('diagnostics.open', () => layout().openTab({ kind: 'diagnostics' })),
+    ...(offered('diagnostics.open') ? [registerAction('diagnostics.open', () => layout().openTab({ kind: 'diagnostics' }))] : []),
     registerAction('artifacts.open', openArtifacts), // P3-G (§D5); UX wave U7b: the library's page
     registerAction('palette.open', togglePalette),
     registerAction('shortcuts.open', toggleKeyboardShortcuts),
