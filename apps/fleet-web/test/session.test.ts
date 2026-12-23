@@ -547,6 +547,9 @@ describe('the copy', () => {
   });
 });
 
+/** A done of the board's, as its door takes one: a task's press is read as its Mac will read it before it is signed (H8's T7). */
+const lineOf = (key: string = crypto.randomUUID()) => ({ v: 1, key, act: 'done', task: 't1', revision: 1, text: '', wake: null });
+
 describe('a press', () => {
   it('sent again for an answer that was lost is one press, its bytes the ones signed for', async () => {
     const browser = new SuiteBrowser(hub, owner.email);
@@ -565,7 +568,7 @@ describe('a press', () => {
       },
     };
     const acts = pressing({ client: new StoreClient(losing), session: view.session, copy: view.copy, wait: async () => {} });
-    const { key } = await acts.pressAct({ machine: machine.ref, kind: 'task', record: 't-1', bound: null, lines: [{ key: crypto.randomUUID(), act: 'done', task: 't-1' }], bytes: [] });
+    const { key } = await acts.pressAct({ machine: machine.ref, kind: 'task', record: 't1', bound: null, lines: [lineOf()], bytes: [] });
     expect(sent).toHaveLength(2);
     expect(sent[1]).toBe(sent[0]);
     expect(JSON.parse(sent[0]).press).toMatchObject({ key, device: owner.browser.device.id, member: owner.id, certified: view.session.certified });
@@ -584,7 +587,7 @@ describe('a press', () => {
     const sent: string[] = [];
     const watching: StoreTransport = { ...browser.transport, fetch: (path, init) => (init.method === 'POST' && sent.push(String(init.body)), browser.transport.fetch(path, init)) };
     const acts = pressing({ client: new StoreClient(watching), session: { ...view.session, key, certified } });
-    await expect(acts.pressAct({ machine: machine.ref, kind: 'task', record: 't-1', bound: null, lines: [{ key: crypto.randomUUID(), act: 'done' }], bytes: [] })).rejects.toMatchObject({
+    await expect(acts.pressAct({ machine: machine.ref, kind: 'task', record: 't1', bound: null, lines: [lineOf()], bytes: [] })).rejects.toMatchObject({
       status: 422,
       error: 'press-refused',
       refusal: 'not-proven',
@@ -601,7 +604,7 @@ describe('a press', () => {
     const bytes = Uint8Array.from({ length: 2048 }, (_, i) => (i * 31 + 3) % 256);
     const sha256 = await view.acts.upload(machine.ref, bytes);
     expect(sha256).toMatch(/^[0-9a-f]{64}$/);
-    const act = (files: string[]) => ({ machine: machine.ref, kind: 'task', record: 't-1', bound: null, lines: [{ key: crypto.randomUUID(), act: 'note', files }], bytes: files });
+    const act = (files: string[]) => ({ machine: machine.ref, kind: 'task', record: 't1', bound: null, lines: [{ ...lineOf(), files: files.map((id) => ({ id, name: `${id.slice(0, 8)}.png` })) }], bytes: files });
     const { key } = await view.acts.pressAct(act([sha256]));
     expect(view.copy.fate(machine.ref, key)).toEqual({ key, state: 'waiting' });
     await expect(view.acts.pressAct(act(['b'.repeat(64)]))).rejects.toMatchObject({ status: 409, error: 'unknown-bytes' });
@@ -609,7 +612,7 @@ describe('a press', () => {
 
   it('cancelled while it waits ends cancelled; a cancel once it was handed is refused, and the page shows it handed', async () => {
     const view = await signedIn(page(new SuiteBrowser(hub, owner.email), owner));
-    const act = () => ({ machine: machine.ref, kind: 'task', record: 't-1', bound: null, lines: [{ key: crypto.randomUUID(), act: 'done' }], bytes: [] });
+    const act = () => ({ machine: machine.ref, kind: 'task', record: 't1', bound: null, lines: [lineOf()], bytes: [] });
     const waiting = await view.acts.pressAct(act());
     expect(await view.acts.cancelPress(machine.ref, waiting.key)).toMatchObject({ key: waiting.key, state: 'answered', end: 'cancelled' });
     expect(view.copy.fate(machine.ref, waiting.key)).toMatchObject({ state: 'answered', end: 'cancelled' });
@@ -622,7 +625,7 @@ describe('a press', () => {
   it('follows a press’s fate to the door’s answer by the feed, and reads it again as its verdicts come', async () => {
     const view = await signedIn(page(new SuiteBrowser(hub, owner.email), owner));
     const line = crypto.randomUUID();
-    const { key } = await view.acts.pressAct({ machine: machine.ref, kind: 'task', record: 't-1', bound: null, lines: [{ key: line, act: 'done' }], bytes: [] });
+    const { key } = await view.acts.pressAct({ machine: machine.ref, kind: 'task', record: 't1', bound: null, lines: [lineOf(line)], bytes: [] });
     expect((await machine.presses()).status).toBe(200);
     await until(() => view.copy.fate(machine.ref, key)?.state === 'handed', 'handed');
     const when = new Date().toISOString();

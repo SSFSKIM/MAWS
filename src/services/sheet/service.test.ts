@@ -109,6 +109,29 @@ describe('following records', () => {
     expect(await t.service.list()).toEqual([]);
   });
 
+  // The hosted store's H8 (Q1): the summary's word on its questions, which another machine's app holds against the hub's copy
+  it('announces, of one read, the mark and the open questions’ ids: a line of the inbox or of the press file alone moves them, and so does the nonce', async () => {
+    const t = start();
+    seedRecord(t.home, 'two-surfaces');
+    const last = () => of(t.emitted, TWO).at(-1)!.summary!;
+    await vi.waitFor(() => expect(of(t.emitted, TWO)).toHaveLength(1));
+    expect(last()).toMatchObject({ openIds: ['q1'], open: 1 });
+    expect(last()).not.toHaveProperty('mark'); // no nonce yet
+    const nonce = 'd'.repeat(32);
+    writeFileSync(join(t.record(TWO), '.incarnation'), `${nonce}\n`);
+    await vi.waitFor(() => expect(last().mark).toMatchObject({ nonce }));
+    const { seq, bytes } = last().mark!;
+    expect(seq).toBe(last().seq);
+    const line = `${JSON.stringify({ ...answer('cli-00000001', ['Yes'], 'cli'), at: '2026-11-23T10:00:00.000Z' })}\n`;
+    appendFileSync(join(t.record(TWO), 'inbox.jsonl'), line);
+    await vi.waitFor(() => expect(last()).toMatchObject({ openIds: [], queued: 1, mark: { nonce, seq, bytes: bytes + Buffer.byteLength(line) } }));
+    // the press file alone, with a line that changes no count: its key is one the record holds already
+    const pressed = `${JSON.stringify({ v: 1, key: 'cli-00000001', kind: 'dismiss', id: 'q1', by: 'desk', press: { at: '2026-11-23T10:00:00.000Z' }, at: '2026-11-23T10:00:00.000Z', bound: { id: 'q1', revision: 1, digest: 'f'.repeat(64) } })}\n`;
+    appendFileSync(join(t.record(TWO), 'press.jsonl'), pressed);
+    await vi.waitFor(() => expect(last().mark).toEqual({ nonce, seq, bytes: bytes + Buffer.byteLength(line) + Buffer.byteLength(pressed) }));
+    expect(last()).toMatchObject({ openIds: [], queued: 1 });
+  });
+
   it('notices the sheet root’s creation within a second, at the service’s own timing', async () => {
     const t = start({ timing: 'production' });
     expect(await t.service.list()).toEqual([]); // the home has no sheet/ yet
@@ -206,7 +229,7 @@ describe('what it holds, for the count (the question sheet’s C6.3, §Q5)', () 
     const held = service.held()!;
     expect(held.complete).toBe(true);
     expect([...held.records.keys()]).toEqual([TWO]);
-    expect(held.records.get(TWO)).toMatch(/^\d+:\d+\|(\d+:\d+|-)\|(\d+:\d+|-)$/); // the state, the inbox and (H4) the press file
+    expect(held.records.get(TWO)).toMatch(/^\d+:\d+(\|(\d+:\d+|-)){3}$/); // the state, the inbox and (H4) the press file
     await sleep(150); // polls that change nothing tell nothing
     expect(inventories).toBe(1);
     seedRecord(home, 'references');

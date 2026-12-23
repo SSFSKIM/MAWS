@@ -173,6 +173,17 @@ describe('the history and what closed the task (K7, K11, K14)', () => {
     expect(historyOf(task, 6).find((entry) => entry.kind === 'agent')).toMatchObject({ isNew: false, who: 'importer' });
   });
 
+  it('draws an act that waited at the time it was pressed, in the history and the closing, its place still by seq (H8’s T7)', () => {
+    const press = { at: '2026-11-27T15:00:00.000Z' }; // before the agent's comment, which the door took first
+    const answered = { ...comments[0]!, n: 3, seq: 7, at: '2026-11-27T16:30:00.000Z', press };
+    const open = pinTask({ comments: [comments[1]!, answered], outcomes: [outcome({ key: 't1.1', seq: 7, kind: 'comment', text: 'which account?', at: answered.at, press })], state: 'open', closed: null });
+    expect(historyOf(open, 0).map((entry) => [entry.seq, entry.at])).toEqual([[6, '2026-11-27T16:20:00.000Z'], [7, press.at]]);
+    const closed = { how: 'done' as const, seq: 8, at: '2026-11-27T16:40:00.000Z', text: 'logged in', press };
+    expect(closingOf(pinTask({ state: 'done', closed }))).toMatchObject({ at: press.at });
+    const reopened = pinTask({ reopens: [{ seq: 9, at: '2026-11-27T16:50:00.000Z', text: '', press, was: { how: 'withdrawn', seq: 8, at: closed.at, text: '' } }] });
+    expect(historyOf(reopened, 0, 12).map((entry) => [entry.seq, entry.at])).toEqual([[8, closed.at], [9, press.at]]);
+  });
+
   it('gives an agent’s comment its linked copies only where the card draws them (B9’s N17)', () => {
     const LOG = { path: 'run.log', id: 'a'.repeat(64), kind: 'text/plain' as const, bytes: 12, at: '2026-12-06T14:02:00.000Z' };
     const task = pinTask({ comments: [{ ...comments[1]!, links: [LOG] }], outcomes: [], state: 'open', closed: null });

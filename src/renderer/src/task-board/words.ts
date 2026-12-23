@@ -16,7 +16,7 @@
 // an act asks the outcome's `delivery` first, the reader's judgment of what became of its notice from sminos's own
 // delivery (D9: "delivered" is sminos's push, never a reading), and is today's line wherever the read carries none.
 import { dateFormats, dateTimeFormat, formatClock, formatDateTime, formatDayTime, formatShortDate } from '@shared/app/date-format';
-import { setTakesReopen, type BoardCloser, type BoardFile, type BoardLink, type BoardOutcome, type BoardTarget, type BoardTask } from '@shared/task-board/model';
+import { actedAt, setTakesReopen, type BoardCloser, type BoardFile, type BoardLink, type BoardOutcome, type BoardTarget, type BoardTask } from '@shared/task-board/model';
 import { BOARD_WORDS as W } from './copy';
 
 /** Who asked (K5): the asker's alias as it was when it assigned, or "session" and the first eight of its id. */
@@ -174,32 +174,32 @@ export function historyOf(task: BoardTask, since: number, set?: number, files = 
     if (comment.by === 'human') {
       const outcome = task.outcomes.find((entry) => entry.key === comment.outcome) ?? null;
       if (outcome !== null) told.add(outcome.key);
-      entries.push({ kind: 'person', seq: comment.seq, at: comment.at, act: 'comment', text, outcome, files: filesOf(comment) });
+      entries.push({ kind: 'person', seq: comment.seq, at: actedAt(comment), act: 'comment', text, outcome, files: filesOf(comment) });
     } else {
       // another session's reopen names the outcome that told of it (B8's L42, K59); an agent's comment otherwise none
       const outcome = comment.outcome === null ? null : (task.outcomes.find((entry) => entry.key === comment.outcome) ?? null);
       if (outcome !== null) told.add(outcome.key);
-      entries.push({ kind: 'agent', seq: comment.seq, at: comment.at, who: comment.by.alias ?? W.session(comment.by.session), session: comment.by.session, text, isNew: comment.seq > since, files: filesOf(comment), links: links ? (comment.links ?? []) : [], outcome });
+      entries.push({ kind: 'agent', seq: comment.seq, at: actedAt(comment), who: comment.by.alias ?? W.session(comment.by.session), session: comment.by.session, text, isNew: comment.seq > since, files: filesOf(comment), links: links ? (comment.links ?? []) : [], outcome });
     }
   }
   for (const outcome of task.outcomes) {
     if (told.has(outcome.key) || outcome.key === closing) continue;
     if (outcome.kind === 'done' && outcome.by !== undefined && outcome.by !== null) {
-      entries.push({ kind: 'closed', seq: outcome.seq, at: outcome.at, closer: closerOf({ by: outcome.by }), text: outcome.text, outcome, files: filesOf(outcome) });
+      entries.push({ kind: 'closed', seq: outcome.seq, at: actedAt(outcome), closer: closerOf({ by: outcome.by }), text: outcome.text, outcome, files: filesOf(outcome) });
       continue;
     }
     if (outcome.kind === 'comment') {
-      if (outcome.deferred !== undefined && outcome.deferred !== null) entries.push({ kind: 'deferred', seq: outcome.seq, at: outcome.at, until: outcome.deferred.until, text: outcome.text, outcome });
+      if (outcome.deferred !== undefined && outcome.deferred !== null) entries.push({ kind: 'deferred', seq: outcome.seq, at: actedAt(outcome), until: outcome.deferred.until, text: outcome.text, outcome });
       continue;
     }
-    entries.push({ kind: 'person', seq: outcome.seq, at: outcome.at, act: outcome.kind, text: outcome.text, outcome, files: filesOf(outcome) });
+    entries.push({ kind: 'person', seq: outcome.seq, at: actedAt(outcome), act: outcome.kind, text: outcome.text, outcome, files: filesOf(outcome) });
   }
   for (const entry of task.closings ?? []) {
-    if (entry.seq !== standing) entries.push({ kind: 'closed', seq: entry.seq, at: entry.at, closer: closerOf(entry), text: entry.text, outcome: null, files: [] });
+    if (entry.seq !== standing) entries.push({ kind: 'closed', seq: entry.seq, at: actedAt(entry), closer: closerOf(entry), text: entry.text, outcome: null, files: [] });
   }
   for (const reopen of setTakesReopen(set) ? (task.reopens ?? []) : []) {
-    if (reopen.was.how === 'withdrawn') entries.push({ kind: 'withdrawn', seq: reopen.was.seq, at: reopen.was.at, text: reopen.was.text });
-    entries.push({ kind: 'person', seq: reopen.seq, at: reopen.at, act: 'reopen', text: reopen.text, outcome: null });
+    if (reopen.was.how === 'withdrawn') entries.push({ kind: 'withdrawn', seq: reopen.was.seq, at: actedAt(reopen.was), text: reopen.was.text });
+    entries.push({ kind: 'person', seq: reopen.seq, at: actedAt(reopen), act: 'reopen', text: reopen.text, outcome: null });
   }
   return entries.sort((a, b) => a.seq - b.seq);
 }
@@ -214,7 +214,7 @@ export function closingOf(task: BoardTask, files = false): { how: 'done' | 'decl
   const { closed } = task;
   if (closed === null) return null;
   const outcome = closed.how === 'withdrawn' ? null : (task.outcomes.find((entry) => entry.seq === closed.seq && entry.kind === closed.how) ?? null);
-  return { how: closed.how, at: closed.at, text: closed.text, outcome, files: files ? (outcome?.files ?? []) : [], closer: closed.how === 'done' ? closerOf(closed) : null };
+  return { how: closed.how, at: actedAt(closed), text: closed.text, outcome, files: files ? (outcome?.files ?? []) : [], closer: closed.how === 'done' ? closerOf(closed) : null };
 }
 
 /** The closed tasks, newest first (K6): the board's own, beside its order (B6 moved it there for the view's sorts). */

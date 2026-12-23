@@ -13,12 +13,14 @@ import { waitingIds } from './cards';
 import {
   isSheetSession,
   SheetImageTypeSchema,
+  SheetMarkSchema,
   SheetQuestionSchema,
   SheetSentSchema,
   SheetSessionIdSchema,
   type SheetBody,
   type SheetImageType,
   type SheetLine,
+  type SheetMark,
   type SheetModel,
   type SheetQuestion,
   type SheetReference,
@@ -32,8 +34,9 @@ import { modelOfView, NEUTRAL_DOOR, SheetViewItemSchema, SheetViewPageSchema, vi
 
 export const QUESTION_KIND = 'question'; // STORE_KINDS.question
 /** The revision of what a record holds, and of which sheets are records. In the stamp, so a change of either reaches a
- *  machine that synced before it. 2: a private session's sheet is a record like any other. */
-export const QUESTION_PROJECTION = 2;
+ *  machine that synced before it. 2: a private session's sheet is a record like any other. 3: the body's mark, its
+ *  session in MAWS and whether that is archived (H8). */
+export const QUESTION_PROJECTION = 3;
 /** The sheet's set a door must know to take a press: the components' own (`./store-host.ts`, H7's `sheetTakes`). */
 export { QUESTION_DOOR_SET } from './store-host';
 
@@ -58,6 +61,9 @@ export type QuestionBody =
       items: SheetViewItem[]; // viewItems(model), whole; each reference's `changed` null, no `notDelivered.successor`
       withdrawn?: SheetWithdrawn[]; // withdrawnOf(model), where there are any
       digests: Record<string, string>; // by question id, for each open question: questionDigest
+      mark?: SheetMark; // H8: of the read `items` are from; absent where the record has no nonce
+      appSessionId?: string; // H8: the MAWS session its keeper runs as, where MAWS runs it
+      archived?: true; // H8: that session, or the terminal session the index holds for it, is archived in MAWS
     }
   | { v: 1; session: string; keeper: string; keeperGen: number; unreadable: true };
 
@@ -74,6 +80,9 @@ export const QuestionBodySchema = z.union([
     items: z.array(SheetViewItemSchema),
     withdrawn: SheetViewPageSchema.shape.withdrawn.unwrap().min(1).optional(),
     digests: z.record(QuestionId, z.string().regex(/^[0-9a-f]{64}$/)),
+    mark: SheetMarkSchema.optional(),
+    appSessionId: z.string().min(1).optional(),
+    archived: z.literal(true).optional(),
   }),
   z.strictObject({ v: z.literal(1), session: SheetSessionIdSchema, keeper: Keeper, keeperGen: Int0, unreadable: z.literal(true) }),
 ]);
@@ -146,13 +155,17 @@ export function questionBytes(model: SheetModel): StoreBytes[] {
   return [...out.values()];
 }
 
+/** H8: what a body says beside the model: the mark of the read that made it, and what MAWS on this machine holds of its session. */
+export type QuestionBeside = { mark: SheetMark | null; appSessionId: string | null; archived: boolean };
+const NO_BESIDE: QuestionBeside = { mark: null, appSessionId: null, archived: false };
+
 /**
  * QS5: a readable record's body: the keeper, its generation and its former keepers; the view's items whole, each
  * reference's `changed` sent null (it is computed from a file outside the record) and no outcome naming the successor
  * (`notDelivered` keeps `at` and `sent`); the fallback's withdrawn list; a digest for each open question (`digests`, which
- * the caller awaited). Held to `QuestionBodySchema`.
+ * the caller awaited); and H8's `beside`, each where there is one. Held to `QuestionBodySchema`.
  */
-export function questionBody(model: SheetModel, keeper: string, digests: Record<string, string>): QuestionBody {
+export function questionBody(model: SheetModel, keeper: string, digests: Record<string, string>, beside: QuestionBeside = NO_BESIDE): QuestionBody {
   const items = viewItems(model).map((item): SheetViewItem => {
     if (item.part === 'open') return { part: 'open', question: { ...item.question, references: item.question.references.map((reference) => ({ ...reference, changed: null })) } };
     if (item.part === 'pending' && item.outcome.notDelivered !== undefined) {
@@ -174,6 +187,9 @@ export function questionBody(model: SheetModel, keeper: string, digests: Record<
     items,
     ...(withdrawn.length === 0 ? {} : { withdrawn }),
     digests,
+    ...(beside.mark === null ? {} : { mark: beside.mark }),
+    ...(beside.appSessionId === null ? {} : { appSessionId: beside.appSessionId }),
+    ...(beside.archived ? { archived: true as const } : {}),
   };
   QuestionBodySchema.parse(body); // a body out of shape throws, and the read that made it gives no list
   return body;

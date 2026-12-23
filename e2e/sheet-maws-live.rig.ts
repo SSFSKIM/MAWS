@@ -35,7 +35,11 @@
 // seam that serves it as before the flip (MAWS_E2E_SERVE_ASK), each having used it, then the app run again without the
 // seam and each resumed on the real model with a reason to ask; each must ask through the sheet, a failed call of `ask`
 // first allowed. Beside them, as a control, three new chats after the flip, given the same reason after a first turn of
-// the same kind. 19 and 20 run the app again, so they come last. Every directory the run makes is
+// the same kind. 19 and 20 run the app again, so they come last.
+// These three need the flip, which is held (the owner, 2026-12-23; the charter's Decision Log), its seam with it: on a
+// build without it a stored `maws` is served `ask`, and 18 and 20 fail as they should. Until it lands again, run the
+// others with `--grep-invert "scene (18|19|20):"`.
+// Every directory the run makes is
 // under one scratch root in /tmp (F41), refused otherwise; the engine reaches the checkout's sminos through a wrapper
 // written at run time (MAWS_E2E_ENGINE_BIN). The driver asserts from files and records only: the sheet's state.json and
 // inbox.jsonl, MAWS's journal, the engine's transcript, the stand-in's requests, the mod's debug lines, the channel's

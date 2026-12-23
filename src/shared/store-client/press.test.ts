@@ -12,7 +12,7 @@ import { PressUnknown, pressing, RESEND_MS, type PressSession } from './press';
 const MACHINE = 'm-0123456789abcdef';
 const certified = { certificate: { v: 1, org: 'org-fleet', member: '0a1b2c3d4e5f60718293a4b5c6d7e8f9', key: 'k', from: '', until: '' }, assertion: {} } as unknown as CertifiedKey;
 const session = async (): Promise<PressSession> => ({ member: certified.certificate.member, device: 'phone', key: await generateSigningKey(false), certified });
-const act = { machine: MACHINE, kind: 'task', record: 't-1', bound: null, lines: [{ key: 'line-0001', act: 'done' }], bytes: [] };
+const act = { machine: MACHINE, kind: 'task', record: 't1', bound: null, lines: [{ v: 1, key: '0b0a0d00-0000-4000-8000-000000000001', act: 'done', task: 't1', revision: 1, text: '', wake: null }], bytes: [] };
 
 /** A clock the waits move, and a client whose `press` fails as `posting` says and whose `fate` answers `fate`. */
 function scripted(posting: (n: number) => Error | null, fate: () => StorePressView | Error) {
@@ -25,7 +25,7 @@ function scripted(posting: (n: number) => Error | null, fate: () => StorePressVi
       const failure = posting(sent.length);
       if (failure) throw failure;
       const key = (JSON.parse(text) as { press: { key: string } }).press.key;
-      return { view: { fate: { key, state: 'waiting' }, kind: 'task', record: 't-1', recorded: new Date(now).toISOString() }, made: sent.length === 1 };
+      return { view: { fate: { key, state: 'waiting' }, kind: 'task', record: 't1', recorded: new Date(now).toISOString() }, made: sent.length === 1 };
     },
     fate: async (_ref: string, key: string) => {
       asked.push(key);
@@ -51,7 +51,7 @@ describe('a press while the site is out of reach', () => {
   });
 
   it('past its minute is asked for by its key: one the hub holds is sent; a miss is unknown under the same key, never another press', async () => {
-    const recorded = scripted(() => down(), () => ({ fate: { key: 'x', state: 'waiting' }, kind: 'task', record: 't-1', recorded: '' }) as StorePressView);
+    const recorded = scripted(() => down(), () => ({ fate: { key: 'x', state: 'waiting' }, kind: 'task', record: 't1', recorded: '' }) as StorePressView);
     const pressed = await pressing({ client: recorded.client, session: await session(), now: recorded.now, wait: recorded.wait }).pressAct(act);
     expect(recorded.asked).toEqual([pressed.key]);
     // Sent for the minute and no longer, and asked for only once it had passed.
@@ -139,7 +139,7 @@ describe('a press as a component’s host answers it', () => {
     const acts = pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait, copy: { noteSent: (machine, sent) => void told.push({ machine, ...sent }) } });
     const pressed = await acts.press(act);
     expect(pressed).toEqual({ sent: 'recorded', press: (JSON.parse(road.sent[0]) as { press: { key: string } }).press.key });
-    expect(told).toEqual([{ machine: MACHINE, key: (pressed as { press: string }).press, kind: 'task', record: 't-1', lines: act.lines, arrival: 'recorded' }]);
+    expect(told).toEqual([{ machine: MACHINE, key: (pressed as { press: string }).press, kind: 'task', record: 't1', lines: act.lines, arrival: 'recorded' }]);
   });
 
   it('is refused in the hub’s words, and sent nothing more', async () => {
@@ -252,3 +252,20 @@ async function until(ready: () => boolean): Promise<void> {
   for (let i = 0; i < 200 && !ready(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
   if (!ready()) throw new Error('never');
 }
+
+// The hosted store's H8 (T7; docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 4)
+describe('a task’s press its machine would not read', () => {
+  it('is refused before it is signed or written down: a Defer or a Move to Open that names no deferral', async () => {
+    const road = scripted(() => null, () => down());
+    const before: string[] = [];
+    const acts = pressing({ client: road.client, session: await session(), now: road.now, wait: road.wait, before: async (key) => void before.push(key) });
+    const line = { v: 1, key: '0b0a0d00-0000-4000-8000-000000000002', act: 'undefer', task: 't1' };
+    const defer = { ...line, act: 'defer', revision: 1, text: '', until: null, wake: null };
+    for (const naming of [line, defer]) expect(await acts.press({ ...act, lines: [naming] })).toEqual({ sent: 'no', message: 'The act does not say what it was pressed on: nothing was sent.' });
+    expect([road.sent, before]).toEqual([[], []]);
+    for (const naming of [line, defer]) expect(await acts.press({ ...act, lines: [{ ...naming, deferral: null }] })).toMatchObject({ sent: 'recorded' });
+    expect([road.sent.length, before.length]).toEqual([2, 2]);
+    // another kind's press is its own host's to make
+    expect(await acts.press({ ...act, kind: 'question', record: 'any', lines: [{ key: 'line-0001' }] })).toMatchObject({ sent: 'recorded' });
+  });
+});
