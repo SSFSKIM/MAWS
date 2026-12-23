@@ -292,8 +292,10 @@ type Answered = Extract<PressStanding, { state: 'answered' }>;
 const NA = SHEET_WORDS.store.notApplied;
 
 /** Why a press ended with nothing appended, in KS12's words (H4's table): null for the hub's `cancelled`, which says
- *  nothing; undefined for a receipt that appended its lines, which each line's verdict settles. */
-function endWords(standing: Answered, mac: string): string | null | undefined {
+ *  nothing; undefined for a receipt that appended its lines, which each line's verdict settles. `lost` (H8): one the hub
+ *  never had. */
+export function endWords(standing: Answered | { state: 'lost' }, mac: string): string | null | undefined {
+  if (standing.state === 'lost') return NA.neverArrived(mac);
   if ('end' in standing) return standing.end === 'cancelled' ? null : standing.end === 'expired' ? NA['too-old'](mac) : NA['machine-gone'](mac);
   if ('refusal' in standing) {
     const { refusal } = standing;
@@ -331,6 +333,7 @@ export function withHeaders(memory: SheetMemory): SheetMemory {
  * `cancelled`. An act whose question is gone keeps its own draft and note, which shows the answer that was sent, since
  * `reconcile` would drop a draft put back. A line with a verdict, or one a Send in flight still holds, is not touched.
  * A `fell-back` receipt that names the session the conversation moved on to leaves it on each note (`successor`).
+ * A press the hub never had (`lost`, H8) ended so as well.
  */
 export function endPresses(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string): SheetMemory {
   const listed = new Set(model.open.map((question) => question.id));
@@ -339,7 +342,7 @@ export function endPresses(memory: SheetMemory, model: SheetModel, presses: read
   let drafts: Map<string, QuestionDraft> | null = null;
   for (const press of presses) {
     const { standing } = press;
-    if (press.record !== model.session || press.lines === null || standing.state !== 'answered') continue;
+    if (press.record !== model.session || press.lines === null || (standing.state !== 'answered' && standing.state !== 'lost')) continue;
     const why = endWords(standing, mac);
     if (why === undefined) continue;
     const verdicts = 'verdicts' in standing ? standing.verdicts : {};
@@ -470,6 +473,21 @@ const keysIn = (model: SheetModel): Set<string> =>
 export function reconcileLink(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, elsewhere?: ReadonlySet<string>): SheetMemory {
   const carried = presses.length === 0 ? memory : endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac);
   return reconcile(carryHold(carried, model, null), model, undefined, elsewhere);
+}
+
+/**
+ * A Send of a run of the app before this one, told now as not applied, put back into the memory as if this window had made
+ * it: folded with its press's answer, its words return to their questions where those still wait, and else stand under
+ * their note. A line this memory knows is left as it is.
+ */
+export function recallSend(memory: SheetMemory, lines: readonly SheetLine[], sentAt: number): SheetMemory {
+  const known = new Set(memory.acts.map((act) => act.key));
+  const acts = lines.flatMap((line): SentAct[] => {
+    if (line.kind === 'retract' || line.id === undefined || known.has(line.key) || memory.folded?.has(line.key)) return [];
+    const draft = line.kind === 'answer' ? { revision: line.revision ?? 1, picks: line.picks ?? [], text: line.text ?? '', images: line.images ?? [] } : null;
+    return [{ key: line.key, kind: line.kind, id: line.id, draft, sentAt, state: 'sending', note: null }];
+  });
+  return acts.length === 0 ? memory : { ...memory, acts: [...memory.acts, ...acts] };
 }
 
 /** The lines a Take back of a press must withdraw beside it: its answers and dismissals tried over a link before. */

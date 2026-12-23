@@ -7,34 +7,45 @@
 // session of another machine finds its sheet by Z13, with what the sessions' store says of it (`useSheetKey`), and draws
 // it from its view: the stubs it sent (`tooLarge`), its door in that machine's name, and `live` and `unreadable` from its
 // summary where the machine holds one (none, for a sheet with nothing on it: not known, and readable).
+// The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6): while main names a record as
+// the store's, its sheet is drawn from the copy at the hub, over the same memory (./stored.ts); a session whose record only
+// the store has is found by it.
 import { useCallback, useEffect, useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
-import type { SheetModel } from '@shared/sheet/model';
-import type { SheetTooLarge } from '@shared/sheet/view';
-import { EMPTY_MEMORY, SHEET_WORDS, type SheetHost, type SheetMemory } from '../../sheet';
+import type { SheetLine } from '@shared/sheet/model';
+import { EMPTY_MEMORY, SHEET_WORDS, type DoorSessionSheetProps, type SheetMemory } from '../../sheet';
 import { ipc } from '../../ipc/client';
+import { useAttention } from '../../stores/attention';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
-import { selectSheetMemory, selectSheetSummary, selectShownSheet, updateSheetMemory, useSheets, watchSheet } from '../../stores/sheet';
+import { selectSheetMemory, selectSheetSessions, selectSheetSummary, updateSheetMemory, useSheets, watchSheet, type SheetSessionKnown, type SheetsState } from '../../stores/sheet';
 import { appSheetHost } from './host';
 import { useSheetKnown } from './known';
+import { needsHub, otherMacSheetHost, sendThroughHub } from './store-host';
+import { copiedOf, storedOn, useCarried, useStoreSheet, type StoreMount } from './stored';
 
 export type SessionSheetState =
   | { shown: 'none' } // no record of this session here, or it was read and is gone
   | { shown: 'unreadable' } // a record this build cannot read
   | { shown: 'reading'; session: string }
-  | {
-      shown: 'sheet';
-      session: string;
-      model: SheetModel;
-      memory: SheetMemory;
-      onMemory(update: (current: SheetMemory) => SheetMemory): void;
-      host: SheetHost;
-      unavailable: string | null;
-      live: boolean | null;
-      tooLarge?: SheetTooLarge; // C6.2: another machine's view's stubs
-    };
+  | { shown: 'sheet'; session: string; host: SheetMount['host']; mount: SheetMount };
+
+/** What a `SessionSheet` is mounted with, from either road. */
+export type SheetMount = { memory: SheetMemory; onMemory(update: (current: SheetMemory) => SheetMemory): void } & (Omit<DoorSessionSheetProps, 'memory' | 'onMemory' | 'focus' | 'density' | 'pinNotes' | 'inView'> | StoreMount);
+
+/**
+ * The sheet a drawing of the session shows: `chosen` while it is one of the session's, by its Mac's word or main's of the
+ * store; else the session's own (`selectSheetSessions`' first), unless its Mac lists nothing of it and the store draws
+ * another record on this row.
+ */
+export function shownSheet(state: Pick<SheetsState, 'summaries' | 'remote' | 'local'>, appSessionId: AppSessionId, known: SheetSessionKnown | undefined, chosen: string | null, stored: readonly string[]): string | null {
+  const own = selectSheetSessions(state, appSessionId, known);
+  if (chosen !== null && (own.includes(chosen) || stored.includes(chosen))) return chosen;
+  const first = own[0] ?? null;
+  if (first !== null && (stored.length === 0 || stored.includes(first) || selectSheetSummary(state, first) !== null)) return first;
+  return stored[0] ?? first;
+}
 
 const NO_MEMORY_UPDATE = () => {};
 
@@ -47,8 +58,9 @@ const NO_MEMORY_UPDATE = () => {};
 export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen: string | null = null, onRebind: 'follow' | 'retire' = 'follow'): SessionSheetState {
   // a sheet key: this Mac's engine session id, another machine's address of it; the chosen one while it is this session's
   const known = useSheetKnown(appSessionId);
+  const onRow = useAttention((s) => storedOn(s, appSessionId).join('\n')); // H8
   const session = useSheets((s) => {
-    const shown = selectShownSheet(s, appSessionId, known, chosen);
+    const shown = shownSheet(s, appSessionId, known, chosen, onRow === '' ? [] : onRow.split('\n'));
     return onRebind === 'retire' && chosen !== null && shown !== chosen ? null : shown;
   });
   const machine = session !== null && isAddress(session) ? machineOf(session) : null; // another machine's, or null for this Mac's
@@ -63,10 +75,19 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
   const held = useSessions((s) => s.records.has(appSessionId)); // MAWS issue 1073: a relative path link resolves against its folder
   const host = useMemo(() => appSheetHost(appSessionId, ipc, held), [appSessionId, held]);
   const onMemory = useCallback((update: (current: SheetMemory) => SheetMemory) => (session === null ? NO_MEMORY_UPDATE() : updateSheetMemory(session, update)), [session]);
+  const stored = useStoreSheet(appSessionId, session, model ?? null, live);
+  const { carried, elsewhere } = useCarried(machine === null ? null : session, memory);
+  const linked = useMemo(() => {
+    if (machine === null) return host;
+    // H8: a picture pasted while the Mac was offline is at the hub alone, so the Send that names it goes that way
+    const send = (of: string, lines: SheetLine[]) => (needsHub(lines) ? sendThroughHub(otherMacSheetHost(machine), of, lines, copiedOf(session)?.sheet.shown ?? null, where ?? machine) : host.send(of, lines));
+    return { ...host, send };
+  }, [host, machine, session, where]);
   if (session === null) return { shown: 'none' };
+  if (stored !== null) return { shown: 'sheet', session, host: stored.host, mount: { ...stored, memory, onMemory } };
   if (unreadable) return { shown: 'unreadable' };
   if (model === undefined) return { shown: 'reading', session };
   if (model === null) return { shown: 'none' };
   const unavailable = door !== null && door.known && !door.available ? (where === null ? SHEET_WORDS.unavailable : SHEET_WORDS.unavailableOn(where)) : null;
-  return { shown: 'sheet', session, model, memory, onMemory, host, unavailable, live, ...(tooLarge !== undefined && { tooLarge }) };
+  return { shown: 'sheet', session, host: linked, mount: { model, memory, onMemory, host: linked, unavailable, live, ...(tooLarge !== undefined && { tooLarge }), ...(carried !== undefined && { carried }), ...(elsewhere !== undefined && { elsewhere }) } };
 }

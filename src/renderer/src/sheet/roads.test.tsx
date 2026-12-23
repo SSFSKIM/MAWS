@@ -3,7 +3,7 @@
 // link while it is awake, its copy at the hub while it is offline. The store's sheet is drawn as ./store-host.test.tsx
 // draws one, over the fixture host; the link's over the door's fixture host. "studio" is a fixture machine.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SheetLine, SheetModel, SheetPutResult, SheetQuestion } from '@shared/sheet/model';
 import { questionBody, sheetOfRecord } from '@shared/sheet/store';
@@ -31,10 +31,12 @@ interface Scene {
   copy: SheetModel;
   elsewhere?: ReadonlySet<string>;
 }
-let kept: SheetMemory = EMPTY_MEMORY;
+const kept: { memory: SheetMemory } = { memory: EMPTY_MEMORY }; // as the surface last kept it
 function Window({ scene, door, host, memory: first }: { scene: Scene; door: RecordingHost; host: FixtureStoreSheetHost; memory: SheetMemory }) {
   const [memory, setMemory] = useState(first);
-  kept = memory;
+  useEffect(() => {
+    kept.memory = memory;
+  }, [memory]);
   const common = { memory, onMemory: setMemory, live: null, elsewhere: scene.elsewhere };
   if (scene.road === 'link') return <SessionSheet {...common} model={scene.link} host={door} carried={{ presses: host.fixture.presses, mac: STUDIO.name }} />;
   const copied = sheetOfRecord(readOf(scene.copy), host.fixture.presses);
@@ -83,7 +85,7 @@ const queuedOn = (model: SheetModel, line: SheetLine): SheetModel => ({
 });
 
 beforeEach(() => {
-  kept = EMPTY_MEMORY;
+  kept.memory = EMPTY_MEMORY;
 });
 afterEach(cleanup);
 
@@ -95,7 +97,7 @@ describe('a Send the link never confirmed, met by the store', () => {
     expect(screen.getByText(SHEET_WORDS.notSent)).toBeTruthy();
     await at.press(document.body, SHEET_WORDS.sendAgain);
     expect(at.host.pressed.map((entry) => entry.lines)).toEqual([at.door.sent[0]!.lines]);
-    expect(kept.sending).toBeNull();
+    expect(kept.memory.sending).toBeNull();
     expect(within(cardOf('q4')).getByText(W.waitingFor('studio'))).toBeTruthy();
     expect(has(document.body, SHEET_WORDS.sendAgain)).toBe(false);
   });
@@ -104,8 +106,8 @@ describe('a Send the link never confirmed, met by the store', () => {
     const at = mount(both, { memory: drafted(CLASH), send: LOST });
     await at.press(document.body, 'Send 1 answer');
     await at.to({ road: 'store', copy: queuedOn(TWO, at.door.sent[0]!.lines[0]!) });
-    expect(kept.sending).toBeNull();
-    expect(kept.drafts.has('q4')).toBe(false);
+    expect(kept.memory.sending).toBeNull();
+    expect(kept.memory.drafts.has('q4')).toBe(false);
     expect(has(document.body, SHEET_WORDS.sendAgain)).toBe(false);
     expect(within(cardOf('q4')).getByRole('button', { name: SHEET_WORDS.takeBack })).toBeTruthy();
   });
@@ -120,7 +122,7 @@ describe('a Send the link never confirmed, met by the store', () => {
     await at.press(cardOf('q5'), 'Dismiss');
     expect(at.host.pressed.map((entry) => entry.lines.map((line) => line.id))).toEqual([['q5']]);
     await at.to({ road: 'link', link: TWO });
-    expect(kept.sending).toMatchObject({ state: 'failed', lines });
+    expect(kept.memory.sending).toMatchObject({ state: 'failed', lines });
     await at.press(document.querySelector<HTMLElement>('[data-sheet-foot]')!, SHEET_WORDS.sendAgain); // the dismissal's card has its own
     expect(at.door.sent[1]!.lines).toEqual(lines);
   });
@@ -132,12 +134,12 @@ describe('a Send the link never confirmed, met by the store', () => {
     await at.press(document.body, 'Send 1 answer');
     await at.to({ road: 'store' });
     await at.press(document.body, SHEET_WORDS.sendAgain);
-    expect(kept.sending).toMatchObject({ state: 'failed', note: 'The hub is full.' });
+    expect(kept.memory.sending).toMatchObject({ state: 'failed', note: 'The hub is full.' });
     refuse = false;
     await at.press(document.body, SHEET_WORDS.sendAgain);
     const keys = host.pressed.map((entry) => entry.lines[0]!.key);
     expect(keys).toEqual([at.door.sent[0]!.lines[0]!.key, at.door.sent[0]!.lines[0]!.key]);
-    expect(kept.sending).toBeNull();
+    expect(kept.memory.sending).toBeNull();
   });
 
   it('taken back, also withdraws the first try: a take back of the key tried over the link, and the words return', async () => {
@@ -150,7 +152,7 @@ describe('a Send the link never confirmed, met by the store', () => {
     const first = at.door.sent[0]!.lines[0]!;
     expect(at.host.fixture.cancelled).toEqual([at.host.fixture.presses[0]!.key]);
     expect(at.host.pressed[1]!.lines.map(({ kind, target }) => ({ kind, target }))).toEqual([{ kind: 'retract', target: first.key }]);
-    expect(kept.drafts.get('q4')).toEqual(pick(CLASH));
+    expect(kept.memory.drafts.get('q4')).toEqual(pick(CLASH));
     expect(within(document.body).getByRole('button', { name: 'Send 1 answer' })).toHaveProperty('disabled', false);
   });
 
@@ -160,7 +162,7 @@ describe('a Send the link never confirmed, met by the store', () => {
     await at.press(cardOf('q4'), SHEET_WORDS.takeBack);
     expect(at.host.fixture.cancelled).toHaveLength(1);
     expect(at.host.pressed).toHaveLength(1);
-    expect(kept.drafts.get('q4')).toEqual(pick(CLASH));
+    expect(kept.memory.drafts.get('q4')).toEqual(pick(CLASH));
   });
 });
 
@@ -176,8 +178,8 @@ describe('a Send begun by the store, once the sheet is the link’s again', () =
     at.host.cancel(press.key);
     await at.to({ road: 'link' });
     await at.settle();
-    expect(kept.drafts.get('q4')).toEqual(pick(CLASH));
-    expect(kept.acts).toEqual([]);
+    expect(kept.memory.drafts.get('q4')).toEqual(pick(CLASH));
+    expect(kept.memory.acts).toEqual([]);
     expect(has(document.body, 'Send 1 answer')).toBe(true);
   });
 
@@ -192,7 +194,7 @@ describe('a Send begun by the store, once the sheet is the link’s again', () =
     // the link's model shows the line: the card is the link's own
     await at.to({ link: queuedOn(TWO, at.door.sent[0]!.lines[0]!) });
     expect(within(cardOf('q4')).queryByText(W.handedTo('studio'))).toBeNull();
-    expect(kept.drafts.has('q4')).toBe(false);
+    expect(kept.memory.drafts.has('q4')).toBe(false);
   });
 
   it('a take back still under way there: the queued answer’s card sends it again over the link', async () => {
@@ -210,7 +212,7 @@ describe('a Send begun by the store, once the sheet is the link’s again', () =
     const { at, press } = await sent();
     at.host.fixture.fate({ key: press.key, state: 'answered', at: new Date().toISOString(), receipt: { sheet: 'appended', lines: 1 }, verdicts: {} });
     await at.to({ road: 'link', link: queuedOn(TWO, at.host.pressed[0]!.lines[0]!) });
-    expect(kept.drafts.has('q4')).toBe(false);
+    expect(kept.memory.drafts.has('q4')).toBe(false);
     expect(has(document.body, SHEET_WORDS.sendAgain)).toBe(false);
     expect(within(cardOf('q4')).getByRole('button', { name: SHEET_WORDS.takeBack })).toBeTruthy();
     expect(at.door.sent).toEqual([]);
@@ -221,10 +223,10 @@ describe('what is typed, across the roads (acceptance 14)', () => {
   it('a draft on a question only the other road lists is kept, and one on a question neither lists is dropped', async () => {
     const at = mount(both, { memory: drafted(CLASH, NOTICES) });
     await at.to({ road: 'store', copy: sheetOf([CLASH]), elsewhere: new Set(['q5']) });
-    expect([...kept.drafts.keys()]).toEqual(['q4', 'q5']);
+    expect([...kept.memory.drafts.keys()]).toEqual(['q4', 'q5']);
     await at.to({ road: 'link', elsewhere: undefined });
-    expect([...kept.drafts.keys()]).toEqual(['q4', 'q5']);
+    expect([...kept.memory.drafts.keys()]).toEqual(['q4', 'q5']);
     await at.to({ link: sheetOf([CLASH]) });
-    expect([...kept.drafts.keys()]).toEqual(['q4']);
+    expect([...kept.memory.drafts.keys()]).toEqual(['q4']);
   });
 });

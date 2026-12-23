@@ -126,6 +126,9 @@ export const SHEET_WORDS = {
     takeBackAllConfirm: 'Take back all', // own
     againWaits: (mac: string) => `Send again once ${mac} is back.`, // own (H8): a Send over the link that its copy cannot carry as it was answered
     beside: (mac: string) => `Only ${mac} can take an answer to this one. It can be answered once ${mac} is back.`, // own (H8): a question asked too late to reach the hub
+    pictureWaits: (mac: string) => `Its picture is at the hub, which does not have this question from ${mac} as you answered it yet.`, // own (H8): a picture pasted while the Mac was offline, sent once it is back
+    // own, as the board's (H8): in Send's place while the hub cannot be used
+    hubDown: { unreachable: 'Nothing can be sent until the hub is back.', clock: 'Nothing can be sent until this Mac’s clock is right.', refused: 'Nothing can be sent until the hub accepts this Mac again.' },
     keepSent: 'Keep', // own: leaves the Send as it waits
     movedOn: 'Open the sheet it moved to', // own (H4's table: the successor linked only where the `fell-back` receipt names it)
     // KS12, H4's table: a line appended to a running session whose last start's step cannot apply a press's line
@@ -144,6 +147,7 @@ export const SHEET_WORDS = {
       'file-missing': (mac: string) => `Not applied: ${mac} did not get the pictures this answer brings. Paste them again.`, // own
       'too-old': (mac: string) => `Not applied: ${mac} was not reached within 30 days.`, // own: a machine's `too-old`, and the hub's `expired`
       'machine-gone': (mac: string) => `Not applied: ${mac} has not been heard from for 30 days.`, // own: the hub's end
+      neverArrived: (mac: string) => `Not applied: it never reached ${mac}.`, // own, as the board's (H8): the hub refused it as it came in, or never had it
       unread: (mac: string) => `Not applied: ${mac} could not read it.`, // own: `malformed`, `not-here`
       unreadable: (mac: string) => `${mac} answered, and this version cannot read the answer.`, // own: a receipt this build cannot read
       tooLateElsewhere: 'A Take back sent from another page came too late.', // KS12: a retract's `too-late` that names no question here

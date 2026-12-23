@@ -90,11 +90,19 @@ interface Controller {
   client: MawsBridge;
   shown(card: TaskRef | null): void;
   press(act: OtherAct): Promise<Pressed>;
+  told(press: string): void;
 }
 export type OtherAct = { machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: string[] };
 let controller: Controller | null = null;
+/** Who reads more of the copy than the tasks drawn here: another Mac's question sheets (../tools/sheet/stored.ts). */
+const listeners = new Set<() => void>();
+const tellListeners = () => {
+  for (const listener of [...listeners]) listener();
+};
+const OFF: StoreConnection = { state: 'off' };
 
-const GONE: Pressed = { sent: 'no', message: 'Signed out: nothing was sent.' };
+const NO_PRESSES: ReturnType<WindowCopy['presses']> = [];
+const GONE: Extract<Pressed, { sent: 'no' }> = { sent: 'no', message: 'Signed out: nothing was sent.' };
 const failed = (what: string) => (error: unknown) => console.warn(`[other-macs] ${what}`, error);
 
 /** What the page and its hosts ask of the store. */
@@ -102,7 +110,24 @@ export const otherMacs = {
   /** The copy a host reads: main's as last told. */
   machines: (): readonly WindowMachine[] => controller?.copy.machines() ?? [],
   records: (machine: string, kind: string): StoreRead[] => controller?.copy.records(machine, kind) ?? [],
-  presses: (machine: string, kind: string) => controller?.copy.presses(machine, kind) ?? [],
+  presses: (machine: string, kind: string) => controller?.copy.presses(machine, kind) ?? NO_PRESSES,
+  connection: (): StoreConnection => controller?.copy.connection() ?? OFF,
+  untold: (): readonly StoreUntold[] => controller?.copy.untold() ?? [],
+  /** Something of the copy moved, or the window began or ended keeping one. */
+  subscribe: (listener: () => void): (() => void) => {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+  },
+  /** The window has told that this act was not applied. */
+  told: (press: string): void => controller?.told(press),
+  /** A picture of an answer to `machine`, sent up before the press that names it; rejects with the reason. */
+  async upload(machine: string, bytes: Uint8Array): Promise<string> {
+    const result = await controller?.client.invoke('org.store.upload', { machine, content: new Uint8Array(bytes) });
+    if (result === undefined) throw new Error(GONE.message);
+    if (!result.ok) throw new Error(result.error.message);
+    if (!result.value.ok) throw new Error(result.value.message);
+    return result.value.sha256;
+  },
   /** The card on screen, or null: a refusal of its task needs no notice. */
   shown: (card: TaskRef | null): void => controller?.shown(card),
   press: (act: OtherAct): Promise<Pressed> => controller?.press(act) ?? Promise.resolve(GONE),
@@ -193,6 +218,7 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
   const moved = () => {
     tell();
     draw();
+    tellListeners();
   };
 
   /** Signed out, or out of the org: nothing of another Mac's stays in the window. */
@@ -214,6 +240,7 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
   const mine: Controller = {
     copy,
     client,
+    told,
     shown(next) {
       card = next;
     },
@@ -223,7 +250,9 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
       if (!result.ok) return { sent: 'no', message: result.error.message };
       const pressed = result.value;
       if (pressed.sent !== 'no') return pressed;
-      if (pressed.press !== undefined) {
+      // a sheet keeps the hub's words and the answer itself, in the memory of the surface that sent it
+      if (pressed.press !== undefined && act.kind !== TASK) told(pressed.press);
+      else if (pressed.press !== undefined) {
         // The card draws the hub's words. Where it is not on screen main tells of it as of any other, and nothing is lost.
         atOnce.add(pressed.press);
         if (onScreen(act.machine, act.record) || act.lines[0]?.act === 'seen') told(pressed.press);
@@ -250,5 +279,6 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
     if (controller !== mine) return;
     controller = null;
     useOtherMacs.setState(NONE);
+    tellListeners();
   };
 }

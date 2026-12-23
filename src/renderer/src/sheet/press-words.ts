@@ -118,7 +118,7 @@ export function cardPresses(model: Pick<SheetModel, 'session' | 'open'>, { press
 export function carriedCards(model: Pick<SheetModel, 'session' | 'open' | 'sent' | 'pending'>, presses: readonly StorePress<SheetLine>[], mac: string, live: boolean | null): ReadonlyMap<string, CardPress> {
   const there = new Set([...model.open.flatMap((question) => question.queued?.key ?? []), ...model.sent.map((entry) => entry.key), ...model.pending.map((outcome) => outcome.key)]);
   const under = presses.filter((press) => press.lines?.every((line) => !there.has(line.key)) === true);
-  const again = new Map(under.flatMap((press) => (press.standing.state === 'answered' ? [] : (press.lines ?? []).map((line) => [line.kind === 'retract' ? line.target! : line.key, press.key] as const))));
+  const again = new Map(under.flatMap((press) => (press.standing.state === 'answered' || press.standing.state === 'lost' ? [] : (press.lines ?? []).map((line) => [line.kind === 'retract' ? line.target! : line.key, press.key] as const))));
   const cards = cardPresses(model, { presses: under, settling: new Map(), mac, live });
   return new Map([...cards].map(([id, card]) => [id, { key: card.key, answer: card.answer, words: card.words, takeBack: false, edit: false, again: again.get(card.key) ?? null }]));
 }
@@ -157,6 +157,7 @@ export function retractsOut(session: string, presses: readonly StorePress<SheetL
     const { standing } = press;
     for (const line of press.lines ?? []) {
       if (line.kind !== 'retract' || line.target === undefined) continue;
+      if (standing.state === 'lost') continue; // H8: the hub never had it
       if (standing.state === 'unknown') out.set(line.target, press.key);
       else if (standing.state !== 'answered' || ('receipt' in standing && standing.receipt.sheet === 'appended' && !Object.hasOwn(standing.verdicts, line.key))) out.set(line.target, null);
     }

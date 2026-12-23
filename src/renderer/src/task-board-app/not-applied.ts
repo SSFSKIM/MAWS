@@ -23,7 +23,7 @@ export const untoldPress = (act: StoreUntold, line: BoardActLine | null = untold
 const DAY = 24 * 60 * 60_000;
 const dayOf = (at: number) => new Date(at).toDateString();
 /** When it was pressed, as a person would say it: its time today, "yesterday", or its day. */
-const whenOf = (at: number, now: number) => (dayOf(at) === dayOf(now) ? formatClock(at) : dayOf(at + DAY) === dayOf(now) ? TASKS.yesterday : formatShortDate(at, now));
+export const whenOf = (at: number, now: number) => (dayOf(at) === dayOf(now) ? formatClock(at) : dayOf(at + DAY) === dayOf(now) ? TASKS.yesterday : formatShortDate(at, now));
 
 /** `opened`: when this window began, before which the person pressed it in a run that has ended. */
 export function notAppliedNotice(act: StoreUntold, opened: number, now: number): string {

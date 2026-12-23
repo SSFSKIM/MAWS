@@ -19,6 +19,7 @@ import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
 import { selectSheetHeldKey, sheetKey, useSheets } from '../stores/sheet';
 import { SheetInPlace } from '../tools/sheet/SheetInPlace';
+import { storedOn } from '../tools/sheet/stored';
 import { Markdown } from '../transcript/view/markdown/Markdown';
 import { useRegisteredActions } from '../transcript/view/registry';
 import { archive, complete, wake } from '../triage/acts';
@@ -103,6 +104,7 @@ function Waits({ listing, title }: { listing: Listing; title: string }) {
   const { id, placed } = listing;
   const pending = useAttention((s) => selectPendingOf(s, id));
   const known = useSessions((s) => s.records.has(id));
+  const stored = useAttention((s) => storedOn(s, id).length > 0); // H8: its Mac is offline, and what it asks can be answered
   const heldKey = useSheets((s) => selectSheetHeldKey(s, id));
   const controlled = useSessionControls(id) !== null;
   const actions = useRegisteredActions();
@@ -132,7 +134,7 @@ function Waits({ listing, title }: { listing: Listing; title: string }) {
           <Request key={request.id} item={request} />
         </article>
       )}
-      {known && chosen !== null ? <SheetInPlace appSessionId={id} chosen={chosen} className={FRAME} fallback={said} /> : !pending.some((item) => isBoardItem(item.id)) && said}
+      {(known || stored) && chosen !== null ? <SheetInPlace appSessionId={id} chosen={chosen} className={FRAME} fallback={said} /> : !pending.some((item) => isBoardItem(item.id)) && said}
     </>
   );
 }

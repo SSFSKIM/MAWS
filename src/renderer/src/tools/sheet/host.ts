@@ -85,7 +85,7 @@ export function appSheetHost(appSessionId: AppSessionId | null, client: MawsBrid
 const GONE: AttachedFileLoad = { ok: false, why: 'gone' };
 const FAILED: AttachedFileLoad = { ok: false, why: 'failed' };
 
-function bytesOf(content: string): Uint8Array<ArrayBuffer> {
+export function bytesOf(content: string): Uint8Array<ArrayBuffer> {
   const binary = atob(content);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
@@ -173,7 +173,7 @@ async function readVideo(client: MawsBridge, session: string, video: string, kin
 }
 
 // C9: a sealed frame's token for a document, released at most once; a call the wire did not carry, or main refused, is none
-async function sealedFrame(client: MawsBridge, document: string): Promise<SealedFrameLoad> {
+export async function sealedFrame(client: MawsBridge, document: string): Promise<SealedFrameLoad> {
   try {
     const result = await client.invoke('layout.sealedFrame', { document });
     if (!result.ok) return { ok: false };

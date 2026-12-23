@@ -13,6 +13,6 @@ export { SheetMarkdown, sheetLinkAction, type SheetLinkAction, type SheetMarkdow
 export type { SheetHost, SheetPart, StoreSheetHost } from './host';
 export type { SheetShown } from '@shared/sheet/store-host';
 export type { PartCopy, PressHost, Pressed, PressStanding, StoreMachine, StorePress } from '@shared/store-host/host'; // Z7's neutral part, for a store's host
-export { EMPTY_MEMORY, reconcile, type SentAct, type SheetMemory } from './memory';
+export { EMPTY_MEMORY, endWords, putOfPressed, reconcile, recallSend, type SentAct, type SheetMemory } from './memory';
 export { SHEET_WORDS } from './copy';
 export { dropAttempt } from './attempts';
