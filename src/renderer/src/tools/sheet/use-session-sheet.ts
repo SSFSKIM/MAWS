@@ -19,11 +19,11 @@ import { ipc } from '../../ipc/client';
 import { useAttention } from '../../stores/attention';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
-import { selectSheetMemory, selectSheetSessions, selectSheetSummary, updateSheetMemory, useSheets, watchSheet, type SheetSessionKnown, type SheetsState } from '../../stores/sheet';
+import { readSheetAgain, selectSheetMemory, selectSheetSessions, selectSheetSummary, updateSheetMemory, useSheets, watchSheet, type SheetSessionKnown, type SheetsState } from '../../stores/sheet';
 import { appSheetHost } from './host';
 import { useSheetKnown } from './known';
 import { needsHub, otherMacSheetHost, sendThroughHub } from './store-host';
-import { copiedOf, storedOn, useCarried, useStoreSheet, type StoreMount } from './stored';
+import { copiedOf, noteTried, storedOn, useCarried, useStoreSheet, type StoreMount } from './stored';
 
 export type SessionSheetState =
   | { shown: 'none' } // no record of this session here, or it was read and is gone
@@ -77,10 +77,20 @@ export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen
   const onMemory = useCallback((update: (current: SheetMemory) => SheetMemory) => (session === null ? NO_MEMORY_UPDATE() : updateSheetMemory(session, update)), [session]);
   const stored = useStoreSheet(appSessionId, session, model ?? null, live);
   const { carried, elsewhere } = useCarried(machine === null ? null : session, memory);
+  // the link is asked what became of each line of a press this device made, once the memory holds an act of it
+  const under = (carried?.presses ?? []).flatMap((press) => (press.lines ?? []).flatMap((line) => (memory.acts.some((act) => act.key === line.key) ? [line.key] : []))).join('\n');
+  const reads = watch && stored === null && under !== '';
+  useEffect(() => {
+    if (reads && session !== null) readSheetAgain(session);
+  }, [reads, session, under]);
   const linked = useMemo(() => {
     if (machine === null) return host;
     // H8: a picture pasted while the Mac was offline is at the hub alone, so the Send that names it goes that way
-    const send = (of: string, lines: SheetLine[]) => (needsHub(lines) ? sendThroughHub(otherMacSheetHost(machine), of, lines, copiedOf(session)?.sheet.shown ?? null, where ?? machine) : host.send(of, lines));
+    const send = (of: string, lines: SheetLine[]) => {
+      if (needsHub(lines)) return sendThroughHub(otherMacSheetHost(machine), of, lines, copiedOf(session)?.sheet.shown ?? null, where ?? machine);
+      const noted = session === null ? null : noteTried(session, lines);
+      return noted === null ? host.send(of, lines) : noted.then(() => host.send(of, lines));
+    };
     return { ...host, send };
   }, [host, machine, session, where]);
   if (session === null) return { shown: 'none' };

@@ -14,7 +14,7 @@ import type { OrgFiles } from '../org/files';
 export const STORE_ACTS_FILE = 'store-acts.json';
 
 /** One act: its press's key, the Mac and its name, the record and its title, the lines (the act and the note), when; `tried`,
- * where its lines were first tried over the Mac's link. */
+ * where its lines were tried over the Mac's link as well. */
 export type KeptAct = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string; tried?: true };
 export type ActsOwner = { org: string; member: string; device: string };
 
@@ -102,6 +102,20 @@ export class ActsFile {
       throw error;
     }
     if (this.#erased) throw new Error('the session ended');
+  }
+
+  /** Notes that an act's lines are about to go over its Mac's link too; resolved once that is on the disk. */
+  async tried(press: string): Promise<void> {
+    const act = this.#acts.get(press);
+    if (act === undefined || act.tried) return;
+    const next: KeptAct = { ...act, tried: true };
+    this.#acts.set(press, next);
+    try {
+      await this.#write();
+    } catch (error) {
+      if (this.#acts.get(press) === next) this.#acts.set(press, act);
+      throw error;
+    }
   }
 
   /** Forgets an act that is settled. One that could not be erased from the disk is judged again at the next start. */

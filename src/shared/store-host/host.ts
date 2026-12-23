@@ -24,7 +24,7 @@ export type StorePress<Line> = {
   lines: readonly Line[] | null; // the lines it carries, where the host holds them; null: the hub gives no lines back (S7)
   standing: PressStanding;
   mine?: true; // H8: an act this device made and has not settled, whichever window or run of the app made it
-  tried?: true; // H8: its answers were first tried over the Mac's link, so they may be in the record already
+  tried?: true; // H8: its lines were tried over the Mac's link as well, so they may be in the record already
 };
 
 /** What became of sending one press. `no`: the hub holds no press for it (its intake refused it, or nothing left the

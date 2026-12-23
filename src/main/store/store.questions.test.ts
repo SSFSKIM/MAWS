@@ -142,6 +142,16 @@ describe('a Send to another Mac’s sheet', () => {
     expect(store.held().machines[0]!.kinds[0]!.presses[0]).not.toHaveProperty('mine');
   });
 
+  it('notes that its lines went over the link after it was made, for a later run', async () => {
+    const first = await start();
+    await first.store.press(send(line('q1')));
+    await first.store.tried(first.hub.press!.key);
+    expect(first.store.acts()).toMatchObject([{ tried: true }]);
+    await first.store.close();
+    const { store } = await start(first);
+    expect(store.held().machines[0]!.kinds[0]!.presses).toMatchObject([{ mine: true, tried: true }]);
+  });
+
   it('taken back, gives its words to a window that may not hold them; a take back taken back is forgotten', async () => {
     const { store, hub } = await start();
     await store.press(send(line('q1')));

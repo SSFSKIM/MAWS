@@ -136,8 +136,8 @@ function app(q: QuestionMachine) {
     return copied?.is === 'sheet' ? copied : null;
   };
   /** The Mac shown offline with nothing ever heard of it over a link, or awake with what its link lists. */
-  const offline = () => waits.over(machine, { greyed: true, sessions: new Map(), unplaced: [] });
-  const awake = (...items: AttentionItem[]) => waits.over(machine, { greyed: false, sessions: new Map([[R, items]]), unplaced: [] } satisfies LinkSaid);
+  const offline = () => waits.over(machine, { greyed: true, up: false, sessions: new Map(), unplaced: [] });
+  const awake = (...items: AttentionItem[]) => waits.over(machine, { greyed: false, up: true, sessions: new Map([[R, items]]), unplaced: [] } satisfies LinkSaid);
   const answer = (id: string, fields: Partial<SheetLine> = {}): SheetLine => {
     const question = sheet()!.model.open.find((q) => q.id === id)!;
     return { v: 1, key: host.newKey(), kind: 'answer', id, revision: question.revision, picks: [question.options[0]!.label], text: `answered ${id}`, images: [], by: 'maws', ...fields };

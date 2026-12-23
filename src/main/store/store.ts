@@ -54,7 +54,7 @@ export const MISS_COUNTS_MS = 2 * STORE_CLOCK_MS;
 export const REFUSAL_SHOWN_MS = 5_000;
 
 export type StorePage = { ok: true; type: string; bytes: number; content: Uint8Array } | { ok: false; why: 'gone' | 'failed' };
-export type StoreActInput = { machine: string; kind: string; record: string; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: string[] };
+export type StoreActInput = { machine: string; kind: string; record: string; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: string[]; tried?: true };
 
 export type StoreDeps = {
   session: OrgSession;
@@ -105,6 +105,8 @@ export interface Store extends StoreReading {
   file(input: { machine: string; kind: string; record: string; sha256: string; offset: number }): Promise<StorePage>;
   /** A window has told that this act was not applied. */
   told(press: string): void;
+  /** This act's lines are about to go over its Mac's link as well, so a Take back must withdraw them there too. */
+  tried(press: string): Promise<void>;
   /** A picture of an answer to `machine`, sent up before the press that names it by its hash. */
   upload(machine: string, bytes: Uint8Array): Promise<StoreUploaded>;
   close(): Promise<void>;
@@ -465,6 +467,11 @@ class Run {
     if (this.untold.delete(press)) this.on.changed();
   }
 
+  async tried(press: string): Promise<void> {
+    await this.file.tried(press);
+    this.on.changed();
+  }
+
   /** The acts not settled, each with whether it is on its way now. One refused as it came in is none. */
   standing(): StandingAct[] {
     return this.file.acts().flatMap((act) => (this.#refused.has(act.press) || this.untold.has(act.press) ? [] : [{ ...act, sending: this.#sending.has(act.press) }]));
@@ -792,6 +799,7 @@ export function createStore(deps: StoreDeps): Store {
       run?.told(press);
       keeping.file?.drop(press);
     },
+    tried: async (press) => run?.tried(press),
     async close() {
       if (closed) return;
       closed = true;

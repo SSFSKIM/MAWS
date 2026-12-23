@@ -183,9 +183,17 @@ export function useCarried(key: string | null, memory: SheetMemory): { carried?:
   return useMemo(() => {
     const lines = new Set(memory.acts.map((act) => act.key));
     const names = new Set(memory.acts.map((act) => act.press));
-    const presses = all === null ? [] : all.presses.filter((press) => press.mine === true || names.has(press.key) || press.lines?.some((line) => lines.has(line.key)) === true);
+    const presses = all === null ? [] : all.presses.filter((press) => memory.over?.has(press.key) !== true && (press.mine === true || names.has(press.key) || press.lines?.some((line) => lines.has(line.key)) === true));
     return { ...(presses.length > 0 && { carried: { presses, mac: all!.name } }), ...(copied !== null && { elsewhere: new Set(copied.sheet.model.open.map((question) => question.id)) }) };
   }, [copied, all, memory]);
+}
+
+/** Before `lines` go over the link: main notes it of each press of this device's that carries one of them, so a Take back in
+ * any window or later run withdraws them there too. Null where there is none. */
+export function noteTried(key: string, lines: readonly SheetLine[]): Promise<unknown> | null {
+  const keys = new Set(lines.map((line) => line.key));
+  const under = (pressesNow(key)?.presses ?? []).filter((press) => press.mine === true && press.tried !== true && press.lines?.some((line) => keys.has(line.key)));
+  return under.length === 0 ? null : Promise.all(under.map((press) => otherMacs.tried(press.key)));
 }
 
 /** Whether the store draws a sheet of this session now, whatever its Mac's link serves. */

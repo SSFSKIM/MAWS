@@ -245,6 +245,58 @@ describe('a Send begun by the store, once the sheet is the link’s again', () =
   });
 });
 
+describe('a press of another window or an earlier run, on the link’s sheet', () => {
+  const press = 'press-other';
+  const line: SheetLine = { v: 1, key: 'line-other-0001', kind: 'answer', id: 'q4', revision: 1, picks: [CLASH.options[1]!.label], text: 'its own words', images: [], by: 'maws' };
+  const carrying = (memory: SheetMemory, state: 'waiting' | 'handed' = 'handed') => {
+    const host = storeSheetHost({ by: 'maws' });
+    host.fixture.summary({ key: press, kind: 'question', record: TWO.session, recorded: new Date().toISOString(), state, parts: 0 }, [line]);
+    return mount(both, { memory, host, send: (_session, lines) => Promise.resolve(queuedResult(lines)) });
+  };
+  const judged = (state: 'retracted' | 'stale'): SheetModel => ({ ...TWO, sent: [state === 'stale' ? { key: line.key, state, kind: 'answer', id: 'q4', revision: 1, current: 2 } : { key: line.key, state, kind: 'answer', id: 'q4' }] as SheetModel['sent'] });
+
+  it('no longer stands over the question once the Mac has judged its line, and does not come back', async () => {
+    for (const state of ['retracted', 'stale'] as const) {
+      const at = carrying(EMPTY_MEMORY);
+      await at.settle();
+      expect(within(cardOf('q4')).getByText(W.handedTo('studio'))).toBeTruthy();
+      await at.to({ link: judged(state) });
+      expect(within(cardOf('q4')).queryByText(W.handedTo('studio'))).toBeNull();
+      if (state === 'stale') expect(kept.memory.drafts.get('q4')).toMatchObject({ text: 'its own words' });
+      await at.to({ link: TWO }); // the link names it no more
+      expect(kept.memory.over).toEqual(new Set([press]));
+      expect(within(cardOf('q4')).queryByText(W.handedTo('studio'))).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('is sent again with its own words, and this window’s unsent draft is left as it is', async () => {
+    const at = carrying(drafted(CLASH));
+    await at.settle();
+    await at.press(cardOf('q4'), SHEET_WORDS.sendAgain);
+    expect(at.door.sent.map((entry) => entry.lines)).toEqual([[line]]);
+    expect(kept.memory.acts).toMatchObject([{ key: line.key, draft: { text: 'its own words' } }]);
+    await at.to({ link: queuedOn(TWO, line) });
+    expect(kept.memory.drafts.get('q4')).toEqual(pick(CLASH));
+  });
+
+  it('sent again over a link that then dropped, is the press’s again on the store’s sheet, to take back whole', async () => {
+    const host = storeSheetHost({ by: 'maws' });
+    host.fixture.summary({ key: press, kind: 'question', record: TWO.session, recorded: new Date().toISOString(), state: 'waiting', parts: 0 }, [line]);
+    const at = mount(both, { memory: EMPTY_MEMORY, host, send: LOST, tried: true }); // as main notes before the link's try
+    await at.settle();
+    await at.press(cardOf('q4'), SHEET_WORDS.sendAgain);
+    expect(kept.memory.sending).toMatchObject({ state: 'failed' });
+    await at.to({ road: 'store' });
+    expect(kept.memory.sending).toBeNull();
+    await at.press(cardOf('q4'), SHEET_WORDS.takeBack);
+    await at.settle();
+    expect(host.fixture.cancelled).toEqual([press]);
+    expect(host.pressed.map((entry) => entry.lines.map(({ kind, target }) => ({ kind, target })))).toEqual([[{ kind: 'retract', target: line.key }]]);
+    expect(kept.memory.drafts.get('q4')).toMatchObject({ text: 'its own words' });
+  });
+});
+
 describe('a Send over the link that its host sent through the hub', () => {
   it('is waited for as its press: not offered again until the hub shows it, then drawn as it stands, and free once the hub says no more', async () => {
     const host = storeSheetHost({ by: 'maws' });

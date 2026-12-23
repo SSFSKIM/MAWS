@@ -55,7 +55,7 @@ beforeEach(() => {
   resetSheetStore();
   useNotices.setState({ notices: [] });
   registerPanelTool(sheetTool);
-  fake = fakeClient({ 'org.store.told': undefined, 'org.store.cancel': undefined, 'org.store.again': undefined });
+  fake = fakeClient({ 'org.store.told': undefined, 'org.store.cancel': undefined, 'org.store.again': undefined, 'org.store.tried': undefined });
   n = 1;
   offs = [connectSheets(fake.client), connectOtherMacs(fake.client, { visible: () => true, watchVisibility: () => () => {} }), connectSheetRefusals({ visible: () => true, watchVisibility: () => () => {} })];
 });
@@ -190,13 +190,14 @@ describe('the sheet once its Mac is back', () => {
     await settle();
     const { lines } = fake.invoked('org.store.press')[0] as { lines: NonNullable<CopiedPress['lines']> };
     await act(() => fake.reply('org.store.press', { sent: 'recorded', press: 'press-0001' }));
-    await changed({ machines: [machine([{ key: 'press-0001', record: S, recorded: ago(0), lines, standing: { state: 'handed' } }])] });
+    await changed({ machines: [machine([{ key: 'press-0001', record: S, recorded: ago(0), lines, standing: { state: 'handed' }, mine: true }])] });
     await main([asked('q1')], [], false); // a minute after the Mac came back, by main's word
     expect(within(card('q1')!).getByText(W.handedTo('studio'))).toBeTruthy();
     fireEvent.click(within(card('q1')!).getByRole('button', { name: SHEET_WORDS.sendAgain }));
     await settle();
     expect((fake.invoked('sheet.put')[0] as { lines: { key: string }[] }).lines.map((line) => line.key)).toEqual(lines.map((line) => line.key));
     expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]);
+    expect(fake.invoked('org.store.tried')).toEqual([{ press: 'press-0001' }]); // main noted it before the link's try
   });
 
   it('draws a Send of another window or an earlier run on its card, and none of another device’s', async () => {

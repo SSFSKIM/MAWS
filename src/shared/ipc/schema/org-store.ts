@@ -54,6 +54,7 @@ export const commands = {
   'org.store.cancel': { input: z.strictObject({ machine: Name, press: Name }), output: z.void(), owner: 'main' }, // Take back
   'org.store.file': { input: z.strictObject({ machine: Name, kind: Name, record: Name, sha256: Sha256, offset: z.number().int().min(0) }), output: StorePageSchema, owner: 'main' },
   'org.store.told': { input: z.strictObject({ press: Name }), output: z.void(), owner: 'main' }, // the window has shown that this act was not applied
+  'org.store.tried': { input: z.strictObject({ press: Name }), output: z.void(), owner: 'main' }, // the act’s lines are about to go over the Mac’s link as well; on the disk once answered
   'org.store.upload': { input: z.strictObject({ machine: Name, content: Bytes.refine((bytes) => bytes.byteLength > 0 && bytes.byteLength <= UPLOAD_MAX, 'too large, or empty') }), output: StoreUploadedSchema, owner: 'main' }, // before the press that names it
 } as const satisfies Record<`org.store.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 

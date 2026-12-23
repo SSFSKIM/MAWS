@@ -27,7 +27,7 @@ export interface SentAct {
   // H8: it went through the store, so a sheet drawn from the Mac's link waits for it only where the store still shows its
   // press: nothing the link says may ever name it
   stored?: true;
-  // H8: its line was first tried over a link whose answer never came, so it may be in the record already, or arrive there
+  // H8: its line was tried over a link whose answer never came, so it may be in the record already, or arrive there
   // later: a Take back of the press that carries it now must also withdraw the line itself
   tried?: true;
 }
@@ -46,6 +46,9 @@ export interface SheetMemory {
   // H8: a Send held to be sent again that the copy cannot carry (its question is not there as it was answered), set aside
   // while the sheet is the store's, so the sheet's other questions can be answered; held again where it can be sent
   parked?: { attempt: string; lines: readonly SheetLine[]; state: 'failed'; note: string | null };
+  // H8: this device's presses whose lines the Mac has judged, by its link's word: nothing of them is under way, whatever
+  // the hub still says, so the link's sheet draws them no more
+  over?: ReadonlySet<string>;
 }
 
 export const EMPTY_MEMORY: SheetMemory = { drafts: new Map(), seen: new Map(), marked: new Set(), headers: new Map(), acts: [], sending: null };
@@ -162,6 +165,7 @@ export function reconcile(memory: SheetMemory, model: SheetModel, store?: StoreR
     sending: memory.sending,
     ...(memory.folded === undefined ? {} : { folded: memory.folded }),
     ...(memory.parked === undefined ? {} : { parked: memory.parked }),
+    ...(memory.over === undefined ? {} : { over: memory.over }),
   };
 }
 
@@ -449,22 +453,33 @@ export function reconcileStore(memory: SheetMemory, model: SheetModel, presses: 
 
 /**
  * A Send held to be sent again, met by a sheet drawn from the store. Its lines are let go where the copy already shows
- * every one of them in the record: it arrived. One the copy cannot carry as it was answered is set aside (`parked`) until
+ * every one of them in the record: it arrived; and where a press still under way carries them, whose card then stands for
+ * them, with its Take back. One the copy cannot carry as it was answered is set aside (`parked`) until
  * it can be, or (`shown` null) until the sheet is the link's again.
  */
-export function carryHold(memory: SheetMemory, model: SheetModel, shown: SheetShown | null): SheetMemory {
+export function carryHold(memory: SheetMemory, model: SheetModel, shown: SheetShown | null, presses: readonly StorePress<SheetLine>[] = []): SheetMemory {
   const { sending, parked } = memory;
+  const hold = parked ?? (sending?.state === 'failed' ? sending : undefined);
+  if (shown !== null && hold !== undefined && presses.some((press) => press.record === model.session && isOut(press) && hold.lines.every((line) => press.lines?.some((entry) => entry.key === line.key)))) {
+    const rest = { ...memory };
+    delete rest.parked;
+    const keys = new Set(hold.lines.map((line) => line.key));
+    return { ...rest, sending: hold === sending ? null : sending, acts: memory.acts.map((act) => (keys.has(act.key) && act.state === 'failed' ? { ...act, state: 'sending' as const, note: null, stored: true as const } : act)) };
+  }
   if (sending?.state === 'failed' && shown !== null) {
     const there = keysIn(model);
     if (sending.lines.every((line) => there.has(line.key))) return { ...memory, sending: null };
     if (parked === undefined && !pressable(sending.lines, shown)) return { ...memory, sending: null, parked: { ...sending, state: 'failed' } };
   }
   if (parked !== undefined && sending === null && (shown === null || pressable(parked.lines, shown))) {
-    const { parked: hold, ...rest } = memory;
-    return { ...rest, sending: hold! };
+    const { parked: held, ...rest } = memory;
+    return { ...rest, sending: held! };
   }
   return memory;
 }
+
+/** Whether a press may still reach its Mac. */
+const isOut = ({ standing }: StorePress<SheetLine>): boolean => standing.state === 'waiting' || standing.state === 'handed' || standing.state === 'unknown';
 
 /** The lines a model shows in its record: queued on a question or as a dismissal, or judged. */
 const keysIn = (model: SheetModel): Set<string> =>
@@ -472,11 +487,19 @@ const keysIn = (model: SheetModel): Set<string> =>
 
 /**
  * The memory of a sheet drawn from a Mac's link, against its model, where presses of its own may still stand at the hub
- * (`presses`, those of this record): a press taken back when the sheet returned to the link gives its words back to their
+ * (`presses`, this device's of this record): each press's answers are acts of this memory, whichever window or run of the
+ * app made it, so the link is asked what became of them and a Send again carries their words; one of which the link gives a
+ * verdict is over (`over`) and drawn no more; a press taken back when the sheet returned to the link gives its words back to their
  * field, as any press that ended with nothing appended does, and the rest is the door's `reconcile`.
  */
 export function reconcileLink(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, elsewhere?: ReadonlySet<string>): SheetMemory {
-  const carried = endPresses(seenPresses(withHeaders(memory), model, presses), model, presses, mac);
+  const judged = new Set([...model.sent.flatMap((entry) => (entry.state === 'queued' ? [] : [entry.key])), ...model.pending.map((outcome) => outcome.key)]);
+  const mine = presses.filter((press) => press.record === model.session && press.lines !== null && memory.over?.has(press.key) !== true);
+  const over = mine.filter((press) => press.lines!.some((line) => judged.has(line.key)));
+  const held = mine.filter((press) => !over.includes(press) && (isOut(press) || endWords(press.standing as Answered | { state: 'lost' }, mac) === undefined));
+  const recalled = held.reduce((current, press) => recallSend(current, press.lines!, press.recorded === null ? Date.now() : Date.parse(press.recorded)), memory);
+  const known = over.length === 0 ? recalled : { ...recalled, over: new Set([...(memory.over ?? []), ...over.map((press) => press.key)]) };
+  const carried = presses.length === 0 ? seenPresses(known, model, presses) : endPresses(seenPresses(withHeaders(known), model, presses), model, presses, mac);
   return reconcile(carryHold(carried, model, null), model, undefined, elsewhere);
 }
 

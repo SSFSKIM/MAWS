@@ -133,7 +133,7 @@ export function SessionSheet(props: SessionSheetProps) {
   const retractUnknown = (key: string): string | null => retracting?.get(key) ?? null;
   const onStore = store !== null;
   useEffect(() => {
-    const fold = (current: SheetMemory) => (onStore ? reconcileStore(carryHold(current, model, shown), model, presses, mac, undefined, elsewhere) : reconcileLink(current, model, under, carried?.mac ?? mac, elsewhere));
+    const fold = (current: SheetMemory) => (onStore ? reconcileStore(carryHold(current, model, shown, presses), model, presses, mac, undefined, elsewhere) : reconcileLink(current, model, under, carried?.mac ?? mac, elsewhere));
     if (fold(memory) !== memory) onMemory(fold);
   }, [memory, model, onMemory, onStore, presses, mac, shown, under, carried?.mac, elsewhere]);
 
