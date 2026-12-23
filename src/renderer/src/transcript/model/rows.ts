@@ -117,7 +117,7 @@ export type Row = RowBase &
     // Agents started one after another (spec 2026-12-23). `statuses` is each one's, by its task's id, and `told` what one
     // that ended said first and how long it took; `phases` (the word cut, T87) each working workflow's phase; `exited`
     // (UX wave U3b, decision 19): every agent it names ended with the session's process, the row stopped
-    | { kind: 'subagent'; agents: SubagentRef[]; sentence: string; status: SubagentStatus; statuses: Record<string, SubagentStatus>; told?: Record<string, { said: string | null; ms: number | null }>; phases?: Record<string, string>; exited?: true }
+    | { kind: 'subagent'; agents: SubagentRef[]; sentence: string; status: SubagentStatus; statuses: Record<string, SubagentStatus>; told?: Record<string, { said: string | null; ms: number | null }>; waits?: Record<string, string> /* one whose own turn is over, waiting on work it started: the words for it */; phases?: Record<string, string>; exited?: true }
     | {
         kind: 'agent_message'; direction: 'to_child' | 'from_child' | 'between'; from: SubagentRef | null; to: SubagentRef | null; text: string;
         // the word cut (T73): whether the message comes in from the party its line names or goes out to it, apart from its
