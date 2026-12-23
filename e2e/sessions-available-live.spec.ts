@@ -246,7 +246,7 @@ test('P2-A live: discovered sessions open with nothing started; Send, Load now a
     await step('skills-prepare', 'the other session started once with no prompt (Session info’s Refresh) and stopped: an exited MAWS-run session', async () => {
       await open(page, skillsId);
       const info = await sessionInfo(page);
-      await info.getByRole('button', { name: 'Refresh' }).click();
+      await info.getByRole('button', { name: 'Start the session to refresh this' }).click();
       await expect.poll(async () => (await status(page, skillsId).catch(() => null))?.process ?? null, { timeout: 120_000 }).toBe('ready');
       expect(userFrames(skillsId), 'no prompt').toHaveLength(0);
       await stop(page, skillsId);
