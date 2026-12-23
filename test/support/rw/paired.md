@@ -14,8 +14,22 @@ the complete doperpowers `rw-x2.2` tree on both computers. Install locked depend
 and build the product's plain E2E output on its platform beforehand. The Mac
 needs the product checkout's Electron; the target runs its checkout's
 `out/main/mawsd.js` with Node. Provide Node ≥22.15 (including module hooks in
-Electron), Python 3.12 as `python3`, git and ordinary Unix tools. The target
+Electron), Python 3.12, git and ordinary Unix tools. The target
 helper's PATH is `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
+The target's producer runs on the first of these that reports 3.12: `python3`
+on that PATH, then, on macOS only, the python.org install at
+`/Library/Frameworks/Python.framework/Versions/3.12/bin/python3`. A Linux
+target therefore needs 3.12 as `python3`. With neither, the helper exits
+before reading a frame, so before it opens a profile or launches a daemon.
+The client sees only a failed control channel. To read the reason, run on the
+target, after staging:
+
+```sh
+cd "$HOME/.rw-paired" && /usr/bin/env -i PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin HOME=/var/empty node paired-target.cjs </dev/null
+```
+
+It prints nothing and exits 0 when an interpreter qualifies. No manifest or
+control frame names an interpreter.
 The Mac runner must have passed the existing booking/load and swap checks.
 Each target needs read-only access to the system load and swap counters:
 `vm_stat` on macOS, `/proc/loadavg` and `/proc/vmstat` on Linux.

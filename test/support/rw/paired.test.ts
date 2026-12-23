@@ -1,13 +1,13 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { connect, createServer, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { canonicalize } from 'org-protocol';
 import { NativeRoute } from './route';
-import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, readManifest, readPrivate, serialControl, verifyAttempt, withCleanup } from './paired';
+import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, producerPython, readManifest, readPrivate, serialControl, verifyAttempt, withCleanup } from './paired';
 import { pressureHost, uploadBytes, uploadFile } from './route-transfer';
 
 const roots: string[] = [];
@@ -16,6 +16,7 @@ function scratch() {
   roots.push(root);
   return root;
 }
+afterEach(() => { vi.unstubAllEnvs(); });
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root,{recursive:true,force:true}); });
 
 test('a selected relay carries opaque bytes through the private shaper; a cut invalidates its generation', async () => {
@@ -172,6 +173,50 @@ test('an unsuccessful launch still closes all owned resources in reverse acquisi
   })).rejects.toThrow();
   expect(order).toEqual(['client','pipe']);
 });
+
+// Stand-ins answer the version probe only; each sits in its own directory, as `python3`.
+function interpreter(dir:string,body:string) {
+  mkdirSync(dir);
+  writeFileSync(join(dir,'python3'),'#!/bin/sh\n'+body+'\n',{mode:0o700});
+  return join(dir,'python3');
+}
+
+test('the producer interpreter is the first fixed candidate that really is Python 3.12', () => {
+  const root = scratch();
+  const wrong = interpreter(join(root,'wrong'),'echo 3 14');
+  const good = interpreter(join(root,'good'),'echo 3 12');
+  const later = interpreter(join(root,'later'),'echo 3 12');
+  expect(producerPython([good,later])).toBe(good);
+  expect(producerPython([wrong,good])).toBe(good);
+  expect(producerPython([join(root,'absent/python3'),good])).toBe(good);
+});
+
+test('a wrong, failing or missing interpreter is refused, and the probe writes nothing', () => {
+  const root = scratch();
+  const older = interpreter(join(root,'older'),'echo 3 11');
+  const newer = interpreter(join(root,'newer'),'echo 3 14');
+  const failing = interpreter(join(root,'failing'),'echo 3 12; exit 1');
+  const before = readdirSync(root,{recursive:true}).sort();
+  for (const candidate of [older,newer,failing,join(root,'absent/python3')])
+    expect(() => producerPython([candidate])).toThrow(/Python 3\.12/);
+  expect(readdirSync(root,{recursive:true}).sort()).toEqual(before);
+});
+
+const framework = '/Library/Frameworks/Python.framework/Versions/3.12/bin/python3';
+test('`python3` on the helper PATH is kept when it is 3.12', () => {
+  const root = scratch();
+  interpreter(join(root,'bin'),'echo 3 12');
+  vi.stubEnv('PATH',join(root,'bin'));
+  expect(producerPython()).toBe('python3');
+});
+
+test.skipIf(process.platform !== 'darwin' || !existsSync(framework))(
+  'a newer `python3` on the helper PATH gives way to the installed macOS 3.12', () => {
+    const root = scratch();
+    interpreter(join(root,'bin'),'echo 3 14');
+    vi.stubEnv('PATH',join(root,'bin'));
+    expect(producerPython()).toBe(framework);
+  });
 
 test('SSH is fixed stdio control on an approved alias, not a manifest command or fallback DNS input', () => {
   const {root,file} = makeManifest();

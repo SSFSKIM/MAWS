@@ -278,6 +278,22 @@ export function ownedDepth(input:Record<string,unknown>,seats:Set<string>,apps:S
     check(typeof input.session === 'string' && (input.op === 'bind' ? apps : seats).has(input.session));
 }
 
+// The producer is Python 3.12, and puts its interpreter's directory first on its children's PATH, so
+// each candidate is a `python3`. The names are fixed (the helper PATH's own, then on macOS the python.org
+// install); no manifest or control frame can supply one.
+export function producerPython(candidates: readonly string[] = ['python3',
+  ...(process.platform === 'darwin' ? ['/Library/Frameworks/Python.framework/Versions/3.12/bin/python3'] : [])]) {
+  for (const python of candidates) {
+    try {
+      const version = execFileSync(python,['-I','-B','-S','-c','import sys;print(*sys.version_info[:2])'],
+        {encoding:'utf8',env:{PATH:process.env.PATH},stdio:['ignore','pipe','ignore'],timeout:10_000});
+      if (version.trim() === '3 12') return python;
+    } catch { /* Absent or failing: only the next fixed candidate. */ }
+  }
+  // Fixed text: the control channel carries no private paths or device details.
+  throw new Error('paired target needs Python 3.12: no usable interpreter');
+}
+
 // No ambient SSH configuration, DNS fallback to an unconfigured alias, agent
 // forwarding, remote path or shell interpolation. Both hosts pre-stage the rig.
 export function approvedSsh(alias:string,config:string) {
