@@ -11,8 +11,9 @@
 // be read), after each snapshot read, and after an act on a task was answered.
 // A change whose `seq` is the one already applied reads nothing: every write moves the `seq` (a `shown`, a `seen` and a
 // comment among them), and such a change is a read failing or recovering, or the wake's word. With the page closed
-// nothing but the state is read. The state, the snapshot and the closed tasks each keep one read in flight and one
-// queued. The task reads share one lane for the window, one in flight, since each is its own `task show`; behind it wait
+// nothing but the state is read, unless a session's surface watches (below).
+// The state, the snapshot and the closed tasks each keep one read in flight and one queued. The task reads share one
+// lane for the window, one in flight, since each is its own `task show`; behind it wait
 // at most an act's read back and the latest choice of the page's task. When the read out lands the act's goes first,
 // then the choice, only while its task is still the page's and the snapshot does not hold it. An answer is applied only where no read of the same kind (of the same task) started
 // after it has been. A hidden window lets the interval pass and reads once when shown again; what a change asks for it
@@ -32,12 +33,18 @@
 // under the layout key `taskBoard.view`: read once, when the page first opens, an absent or unreadable value read as the
 // default view, and written whole at each change; a change made before the read answered wins over what it reads.
 //
+// With the page closed, a session's surfaces (its open tasks on its cards, the task numbers in its messages) watch the
+// board (`taskBoard.watch`), with far fewer reads than the page's: the snapshot only where it is stale (a new link, or a
+// change heard since it was asked for), never on an interval and never while the window is hidden; and the closed tasks,
+// which only the numbers need, at a new link or after a change nobody watched. They draw from `open` and `titles`,
+// which a read that was not answered leaves as they were.
+//
 // Its client is a parameter, as `stores/sheet.ts`'s is: the store imports no IPC client of its own.
 import { create } from 'zustand';
 import type { MawsBridge } from '@shared/ipc/schema';
 import type { MachineState } from '@shared/ipc/schema/machines';
 import type { BoardState } from '@shared/ipc/schema/task-board';
-import type { BoardRead, TaskRead } from '@shared/task-board/model';
+import type { BoardRead, BoardTask, TaskRead } from '@shared/task-board/model';
 import { cardOf as cardOfReads, chosenOf as chosenOfReads, createReader, takesDeferOf as takesDeferOfReads, takesDismissOf as takesDismissOfReads, takesFilesOf as takesFilesOfReads, takesReopenOf as takesReopenOfReads, type ReadMark, type ReadTrouble } from '@shared/task-board/reads';
 import { DEFAULT_BOARD_VIEW, readBoardView, type BoardView } from '@shared/task-board/view';
 import { EMPTY_BOARD_MEMORY, type BoardMemory } from '../task-board';
@@ -56,6 +63,8 @@ export interface TaskBoardState {
   trouble: ReadTrouble | null; // the last snapshot read was not had; `board` stays
   closed: BoardRead | null; // the closed tasks, once their tab has shown
   closedTrouble: ReadTrouble | null;
+  open: readonly BoardTask[]; // the tasks of the last snapshot that was answered, kept through one that was not
+  titles: ReadonlyMap<string, string>; // the title of every task a snapshot or a closed list has held, by its id: a closed task stays known
   tasks: Readonly<Record<string, TaskRead>>; // one task's reads, by the id asked
   taskTrouble: Readonly<Record<string, ReadTrouble>>; // a task's last read not had, until one is
   memory: BoardMemory; // the board's memory for the window's life (B2's §13), never stored
@@ -64,7 +73,7 @@ export interface TaskBoardState {
 }
 
 const NO_MARKS: TaskBoardState['marks'] = { board: null, closed: null, tasks: {} };
-const empty = (): TaskBoardState => ({ state: null, stateTrouble: null, live: null, board: null, trouble: null, closed: null, closedTrouble: null, tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, view: DEFAULT_BOARD_VIEW, marks: NO_MARKS });
+const empty = (): TaskBoardState => ({ state: null, stateTrouble: null, live: null, board: null, trouble: null, closed: null, closedTrouble: null, open: [], titles: new Map(), tasks: {}, taskTrouble: {}, memory: EMPTY_BOARD_MEMORY, view: DEFAULT_BOARD_VIEW, marks: NO_MARKS });
 
 export const useTaskBoard = create<TaskBoardState>(() => empty());
 
@@ -98,6 +107,7 @@ export interface TaskBoardDeps {
 }
 
 interface Controller {
+  watched(): void;
   show(place: { task: string | null } | null): void;
   showClosed(shown: boolean): void;
   acted(task: string): void;
@@ -106,10 +116,20 @@ interface Controller {
 
 let controller: Controller | null = null;
 
+// The session surfaces that watch, whether or not the store is connected yet (a child's effect runs before the app's)
+const watches = new Set<{ closed: boolean }>();
+
 /** What the page and its host ask of the store; nothing is read before `connectTaskBoard`. */
 export const taskBoard = {
   /** The board's page and the task it shows, or null when it is closed. */
   show: (place: { task: string | null } | null): void => controller?.show(place),
+  /** A session's surface draws from `open`, and with `closed` from `titles`: both are kept read until the release. */
+  watch: ({ closed = false }: { closed?: boolean } = {}): (() => void) => {
+    const held = { closed };
+    watches.add(held);
+    controller?.watched();
+    return () => void watches.delete(held);
+  },
   /** The Closed tab shows, or no longer does. */
   showClosed: (shown: boolean): void => controller?.showClosed(shown),
   /** An act on the task was answered: its card draws the store's account of it. */
@@ -134,6 +154,12 @@ export const taskBoard = {
   },
 };
 
+// The titles with a read's tasks among them; the same map where it adds and changes none
+function withTitles(titles: ReadonlyMap<string, string>, tasks: readonly BoardTask[]): ReadonlyMap<string, string> {
+  const moved = tasks.filter((task) => titles.get(task.id) !== task.title);
+  return moved.length === 0 ? titles : new Map([...titles, ...moved.map((task) => [task.id, task.title] as const)]);
+}
+
 type Answer<T> = { ok: true; value: T } | { ok: false; trouble: ReadTrouble };
 
 const documentVisible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
@@ -157,6 +183,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   let alive = true;
   let place: { task: string | null } | null = null;
   let closedShown = false;
+  const stale = { board: true, closed: true }; // for the watchers: a read is owed
   let heard = 0; // the state changes heard, so a state read answered after one is not applied over it
   let machinesHeard = 0; // likewise for the machines' states, which say the link's
   const reader = createReader(() => get().live);
@@ -178,6 +205,16 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   const on = () => boardOnOf(get());
   const onScreen = () => linked() && on() && place !== null; // the page's reads may go
 
+  const watching = () => linked() && on() && visible() && watches.size > 0;
+  const mayBoard = () => onScreen() || watching();
+  const watchingClosed = () => watching() && [...watches].some((watch) => watch.closed);
+  const mayClosed = () => (closedShown && onScreen()) || (stale.closed && watchingClosed());
+  // What the watchers are owed; the page, while it is open, reads the snapshot for them
+  const readOwed = () => {
+    if (place === null && stale.board) readBoard();
+    if (stale.closed) readClosed();
+  };
+
   // The interval runs while the page is open on a linked board; a tick reads only while the window is visible
   function tick(): void {
     if (onScreen() && timer === null)
@@ -185,7 +222,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
         if (!visible()) return;
         readBoard();
         // a Closed list not had (the wire's failure, or sminos's word that it could not list) is tried again while its tab shows
-        if (get().closedTrouble !== null || get().closed?.ok === false) readClosed();
+        if (closedShown && (get().closedTrouble !== null || get().closed?.ok === false)) readClosed();
       }, BOARD_SHOWN_MS);
     else if (!onScreen() && timer !== null) {
       clearInterval(timer);
@@ -199,7 +236,8 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     set({ state: next, stateTrouble: null });
     tick();
     if (!next.on) return;
-    if (before !== null && before.on && before.seq === next.seq) return;
+    // The same `seq`: the counts moved with no write (a deferral's day, an asker's end), or a read failed or recovered
+    if (before !== null && before.on && before.seq === next.seq) return place === null && next.why === null ? readOwed() : undefined;
     readBoard();
     readClosed();
   }
@@ -214,23 +252,25 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   }
 
   function readBoard(): void {
-    reader.run(reads.board, onScreen, () => asked(() => client.invoke('taskBoard.board', {})), (answer, mark) => {
+    reader.run(reads.board, mayBoard, () => ((stale.board = false), asked(() => client.invoke('taskBoard.board', {}))), (answer, mark) => {
+      if (!answer.ok || !answer.value.ok) stale.board = true;
       if (!answer.ok) {
         set({ trouble: answer.trouble });
         return readPlaced();
       }
       // perf-under-load M7 (board 951): the same board again keeps the snapshot held, so nothing that reads it re-derives
       const board = sameValue(get().board, answer.value) ? get().board : answer.value;
-      set({ board, trouble: null, marks: { ...get().marks, board: mark } });
+      set({ board, ...(board?.ok && { open: board.board.tasks, titles: withTitles(get().titles, board.board.tasks) }), trouble: null, marks: { ...get().marks, board: mark } });
       readPlaced();
     });
   }
 
   function readClosed(): void {
-    reader.run(reads.closed, () => closedShown && onScreen(), () => asked(() => client.invoke('taskBoard.closed', {})), (answer, mark) => {
+    reader.run(reads.closed, mayClosed, () => ((stale.closed = false), asked(() => client.invoke('taskBoard.closed', {}))), (answer, mark) => {
+      if (!answer.ok || !answer.value.ok) stale.closed = true;
       if (!answer.ok) return set({ closedTrouble: answer.trouble });
       const closed = sameValue(get().closed, answer.value) ? get().closed : answer.value; // M7: as the board's
-      set({ closed, closedTrouble: null, marks: { ...get().marks, closed: mark } });
+      set({ closed, ...(closed?.ok && { titles: withTitles(get().titles, closed.board.tasks) }), closedTrouble: null, marks: { ...get().marks, closed: mark } });
     });
   }
 
@@ -302,6 +342,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
       return tick();
     }
     freshReads();
+    stale.board = stale.closed = true;
     set({ live });
     tick();
     readState();
@@ -313,6 +354,8 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     client.on('taskBoard.changed', (next, { machine }) => {
       if (machine !== client.localMachine) return;
       heard += 1;
+      stale.board = true;
+      stale.closed ||= !watchingClosed(); // a watcher's snapshots see every task before it closes; unwatched, one may open and close unread
       applyState(next);
     }),
     client.on('machines.changed', ({ machines }) => {
@@ -322,6 +365,7 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
     // Shown again: one read of what is on screen, since a hidden window let the interval pass
     (deps.watchVisibility ?? documentVisibility)(() => {
       if (!visible()) return;
+      if (place === null) return readOwed();
       readBoard();
       readClosed();
     }),
@@ -350,11 +394,12 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
   }
 
   controller = {
+    watched: readOwed,
     show(next) {
       const before = place;
       place = next;
       tick();
-      if (next === null) return;
+      if (next === null) return readOwed();
       readView();
       if (before === null) readBoard();
       if (before === null || before.task !== next.task) readPlaced();
@@ -387,5 +432,6 @@ export function connectTaskBoard(client: MawsBridge, deps: TaskBoardDeps = {}): 
 // Tests: the store back to empty, and no connection.
 export function resetTaskBoardStore(): void {
   controller = null;
+  watches.clear();
   useTaskBoard.setState(empty());
 }

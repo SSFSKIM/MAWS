@@ -15,7 +15,7 @@
 // a reply posted after the version stays and a thread made after it shows orphaned.
 // Every launch's userData is its own directory under /tmp; windows are never shown (the e2e quiet mode).
 import { addDocumentSection } from './support/document-sections';
-import { openArtifactInPanel, openArtifactReplicaInPanel, pinSurfaceForSessions } from './support/shell';
+import { mainTab, openArtifactInPanel, openArtifactReplicaInPanel } from './support/shell';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { withNativeClipboard } from './support/clipboard';
@@ -73,22 +73,17 @@ async function openInMain(page: Page, title: string): Promise<{ id: string; main
   return { id: artifact.id, main };
 }
 
-// Select the session that receives the artifact's panel surface; openInPanel pins the real record after transfer.
+// The session whose space the document is opened in, shown first: what the library opens is a tab of the space shown.
 async function selectPanelSession(page: Page): Promise<void> {
   await (await sidebarRow(page, 'Harness A')).click();
 }
 
-// The document in the pinned Artifacts tool's record view.
+// The document in the right sidebar: its own tab there, or (`retainMain`) a second replica of it, in the Artifacts tool's
+// record view, beside its tab in the main area.
 async function openInPanel(page: Page, artifactId: string, retainMain = false): Promise<Locator> {
-  const panel = page.locator('[data-region="panel"]');
-  if (retainMain) await openArtifactReplicaInPanel(page, artifactId);
-  else {
-    await openArtifactInPanel(page, artifactId);
-    await pinSurfaceForSessions(page, 'Artifacts');
-  }
-  const record = panel.locator(`[data-artifact-record="${artifactId}"]`);
-  await expect(record.locator('.ds-doc .ProseMirror')).toBeVisible({ timeout: 15_000 });
-  return record;
+  const beside = await (retainMain ? openArtifactReplicaInPanel(page, artifactId) : openArtifactInPanel(page, artifactId));
+  await expect(beside.locator('.ds-doc .ProseMirror')).toBeVisible({ timeout: 15_000 });
+  return beside;
 }
 
 // The durability barrier: the replica behind the editor under `scope` has nothing the host has not acknowledged (the
@@ -129,7 +124,7 @@ test('WR #12: the floating session reserves document space when wide and overlay
   await selectPanelSession(page);
   const { id } = await openInMain(page, 'Reading beside a conversation');
   const record = await openInPanel(page, id, true);
-  await (await sidebarRow(page, 'Harness A')).click();
+  await mainTab(page, /^Harness A/).click();
   const panel = page.locator('[data-region="panel"]');
   await panel.getByRole('button', { name: 'Float conversation over surface' }).click();
   const card = panel.getByRole('region', { name: 'Session card' });
@@ -667,11 +662,11 @@ test('UX wave U10b (A3): the web-page export draws each block, its height, left 
 // ---- M9: comments through the real pasteboard and a real drag, and restore with conversations ------------------------
 // (docs/doperpowers/plans/2026-10-12-p3-b-documents.md, M9; Acceptance 3's clipboard and drag-move, Acceptance 4's
 // restore.) A comment is offered while the main area shows a session (its card's Side thread and Send to main go
-// there), so these cases open the document in the pinned Artifacts tool beside session A of the panel scenario. A new
+// there), so these cases open the document in the right sidebar, beside the chat of session A of the panel scenario. A new
 // thread whose card closes with nothing sent in it is withdrawn, so each comment is kept the owner's way that needs no
 // session to answer: Resolve on the card (kept on purpose), then Reopen from the Comments rail.
 
-// The document in the panel's Artifacts tool beside session A, typed into: one paragraph per line.
+// The document in the right sidebar beside session A, typed into: one paragraph per line.
 async function openBesideSession(page: Page, title: string, lines: string[]): Promise<{ id: string; record: Locator; text: Locator }> {
   await selectPanelSession(page); // the main area shows Harness A
   const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind: 'document', title });
@@ -1114,7 +1109,7 @@ test('suggestions keep the base untouched until Accept, credit the agent, and Re
 
 // docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, M8. A live parent on C3's replay transport (the library's
 // session case, support/library-session.ts: its first turn, then the turn the comment opens), the owner's document in
-// the pinned Artifacts surface beside it. The open-comment count does not move for a card opened and closed unsent, and
+// the right sidebar beside it. The open-comment count does not move for a card opened and closed unsent, and
 // rises by one once the comment is sent; the card's place then says where it went. Beside its own session the card
 // names no session (decision 16: "Session: <title>" only when the receiving session is not the one the main area shows;
 // e2e/document-standalone.spec.ts shows the line for a document in a tab of its own).
@@ -1133,11 +1128,8 @@ test('UX wave U5a: a document’s count ignores a card opened and closed unsent 
   try {
     const { page, maws, parent } = c;
     const { artifact } = value(await invoke(page, 'artifacts.create', { kind: 'document', title: 'Launch notes' }));
-    await openArtifactInPanel(page, artifact.id);
-    await pinSurfaceForSessions(page, 'Artifacts');
-    await (await sidebarRow(page, { appSessionId: parent as never })).click(); // the main area on the parent, the document beside it
+    const record = await openArtifactInPanel(page, artifact.id); // the main area on the parent, the document beside it
     const panel = page.locator('[data-region="panel"]');
-    const record = panel.locator(`[data-artifact-record="${artifact.id}"]`);
     const text = record.locator('.ds-doc .ProseMirror');
     await expect(text).toBeVisible({ timeout: 15_000 });
     await text.click();

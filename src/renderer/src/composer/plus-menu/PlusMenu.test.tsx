@@ -2,7 +2,7 @@
 // read "In this chat…" and "Manage…" (C18), and a submenu with no rows says so in a few words: "No plugins" (C19),
 // "No connectors" (P578), "Session not running" (P579).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,9 +35,8 @@ async function openSubmenu(name: 'Connectors' | 'Plugins') {
   await user.click(screen.getByRole('button', { name: 'Add files, photos or commands' }));
   act(() => screen.getByRole('menuitem', { name }).focus());
   await user.keyboard('{ArrowRight}');
-  await screen.findByRole('menuitem', { name: /^In this chat…/ });
-  const items = screen.getAllByRole('menuitem').map((item) => item.textContent);
-  return items.slice(items.indexOf('Plugins›') + 1); // the submenu's rows, after the main menu's
+  const chat = await screen.findByRole('menuitem', { name: /^In this chat…/ });
+  return within(chat.closest<HTMLElement>('[role="menu"]')!).getAllByRole('menuitem').map((item) => item.textContent);
 }
 
 beforeEach(() => {
@@ -146,8 +145,12 @@ describe('the "+" menu’s Tools submenu', () => {
 
   it('is drawn after Plugins, with the four groups checked as the set says and the question tool as a radio group', async () => {
     const user = await openTools(binding({ ...FULL_MAWS_TOOL_SET, auxiliary: false, question: 'engine' }));
-    const rows = screen.getAllByRole('menuitem').map((item) => item.getAttribute('aria-label') ?? item.textContent);
-    expect(rows.slice(-3)).toEqual(['Connectors›', 'Plugins›', 'Tools›']);
+    const rows = screen.getAllByRole('menuitem');
+    expect(rows.filter((item) => item.getAttribute('aria-haspopup') === 'menu').map((item) => item.textContent)).toEqual(['Connectors', 'Plugins', 'Tools']);
+    for (const item of rows) {
+      expect(item.querySelector('svg[aria-hidden="true"]'), `${item.textContent} has a decorative icon`).not.toBeNull();
+      expect(screen.getByRole('menuitem', { name: item.textContent! })).toBe(item);
+    }
     await enterTools(user);
     const checks = screen.getAllByRole('menuitemcheckbox');
     expect(checks.map((item) => [item.getAttribute('aria-label'), item.getAttribute('aria-checked')])).toEqual([

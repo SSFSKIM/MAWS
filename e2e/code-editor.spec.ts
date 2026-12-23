@@ -14,7 +14,7 @@ import { CONFLICT_BLOCK, MERGE_LINES } from './support/code-scratch';
 import { expectDrawnWhole, expectDrawnWholeAtBothWidths } from './support/editor-notice';
 import { REPO_ROOT, test } from './support/launch';
 import { MEASURED_WAIT_MS } from './support/latency';
-import { hideSurface, openSettings, openSurface, settingsDialog, surface } from './support/shell';
+import { openSettings, openSurface, settingsDialog, surface } from './support/shell';
 import { activeElementOf, expectNoSessionBar, findBar, findField, focusWindowPage, listOffset, pickTranscriptRow, pressTranscriptKey, tintsSeen, watchTints, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
 import { NEEDLE, withFindSession, type FindSession } from './support/find-session'; // UX wave U3b, landing 2 (M11)
 import { sidebarRow } from './support/sidebar'; // UX wave U3b, landing 2 (M11)
@@ -226,12 +226,13 @@ test.describe('the editor in stub mode over a scratch repository', () => {
       const resize = (next: number) => p.maws.app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setSize(w, h), [next, height] as const);
       // Files otherwise takes 60 % of the room (and becomes a sheet below 700 px). UX wave U6b-1: the file is beside the
       // chat, so it is moved to the main area first, from its bar, in the merge view as it is (a move asks nothing and
-      // keeps the entry); then the side column is hidden from its strip (if a tab is left there); at 600 px the sidebar
-      // yields and the real viewer fills main.
+      // keeps the entry), its folder's tree going with it (session tabs, 2026-12-22, Binding 1), which is folded; at 600 px
+      // the sidebar yields and the real viewer fills main.
       await viewer.locator('[data-move-to-main]').click();
       await expect(p.page.locator('[data-region="main"]').locator(`[data-file-viewer][data-path="${p.scratch.path(APP)}"]`), 'the file in the main area').toBeVisible();
       await expect(viewer, 'still in the merge view').toHaveAttribute('data-theirs', 'merge');
-      await hideSurface(p.page, 'Files');
+      await p.page.locator('[data-region="main"] [data-files-tree-toggle]').click();
+      await expect(p.page.locator('[data-region="main"] [data-files-tree]')).toHaveCount(0);
       await resize(600);
       await expect.poll(async () => Math.abs((await viewer.boundingBox())!.width - 600), { message: 'the viewer about 600 px wide' }).toBeLessThan(40);
       const name = viewer.locator('[data-path-name]');
@@ -240,7 +241,6 @@ test.describe('the editor in stub mode over a scratch repository', () => {
       expect(shown.width, 'the basename drawn whole').toBeGreaterThanOrEqual(shown.needed - 0.5);
       expect(shown.right, 'inside the bar').toBeLessThanOrEqual(shown.bar);
       await resize(width);
-      await openSurface(p.page, 'Files');
 
       // The first chunk is the typed line, which the disk lacks: Take theirs drops it; the rest stays mine.
       await chunks.first().getByRole('button', { name: 'Take theirs' }).click();

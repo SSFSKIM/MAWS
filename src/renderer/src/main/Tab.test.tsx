@@ -1,27 +1,28 @@
-// P3-F wave S (F16, obs 7a): an artifact main tab's context menu moves the artifact into the panel ("Show in panel"),
-// the mirror of the panel record's "Move to tab": the tab closes, then the Artifacts tool shows the artifact in the panel
-// beside the most recently active chat in the loaded artifact's project (an unprojected artifact, the strip's; U13a).
-// Without an open project chat, the item is disabled and says why, even with a pinned Artifacts tab. P4-B3: through
-// the transfer's move (shell/transfer.ts),
-// which carries the editor's state, so the tab's own guard is not asked.
+// A tab of the main area's row: its menu (session tabs, 2026-12-22), its label, its marks and its tips. The menu moves any tab
+// to the right sidebar as it is (Binding 1): the same tab, its editor and its guard with it, nothing closed on the way.
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { LAYOUT_DEFAULTS, tabId, type Strip, type TabRef } from '@shared/ipc/schema/layout';
 import { resetSlots } from '../app/slots';
 import type { LibraryRow } from '@shared/ipc/schema/library';
-import { library, libraryRow, resetLibrary } from '../library/store';
-import { TRANSFER_COPY } from '../tools/artifacts/copy';
-import { registerEditorHost } from '../panel/editor-host';
+import { registerCloseGuard } from '../keymap/actions-runtime';
+import { resetLibrary } from '../library/store';
+import { SPACE_COPY } from '../shell/copy';
+import { showing as spaceShowing } from '../test-support/spaces';
+import { COPY } from '../panel/copy';
+import { editorHostOf, registerEditorHost } from '../panel/editor-host';
 import { instanceOf, panelHost, registerPanelTool } from '../panel/host';
 import { useLayout } from '../stores/layout';
 import { allTabs } from '../stores/layout-model';
 import { fail, installFakeMain, ok } from '../test-support/code';
-import { A, panelOf, resetPanelStores, sessionTab } from '../test-support/panel';
+import { A, B, panelOf, probeTool, ref, resetPanelStores, sessionTab } from '../test-support/panel';
 import { ARTIFACTS_TOOL_ID, artifactsTool, type ArtifactsHandle } from '../tools/artifacts/ArtifactsTool';
 import { MainArea } from './MainArea';
-import { SHOW_IN_PANEL_COPY, Tab, useTabLabel } from './Tab';
+import { Tab } from './Tab';
+import { useTabLabel } from './tab-label';
 import { accessibleDescription } from '../test-support/accessible-text';
+import { tabFocusSettled } from '../test-support/tab-focus';
 import { hover, unhover } from '../test-support/pointing'; // board 939
 import type { SessionRecord } from '@shared/graph/session';
 import { digest, record, remoteRow } from '../../../../test/support/builders';
@@ -41,15 +42,18 @@ const offs: (() => void)[] = [];
 const metadata: LibraryRow = { id: DECK, kind: 'presentation', title: 'Launch deck', createdBy: { kind: 'human' }, createdAt: 0, updatedAt: 0, lastViewedAt: null, pinned: false, agentEditsAsSuggestions: false, revision: 1, lastEditor: { kind: 'human' }, lastEditedAt: 0, sessions: [] };
 
 const showing = (...tabs: TabRef[]): Strip => ({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs, activeTabId: ARTIFACT.id }] });
+const show = (strip: Strip) => useLayout.setState(spaceShowing(strip));
 const artifactTabOpen = () => allTabs(useLayout.getState().main).some((t) => t.id === ARTIFACT.id);
 const viewOf = (id: string | undefined) => (id ? (instanceOf(id)?.state as ArtifactsHandle | undefined)?.snapshot().view : undefined);
 
-async function menuItem(): Promise<HTMLElement> {
-  await waitFor(() => expect(libraryRow(library.getState(), DECK, TEST_MACHINE).value).toEqual(metadata));
-  fireEvent.contextMenu(document.querySelector<HTMLElement>(`[data-tab-id="${ARTIFACT.id}"]`)!);
-  const menu = await screen.findByRole('menu');
-  return within(menu).getByRole('menuitem', { name: SHOW_IN_PANEL_COPY.label });
+const tabOf = (id: string) => document.querySelector<HTMLElement>(`[data-tab-id="${id}"]`)!;
+async function menuOf(id: string): Promise<HTMLElement> {
+  fireEvent.contextMenu(tabOf(id));
+  return screen.findByRole('menu');
 }
+const labels = (menu: HTMLElement) => within(menu).getAllByRole('menuitem').map((item) => item.getAttribute('aria-label') ?? item.textContent);
+const itemOf = (menu: HTMLElement, name: string) => within(menu).getByRole('menuitem', { name });
+const reasonOf = (item: HTMLElement) => document.getElementById(item.getAttribute('aria-describedby') ?? '')?.textContent;
 
 beforeEach(() => {
   resetPanelStores();
@@ -63,108 +67,153 @@ beforeEach(() => {
   });
   offs.push(registerPanelTool(artifactsTool));
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await tabFocusSettled();
   resetSlots();
   offs.splice(0).forEach((off) => off());
 });
 
-describe('Show in panel on an artifact tab', () => {
-  it('moves the artifact into the panel of the session the pane shows next: the tab closes, the record shows', async () => {
-    useLayout.setState({ main: showing(sessionTab(A), ARTIFACT) });
+describe('a main tab’s menu moves it to the right sidebar', () => {
+  it('moves an artifact’s tab: gone from the main area, the same tab in view in the sidebar of its space', async () => {
+    show(showing(sessionTab(A), ARTIFACT));
     render(<MainArea />);
-    fireEvent.click(await menuItem());
-    await waitFor(() => expect(artifactTabOpen()).toBe(false));
-    const own = panelOf(A);
-    expect(own?.tabs.map((t) => t.toolId)).toEqual([ARTIFACTS_TOOL_ID]);
-    expect(own?.activeTabId).toBe(own?.tabs[0]?.id);
-    expect(viewOf(own?.tabs[0]?.id)).toEqual({ kind: 'record', artifactId: DECK, machine: TEST_MACHINE });
+    fireEvent.click(itemOf(await menuOf(ARTIFACT.id), SPACE_COPY.toSide));
+    expect(artifactTabOpen()).toBe(false);
+    expect(panelOf(A)?.tabs.map((t) => t.id)).toEqual([ARTIFACT.id]);
+    expect(panelOf(A)?.activeTabId).toBe(ARTIFACT.id);
+    expect(useLayout.getState().regions.panel.collapsed).toBe(false);
   });
 
-  it('with no project session, stays disabled even with a pinned Artifacts tab', async () => {
-    let pinned = '';
-    act(() => void (pinned = panelHost.addTool(ARTIFACTS_TOOL_ID, { appSessionId: null, pin: true })));
-    useLayout.setState({ main: showing(ARTIFACT) });
+  it('with no session shown, in the home space, while something stays in its main area', async () => {
+    show(showing(ARTIFACT));
     render(<MainArea />);
-    const item = await menuItem();
-    expect(item.getAttribute('aria-disabled')).toBe('true');
-    expect(item.getAttribute('title')).toBeNull(); // the word cut (N94): the reason is the item's description and note
-    expect(document.getElementById(item.getAttribute('aria-describedby')!)?.textContent).toBe(TRANSFER_COPY.noProjectSession);
-    fireEvent.click(item);
-    await act(async () => {});
-    expect(artifactTabOpen()).toBe(true);
-    expect(viewOf(pinned)).toEqual({ kind: 'list' });
-  });
-
-  it('with no session to show it beside and no pinned Artifacts tab, is disabled and says why', async () => {
-    useLayout.setState({ main: showing(ARTIFACT) });
-    render(<MainArea />);
-    const item = await menuItem();
-    expect(item.getAttribute('aria-disabled')).toBe('true');
-    expect(item.getAttribute('title')).toBeNull(); // the word cut (N94): the reason is the item's description and note
-    expect(document.getElementById(item.getAttribute('aria-describedby')!)?.textContent).toBe(TRANSFER_COPY.noProjectSession);
-    fireEvent.click(item);
-    await act(async () => {});
-    expect(artifactTabOpen()).toBe(true);
+    const alone = await menuOf(ARTIFACT.id);
+    expect(reasonOf(itemOf(alone, SPACE_COPY.toSide))).toBe(SPACE_COPY.alone);
+    fireEvent.keyDown(alone, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
+    fireEvent.click(itemOf(await menuOf(ARTIFACT.id), SPACE_COPY.toSide));
+    expect(artifactTabOpen()).toBe(false);
+    expect(useLayout.getState().panelHome.map((t) => t.id)).toEqual([ARTIFACT.id]);
     expect(useLayout.getState().panelBySession.size).toBe(0);
   });
 
-  // P4-B3 (its Decision Log 19): the editor's state goes with the artifact (the transfer's hand-off), so nothing can be
-  // lost and the tab's own guard is not asked.
-  it('moves without asking the tab’s own guard', async () => {
-    useLayout.setState({ main: showing(sessionTab(A), ARTIFACT) });
+  it('is greyed with its reason on a chat with nothing beside it, and moves nothing', async () => {
+    show({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [sessionTab(A)], activeTabId: sessionTab(A).id }] });
+    render(<MainArea />);
+    const item = itemOf(await menuOf(sessionTab(A).id), SPACE_COPY.toSide);
+    expect(item.getAttribute('aria-disabled')).toBe('true');
+    expect(item.getAttribute('title')).toBeNull(); // the word cut (N94): the reason is the item's description and note
+    expect(reasonOf(item)).toBe(SPACE_COPY.alone);
+    fireEvent.click(item);
+    expect(allTabs(useLayout.getState().main).map((t) => t.id)).toEqual([sessionTab(A).id]);
+  });
+
+  it('moves the chat once something stands beside it, which stays in the main area', async () => {
+    show(showing(sessionTab(A), ARTIFACT));
+    render(<MainArea />);
+    fireEvent.click(itemOf(await menuOf(sessionTab(A).id), SPACE_COPY.toSide));
+    expect(allTabs(useLayout.getState().main).map((t) => t.id)).toEqual([ARTIFACT.id]);
+    expect(panelOf(A)?.tabs.map((t) => t.id)).toEqual([sessionTab(A).id]);
+  });
+
+  // P4-B3 (its Decision Log 19): the editor goes with the tab, so nothing can be lost and its guard is not asked
+  it('asks no guard, keeps the editor’s registration and leaves no entry for Reopen closed tab', async () => {
+    show(showing(sessionTab(A), ARTIFACT));
     const closeGuard = vi.fn(async () => false);
-    act(() => void registerEditorHost({ surface: 'main', tabId: ARTIFACT.id }, { title: 'Deck', closeGuard }));
+    offs.push(registerCloseGuard('artifact', closeGuard));
+    const scope = { surface: 'main', space: A, tabId: ARTIFACT.id } as const;
     render(<MainArea />);
-    fireEvent.click(await menuItem());
-    await waitFor(() => expect(artifactTabOpen()).toBe(false));
+    await waitFor(() => expect(editorHostOf(scope)?.title).toBe(metadata.title)); // the artifact's body registers it
+    fireEvent.click(itemOf(await menuOf(ARTIFACT.id), SPACE_COPY.toSide));
+    expect(artifactTabOpen()).toBe(false);
     expect(closeGuard).not.toHaveBeenCalled();
-    expect(viewOf(panelOf(A)?.tabs[0]?.id)).toEqual({ kind: 'record', artifactId: DECK, machine: TEST_MACHINE });
+    expect(editorHostOf(scope)?.title).toBe(metadata.title);
+    expect(useLayout.getState().main.closedTabs).toEqual([]);
   });
 
-  // P3-F wave S (F16 review): the Artifacts tab the artifact lands in may show another one, whose guard can keep it. That
-  // guard is asked before the tab lets go, once, so a refusal leaves the artifact where it was, never nowhere.
-  describe('when the panel’s Artifacts tab shows another artifact', () => {
-    let asks = 0;
-    let allow = false;
-    let dest = '';
-    beforeEach(() => {
-      asks = 0;
-      useLayout.setState({ main: showing(sessionTab(A), ARTIFACT) });
-      act(() => void (dest = panelHost.addTool(ARTIFACTS_TOOL_ID, { appSessionId: A, params: { target: 'other-1', machine: TEST_MACHINE }, activate: false })));
-      const closeGuard = async () => {
-        asks += 1;
-        return allow;
-      };
-      act(() => void registerEditorHost({ surface: 'panel', tabId: dest }, { title: 'Other', closeGuard }));
-    });
-
-    it('its guard keeping it leaves the main tab open and that record in place', async () => {
-      allow = false;
-      render(<MainArea />);
-      fireEvent.click(await menuItem());
-      await act(async () => {});
-      expect(artifactTabOpen()).toBe(true);
-      expect(viewOf(dest)).toEqual({ kind: 'record', artifactId: 'other-1', machine: TEST_MACHINE });
-      expect(asks).toBe(1);
-    });
-
-    it('its guard letting go is asked once, and the artifact lands', async () => {
-      allow = true;
-      render(<MainArea />);
-      fireEvent.click(await menuItem());
-      await waitFor(() => expect(artifactTabOpen()).toBe(false));
-      expect(viewOf(dest)).toEqual({ kind: 'record', artifactId: DECK, machine: TEST_MACHINE });
-      expect(asks).toBe(1);
-    });
-  });
-
-  it('is offered on artifact tabs only', async () => {
-    useLayout.setState({ main: showing(sessionTab(A), ARTIFACT) });
+  it('leaves the Artifacts tool beside it alone: what it shows stays, and its guard is not asked', async () => {
+    const closeGuard = vi.fn(async () => false);
+    show(showing(sessionTab(A), ARTIFACT));
+    let tool = '';
+    act(() => void (tool = panelHost.addTool(ARTIFACTS_TOOL_ID, { appSessionId: A, params: { target: 'other-1', machine: TEST_MACHINE }, activate: false })));
+    act(() => void registerEditorHost({ surface: 'panel', tabId: tool }, { title: 'Other', closeGuard }));
     render(<MainArea />);
-    fireEvent.contextMenu(document.querySelector<HTMLElement>(`[data-tab-id="${sessionTab(A).id}"]`)!);
-    const menu = await screen.findByRole('menu');
-    expect(within(menu).queryByRole('menuitem', { name: SHOW_IN_PANEL_COPY.label })).toBeNull();
+    fireEvent.click(itemOf(await menuOf(ARTIFACT.id), SPACE_COPY.toSide));
+    expect(panelOf(A)?.tabs.map((t) => t.id)).toEqual([tool, ARTIFACT.id]);
+    expect(viewOf(tool)).toEqual({ kind: 'record', artifactId: 'other-1', machine: TEST_MACHINE });
+    expect(closeGuard).not.toHaveBeenCalled();
+  });
+});
+
+describe('the rest of a main tab’s menu', () => {
+  it('offers a tool "Show in every session", which pins it where it stands, and "Keep only in this session" after', async () => {
+    const { tool } = probeTool('probe');
+    offs.push(registerPanelTool(tool));
+    show(showing(sessionTab(A)));
+    let id = '';
+    act(() => void (id = panelHost.addTool('probe', { appSessionId: A, at: { place: 'main' } })));
+    render(<MainArea />);
+    let menu = await menuOf(id);
+    expect(labels(menu)).toEqual([SPACE_COPY.toSide, 'Move to other pane', SPACE_COPY.everywhere, SPACE_COPY.close, 'Close other tabs', 'Close tabs to the right']);
+    fireEvent.click(itemOf(menu, SPACE_COPY.everywhere));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(useLayout.getState().mainPins).toEqual([ref(id, true)]);
+    expect(within(tabOf(id)).getByRole('img', { name: 'Pinned' })).toBeTruthy();
+    expect(accessibleDescription(tabOf(id)), 'what the pin means').toBe(COPY.pinnedTip);
+    act(() => useLayout.getState().goTo(B));
+    expect(tabOf(id), 'in every session’s main area').toBeTruthy();
+    menu = await menuOf(id);
+    fireEvent.click(itemOf(menu, SPACE_COPY.onlyHere));
+    expect(useLayout.getState().mainPins).toEqual([]);
+    act(() => useLayout.getState().goTo(A));
+    expect(tabOf(id)).toBeNull();
+  });
+
+  // The pin of a main tab is no menu entry any more ("Show in every session" is a tool's); one a tab has from before keeps it in front
+  it('keeps a tab pinned before session tabs at the front of the row, and unpins it', async () => {
+    show(showing(sessionTab(A), ARTIFACT));
+    act(() => useLayout.getState().togglePinned(ARTIFACT.id));
+    render(<MainArea />);
+    expect(allTabs(useLayout.getState().main).map((t) => t.id)).toEqual([ARTIFACT.id, sessionTab(A).id]);
+    expect(accessibleDescription(tabOf(ARTIFACT.id)), 'what the pin means').toBe(COPY.pinnedFirst);
+    fireEvent.click(itemOf(await menuOf(ARTIFACT.id), 'Unpin tab'));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(within(tabOf(ARTIFACT.id)).queryByRole('img', { name: 'Pinned' })).toBeNull();
+    expect(labels(await menuOf(ARTIFACT.id))).not.toContain('Unpin tab');
+  });
+
+  it('closes the others of the space it was asked in, and stops when another session is shown before it is through', async () => {
+    let answer!: (allowed: boolean) => void;
+    const { tool, probe } = probeTool('probe', { beforeClose: () => new Promise<boolean>((resolve) => (answer = resolve)) });
+    offs.push(registerPanelTool(tool));
+    show(showing(sessionTab(A), ARTIFACT));
+    act(() => useLayout.getState().goTo(B));
+    act(() => useLayout.getState().openTab(ARTIFACT));
+    act(() => useLayout.getState().goTo(A));
+    act(() => void panelHost.addTool('probe', { appSessionId: A, at: { place: 'main', index: 1 }, activate: false }));
+    render(<MainArea />);
+    fireEvent.click(itemOf(await menuOf(sessionTab(A).id), 'Close other tabs')); // the tool first, whose answer is waited for
+    act(() => useLayout.getState().goTo(B));
+    await act(async () => answer(true));
+    const { main, spaces } = useLayout.getState();
+    expect(allTabs(main).map((t) => t.id), 'B’s own tab of the same artifact').toContain(ARTIFACT.id);
+    expect(allTabs(spaces.get(A)!.main).map((t) => t.id)).toEqual([sessionTab(A).id, ARTIFACT.id]);
+    expect(probe.disposed).toHaveLength(1);
+  });
+
+  it('refuses to close the session’s own chat, and offers a guest the way to its own space', async () => {
+    show(showing(sessionTab(A), ARTIFACT));
+    act(() => useLayout.getState().openSession(B, { here: true }));
+    render(<MainArea />);
+    const own = await menuOf(sessionTab(A).id);
+    expect(labels(own)).not.toContain(SPACE_COPY.goTo);
+    expect(reasonOf(itemOf(own, SPACE_COPY.close))).toBe(SPACE_COPY.chatStays);
+    fireEvent.keyDown(own, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    fireEvent.click(itemOf(await menuOf(sessionTab(B).id), SPACE_COPY.goTo));
+    expect(useLayout.getState().shown).toBe(B);
   });
 });
 
@@ -336,7 +385,7 @@ describe('a file tab’s tooltip (U6e)', () => {
     expect(session.getAttribute('title')).toBeNull();
     expect(session.querySelector('[title]')?.getAttribute('title')).toBe(session.getAttribute('aria-label'));
     cleanup();
-    render(<Tab tab={{ ...sessionTab(A), pinned: true }} pane={0} domId="t-pinned" active stop onKeyDown={() => {}} />);
+    render(<Tab tab={{ ...sessionTab(B), pinned: true }} pane={0} domId="t-pinned" active stop onKeyDown={() => {}} />);
     const pinned = document.getElementById('t-pinned')!;
     expect(screen.getByRole('img', { name: 'Pinned' }).closest('[title]')).toBeNull();
     expect(within(pinned).getByRole('button', { name: /^Close / }).closest('[title]')).toBeNull();

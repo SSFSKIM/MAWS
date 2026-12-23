@@ -43,7 +43,7 @@ import { SHEET_WORDS } from '../src/renderer/src/sheet/copy';
 import { SHEET_ROW } from '../src/renderer/src/transcript/model/copy';
 import { questionSentence } from '../src/shared/sheet/words';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { asTheRigDraws, cardOf, closeNotices, needsYouRow, openLookSession, openSheetAt, rowHeads, rowLines, sheetRows, sheetTool } from './support/sheet-look';
+import { asTheRigDraws, cardOf, closeNotices, sheetWaitingRow, openLookSession, openSheetAt, rowHeads, rowLines, sheetRows, sheetTool } from './support/sheet-look';
 import type { ModelStub } from './support/model-stub';
 import { sidebarRow } from './support/sidebar';
 import {
@@ -367,7 +367,7 @@ if (C9 === null) test('the question sheet live: a terminal session asks on its s
       const windows = [page(), second];
       const sheets: Locator[] = [];
       for (const [n, window] of windows.entries()) {
-        await (await needsYouRow(window, appId)).click({ timeout: 30_000 });
+        await (await sheetWaitingRow(window, appId)).click({ timeout: 30_000 });
         await expect(cardOf(window, id!)).toBeVisible({ timeout: 15_000 });
         await cardOf(window, id!).getByRole('radio', { name: labels[n]!, exact: true }).click();
         sheets.push(sheetTool(window));

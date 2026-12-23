@@ -21,7 +21,7 @@ import { useAttention } from '../stores/attention';
 import { useHubAccess, type HubAccess } from '../stores/hub-access';
 import { useLayout } from '../stores/layout';
 import { allTabs } from '../stores/layout-model';
-import { fillStores, resetShellStores } from '../test-support/shell-stores';
+import { fillStores, openInSidebar, resetShellStores } from '../test-support/shell-stores';
 import { accessibleDescription } from '../test-support/accessible-text';
 import { resetAskSheets } from '../tools/maws/ask/store';
 import { ChannelView } from './ChannelView';
@@ -532,6 +532,7 @@ describe('Channel in the project’s menu', () => {
   it('shows only for a project whose sminos id is known, and opens one tab per project, titled for it', async () => {
     install();
     fillStores({ projects: [MAWS, LOOSE], sessions: [], digests: [], engine: [], attention: [], timeline: [] });
+    openInSidebar(null);
     render(<Sidebar />);
     expect(within(await menuFor('loose')).queryByRole('menuitem', { name: 'Channel' })).toBeNull();
     await userEvent.keyboard('{Escape}');

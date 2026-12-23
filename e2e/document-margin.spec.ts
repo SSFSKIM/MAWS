@@ -1,13 +1,13 @@
 // The margin in the product (P4-B1; the P4 spec §2 item 1 and §5 B1's "a margin case added to e2e:document-app: an agent
 // reply growing a card while the owner types"; docs/doperpowers/plans/2026-10-20-p4-b1-margin-comments.md M5). `pnpm
-// e2e:document-app`, the product build, MAWS_HARNESS=0, the window at 1600 × 900 and the document in the panel's
-// pinned Artifacts tool, maximized, so its body reaches the margin's cards tier while the main area shows the session
+// e2e:document-app`, the product build, MAWS_HARNESS=0, the window at 1600 × 900 and the document in a tab of
+// the right sidebar, maximized, so its body reaches the margin's cards tier while the main area shows the session
 // its comments go to (an `artifact` main tab alone has no session to comment to without an engine), and the host seam
 // (`documents/kinds/document-perf.ts`, MAWS_DOCUMENT_PERF=1) running the real `artifact_reply` as an agent session. The owner's two threads are cards beside their passages; the agent's reply grows
 // the first card while the owner types in the paragraph above, the second card is pushed down, the active thread
 // stays the owner's, and the typed text lands whole; the view states and the panel's round trip are read on the same
 // document. No engine runs; the profile is the case's own directory under /tmp.
-import { openArtifactInPanel, pinSurfaceForSessions } from './support/shell';
+import { openArtifactInPanel } from './support/shell';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -56,18 +56,16 @@ async function start(): Promise<{ page: Page; seam: PerfSeam }> {
   return { page, seam };
 }
 
-// Select Harness A so the record's panel surface has a session for comments.
+// Harness A shown: the document's tab stands in its space, and its comments have a session.
 async function selectPanelSession(page: Page): Promise<void> {
   await (await sidebarRow(page, 'Harness A')).click();
 }
 
-// The owner's document in the pinned Artifacts tool's record view, the panel maximized (the margin's cards tier).
+// The owner's document as a tab of the right sidebar, the panel maximized (the margin's cards tier).
 async function openInPanel(page: Page, title: string): Promise<{ id: string; main: Locator }> {
   const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind: 'document', title });
   const panel = page.locator('[data-region="panel"]');
-  await openArtifactInPanel(page, artifact.id);
-  await pinSurfaceForSessions(page, 'Artifacts');
-  const record = panel.locator(`[data-artifact-record="${artifact.id}"]`);
+  const record = await openArtifactInPanel(page, artifact.id);
   await expect(record.locator('.ds-doc .ProseMirror[data-editor="live"]')).toBeVisible({ timeout: 15_000 });
   await panel.getByRole('button', { name: 'Expand surface' }).click();
   await expect.poll(async () => (await record.locator('.doc-editor-body').boundingBox())!.width, { message: 'the panel maximized' }).toBeGreaterThan(1200);

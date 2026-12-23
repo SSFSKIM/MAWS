@@ -69,9 +69,10 @@ for (const derivation of [whole, relaunch, widened]) derivation.catch(() => {});
 
 test("this tree: beside the macOS lane's other groups, default runs its own specs", async () => {
   const { specs, total } = await whole;
-  assert.equal(total, 93);
+  assert.equal(total, 97);
   assert.deepEqual(specs, [
     'e2e/agent-tools-live.spec.ts',
+    'e2e/attention.spec.ts', // the attention sidebar over transcripts and hand-over files
     'e2e/browser-focus.spec.ts', // the UX wave's U6b-3b, G6's native half in the foreground
     'e2e/c12-live.spec.ts',
     'e2e/code-tools-live.spec.ts',
@@ -99,9 +100,11 @@ test("this tree: beside the macOS lane's other groups, default runs its own spec
     'e2e/prestart-engine.spec.ts', // ticket 851 M5, the measured acceptance on the pinned engine
     'e2e/prestart-latency.spec.ts', // ticket 851 M5, the measured regression bound
     'e2e/prestart.spec.ts', // ticket 851 M5, the prestart's scenes
+    'e2e/pulls.spec.ts', // pull requests in the app over a stand-in gh
     'e2e/release-cost.spec.ts', // perf-under-load M16, what a release costs on the pinned engine (e2e:prestart-engine)
     'e2e/remote-latency.spec.ts', // P5 O7 M7, the measured remote bench
     'e2e/resume-picker.spec.ts',
+    'e2e/session-tabs.spec.ts', // tabs that belong to a session
     'e2e/sessions.spec.ts',
     'e2e/shell.spec.ts',
     'e2e/sigusr1.spec.ts',
@@ -122,7 +125,7 @@ test("this tree: a relaunch of default and two groups, DefaultBeside naming the 
 
 test("this tree: the same relaunch without DefaultBeside still widens default by the specs of the groups it leaves out, read from the job's output", async () => {
   const [all, part] = await Promise.all([whole, widened]);
-  assert.match(part.summary, /^#### e2e:default: its own \d+ of the bare set's 93 specs, beside 2 other e2e groups \(/);
+  assert.match(part.summary, /^#### e2e:default: its own \d+ of the bare set's 97 specs, beside 2 other e2e groups \(/);
   assert.deepEqual(all.specs.filter((spec) => !part.specs.includes(spec)), []);
   assert.ok(part.specs.includes('e2e/artifacts-store.spec.ts'), 'e2e:artifacts, absent from the relaunch, leaves its spec to default');
   assert.ok(!part.specs.includes('e2e/side.spec.ts') && !part.specs.includes('e2e/library.spec.ts'));

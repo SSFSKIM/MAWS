@@ -1,11 +1,12 @@
 // The Log tool (C8b execution document, Interfaces *Tools* and *Log paging*; M3): a transient, multi-instance tab over one
 // file the engine reported (a background task's output file, a spilled tool result), read through `fs.readSpill` in
 // pages chained by the answered `length`, at most four pages in the DOM; or, with no path, the "no file reported" state
-// that reads nothing. Never offered from "+", never pinned, never restored: the host prunes restored Log tabs, and a
-// tab restored anyway says so rather than failing. `openLog` keeps one tab per session and path.
+// that reads nothing. Never offered from "+", never pinned, never restored: the host drops every Log tab a restart
+// brings back, and a tab restored anyway (one closed before it, reopened) says so rather than failing. `openLog` keeps one tab per session and path.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { Icon } from '../../../app/IconButton';
+import { Mark } from '../../../ui/Mark';
 import { NamedGlyph } from '../../../ui/glyph';
 import { instanceOf, panelHost } from '../../../panel/host';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
@@ -21,7 +22,7 @@ export interface LogParams {
   title: string;
 }
 
-// The snapshot the body renders. `restored`: a tab layout.json kept despite the host's prune (the host's
+// The snapshot the body renders. `restored`: a tab from before a restart (the host's
 // `PanelToolInit.restored`; an open that gave no params is not one, E11 W-D).
 export interface LogState extends LogPages {
   appSessionId: AppSessionId | null;
@@ -228,10 +229,10 @@ function Pages({ state, snapshot: s }: { state: LogHandle; snapshot: LogState })
 
 export function LogIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <path d="M4 2.5h5.5L12 5v8.5H4z" />
-      <path d="M6 7.5h4M6 10h4" />
-    </Icon>
+    <Mark className={className}>
+      <rect x="3.25" y="2" width="13.5" height="16" rx="2.5" />
+      <path d="M6.8 6.3h6.4M6.8 10h6.4m-6.4 3.7h3.65" />
+    </Mark>
   );
 }
 

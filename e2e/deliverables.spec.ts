@@ -605,7 +605,7 @@ test('the artifact replay: two artifact rows and a refusal, the list and screens
 // P3-L M6b: the tab's case after its record is deleted (the restored tab showing the session's list headed by "No
 // deliverable … in this session") was the Deliverables tool's alone and is gone with it; an `artifact` tab's Gone notice
 // is M3's (ArtifactTab's units).
-test('the Artifacts tool: groups newest first, Back to the list’s scroll, the version switcher, Move to tab, the tab across a reload', async () => {
+test('the Artifacts tool: groups newest first, Back to the list’s scroll, the version switcher, Open in its own tab, the tab across a reload', async () => {
   await scene({ titles: ['E2: the tool'] }, async (s) => {
     const [id] = s.ids;
     const userData = s.maws.userData;
@@ -666,12 +666,12 @@ test('the Artifacts tool: groups newest first, Back to the list’s scroll, the 
     await expect.poll(() => s.page.frames().some((f) => f.url() === v2), { message: 'the v2 frame is gone' }).toBe(false);
     await shoot(s, 'versions');
 
-    // Move to tab (P4-B3: it was "Open in tab"): the same viewer as a main tab, its state carried with it (the version
-    // the switcher shows comes across; the reload below starts it afresh on the latest)
-    await s.panel.getByRole('button', { name: 'Move to tab' }).click();
+    // Open in its own tab: the same viewer as a main tab, its state carried with it (the version the switcher shows comes
+    // across; the reload below starts it afresh on the latest)
+    await s.panel.getByRole('button', { name: 'Open in its own tab', exact: true }).click();
     const tab = s.page.locator('[data-region="main"] [data-artifact-tab]');
     await expect(viewerOf(tab)).toHaveAttribute('data-artifact-viewer', artifact.id);
-    await expect(tab.getByRole('button', { name: 'Move to tab' })).toHaveCount(0);
+    await expect(tab.getByRole('button', { name: 'Open in its own tab', exact: true })).toHaveCount(0);
     await expect(tab.getByRole('button', { name: 'Back' })).toHaveCount(0);
     await shoot(s, 'tab');
 
@@ -1312,9 +1312,11 @@ test("a file by a path: a hostile PDF's link is a blocked navigation, its Downlo
     writeFileSync(path, minimalPdf('https://example.invalid/pdf-link'));
     const downloads = await scratchDownloads(s);
     const before = await created(s.page, s.maws.userData, id); // B8
-    await openByPath(s, id, path);
-    // moved to the main area, where Chromium's toolbar, and so its Download, shows (decision 15)
-    await sideColumn(s.page).locator(`[data-files-tab][data-file="${path}"] [data-move-to-main]`).click();
+    // opened in the main area, where Chromium's toolbar, and so its Download, shows (decision 15); one moved there keeps
+    // the frame it had on the right, which has none
+    await show(s, id);
+    await openSurface(s.page, 'Files');
+    await surface(s.page, 'files').locator(`[role="treeitem"][data-kind][data-path="${path}"]`).first().click({ modifiers: ['Meta'], timeout: 20_000 });
     const viewer = s.page.locator(`[data-region="main"] [data-file-viewer][data-path="${path}"]`);
     await expect(viewer).toHaveAttribute('data-frame', 'pdf', { timeout: 20_000 });
     const pdfFrame = viewer.locator('[data-artifact-frame="pdf"]');
@@ -1614,14 +1616,13 @@ test('a 64 px image and a short video fill the pane, in the panel and in a main 
       [png, 'file', '[data-image-view] img', { width: 64, height: 64 }],
       [webm, 'video', 'video[data-artifact-media="video"]', { width: 160, height: 120 }],
     ] as const) {
-      // P3-L M6b: an `artifact` main tab is the library's, not the session's (E2's `deliverable` tab was), so the panel
-      // leaves the session's tools while one is active: the session is shown again before the next row
+      // the chat in front again, beside the tool's list, before the next row (the tab before this one is behind it)
       await show(s, id);
       if (await panelViewer.isVisible()) await s.panel.getByRole('button', { name: 'Back' }).click();
       await rowOf(list, record).click();
       await expect(panelViewer).toHaveAttribute('data-body', body);
       await sizes(panelViewer, media, natural);
-      await s.panel.getByRole('button', { name: 'Move to tab' }).click();
+      await s.panel.getByRole('button', { name: 'Open in its own tab', exact: true }).click();
       await expect(tabViewer(record)).toBeVisible();
       await sizes(tabViewer(record), media, natural);
     }
@@ -1744,7 +1745,7 @@ test('comment mode: Escape ends picking and nothing else, picking highlights the
     await expect(artifactsSurface).toBeVisible();
 
     // the same pick in the artifact's main tab opens the card inside that tab's viewer
-    await s.panel.getByRole('button', { name: 'Move to tab' }).click();
+    await s.panel.getByRole('button', { name: 'Open in its own tab', exact: true }).click();
     const tabViewer = viewerOf(s.page.locator('[data-region="main"] [data-artifact-tab]'));
     await expect(tabViewer).toHaveAttribute('data-artifact-viewer', record.id);
     await s.page.locator('[data-region="main"] [data-editor-header]').getByRole('button', { name: 'Comment', exact: true }).click();
@@ -1764,8 +1765,8 @@ test('comment mode: Escape ends picking and nothing else, picking highlights the
     await expect(tabCard).toHaveCount(0);
 
     // an element at the bottom of its frame: the card opens above it, its bottom edge 4 px over the element's top
-    await show(s, id); // P3-L M6b: the session again, its panel tools with it (an `artifact` main tab is the library's)
-    // Move to tab moved the artifact (P3-F wave S, F16): the session's Artifacts tool is back on its list
+    await show(s, id); // the chat in front again
+    // Open in its own tab took the artifact out of the tool (P3-F wave S, F16), which is back on its list
     await expect(listOf(s)).toBeVisible();
     await expect(viewer).toHaveCount(0);
     await rowOf(listOf(s), notes).click();

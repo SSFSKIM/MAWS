@@ -20,6 +20,8 @@
 import type { ToolUseId } from '@shared/graph/ids';
 import type { Row, RowId, TurnId } from '../../transcript/model/rows';
 import { isMessageTool } from '@shared/owner/message-call';
+import { saysTime } from '../../transcript/model/copy';
+import { THOUGHT_LINE_MS } from '../../transcript/model/groups';
 import type { StreamBlock } from '../stream/layer';
 import { streamingMessageText } from './message-input';
 
@@ -30,11 +32,20 @@ export function latestTurn(rows: readonly Row[]): TurnId | null {
   return rows.findLast((row) => row.turnId !== null)?.turnId ?? null;
 }
 
+/** Whether what `turn` streams next joins a run of calls still standing at its end (`groups.ts`: a thought after a run's last call is that run's). */
+export function joinsRun(rows: readonly Row[], turn: TurnId | null): boolean {
+  const last = turn === null ? undefined : rows.findLast((row) => row.turnId === turn && row.kind !== 'divider');
+  return last?.kind === 'group' && last.state === 'active';
+}
+
+/** The tail under such a run: a finished thought the run will not draw is not drawn either, so no time is shown and taken back. */
+export const underRun = (tail: readonly Row[]): Row[] => tail.filter((row) => row.kind !== 'thinking' || row.live || (row.durationMs ?? 0) >= THOUGHT_LINE_MS);
+
 /**
  * `since`: when the overlay first drew each block, on this window's clock, so a live thinking label ticks from it
  * (`clock: 'wall'`). `closedAt` (P5 O7 M10): when it saw a block close, undefined while it streams, null when it first
- * saw it already closed: a closed thinking block with text reads its final duration, or none it never saw; one without
- * text leaves, as lane B's does (W1), rather than reading a duration it loses when the engine's row lands.
+ * saw it already closed: a closed thinking block reads its final duration, or none it never saw, and the engine's row then
+ * says its own; one with neither text nor a second of time leaves, as its row will have nothing to say (`groups.ts`).
  * `turn`: the turn the blocks belong to (the report's bridge); absent, they belong to none. `kept` (P5 O9): the blocks
  * of a step that ended before the engine wrote them (an interrupt cut it), settled: the words of an answer and of a
  * message as far as they came; thinking, which streams no words, none. The engine keeps an assistant block only once
@@ -52,9 +63,10 @@ export function streamingRows(blocks: readonly StreamBlock[], since: (block: Str
       else if (block.text.trim() !== '') rows.push(cut(block, block.text));
     } else if (block.kind === 'thinking') {
       const closed = options.closedAt?.(block);
-      if (!live || (closed !== undefined && block.text.trim() === '')) continue; // W1, as lane B: a closed textless block has no row
+      if (!live) continue;
       const at = since(block);
       const durationMs = typeof closed === 'string' ? Date.parse(closed) - Date.parse(at) : null;
+      if (closed !== undefined && block.text.trim() === '' && !saysTime(durationMs)) continue;
       rows.push({ id: rowId(block), turnId, at, kind: 'thinking', messageUuid: null, text: '', live: closed === undefined, durationMs, recordedMs: null, clock: 'wall' });
     } else if (isMessageTool(block.toolName) && block.toolUseId !== null) {
       const text = streamingMessageText(block.text);

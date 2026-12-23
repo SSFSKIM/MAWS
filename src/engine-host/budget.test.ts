@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { EngineSessionStatusSchema, type EngineSessionStatus } from '@shared/engine/status';
-import { evaluate, hardReasons, isIdleRow, isIdleRowIgnoringBrowser, type BudgetInput } from './budget';
+import { evaluate, hardReasons, isIdleRow, isIdleRowIgnoringBrowser, onlyWaits, type BudgetInput } from './budget';
 
 const id = (s: string) => s as AppSessionId;
 
@@ -38,6 +38,9 @@ describe('hard reasons', () => {
     expect(hardReasons(row('a', { turn: TURN, busy: true }), NONE)).toEqual(['turn']); // an open turn is the queue's busy too: named once, as the turn
     expect(hardReasons(row('a', { busy: true }), NONE)).toEqual(['busy']);
     expect(hardReasons(row('a', { backgroundTasks: [{ taskId: 't1' as never, taskType: 'local_bash', description: 'sleep 900', ambient: false }] }), NONE)).toEqual(['background_tasks']);
+    const waits = row('a', { backgroundTasks: [{ taskId: 'a1' as never, taskType: 'local_agent', description: 'Check the build', ambient: false, waiting: true }] });
+    expect(hardReasons(waits, NONE), 'an agent that waits on work of its own').toEqual(['background_tasks']);
+    expect(onlyWaits(waits), 'an archive asks first').toBe(false);
     expect(hardReasons(row('a', { pendingRequests: 1 }), NONE)).toEqual(['pending_request']);
     expect(hardReasons(row('a', { pendingPlan: 'the plan' }), NONE)).toEqual(['pending_request']); // a clear-and-implement plan kept for retry
     expect(hardReasons(row('a', { queue: { length: 1, paused: false } }), NONE)).toEqual(['queued_messages']);

@@ -627,8 +627,13 @@ export const selectSheetMemory = (state: Pick<SheetsState, 'memories'>, session:
  * a queued answer, a queued dismissal and an accepted outcome leave with the question, as an answered permission does.
  */
 export function selectSheetHeld(state: Pick<SheetsState, 'summaries' | 'memories'>, appSessionId: AppSessionId, holds: 'acted' | 'unsettled' = 'acted'): boolean {
+  return selectSheetHeldKey(state, appSessionId, holds) !== null;
+}
+
+/** The sheet key of the record `selectSheetHeld` finds held, so a receipt is drawn and taken back on its own record; null where none is. */
+export function selectSheetHeldKey(state: Pick<SheetsState, 'summaries' | 'memories'>, appSessionId: AppSessionId, holds: 'acted' | 'unsettled' = 'acted'): string | null {
   // Z21: this Mac's held sets alone; board 940, any of a continued session's records
-  return localSheets(state, appSessionId).some((session) => summaryHeld(state, state.summaries.get(session)!, holds));
+  return localSheets(state, appSessionId).find((session) => summaryHeld(state, state.summaries.get(session)!, holds)) ?? null;
 }
 
 /** The app sessions whose sheet `selectSheetHeld` holds, read in one pass over the summaries (a board of every session's cards). */

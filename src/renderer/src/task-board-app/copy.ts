@@ -12,4 +12,8 @@ export const TASKS = {
   // M3 (N9, N10): a task's line on a session's surfaces. "Open" is frame 6's; its accessible name is own
   openLine: 'Open',
   openLineName: (task: string) => `Open ${task} on the task board`,
+  // A session's open tasks on its cards (its heading as the "Waiting for you" card's), and a task's number in its messages
+  sessionCard: 'Tasks for you',
+  moreName: (n: number) => `${n} more, on the Tasks page`,
+  mentionName: (task: string, title: string) => `Open ${task}: ${title}`,
 } as const;

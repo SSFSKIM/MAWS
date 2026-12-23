@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { LAYOUT_DEFAULTS, storedMain } from '@shared/ipc/schema/layout';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { TEST_MACHINE } from '../../../../test/support/machine';
-import { createLayoutStore, useLayout } from '../stores/layout';
+import { createLayoutStore, tabOnScreen, useLayout } from '../stores/layout';
 import { useNotices } from '../stores/notices';
 import { cardHost, cardSession, floatPanel, FLOAT_COPY } from '../shell/floating';
 import { recordTranscriptScroll, takeTranscriptCarry } from '../transcript/view/scroll-carry';
@@ -19,11 +19,12 @@ const add = (toolId: string) => {
 };
 
 describe('visible surface lifecycle', () => {
-  it('selects, pins and hides tools in the remembered surface context while a document is in front', () => {
+  it('selects, pins and hides the shown session’s tools while a document is in front in its space', () => {
     const first = add('terminal');
     const second = panelHost.addTool('terminal', { appSessionId: A });
     layout().openTab({ kind: 'artifact', artifactId: 'doc', machine: TEST_MACHINE });
-    expect(shownSession()).toBeNull(); // a panel context does not turn a document into a chat
+    expect(tabOnScreen(layout())?.kind).toBe('artifact');
+    expect(shownSession()).toBe(A); // session tabs: a document in front is a tab of the session's space, which stays the one shown
     panelHost.selectTab(first);
     expect(selectedPanelTabId()).toBe(first);
     expect(usePanelHost.getState().focus[first]).toBe(2);
@@ -77,7 +78,7 @@ describe('visible surface lifecycle', () => {
     await panelHost.closeTab(terminal);
     expect(cardSession(layout())).toBeNull();
     expect(layout().regions.panel.floating).toBe(false);
-    expect(layout().main).toEqual(mainShowing(A));
+    expect(layout().main).toEqual({ ...mainShowing(A), closedTabs: [expect.objectContaining({ place: 'side', tab: expect.objectContaining({ id: terminal }) })] }); // ⇧⌘T brings the tool back beside it
     expect(takeTranscriptCarry(A)).toEqual(scroll); // the ordinary transcript returns to the same place
   });
 
@@ -103,7 +104,7 @@ describe('visible surface lifecycle', () => {
       [`panel.${A}`]: { tabs: [terminal], activeTabId: null },
       'panelTools.params': { version: 1, params: { [terminal.id]: { attach: 'pty-1' } } },
     };
-    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.set': undefined });
+    const fake = fakeClient({ 'layout.list': { keys: Object.keys(values) }, 'layout.get': ({ key }: { key: string }) => ({ value: values[key] ?? null }), 'layout.commit': undefined });
     const store = createLayoutStore();
     await store.getState().hydrate(fake.client, () => true);
     const state = store.getState();
@@ -111,6 +112,6 @@ describe('visible surface lifecycle', () => {
     expect(state.regions.floatingCard).toEqual(regions.floatingCard);
     expect(state.effectivePanelTabs(A)).toEqual([terminal]);
     expect(state.panelParams).toEqual({ [terminal.id]: { attach: 'pty-1' } });
-    expect(fake.invoked('layout.set')).toContainEqual({ key: 'regions', value: state.regions });
+    expect((fake.invoked('layout.commit') as { entries: unknown[] }[]).flatMap((write) => write.entries)).toContainEqual({ key: 'regions', value: state.regions });
   });
 });

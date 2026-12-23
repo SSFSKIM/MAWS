@@ -191,13 +191,8 @@ class PanelPage {
     }, key);
   }
   panelOf = async (id: 'A' | 'B') => this.layout<PanelSession>(`panel.${await addressed(this.page, id)}`);
-  // The session the relaunch will show: the focused pane's active tab in layout.json's main.tabs (U13a: version 3, the one
-  // strip stored as the one set `none`, which `current` names).
-  async shownOnDisk(): Promise<string | null> {
-    const main = await this.layout<{ current: string; sets: Record<string, { panes: { activeTabId: string | null }[]; focusedPane: number }> }>('main.tabs');
-    const shown = main?.sets[main.current];
-    return shown?.panes[shown.focusedPane]?.activeTabId ?? null;
-  }
+  // The session the relaunch will show: the one whose space layout.json's `spaces` names (session tabs, Binding 7).
+  shownOnDisk = async (): Promise<string | null> => (await this.layout<{ shown: string | null }>('spaces'))?.shown ?? null;
 
   expectQuietConsole(): void {
     expect(this.maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
@@ -225,6 +220,33 @@ async function withProfile(body: (launch: () => Promise<PanelPage>) => Promise<v
 test.describe('the #panel harness: persistence and pins', () => {
   test.use({ mawsEnv: HARNESS_ENV });
 
+
+  // Session tabs, Binding 6 (X5's activation rule as amended 2026-12-22): a tool opened for a session that is not shown
+  // comes into view in that session's space, and the session on screen stays.
+  test('addTool targets a session that is not shown, in its space, and brings nothing forward', async ({ maws }) => {
+    const panel = await PanelPage.open(maws);
+    await panel.call('switchSession', 'B');
+    const before = await panel.tabs();
+    const quiet = await panel.call('addTool', 'harness-stub', { appSessionId: 'A', activate: false });
+    expect(await panel.call('session'), 'nothing switched').toBe(await addressed(panel.page, 'B'));
+    expect(await panel.tabs(), 'B’s strip is unchanged').toEqual(before);
+    await panel.call('switchSession', 'A');
+    expect(await panel.tabs()).toEqual([expect.objectContaining({ id: quiet, active: false })]);
+
+    await panel.call('switchSession', 'B');
+    const loud = await panel.call('addTool', 'harness-stub', { appSessionId: 'A' });
+    expect(await panel.call('session'), 'B stays on screen').toBe(await addressed(panel.page, 'B'));
+    expect(await panel.tabs(), 'and its strip is unchanged').toEqual(before);
+    await panel.call('switchSession', 'A');
+    expect(await panel.active(), 'in view where it was opened').toBe(loud);
+    await expect(panel.stubLine).toContainText(`${loud} · A · unpinned · visible`);
+    await expect.poll(() => panel.panelOf('A')).toEqual({
+      tabs: [quiet, loud].map((id) => ({ id, toolId: 'harness-stub', pinned: false })),
+      activeTabId: loud,
+    });
+    expect(await panel.panelOf('B'), 'B gained no list').toBeNull();
+    panel.expectQuietConsole();
+  });
   test('pins and session tabs round-trip a relaunch and log tabs do not', async () => {
     // C8b start (a C8a test amended by C8b, ruling O2): the page's `log` stub yields to C8b's real Log, so the instances
     // are read through `agents.instances('log')` and a Log opens in its no-file state (it reads nothing).
@@ -255,7 +277,7 @@ test.describe('the #panel harness: persistence and pins', () => {
       // layout.json holds the log refs, so the relaunch has restored ones to drop.
       await expect.poll(async () => (await panel.panelOf('A'))?.tabs.map((tab) => tab.id)).toEqual([info, ...logs]);
       await expect.poll(() => panel.layout('panel.pinned')).toEqual([{ id: pin, toolId: 'harness-stub', pinned: true }]);
-      await expect.poll(() => panel.shownOnDisk()).toBe(`session:${await addressed(panel.page, 'A')}`);
+      await expect.poll(() => panel.shownOnDisk()).toBe(await addressed(panel.page, 'A'));
       panel.expectQuietConsole();
 
       panel = await launch();
@@ -268,7 +290,7 @@ test.describe('the #panel harness: persistence and pins', () => {
         return result.ok ? result.value.keys : [];
       });
       test.info().annotations.push({ type: 'layout.json keys after the relaunch', description: [...keys].sort().join(', ') });
-      expect(keys).toEqual(expect.arrayContaining(['regions', 'main.tabs', 'panel.pinned', `panel.${await addressed(panel.page, 'A')}`, 'window.main']));
+      expect(keys).toEqual(expect.arrayContaining(['regions', 'spaces', `space.${await addressed(panel.page, 'A')}`, 'main.tabs', 'panel.pinned', `panel.${await addressed(panel.page, 'A')}`, 'window.main']));
       await panel.call('switchSession', 'B');
       expect((await panel.ids())[0], 'the pin is first in B too, under the same id').toBe(pin);
       await panel.call('switchSession', 'A');
@@ -278,6 +300,33 @@ test.describe('the #panel harness: persistence and pins', () => {
       expect(await panel.ids()).toEqual([pin, info, fresh]);
       panel.expectQuietConsole();
     });
+  });
+
+  // Session tabs, Acceptance 8: a tool shown in every session is seen in each space, the home space among them.
+  test('with no session shown, the pins are in view and keep their selection', async ({ maws }) => {
+    const panel = await PanelPage.open(maws);
+    const first = await panel.call('addTool', 'harness-stub', { pin: true });
+    const second = await panel.call('addTool', 'harness-single', { pin: true }); // C11: a stand-in, not Session info (C11's real tool)
+    await panel.call('switchSession', null);
+    expect(await panel.call('session')).toBeNull();
+    await expect(surfaceRow(panel.page).getByRole('button', { name: 'Terminal', exact: true })).toBeDisabled();
+    await expect(surfaceRow(panel.page).getByRole('button', { name: 'Session cards', exact: true })).toBeDisabled();
+    expect(await panel.ids()).toEqual([first, second]);
+    await expect(surface(panel.page, 'harness-single'), 'the last pin in view, nothing else having been').toBeVisible();
+
+    await panel.call('showSummary'); // UX2: no session means no cards or reserved column; held pins remain selectable.
+    await expect(panel.summary).toHaveCount(0);
+    await expect.poll(async () => (await panel.region.boundingBox())?.width ?? 0).toBe(0);
+    expect(await panel.ids()).toEqual([first, second]);
+
+    await panel.call('selectTab', first);
+    await expect(panel.stubLine).toContainText(`${first} · no session · pinned · visible`);
+    await panel.call('switchSession', 'A');
+    await panel.call('switchSession', null);
+    expect(await panel.active()).toBe(first);
+    await expect(surface(panel.page, 'harness-stub')).toBeVisible();
+    await expect(panel.stubLine).toContainText(`${first} · no session · pinned · visible`);
+    panel.expectQuietConsole();
   });
 });
 
@@ -737,7 +786,9 @@ async function withScenario(body: (maws: MawsLaunch, panel: Locator, repo: strin
 const tabNamed = (title: string) => new RegExp(`^${title.replace(/[+]/g, '\\+')}`);
 
 test.describe('the product host over a scenario derived from C5’s records', () => {
-  test('cards follow the session in view, and a non-session tab alone earns neither cards nor a reserved column', async () => {
+  // Session tabs, Binding 2 and 4: the cards are the shown session's, a tool of its space, while its own chat is in view;
+  // another session's conversation shown beside it brings none, and has its own in its own space.
+  test('the cards are the shown session’s while its chat is in view: a guest’s conversation brings none, and a non-session tab alone earns neither cards nor a reserved column', async () => {
     await withScenario(async (maws, panel) => {
       const { page, app } = maws;
       await (await sidebarRow(page, CHARTER)).click();
@@ -759,21 +810,30 @@ test.describe('the product host over a scenario derived from C5’s records', ()
       await menu(app, 'tab.close');
       await expect(sessionCards(page)).toBeVisible();
 
+      // the other session as a guest, in the other half of a split, the keyboard's place: the cards stay the shown one's
       await (await sidebarRow(page, SIDEBAR_DRAG)).click({ modifiers: ['Meta'] });
       await menu(app, 'pane.split');
-      await expect(mainTabs(page).getByRole('tablist', { name: 'Right pane tabs' }).getByRole('tab', { name: tabNamed(SIDEBAR_DRAG) })).toBeVisible();
+      const guest = mainTabs(page).getByRole('tablist', { name: 'Right pane tabs' }).getByRole('tab', { name: tabNamed(SIDEBAR_DRAG) });
+      await expect(guest).toBeVisible();
+      await guest.click();
+      await unfoldSessionCard(page, 'Environment');
+      await expect(environment).toContainText('⎇ main');
+
+      await (await sidebarRow(page, SIDEBAR_DRAG)).click(); // its own space, its own cards
       await unfoldSessionCard(page, 'Environment');
       await expect(environment).toContainText(/Not a git repository|Git unavailable/);
       await expect(environment).not.toContainText('⎇');
       await expect(environment.getByRole('button', { name: '1 ahead of origin/main', exact: true })).toHaveCount(0);
 
-      await mainTabs(page).getByRole('tablist', { name: 'Left pane tabs' }).getByRole('tab', { name: tabNamed(CHARTER) }).click();
+      await (await sidebarRow(page, CHARTER)).click();
       await unfoldSessionCard(page, 'Environment');
       await expect(environment).toContainText('⎇ main');
+      await guest.click();
       await menu(app, 'diagnostics.open');
-      // #692: the other pane still shows a session, so the column stays beside it and speaks of that session, not of the focused tab.
+      await expect(mainTabs(page).getByRole('tablist', { name: 'Right pane tabs' }).getByRole('tab', { name: /^Diagnostics/ })).toHaveAttribute('aria-selected', 'true');
+      // #692: the other pane still shows the chat, so the column stays beside it and speaks of it, not of the focused tab.
       await expect(sessionCards(page)).toBeVisible();
-      await expect(environment).toContainText(/Not a git repository|Git unavailable/);
+      await expect(environment).toContainText('⎇ main');
       await expect(surfaceRow(page).getByRole('button', { name: 'Session cards', exact: true })).toBeEnabled();
       await expect.poll(async () => (await panel.boundingBox())?.width ?? 0).toBe(0);
       await expect(surfaceRow(page).getByRole('button', { name: 'Review', exact: true })).toBeEnabled();
@@ -1771,6 +1831,7 @@ async function moveSideTabByKeys(page: Page, name: string, to: 'below' | 'above'
   const item = page.getByRole('menuitem', { name: to === 'below' ? 'Move below' : 'Move above', exact: true });
   await expect(item).toBeVisible();
   await expect(page.getByRole('menuitem', { name: to === 'below' ? 'Move above' : 'Move below', exact: true }), 'a tab moves only to the other group').toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Move to main space', exact: true }), 'the menu opened by keys focuses its first item').toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(item).toBeFocused();
   await page.keyboard.press('Enter');

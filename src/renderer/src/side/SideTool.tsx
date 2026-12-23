@@ -7,7 +7,7 @@
 import { useMemo } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { Icon } from '../app/IconButton';
+import { Mark } from '../ui/Mark';
 import { GlyphMark } from '../attention/GlyphMark';
 import { glyphFor } from '../attention/glyph';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../panel/tool';
@@ -30,9 +30,10 @@ function apply(appSessionId: AppSessionId | null, params: SideParams | undefined
 
 function SideIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <path d="M4 2v12M4 9c0-2.2 1.8-4 4-4h4M10 3l2 2-2 2" />
-    </Icon>
+    <Mark className={className}>
+      <path d="M17.7 9.4c0 3.87-3.3 6.95-7.6 6.95a8.9 8.9 0 0 1-3.63-.76L2.55 17l1.1-3.89A6.32 6.32 0 0 1 2.3 9.4c0-3.86 3.42-6.95 7.8-6.95s7.6 3.09 7.6 6.95Z" fill="currentColor" fillOpacity=".09" />
+      <path d="M6.9 9.5h.01M10 9.5h.01M13.1 9.5h.01" strokeWidth="2" />
+    </Mark>
   );
 }
 

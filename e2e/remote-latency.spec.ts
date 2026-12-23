@@ -325,11 +325,9 @@ const paneText = (page: Page, index: number, timeout?: number) => paneOf(page, i
 const turnMarkers = (turn: number) => Array.from({ length: BENCH.markersPerTurn }, (_, k) => markerOf(turn, k + 1).trim());
 
 // B's first session in A's left pane and its second in the right, as a person puts two of another machine's sessions side
-// by side. Before its tab opens, a session of B's is a listed row (sidebar/ListedRow.tsx), whose click calls lane B's
-// opener (lane-b/remote-connect.ts): `openSession` with no options, so a ⌘-click on it replaces the focused pane's
-// session like a plain one. So the first is opened and its tab pinned (shell.spec.ts's way: the tab's menu, Pin tab), the
-// second clicked opens after the pinned tab (`replaceActive` leaves a pinned tab alone), and the split moves the active
-// tab, the second, to a pane of its own (requests.spec.ts's way: the menu's pane.split).
+// by side (session tabs, 2026-12-22): a click goes to the first's own space, a ⌘-click opens the second there as a tab
+// beside its chat, and the split moves the tab in front, the second, to a pane of its own (requests.spec.ts's way: the
+// menu's pane.split).
 async function openSideBySide(launch: MawsLaunch, ref: MachineRef, sessions: readonly BSession[]): Promise<void> {
   const { page } = launch;
   await showProjectList(page);
@@ -341,19 +339,16 @@ async function openSideBySide(launch: MawsLaunch, ref: MachineRef, sessions: rea
   const rowOf = (s: BSession) => sidebarOf(page).locator(`[role="treeitem"][data-tree-id="s:${s.address}"]`);
   const tabOf = (s: BSession) => mainTabById(page, `session:${s.address}`);
   const composerIn = (pane: number, s: BSession) => paneOf(page, pane).locator(`[data-composer="${s.address}"]`);
-  // the strips' tabs, for a failure: whether a tab was replaced, or never opened
+  // the rows' tabs, for a failure: whether the second went to a space of its own, or never opened
   const strips = async () => (await page.locator('[role="tablist"]').evaluateAll((lists) => lists.map((l) => `${l.getAttribute('aria-label')}: ${Array.from(l.querySelectorAll('[role="tab"]'), (t) => t.getAttribute('data-tab-id')).join(', ') || 'none'}`))).join('; ');
   const left = sessions[0]!;
   const right = sessions[1]!;
   for (const s of sessions) await expect(rowOf(s), `B's session ${s.app} is a row of A's sidebar`).toBeVisible({ timeout: 30_000 });
   await rowOf(left).click();
   await expect(composerIn(0, left), `B's session ${left.app} open in A's pane`).toBeVisible({ timeout: 30_000 });
-  await tabOf(left).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Pin tab' }).click();
-  await expect(tabOf(left).getByRole('img', { name: 'Pinned' }), `B's session ${left.app}'s tab pinned`).toBeVisible({ timeout: 30_000 });
-  await rowOf(right).click();
+  await rowOf(right).click({ modifiers: ['Meta'] });
   await expect(composerIn(0, right), `B's session ${right.app} open in A's pane`).toBeVisible({ timeout: 30_000 });
-  await expect(tabOf(left), `B's session ${left.app}'s pinned tab stays beside ${right.app}'s (the strips: ${await strips()})`).toBeVisible();
+  await expect(tabOf(left), `B's session ${left.app}'s chat stays beside ${right.app}'s tab (the strips: ${await strips()})`).toBeVisible();
   await launch.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('pane.split')?.click());
   await expect(composerIn(1, right), `B's session ${right.app} in A's right pane after the split`).toBeVisible({ timeout: 30_000 });
   await expect(composerIn(0, left), `B's session ${left.app} still in A's left pane`).toBeVisible({ timeout: 30_000 });

@@ -77,6 +77,7 @@ export const BOARD_WORDS = {
     unreadable: 'The task board on this Mac could not be read.',
     failed: 'sminos did not answer. Trying again.',
   },
+  reading: 'Reading the tasks…', // own: the first read's quiet wait, its spinner's name
   servicesDown: 'MAWS’s session services are not available right now. Trying again.', // own: the board's reads not had
   noAnswer: 'MAWS did not answer. Trying again.', // own
   noTask: 'This task is not on this Mac’s board.', // own: an address naming a task the store does not hold

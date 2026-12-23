@@ -111,6 +111,22 @@ describe('the session pane a transcript key acts on', () => {
     }
   });
 
+  // Session tabs, Binding 4: a press on a transcript's text leaves nothing focused, and the place used last says whose it was
+  it('is the right sidebar’s conversation with nothing focused and the sidebar used last', () => {
+    const GUEST = 'local:s-guest' as AppSessionId;
+    useLayout.getState().openSession(GUEST, { here: { place: 'side' } });
+    scene.el('#region-panel').insertAdjacentHTML('beforeend', `<div data-conversation="${GUEST}"><div class="guest-transcript"></div></div>`);
+    const guest: PaneControls = { root: scene.el('.guest-transcript'), prompt: vi.fn(), find: null };
+    const off = registerPaneControls(guest);
+    try {
+      expect(sessionPaneForKeys()).toBe(guest);
+      useLayout.getState().focusPlace('main');
+      expect(sessionPaneForKeys()).toBe(scene.controls);
+    } finally {
+      off();
+    }
+  });
+
   // the architect's ruling on a click: main sends a row picked from the menu, and only one, wherever the page's focus sat
   // (a browser page held the keyboard, and the page's own focus is stale in the side column)
   it('is the focused pane’s for a row picked from the menu, the focus in the side column notwithstanding', () => {

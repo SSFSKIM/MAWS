@@ -857,6 +857,9 @@ test('an opened run draws each thought of ten seconds or more at its place', asy
     return Math.round(range.getBoundingClientRect().left * 10) / 10;
   }));
   expect(starts).toHaveLength(3);
+  // Each ran 12 s, so each keeps the quarter of the warning colour its live label had reached, still and unswept.
+  const kept = await run.locator('.transcript-thought-warm').evaluateAll((labels) => labels.map((label) => [(label as HTMLElement).dataset.warmth, getComputedStyle(label).animationName, getComputedStyle(label).color === getComputedStyle(label.parentElement!).color]));
+  expect(kept).toEqual([['0.25', 'none', false], ['0.25', 'none', false], ['0.25', 'none', false]]);
   expect(Math.max(...starts) - Math.min(...starts), `label starts ${starts.join(', ')}`).toBeLessThanOrEqual(0.5);
   // A thought opens onto its text.
   const first = run.locator('.transcript-thinking > button.transcript-disclosure').first();
@@ -1274,6 +1277,45 @@ test('a long token in prose wraps in a narrow transcript', async ({ harness }) =
   expect(overflow.width, 'the transcript is narrow').toBeLessThanOrEqual(280);
   expect(overflow.paragraphs, 'the fixture shows answer prose').toBeGreaterThan(0);
   expect(overflow.overflow, 'no horizontal overflow').toBeLessThanOrEqual(0);
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
+// A list item that wraps starts its next line under its text, not under its mark, at every depth and for a two-digit
+// number, with the mark inside the column. The items are put in an answer's prose with the classes Streamdown gives them.
+test('a wrapped list item hangs its mark beside its text', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, 'transcript/edit-and-receipt');
+  const items = await page.evaluate(async () => {
+    const block = document.querySelector('[data-transcript-scroller] .transcript-answer .transcript-prose > *')!;
+    const list = (tag: 'ul' | 'ol', depth: number): HTMLElement => {
+      const element = document.createElement(tag);
+      element.className = `list-inside ${tag === 'ul' ? 'list-disc' : 'list-decimal'} whitespace-normal [li_&]:pl-6`;
+      for (let i = 0; i < (tag === 'ol' ? 12 : 1); i++) {
+        const item = document.createElement('li');
+        item.className = 'py-1 [&>p]:inline';
+        item.append('Open the installed app and check that every session is still there. '.repeat(6));
+        if (depth > 0) item.append(list('ul', depth - 1));
+        element.append(item);
+      }
+      return element;
+    };
+    const lists = [list('ul', 1), list('ol', 0)];
+    block.append(...lists);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return lists.flatMap((element) => Array.from(element.querySelectorAll('li'))).map((item) => {
+      const range = document.createRange();
+      range.selectNodeContents(item.firstChild!);
+      const lefts = Array.from(range.getClientRects()).map((rect) => Math.round(rect.left));
+      return { lines: lefts.length, spread: Math.max(...lefts) - Math.min(...lefts), room: Math.round(lefts[0]! - item.parentElement!.getBoundingClientRect().left) };
+    });
+  });
+  expect(items).toHaveLength(14);
+  for (const item of items) {
+    expect(item.lines, 'the item wraps').toBeGreaterThan(1);
+    expect(item.spread, 'every line starts where the text does').toBeLessThanOrEqual(1);
+    expect(item.room, 'the mark has room inside the column').toBeGreaterThanOrEqual(18);
+  }
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -1773,6 +1815,10 @@ test('find: in a narrow column, a call’s cut line is drawn whole for its match
   await expectHidden(page, 'hazel quarry', 'the end of a call’s line the column cuts', /sideways/);
   await findOne(page, bar, 'hazel quarry', 'the end of a call’s line the column cuts');
   await expect(label, 'the label holding the current match is drawn whole').toHaveAttribute('data-whole', '');
+  // With a different scrollbar width the space inside the match can land just beyond the clipping edge.
+  await paneWidth(page, 424);
+  await expectCurrentInView(page, 'hazel quarry', 'the highlight still fits when its space reaches the line break');
+  await paneWidth(page, 420);
 
   // a one-line message the column cuts: its turn open (a peer's messages are its work), its line closed, its body not
   // drawn, its end cut
@@ -2284,7 +2330,7 @@ async function surfaceReplay(fixture: string | ((root: string) => string), body:
     await beforeLaunch?.(pane);
     if (attached) {
       await launchReady(page, id, replayPath, { cwd: repo, ...(seed ? { resume: { sessionId: engineId as never, fork: false } } : {}) });
-      await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).uiSurface).toEqual({ clientId: 'maws-main' });
+      await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).uiSurface).toMatchObject({ clientId: 'maws-main' });
     }
     await body({ page, id, pane, userData: maws.userData });
     expect(maws.consoleErrors()).toEqual([]);
@@ -2311,7 +2357,7 @@ test('a mod’s band, mode slot, hint and pane draw in the session (R2, pass3/mo
     // the turn as recorded: the mod opens its pane when the turn completes, and the panel shows it as a plugin pane tab
     value(await invoke(page, 'session.send', { appSessionId: id as never, content: 'Reply with exactly MODS_PROBE_OK' }));
     const panel = page.locator('[data-region="panel"]');
-    await expect(panel.getByRole('tab', { name: /Plugin pane · Probe pane/ })).toBeVisible({ timeout: 20_000 });
+    await expect(panel.getByRole('tab', { name: /^Probe pane · / })).toBeVisible({ timeout: 20_000 });
     await expect(panel.locator('[data-plugin-pane="mods-probe-pane"]')).toContainText('MODS_PROBE_PANE picked=one');
     await expect(panel.getByRole('combobox', { name: 'Pick' })).toHaveValue('one');
     await expect(panel.getByRole('link', { name: 'Probe link' })).toHaveAttribute('href', 'https://example.com/mods-probe');
@@ -2330,9 +2376,13 @@ test('a press on a mod’s button reaches the mod and its band redraws (R2, pass
     await expect(pane.locator('.transcript-error[data-scope="plugin"]')).toContainText(['mods-probe: MODS_PROBE_PRESS 1']);
     const dir = join(userData, 'engine-host/journal', id);
     const presses = () => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).flatMap((name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { request?: { subtype: string } } })).filter((r) => r.direction === 'out' && r.frame.request?.subtype === 'ui_press').map((r) => r.frame.request);
-    await expect.poll(presses).toEqual([{ subtype: 'ui_press', plugin: 'mods-probe', handle: 1, key: 'press', surface: 'desktop', client_id: 'maws-main' }]);
+    // named by MAWS anew at each press, which no recording can hold
+    const named = expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    await expect.poll(presses).toEqual([{ subtype: 'ui_press', plugin: 'mods-probe', handle: 1, key: 'press', press_id: named, surface: 'desktop', client_id: 'maws-main' }]);
   });
 });
+
+const MOD_CYAN = 'oklch(0.56 0.15 200)'; // a mod's `cyan` in the light theme: `--author-5` (engine-surface/color.ts)
 
 // R3 recorded answers over explicit disk history; no engine process or model turn runs in these tests.
 async function unfoldSeedWork(pane: ReturnType<Page['locator']>) {
@@ -2450,8 +2500,7 @@ test('R3 owner to-human draws every span as Markdown, folds the working record, 
     await expect(report.getByText('to human', { exact: false })).toBeVisible();
     const label = report.locator('[data-surface="text"]').filter({ hasText: 'to human' }).first();
     await expect(label).toHaveCSS('font-weight', '600');
-    const cyan = await label.evaluate((el) => { const probe = document.createElement('span'); probe.style.color = 'var(--term-ansi-cyan)'; el.appendChild(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; });
-    await expect(label).toHaveCSS('color', cyan);
+    await expect(label).toHaveCSS('color', MOD_CYAN);
     const bodies = report.locator('[data-surface="markdown"]');
     await expect(bodies).toHaveText(['First span.', 'Second span.', 'Which path?']);
     await expect(bodies.first().locator('[data-streamdown="strong"]')).toHaveText('span');
@@ -2839,7 +2888,7 @@ for (const { fixture, headers } of sittingReplays) test(`M3 owner sitting preser
     const labels = pane.locator('[data-surface="text"]').filter({ hasText: 'to human' });
     await expect(labels.first()).toHaveCSS('font-weight', '600');
     await expect(labels.first()).toContainText('●');
-    await expect(labels.first()).toHaveCSS('color', 'rgb(5, 152, 188)');
+    await expect(labels.first()).toHaveCSS('color', MOD_CYAN);
     const dir = join(userData, 'engine-host/journal', id);
     const asks = () => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).flatMap((name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { request?: { subtype: string; component: string; instance_id: string; props: { text: string; isFirstOfReply: boolean } } } })).filter((r) => r.direction === 'out' && r.frame.request?.subtype === 'ui_render' && r.frame.request.component === 'AssistantMessage').map((r) => r.frame.request!);
     await expect.poll(() => new Set(asks().map((a) => a.instance_id)).size).toBe(3);

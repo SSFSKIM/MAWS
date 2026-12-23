@@ -36,6 +36,7 @@ export interface Setup {
   bootstraps: BootstrapNotes;
   emit: Emit;
   env: NodeJS.ProcessEnv;
+  chatFolders: string; // the parent of the folders chats in no project get (chat-folders.ts)
   replay: ReplaySeam | null;
   settings: () => C10Settings;
   userDefaults: () => Promise<UserEngineDefaults>; // W3

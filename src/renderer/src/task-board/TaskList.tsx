@@ -25,7 +25,7 @@
 // not show yet, is drawn muted with its words in the place of its age and counts in no tab or heading (S6). A record too
 // large to send is a row of its title, under Blocking where it carries a notice (S13).
 import { DropdownMenu, Tabs } from 'radix-ui';
-import type { MouseEvent, ReactNode } from 'react';
+import type { CSSProperties, MouseEvent, ReactNode } from 'react';
 import { copyBehind, type PartCopy, type StoreMachine } from '@shared/store-host/host';
 import { TASK_MARK } from '@shared/task-board/counts';
 import { actedAt, setTakesReopen, type BoardRead, type BoardTask } from '@shared/task-board/model';
@@ -34,6 +34,7 @@ import { BOARD_CLASSES, changedAt, CLOSED_SORTS, OPEN_SORTS, openSortOf, options
 import { listView, type Heading, type StubRow, type TaskRow } from './list-view';
 import { CopyAge } from '../sheet';
 import { NamedGlyph } from '../ui/glyph';
+import { QuietSpinner } from '../ui/spinner';
 import { BOARD_WORDS as W } from './copy';
 import type { BoardMemory } from './memory';
 import type { BoardStub } from './parts';
@@ -80,6 +81,9 @@ export interface TaskListProps {
 }
 
 const ROW = 'flex w-full min-w-0 flex-col rounded-sm px-2 py-[7px] text-left leading-[18px] text-fg no-underline outline-accent hover:bg-bg-hover focus-visible:outline-2 aria-[current=true]:bg-bg-active';
+// The ids' column, as wide as the longest id of the list (`idColumn`), so every title starts where the others do and the
+// line under it below the title
+const ID = 'w-(--task-id) flex-none text-ui-sm whitespace-nowrap text-fg-faint tabular-nums';
 const TAB = 'flex h-7 items-center gap-1.5 rounded-sm px-2 text-ui text-fg-muted outline-accent hover:text-fg focus-visible:outline-2 aria-selected:bg-bg-active aria-selected:text-fg';
 const PANEL = 'flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3 outline-accent focus-visible:outline-2';
 const HEADING = 'm-0 flex h-[22px] items-center gap-1.5 px-2 text-ui-sm font-semibold tracking-[0.08em] text-fg-muted uppercase';
@@ -88,6 +92,12 @@ const CONTROL = 'flex h-6 min-w-0 shrink items-center truncate rounded-sm px-1.5
 const MENU = 'z-50 max-h-[60vh] min-w-40 overflow-y-auto rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg shadow-float';
 const ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline-none select-none data-highlighted:bg-bg-hover';
 const QUIET = 'rounded-sm text-ui-sm text-fg-muted underline-offset-2 outline-accent hover:text-fg hover:underline focus-visible:outline-2';
+
+// The column's width in the ids' own digits: an id is a letter, narrower than a digit, and its number. 24 px holds two.
+const idColumn = (parts: readonly ListPart[]): CSSProperties => {
+  const ids = parts.flatMap((part) => [...[part.board, part.closed].flatMap((read) => (read?.ok ? read.board.tasks : [])), ...part.stubs]).map((entry) => entry.id.length);
+  return { '--task-id': `max(24px, ${ids.reduce((longest, length) => Math.max(longest, length), 0) - 0.35}ch)` } as CSSProperties;
+};
 
 /** The view a tab draws under: Later's is the Open tab's (B8's L18), so no view is added to what a surface keeps. */
 export const viewOf = (tab: BoardTab): 'open' | 'closed' => (tab === 'closed' ? 'closed' : 'open');
@@ -117,7 +127,7 @@ function Row(props: { task: BoardTask; rowKey: string; machine: string | null; w
   const inner = (
     <>
       <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="w-6 flex-none text-ui-sm text-fg-faint tabular-nums">{task.id}</span>
+        <span className={ID}>{task.id}</span>
         <span className={`min-w-0 truncate ${task.state === 'open' && !waiting ? 'font-medium' : 'text-fg-muted'}`}>{task.title}</span>
         {task.updated ? (
           <span className="transcript-badge ml-auto flex-none">{changed === null ? W.updated : W.updatedBadge(ageOf(changed, now))}</span>
@@ -185,10 +195,10 @@ function StubItem({ stub, rowKey, machine, mac, chosen, onRow, hrefOf }: { stub:
     <li className="min-w-0" data-task-stub={stub.id} data-task-machine={machine ?? undefined}>
       <Chooser rowKey={rowKey} chosen={chosen} onRow={onRow} hrefOf={hrefOf}>
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className="w-6 flex-none text-ui-sm text-fg-faint tabular-nums">{stub.id}</span>
+          <span className={ID}>{stub.id}</span>
           <span className="min-w-0 truncate font-medium">{stub.title}</span>
         </span>
-        <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted" data-task-stub-line="">
+        <span className="flex min-w-0 items-baseline pl-[calc(var(--task-id)+6px)] text-ui-sm whitespace-pre text-fg-muted" data-task-stub-line="">
           <MacName name={mac} />
           <span className="min-w-0 truncate">{mac === null ? W.stubRowAlone : W.stubRow}</span>
         </span>
@@ -244,7 +254,7 @@ function OpenSecond({ task, now, mac = null, status = null }: { task: BoardTask;
     return (
       // the line wraps where the words' lead, their tail and the dates cannot stand on one line beside the least of the
       // row's Mac: the dates go to a line of their own, on its end
-      <span className="flex min-w-0 flex-wrap items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
+      <span className="flex min-w-0 flex-wrap items-baseline pl-[calc(var(--task-id)+6px)] text-ui-sm whitespace-pre text-fg-muted">
         {mac !== null && (
           // not `truncate`, whose nowrap would drop the separator's trailing space: the row's `pre` keeps it. It claims
           // six characters to place the line's parts, then grows to its whole name before anything else does
@@ -284,7 +294,7 @@ function OpenSecond({ task, now, mac = null, status = null }: { task: BoardTask;
   }
   if (mac !== null)
     return (
-      <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
+      <span className="flex min-w-0 items-baseline pl-[calc(var(--task-id)+6px)] text-ui-sm whitespace-pre text-fg-muted">
         <MacName name={mac} />
         <span className={`${LINE} min-w-0 flex-[1_1_0%]`} data-task-line="">
           <span className="min-w-0 truncate" data-task-who="">
@@ -302,7 +312,7 @@ function OpenSecond({ task, now, mac = null, status = null }: { task: BoardTask;
       </span>
     );
   return (
-    <span className="flex min-w-0 items-baseline pl-[30px] text-ui-sm whitespace-pre text-fg-muted">
+    <span className="flex min-w-0 items-baseline pl-[calc(var(--task-id)+6px)] text-ui-sm whitespace-pre text-fg-muted">
       <span className="mr-2 min-w-0 truncate" data-task-who="">
         {who}
       </span>
@@ -316,7 +326,7 @@ function OpenSecond({ task, now, mac = null, status = null }: { task: BoardTask;
 
 function ClosedSecond({ task, now, mac = null }: { task: BoardTask; now: number; mac?: string | null }) {
   return (
-    <span className="flex min-w-0 items-baseline gap-2 pl-[30px] text-ui-sm text-fg-muted">
+    <span className="flex min-w-0 items-baseline gap-2 pl-[calc(var(--task-id)+6px)] text-ui-sm text-fg-muted">
       {mac !== null && (
         <span className="flex-none text-fg" data-task-mac="">
           {mac}
@@ -453,6 +463,15 @@ function InPlace({ first, second, note, onShowAll }: { first: string; second?: s
   );
 }
 
+/** The board's first read on its way, where what it answers will stand. */
+export function Reading() {
+  return (
+    <div role="status" aria-label={W.reading} data-task-reading="" className="flex min-h-[168px] flex-1 items-center justify-center">
+      <QuietSpinner label={W.reading} />
+    </div>
+  );
+}
+
 /** Why a read of the board or of one task could not be had, as sminos's side answered it. */
 export type BoardUnreadableRead = Extract<BoardRead, { ok: false }>;
 
@@ -545,11 +564,12 @@ export function TaskList(props: TaskListProps) {
       </section>
     ));
 
-  // Where no part's read of the tab was had and no stub stands there: the read of one that answered, else the first, in the list's place
+  // Where no part's read of the tab was had and no stub stands there: the read of one that answered, else the first, in
+  // the list's place; while none has answered, the quiet wait
   const notRead = (read: (part: ListPart) => BoardRead | null, trouble: (part: ListPart) => ListPart['trouble']) => {
     const first = parts.find((part) => read(part) !== null) ?? parts[0];
     const got = first === undefined ? null : read(first);
-    if (got === null) return first === undefined || trouble(first) === null ? null : <ReadNote trouble={trouble(first)!} />;
+    if (got === null) return first === undefined ? null : trouble(first) === null ? <Reading /> : <ReadNote trouble={trouble(first)!} />;
     return got.ok ? null : <ReadNote read={got} />;
   };
 
@@ -622,7 +642,7 @@ export function TaskList(props: TaskListProps) {
   });
 
   return (
-    <Tabs.Root value={tab} onValueChange={(next) => onTab(next as BoardTab)} className="flex min-h-0 min-w-0 flex-1 flex-col text-ui text-fg" data-task-list="">
+    <Tabs.Root value={tab} onValueChange={(next) => onTab(next as BoardTab)} className="flex min-h-0 min-w-0 flex-1 flex-col text-ui text-fg" style={idColumn(parts)} data-task-list="">
       <div className="flex h-10 flex-none items-center gap-0.5 px-2">
         {/* `onClick`: Radix tells no change for a press of the tab already shown, and that press is the person's choice too:
             it holds where the chosen card, read after it, would have shown its own tab (MAWS ticket 1069) */}

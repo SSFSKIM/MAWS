@@ -26,10 +26,11 @@ import { ProposedChange } from '../preview/ProposedChange';
 import { ToolPreview } from '../preview/ToolPreview';
 import { quickApproval } from '../quick-approval';
 import { scopeOptions, type Scope } from '../scope';
-import { toolClass } from '../tools';
+import { ownReason, toolClass } from '../tools';
 import { CARD_WORDS } from '../copy';
 import { RefusedMenuItem } from '../../ui/refused-menu-item';
 import { carried, gated, type VariantProps } from './types';
+import { useOwnLook } from '../../ui/own-look'; // mod client repair, U6
 
 const ALLOWED: Record<Scope, string> = { once: 'Allowed once', session: 'Allowed for this session', local_settings: 'Always allowed in this project' };
 // A prompt's keys answer nothing until it has been drawn this long (A3): a chord meant for what held focus before it
@@ -40,12 +41,14 @@ const MENU_ITEM = 'cursor-default rounded-sm px-2.5 py-1 outline-none data-[disa
 const STOP_WORDS = 'Deny and stop the turn';
 
 export function PermissionBody({ item, request, busy, submit, bindKeys, capability = carried, proposed = INPUT_ALONE, guarded = false }: VariantProps<'permission.requested'> & { proposed?: Proposed; guarded?: boolean }) {
+  const ownLook = useOwnLook();
   const project = useSessions((s) => {
     const record = s.records.get(item.appSessionId);
     return record?.projectId ? (s.projects.get(record.projectId) ?? null) : null;
   });
   const keymap = useSettings((s) => s.state?.settings.keymap);
   const policy = quickApproval(request);
+  const reason = ownReason(request);
   const options = policy === 'none' ? [] : scopeOptions(request, project);
   const session = options.find((o) => o.scope === 'session') ?? null;
   const local = options.find((o) => o.scope === 'local_settings') ?? null;
@@ -100,8 +103,8 @@ export function PermissionBody({ item, request, busy, submit, bindKeys, capabili
     <div className="flex flex-col gap-3">
       {toolClass(request.toolName) === 'edit' ? <ProposedChange request={request} proposed={proposed} appSessionId={item.appSessionId} /> : <ToolPreview request={request} />}
       {/* §D: the call's own reason follows the preview; a command's preview draws it itself (desk web's too), so only the
-          other classes draw it here. The word cut (C92, the owner's ruling of 2026-11-20): a muted line, with no "Why:" */}
-      {toolClass(request.toolName) !== 'command' && request.description && <Muted>{request.description}</Muted>}
+          other classes draw it here, and where it is only the path the preview shows (`ownReason`), none. The word cut (C92, the owner's ruling of 2026-11-20): a muted line, with no "Why:" */}
+      {toolClass(request.toolName) !== 'command' && reason !== null && <Muted>{reason}</Muted>}
       {request.decisionReason && <Muted>{request.decisionReason}</Muted>}
       {policy === 'none' && (
         <p className="m-0 text-ui-sm text-warning">{CARD_WORDS.cannotDraw}</p>
@@ -129,7 +132,7 @@ export function PermissionBody({ item, request, busy, submit, bindKeys, capabili
               </CardButton>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
+              <DropdownMenu.Content align="end" sideOffset={4} className={MENU} {...ownLook}>
                 {stopGate.reason !== null ? (
                   <RefusedMenuItem kit={DropdownMenu} label={STOP_WORDS} reason={stopGate.reason} className={MENU_ITEM} />
                 ) : (
@@ -141,37 +144,39 @@ export function PermissionBody({ item, request, busy, submit, bindKeys, capabili
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
         </span>
-        {lasting !== null && lastingGate !== null && (
-          <CardButton disabled={busy} unavailable={lastingGate.reason} chord={lastingKey && chordOf('request.allowLasting')} onClick={() => allow(lasting.scope)}>
-            {lasting.label}
-          </CardButton>
-        )}
         {policy !== 'none' && (
-          <span className="flex">
-            <CardButton tone="primary" disabled={busy} unavailable={onceGate.reason} chord={onceKey && chordOf('request.allowOnce')} onClick={() => allow('once')} className={entry === null ? '' : 'rounded-r-none'}>
-              Allow once
-            </CardButton>
-            {entry !== null && entryGate !== null && (
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <CardButton tone="primary" disabled={busy} aria-label="More allow options" className="rounded-l-none border-l-bg px-1.5">
-                    ▾
-                  </CardButton>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Portal>
-                  <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
-                    {entryGate.reason !== null ? (
-                      <RefusedMenuItem kit={DropdownMenu} label={entry.label} reason={entryGate.reason} className={MENU_ITEM} />
-                    ) : (
-                      <DropdownMenu.Item onSelect={() => allow(entry.scope)} className={MENU_ITEM}>
-                        {entry.label}
-                      </DropdownMenu.Item>
-                    )}
-                  </DropdownMenu.Content>
-                </DropdownMenu.Portal>
-              </DropdownMenu.Root>
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+            {lasting !== null && lastingGate !== null && (
+              <CardButton className="min-w-0 whitespace-normal! [overflow-wrap:anywhere]" disabled={busy} unavailable={lastingGate.reason} chord={lastingKey && chordOf('request.allowLasting')} onClick={() => allow(lasting.scope)}>
+                {lasting.label}
+              </CardButton>
             )}
-          </span>
+            <span className="flex">
+              <CardButton tone="primary" disabled={busy} unavailable={onceGate.reason} chord={onceKey && chordOf('request.allowOnce')} onClick={() => allow('once')} className={entry === null ? '' : 'rounded-r-none'}>
+                Allow once
+              </CardButton>
+              {entry !== null && entryGate !== null && (
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger asChild>
+                    <CardButton tone="primary" disabled={busy} aria-label="More allow options" className="rounded-l-none border-l-bg px-1.5">
+                      ▾
+                    </CardButton>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Portal>
+                    <DropdownMenu.Content align="end" sideOffset={4} className={MENU} {...ownLook}>
+                      {entryGate.reason !== null ? (
+                        <RefusedMenuItem kit={DropdownMenu} label={entry.label} reason={entryGate.reason} className={MENU_ITEM} />
+                      ) : (
+                        <DropdownMenu.Item onSelect={() => allow(entry.scope)} className={MENU_ITEM}>
+                          {entry.label}
+                        </DropdownMenu.Item>
+                      )}
+                    </DropdownMenu.Content>
+                  </DropdownMenu.Portal>
+                </DropdownMenu.Root>
+              )}
+            </span>
+          </div>
         )}
       </Controls>
       {/* F5 (the owner's ruling, W4): the one control that writes into the person's own files says which file */}

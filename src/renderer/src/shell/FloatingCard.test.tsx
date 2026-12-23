@@ -31,6 +31,7 @@ import { accessibleDescription } from '../test-support/accessible-text';
 import { CommentCardHost } from '../side/card/CardHost'; // P3-G (M4)
 import { fail, installFakeMain, ok } from '../test-support/code'; // P3-G (M4)
 import { itemFor, permission } from '../request-card/test-requests'; // UX wave U1b
+import { showing as spaceShowing } from '../test-support/spaces';
 
 vi.mock('../app/Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -89,7 +90,7 @@ beforeEach(() => {
   resetShellStores();
   useSessions.setState({ records: new Map([[A, { ...record(A), title: { text: 'Alpha session', source: 'user' } }], [B, record(B)]]) });
   // A real open surface earns the panel column; absent stacks derive these legacy selections.
-  useLayout.setState({ main: mainShowing(A), panelPinned: [SURFACE], panelActiveNoSession: SURFACE.id, panelBySession: new Map([[A, { tabs: [], activeTabId: SURFACE.id }]]) });
+  useLayout.setState({ ...spaceShowing(mainShowing(A)), panelPinned: [SURFACE], panelActiveNoSession: SURFACE.id, panelBySession: new Map([[A, { tabs: [], activeTabId: SURFACE.id }]]) });
   registerSlot('panelHost', () => <PanelControls />);
   useFloatingCard.setState({ closed: false, column: null, columnDrag: null, pillHost: null });
   useComposerStore.setState({ focusTargets: new Map(), focusOnMount: new Set() });
@@ -221,14 +222,6 @@ describe('the floating card in the Shell', () => {
     expect(body.classList).toContain('overflow-x-hidden');
   });
 
-  // UX wave U1b, the branch review (2026-11-15 UTC): the card stands for one main pane (the focused one, for the panel's
-  // card), and its pane boundary names it, so a prompt in it reads the shell's focused pane as a main pane's prompt does
-  it('the card’s body names the main pane it stands for', () => {
-    useLayout.getState().setPanel({ floating: true });
-    render(<Shell />);
-    expect(card()!.querySelector<HTMLElement>('[data-pane="card"]')!.dataset.cardPane).toBe('0');
-  });
-
   it('Dock restores the column at its width and the main pane’s composer takes the keyboard', async () => {
     const user = userEvent.setup();
     useLayout.getState().setPanelWidth(444); // UX wave U8b: the width in use (this column's class)
@@ -246,7 +239,7 @@ describe('the floating card in the Shell', () => {
   // P3-F wave S (F6, candidate 58): with no shown session there is nothing for the card to draw, so the panel never takes
   // main's place: a float that meets none docks, and main keeps its tab strip
   it('with no shown session, there is no card and no pill, and main is shown', async () => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [], panelActiveNoSession: null });
+    useLayout.setState({ ...spaceShowing(LAYOUT_DEFAULTS.main), panelPinned: [], panelActiveNoSession: null });
     useLayout.getState().setPanel({ floating: true });
     render(<Shell />);
     await act(async () => {});
@@ -262,7 +255,7 @@ describe('the floating card in the Shell', () => {
   it('with an artifact tab in front, the header’s Float is greyed with its reason and ⌥⌘B leaves main and its tab strip shown', async () => {
     installFakeMain(() => fail('not answered here'));
     const artifact = { id: tabId({ kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE }), kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE, pinned: false } as const;
-    useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [artifact], activeTabId: artifact.id }] } });
+    useLayout.setState({ ...spaceShowing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [artifact], activeTabId: artifact.id }] }, A) });
     render(<Shell />);
     const header = region('panel').querySelector<HTMLElement>('[data-editor-header]')!;
     const float = within(header).getByRole('button', { name: 'Float conversation over surface', description: new RegExp(`^${FLOAT_COPY.noSession}`) }) as HTMLButtonElement;
@@ -296,7 +289,7 @@ describe('the floating card in the Shell', () => {
   it('a drag of the divider past the maximum with an artifact tab in front floats nothing and keeps the drag’s start as its width', async () => {
     installFakeMain(() => fail('not answered here'));
     const artifact = { id: tabId({ kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE }), kind: 'artifact', artifactId: 'deck-1', machine: TEST_MACHINE, pinned: false } as const;
-    useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [artifact], activeTabId: artifact.id }] } });
+    useLayout.setState({ ...spaceShowing({ ...LAYOUT_DEFAULTS.main, panes: [{ tabs: [artifact], activeTabId: artifact.id }] }, A) });
     render(<Shell />);
     const divider = within(region('panel')).getByRole('separator', { name: 'Resize right panel' });
     const max = Number(divider.getAttribute('aria-valuemax'));

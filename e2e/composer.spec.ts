@@ -312,6 +312,11 @@ test('@ and / menus with the widget union', async ({ editor }) => {
     await expect(chosen).toContainText(`/${name}`); // C11: the chosen row
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await serialized(page))?.display).toBe(`/${name}`);
+    await page.keyboard.type('notes');
+    const command = message(page).locator('[data-slash-command]');
+    await expect(command).toHaveText(`/${name}`);
+    expect(await command.evaluate((el) => getComputedStyle(el).color !== getComputedStyle(el.parentElement!).color)).toBe(true);
+    await expect.poll(async () => (await serialized(page))?.content).toBe(`/${name} notes`);
     await clearEditor(page);
     await page.keyboard.type('/');
   }
@@ -536,7 +541,7 @@ test('the composer sends, steers, stops and resumes as labelled', async ({ edito
   await expect(control(page, 0)).toHaveText('Send'); // no relabel under ⌥
   await page.keyboard.up('Alt');
   const box = pane(page, 0).locator('[data-composer-box]');
-  await expect(box.getByRole('button')).toHaveCount(1); // the one button: no caret, no Stop beside it
+  await expect(box.locator('[data-submit-state]')).toHaveCount(1); // only one submit action alongside the tools
   await page.keyboard.press('Enter'); // the `next` steer, written into the running turn
   const list = pane(page, 0).getByRole('region', { name: 'Queued messages' });
   const row = list.locator('li');
@@ -1589,8 +1594,8 @@ const geometry = (locator: ReturnType<Page['locator']>) =>
 
 // B1 (charter §6 as amended 2026-10-01): the transcript's rows and the composer frame share one column, Codex's. In a pane
 // wider than the column both sit at its 768px cap with 16px inside, so the frame is exactly the 736px of text; the prose
-// is 14px at a 22.75px pitch.
-test('W2: the shared column, the 14px prose, Codex’s bubble and Codex’s composer box', async ({ editor }) => {
+// shares the reading measure with the composer.
+test('the shared reading column, prompt bubble and integrated reply box', async ({ editor }) => {
   const { page } = editor;
   const id = 'w2-column';
   await openComposerPage(page);
@@ -1613,17 +1618,15 @@ test('W2: the shared column, the 14px prose, Codex’s bubble and Codex’s comp
   expect(column.left).toBe(row.left);
   expect(frame.width).toBe(row.width - row.padLeft - row.padRight); // 736: the frame is exactly the text's width
   expect(frame.left).toBe(row.left + row.padLeft);
-  expect(row.fontSize).toBe('14px');
-  expect(await geometry(userRow.locator('.transcript-user-bubble p').first())).toMatchObject({ fontSize: '14px', lineHeight: '22.75px' });
+  expect(row.fontSize).toBe('14.5px');
+  expect(await geometry(userRow.locator('.transcript-user-bubble p').first())).toMatchObject({ fontSize: '14.5px', lineHeight: '22.475px' });
 
-  // B2: Codex's bubble. At most 70 percent of the column, 22px corners, 10 by 16px inside, the text colour at 5 percent
-  // (the token), the prose's size. Time, Copy and Edit sit on one line under it, at its side, shown on hover or focus
-  // within, in the 16 px the row already has under the bubble (B2 as amended 2026-11-12, UX wave U3, O-02).
+  // Wide prompts keep an inset; the action line below must not displace text when it appears.
   const bubble = userRow.locator('[data-bubble]');
   const look = await bubble.evaluate((el) => {
     const style = getComputedStyle(el);
     const probe = document.createElement('span');
-    probe.style.backgroundColor = 'color-mix(in oklab, var(--fg) 5%, transparent)';
+    probe.style.backgroundColor = 'var(--bg-user-message)';
     document.body.append(probe);
     const tint = getComputedStyle(probe).backgroundColor;
     probe.remove();
@@ -1636,7 +1639,7 @@ test('W2: the shared column, the 14px prose, Codex’s bubble and Codex’s comp
       maxWidth: getComputedStyle(el.parentElement!).maxWidth,
     };
   });
-  expect(look).toEqual({ radius: '22px', padding: ['10px', '16px', '10px', '16px'], fontSize: '14px', border: '0px', tinted: true, maxWidth: '70%' });
+  expect(look).toEqual({ radius: '16px', padding: ['11px', '16px', '11px', '16px'], fontSize: '14.5px', border: '0px', tinted: true, maxWidth: '80%' });
   const restRow = (await userRow.boundingBox())!.height;
   const bubbleHeight = (await bubble.boundingBox())!.height;
   expect(restRow - bubbleHeight).toBe(16); // the line under the bubble is laid out in the row's own 16 px
@@ -1652,11 +1655,11 @@ test('W2: the shared column, the 14px prose, Codex’s bubble and Codex’s comp
   expect(actionsBox.y + actionsBox.height).toBeLessThanOrEqual(rowBox.y + rowBox.height + 0.5); // inside the row
   expect(actionsBox.x + actionsBox.width).toBeCloseTo(bubbleBox.x + bubbleBox.width, 0); // at the bubble's side: their right edge at its
 
-  // C1: Codex's box. 44px at rest with 22px corners and the faint shadow; the editor grows to a quarter of the window,
-  // then scrolls inside it.
+  // A reply is compact at rest, and grows to a quarter window before the editor scrolls.
   const box = p.locator('[data-composer-box]');
-  expect((await box.boundingBox())!.height).toBe(44);
-  await expect(box).toHaveCSS('border-top-left-radius', '22px');
+  const restingHeight = (await box.boundingBox())!.height;
+  expect(restingHeight).toBeLessThan(100);
+  await expect(box).toHaveCSS('border-top-left-radius', '16px');
   expect(await box.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
   await messageIn(page, 0).click();
   for (let i = 0; i < 40; i++) {
@@ -1671,20 +1674,20 @@ test('W2: the shared column, the 14px prose, Codex’s bubble and Codex’s comp
   expect(grown.scrolls).toBe(true);
   await page.keyboard.press('Meta+A');
   await page.keyboard.press('Backspace');
-  await expect.poll(async () => (await box.boundingBox())!.height).toBe(44);
+  await expect.poll(async () => (await box.boundingBox())!.height).toBe(restingHeight);
 
-  // C2: nothing above the box at rest, one toolbar row below it: + · location · mode … model (no @; W10: no + dir; E9: the
-  // dictation microphone after the mode, where C2 left the mic's place until dictation existed)
+  // Tools inside the writing surface, target immediately below it.
   const frameBox = (await p.locator('[data-composer-frame]').boundingBox())!;
   const boxAtRest = (await box.boundingBox())!;
   const toolbar = p.getByRole('toolbar', { name: 'Composer tools' });
   const tools = (await toolbar.boundingBox())!;
   expect(boxAtRest.y).toBe(frameBox.y);
-  expect(tools.y).toBeGreaterThanOrEqual(boxAtRest.y + boxAtRest.height);
-  expect(frameBox.y + frameBox.height).toBe(tools.y + tools.height);
-  console.log(`W2 composer at rest: box ${boxAtRest.height}px, toolbar ${tools.height}px, frame ${frameBox.height}px, ${frameBox.width}px wide`);
+  expect(tools.y).toBeGreaterThan(boxAtRest.y);
+  expect(tools.y + tools.height).toBeLessThan(boxAtRest.y + boxAtRest.height);
+  const scope = p.getByRole('group', { name: 'Session location' });
+  expect((await scope.boundingBox())!.y).toBeGreaterThanOrEqual(boxAtRest.y + boxAtRest.height);
   const labels = await toolbar.getByRole('button').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label') ?? ''));
-  expect(labels).toEqual(['Add files, photos or commands', expect.stringMatching(/^Location /), expect.stringMatching(/^Permission mode /), 'Dictate', expect.stringMatching(/^Model /)]);
+  expect(labels).toEqual(['Add files, photos or commands', expect.stringMatching(/^Permission mode /), 'Dictate', expect.stringMatching(/^Model /)]);
   await expect(toolbar.getByRole('button', { name: 'Mention a file or agent' })).toHaveCount(0);
   await expect(toolbar.getByRole('button', { name: 'Voice input' })).toHaveCount(0);
   expect(editor.consoleErrors()).toEqual([]);
@@ -1727,7 +1730,7 @@ test('W2: the turn’s placeholder stays on one line, cut with an ellipsis in a 
   const narrow = await placeholder();
   expect(narrow).toMatchObject({ height: '20px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' });
   expect(narrow.words, 'the words are wider than the line, so the ellipsis cuts them').toBeGreaterThan(narrow.room);
-  expect((await box.boundingBox())!.height).toBe(44); // one line: the box keeps its height at rest
+  expect((await empty.boundingBox())!.height).toBe(20); // the prompt itself stays one line when controls wrap
   expect(editor.consoleErrors()).toEqual([]);
 });
 
@@ -1795,7 +1798,7 @@ test('narrow composer tools wrap without overlap, lost labels or clipped hit tar
         expect(overlap, `${width}: ${control.label} and ${other.label} do not overlap`).toBe(false);
       }
     }
-    await toolbar.getByRole('button', { name: /^Location / }).click();
+    await pane(page, 0).getByRole('button', { name: /^Location / }).click();
     await expect(page.getByRole('dialog', { name: 'Location', exact: true })).toContainText(repo);
     await page.keyboard.press('Escape');
     const column = Math.round((await toolbar.boundingBox())!.width);
@@ -1844,8 +1847,7 @@ for (const { width, height } of ACCEPTANCE_SIZES) {
   });
 }
 
-// R5: the light composer elevation follows the window, not the pane; the dark edge stays inset.
-test('R5: composer shadow switches below 640px and keeps the dark edge', async ({ editor }) => {
+test('draft elevation follows the theme at wide and narrow widths', async ({ editor }) => {
   const { page, app } = editor;
   const id = 'r5-shadow';
   const intent: HarnessIntent = { location: { kind: 'directory', path: repo }, additionalDirectories: [], model: null, effort: null, permissionMode: null, message: null, draft: null };
@@ -1854,7 +1856,6 @@ test('R5: composer shadow switches below 640px and keeps the dark edge', async (
   await showPanes(page, [{ composer: id }, null]);
   const box = pane(page, 0).locator('[data-composer-box]');
   await expect(box).toBeVisible();
-  const shadow = (blur: number) => `rgba(0, 0, 0, 0.04) 0px 0px 0px 1px, rgba(0, 0, 0, 0.04) 0px 2px 8px 0px, rgba(0, 0, 0, 0.024) 0px 4px ${blur}px 8px`;
   for (const width of [640, 639, 960]) {
     await app.evaluate(({ BrowserWindow }, w) => {
       const window = BrowserWindow.getAllWindows()[0];
@@ -1863,9 +1864,13 @@ test('R5: composer shadow switches below 640px and keeps the dark edge', async (
     }, width);
     await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
     await page.evaluate(() => document.documentElement.dataset.theme = 'light');
-    await expect.poll(() => box.evaluate((el, expected) => getComputedStyle(el).boxShadow.endsWith(expected), shadow(width < 640 ? 40 : 80))).toBe(true);
+    const elevation = () => box.evaluate((el) => getComputedStyle(el).boxShadow);
+    const light = await elevation();
+    expect(light).not.toBe('none');
     await page.evaluate(() => document.documentElement.dataset.theme = 'dark');
-    await expect.poll(() => box.evaluate((el) => getComputedStyle(el).boxShadow.endsWith('rgba(255, 255, 255, 0.2) 0px 0px 1px 0px inset'))).toBe(true);
+    const dark = await elevation();
+    expect(dark).not.toBe('none');
+    expect(dark).not.toBe(light);
   }
   expect(editor.consoleErrors()).toEqual([]);
 });

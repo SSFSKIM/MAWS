@@ -12,7 +12,7 @@
 // (`reuse`), and adds one only when it has none. The reveal of `params.path`, which nothing in the window asked for,
 // is gone with its two waiting states. M2: a tab that holds a file closes as a main file tab closes, asking about unsaved
 // edits (`beforeClose`), and its viewer is where ⌘S and Comment on this line act while it holds the keyboard.
-// M3 (Interfaces §C): every Files tab draws the tree in a column at the left of its file, where `treePlace` says (the
+// M3 (Interfaces §C): every Files tab draws the tree in a column at the right of its file, where `treePlace` says (the
 // owner's answer on card R8: in a tab too narrow for both, the button shows the tree in the file's place), and the tree's
 // state is the session's (`tree-state.ts`), so the tool's instance keeps nothing. A row's click opens the file in the
 // preview tab, a double-click keeps it, ⌘-click opens a main tab; the row of the file in view is marked.
@@ -32,6 +32,8 @@
 // UX wave U6b-4b (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, M3; decision 9, "The look"): a root or folder
 // whose listing failed says the notice's sentences for a folder (`viewer/notice.ts`): the roots' failure all of them, with
 // the list's own refresh as Retry where reading again can help; a row of the tree its first sentence, at its height.
+import { Mark } from '../../../ui/Mark';
+import { FolderIcon as FilesIcon } from '../../../ui/icons';
 import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { ContextMenu } from 'radix-ui';
 import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
@@ -57,8 +59,9 @@ import { openFile, type Opened } from '../open-file';
 import { FileViewer } from '../viewer/FileViewer';
 import { classifyFailure, type FileFailure } from '../viewer/notice'; // UX wave U6b-4b
 import { useNoticePlace, type NoticePlace } from '../viewer/notice-place'; // UX wave U6b-4b
-import { moveFileToMain, useTransferRefusal } from '../../../shell/transfer'; // M4
-import { TRANSFER_COPY } from '../../artifacts/copy'; // M4: the words an artifact's move has
+import { moveTab, useRefusal } from '../../../shell/transfer'; // M4
+import { SPACE_COPY } from '../../../shell/copy';
+import { placeOfTab, shownKey } from '../../../stores/spaces';
 import { useRemoteUnavailable } from '../../../lane-b/remote-unavailable';
 import { changedRows, labelOf, LETTER_TONE, marksOf, pathUnder, reviewEntry, shownPath, statusSet, type ChangedRow, type ChangeLetter, type Marks } from './changed';
 import { useTakesRemoteRoute } from './elsewhere';
@@ -69,7 +72,7 @@ import { folderFromEnd, measureIn } from './path-cut';
 import { FILES_ROW_HEIGHT, indent, rowFonts, useWidth } from './row-metrics';
 import { listingKey, useFiles } from './store';
 import { useHoldsWhileShown, useShown } from '../../../app/shown'; // perf-under-load M7
-import { closeAnswered, fileKey, fileOfTab, FILES_TOOL_ID, keep, sideFileOf, type FilesTabParams } from './tabs';
+import { fileKey, fileOfTab, FILES_TOOL_ID, keep, shownElsewhere, sideFileOf, type FilesTabParams } from './tabs';
 import { basename, expandTo, firstRoot, roleOf, rootsFor, rowsOf, sameFile, workingRoot, type ListedRow, type RootRole, type TreeRow } from './tree';
 import { FILE_WIDTH_MIN, treeOf, treePlace, TREE_WIDTH_DEFAULT, TREE_WIDTH_MIN, useTreeState } from './tree-state';
 import { useSetup } from '../../../sessions/store'; // E11
@@ -106,38 +109,30 @@ function reuse(refs: readonly { id: string }[], params: FilesParams): string | n
 }
 
 // M2 (sequence 2): a tab that holds a file asks what a main file tab's close asks, of the file's key, and its answer acts
-// only while this tab still holds that file; a merge view's veto brings the tab into view. A close let through is
-// marked as answered, so the side tabs' subscriber does not keep the file as a main tab when the tab leaves.
+// only while this tab still holds that file; a merge view's veto brings the tab into view. Nothing is asked while another tab
+// shows the file, in this space or another: it is the same document, and nothing of it goes.
 async function beforeClose(state: FilesState): Promise<boolean> {
   const at = sideFileOf(state.tabId);
-  if (!at) return true;
-  const allowed = await closeGuardOf(at.key, { reveal: () => panelHost.selectTab(state.tabId), holds: () => sideFileOf(state.tabId)?.key === at.key });
-  if (allowed) closeAnswered(state.tabId);
-  return allowed;
+  if (!at || shownElsewhere(at.key, { space: at.appSessionId, tabId: state.tabId })) return true;
+  return closeGuardOf(at.key, { reveal: () => panelHost.selectTab(state.tabId), holds: () => sideFileOf(state.tabId)?.key === at.key });
 }
 
-export function FilesIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinejoin="round">
-      <path d="M1.5 4a1.5 1.5 0 0 1 1.5-1.5h3l1.5 1.5h5.5A1.5 1.5 0 0 1 14.5 5.5V12a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12z" />
-    </svg>
-  );
-}
+export { FilesIcon };
 
 function TreeIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinejoin="round">
-      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
-      <path d="M6 2.5v11" />
-    </svg>
+    <Mark className={className}>
+      <path d="M3 4h.01M3 10h.01M3 16h.01" strokeWidth="3" />
+      <path d="M7.5 4H17m-9.5 6H17m-9.5 6H17" strokeWidth="1.9" />
+    </Mark>
   );
 }
 
 function RefreshIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3" />
-    </svg>
+    <Mark className={className}>
+      <path d="M16.9 7.25a7.2 7.2 0 1 0 .15 4.95m-.1-9.3v4.6h-4.6" strokeWidth="1.9" />
+    </Mark>
   );
 }
 
@@ -160,7 +155,7 @@ const keyboardAsked = new WeakMap<FilesState, number>();
 
 const treeBar = 'flex min-h-8 shrink-0 items-center gap-x-2 border-b border-border bg-bg px-3 py-1 text-ui-sm';
 
-// A Files tab: the tree alone when it holds no file; with a file, the tree in a column at the file's left, folded away,
+// A Files tab: the tree alone when it holds no file; with a file, the tree in a column at the file's right, folded away,
 // or in the file's place (`treePlace`). The file is drawn as a main file tab draws it (law 3): the same viewer and its bar,
 // under the key the file's main tab would have, with the tree's button at the bar's start. While the tab is visible the
 // file's own column is where the keyboard can hold the file (R4); the tree beside it is not. While the tree stands in the
@@ -248,11 +243,13 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
           {column}
         </div>
       ) : null}
+      {held ? (
+        <div ref={setFileColumn} hidden={place === 'instead'} inert={place === 'instead'} className="h-full min-h-0 min-w-0 flex-1">
+          <FileViewer tab={{ id: fileKey(machine, held.file), kind: 'file', path: held.file, line: held.line, appSessionId, machine, pinned: false }} start={button} end={<MoveToMain tabId={tabId} />} host="side" inView={inView} agent={held.agent === true} />
+        </div>
+      ) : null}
       {place === 'beside' ? (
         <>
-          <div id={treeId} data-files-tree data-place={place} className="flex h-full min-h-0 shrink-0 flex-col border-r border-border" style={{ width: treeWidth }}>
-            {column}
-          </div>
           <Resizer
             label={FILES_COPY.resizeTree}
             controls={treeId}
@@ -262,8 +259,12 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
             defaultValue={TREE_WIDTH_DEFAULT}
             onChange={(width) => useTreeState.getState().setWidth(appSessionId, width)}
             onReset={() => useTreeState.getState().setWidth(appSessionId, null)}
-            className="-ml-1.5 shrink-0"
+            grow={-1}
+            className="-mr-1.5 z-10 shrink-0"
           />
+          <div id={treeId} data-files-tree data-place={place} className="flex h-full min-h-0 shrink-0 flex-col border-l border-border bg-bg" style={{ width: treeWidth }}>
+            {column}
+          </div>
         </>
       ) : null}
       {place === 'instead' ? (
@@ -273,11 +274,6 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
             <span className="truncate text-fg-muted">{FILES_COPY.title}</span>
           </div>
           {column}
-        </div>
-      ) : null}
-      {held ? (
-        <div ref={setFileColumn} hidden={place === 'instead'} inert={place === 'instead'} className="h-full min-h-0 min-w-0 flex-1">
-          <FileViewer tab={{ id: fileKey(machine, held.file), kind: 'file', path: held.file, line: held.line, appSessionId, machine, pinned: false }} start={button} end={<MoveToMain tabId={tabId} />} host="side" inView={inView} agent={held.agent === true} />
         </div>
       ) : null}
     </div>
@@ -303,7 +299,7 @@ function listenForThePair(): void {
 }
 function chosenFile(path: string, opened: Opened | null): void {
   listenForThePair();
-  chosenByClick = opened?.surface === 'side' ? { tabId: opened.tabId, path, second: false } : null;
+  chosenByClick = opened !== null && opened.tabId.startsWith(`${FILES_TOOL_ID}:`) ? { tabId: opened.tabId, path, second: false } : null;
 }
 const OWN_DOUBLE_CLICK = 'button, a, input, textarea, select, [role="button"], [role="separator"], [role="treeitem"]';
 function keepChosen(tabId: string, target: EventTarget): void {
@@ -318,9 +314,11 @@ function keepChosen(tabId: string, target: EventTarget): void {
 // (board ticket 815: it keeps Tab, its reason the tip and the description).
 const BAR_GLYPH = 'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted outline-accent hover:bg-bg-hover hover:text-fg focus-visible:outline-2';
 function MoveToMain({ tabId }: { tabId: string }) {
-  const refusal = useTransferRefusal({ to: 'tab', panelTabId: tabId });
+  const refusal = useRefusal(tabId, 'main');
+  const beside = useLayout((s) => placeOfTab(s, shownKey(s), tabId) === 'side');
+  if (!beside) return null;
   return (
-    <NamedGlyph data-move-to-main="" label={TRANSFER_COPY.moveToMain} unavailable={refusal} onClick={() => void moveFileToMain(tabId)} className={BAR_GLYPH}>
+    <NamedGlyph data-move-to-main="" label={SPACE_COPY.toMain} unavailable={refusal} onClick={() => moveTab(tabId, { place: 'main' }, { focus: true })} className={BAR_GLYPH}>
       <MoveToMainIcon className="size-3.5" />
     </NamedGlyph>
   );
@@ -329,9 +327,9 @@ function MoveToMain({ tabId }: { tabId: string }) {
 // A box with an arrow leaving it towards the main area, at the left.
 function MoveToMainIcon({ className }: { className?: string }) {
   return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <path d="M7 2.5h5A1.5 1.5 0 0 1 13.5 4v8a1.5 1.5 0 0 1-1.5 1.5H7M2.5 8h7M5 5.5 2.5 8 5 10.5" />
-    </svg>
+    <Mark className={className}>
+      <path d="M9 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9M2.5 10H12m-5.5-4-4 4 4 4" strokeWidth="1.8" />
+    </Mark>
   );
 }
 
@@ -925,7 +923,7 @@ const KIND: Record<ChangeLetter, string> = {
 // UX wave U6b-3a (decision 9): the mark's slot at the row's end, 16 px after the row's gap, only on a row that carries a
 // letter or a dot; hidden from a screen reader, which hears the state after the name. `plain`: the selected row, whose
 // letter takes the row's own colour. The letter's kind is a line of its row's tip (board ticket 815), the row its owner.
-function Mark({ letter, dot, plain }: { letter: ChangeLetter | null; dot: ChangeLetter | null; plain: boolean }) {
+function ChangeMark({ letter, dot, plain }: { letter: ChangeLetter | null; dot: ChangeLetter | null; plain: boolean }) {
   if (letter !== null) {
     return (
       <span data-mark aria-hidden="true" className={`ml-auto inline-flex w-4 shrink-0 justify-center text-ui-sm font-semibold ${plain ? '' : LETTER_TONE[letter]}`}>
@@ -1007,7 +1005,7 @@ function ChangedItem({ row, changed, width, fonts }: { row: ChangedRow; changed:
         </span>
         {folder ? <span className="shrink-0 whitespace-nowrap text-ui-sm text-fg-muted">{folder}</span> : null}
         <span className="sr-only"> {KIND[row.letter]}</span>
-        <Mark letter={row.letter} dot={null} plain={false} />
+        <ChangeMark letter={row.letter} dot={null} plain={false} />
       </button>
     </Tip>
   );
@@ -1091,7 +1089,7 @@ function Row({ row, marks, selected, activate, keepRow, place }: { row: ListedRo
         ) : null}
         {ignored ? <span className="sr-only"> {FILES_COPY.ignored}</span> : null}
         {state !== null ? <span className="sr-only"> {state}</span> : null}
-        <Mark letter={letter} dot={dot} plain={selected} />
+        <ChangeMark letter={letter} dot={dot} plain={selected} />
       </button>
     </Tip>
   );

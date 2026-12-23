@@ -14,8 +14,14 @@ import { SessionSheet } from '../../sheet';
 import { useSessionSheet } from './use-session-sheet';
 
 /** `head`: drawn above the sheet, inside its frame, when the sheet is drawn. */
-export function SheetInPlace({ appSessionId, className, head = null, fallback = null }: { appSessionId: AppSessionId; className?: string; head?: ReactNode; fallback?: ReactNode }) {
-  const sheet = useSessionSheet(appSessionId);
+export function SheetInPlace({ appSessionId, chosen = null, className, head = null, fallback = null }: {
+  appSessionId: AppSessionId;
+  chosen?: string | null;
+  className?: string;
+  head?: ReactNode;
+  fallback?: ReactNode;
+}) {
+  const sheet = useSessionSheet(appSessionId, true, chosen, 'retire');
   const inView = useShown();
   if (sheet.shown === 'reading') return null;
   if (sheet.shown !== 'sheet') return fallback;

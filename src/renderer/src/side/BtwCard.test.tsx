@@ -30,6 +30,9 @@ import { A, B, mainShowing, panelOf, resetPanelStores } from '../test-support/pa
 import { FILES_READ_DEFAULT_LENGTH } from '@shared/ipc/schema/files'; // UX wave U6b-4b
 import { registerPanelTool } from '../panel/host';
 import { allTabs } from '../stores/layout-model';
+import { stripOfSpace } from '../stores/spaces';
+import { EMPTY_STRIP } from '@shared/ipc/schema/layout';
+import { fileOfTab } from '../tools/code/files/tabs';
 import { filesTool } from '../tools/code/files/FilesTool';
 import { FileViewer } from '../tools/code/viewer/FileViewer';
 import { useViewer } from '../tools/code/viewer/viewer-store';
@@ -41,6 +44,7 @@ import { BtwCard } from './BtwCard';
 import { BtwWidget } from './BtwWidget';
 import { registerSidePane } from './register';
 import { btwCardOf, btwUnseen, onSideOperation, openBtwCard, resetSideQuestions, sidePaneOf, useBtwCards, useSidePane } from './store';
+import { showing } from '../test-support/spaces';
 
 // UX wave U6b-4b (R4): the opener the answers' chips call, spied through to the real one, so a case counts its calls
 vi.mock('../tools/code/open-file', async (importOriginal) => {
@@ -188,7 +192,7 @@ describe('the /btw card', () => {
     await screen.findByText('ZEBRA');
     const unseen = () => btwUnseen(btwCardOf(useBtwCards.getState(), B), sidePaneOf(useSidePane.getState(), B).exchanges ?? []);
     expect(unseen()).toBe(true);
-    act(() => useLayout.setState({ main: mainShowing(B) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(B)) }));
     expect(unseen()).toBe(false);
   });
 
@@ -198,7 +202,7 @@ describe('the /btw card', () => {
       window.innerWidth = 699;
       listing([pending({ question: 'Over here?' })]);
       act(() => {
-        useLayout.setState({ main: mainShowing(B) });
+        useLayout.setState({ ...showing(mainShowing(B)) });
         useLayout.getState().setPanel({ collapsed: false });
         useLayout.getState().setPanelTabs(B, { tabs: [{ id: 'browser:probe', toolId: 'browser', pinned: false }], activeTabId: 'browser:probe' });
         useLayout.getState().showSurfaceTab(B, 'browser:probe');
@@ -610,18 +614,26 @@ describe('the /btw card for a terminal session', () => {
 // read as any chip asks for it, by name for that session alone.
 describe('a path in the card’s answer (U6b-4b)', () => {
   const filesBeside = (id: AppSessionId) => (panelOf(id)?.tabs ?? []).filter((tab) => tab.toolId === 'files').map((tab) => useLayout.getState().panelParams[tab.id]);
-  const mainFiles = () => allTabs(useLayout.getState().main).filter((tab): tab is Extract<typeof tab, { kind: 'file' }> => tab.kind === 'file');
+  // the files in the main area of a session's space: a file's own tab, or the tab of Files that holds it (a move keeps the tab)
+  const mainFiles = (id: AppSessionId) => {
+    const state = useLayout.getState();
+    return allTabs(stripOfSpace(state, id) ?? EMPTY_STRIP).flatMap((tab) => {
+      if (tab.kind === 'file') return [{ path: tab.path, line: tab.line }];
+      const held = tab.kind === 'tool' ? fileOfTab(state.panelParams[tab.id]) : null;
+      return held === null ? [] : [{ path: held.file, line: held.line }];
+    });
+  };
   let unregister: () => void;
   beforeEach(() => {
     unregister = registerPanelTool(filesTool);
     useViewer.getState().reset();
     vi.mocked(openFile).mockClear();
     withProcess(A, 'ready');
-    useLayout.setState({ main: mainShowing(B) }); // another session in front
+    useLayout.setState({ ...showing(mainShowing(B)) }); // another session in front
   });
   afterEach(() => unregister());
 
-  it('opens for the card’s session beside its chat at the line, and on ⌘ in the main area', async () => {
+  it('opens for the card’s session beside its chat at the line, and on ⌘ in the main area of its space, the session in front left as it is', async () => {
     listing([exchange({ response: 'See [a](/work/a.ts#L12).' })]);
     act(() => openBtwCard(A));
     render(<BtwCard appSessionId={A} />);
@@ -631,7 +643,8 @@ describe('a path in the card’s answer (U6b-4b)', () => {
     expect(filesBeside(A)).toEqual([{ file: '/work/a.ts', line: 12 }]); // a kept tab, as from the transcript
     act(() => void fireEvent.click(chip, { metaKey: true }));
     expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/work/a.ts', 12, { main: false, apart: true }], [A, '/work/a.ts', 12, { main: true, apart: true }]]);
-    expect(mainFiles()).toEqual([expect.objectContaining({ path: '/work/a.ts', line: 12, appSessionId: A })]);
+    expect(mainFiles(A)).toEqual([{ path: '/work/a.ts', line: 12 }]);
+    expect([useLayout.getState().shown, mainFiles(B)]).toEqual([B, []]);
     expect(filesBeside(A)).toEqual([]);
     expect(filesBeside(B)).toEqual([]);
   });
@@ -655,7 +668,7 @@ describe('a path in the card’s answer (U6b-4b)', () => {
     const chip = await within(card()!).findByRole('button', { name: 'o', description: '/elsewhere/o.md' });
     act(() => void fireEvent.click(chip, { metaKey: true }));
     expect(vi.mocked(openFile).mock.calls).toEqual([[A, '/elsewhere/o.md', undefined, { main: true, apart: true }]]);
-    const [tab] = mainFiles();
+    const tab = allTabs(stripOfSpace(useLayout.getState(), A)!).find((each) => each.kind === 'file')!;
     expect(tab).toMatchObject({ path: '/elsewhere/o.md', appSessionId: A });
     render(<FileViewer tab={tab} />);
     await settle();

@@ -7,12 +7,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { LAYOUT_DEFAULTS, type TabRef } from '@shared/ipc/schema/layout';
+import type { TabRef } from '@shared/ipc/schema/layout';
 import { addressOf } from '@shared/machine/address';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
 import { resetRemoteLaneBStore } from '../../../lane-b/remote-session'; // UX wave U6f
 import { connectCodeEvents } from '../../../ipc/events';
-import { replaceVerdict, requestCloseTab, runAction } from '../../../keymap/actions-runtime';
+import { requestCloseTab, runAction } from '../../../keymap/actions-runtime';
 import { Tab } from '../../../main/Tab';
 import { panelHost, registerPanelTool } from '../../../panel/host';
 import { surfaceTabs } from '../../../panel/surface-model';
@@ -29,6 +29,7 @@ import { FileViewer } from '../viewer/FileViewer';
 import { existingViewState, useViewer } from '../viewer/viewer-store';
 import { EditorDialogs, useEditorDialog } from './EditorDialogs';
 import { focusedFile, registerEditor, sideFilesViewer } from './register';
+import { showing } from '../../../test-support/spaces';
 
 const A = at('app-a' as AppSessionId); // P5 O6 M2: the page's address
 const APP = '/r/app.ts';
@@ -48,7 +49,7 @@ describe('editor registrations', () => {
   beforeEach(() => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(mainShowing(A)), hydrated: true });
     useEditorDialog.setState({ open: null });
     offs.push(registerEditor());
   });
@@ -76,15 +77,19 @@ describe('editor registrations', () => {
     return { disk, shown };
   }
 
-  // E11 F2b (plan 2.5): opening a session in a file tab's place keeps a file with unsaved changes, and says so
-  describe('replace verdict', () => {
-    it('a clean file gives its place; an edited one stays, named', async () => {
-      await openApp({ dirty: false });
-      expect(replaceVerdict(fileTab())).toBeNull();
-      type('// mine\n');
-      await waitFor(() => expect(entry().dirty).toBe(true));
-      expect(replaceVerdict(fileTab())).toEqual({ keep: 'app.ts has unsaved changes' });
+  // Session tabs (2026-12-22): a session opened with an edited file in front takes no tab's place. Its own space is shown,
+  // and the file stays in the space it is in, edits and all, with nothing asked.
+  describe('another session opened over an edited file', () => {
+    it('keeps the file in its own space with its edits, nothing asked, and shows it again on return', async () => {
+      const { shown } = await openApp({ dirty: true });
+      act(() => useLayout.getState().openSession(at('app-s' as AppSessionId)));
+      shown.rerender(<EditorDialogs />); // its space is not on screen
+      expect(tabOpen()).toBe(false);
       expect(sheet(), 'nothing asked').toBeNull();
+      expect(entry()).toMatchObject({ dirty: true, saving: false });
+      act(() => useLayout.getState().openSession(A));
+      expect(activeTab(useLayout.getState().main)?.id).toBe(ID);
+      expect(existingViewState(ID)?.docOf?.() ?? entry().text).toBe('// mine\nconst a = 1;\n');
     });
   });
 
@@ -168,7 +173,7 @@ describe('editor registrations', () => {
       disk.files[APP] = 'const a = 2;\n'; // no event: the save finds it
       await act(async () => void (await useViewer.getState().save(ID)));
       expect(entry().theirs?.view).toBe('merge');
-      act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: at('app-s' as AppSessionId) }));
+      act(() => useLayout.getState().activateTab(`session:${A}`));
       expect(activeTab(useLayout.getState().main)?.id).not.toBe(ID);
       await act(() => requestCloseTab(ID));
       expect(sheet()).toBeNull();
@@ -194,7 +199,7 @@ describe('editor registrations', () => {
       await act(async () => write.release());
       expect(await saving).toBe('conflict');
       expect(entry().theirs?.view).toBe('merge');
-      act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: at('app-s' as AppSessionId) }));
+      act(() => useLayout.getState().activateTab(`session:${A}`));
       fireEvent.click(within(asked).getByRole('button', { name: 'Save' }));
       await act(() => closing);
       expect(tabOpen()).toBe(true);
@@ -208,7 +213,7 @@ describe('editor registrations', () => {
   describe('file.save', () => {
     it('saves the focused pane’s file tab, and writes nothing while a session tab is active', async () => {
       const { disk } = await openApp({ dirty: true });
-      act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: at('app-s' as AppSessionId) }));
+      act(() => useLayout.getState().activateTab(`session:${A}`));
       runAction('file.save');
       await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
       expect(disk.callsOf('files.write')).toHaveLength(0);
@@ -538,9 +543,9 @@ describe('a file beside the chat as an editor', () => {
       expect(sideTabs().map((tab) => tab.id)).not.toContain(tabId);
     });
 
-    // Sequence 2: the person moves the file to the main area while the question is open (M4's move is one synchronous
-    // step: the main tab opened and the side ref removed through the store, as here); the answer then changes nothing.
-    it.each(['Don’t save', 'Save'])('with the question held open while the file moves to the main area, “%s” changes nothing: the main tab keeps the edit', async (answer) => {
+    // Sequence 2: the tab that asked is gone while the question is open and a main tab holds the file (a tab being closed
+    // is refused every move, so nothing the person does leaves this); the answer then changes nothing.
+    it.each(['Don’t save', 'Save'])('with the question held open while another tab comes to hold the file and this one goes, “%s” changes nothing: the main tab keeps the edit', async (answer) => {
       const tabId = await openBeside({ dirty: true });
       const closing = closeSide(tabId);
       const asked = await screen.findByRole('dialog');
@@ -652,8 +657,26 @@ describe('a file beside the chat as an editor', () => {
       expect(focusedFile()).toBe(ID);
       act(() => screen.getByRole('textbox', { name: 'composer' }).focus());
       expect(focusedFile()).toBe(LIB_ID);
-      act(() => useLayout.getState().openSession(A));
+      act(() => useLayout.getState().activateTab(`session:${A}`));
       expect(focusedFile()).toBeNull();
+    });
+
+    // Session tabs (2026-12-22, Binding 1): a main file tab moved to the right sidebar is still the file the keyboard is in.
+    it('saves a file tab moved to the right sidebar while the keyboard is in it, and nothing behind a page', async () => {
+      await openBeside({ dirty: false, main: true });
+      typeIn(mainEditor(), '// main\n');
+      await waitFor(() => expect(useViewer.getState().entries.get(LIB_ID)?.dirty).toBe(true));
+      act(() => void useLayout.getState().moveTo(LIB_ID, { place: 'side' }));
+      expect(activeTab(useLayout.getState().main)?.kind).toBe('session');
+      act(() => mainEditor().contentDOM.focus()); // its view, drawn here by this suite wherever the tab stands
+      expect(focusedFile()).toBe(LIB_ID);
+      act(() => useLayout.getState().openDestination({ kind: 'projects' }));
+      expect(focusedFile()).toBeNull();
+      act(() => useLayout.getState().closeDestination());
+      act(() => mainEditor().contentDOM.focus());
+      runAction('file.save');
+      await waitFor(() => expect(disk.files[LIB]).toBe('// main\nexport const b = 2;\n'));
+      expect(disk.callsOf('files.write').map((call) => call.path)).toEqual([LIB]);
     });
   });
 });
@@ -677,7 +700,7 @@ describe('a file outside the folders on another machine, closed while its save i
     useFiles.getState().reset();
     useEditorDialog.setState({ open: null });
     overRl2(T);
-    useLayout.setState({ main: mainShowing(T) });
+    useLayout.setState({ ...showing(mainShowing(T)) });
     disk = installDisk({ [OUT]: 'one\n' }, { outside: ['/elsewhere'], names: (appSessionId, path) => appSessionId === 'app-there' && path === OUT });
     offs.push(registerPanelTool(filesTool), registerEditor(), connectSideFiles(sideFilesViewer), connectCodeEvents());
   });
@@ -714,7 +737,7 @@ describe('a file outside the folders on another machine, closed while its save i
     return { tabId: tab.id, write, saving };
   }
 
-  it('asks the close question; its Save sends no second save and the tab stays; a session opening in its place is refused as being saved', async () => {
+  it('asks the close question; its Save sends no second save and the tab stays; another session opened then takes nothing of it', async () => {
     const { tabId, write, saving } = await savingBeside();
     const closing = panelHost.closeTab(tabId);
     const asked = await screen.findByRole('dialog', { name: 'Save changes to notes.txt?' });
@@ -722,7 +745,9 @@ describe('a file outside the folders on another machine, closed while its save i
     expect(await act(() => closing)).toBe(false);
     expect(sideTabs().map((tab) => tab.id)).toEqual([tabId]);
     expect(disk.callsOf('files.writeOutside')).toHaveLength(1);
-    expect(replaceVerdict({ id: OUT_ID, kind: 'file', path: OUT, line: null, appSessionId: T, machine: OTHER_MACHINE, pinned: false })).toEqual({ keep: 'notes.txt is being saved' });
+    act(() => useLayout.getState().openSession(A)); // its space is shown; the file is being saved in T's all the same
+    expect(sideTabs().map((tab) => tab.id)).toEqual([tabId]);
+    expect(outside()).toMatchObject({ saving: true, dirty: true });
     await act(async () => write.release());
     expect(await saving).toBe('ok');
     expect(disk.files[OUT]).toBe('mine one\n');

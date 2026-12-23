@@ -16,7 +16,7 @@ import { registerSessionCreator } from '../keymap/actions-runtime';
 import { useComposerStore } from '../stores/composer';
 import { useSettings } from '../stores/settings';
 import { useLayout } from '../stores/layout';
-import { allTabs, currentSet } from '../stores/layout-model';
+import { allTabs } from '../stores/layout-model';
 import { deferred, installFakeMain, ok } from '../test-support/code';
 import { resetShellStores } from '../test-support/shell-stores';
 import { accessibleDescription } from '../test-support/accessible-text';
@@ -378,14 +378,16 @@ describe('a row', () => {
     expect(within(article('Unknown session')).getByRole('button', { name: 'Untitled session' })).toBeTruthy();
   });
 
-  it('opens its artifact in a main tab on a click, and a session chip opens the session beside the library', async () => {
+  it('opens its artifact in a main tab on a click, and a session chip goes to the session, the tab kept in the space it was opened in', async () => {
     rows = [row(1, { title: 'Launch plan', sessions: [{ appSessionId: S(1), title: 'Session 1', roles: ['created'], lastAt: NOW }] })];
     const user = userEvent.setup();
     render(<Library />);
     await user.click(await screen.findByRole('article', { name: 'Launch plan' }));
     expect(tabIds()).toContain(artifactTab(id(1)));
     await user.click(within(article('Launch plan')).getByRole('button', { name: 'Session 1' }));
-    expect(tabIds()).toContain(`session:${at(S(1))}`);
+    expect(useLayout.getState().shown).toBe(at(S(1)));
+    expect(tabIds()).toEqual([`session:${at(S(1))}`]);
+    act(() => useLayout.getState().goTo(null)); // opened with no session shown: the home space's
     expect(tabIds(), 'the artifact tab stays').toContain(artifactTab(id(1)));
   });
 
@@ -1009,7 +1011,7 @@ describe('Make something new', () => {
   });
 
   // M8 decision 6 (fix wave 2): a tab the person moved to while the Space's folder was being added stays in front
-  it('a card whose Space’s folder is still being added opens its chat behind a tab the person moved to meanwhile', async () => {
+  it('a card whose Space’s folder is still being added makes its chat without leaving the session the person went to meanwhile', async () => {
     const creator = vi.fn(async () => at(S(8)));
     offs.push(registerSessionCreator(creator));
     const location = { kind: 'directory', path: '/Users/me/work' };
@@ -1024,8 +1026,9 @@ describe('Make something new', () => {
     await waitFor(() => expect(main.callsOf('session.projects.addFolder')).toHaveLength(1));
     act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: at(S(5)) })); // the person moved meanwhile
     await act(async () => folder.resolve(ok({ project: { id: 'p-9', name: 'work', directory: '/Users/me/work', order: 3, createdAt: '2026-10-01T00:00:00.000Z' }, location })));
-    await waitFor(() => expect(tabIds()).toContain(`session:${at(S(8))}`));
-    expect(currentSet(useLayout.getState().main).panes[0]!.activeTabId).toBe(`session:${at(S(5))}`);
+    await waitFor(() => expect(useLayout.getState().spaces.has(at(S(8)))).toBe(true));
+    expect(useLayout.getState().shown).toBe(at(S(5)));
+    expect(tabIds()).toEqual([`session:${at(S(5))}`]);
     await waitFor(() => expect(prefillOf(8)).toEqual({ text: 'Make a document in the Space “Work”: ' }));
   });
 

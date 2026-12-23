@@ -10,6 +10,8 @@ interface Dependencies {
   status(id: AppSessionId): EngineSessionStatus | null;
   waiting(id: AppSessionId): boolean;
   activity?(id: AppSessionId): number | null;
+  // The attention sidebar: the person snoozed the session and has not seen it come back yet
+  snoozed?(id: AppSessionId): boolean;
   git: GitRun;
   archive(id: AppSessionId, eligible: () => Promise<boolean>, stillEligible: () => boolean): Promise<ArchiveOutcome>;
   // The index source's freshness (`IndexSessionSource.discoveryCurrent`): a session's last activity is read only once
@@ -52,7 +54,7 @@ export class InactiveArchive {
       const id = record.appId;
       const eligibleNow = () => {
         const latest = index.sessions.get(id);
-        if (!current() || !latest || latest.archived || latest.pinned || latest.holder.kind !== 'none' || waiting.has(id) || this.deps.waiting(id)) return false;
+        if (!current() || !latest || latest.archived || latest.pinned || latest.holder.kind !== 'none' || waiting.has(id) || this.deps.waiting(id) || this.deps.snoozed?.(id)) return false;
         if (!this.deps.discovered(latest.engineSessionId)) return false;
         const status = this.deps.status(id);
         if (status && (status.process !== 'exited' || status.keepAlive.includes('background_tasks') || status.keepAlive.includes('queued_messages'))) return false;

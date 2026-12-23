@@ -21,6 +21,7 @@ import { ScratchRepo } from '../test/support/scratch-repo';
 import { addressed, localRef } from './support/address';
 import { bareOf } from '../src/shared/machine/address';
 import { collectBestEffortEvidence } from './support/best-effort-evidence';
+import { showChat } from './support/chat';
 import { StoreFixture } from '../test/support/store-fixture';
 import { expectToolbarAsDrawn, menu, otherThemeColours } from './support/code-product';
 import { clickRevealed } from './support/hover';
@@ -30,7 +31,7 @@ import { seedTranscript, SIDE_FOLLOW_UP, SIDE_FOLLOW_UP_ROWS, SIDE_QUESTION, SID
 import type { AppSessionId } from '@shared/graph/ids'; // P2-E1
 import { frameAt, headerAction, importSeeded, mcpCalls, mcpResultOf, metaEvents, ofKind, pageUrlOf, resultText, seedArtifact } from './support/maws-tools'; // P2-E1; P3-L M6b; P3-F (case 12's evidence)
 import { newChatIn, openProject, sidebarOf, sidebarRow } from './support/sidebar';
-import { hideSurfaces, mainTabById, mountedTabs, openArtifactInPanel, openSurface, sessionCards, sideColumn, sideTab, surface, surfaceRow } from './support/shell';
+import { hideSurfaces, mainTabById, mountedTabs, openSurface, sessionCards, sideColumn, sideTab, surface, surfaceRow } from './support/shell';
 import { expectNewChatInFront } from './support/screen-reader-only';
 // Ticket 733a (its document, Design 3): the ids of the pasted segments a sent text holds, in order. A form composed for
 // the main conversation carries the session's own (`pastedTagId` of its engine id), a thread's first message, composed
@@ -206,8 +207,9 @@ const columnCardsText = (page: Page): Promise<string[]> =>
   sessionCards(page).evaluate((aside) =>
     Array.from(aside.querySelectorAll<HTMLElement>('div[aria-label="Session cards"] > section')).map((section) => `${Math.round(section.getBoundingClientRect().height)} px: ${section.innerText.replace(/\s+/g, ' ').trim().slice(0, 200)}`),
   );
-// The open side chat card at the column's foot: inside the column, its bottom edge within 8 px of the column's, over
-// neither the composer's frame nor the jump control, and the cards above it in the boxes `before` recorded. The jump
+// The open side chat card at the column's foot: inside the column, its bottom edge within 8 px of the column's content
+// edge (the docked column pads its cards, 2026-12-21), over neither the composer's frame nor the jump control, and the
+// cards above it in the boxes `before` recorded. The jump
 // control ("Jump to latest") is drawn only while the transcript is not following its end, which this scene's one short
 // exchange never leaves, so it is not measured itself: the transcript's own root is, since the control is placed inside
 // that box wherever it is drawn (`.transcript-jump` is absolute in the `relative` root, `transcript/view/transcript.css`).
@@ -215,9 +217,10 @@ async function expectAtFoot(page: Page, before: { cards: Box[] }): Promise<void>
   const column = (await sessionCards(page).boundingBox())!;
   const card = (await sessionCards(page).locator('[data-btw-card="foot"]').boundingBox())!;
   expect(card.x >= column.x - 0.5 && card.x + card.width <= column.x + column.width + 0.5 && card.y >= column.y - 0.5, `the card ${JSON.stringify(card)} inside the column ${JSON.stringify(column)}`).toBe(true);
-  const gap = column.y + column.height - (card.y + card.height);
-  expect(gap, 'the card’s bottom edge at the column’s').toBeGreaterThanOrEqual(-0.5);
-  expect(gap, 'the card’s bottom edge at the column’s').toBeLessThanOrEqual(8);
+  const padding = await sessionCards(page).evaluate((aside) => parseFloat(getComputedStyle(aside).paddingBottom));
+  const gap = column.y + column.height - padding - (card.y + card.height);
+  expect(gap, 'the card’s bottom edge at the column’s content edge').toBeGreaterThanOrEqual(-0.5);
+  expect(gap, 'the card’s bottom edge at the column’s content edge').toBeLessThanOrEqual(8);
   const main = mainRegion(page);
   for (const [name, other] of [['the composer’s frame', main.locator('[data-composer-frame]:visible')], ['the transcript, which holds the jump control', main.locator('div.transcript[data-hydration]:visible')]] as const) {
     await expect(other, `${name} is drawn`).toHaveCount(1);
@@ -239,9 +242,9 @@ async function pressSessionCards(page: Page): Promise<void> {
   }
 }
 
-// The session's tab in the main area, shown through its sidebar row.
+// The session's chat in front in its space, reached through its sidebar row.
 async function showSession(page: Page, id: string): Promise<void> {
-  await (await sidebarRow(page, { appSessionId: id })).click();
+  await showChat(page, id);
   await page.mouse.move(700, 450); // off the sidebar: its hover card would cover what follows
   await expect(mainTabById(page, `session:${await addressed(page, id)}`)).toHaveAttribute('aria-selected', 'true');
 }
@@ -509,17 +512,17 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
     await expect(thread).toBeVisible();
     await expect(panel.locator(`[data-side-chip="${await addressed(page, child)}"]`)).toHaveAttribute('aria-current', 'true');
 
-    // Open as tab: the main area shows the thread; the pane says so instead of drawing a second one
+    // Open as tab: a tab of the thread in front in the parent's own space (session tabs, Binding 5), and the pane, in view
+    // beside it, says so instead of drawing a second one
     await thread.getByRole('button', { name: 'Open as tab' }).click();
     const tab = mainTabById(page, `session:${await addressed(page, child)}`);
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     await expect(mainRegion(page).getByText(CHILD_REPLY)).toBeVisible();
-    // the panel follows the shown session (now the thread): back to the parent's tab to see its pane
-    await showSession(page, parent);
+    await expect(mainTabById(page, `session:${await addressed(page, parent)}`), 'the parent’s chat in the same row').toHaveAttribute('aria-selected', 'false');
     // the word cut (P424): the pane draws Go to tab alone, the sentence its tooltip and description
     await expect(thread.getByRole('button', { name: 'Go to tab' })).toBeVisible();
-    await expect(thread.getByRole('button', { name: 'Go to tab' })).toHaveAccessibleDescription('Shown in the main area');
-    await expect(thread.getByText('Shown in the main area')).not.toBeVisible();
+    await expect(thread.getByRole('button', { name: 'Go to tab' })).toHaveAccessibleDescription('Open in a tab of its own');
+    await expect(thread.getByText('Open in a tab of its own')).not.toBeVisible();
     await expect(thread.locator('[data-composer]'), 'one live composer per session').toHaveCount(0);
 
     // closing that tab brings the thread back into the pane
@@ -858,9 +861,10 @@ test.describe('side threads, Send to main and /btw (E3)', () => {
 
     // the sidebar: B and C under A, a level in; the hover card says whose fork
     // (a disk fork's `createdAt` is its copied first record's, the original's, so two siblings tie and keep the
-    // sidebar's own order, newest activity first)
-    await expect.poll(async () => (await projectRows(page, a)).map((r) => `${r.id}@${r.level}`).sort()).toEqual([`${a}@2`, `${b}@3`, `${cc}@3`].sort());
-    expect((await projectRows(page, a))[0], 'the original leads its forks').toEqual({ id: a, level: '2' });
+    // sidebar's own order, newest activity first). The transcripts are weeks old, so all three are Quiet, a list inside
+    // the project's Snoozed one: the family stands two levels further in than a working one does.
+    await expect.poll(async () => (await projectRows(page, a)).map((r) => `${r.id}@${r.level}`).sort()).toEqual([`${a}@4`, `${b}@5`, `${cc}@5`].sort());
+    expect((await projectRows(page, a))[0], 'the original leads its forks').toEqual({ id: a, level: '4' });
     const forkRow = await sidebarRow(page, { appSessionId: b });
     await expect(forkRow.getByTestId('row-nested')).toHaveText('↳');
     await expect(async () => {
@@ -1463,15 +1467,16 @@ const CARD_REPLY_2 = 'The subtitle stays at 16 px.';
 const CARD_UPDATED = 'The heading now reads “Sales overview, larger” at 48 px: version 2 of the page.';
 
 // The parent's page seeded as a pre-P3 deliverable (X12's layout, imported as the host imports it at start: P3-L M6b),
-// opened through Library and Show in panel, then Comment and the heading clicked: answers the composing card and the
+// opened from the Artifacts tool's list, then Comment and the heading clicked: answers the composing card and the
 // seeded page. `existing`: the page when the parent made it (P3-A M6), else one is seeded.
 async function commentOnHeading(c: Case & { parent: string }, existing?: { id: string }): Promise<{ card: Locator; record: { id: string } }> {
   const { page, maws, parent } = c;
   const record = existing ?? seedArtifact(maws.userData, parent as AppSessionId, 'dash', 'Dashboard', [HEADING_PAGE]);
   if (!existing) await importSeeded(page);
   await hideSurfaces(page);
-  await openArtifactInPanel(page, record.id);
+  await openSurface(page, 'Artifacts');
   const panel = surface(page, 'artifacts');
+  await panel.locator(`[data-artifacts-list] [data-artifact-row][data-artifact-id="${record.id}"]`).click();
   const viewer = panel.locator('[data-artifact-viewer]');
   const frame = await frameAt(page, await pageUrlOf(page, record.id, 1));
   await expect(frame.locator('#hero')).toHaveText('Sales overview');

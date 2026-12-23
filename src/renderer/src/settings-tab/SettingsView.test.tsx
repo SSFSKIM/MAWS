@@ -28,6 +28,7 @@ import { REL } from '../test-support/relative-time';
 import type { UsageSnapshot } from '@shared/usage/types'; // UX wave U7b (O-47): Settings › Usage
 import { ClaudeUsageReader } from '../../../main/usage/claude-usage-reader';
 import { useUsage } from '../stores/usage';
+import { showing } from '../test-support/spaces';
 
 let b: SettingsBridge;
 
@@ -87,7 +88,7 @@ describe('settings tab writes one field per row', () => {
     expect(groups.map((group) => [group.dataset.settingsGroup, [...group.querySelectorAll('button')].map((x) => x.textContent)])).toEqual([['app', ORDER.slice(0, 6)], ['sessions', ORDER.slice(6, 11)]]);
     expect(groups.map((group) => group.classList.contains('pt-3'))).toEqual([false, true]);
     for (const word of ['Settings', 'App', 'Sessions & engine']) expect(within(index()).queryByText(word)).toBeNull();
-    expect(index().textContent).toContain("Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude.");
+    expect(index().textContent).toContain("Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude but /complete and /snooze in terminals, once you turn them on.");
     const sections = [...document.querySelectorAll('[data-settings-body] section[aria-labelledby^="settings-"]')].map((s) => s.getAttribute('aria-labelledby'));
     expect(sections).toEqual(SECTION_TABLE.map(({ section }) => `settings-${section}`));
     expect(SECTION_TABLE.map(({ section }) => SECTIONS[section])).toEqual(ORDER);
@@ -105,7 +106,7 @@ describe('settings tab writes one field per row', () => {
   it('each section holds the rows of the table, in its order; Engine holds Binary alone, and the Plugins paragraph is gone', async () => {
     renderView(SETTINGS_DEFAULTS_V21, null, ANSWERED);
     await within(row('Binary')).findByText('2.1.287'); // the version read; its path is the chip's tooltip and in the note
-    expect(labelsIn(region('Appearance'))).toEqual(['Theme', 'Transcript width', 'Monospace font']);
+    expect(labelsIn(region('Appearance'))).toEqual(['Theme', 'Looks by mods', 'Sound of a look', 'Transcript width', 'Monospace font']);
     expect(labelsIn(region('Notifications'))).toEqual(['Messages to you', 'Notify me', 'For', 'Sound']);
     expect(within(region('Keyboard')).getByRole('table', { name: 'Key bindings' })).toBeTruthy();
     expect(within(region('Keyboard')).queryByRole('button', { name: 'Reset to defaults' })).toBeNull(); // the word cut (G44): nothing to reset
@@ -113,7 +114,7 @@ describe('settings tab writes one field per row', () => {
     await vi.waitFor(() => expect(labelsIn(region('Voice'))).toEqual(['Shortcut', 'Language', 'Microphone', 'Speech recognition']));
     expect(labelsIn(region('Browser'))).toEqual(['Profile', 'Bookmarks bar', 'Search engine', 'New-window links', 'Chrome profile']);
     expect(labelsIn(region('Artifacts'))).toEqual(['Export author name', 'Default design system', 'By Space']);
-    expect(labelsIn(region('Sessions'))).toEqual(['Plugins in sessions', 'Hooks in sessions', 'MCP servers', 'Subagent model', 'When auto mode is unavailable', 'Archive after']);
+    expect(labelsIn(region('Sessions'))).toEqual(['Plugins in sessions', 'Hooks in sessions', 'MCP servers', 'Subagent model', 'When auto mode is unavailable', 'Archive after', '/complete and /snooze in terminals']);
     expect(labelsIn(region('Gateway'))).toEqual(['Default route', 'If the relay is down', 'Switch to Direct in Session info', 'Direct login', 'Relay']);
     expect(labelsIn(region('Engine'))).toEqual(['Binary']);
     // the word cut (G133, G136, G139): the daemon connected, its row is not drawn; Stop all's label is its name alone
@@ -173,14 +174,14 @@ describe('settings tab writes one field per row', () => {
   });
 
   it('opens the Customize page from the index, closing the Settings dialog, without changing settings', () => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: { section: null } });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: { section: null } });
     renderView();
     fireEvent.click(screen.getByRole('button', { name: 'Customize' }));
     expect(useLayout.getState().destination).toEqual({ kind: 'customize', view: 'mine', show: 'all' }); // UX wave U7b: a page, no tab; U11c: All
     expect(useLayout.getState().settings).toBeNull();
     expect(useLayout.getState().main).toBe(LAYOUT_DEFAULTS.main);
     expect(b.sets).toEqual([]);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   });
 
   it('Engine and Sessions: the binary, the config home, and the subagent model as one field', async () => {

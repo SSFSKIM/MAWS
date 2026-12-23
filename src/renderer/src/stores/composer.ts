@@ -10,6 +10,7 @@
 // them; the model chip names its model from `engine.models`). W3 (B6): the user bubble a session edits in place, with
 // its text, which outlives the virtualised row it sits in; the composer has no edit mode any more.
 import { create } from 'zustand';
+import type { TextRun } from '@shared/engine/surface';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { ListModelsResponse } from '@shared/wire/control';
 import type { DictationSink } from '../composer/editor/controller'; // E9
@@ -50,9 +51,10 @@ export interface AttachOptions {
 }
 
 export interface FocusTarget {
+  addReference?(label: string, text: string): boolean;
   focusEditor(): void;
   focusFrame(): void;
-  insertText(text: string, options?: { separated?: boolean }): void; // at the editor's caret, the one it left when not focused, else at the end (C11's insertComposerText); P3-G: `separated`, a space first when it would join the text before the caret
+  insertText(text: string, options?: { separated?: boolean; end?: boolean }): void; // at the editor's caret, the one it left when not focused, else at the end (C11's insertComposerText); P3-G: `separated`, a space first when it would join the text before the caret; `end`, on lines of its own after all that is written
   // P3-G (§D4.3): files attached as a drop or a paste attaches them (an image to the strip, downscaled and capped),
   // added to the draft once it is restored; Mark-up's Add to chat and the attachment queue. Whether the composer took
   // them: false while it is busy (a send in flight), once it is no longer live, or once `signal` aborted (Mark-up
@@ -64,7 +66,7 @@ export interface FocusTarget {
   // turn runs)
   prompt?: {
     read(): { text: string; cursor: number };
-    fill(text: string, mode: 'replace' | 'append' | 'insert'): boolean;
+    fill(text: string, mode: 'replace' | 'append' | 'insert', dress?: { cursor?: number; runs?: readonly TextRun[] }): boolean; // the caret and the paint it asked for
     suggest(text: string): boolean;
   };
   // UX wave U4a M5 (decision 21): whether the box and its toolbar are shown, false while a card holds the composer's
@@ -142,6 +144,7 @@ export interface StackNotice {
 export interface QueuedAttachment {
   files: readonly File[];
   text: string;
+  end?: boolean; // after all that is written, on lines of its own, and not where the caret is
 }
 
 // W3: the widget the model chip's menu shows (opened by the chip, the palette, a typed command or `openComposerWidget`),
@@ -284,7 +287,7 @@ async function drainOnce(appSessionId: AppSessionId): Promise<void> {
     if (!target?.attachFiles || !head) return;
     if (await target.attachFiles([...head.files])) {
       unqueue(appSessionId, head);
-      target.insertText(head.text, { separated: true });
+      target.insertText(head.text, head.end === true ? { end: true } : { separated: true });
       continue;
     }
     if (useComposerStore.getState().focusTargets.get(appSessionId) === target) return; // busy: kept for the next ask

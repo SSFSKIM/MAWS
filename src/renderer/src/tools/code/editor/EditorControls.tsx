@@ -15,7 +15,7 @@
 import { useChordHint } from '../../../app/IconButton';
 import { Tip } from '../../../ui/tip';
 import { EDITOR_COPY } from '../copy';
-import { useViewer, type ViewerEntry } from '../viewer/viewer-store';
+import { sessionless, useViewer, type ViewerEntry } from '../viewer/viewer-store';
 import { step, useEditorNavigation } from './navigation';
 
 // The buttons and counts keep their size in a narrow bar (M4: the merge view's bar at a 600 px viewer wrapped Keep mine
@@ -91,7 +91,7 @@ export function EditorControls({ entry }: { entry: ViewerEntry }) {
       {savable ? (
         <Tip content={saveChord} description={saveChord}>
           <button type="button" className={primary} disabled={saving} onClick={() => void viewer().save(tabId)}>
-            {saving ? EDITOR_COPY.saving : EDITOR_COPY.save}
+            {saving ? EDITOR_COPY.saving : sessionless(entry) ? EDITOR_COPY.saveAs : EDITOR_COPY.save}
           </button>
         </Tip>
       ) : null}

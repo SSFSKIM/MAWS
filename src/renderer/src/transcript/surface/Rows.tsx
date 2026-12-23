@@ -13,10 +13,11 @@ import { nativeQuestionsOf, parseTranscriptProps, type TranscriptProps } from '@
 import { SurfaceRow } from '../../engine-surface/SurfaceRow';
 import { assistantPresentation } from '../../owner/to-human/Presenter';
 import { useSurfaceAttached, useSurfaceSite } from '../../engine-surface/site';
-import { siteKey, useSurfaceAnswers, type SiteAnswer } from '../../engine-surface/registry'; // UX wave U2b
+import { answerAt, useSurfaceAnswers, type SiteAnswer } from '../../engine-surface/registry'; // UX wave U2b
 import { SurfaceBoundary } from '../../engine-surface/SurfaceBoundary'; // UX wave U2b
 import { SurfaceTree } from '../../engine-surface/SurfaceTree'; // UX wave U2b
 import { ipc } from '../../ipc/client'; // UX wave U2b
+import { modEdges } from '../../engine-surface/edges'; // mod client repair, U4
 import { drawsEngine, firstEngineRef, hasInk } from '../../engine-surface/tree';
 import { hasClosedMarks } from '../../owner/to-human/message-ink';
 import { expandedTurnRows, turnRows } from '../model/derive';
@@ -245,7 +246,7 @@ export function SurfaceTurnLine({ row, children }: { row: Extract<Row, { kind: '
   if (drawsNothing(answer)) return null;
   return (
     <SurfaceBoundary answer={answer} name={`TurnDuration ${input!.instanceId}`} onError={setFailed}>
-      <div data-plugin-drawn="TurnDuration" style={{ display: 'contents' }}>
+      <div data-plugin-drawn="TurnDuration" {...modEdges(tree)} style={{ display: 'contents' }}>
         <SurfaceTree tree={tree} site={{ appSessionId: appSessionId!, component: 'TurnDuration', instanceId: input!.instanceId, client: ipc }} engine={children} />
       </div>
     </SurfaceBoundary>
@@ -257,6 +258,6 @@ export function SurfaceTurnLine({ row, children }: { row: Extract<Row, { kind: '
 // hovered or reached by the keyboard. Its placement stays U3b's own.
 export function DrawnAnswerActions({ row }: { row: Extract<Row, { kind: 'assistant_text' }> }) {
   const { appSessionId, input } = useAssistantInput(row);
-  const hidden = useSurfaceAnswers((s) => !row.cut && appSessionId !== null && input !== null && drawsNothing(s.answers.get(siteKey({ appSessionId, component: 'AssistantMessage', instanceId: input.instanceId }))));
+  const hidden = useSurfaceAnswers((s) => !row.cut && appSessionId !== null && input !== null && drawsNothing(answerAt(s, { appSessionId, component: 'AssistantMessage', instanceId: input.instanceId }, input.props)));
   return hidden ? null : <AnswerActions row={row} />;
 }

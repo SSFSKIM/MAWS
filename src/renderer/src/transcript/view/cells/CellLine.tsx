@@ -28,7 +28,7 @@ const EDIT_COUNTS = / \+(\d+) −(\d+)$/;
 // The group supplies peers around both native cells and surface-wrapped cells. Stored paths and copy labels stay whole.
 export const FilePathsContext = createContext<readonly string[]>([]);
 
-function shortestFileSuffix(path: string, peers: readonly string[]): string {
+export function shortestFileSuffix(path: string, peers: readonly string[]): string {
   const parts = path.split('/').filter(Boolean);
   const others = peers.filter((peer) => peer !== path && baseName(peer) === baseName(path)).map((peer) => peer.split('/').filter(Boolean));
   for (let depth = 1; depth <= parts.length; depth += 1) {

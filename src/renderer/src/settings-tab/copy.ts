@@ -29,7 +29,7 @@ export const SECTIONS = {
 } as const;
 
 export const INDEX = {
-  footer: "Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude.",
+  footer: "Stored in MAWS's own Application Support folder. Nothing here writes into ~/.claude but /complete and /snooze in terminals, once you turn them on.",
   writeFailed: (why: string) => `The setting was not saved · ${why}`,
   reading: 'Reading settings…', // the word cut (G7): the quiet spinner's name while the settings are read
   // the word cut (G1, G3): the index has no title (the Settings dialog is named) and no group headings
@@ -82,6 +82,19 @@ export const SESSIONS = {
   archive: 'Archive after', // the word cut (G98)
   archiveWas: 'Archive sessions inactive for', // a search keyword
   archiveNotes: { default: { note: 'Archived sessions can be restored from the sidebar. Pinned, live, waiting and background-running sessions stay, as do worktrees with uncommitted changes.' } },
+};
+
+// The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md): the mod in the person's own Claude Code
+const TERMINAL_ACTS_WHAT = 'In your own terminal sessions, /complete and /snooze [time] put the conversation away in MAWS. They start no turn.';
+export const TERMINAL_ACTS = {
+  label: '/complete and /snooze in terminals',
+  notes: {
+    off: { line: 'Copies the maws-triage plugin to {folder}.', note: `${TERMINAL_ACTS_WHAT} Claude Code loads the plugin in your next terminal sessions. Nothing else of yours is changed.` },
+    on: { line: 'The maws-triage plugin is in {folder}.', note: `${TERMINAL_ACTS_WHAT} Your next terminal sessions have both commands. Turning this off deletes that folder.` },
+    taken: { line: "{folder} is not MAWS's plugin, so MAWS leaves it alone.", state: true },
+    missing: { line: 'This build of MAWS does not include them.', state: true },
+  } as const,
+  failed: (why: string) => `The terminal commands were not changed: ${why}`,
 };
 
 // P4-A2 start: the launch profile every session MAWS launches runs under (settings version 17); Settings › Sessions (U11a M9)
@@ -323,6 +336,25 @@ export const APPEARANCE = {
   transcriptWidth: 'Transcript width',
   transcriptWidths: { 768: 'Narrow', 960: 'Medium', 1280: 'Wide' },
   transcriptWidthNotes: { default: {} }, // the word cut (G22)
+  // Mod client repair, U6: the looks mods give a session. `off`'s line stands: it says what the choice does not do.
+  looks: 'Looks by mods',
+  looksAllOn: 'All on',
+  looksOff: (mod: string) => `${mod} · off`,
+  looksTurnOn: 'Turn on',
+  looksTurnOnName: (mod: string) => `Turn on the look by ${mod}`,
+  looksNotes: {
+    default: { note: 'A mod can change the colors, backdrop, type and sound of a session. Undo, under the message box, turns its look off in every session' },
+    off: { line: 'Off here means its colors, backdrop, type and sound. A clip the mod plays itself is played by Claude Code and still sounds; to stop it, turn the mod off in Plugins' },
+  },
+  lookSound: 'Sound of a look',
+  lookSoundOn: 'Play the sound of a mod’s look',
+  lookAmbience: 'Ambience',
+  lookVolume: 'Volume of a look',
+  lookVolumes: { low: 'Low', medium: 'Medium', high: 'High' },
+  lookSoundNotes: {
+    default: { note: 'Heard only from the session in front of you, while you are in this window' },
+    muted: { line: 'MAWS’s sounds are off in Notifications, so a look is silent too', state: true as const },
+  },
   // U+E0A0 (branch) and U+E0B0 (right arrow): the powerline glyphs a prompt draws
   preview: 'main  ~/project  $',
 };

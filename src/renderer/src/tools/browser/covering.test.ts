@@ -10,6 +10,7 @@ import { floatPanel } from '../../shell/floating';
 import { useLayout } from '../../stores/layout';
 import { useNotices } from '../../stores/notices';
 import { coverAcknowledged, coverPane, holdCover, resetCovering, sessionsOnScreen } from './covering';
+import { showing } from '../../test-support/spaces';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const RECT = { x: 0, y: 0, width: 300, height: 200 };
@@ -20,7 +21,7 @@ const sent = () => main.callsOf('browser.view.cover').map((input) => input.cover
 beforeEach(() => {
   resetCovering();
   resetPanelStores();
-  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, main: LAYOUT_DEFAULTS.main, overviewOpen: false });
+  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), overviewOpen: false });
   main = installFakeMain(() => ok());
 });
 afterEach(() => {
@@ -47,7 +48,7 @@ describe('the window’s cover', () => {
   // owner's ruling for a Browser tab beside the card) and docking finds the Overview as it was, covering again.
   it('the open Overview stops covering while the panel stands in main (floating or maximized)', async () => {
     const pane = coverPane(() => RECT);
-    useLayout.setState({ main: mainShowing(A) }); // a session in front, for the card to draw (P3-F wave S, F6)
+    useLayout.setState({ ...showing(mainShowing(A)) }); // a session in front, for the card to draw (P3-F wave S, F6)
     // UX2: floating requires a selected surface, not merely an uncollapsed empty panel.
     useLayout.getState().setPanelTabs(A, { tabs: [ref('browser:aaaaaaaa')], activeTabId: 'browser:aaaaaaaa' });
     useLayout.getState().showSurfaceTab(A, 'browser:aaaaaaaa'); // UX wave U8b: a write of refs shows nothing

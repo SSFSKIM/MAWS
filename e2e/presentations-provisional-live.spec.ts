@@ -288,7 +288,7 @@ test('the live run: the agent’s publish of a slide is seen as it is written, i
     await page.mouse.move(700, 20);
     await expect(pane.locator(`[data-composer="${await addressed(page, id)}"]`)).toBeVisible();
 
-    // the owner's deck, seeded from files, open in the panel's Artifacts tool beside the composer, its slide on the stage
+    // the owner's deck, seeded from files, open as a tab of the right sidebar beside the composer, its slide on the stage
     const { artifact } = value(await invoke(page, 'artifacts.create', { kind: 'presentation', title: TITLE }));
     const seeded = await page.evaluate(([a, f]) => (window as unknown as DeckSeam).__maws_presentations.seed(a!, f!), [artifact.id, FILES] as const);
     expect(seeded.held, 'the seeded slide loads').toEqual([]);

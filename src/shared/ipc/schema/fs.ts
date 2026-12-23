@@ -19,6 +19,7 @@ import {
   WorkflowJournalRowSchema,
   WorkflowSnapshotSchema,
 } from '@shared/wire/store';
+import { HeldStateSchema } from '@shared/triage/facts';
 import type { CommandSpec } from './common';
 
 // Ticket 1176: the wire minor from which an engine host reads `fs.unfollow`'s keep
@@ -40,7 +41,7 @@ export const FsStateSchema = z.strictObject({
   sessions: z.number().int(), // listed transcripts
   bound: z.number().int(), // sessions with an appSessionId from main
   followed: z.array(z.strictObject({ appSessionId: AppSessionIdSchema, agentId: AgentIdSchema.nullable() })),
-  holders: z.array(z.strictObject({ sessionId: SessionIdSchema, appSessionId: AppSessionIdSchema.nullable(), holder: HolderSchema })),
+  holders: z.array(z.strictObject({ sessionId: SessionIdSchema, appSessionId: AppSessionIdSchema.nullable(), holder: HolderSchema, held: HeldStateSchema.optional() })),
   lastScanAt: z.string().nullable(),
   lastScan: FsScanResultSchema.nullable(), // the last pass that summarised (main's fs.scan, or the host's fallback); null before one
 });
@@ -208,4 +209,7 @@ export const events = {
   // when the pair is first held (after the successor's fs.holderChanged, before the old session's), and for every held
   // pair at the registry's first read after a start. `jobId`: the background job's.
   'fs.continued': z.strictObject({ sessionId: SessionIdSchema, successor: SessionIdSchema, jobId: z.string().nullable() }),
+  // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "Held elsewhere"): how a session
+  // that a terminal or a background job holds stands, sent after its `fs.holderChanged` and at each change while it is held
+  'fs.heldChanged': z.strictObject({ sessionId: SessionIdSchema, appSessionId: AppSessionIdSchema.nullable(), held: HeldStateSchema }),
 } as const satisfies Record<`fs.${string}`, z.ZodType>;

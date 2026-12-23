@@ -2,7 +2,10 @@
 // stand-in, O3's mawsd and O7's channels.
 import { describe, expect, it } from 'vitest';
 import { REGISTRY } from '@shared/ipc/registry';
-import { CLIENT_EVENTS, LINK_EVENTS } from './link-surface';
+import { routeOf } from '@shared/ipc/routes';
+import { commands as triage } from '@shared/ipc/names/triage';
+import type { CommandName } from '@shared/ipc/schema';
+import { CLIENT_EVENTS, LINK_EVENTS, LINK_REGISTRY, onLink } from './link-surface';
 
 describe('the link surface', () => {
   it('keeps LINK_EVENTS and CLIENT_EVENTS a partition of the registry’s events', () => {
@@ -12,5 +15,21 @@ describe('the link surface', () => {
     expect(link.filter((name) => client.includes(name)), 'an event on both sides').toEqual([]);
     expect(events.filter((name) => !link.includes(name) && !client.includes(name)), 'an event on neither side: say whether its payload is a machine’s').toEqual([]);
     expect([...link, ...client].sort()).toEqual(events);
+  });
+
+  it('presents every command that is neither client nor internal nor the person’s own triage, as owner machine, with its own schemas', () => {
+    const expected = Object.keys(REGISTRY.commands).filter((name) => routeOf(name as CommandName) !== 'client' && gradeOf(name) !== 'internal' && !REGISTRY.mainOnly.has(name) && !name.startsWith('triage.')).sort();
+    expect(Object.keys(LINK_REGISTRY.commands).sort()).toEqual(expected);
+    expect(expected).toEqual(expect.arrayContaining(['session.list', 'session.drafts.get', 'machine.identity', 'engine.sessions', 'pty.spawn', 'git.status']));
+    for (const name of ['machines.list', 'browser.tabs.list', 'attention.viewing', 'engine.configure', 'host.configure', ...triage]) expect(onLink(name), name).toBe(false);
+    for (const [name, spec] of Object.entries(LINK_REGISTRY.commands)) {
+      const own = REGISTRY.commands[name as CommandName];
+      expect(spec.owner, name).toBe('machine');
+      expect(spec.input, name).toBe(own.input);
+      expect(spec.output, name).toBe(own.output);
+    }
+    expect(Object.keys(LINK_REGISTRY.events).sort()).toEqual([...LINK_EVENTS].sort());
+    expect(LINK_REGISTRY.hostEvents).toEqual([]);
+    expect(LINK_REGISTRY.mainOnly.size).toBe(0);
   });
 });

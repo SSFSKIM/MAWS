@@ -9,6 +9,7 @@ import { createLayoutStore, panelWidthClass, storedLayout, type LayoutState } fr
 import { shellGeometryOf } from '../app/shell-view';
 import { A, B, mainShowing, ref } from '../test-support/panel';
 import { groupForOpen, readGroups, sideGroups, type ScopeValues, type SideGroups } from './surface-model';
+import { showing } from '../test-support/spaces';
 
 const review = ref('review:aaaa0001');
 const files = ref('files:aaaa0002');
@@ -87,7 +88,7 @@ describe('where a tab that is opened goes', () => {
 // A store with A on screen, its scopes as given.
 function storeWith(state: Partial<LayoutState>) {
   const store = createLayoutStore();
-  store.setState({ main: mainShowing(A), hydrated: true, ...state });
+  store.setState({ ...showing(mainShowing(A)), hydrated: true, ...state });
   return store;
 }
 const lists = (entries: [AppSessionId, PanelTabRef[], string | null][]) => new Map(entries.map(([id, tabs, activeTabId]) => [id, { tabs, activeTabId }]));

@@ -449,6 +449,55 @@ describe('a file frame’s token host', () => {
   });
 });
 
+// The mod client repair's U5 (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md): since Electron 44.12.0 the
+// filter is asked about a worker's request on the custom scheme, with no web contents and no frame
+describe('a code frame’s worker', () => {
+  function lab(codeScripts = true) {
+    const tokens = createFrameTokens();
+    const source = { read: async () => ({ bytes: new Uint8Array(), size: 0, identity: 'one' }), close: async () => {} };
+    const issue = (fixed: Partial<FrameFixed>) => {
+      const issued = tokens.issue(owner, 7, { name: 'frame.html', framed: 'html', mime: 'text/html; charset=utf-8', csp: 'sandbox allow-scripts', source, ...fixed });
+      if (typeof issued === 'string') throw new Error(issued);
+      return issued.token;
+    };
+    const owner = endableClientRef('page:7.1');
+    const script = { mime: 'text/javascript; charset=utf-8', source };
+    const code = issue({ code: new Map([['frame.html', script], ['worker.js', script], ['0.js', script]]) });
+    const file = issue({ name: 'worker.js' });
+    const sealed = issue({ sealed: true });
+    let listener: (details: unknown, callback: (response: { cancel: boolean }) => void) => void;
+    const session = { webRequest: { onBeforeRequest: (_filter: unknown, l: typeof listener) => void (listener = l) }, on: () => {} };
+    installFramePolicies(session as unknown as Session, {}, 'file://', tokens.ownerOf, tokens.sealedOf, codeScripts ? tokens.codeScriptAt : undefined);
+    const cancelled = (url: string, details: Record<string, unknown> = {}) => {
+      let cancel: boolean | null = null;
+      listener({ url, method: 'GET', resourceType: 'script', initiatorOrigin: 'null', webContentsId: undefined, frame: undefined, ...details }, (answer) => (cancel = answer.cancel));
+      return cancel;
+    };
+    return { tokens, owner, code, file, sealed, cancelled };
+  }
+
+  it('is given its frame’s scripts, and no document, file, sealed frame or released token', () => {
+    const { tokens, owner, code, file, sealed, cancelled } = lab();
+    for (const name of ['worker.js', '0.js']) expect(cancelled(`maws-artifact://${code}/${name}`), name).toBe(false);
+    for (const url of [`${code}/frame.html`, `${code}/1.js`, `${code}/`, `${code}/worker.js?x`, `${file}/worker.js`, `${sealed}/frame.html`, `${'f'.repeat(32)}/worker.js`]) expect(cancelled(`maws-artifact://${url}`), url).toBe(true);
+    tokens.release(code, owner);
+    expect(cancelled(`maws-artifact://${code}/worker.js`)).toBe(true);
+  });
+
+  it('is the only asker without a window that is given them', () => {
+    const { code, cancelled } = lab();
+    const url = `maws-artifact://${code}/worker.js`;
+    expect(cancelled(url, { webContentsId: 7, frame: chain(APP, `maws-artifact://${code}/frame.html`) }), 'the owner’s frame').toBe(false);
+    expect(cancelled(url, { webContentsId: 8 }), 'another window').toBe(true);
+    expect(cancelled(url, { initiatorOrigin: undefined }), 'the browser itself').toBe(true);
+    expect(cancelled(url, { initiatorOrigin: 'https://example.com' }), 'a worker with an origin').toBe(true);
+    expect(cancelled(url, { resourceType: 'xhr' }), 'not a script').toBe(true);
+    expect(cancelled(url, { frame: chain(APP, PAGE) }), 'a frame').toBe(true);
+    const capture = lab(false);
+    expect(capture.cancelled(`maws-artifact://${capture.code}/worker.js`), 'a session that draws no code frame').toBe(true);
+  });
+});
+
 // The Task Board's B7 (docs/doperpowers/plans/2026-12-02-task-board-b7-files-html.md §34, J6's first condition; M4's
 // Proves): a sealed token's frame, and only one that lies beneath no other store frame, reaches the public web; every
 // other rule stands for it.

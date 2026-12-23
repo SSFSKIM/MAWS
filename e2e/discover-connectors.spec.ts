@@ -47,6 +47,8 @@ import { mainTabById, openAppDestination, pageRegion } from './support/shell';
 import { addressed } from './support/address';
 import { engineKeychainCustody, readOAuthLog, startOAuthFixture, summarizeOAuthLog, type OAuthFixture } from './support/connector-oauth';
 import { assertEngineProcessKeychainEnv, guardKeychain, killTree } from './support/keychain-guard';
+import { realEngine } from './support/real-engine';
+import { showProjectList } from './support/sidebar';
 
 test.skip(process.env.MAWS_DISCOVER_E2E !== '1', 'the Discover e2e runs under pnpm e2e:discover (MAWS_DISCOVER_E2E=1)');
 
@@ -569,6 +571,7 @@ test('dynamic: a plugin’s connector and one of MAWS’s own list signed in fro
       // the session's tab, from its row in the sidebar: the project's row is expanded first, since a project the person
       // has not opened draws no session rows (P7 run 43384468214: the row was not in the tree while it was collapsed)
       const sessionAddress = await addressed(page, session);
+      await showProjectList(page);
       const projectRow = page.locator(`[data-region="sidebar"] [data-kind="project"][data-menu="project:${await addressed(page, project.id)}"]`);
       await expect(projectRow).toBeVisible({ timeout: 15_000 });
       if ((await projectRow.getAttribute('aria-expanded')) !== 'true') await projectRow.locator('[data-project-line]').click();

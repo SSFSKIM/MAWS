@@ -65,11 +65,11 @@ const menu = () => screen.getByRole('dialog', { name: 'Choose a project' });
 const rows = () => within(menu()).getAllByRole('option').map((o) => o.textContent);
 
 describe('the project row', () => {
-  it('reads "Choose a project" with a waiting dot and no branch or checkbox until one is chosen', () => {
+  it('reads "Choose a project" with no branch or checkbox until one is chosen', () => {
     render(<ProjectRow binding={binding()} />);
     const chip = screen.getByRole('button', { name: 'Choose a project' });
     expect([chip.hasAttribute('title'), accessibleDescription(chip)], 'the word cut (C65): no tooltip before a choice').toEqual([false, '']);
-    expect(chip.querySelector('.bg-fg-faint')).not.toBeNull();
+    expect(chip.textContent).toContain('Choose a project');
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(screen.queryByLabelText(/^Branch /)).toBeNull();
   });
@@ -200,8 +200,8 @@ describe('the project row', () => {
     render(<ProjectRow binding={b} />);
     const chip = screen.getByRole('button', { name: 'Project Alpha' });
     expect(accessibleDescription(chip), 'the word cut (C65): the chosen folder').toBe('/work/alpha');
-    expect(chip.querySelector('.bg-success')).not.toBeNull();
-    expect(screen.getByLabelText('Branch main').textContent).toBe('⎇ main');
+    expect(chip.textContent).toContain('Alpha');
+    expect(screen.getByLabelText('Branch main').textContent).toBe('main');
     const user = userEvent.setup();
     await user.click(screen.getByRole('checkbox', { name: 'Worktree' }));
     expect(b.setWorktree).toHaveBeenCalledWith(true);

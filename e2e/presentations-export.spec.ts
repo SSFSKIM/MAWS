@@ -588,7 +588,16 @@ test('the export entries under Deck actions save each format where the owner cho
   const toolbar = tab.locator('.deck-toolbar [data-editor-toolbar]');
   const pick = async (label: string) => {
     await toolbar.getByRole('button', { name: 'Deck actions', exact: true }).click();
-    if (['Fonts by name', 'Basic fonts (default)', 'Slides as pictures'].includes(label)) await page.getByRole('menuitem', { name: 'PowerPoint', exact: true }).click();
+    if (['Fonts by name', 'Basic fonts (default)', 'Slides as pictures'].includes(label)) {
+      await page.getByRole('menuitem', { name: 'PowerPoint', exact: true }).click();
+      const named = page.getByRole('menuitem', { name: 'Fonts by name', exact: true });
+      await expect(named).toBeVisible();
+      // A short description may leave the next item's centre clickable but still cover its upper half.
+      const description = named.getByText('Displays correctly only where the same fonts are installed.');
+      const box = (await named.boundingBox())!;
+      const note = (await description.boundingBox())!;
+      expect(note.y + note.height, 'the font warning stays inside its own menu item').toBeLessThanOrEqual(box.y + box.height + 0.5);
+    }
     await page.getByRole('menuitem', { name: label, exact: true }).click();
   };
   const savedFile = (name: string) => join(saved, name);

@@ -69,6 +69,22 @@ describe('holders come from live sessions/<pid>.json records', () => {
     expect(holders.holderOf(S1)).toEqual({ kind: 'terminal', pid: process.pid });
   });
 
+  it('tells how the session stands at its holder’s start, and at each change its process writes', async () => {
+    const told: [string, string, string | null][] = [];
+    const at = Date.parse('2026-12-22T10:00:00.000Z');
+    const record = { sessionId: S1, kind: 'interactive', cwd: '/w' };
+    await fixture.addRegistryRecord(process.pid, { ...record, status: 'busy', statusUpdatedAt: at });
+    const holders = create({ held: (sessionId, held) => told.push([sessionId, held.state, held.since]) });
+    await holders.start();
+    await fixture.addRegistryRecord(process.pid, { ...record, status: 'busy', statusUpdatedAt: at, updatedAt: at + 5_000 });
+    await holders.refresh();
+    await fixture.addRegistryRecord(process.pid, { ...record, status: 'waiting', waitingFor: 'dialog open', statusUpdatedAt: at + 9_000 });
+    await holders.refresh();
+    expect(told).toEqual([[S1, 'busy', '2026-12-22T10:00:00.000Z'], [S1, 'waiting', '2026-12-22T10:00:09.000Z']]);
+    expect(emitted).toHaveLength(1); // the holder itself did not change
+    expect(holders.holders()).toEqual([{ sessionId: S1, holder: { kind: 'terminal', pid: process.pid }, held: { state: 'waiting', since: '2026-12-22T10:00:09.000Z', what: 'dialog open' } }]);
+  });
+
   it('a record for a pid that does not exist holds nothing and emits nothing', async () => {
     await fixture.addRegistryRecord(NO_SUCH_PID, { sessionId: S1, kind: 'interactive' });
     const holders = create();

@@ -3,7 +3,7 @@
 // ruling of 2026-11-04, a sidebar-order change made in the owner's place, which the owner can overrule). A session this
 // window started, on this machine (a New chat's first Send) or another (`session.spawn`), leads its sidebar group until
 // its first turn ends; after that it ranks by its state, and Resume… reaches it past the cap. `leading` is the set the
-// sidebar's order reads (`sidebar/derive.ts`, `leadsAsSpawned`); dropping the rule is emptying it.
+// sidebar's order reads (`sidebar/arrange.ts`); dropping the rule is emptying it.
 //
 // When the first turn has ended, by the most authoritative word held:
 // - attached (the session's status or digest is held here): its process exited; the status, once it said a turn ran,

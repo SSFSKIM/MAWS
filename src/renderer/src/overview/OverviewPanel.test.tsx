@@ -8,9 +8,9 @@ import type { PreloadBridge } from '@shared/ipc/schema';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
 import { Toolbar } from '../app/Toolbar';
-import { registerSessionCreator } from '../keymap/actions-runtime';
+import { registerCloseGuard, registerSessionCreator } from '../keymap/actions-runtime';
 import { registerFocusTarget, resetComposerStore } from '../stores/composer';
-import { registerReplaceGuard, useLayout } from '../stores/layout';
+import { useLayout } from '../stores/layout';
 import { activeTab, currentSet } from '../stores/layout-model';
 import { fillStores, pageScenario, resetShellStores, scenarioFile } from '../test-support/shell-stores';
 import { DestinationPage } from '../destination/DestinationPage';
@@ -101,7 +101,7 @@ describe('the floating Overview', () => {
     render(<World />);
     expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
     expect(button().getAttribute('aria-label')).toBe('Overview, 3 waiting');
-    expect(button().textContent).toBe('◐3');
+    expect(button().querySelector('[data-tone]')?.textContent).toBe('3');
     expect(accessibleDescription(button()), 'its chord, beside the name (ticket 815: a named glyph)').toBe('⌘0');
     act(() => button().focus());
     expect(screen.getByRole('tooltip').textContent).toBe('Overview, 3 waiting · ⌘0');
@@ -111,9 +111,8 @@ describe('the floating Overview', () => {
     expect(button().getAttribute('aria-pressed')).toBe('true');
     expect(within(panel()).getByRole('list', { name: 'Overview' })).toBeTruthy(); // the board, unchanged
     expect(within(panel()).getByRole('listitem', { name: 'Needs you' })).toBeTruthy();
-    // the word cut (W102): the strip holds its × alone; the title is for assistive technology
     const strip = panel().querySelector<HTMLElement>('[data-overview-header]')!;
-    expect(within(strip).getByRole('heading', { level: 2, name: 'Overview' }).classList.contains('sr-only')).toBe(true);
+    expect(within(strip).getByRole('heading', { level: 2, name: 'Overview' }).classList.contains('sr-only')).toBe(false);
     expect(within(strip).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Close Overview']);
     await user.click(button());
     expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
@@ -127,8 +126,7 @@ describe('the floating Overview', () => {
     act(() => useLayout.getState().setOverviewOpen(true));
     expect(document.activeElement).toBe(panel());
     await user.keyboard('{ArrowDown}');
-    expect(document.activeElement).toBe(within(panel()).getAllByRole('article')[0]);
-    act(() => panel().focus());
+    expect(document.activeElement).toBe(within(panel()).getByRole('button', { name: 'Fix sidebar drag' }));
     await user.keyboard('{Escape}');
     expect(useLayout.getState().overviewOpen).toBe(false);
     expect(document.activeElement).toBe(elsewhere);
@@ -171,20 +169,24 @@ describe('the floating Overview', () => {
     expect(screen.queryByRole('dialog', { name: 'Overview' })).toBeNull();
   });
 
-  // I2: a card shows its session in place of the focused pane's, which ⌘⇧T brings back.
-  it('a card shows its session in place of the active session tab and closes the panel', async () => {
+  it('a card goes to its session’s space, leaving the one shown as it was, and closes the panel', async () => {
     const user = userEvent.setup();
-    useLayout.getState().openSession(idOf('Settings idle probe'));
+    const [idle, charter] = [idOf('Settings idle probe'), idOf('Charter + research')];
+    useLayout.getState().openSession(idle);
+    useLayout.getState().openTab({ kind: 'diagnostics' });
     render(<World />);
     act(() => useLayout.getState().setOverviewOpen(true));
-    await user.click(within(panel()).getByText('Charter + research'));
-    expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Charter + research') });
-    expect(currentSet(useLayout.getState().main).panes[0].tabs.map((t) => t.id)).toEqual([`session:${idOf('Charter + research')}`]);
-    expect(useLayout.getState().main.closedTabs.map((t) => t.id)).toEqual([`session:${idOf('Settings idle probe')}`]);
+    await user.click(within(panel()).getByRole('button', { name: 'Charter + research' }));
+    expect(useLayout.getState().overviewOpen).toBe(true);
+    await user.click(within(panel()).getByRole('button', { name: /Open session/ }));
+    expect(useLayout.getState().shown).toBe(charter);
+    expect(currentSet(useLayout.getState().main).panes[0].tabs.map((t) => t.id)).toEqual([`session:${charter}`]);
+    expect(useLayout.getState().main.closedTabs).toEqual([]);
+    expect(useLayout.getState().spaces.get(idle)?.main.panes[0].tabs.map((t) => t.kind)).toEqual(['session', 'diagnostics']);
     expect(useLayout.getState().overviewOpen).toBe(false);
   });
 
-  // Ticket 497 (UX wave U13a, A4): a delayed New chat opens selected only when nothing else came to the front meanwhile.
+  // Ticket 497 (UX wave U13a, A4): a delayed New chat is shown only when nothing else came to the front meanwhile.
   it('a delayed New chat closes the panel without restoring its opener, leaving the new composer with the keyboard', async () => {
     const user = userEvent.setup();
     fillStores(scenarioFile('empty'));
@@ -217,7 +219,7 @@ describe('the floating Overview', () => {
     expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Message' }));
   });
 
-  it('a delayed New chat that arrives after another tab came to the front is added unselected, and its composer takes no keyboard', async () => {
+  it('a delayed New chat that arrives after another session was shown keeps its space unshown, and its composer takes no keyboard', async () => {
     const user = userEvent.setup();
     fillStores(scenarioFile('empty'));
     let resolve!: (id: AppSessionId | null) => void;
@@ -240,7 +242,8 @@ describe('the floating Overview', () => {
     await act(async () => resolve(NEW));
     await act(nextFrame);
     expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Charter + research') });
-    expect(currentSet(useLayout.getState().main).panes[0].tabs.map((t) => t.id)).toEqual([`session:${idOf('Charter + research')}`, `session:${NEW}`]);
+    expect(currentSet(useLayout.getState().main).panes[0].tabs.map((t) => t.id)).toEqual([`session:${idOf('Charter + research')}`]);
+    expect(useLayout.getState().spaces.has(NEW)).toBe(true);
     expect(focusFrame).not.toHaveBeenCalled();
   });
 
@@ -291,49 +294,50 @@ describe('the floating Overview', () => {
     expect(activeTab(useLayout.getState().main)).toBeNull();
   });
 
-  // The review's F4: with an unstarted draft shown, the card's session opens beside it at once (its guard asks after), so
-  // the click's own layout change closes the panel.
-  it('a card clicked over an unstarted draft opens its session and closes the panel; the draft goes once its guard agrees', async () => {
+  it('a card clicked over an unstarted draft goes to its session and closes the panel; the draft keeps its space, asked nothing', async () => {
     const user = userEvent.setup();
     const DRAFT = at('app-new-1' as AppSessionId);
-    let release!: (discard: boolean) => void;
-    const off = registerReplaceGuard({ unstarted: (id) => id === DRAFT, discard: () => new Promise<boolean>((resolve) => (release = resolve)) });
-    try {
-      useLayout.getState().openSession(DRAFT, { how: 'tab' });
-      render(<World />);
-      act(() => useLayout.getState().setOverviewOpen(true));
-      await user.click(within(panel()).getByText('Charter + research'));
-      expect(useLayout.getState().overviewOpen).toBe(false);
-      expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Charter + research') });
-      await act(async () => release(true));
-      expect(currentSet(useLayout.getState().main).panes[0].tabs.map((t) => t.id)).toEqual([`session:${idOf('Charter + research')}`]);
-    } finally {
-      off();
-    }
+    const discard = vi.fn(async () => true);
+    disposers.push(registerCloseGuard('session', discard));
+    useLayout.getState().openSession(DRAFT);
+    render(<World />);
+    act(() => useLayout.getState().setOverviewOpen(true));
+    await user.click(within(panel()).getByRole('button', { name: 'Charter + research' }));
+    expect(useLayout.getState().overviewOpen).toBe(true);
+    await user.click(within(panel()).getByRole('button', { name: /Open session/ }));
+    expect(useLayout.getState().overviewOpen).toBe(false);
+    expect(useLayout.getState().shown).toBe(idOf('Charter + research'));
+    await act(nextTask);
+    expect(discard).not.toHaveBeenCalled();
+    expect(useLayout.getState().spaces.has(DRAFT)).toBe(true);
   });
 
-  // Opening changes the layout even when the active tab stays the same (the tab is activated again, or moves pane).
+  // Opening changes the layout even when the active tab stays the same (its space is shown already).
   it('a card of the session already active closes it, by click or Enter', async () => {
     const user = userEvent.setup();
     useLayout.getState().openSession(idOf('Charter + research'));
     render(<World />);
     act(() => useLayout.getState().setOverviewOpen(true));
-    await user.click(within(panel()).getByText('Charter + research'));
+    await user.click(within(panel()).getByRole('button', { name: 'Charter + research' }));
+    expect(useLayout.getState().overviewOpen).toBe(true);
+    await user.click(within(panel()).getByRole('button', { name: /Open session/ }));
     expect(useLayout.getState().overviewOpen).toBe(false);
     act(() => useLayout.getState().setOverviewOpen(true));
-    within(panel()).getByRole('article', { name: 'Charter + research' }).focus();
+    within(panel()).getByRole('button', { name: 'Charter + research' }).focus();
     await user.keyboard('{Enter}');
     expect(useLayout.getState().overviewOpen).toBe(false);
     expect(activeTab(useLayout.getState().main)).toMatchObject({ kind: 'session', appSessionId: idOf('Charter + research') });
   });
 
-  it('a ⌘-click on the active session’s card moves it into the split and closes it', () => {
-    useLayout.getState().openSession(idOf('Settings idle probe'));
-    useLayout.getState().openSession(idOf('Charter + research'), { how: 'tab' });
+  it('a ⌘-click on the shown session’s card brings its chat to the front, not a second one, and closes it', () => {
+    const charter = idOf('Charter + research');
+    useLayout.getState().openSession(charter);
+    useLayout.getState().openTab({ kind: 'diagnostics' });
     render(<World />);
     act(() => useLayout.getState().setOverviewOpen(true));
-    fireEvent.click(within(panel()).getByText('Charter + research'), { metaKey: true });
-    expect(currentSet(useLayout.getState().main).panes.map((p) => p.tabs.map((t) => t.id))).toEqual([[`session:${idOf('Settings idle probe')}`], [`session:${idOf('Charter + research')}`]]);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Charter + research' }), { metaKey: true });
+    expect(currentSet(useLayout.getState().main).panes.map((p) => p.tabs.map((t) => t.kind))).toEqual([['session', 'diagnostics']]);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${charter}`);
     expect(useLayout.getState().overviewOpen).toBe(false);
   });
 

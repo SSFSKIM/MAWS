@@ -168,7 +168,7 @@ test('show_pane opens one tab for two windows’ worth of one request; links and
       await overflow(s, panel, 'Open in tab');
       await expectOnPane(s, a, paneIn(main), 'main');
       await expect(paneIn(panel).locator('[data-browser-page="elsewhere"]')).toBeVisible();
-      await overflow(s, main, 'Show in side surface');
+      await overflow(s, main, 'Show in right sidebar');
       await expectOnPane(s, a, paneIn(panel), 'panel');
       await expect(paneIn(main).locator('[data-browser-page="elsewhere"]')).toBeVisible();
     }
@@ -441,27 +441,29 @@ test('the cover: the palette hides the view within 200 ms behind its picture and
     await expect(s.page.getByRole('dialog', { name: 'Rename' })).toHaveCount(0);
     await covered(false, 'the Rename sheet closed');
 
-    // a toast at the window's bottom right, over the panel's pane: covers until it is dismissed. The toast is a plugin's
-    // (`plugin.toast` in the session's event batch, as the engine host sends it; the session is shown, so it toasts),
-    // sent to the window directly since the e2e runs no engine. Any toast the app raises with the session shown would do.
+    // a toast, under the toolbar at the window's middle, over the main area's pane: covers until it is dismissed. The toast
+    // is a plugin's (`plugin.toast` in the session's event batch, as the engine host sends it), sent to the window directly
+    // since the e2e runs no engine; it is raised only while its session is shown, so it comes before the page takes the tab.
+    // A short one ends over the address bar and covers nothing of the page.
     await s.maws.app.evaluate(
       ({ BrowserWindow }, { appSessionId, sessionId }) => {
-        const event = { id: 'e4a-toast', sessionId, at: new Date().toISOString(), seq: null, agentId: null, parentToolUseId: null, kind: 'plugin.toast', plugin: 'e4a', text: 'A toast over the pane', timeoutMs: 60_000 };
+        const event = { id: 'e4a-toast', sessionId, at: new Date().toISOString(), seq: null, agentId: null, parentToolUseId: null, kind: 'plugin.toast', plugin: 'e4a', text: `A toast over the pane${', in several lines so that it reaches below the address bar'.repeat(4)}`, timeoutMs: 60_000 };
         for (const win of BrowserWindow.getAllWindows()) if (win.isVisible()) win.webContents.send('maws:evt:session.eventBatch', { appSessionId, events: [event] });
       },
       { appSessionId: id, sessionId: s.scratch.engineIds[0]! },
     );
     const toast = s.page.getByRole('region', { name: /^Notifications/ }).locator('li').filter({ hasText: 'A toast over the pane' });
     await expect(toast).toBeVisible();
+    await overflow(s, panel, 'Open in tab');
+    const main = browserIn(s, 'main');
+    await expect(main).toBeVisible();
     await covered(true, 'a toast');
     await toast.getByRole('button', { name: 'Dismiss' }).click();
     await expect(toast).toHaveCount(0);
     await covered(false, 'the toast dismissed');
+    await expectOnPane(s, t, paneIn(main), 'main');
 
     // the Overview floats over the main area: it covers a browser main tab
-    await overflow(s, panel, 'Open in tab');
-    const main = browserIn(s, 'main');
-    await expectOnPane(s, t, paneIn(main), 'main');
     expect(await hiddenAfter(s, t, 'overview')).not.toBeNull();
     await covered(true, 'the Overview');
     await s.page.getByRole('dialog', { name: 'Overview' }).getByRole('button', { name: 'Close Overview' }).click();

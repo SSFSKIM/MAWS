@@ -3,6 +3,7 @@
 // unread (the row's dot). Waiting wins over unread; one mark at a time.
 import type { AppSessionId } from '@shared/graph/ids';
 import { calmWaiting, WAITING_TONE_CLASS, waitingItem } from '../attention/derive';
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { SIDE_COPY } from '../side/copy';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
@@ -26,7 +27,7 @@ export const useSessionMarkCalm = (appSessionId: AppSessionId): boolean => useAt
 export function SessionMark({ mark, calm = false, className = '' }: { mark: SessionMarkKind; calm?: boolean; className?: string }) {
   return mark === 'waiting' ? (
     <span aria-hidden data-session-mark="waiting" data-tone={calm ? 'calm' : 'warning'} className={`text-ui-sm leading-none ${WAITING_TONE_CLASS[calm ? 'calm' : 'warning']} ${className}`}>
-      ◐
+      <AttentionSymbol char="◐" className="size-3.5" />
     </span>
   ) : (
     <span aria-hidden data-session-mark="unread" className={`block size-[5px] rounded-full bg-info ${className}`} />

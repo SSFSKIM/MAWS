@@ -17,7 +17,7 @@
 import type { DocumentState } from '@artifacts/host';
 import type { DocumentRail, DocumentShown } from '@artifacts/document/editor/DocumentEditor'; // P3-F (F7): DocumentShown
 import type { PageSize } from '@artifacts/document/export/design-system';
-import type { CloseAsk, EditorHostAction, EditorHostExport, EditorHostRegistration, SavedState } from '../../panel/editor-host';
+import type { EditorHostAction, EditorHostExport, EditorHostRegistration, SavedState } from '../../panel/editor-host';
 import { DOCUMENT_COPY } from './copy';
 import { SaveVersionIcon, SuggestIcon } from './icons';
 import type { PageInForce, PageItem } from './page'; // UX wave U10b
@@ -53,7 +53,7 @@ export interface DocumentHeaderCommands {
   export(format: DocumentExportFormat, pageSize?: PageSize): void; // UX wave U10b: a size only where the row carries one
   choosePage(item: PageItem): void; // UX wave U10b
   dismissExport(): void;
-  closeGuard(ask?: CloseAsk): Promise<boolean>; // P4-B3: ask
+  closeGuard(): Promise<boolean>; // P4-B3: ask
 }
 
 const FORMAT_NAMES: Record<DocumentExportFormat, string> = { md: 'Markdown', html: 'Web page', docx: 'Word', pdf: 'PDF' };

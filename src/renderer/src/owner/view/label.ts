@@ -78,7 +78,7 @@ export function keptIdsOf(row: Row, turn: TurnState | undefined): string[] {
     // rows the transcript file holds no id of as theirs: MAWS's own lines, a request's slot and the browser's activity
     // (their calls are rows of their own), the person's `!` command as MAWS draws it
     case 'time': case 'divider': case 'receipt': case 'record_fold': case 'activity': case 'gap': case 'boundary': case 'error':
-    case 'side_thread': case 'request_slot': case 'browser_activity': case 'bash':
+    case 'side_thread': case 'request_slot': case 'browser_activity': case 'bash': case 'mod_row':
       return [];
   }
 }

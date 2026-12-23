@@ -6,13 +6,14 @@ import { status } from '../../../../../../test/support/builders';
 import { resetSurfaceRegistry } from '../../../engine-surface/registry';
 import { useSessions } from '../../../stores/sessions';
 import { useTranscriptStore } from '../../../stores/transcript';
-import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../context';
+import { AnswerActionsStore, Disclosures, NO_ACTIONS, TranscriptProvider } from '../context';
 import { RowView } from './Row';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { rowId } from '../../model/keys';
+import type { Row } from '../../model/rows';
 import { api, builder, uuid } from '../../model/test-events';
 import { renderRow, rowOf, storeWith } from './test-support';
 import { setDocumentHidden } from '../../../test-support/document-hidden'; // perf-under-load M7
@@ -143,4 +144,37 @@ it('keeps extension presentation when it rewrites the native text to empty', asy
   }));
   expect([...view.container.querySelectorAll('[data-kind="assistant_text"]')].map((frame) => frame.textContent)).toEqual(['Extension supplied presentation']);
   expect(view.container.querySelectorAll('.transcript-commentary, .transcript-answer')).toHaveLength(0);
+});
+
+// Mod client repair, U4: transcript.css gives the room by the row's own child, right before the answer's actions.
+it('says at the row’s own mount where a mod’s line ends it, and nothing where no mod drew or MAWS’s drawing is last', async () => {
+  const b = builder();
+  b.turn('u1', '/cost');
+  b.emit('user.message', { messageUuid: uuid('o1'), content: '<local-command-stdout>Total cost: $0.01</local-command-stdout>', isReplay: false, isSynthetic: false, origin: 'local-command', bash: null });
+  b.end(['u1']);
+  b.turn('u2', 'Go on'); b.text('a1', 0, 'Marked.'); b.end(['u2']);
+  b.turn('u3', 'And now'); b.text('a2', 0, 'Left alone.'); b.end(['u3']);
+  const store = await storeWith(b.events);
+  const native = { type: 'engine', ref: 0 };
+  const marked = { type: 'Box', props: { flexDirection: 'column' }, children: [native, { type: 'Text', children: ['mark'] }] };
+  const fake = fakeClient({ 'session.ui.render': (ask: { component: string; props: { text?: string } }) => ({ hooked: true, rewritten: false, props: ask.props, tree: ask.props.text === 'Left alone.' || ask.props.text === 'Go on' ? native : marked }) });
+  window.maws = fake.client as unknown as PreloadBridge;
+  useSessions.setState({ engine: new Map([[store.key as AppSessionId, { ...status(store.key as AppSessionId), uiSurface: { clientId: 'maws-main' } }]]) });
+  const drawn = async (find: (row: Row) => boolean) => {
+    const row = store.rows().find(find)!;
+    const answerActions = new AnswerActionsStore();
+    if (row.kind === 'assistant_text') answerActions.publish(new Map([[row.id, { turnId: row.turnId!, rewindTo: null, fork: true }]]));
+    const { container } = renderRow(row, { storeKey: store.key, answerActions });
+    await act(async () => {});
+    const frame = container.querySelector('.transcript-row')!;
+    const mount = frame.querySelector(':scope > [data-mod-foot]');
+    const seen = { foot: mount !== null, head: frame.querySelector('[data-mod-head]') !== null, actionsNext: mount?.nextElementSibling?.className ?? null };
+    cleanup();
+    return seen;
+  };
+  expect(await drawn((row) => row.kind === 'user' && row.text === '/cost')).toEqual({ foot: true, head: false, actionsNext: null });
+  expect(await drawn((row) => row.kind === 'local_command')).toEqual({ foot: true, head: false, actionsNext: null });
+  expect(await drawn((row) => row.kind === 'assistant_text' && row.markdown === 'Marked.')).toEqual({ foot: true, head: false, actionsNext: 'transcript-answer-actions' });
+  expect(await drawn((row) => row.kind === 'assistant_text' && row.markdown === 'Left alone.')).toEqual({ foot: false, head: false, actionsNext: null });
+  expect(await drawn((row) => row.kind === 'user' && row.text === 'Go on')).toEqual({ foot: false, head: false, actionsNext: null });
 });

@@ -20,6 +20,7 @@ import { SCENARIO_UNAVAILABLE, type SpineView, type SpineViewEvents } from '@sha
 import type { LibraryStore } from '../library/store';
 import type { ProjectStore } from '../index/projects';
 import type { IntentStore } from './intents';
+import type { TriageStore } from '../triage/store';
 import type { SessionReadModel } from './read-model';
 import type { LaunchMode } from '@shared/sessions/select-source';
 
@@ -32,6 +33,7 @@ export interface SpineViewDeps {
     readonly unavailable: string | null;
     projects: Pick<ProjectStore, 'list' | 'listWithRemoved'>;
     library: Pick<LibraryStore, 'fileLinkedPaths'>;
+    triage: Pick<TriageStore, 'get'>;
   };
   intents: Pick<IntentStore, 'get' | 'list'>;
   tap: ServicesBus['onEmitted']; // after the read model's own taps, so a change the view fires is the model's already
@@ -89,6 +91,7 @@ export function createSpineView(deps: SpineViewDeps): InProcessSpineView {
     allAttention: () => model.allAttention(),
     engineStatuses: () => model.engineStatuses(),
     midTurnCount: () => model.midTurnCount(),
+    triage: (id) => (scenario || !indexReadable() ? null : index.triage.get(id)),
     intent: (id) => intents.get(id),
     intents: () => intents.list(),
     known: (id) => model.record(id) !== null || intents.get(id) !== null,

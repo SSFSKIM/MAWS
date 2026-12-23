@@ -59,6 +59,7 @@ export interface EditorProps {
   placeholder?: string | null; // UX wave U4a: the composer's words for the empty box while a turn runs; a suggestion wins
   searchesFiles?: boolean; // P5 O7 M4 (fix wave 1): false, the @-menu offers no files of this Mac
   uploadsTo?: string | null; // P5 O7 M4: the machine (by name) a lane B session on another machine runs on: its files go up there
+  tellsMods?: boolean; // mod client repair, U4: the session's message box, whose edits its mods hear
   handle?: Ref<EditorHandle>;
   client?: MawsBridge;
 }
@@ -74,7 +75,7 @@ const PLACEHOLDER = [
   '[&_.is-editor-empty:first-child]:before:-mb-5',
   '[&_.is-editor-empty:first-child]:before:w-full',
   '[&_.is-editor-empty:first-child]:before:truncate',
-  '[&_.is-editor-empty:first-child]:before:text-fg-faint',
+  '[&_.is-editor-empty:first-child]:before:text-fg-muted',
   '[&_.is-editor-empty:first-child]:before:content-[attr(data-placeholder)]',
 ].join(' ');
 
@@ -93,7 +94,7 @@ export function Editor(props: EditorProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- holder, laneA and laneACatalog are what the port reads
     [appSessionId, client, engineCatalog, registered, holder, laneA, laneACatalog],
   );
-  const hasTranscript = useWhileShown(transcriptStore, (s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0); // the word cut (C2): an empty new chat's box says nothing
+  const hasTranscript = useWhileShown(transcriptStore, (s) => (s.entries[appSessionId]?.rows.length ?? 0) > 0);
   const [mode, setMode] = useState<Serialized['mode']>('send');
   const [busy, setBusy] = useState(false);
   const [historyLine, setHistory] = useState<string | null>(null); // UX wave U4a M6
@@ -121,6 +122,7 @@ export function Editor(props: EditorProps) {
     placeholder: props.placeholder ?? null, // UX wave U4a
     uploadsTo: props.uploadsTo ?? null, // P5 O7 M4
     searchesFiles: props.searchesFiles ?? true, // P5 O7 M4 (fix wave 1)
+    tellsMods: props.tellsMods ?? false,
   };
   const [controller] = useState(() => new EditorController(client, props.drafts ?? ipcDrafts(client, appSessionId), { setMode, setBusy, setHistory }, inputs));
   useLayoutEffect(() => controller.update(inputs));
@@ -132,7 +134,7 @@ export function Editor(props: EditorProps) {
     content: emptyDoc(),
     immediatelyRender: true,
     editorProps: {
-      attributes: { 'aria-label': 'Message', 'aria-multiline': 'true', role: 'textbox', class: 'min-h-5 px-1 outline-none' }, // W2: one 20px line at rest
+      attributes: { 'aria-label': 'Message', 'aria-multiline': 'true', role: 'textbox', class: 'min-h-[var(--writing-height,20px)] px-1 outline-none' },
       handleKeyDown: (view: EditorView, event: KeyboardEvent) => controller.keyDown(view, event),
     },
   }));

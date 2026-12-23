@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalize } from 'org-protocol';
 import type { LaunchedBySpec, LaunchSpec } from '@shared/engine/launch-spec';
 import { LaunchSpecSchema } from '@shared/engine/launch-spec';
+import { SURFACE_SUPPORT } from '@shared/engine/surface'; // the mod client repair's U2
 import type { AppSessionId } from '@shared/graph/ids';
 import { parseJournalRow } from '@shared/wire/journal';
 import { GATEWAY_KEYS } from '@shared/engine/route'; // P5 O7 M9
 import { FULL_MAWS_TOOL_SET, withArtifacts, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import {
+  buildEnvironment, // the mod client repair's U2
   buildLaunch,
   launchSminosHome,
   CHARTER_PIN,
@@ -249,6 +251,14 @@ describe('launch contract builds the X6 command line and environment', () => {
       expect(buildLaunch(spec({ gateway: 'direct' }), captured, OPTS).env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS).toBe('1');
     });
     // C12 end
+
+    // The mod client repair's U2: a mod is told its notification is raised only while MAWS raises them
+    it('sets CLAUDE_CODE_NOTIFICATIONS_HOST exactly while the support table says so, over any value the capture holds', () => {
+      const env = (notifications?: boolean) => buildEnvironment(spec(), { ...CAPTURED, CLAUDE_CODE_NOTIFICATIONS_HOST: 'true' }, 'http://relay', 1, null, 's' as never, null, notifications);
+      expect(env(true).CLAUDE_CODE_NOTIFICATIONS_HOST).toBe('1');
+      expect(env(false).CLAUDE_CODE_NOTIFICATIONS_HOST).toBeUndefined();
+      expect('CLAUDE_CODE_NOTIFICATIONS_HOST' in env()).toBe(SURFACE_SUPPORT.notifications);
+    });
 
     // P4-A2 (X35): the API streams a tool input's text only under this variable (the execution document's Surprise 10);
     // Desktop sets it for every session; MAWS sets it under both gateway modes and keeps an explicit value the owner's

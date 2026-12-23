@@ -12,10 +12,10 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
-import { openFile } from '../open-file';
+import { openWorkingFile } from './working-file';
 import { FileSection } from './FileSection';
 import { useLineCommentsContext } from './LineComments';
-import { blocksOf, firstChangedLine, REVIEW_FILE_LINES_CAP, tooLarge, viewedSignature, type ReviewFile } from './review-model';
+import { blocksOf, REVIEW_FILE_LINES_CAP, tooLarge, viewedSignature, type ReviewFile } from './review-model';
 import { useWhileShown } from '../../../app/shown'; // perf-under-load M7
 import { fileDiffOf, reviewRead, type DiffTarget, type ScopeDiff } from './review-store';
 import { bodyLines, hunkOrder, isFolded, type FoldChoice, type StackHunk } from './stack-model';
@@ -182,6 +182,7 @@ function cardsOf(ui: StoreApi<ReviewUi>): CardsHandled {
 const NO_SCROLL_ANCHORING = { overflowAnchor: 'none' } as const;
 
 export interface StackProps {
+  hostId?: string;
   appSessionId: AppSessionId;
   ui: StoreApi<ReviewUi>;
   sections: readonly StackSection[];
@@ -197,7 +198,7 @@ export interface StackProps {
   onRefresh(path: string): void; // a file held under an open card takes its latest hunks (M5)
 }
 
-export function Stack({ appSessionId, ui, sections, order, placeKey: key, target, scopeDiff, width, mode, wrap, reveal, onRevealed, onRefresh }: StackProps) {
+export function Stack({ appSessionId, hostId, ui, sections, order, placeKey: key, target, scopeDiff, width, mode, wrap, reveal, onRevealed, onRefresh }: StackProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const placer = useRef<StackPlacer | null>(null);
   const [band, setBand] = useState<Band>(EMPTY_BAND);
@@ -266,6 +267,17 @@ export function Stack({ appSessionId, ui, sections, order, placeKey: key, target
     if (reveal !== null && (seen.reveal?.path !== reveal.path || seen.reveal.n !== reveal.n)) {
       seen.reveal = reveal;
       if (sections.find((section) => section.file.path === reveal.path)?.folded) ui.setState((s) => setFold(s, key, reveal.path, 'open'));
+      // Even when the entire turn fits and cannot scroll, identify the requested file.
+      // Recorded hunks are already present. Preserve a later hunk when returning to that file.
+      if (ui.getState().scope === 'turn' && order[current]?.path !== reveal.path) {
+        const first = order.findIndex((hunk) => hunk.path === reveal.path);
+        if (first >= 0) ui.setState({ hunk: first });
+      }
+      const section = Array.from(scroller.current!.children).find((el) => el.getAttribute('data-review-file') === reveal.path);
+      section?.querySelector('[data-review-file-header]')?.animate?.(
+        [{ backgroundColor: 'var(--accent-soft)' }, { backgroundColor: 'var(--accent-soft)' }],
+        { duration: 1800 },
+      );
       placed.revealSection(reveal.path);
       onRevealed();
     }
@@ -340,7 +352,6 @@ export function Stack({ appSessionId, ui, sections, order, placeKey: key, target
     >
       {sections.map((section) => {
         const { file, hunks } = section;
-        const lineAt = (index: number) => (file.kind === 'untracked' ? 1 : hunks && hunks.length > 0 ? firstChangedLine(hunks[Math.min(index, hunks.length - 1)]) : null);
         const drawn = band.drawn.has(file.path);
         return (
           <FileSection
@@ -354,11 +365,12 @@ export function Stack({ appSessionId, ui, sections, order, placeKey: key, target
             wrap={wrap}
             target={target}
             scopeDiff={scopeDiff}
-            openLine={lineAt(counted?.path === file.path ? counted.index : 0)}
-            firstLine={lineAt(0)}
             onFold={() => ui.setState((s) => setFold(s, key, file.path, section.folded ? 'open' : 'closed'))}
             onViewed={() => section.signature !== null && ui.setState((s) => toggleViewed(s, key, file.path, section.signature!))}
-            onOpen={(line) => file.openPath !== null && openFile(appSessionId, file.openPath, line)}
+            onOpen={(at) => {
+              const index = at === 'current' && counted?.path === file.path ? counted.index : 0;
+              openWorkingFile(appSessionId, hostId, ui.getState(), file, section.changed ? undefined : hunks?.[index]);
+            }}
             onRefresh={() => onRefresh(file.path)}
           />
         );

@@ -123,6 +123,8 @@ function classOf(row: Row, context: Context): ViewClass {
     case 'side_thread': return 'stays';
     // UX wave U3b (Interfaces §E): "Compacting…", MAWS's own line at the list's end, in no fold.
     case 'activity': return 'stays';
+    // Mod client repair, U4: placed among the drawn rows after the fold, so never classed here.
+    case 'mod_row': return 'none';
     // Tool calls: `recordRow` at `ToolUse`. Decided here (card 3).
     case 'agent_list': return 'folds';
     case 'browser_action': return 'folds';

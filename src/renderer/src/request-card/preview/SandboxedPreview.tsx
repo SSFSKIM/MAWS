@@ -8,10 +8,17 @@ import { useMemo, useSyncExternalStore } from 'react';
 
 const escapeCss = (value: string) => value.replace(/[<>]/g, '');
 
+// Mod client repair, U6: MAWS's own colours in the mode the window shows, as the card around it keeps them under a look.
 function themeCss(): string {
-  const style = getComputedStyle(document.documentElement);
+  const probe = document.createElement('span');
+  probe.dataset.ownLook = '';
+  probe.hidden = true;
+  document.body.append(probe);
+  const style = getComputedStyle(probe);
   const token = (name: string) => escapeCss(style.getPropertyValue(name).trim());
-  return `body{margin:8px;font-family:${token('--font-ui')};font-size:${token('--text-ui-sm')};color:${token('--fg')};background:${token('--bg')};white-space:pre-wrap;overflow-wrap:anywhere}`;
+  const css = `body{margin:8px;font-family:${token('--font-ui')};font-size:${token('--text-ui-sm')};color:${token('--fg')};background:${token('--bg')};white-space:pre-wrap;overflow-wrap:anywhere}`;
+  probe.remove();
+  return css;
 }
 
 function subscribeTheme(onChange: () => void): () => void {

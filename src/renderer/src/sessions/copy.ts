@@ -45,3 +45,8 @@ export const ARCHIVE_WORDS = {
 export const DELETE_WORDS = {
   reading: 'Reading what would move',
 } as const;
+
+// The clean-up sheet, once a file open in the checkout was saved on the way to removing it.
+export const CLEANUP_WORDS = {
+  savedFirst: 'Nothing was removed: the file you saved is a new change in this checkout. Choose again what to do with it.',
+} as const;

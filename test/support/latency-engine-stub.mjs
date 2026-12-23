@@ -59,6 +59,9 @@
 // start, on each new token the driver writes to `<counts>/request` (polled every 200 ms; echoed as `ack`), at each
 // directive's result and at exit (`exited`), under the process's `launch` id, which its starts-file line also carries;
 // its fields are load-profile.d.mts's LoadCounts. MAWS_LATENCY_STUB_NO_SAMPLES=1 writes no samples file.
+//
+// The mod client repair's U5 (e2e/mod-client.spec.ts): MAWS_LATENCY_STUB_SURFACE names a module whose default export is
+// asked every control request first, `initialize` included; what it returns is the answer (test/support/client-surface.mjs).
 import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
@@ -66,7 +69,7 @@ import { dirname, join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import process from 'node:process';
 import { clearInterval, setInterval, setTimeout } from 'node:timers';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
 import { carriesImage, kindOf, parseDirective, planDirective, readProfiles, toolFileOf } from './load-profile.mjs';
 
@@ -167,6 +170,7 @@ function rewrite(value, ids) {
   return value;
 }
 
+const surface = process.env.MAWS_LATENCY_STUB_SURFACE ? (await import(pathToFileURL(process.env.MAWS_LATENCY_STUB_SURFACE).href)).default : null;
 const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`);
 const now = () => performance.timeOrigin + performance.now();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -237,7 +241,8 @@ function onFrame(frame) {
     const subtype = frame.request?.subtype;
     if (subtype === 'end_session') process.exit(0);
     if (subtype === 'initialize') stopCallback = frame.request.hooks?.Stop?.[0]?.hookCallbackIds?.[0] ?? stopCallback;
-    const recorded = load && subtype === 'ui_render' ? load.render(frame.request) : answers.get(subtype);
+    const own = surface?.(frame.request);
+    const recorded = own ? { subtype: 'success', response: own } : load && subtype === 'ui_render' ? load.render(frame.request) : answers.get(subtype);
     const answer = recorded && subtype === 'set_permission_mode' ? { ...recorded, response: { ...recorded.response, mode: frame.request.mode } } : recorded;
     if (!answer) {
       process.stderr.write(`latency engine stub: no recorded answer for control_request ${subtype}\n`);

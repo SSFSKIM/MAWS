@@ -1,13 +1,12 @@
-// The sidebar's readings of the stores (§5.1 as amended 2026-10-01, W11; C5 execution document, M3): the project list
-// of Codex's flat tree, one expanded project's sessions with their caps, what a row says, and how old it is. Pure, so
-// the layout is testable without React.
+// The sidebar's readings of the stores (§5.1 as amended 2026-10-01, W11; C5 execution document, M3): the projects its
+// Projects view and its search list, what a row says, and how old it is. Pure, so the layout is testable without React.
+// Which list a session is in, and its order there, are `arrange.ts`'s.
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { ProjectRecord, SessionDigest } from '@shared/ipc/schema';
-import { waitingTone, type NeedsYouRow, type WaitingTone } from '../attention/derive';
 import { dateFormats, formatAgo } from '@shared/app/date-format';
-import { issuedAt, lastActivity, priorityRank, RANK_REST, sortSessions, type ListDigest, type SeenActivity, type SidebarSort } from '../overview/derive';
+import { issuedAt, lastActivity, type ListDigest, type SeenActivity } from '../overview/derive';
 import { branchLabel, recordBranch } from '../sessions/branch-label';
 import { workingBranch, workingWorktree } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { displayTitle, listedTitle } from '../sessions/title'; // E3; P5 O7 M6: listedTitle
@@ -18,7 +17,7 @@ import type { OrgProjects, RegistryProject } from '../stores/registry'; // the p
 import { machineOf } from '@shared/machine/address';
 import type { ListedSession } from '../stores/sessions'; // P5 O8 M2
 import { SIDE_COPY } from '../side/copy'; // E3
-import { isWorking, listedStateOf } from '../sessions/listed-state'; // P5 O7 M10
+import { isWorking } from '../sessions/listed-state'; // P5 O7 M10
 
 // P5 O6 M5: a row is an org project's, keyed by its org key (an address while its machine has not derived it), or a
 // machine's own project's (`machine:<ref>`), which took the place of "Other sessions": one per machine, after the
@@ -53,10 +52,9 @@ export interface ProjectListInput {
   records: ReadonlyMap<AppSessionId, SessionRecord>;
   digests: ReadonlyMap<AppSessionId, ListDigest>;
   projects: ReadonlyMap<ProjectId, ProjectRecord>; // every machine's, hidden and discovered ones included
-  rows: NeedsYouRow[]; // the Needs-you rows: a project's waiting count is how many of its sessions have one
   local: MachineRef;
   machineName(machine: MachineRef): string;
-  alsoListed?: ReadonlySet<ProjectKey>; // keys listed for the moment though no checkout lists them (the project filter's)
+  alsoListed?: ReadonlySet<ProjectKey>; // keys that have a row though no checkout lists them (projects nobody added)
   listed?: ReadonlyMap<AppSessionId, ListedSession>; // P5 O8 M2: other machines' listed sessions (the sessions store's)
   people?: ReadonlySet<ProjectKey>; // P5 O8 M5: the rows whose People toggle is on (`stores/people.ts`)
   seen?: SeenActivity; // P5 O7 M10: a remote record's activity beyond the record (`seenActivity`), for its row's order
@@ -71,7 +69,6 @@ export interface ProjectEntry {
   name: string;
   sessions: SessionRecord[]; // not archived, unsorted
   listed: ListedSession[]; // P5 O8 M2: the listed rows drawn under it, unsorted
-  rollup: { waiting: number; working: number; tone: WaitingTone }; // P5 O8 M5: yours only; L5: the waiting count's tone (`waitingTone`)
   lastActivity: number | null; // W11 (I6): the latest movement of any of its drawn sessions, archived ones included; null without one
   others: number; // P5 O8 M5: other people's sessions filed under it and not drawn (its People toggle is off)
   // the project registry (§J): the registry's project the row is, and the machines its folders are on, this Mac's first
@@ -81,30 +78,27 @@ export interface ProjectEntry {
 }
 
 // P5 O6 M5: every listed org project, then each machine's own project that holds a session (T3: named after the machine,
-// the local machine's first, then by name), each with its sessions from every machine, its waiting (◐) and working (●)
-// counts and its last activity; a hidden project's sessions are in none. Org projects are sorted by recency of activity:
+// the local machine's first, then by name), each with its sessions from every machine and
+// its last activity; a hidden project's sessions are in none. Org projects are sorted by recency of activity:
 // the latest movement of any of their sessions (archived ones included, so archiving does not demote a project), one
 // without sessions by when its checkout was added; ties by its checkout's order, then the name.
 //
 // P5 O8 M2 ("Drawing", membership): another machine's listed session the member owns joins the row `rowOfListed` files it
-// under, unless a record holds its address (the yield rule: the record's row is drawn); its issue counts as activity, and
-// a listed row waiting or busy adds to the counts. P5 O7 M2: a record at a listed address is filed where its listing is,
+// under, unless a record holds its address (the yield rule: the record's row is drawn); its issue counts as
+// activity. P5 O7 M2: a record at a listed address is filed where its listing is,
 // so the row stands still: another machine's (a lane B session main read over its link) always, this Mac's while its
 // project is not known here (`rowOfRecord`).
 //
 // P5 O8 M5 ("The People toggle"): ownership comes first. An address, a record's or a listing's, is others' when a listing
 // at it exists and isn't the member's, and yours otherwise (a record carries no owners). Filed as above, others' rows are
 // drawn only under a row whose People toggle is on (`people`), else counted in its `others`, so a record a lane opened of
-// someone else's session leaves the list with the toggle. Drawn, they count as activity but never in the rollups, which
-// say what needs you; a machine's row with others' sessions alone is kept, so its "+N others" and toggle stay reachable.
-export function projectList({ records, digests, projects, rows, local, machineName, alsoListed, listed: remoteSessions = new Map(), people = new Set(), seen, registry }: ProjectListInput): ProjectEntry[] {
+// someone else's session leaves the list with the toggle. Drawn, they count as activity; a machine's row with others' sessions alone is kept, so its "+N others" and toggle stay reachable.
+export function projectList({ records, digests, projects, local, machineName, alsoListed, listed: remoteSessions = new Map(), people = new Set(), seen, registry }: ProjectListInput): ProjectEntry[] {
   const index = orgIndex(projects.values(), local, registry);
-  const waiting = new Set(rows.map((row) => row.appSessionId));
-  const rowOf = new Map(rows.map((row) => [row.appSessionId, row])); // L5: a counted session's row says whether it is calm
-  const grouped = new Map<ProjectKey, { live: SessionRecord[]; listed: ListedSession[]; activity: number; theirs: Set<AppSessionId>; others: number }>();
+  const grouped = new Map<ProjectKey, { live: SessionRecord[]; listed: ListedSession[]; activity: number; others: number }>();
   const groupOf = (key: ProjectKey) => {
     let entry = grouped.get(key);
-    if (!entry) grouped.set(key, (entry = { live: [], listed: [], activity: Number.NEGATIVE_INFINITY, theirs: new Set(), others: 0 }));
+    if (!entry) grouped.set(key, (entry = { live: [], listed: [], activity: Number.NEGATIVE_INFINITY, others: 0 }));
     return entry;
   };
   const isTheirs = (appId: AppSessionId) => remoteSessions.get(appId)?.mine === false;
@@ -112,12 +106,9 @@ export function projectList({ records, digests, projects, rows, local, machineNa
     const key = rowOfRecord(index, projects, record, remoteSessions, alsoListed); // P5 O7 M2: one row per address
     if (key === null) continue; // a hidden project's: nowhere
     const entry = groupOf(key);
-    if (isTheirs(record.appId)) {
-      if (!people.has(key)) {
-        if (!record.archived) entry.others++;
-        continue;
-      }
-      entry.theirs.add(record.appId);
+    if (isTheirs(record.appId) && !people.has(key)) {
+      if (!record.archived) entry.others++;
+      continue;
     }
     entry.activity = Math.max(entry.activity, lastActivity(record, digests.get(record.appId), seen?.get(record.appId)));
     if (!record.archived) entry.live.push(record);
@@ -127,12 +118,9 @@ export function projectList({ records, digests, projects, rows, local, machineNa
     const key = rowOfListed(index, session, alsoListed);
     if (key === null) continue; // an all-hidden project's: nowhere
     const entry = groupOf(key);
-    if (!session.mine) {
-      if (!people.has(key)) {
-        entry.others++;
-        continue;
-      }
-      entry.theirs.add(session.appId);
+    if (!session.mine && !people.has(key)) {
+      entry.others++;
+      continue;
     }
     entry.activity = Math.max(entry.activity, issuedAt(session));
     entry.listed.push(session);
@@ -159,10 +147,6 @@ export function projectList({ records, digests, projects, rows, local, machineNa
     const group = grouped.get(org.id);
     const sessions = group?.live ?? [];
     const remote = group?.listed ?? [];
-    const yours = (id: AppSessionId) => !group?.theirs.has(id);
-    const count = (state: string) => remote.filter((l) => l.state === state && yours(l.appId)).length;
-    const said = (r: SessionRecord) => listedStateOf(digests.get(r.appId), remoteSessions.get(r.appId)); // P5 O7 M10: a remote lane B record's listing
-    const counted = sessions.filter((r) => yours(r.appId) && (waiting.has(r.appId) || said(r) === 'waiting'));
     return {
       key: org.id,
       org,
@@ -173,13 +157,6 @@ export function projectList({ records, digests, projects, rows, local, machineNa
       machines: machine === null ? machinesOf(org.id) : [machine],
       sessions,
       listed: remote,
-      rollup: {
-        waiting: counted.length + count('waiting'),
-        // L5: a counted session or listing is as calm as its Needs you row; one with no row (counted by its digest or its
-        // listing's state alone) is not
-        tone: waitingTone([...counted, ...remote.filter((l) => l.state === 'waiting' && yours(l.appId))].map((one) => rowOf.get(one.appId) ?? {})),
-        working: sessions.filter((r) => yours(r.appId) && isWorking(digests.get(r.appId), remoteSessions.get(r.appId))).length + count('busy'),
-      },
       lastActivity: entryActivity(org.id),
       others: group?.others ?? 0,
     };
@@ -204,7 +181,6 @@ export function projectList({ records, digests, projects, rows, local, machineNa
   return [...listed, ...own];
 }
 
-
 // The list while searching: the org projects whose name matches, and every row holding a session that matches.
 export function filterProjectList<E extends ProjectEntry>(entries: E[], query: string, projects: ReadonlyMap<ProjectId, ProjectRecord>): E[] {
   const q = query.trim().toLowerCase();
@@ -226,222 +202,6 @@ export function projectsByRecency(records: ReadonlyMap<AppSessionId, SessionReco
   return [...projects].sort((a, b) => at(b) - at(a) || a.order - b.order || a.name.localeCompare(b.name));
 }
 
-// ---- an expanded project's sessions ------------------------------------------------------------------------------------
-
-// Codex's shape, as the owner corrected it (waves plan §2 I4, 2026-10-01): five project rows by recency, then "Show
-// more" for the rest (Codex's `maxGroups={5}`, readable/chatgpt-26.928.40906/renderer/app/app-initial-27bc4044d9e8.js:547146);
-// an expanded project's five sessions (`maxItems={ncs}`, `ncs = 5`, :545584), then "Show more" to eight at most, never
-// more (Codex adds ten per click; the owner capped it). Whatever lies
-// past eight is the Resume… picker's (I7), reached from the project row, so a project never takes the list over.
-export const PROJECTS_FIRST = 5;
-export const SESSIONS_FIRST = 5;
-export const SESSIONS_CAP = 8;
-
-// How many of `total` sessions an expanded project shows, before and after its "Show more".
-export const shownCount = (total: number, more: boolean): number => Math.min(total, more ? SESSIONS_CAP : SESSIONS_FIRST);
-
-// P5 O7 M8, the spawned-here lead (the architect's ruling of 2026-11-04, made in the owner's place; the owner can
-// overrule it): a session spawned from this window, on any machine, leads its group under the pinned records (a pin is
-// the person's own order, the lead the app's inference) whatever the sort, and is never cut by the group's cap
-// (`shownTrees`), until its first turn ends (`sessions/spawned-here.ts` keeps the set and ends each lead). The one
-// predicate the sidebar's order and caps read it through, so overruling it is this line.
-export const leadsAsSpawned = (id: AppSessionId, spawned: ReadonlySet<AppSessionId> | undefined): boolean => spawned?.has(id) ?? false;
-
-export interface ProjectSessionsInput {
-  sessions: readonly SessionRecord[]; // the project's sessions, not archived
-  digests: ReadonlyMap<AppSessionId, ListDigest>;
-  rows: NeedsYouRow[];
-  sort: SidebarSort;
-  matches: (record: SessionRecord) => boolean;
-  spawned?: ReadonlySet<AppSessionId>; // P5 O7 M8: the sessions spawned here that still lead (`leadsAsSpawned`)
-  seen?: SeenActivity; // P5 O7 M10: a remote record's activity beyond the record (`seenActivity`)
-  listings?: ReadonlyMap<AppSessionId, ListedSession>; // P5 O7 M10: the sessions store's listings, a remote lane B record's state (`listedStateOf`)
-  now: number; // P5 O7 M10's follow-up: the clock an unread session's freshness is judged at (`priorityRank`)
-}
-
-// One flat list: pinned sessions first (pin keeps a session at the top of its project), then a session spawned here
-// that still leads (P5 O7 M8), then the rest in the chosen sort; worktree sessions sit among them, marked by their branch
-// (`rowBranch`).
-export function projectSessions({ sessions, digests, rows, sort, matches, spawned, seen, listings, now }: ProjectSessionsInput): SessionRecord[] {
-  const order = (list: SessionRecord[]) => sortSessions(list, sort, { digests, rows, seen, listings, now });
-  const shown = sessions.filter(matches);
-  const leads = (r: SessionRecord) => !r.pinned && leadsAsSpawned(r.appId, spawned);
-  return [...order(shown.filter((r) => r.pinned)), ...order(shown.filter(leads)), ...order(shown.filter((r) => !r.pinned && !leads(r)))];
-}
-
-// E3 start: the lineage forest (E3 execution document, Design §6, M4's decisions). A project's sorted sessions become
-// trees: a record whose lineage parent is in the list is nested under it (siblings by `createdAt`, a child's own
-// children after it, depth first); one whose parent is absent (archived, searched away, in another project) stays a
-// root where it sorted. The caps count trees, each shown whole.
-export interface SessionTreeRow {
-  record: SessionRecord;
-  nestedUnder: AppSessionId | null; // the parent it is drawn under; null for a root
-  depth: number; // 0 for a root, its parent's plus one below it (the tree's real depth; the row's indent is capped)
-}
-export interface SessionTree {
-  root: SessionRecord;
-  rows: SessionTreeRow[]; // the root, then its descendants depth first
-}
-
-export function nestLineage(sorted: readonly SessionRecord[]): SessionTree[] {
-  const listed = new Set(sorted.map((r) => r.appId));
-  const parentOf = (record: SessionRecord): AppSessionId | null => {
-    const parent = record.lineage?.parentAppSessionId;
-    return parent !== undefined && parent !== record.appId && listed.has(parent) ? parent : null;
-  };
-  const children = new Map<AppSessionId, SessionRecord[]>();
-  for (const record of sorted) {
-    const parent = parentOf(record);
-    if (parent !== null) children.set(parent, [...(children.get(parent) ?? []), record]);
-  }
-  for (const list of children.values()) list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const placed = new Set<AppSessionId>();
-  const grow = (record: SessionRecord, nestedUnder: AppSessionId | null, depth: number, rows: SessionTreeRow[]) => {
-    placed.add(record.appId);
-    rows.push({ record, nestedUnder, depth });
-    for (const child of children.get(record.appId) ?? []) if (!placed.has(child.appId)) grow(child, record.appId, depth + 1, rows);
-  };
-  const trees: SessionTree[] = [];
-  const plant = (record: SessionRecord) => {
-    const rows: SessionTreeRow[] = [];
-    grow(record, null, 0, rows);
-    trees.push({ root: record, rows });
-  };
-  for (const record of sorted) if (parentOf(record) === null) plant(record);
-  for (const record of sorted) if (!placed.has(record.appId)) plant(record); // a lineage cycle: never lose a record
-  return trees;
-}
-
-// What a lineage row says after its title, in place of the branch: nested under its parent, the anchor's label unless
-// the title is that already (a side thread is named by it, Design §3); a thread or fork listed as a root, whose it is.
-export function lineageCaption(record: SessionRecord, nested: boolean, parentTitle: string | null): string | null {
-  const lineage = record.lineage;
-  if (lineage === null) return null;
-  if (!nested) return SIDE_COPY.lineage.orphan(lineage.kind, parentTitle);
-  const label = lineage.kind === 'side-thread' ? (lineage.anchor?.label ?? null) : null;
-  return label !== null && label !== displayTitle(record) ? label : null;
-}
-// E3 end
-
-// P5 O8 M2 ("Drawing", membership): an expanded project's records and listed rows in one ordering, under the same caps
-// and Show more. P5 O7 M8 (*The sidebar row*, parity): a listed row ranks by its own state, as a record does. First
-// pinned records, then a session spawned here that still leads (`leadsAsSpawned`); under `priority`, a Needs-you row (a
-// listed row's from its machine's attention feed, in the rows' order: a waiting word with no feed row is the rest's,
-// a record's digest and a listing's alike), unread records, the working (a record by its turn start, a listed row `busy` by its listing's issue: sminos re-issues
-// a listing at each change of its state), then the rest by last activity (a record's `lastActivity`, a listed row's
-// `issued`); under `recency`, all by last activity. Under either, a stopped listed row with no Needs-you row comes last,
-// newest first (`isStopped`). Lineage nests records only; a listed row is a tree of one.
-export type SidebarSession = { kind: 'record'; record: SessionRecord } | { kind: 'listed'; listed: ListedSession };
-export interface ListedTreeRow {
-  listed: ListedSession;
-  nestedUnder: null;
-  depth: 0;
-}
-export type SidebarTreeRow = SessionTreeRow | ListedTreeRow;
-export interface SidebarTree {
-  root: SidebarSession;
-  rows: SidebarTreeRow[];
-}
-export const isListedRow = (row: SidebarTreeRow): row is ListedTreeRow => 'listed' in row;
-export const sidebarSessionId = (session: SidebarSession): AppSessionId => (session.kind === 'record' ? session.record.appId : session.listed.appId);
-
-export interface ProjectItemsInput {
-  sorted: readonly SessionRecord[]; // `projectSessions`'s order
-  listed: readonly ListedSession[];
-  digests: ReadonlyMap<AppSessionId, ListDigest>;
-  rows: NeedsYouRow[];
-  sort: SidebarSort;
-  spawned?: ReadonlySet<AppSessionId>; // P5 O7 M8: as `projectSessions` was given it
-  seen?: SeenActivity; // P5 O7 M10: as `projectSessions` was given it
-  listings?: ReadonlyMap<AppSessionId, ListedSession>; // P5 O7 M10: as `projectSessions` was given it
-  now: number; // as `projectSessions` was given it
-}
-
-// An item's place: its tier (-2 pinned, -1 the spawned lead, then `priorityRank`'s groups), its key within a ranked
-// group, and its last activity, which orders the pinned, the lead, the rest and the stopped.
-interface Rank { tier: number; key: number; at: number }
-const PINNED_TIER = -2;
-const SPAWNED_TIER = -1;
-const STOPPED_TIER = RANK_REST + 1;
-const byRank = (a: Rank, b: Rank): number => a.tier - b.tier || (a.tier < 0 || a.tier >= RANK_REST ? b.at - a.at : a.key - b.key);
-
-// The owner's decision (2026-11-19): a listed row whose machine keeps it as `stopped` (its process ended; it can be
-// reopened) takes only the slots left over, after every record and every live listed row, under either sort; one with
-// a Needs-you row keeps that rank. It never leads as spawned (nor as unhidden): a stopped session ends no turn, so the
-// lead would hold it above every live row until a restart.
-const isStopped = (l: ListedSession): boolean => l.state === 'stopped';
-const leadsListed = (l: ListedSession, spawned: ReadonlySet<AppSessionId> | undefined): boolean => !isStopped(l) && leadsAsSpawned(l.appId, spawned);
-
-export function projectItems({ sorted, listed, digests, rows, sort, spawned, seen, listings, now }: ProjectItemsInput): SidebarSession[] {
-  const rowIndex = new Map(rows.map((row, i) => [row.appSessionId, i]));
-  const recordRank = (r: SessionRecord): Rank => {
-    const digest = digests.get(r.appId);
-    const at = lastActivity(r, digest, seen?.get(r.appId));
-    if (r.pinned) return { tier: PINNED_TIER, key: 0, at };
-    if (leadsAsSpawned(r.appId, spawned)) return { tier: SPAWNED_TIER, key: 0, at };
-    const [tier, key] = sort === 'priority' ? priorityRank(r, digest, rowIndex.get(r.appId), now, seen?.get(r.appId), listings?.get(r.appId)) : [RANK_REST, 0];
-    return { tier, key, at };
-  };
-  const listedRank = (l: ListedSession): Rank => {
-    const at = issuedAt(l);
-    if (leadsListed(l, spawned)) return { tier: SPAWNED_TIER, key: 0, at };
-    const row = rowIndex.get(l.appId);
-    if (isStopped(l) && row === undefined) return { tier: STOPPED_TIER, key: 0, at };
-    if (sort !== 'priority') return { tier: RANK_REST, key: 0, at };
-    if (row !== undefined) return { tier: 0, key: row, at };
-    if (l.state === 'busy') return { tier: 2, key: -at, at };
-    return { tier: RANK_REST, key: 0, at };
-  };
-  const remote = listed.map((l) => ({ l, rank: listedRank(l) })).sort((a, b) => byRank(a.rank, b.rank) || listedTitle(a.l).localeCompare(listedTitle(b.l)));
-  // the records keep `sorted`'s order, which ranks them on the same scale; the listed rows merge in, a tie the record's
-  const out: SidebarSession[] = [];
-  let j = 0;
-  for (const record of sorted) {
-    const rank = recordRank(record);
-    for (; j < remote.length && byRank(remote[j].rank, rank) < 0; j++) out.push({ kind: 'listed', listed: remote[j].l });
-    out.push({ kind: 'record', record });
-  }
-  for (; j < remote.length; j++) out.push({ kind: 'listed', listed: remote[j].l });
-  return out;
-}
-
-// The trees an expanded project draws (search aside): the first `shownCount`, then any tree holding a row that still
-// leads as spawned here past them, its root or a row nested under it (a side thread's child under an older parent)
-// (P5 O7 M8, the architect's ruling: the lead is never cut, the cap grows by one), and how many more "Show more" would
-// draw. `kept`, a row that kept the keyboard (UX wave U7, O-16), is drawn past them too, a stopped listed row included.
-export function shownTrees(trees: readonly SidebarTree[], more: boolean, spawned: ReadonlySet<AppSessionId> | undefined, kept: AppSessionId | null = null): { shown: SidebarTree[]; more: number } {
-  const count = shownCount(trees.length, more);
-  const leadsRow = (row: SidebarTreeRow) => (isListedRow(row) ? row.listed.appId === kept || leadsListed(row.listed, spawned) : row.record.appId === kept || leadsAsSpawned(row.record.appId, spawned));
-  const leads = (tree: SidebarTree) => tree.rows.some(leadsRow);
-  const past = trees.slice(count).filter(leads);
-  const shown = [...trees.slice(0, count), ...past];
-  const withinCap = trees.slice(count, SESSIONS_CAP).filter((tree) => !leads(tree)).length;
-  return { shown, more: withinCap };
-}
-
-// UX wave U7, O-16 (Interfaces §D): a project's ranked sessions split by the hidden set, after ranking and before the caps,
-// so a hidden session still counts in its project's marks and rollups and is absent from the five and the eight.
-/** A project's ranked sessions, split by the hidden set: `shown` keeps its order; `hidden` is newest activity first. */
-export function splitHidden(items: readonly SidebarSession[], isHidden: (id: AppSessionId) => boolean, activityOf: (item: SidebarSession) => number): { shown: SidebarSession[]; hidden: SidebarSession[] } {
-  const shown: SidebarSession[] = [];
-  const hidden: SidebarSession[] = [];
-  for (const item of items) (isHidden(sidebarSessionId(item)) ? hidden : shown).push(item);
-  if (hidden.length === 0) return { shown, hidden };
-  const at = new Map(hidden.map((item) => [item, activityOf(item)]));
-  return { shown, hidden: hidden.sort((a, b) => at.get(b)! - at.get(a)!) }; // stable: equal activity keeps the rank order
-}
-
-// The trees the caps count, in the items' order: each record's lineage tree (`nestLineage`) where its root sits, each
-// listed row a tree of one.
-export function nestItems(items: readonly SidebarSession[]): SidebarTree[] {
-  const trees = new Map(nestLineage(items.flatMap((i) => (i.kind === 'record' ? [i.record] : []))).map((tree) => [tree.root.appId, tree]));
-  return items.flatMap((item): SidebarTree[] => {
-    if (item.kind === 'listed') return [{ root: item, rows: [{ listed: item.listed, nestedUnder: null, depth: 0 }] }];
-    const tree = trees.get(item.record.appId);
-    return tree ? [{ root: item, rows: tree.rows }] : [];
-  });
-}
-
 // ---- row text ----------------------------------------------------------------------------------------------------------
 
 // A worktree session's branch (C10's record, else the index's), as its row's ⎇ label and its hover card name it; null
@@ -450,6 +210,16 @@ export function nestItems(items: readonly SidebarSession[]): SidebarTree[] {
 export function rowBranch(record: SessionRecord): string | null {
   if (workingWorktree(record) === null) return null;
   return branchLabel(workingBranch(record));
+}
+
+// What a lineage row says after its title: nested under its parent, the anchor's label unless the title is that already (a
+// side thread is named by it); a thread or fork listed as a root, whose it is.
+export function lineageCaption(record: SessionRecord, nested: boolean, parentTitle: string | null): string | null {
+  const lineage = record.lineage;
+  if (lineage === null) return null;
+  if (!nested) return SIDE_COPY.lineage.orphan(lineage.kind, parentTitle);
+  const label = lineage.kind === 'side-thread' ? (lineage.anchor?.label ?? null) : null;
+  return label !== null && label !== displayTitle(record) ? label : null;
 }
 
 // A row's age, compact in the display locale (`@shared/app/date-format`): now, 2m, 2h, 3d, 1w.

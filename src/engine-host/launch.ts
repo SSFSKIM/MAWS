@@ -13,6 +13,7 @@ import { canonicalize } from 'org-protocol';
 import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
 import { appInitialize } from '@shared/engine/initialize';
 import type { LaunchSpec } from '@shared/engine/launch-spec';
+import { SURFACE_SUPPORT } from '@shared/engine/surface'; // the mod client repair's U2
 import { GATEWAY_KEYS, readRoute, type LegacyRoute, type Route } from '@shared/engine/route'; // P5 O7 M9
 import type { SessionId } from '@shared/graph/ids';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
@@ -192,13 +193,17 @@ export function sheetBelowFloor(spec: LaunchSpec, engineVersion: string): boolea
 // The question sheet's C5: `sessionId`, the id the launch runs under (buildLaunch's, resolved), which a sheet launch's
 // MAWS_QUESTION_SHEET names. Board ticket 1114: `engineVersion`, the binary probe's (null, none known), below whose floor
 // a sheet launch names none (sheetBelowFloor).
-export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId, engineVersion: string | null = null): Record<string, string> {
+export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId, engineVersion: string | null = null, notifications = SURFACE_SUPPORT.notifications): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(captured)) if (isAllowed(key)) env[key] = value;
   env.CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES = 'false';
   env.CLAUDE_CODE_ENTRYPOINT = OWN_ENTRYPOINT; // the probe's identity; every fixture was recorded under it
   env.CLAUDE_CODE_FORK_SUBAGENT = 'true'; // C12: kept (D9, ruled at M5): the terminal's interactive default; probe fixtures pass3/launch-env-{terminal,fork,unset}
   env.CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING = '1';
+  // The mod client repair's U2: `$.ui.notify` reaches this host (`ui_notify`) only under this flag, and answers
+  // `no-surface` without it, so it is set exactly while MAWS raises notifications, over any value the capture holds.
+  delete env.CLAUDE_CODE_NOTIFICATIONS_HOST;
+  if (notifications) env.CLAUDE_CODE_NOTIFICATIONS_HOST = '1';
   env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS = '1'; // C12: session_state_changed on the wire (a host-facing option, C12 M5 probe)
   // P4-A2 (X35; the architect's pre-landing ruling): the API streams a tool input's text as it is written only under
   // this variable; without it a string value arrives whole once it closes, and the provisional layer draws once, after

@@ -21,6 +21,7 @@ import { actionClass } from '../panel/summary/Section';
 import { GrantControl } from './ApproveAndRetry';
 import { BLOCKED_CARD } from './copy';
 import { holdSession } from './hold';
+import { OwnPart } from '../ui/own-look'; // mod client repair, U6
 
 const BUTTON = `${actionClass} ${UNAVAILABLE_LOOK} aria-disabled:border-transparent`;
 const MUTED = 'm-0 text-ui-sm text-fg-muted';
@@ -33,7 +34,7 @@ export function BlockedCard({ appSessionId }: { appSessionId: AppSessionId }) {
   useEffect(() => (shown ? holdSession(appSessionId) : undefined), [shown, appSessionId]);
   if (!shown) return null;
   return (
-    <section aria-label={BLOCKED_CARD.title} data-blocked-card="" className="shrink-0 overflow-hidden rounded-md border border-border bg-bg-raised text-ui text-fg shadow-strip">
+    <OwnPart as="section" aria-label={BLOCKED_CARD.title} data-blocked-card="" className="shrink-0 overflow-hidden rounded-md border border-border bg-bg-raised text-ui text-fg shadow-strip">
       <h3 className="flex h-10 min-w-0 items-center gap-1.5 px-3 font-medium">
         {BLOCKED_CARD.title}
         {blocks.length > 1 && ' '}
@@ -42,13 +43,13 @@ export function BlockedCard({ appSessionId }: { appSessionId: AppSessionId }) {
       <ul className="flex min-w-0 flex-col gap-3 px-3 pb-3">
         {blocks.map((block) => <BlockedLine key={block.cell} appSessionId={appSessionId} block={block} />)}
       </ul>
-    </section>
+    </OwnPart>
   );
 }
 
 function BlockedLine({ appSessionId, block }: { appSessionId: AppSessionId; block: BlockedEntry }) {
   const show = () => {
-    if (!sessionsInFront().includes(appSessionId)) useLayout.getState().openSession(appSessionId); // its tab, or the focused pane's place
+    if (!sessionsInFront().includes(appSessionId)) useLayout.getState().goToChat(appSessionId); // its conversation in view, whatever its space showed last
     useTranscriptStore.getState().jumpTo(appSessionId, block.cell, { align: 'center', ...(block.turnId !== null && { turnId: block.turnId }) });
   };
   return (

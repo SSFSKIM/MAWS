@@ -7,6 +7,7 @@ import { approve, arm, card, commandGate, create, delivered, executor, hostOf, i
 import { expireQueue } from '../../../test/support/rw/app-host';
 import { armWake, select, stream, viewIndex, views, wakeCoverage } from './app-view';
 import { CapabilityMissing, painted, type Native } from './native';
+import { showView } from '../sidebar';
 
 export { prepareApp } from './app-host';
 export { openApp } from './app-view';
@@ -181,6 +182,7 @@ export async function runStaleApp(n: Native, action: 'stop' | 'answer', successo
 
 async function supervise(n: Native, s: Subject, kind: string) {
   const { observe:o, app:{ page } } = n;
+  await showView(page, 'Attention');
   const notice = notices(page, s);
   if (await notice.count()) throw new Error('pre-existing attention');
   const second = kind === 'settle' && n.scene ? await n.second() : null;

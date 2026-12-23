@@ -26,6 +26,7 @@ import { resetCatalogStore } from '../stores/catalog';
 import { useReadLoads } from '../widgets/read';
 import { forgetKeptOperations } from '../widgets/plugins/operation';
 import { accessibleDescription } from '../test-support/accessible-text';
+import { showing } from '../test-support/spaces';
 
 // P5 O6 M2: the stores, the layout and the pickers hold the page's ids (addresses); `backend.bridge()`, installed as
 // `window.maws`, stands for main and is asked, answers and emits with the bare ids (`bareOf`).
@@ -48,7 +49,7 @@ beforeEach(() => {
   // U13a: the page's project is the current project, the row of the session in front (a session of P's)
   useSessions.setState({ projects: new Map([[P, project(P, 0, { name: 'One', directory: '/one' })], [Q, project(Q, 1, { name: 'Two', directory: '/two' })]]), records: new Map([[IN_FRONT, record(IN_FRONT, { projectId: P })]]), engine: new Map() });
   useMachines.setState({ loaded: new Set([TEST_MACHINE]) });
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   useLayout.getState().openTab({ kind: 'session', appSessionId: IN_FRONT });
 });
 afterEach(() => {
@@ -57,7 +58,7 @@ afterEach(() => {
   resetCatalogStore();
   useReadLoads.setState({ loads: new Map() });
   useSessions.setState({ projects: new Map(), records: new Map(), engine: new Map() });
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
   useMachines.setState({ loaded: new Set() });
   useLibraryStore.setState(useLibraryStore.getInitialState());
   useCustomizeProject.setState({ projectId: undefined });

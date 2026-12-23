@@ -89,6 +89,8 @@ import { registerFolders } from './machine/folders'; // P5 O7 M9
 import { registerSetupTrust, type SetupGuard } from './machine/setup'; // P5 O7 M9
 import { startOwnerChannel } from './owner/register';
 import { startChannel, type ChannelRecorder } from './channel/register'; // P5 O8 M7b
+import { startTriage } from './triage/service'; // the attention sidebar
+import { TerminalMod, terminalModSource } from './triage/terminal-mod';
 import { startEngineConfigure } from './settings/engine-configure';
 import { startHostConfigure } from './settings/host-configure';
 import { startMachineSettings } from './settings/machine';
@@ -117,6 +119,8 @@ import { createSpineView } from './sessions/spine-view';
 import { stopParts, type Part } from './stop-parts';
 import { allSettling, Work, type Settling } from './work';
 import { startYield } from './sessions/yield';
+import { chatFoldersParent } from './sessions/chat-folders';
+import { historyProject } from './history/prompt-history';
 import { keptEnds, startReleaseEnder } from './sessions/release-end'; // MAWS #974
 import { startHeldReader } from './sessions/held-reader'; // MAWS #974
 import { HELD_TAKEN_FILE, readHeldTaken, serializeHeldTaken } from './sheet/held'; // MAWS #974
@@ -634,7 +638,9 @@ export function startSpine(deps: SpineDeps): SpineRoot {
   }));
   if (spineRuns) {
     bus.register('session.history.list', async ({ appSessionId, limit }) => ({ entries: await (await history).list(appSessionId as AppSessionId, limit) }));
-    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project }) => (await history).append(appSessionId as AppSessionId, display, pastedContents, project ?? null));
+    bus.register('session.history.append', async ({ appSessionId, display, pastedContents, project }) => {
+      await (await history).append(appSessionId as AppSessionId, display, pastedContents, historyProject(project ?? null, intents.get(appSessionId as AppSessionId)));
+    });
   }
 
   // C10, P2-C: the worktree service, the owner channel, the session service and the sweep, only while this run holds
@@ -697,6 +703,7 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       intents,
       bootstraps: new BootstrapNotes(join(sessionsDir, 'bootstraps')),
       userData: profile,
+      chatFolders: chatFoldersParent({ profile, env: deps.env, home: deps.home, platform: process.platform }),
       env: engineEnv,
       emit: bus.emit,
       trash: trashFor(deps.env, deps.trash), // the e2e seam (MAWS_E2E_TRASH_DIR) or the OS trash
@@ -820,13 +827,31 @@ export function startSpine(deps: SpineDeps): SpineRoot {
       releasers.push(['held reader', () => heldReader.quiesce()]);
       parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['held reader', () => heldReader.stop()]); // stopped before the index it reads closes
     }
+    // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md): what the person did with each
+    // session, from the windows and from the files a terminal's commands leave under the engine's config home
+    const terminalMod = new TerminalMod({ source: terminalModSource(deps.appPath), configHome: engineConfigDir });
+    if (spineRuns) void terminalMod.refresh().catch((error: unknown) => console.warn('[triage] the terminal commands were not updated:', error));
+    const triage = startTriage({
+      terminalMod,
+      index, attention: (id) => sessions.model.attention(id), register: bus.register, emit: bus.emit,
+      directory: engineConfigDir.then((dir) => join(dir, 'maws', 'triage')),
+      generation: () => indexSource.discoveryGeneration(),
+      capable: () => indexSource.triageCapable(),
+      ready: () => indexSource.discoveryApplied() && indexSource.holdersFolded(),
+      onReady: (listener) => {
+        const offs = [indexSource.onDiscoveryApplied(listener), indexSource.onHoldersFolded(listener)];
+        return () => offs.forEach((off) => off());
+      },
+    });
+    parts.splice(parts.findIndex(([name]) => name === 'index'), 0, ['triage', () => triage.stop()]); // stopped before the index it writes closes
     // The sweep keeps the machine's interest union (D11): on the embedded shape main's interest report's set
     const inactiveArchive = new InactiveArchive({
       index, git: createGitRunner(), status: (id) => sessions.model.engineStatus(id),
       waiting: (id) => sessions.model.attention(id).some((item) => archiveWaits(item) && archiveActionable(item)),
       archive: (id, eligible, stillEligible) => service.archive(id, { onlyIfIdle: true, eligible, stillEligible }),
-      discovered: (engineSessionId) => indexSource.discoveryCurrent(engineSessionId), // a closed app's CLI use is read first
+      discovered: (engineSessionId) => triage.archiveReady() && indexSource.discoveryCurrent(engineSessionId), // a closed app's CLI use is read first
       interest: deps.interest,
+      snoozed: (id) => triage.keeps(id),
       activity: (id) => {
         const digest = sessions.model.digest(id);
         const times = [digest?.turnStartedAt, digest?.lastTurnEndedAt].flatMap((at) => at ? [Date.parse(at)] : []).filter(Number.isFinite);
@@ -837,8 +862,11 @@ export function startSpine(deps: SpineDeps): SpineRoot {
     const sweeping = new Work();
     settling.push(sweeping);
     const sweep: Pick<InactiveArchive, 'ready' | 'run'> = { ready: () => inactiveArchive.ready(), run: (...args) => sweeping.track(inactiveArchive.run(...args)) };
-    bus.register('session.archiveOlder', ({ days, projectId }) => sweep.run(days, projectId as ProjectId | null));
-    parts.push(['inactive archive', scheduleInactiveArchive(sweep, () => machineSettings.state().sessions.archiveInactiveDays, (changed) => machineSettings.onChange(() => changed()), (scanned) => indexSource.onScanned(scanned))]);
+    bus.register('session.archiveOlder', async ({ days, projectId }) => {
+      await triage.beforeArchive();
+      return sweep.run(days, projectId as ProjectId | null);
+    });
+    parts.push(['inactive archive', scheduleInactiveArchive(sweep, () => machineSettings.state().sessions.archiveInactiveDays, (changed) => machineSettings.onChange(() => changed()), triage.onArchiveReady)]);
     service.start().catch((error: unknown) => console.error('[sessions] the session service failed to start:', error));
     parts.push(['session service', () => (unintercept(), service.dispose())]); // P5 O3-D M2: a startup still waiting resumes into nothing
   }

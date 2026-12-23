@@ -9,9 +9,9 @@
 // the same context after its last compaction at both sizes), one launch each:
 //   - the session is opened from its sidebar row and a turn played (its engine resumes the transcript), then a second
 //     turn with no release, the control: what a live turn repeats of the prefix;
-//   - five times: the tab is closed, so no client holds the session, and the product's own idle release stops its engine
+//   - five times: the session is left, so nobody attends it, and the product's own idle release stops its engine
 //     (src/engine-host/idle-release.ts, its idle time set short by MAWS_E2E_SUPERVISOR_IDLE_MS, and M14's attention
-//     grace by MAWS_E2E_ATTENTION_GRACE_MS, since the session was shown in the focused window until its tab closed;
+//     grace by MAWS_E2E_ATTENTION_GRACE_MS, since the session was shown in the focused window until it was left;
 //     the journal's exit row reads `idle`); the row is opened again, a prompt typed and sent from the composer, and
 //     Send to the first painted row of the reply timed in the page (e2e/support/prestart-measure.ts's stamps), the resumed launch's spawn to its
 //     initialize row read from its journal by the real-profile reading's own rule (scripts/resume-times.mjs), a lower
@@ -43,6 +43,7 @@ import { markerHookCommand, publicText } from '../test/support/prestart-latency'
 import { cacheMarkers, comparePrefix, prefixAt, releaseCostVerdict, summarizeSize, toolVisibility, turnRequest, type CacheMarker, type PrefixReading, type ReleaseRun, type Visibility } from '../test/support/release-cost';
 import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
+import { menu } from './support/menu';
 import { startModelStub, textTurn, type ModelStub } from './support/model-stub';
 import { composer } from './support/prestart';
 import { inFront, installStamps, stampsOf } from './support/prestart-measure';
@@ -57,7 +58,7 @@ const SIZES = [{ label: '1 MB', bytes: 1 << 20 }, { label: '100 MB', bytes: 100 
 const RESUMES = 5;
 const TAIL_BYTES = 400_000; // the context after the last compaction, at both sizes: about 100k tokens, a working session's
 const IDLE_MS = 3_000; // the release's idle time here; the product's default, which the verdict weighs, is DEFAULT_IDLE_MS
-const ATTENTION_GRACE_MS = 1_000; // M14 (DL-16): a session attended until its tab closed is due no sooner than this after; 2 min in the product
+const ATTENTION_GRACE_MS = 1_000; // M14 (DL-16): a session attended until it is left is due no sooner than this after; 2 min in the product
 const DEFAULT_IDLE_MS = 15 * 60_000; // Design §3: `supervisor.idleExitMinutes`' default once M14 lands
 const PAINT_MS = 180_000;
 const TURN_MS = 120_000;
@@ -160,15 +161,14 @@ async function playTurn(maws: MawsLaunch, stub: ModelStub, id: string, k: number
   return timed;
 }
 
-// The tab closed, so no client holds the session, and the product's idle release stops its engine: the launch's journal
-// ends with an exit row whose reason is `idle`
-async function release(page: Page, id: string, label: string): Promise<void> {
-  const { journalPath, engineSessionId } = await status(page, id);
-  const title = (await record(page, engineSessionId!))?.title.text;
-  const close = page.getByRole('button', { name: `Close ${title}`, exact: true });
-  await expect(close, `${label}: the session's tab`).toHaveCount(1);
-  await close.click();
-  await expect(close).toHaveCount(0);
+// The session left (Close on its own chat goes back to the session shown before, here to none), so nobody attends it, and
+// the product's idle release stops its engine: the launch's journal ends with an exit row whose reason is `idle`
+async function release({ app, page }: MawsLaunch, id: string, label: string): Promise<void> {
+  const { journalPath } = await status(page, id);
+  const chat = page.locator(`[data-region="main"] [data-composer$="/${id}"]:visible`);
+  await expect(chat, `${label}: the session's chat`).toHaveCount(1);
+  await menu(app, 'tab.close');
+  await expect(chat).toHaveCount(0);
   await expect.poll(() => rowsOf(journalPath).find((r) => r.direction === 'meta' && r.frame?.event === 'exit')?.frame?.reason ?? null, { timeout: RELEASE_MS, message: `${label}: the engine was released as idle` }).toBe('idle');
 }
 
@@ -235,7 +235,7 @@ async function measureSize(size: (typeof SIZES)[number], stub: ModelStub, roots:
       const run: Run = { k: i, sendToPaintMs: null, firstKeyToPaintMs: null, firstKeyToSendMs: null, launchToInitializeMs: null, compared: null, serversUp: null, error: null };
       out.runs.push(run);
       try {
-        await release(page, id, label);
+        await release(maws, id, label);
         const stopAt = stub.requests.length;
         const callsBefore = serverCalls(serverLog);
         for (const n of HOOK_NUMBERS) rmSync(hookMarker(hooks, n), { force: true });
@@ -321,7 +321,7 @@ test('what a release costs: Send to first row after an idle release, and what th
   writeFileSync(join(info.project.outputDir, 'release-cost.json'), `${JSON.stringify({
     line, verdict, sha: process.env.GITHUB_SHA ?? null, runId: process.env.GITHUB_RUN_ID ?? null, load,
     engine: { kind: 'pinned engine', version: engine.version, sessionStartHooks: 3, sessionStartHookMs: 200, mcpServers: SERVERS, api: 'the loopback Messages stand-in on the gateway route' },
-    release: { path: 'the idle release, with no client holding the session (its tab closed)', idleMs: IDLE_MS, verdictIdleMs: DEFAULT_IDLE_MS },
+    release: { path: 'the idle release of a session left, with nobody attending it', idleMs: IDLE_MS, verdictIdleMs: DEFAULT_IDLE_MS },
     transcripts: { tailBytes: TAIL_BYTES },
     summaries, sizes,
   }, null, 2)}\n`);

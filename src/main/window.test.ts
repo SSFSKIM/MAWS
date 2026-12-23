@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 
 const made: { options: { trafficLightPosition?: unknown; webPreferences?: Record<string, unknown> } }[] = [];
+const painted: string[] = [];
 vi.mock('electron', () => ({
   app: { getPath: () => '' },
   session: {},
@@ -18,6 +19,8 @@ vi.mock('electron', () => ({
     }
     loadFile = () => Promise.resolve();
     loadURL = () => Promise.resolve();
+    isDestroyed = () => this !== (made.at(-1) as unknown);
+    setBackgroundColor = (color: string) => void painted.push(color);
   },
 }));
 vi.mock('../render/policies', () => ({ attributeConsole: () => {}, guardFrames: () => {}, guardWindowNavigation: () => {}, isCspExempt: () => false }));
@@ -46,5 +49,19 @@ describe('createWindow at the stored factor (U6b-5b, placement 5)', () => {
     const { options } = made.at(-1)!;
     expect(options.trafficLightPosition).toEqual(lights);
     expect(options.webPreferences).toMatchObject({ zoomMode: 'isolated', zoomFactor: factor });
+  });
+});
+
+// Mod client repair, U6: a look's page colour stands over the theme's own until the look goes, whatever the theme does.
+describe("the window's own background", () => {
+  it('follows the look it wears, then the theme as it stands', async () => {
+    const { applyLookGround, applyWindowBackground, THEME_BACKGROUND } = await import('./window');
+    createWindow('light');
+    painted.length = 0;
+    applyWindowBackground('light');
+    applyLookGround('#102030');
+    applyWindowBackground('dark');
+    applyLookGround(null);
+    expect(painted).toEqual([THEME_BACKGROUND.light, '#102030', '#102030', THEME_BACKGROUND.dark]);
   });
 });

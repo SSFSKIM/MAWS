@@ -6,20 +6,20 @@
 // App.tsx's module load, before any composer renders (C7's rule for a hook). In launch mode `scenario` C5's stub
 // creator stands and nothing of C10's is registered but the retention, which keeps nothing there (a stub's new
 // session has no intent). UX wave U13a: New chat's empty-chat port in mode `index`, and the discard of empty New chats
-// before the layout hydrates.
+// with nothing beside them, before the layout hydrates.
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { CommandOutput, MawsBridge } from '@shared/ipc/schema';
-import { tabId } from '@shared/ipc/schema/layout';
 import type { Location } from '@shared/sessions/intent';
 import { onLaunchMode } from '../app/launch-mode';
 import { registerSlot } from '../app/slots';
 import { registerResubmitProvider } from '../composer/resubmit-seam';
 import { ipc } from '../ipc/client';
-import { NEW_CHAT, registerCloseGuard, registerEmptyChats, registerReplaceVerdict, registerSessionCreator, registerTabRetention, registerUnstartedTitle, unstartedTitlesChanged, type UnstartedTitleAnswer } from '../keymap/actions-runtime';
+import { chatAlone, NEW_CHAT, registerCloseGuard, registerEmptyChats, registerSessionCreator, registerTabRetention, registerUnstartedTitle, unstartedTitlesChanged, type UnstartedTitleAnswer } from '../keymap/actions-runtime';
 import { prefillComposer } from '../stores/composer';
 import { useLayout } from '../stores/layout';
-import { isOpen } from '../stores/layout-model';
+import { readLayout } from '../stores/layout-read';
 import { useSessions } from '../stores/sessions';
+import { chatId, heldTabs } from '../stores/spaces';
 import { registerSessionActions } from './actions';
 import { heldToast } from './attach';
 import { messagePrefill } from './first-message';
@@ -27,8 +27,8 @@ import { registerMessageReturn } from './message-return';
 import { NewSessionEmptyState } from './NewSessionEmptyState';
 import { resubmitProvider } from './record-ops';
 import { connectSetupDock } from './SetupCard';
-import { beforeCloseUnstarted, discardEmptyChat, isEmptyChat, unstartedReplaceVerdict } from './setup-actions'; // E11 F2b: unstartedReplaceVerdict; U13a: the empty chats
-import { connectSetup, useSetup } from './store';
+import { beforeCloseUnstarted, discardEmptyChat, isEmptyChat, isBlankChat } from './setup-actions'; // U13a: the empty chats
+import { connectSetup, failureOf, useSetup } from './store';
 import { intentProjectName } from './useSetupIntent';
 import { machineOf } from '@shared/machine/address';
 
@@ -90,17 +90,24 @@ export async function createUnstartedSession(projectId: ProjectId | null, client
 }
 
 // UX wave U13a (its plan's Interfaces §E; the owner, 2026-11-12: "No, only chats with content"): a New chat with nothing
-// in it does not come back after a relaunch. Its intent is discarded once the snapshot holds the intents, before the
-// retention lets the layout hydrate, so hydration finds no intent and drops its tab without a word; one main refuses
-// stays, and its tab comes back as before. A relaunch's cleanup: the candidates are what an earlier run left (no chat
-// of this run exists before the sweep has run: `sweepRun`), and none whose tab is open is discarded. Empty is New
-// chat's own definition (`isEmptyChat`): at a relaunch nothing of a chat waits outside its intent, so it reads the intent
-// alone, and anything that did wait (a prompt queued for it meanwhile) keeps it.
+// in it and nothing beside it does not come back after a relaunch. Its intent is discarded once the snapshot holds the
+// intents, before the retention lets the layout hydrate, so hydration finds no intent and drops its tab without a word;
+// one main refuses stays, and its tab comes back as before. A relaunch's cleanup: the candidates are what an earlier run
+// left (no chat of this run exists before the sweep has run: `sweepRun`), and none already opened in this run is
+// discarded. Empty is New chat's own definition (`isEmptyChat`): at a relaunch nothing of a chat waits outside its
+// intent, so it reads the intent alone, and anything that did wait (a prompt queued for it meanwhile) keeps it. What is
+// beside it is asked of the stored layout, read as hydration reads it: a terminal in either place of its space, whichever
+// build stored it, keeps the chat, and so does a layout that holds something this build cannot read.
 
 async function discardEmptyIntents(client: MawsBridge, candidates: readonly AppSessionId[]): Promise<void> {
+  const empty = candidates.filter(isEmptyChat);
+  if (empty.length === 0) return;
+  const stored = await readLayout(client, () => true, { rekey: (regions) => regions });
+  if (!stored.whole) return;
+  const opened = (appSessionId: AppSessionId) => heldTabs(useLayout.getState()).some(({ tab }) => tab.id === chatId(appSessionId));
   await Promise.all(
-    candidates.map(async (appSessionId) => {
-      if (!isEmptyChat(appSessionId) || isOpen(useLayout.getState().main, tabId({ kind: 'session', appSessionId }))) return;
+    empty.map(async (appSessionId) => {
+      if (!isEmptyChat(appSessionId) || opened(appSessionId) || !chatAlone(appSessionId, stored.held)) return;
       const result = await client.invoke('session.intent.discard', { appSessionId }).catch((error: unknown) => ({ ok: false as const, error }));
       if (result.ok) useSetup.getState().applyIntentChanged({ appSessionId, intent: null });
       else console.warn('[sessions] an empty New chat could not be discarded; its tab comes back', result.error);
@@ -108,11 +115,32 @@ async function discardEmptyIntents(client: MawsBridge, candidates: readonly AppS
   );
 }
 
+// A start sent from a project's list opens no tab of its own (projects/start.ts). One the app's quit cut short is in no
+// list and in no stored tab, so its chat, which holds the first message, comes back as an unselected tab.
+function reopenUnsent(candidates: readonly AppSessionId[]): () => void {
+  let off: (() => void)[] = [];
+  const stop = () => off.splice(0).forEach((end) => end());
+  const settled = () => {
+    if (!useLayout.getState().hydrated || !useSessions.getState().loaded) return;
+    stop();
+    const setup = useSetup.getState();
+    for (const appSessionId of candidates) {
+      const intent = setup.intents.get(appSessionId);
+      if (intent?.kind !== 'create' || intent.lineage !== undefined || intent.launchedBy !== undefined || intent.message === null) continue;
+      if (failureOf(setup, appSessionId) !== null && !useSessions.getState().records.has(appSessionId)) useLayout.getState().openTab({ kind: 'session', appSessionId }, { activate: false });
+    }
+  };
+  off = [useLayout.subscribe(settled), useSessions.subscribe(settled)];
+  settled();
+  return stop;
+}
+
 type LaunchMode = CommandOutput<'session.launchMode'>['mode'];
 
 export function connectSessions(client: MawsBridge = ipc): () => void {
   const setup = connectSetup(client, useSetup, heldToast);
   let live = true;
+  let stopReopening = () => {};
   let modeOf!: (mode: LaunchMode) => void;
   const mode = new Promise<LaunchMode>((resolve) => (modeOf = resolve));
   // U13a: in launch mode `index` only (mode `scenario`'s stub sessions are not New chats); `known` waits for it too, so a
@@ -121,7 +149,11 @@ export function connectSessions(client: MawsBridge = ipc): () => void {
   // mode is known
   const emptied = setup.known.then(() => {
     const candidates = [...useSetup.getState().intents.keys()];
-    return mode.then((m) => (live && m === 'index' ? discardEmptyIntents(client, candidates) : undefined));
+    return mode.then((m) => {
+      if (!live || m !== 'index') return undefined;
+      stopReopening = reopenUnsent(candidates);
+      return discardEmptyIntents(client, candidates);
+    });
   });
   let disconnected!: () => void;
   const gone = new Promise<void>((resolve) => (disconnected = resolve));
@@ -140,9 +172,8 @@ export function connectSessions(client: MawsBridge = ipc): () => void {
     offs.push(
       registerSessionCreator((projectId, location) => createUnstartedSession(projectId, client, location ?? null)),
       registerCloseGuard('session', (ref) => (ref.kind === 'session' ? beforeCloseUnstarted(ref.appSessionId).then((r) => r === 'closed') : Promise.resolve(true))),
-      registerReplaceVerdict('session', (ref) => (ref.kind === 'session' ? unstartedReplaceVerdict(ref.appSessionId) : null)), // E11 F2b
       registerUnstartedTitle(unstartedTitle),
-      registerEmptyChats({ isEmpty: isEmptyChat, discard: discardEmptyChat }), // U13a: New chat's reuse and close
+      registerEmptyChats({ isEmpty: isEmptyChat, isBlank: isBlankChat, discard: discardEmptyChat }), // U13a: New chat's reuse and close
       watchUnstartedTitles(), // New chat: a project chosen in the row renames the tab
       registerSessionActions(),
       connectSetupDock(),
@@ -153,6 +184,7 @@ export function connectSessions(client: MawsBridge = ipc): () => void {
   }, client);
   return () => {
     live = false;
+    stopReopening();
     disconnected();
     if (sweepRun === sweep) sweepRun = null;
     stopAsking();

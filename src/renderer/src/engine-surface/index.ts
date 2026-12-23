@@ -3,10 +3,11 @@
 // band, the mode chip, the hint, the working label, panes) place these; the composer answers the engine's prompt
 // requests.
 export { SurfaceTree, SURFACE_COPY } from './SurfaceTree';
-export { SurfaceSite, drawnTree, type SurfaceSiteProps } from './SurfaceSite';
-export { connectEngineSurface, useSurfaceAttached, useSurfaceSite, type SiteOptions } from './site';
+export { SurfaceSite, closeRestingPane, drawnTree, type SurfaceSiteProps } from './SurfaceSite';
+export { connectEngineSurface, useSurfaceAttached, useSurfaceLive, useSurfaceSite, type SiteOptions } from './site';
 export { invalidateSession, resetSurfaceRegistry, type SiteAnswer } from './registry';
 export { drawsEngine, parseTree, textOf, type SurfaceNode } from './tree';
+export { BandNothingDrawn, PaneNothingDrawn } from './NothingDrawn';
 export type { Site } from './actions';
 export { connectSurfaceAsks, ASK_COPY } from './asks';
 export { useSpinnerText } from './spinner';

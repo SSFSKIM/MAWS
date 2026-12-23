@@ -22,5 +22,11 @@ export function listedStateOf(digest: ListDigest | null | undefined, listed: Lis
 }
 
 /** Mid-turn: its digest working or starting, or, with none, its lane B listing `busy`. */
-export const isWorking = (digest: ListDigest | null | undefined, listed?: ListedSession): boolean =>
+export const isMidTurn = (digest: ListDigest | null | undefined, listed?: ListedSession): boolean =>
   digest?.phase === 'working' || digest?.phase === 'starting' || listedStateOf(digest, listed) === 'busy';
+
+/** At rest itself, with commands or agents of its own that go on: what it left running, or an agent that waits on its own. */
+export const isInBackground = (digest: ListDigest | null | undefined): boolean => digest?.phase === 'idle' && digest.background !== undefined;
+
+/** Whether anything of the session's runs: its turn, or what it left in the background. */
+export const isWorking = (digest: ListDigest | null | undefined, listed?: ListedSession): boolean => isMidTurn(digest, listed) || isInBackground(digest);

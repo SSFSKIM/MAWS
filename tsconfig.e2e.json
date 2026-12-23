@@ -30,6 +30,7 @@
     // P3-C at the merge of B: B's `src/artifacts/yjs/*.ts` takes in C's seams (slides.ts, slide-text.ts, slides-undo.ts),
     // whose seam imports the dialect's IR
     "src/artifacts/slides/ir.ts",
+    "test/support/fake-github.ts", // the pull requests' stand-in GitHub
     "src/engine-host/binary-info.ts",
     // P5 O16 M5: supervisor case (m)'s fake observer on the engine host's gate.sock
     "src/engine-host/holder/fake-observer.ts",
@@ -78,6 +79,7 @@
     "src/services/index/attention.ts",
     "src/services/index/drafts.ts",
     "src/services/index/index.ts",
+    "src/services/triage/store.ts", // the attention sidebar: the index keeps it
     "src/services/index/org-project.ts",
     "src/services/index/projects.ts",
     "src/services/index/replay-fixtures.ts",
@@ -117,6 +119,7 @@
     "test/support/live-waits.ts",
     // the UX wave, U9: e2e:remote reads a listed row's acts over the link by their own labels and order, and the module's registry
     "src/renderer/src/app/session-actions.ts",
+    "src/renderer/src/shell/copy.ts",
     "src/renderer/src/keymap/registry.ts",
     "src/renderer/src/sessions/holder-custody.ts", // board 940: the custody rule session-actions.ts reads
     "src/renderer/src/sessions/prestart.ts", // ticket 851, M5's review: e2e:remote reads the composer's prestart pace

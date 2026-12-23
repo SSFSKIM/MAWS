@@ -10,6 +10,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import { headingOf } from '@shared/attention/headings';
 import { waits } from '@shared/attention/kinds';
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { useAttention } from '../stores/attention';
 import type { Row } from '../transcript';
 import { endRequestOf } from '../transcript/model/keys';
@@ -44,7 +45,7 @@ function SlotWords({ slot, appSessionId }: { slot: RequestSlot; appSessionId: Ap
   return (
     <p role="status" data-request-words={item.id} className="m-0 flex min-w-0 items-center gap-1.5 text-ui-sm text-fg">
       <span aria-hidden className={TONE_CLASS[heading.tone]}>
-        {heading.char}
+        <AttentionSymbol char={heading.char} />
       </span>
       <span className="min-w-0 flex-1 truncate">{item.summary}</span>
     </p>

@@ -41,12 +41,16 @@ const NO_MEMORY_UPDATE = () => {};
 /**
  * `watch`: keep the model read (a drawing on screen); false reads nothing new and draws what the store holds. `chosen`:
  * the sheet key to draw where a caller named one (board 940: the record an item came from, of a continued session's
- * two) while the session still owns it, else the session's own.
+ * two) while the session still owns it. The side panel follows the session on a rebind; a pinned inspection must
+ * retire instead of watching or sending to a different record.
  */
-export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen: string | null = null): SessionSheetState {
+export function useSessionSheet(appSessionId: AppSessionId, watch = true, chosen: string | null = null, onRebind: 'follow' | 'retire' = 'follow'): SessionSheetState {
   // a sheet key: this Mac's engine session id, another machine's address of it; the chosen one while it is this session's
   const known = useSheetKnown(appSessionId);
-  const session = useSheets((s) => selectShownSheet(s, appSessionId, known, chosen));
+  const session = useSheets((s) => {
+    const shown = selectShownSheet(s, appSessionId, known, chosen);
+    return onRebind === 'retire' && chosen !== null && shown !== chosen ? null : shown;
+  });
   const machine = session !== null && isAddress(session) ? machineOf(session) : null; // another machine's, or null for this Mac's
   const unreadable = useSheets((s) => selectSheetSummary(s, session)?.unreadable ?? false);
   const live = useSheets((s) => selectSheetSummary(s, session)?.live ?? null); // the summary's: the model does not carry it

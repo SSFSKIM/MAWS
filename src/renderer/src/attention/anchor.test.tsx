@@ -3,7 +3,7 @@
 // transcript has its history (a notification's click, ⌘⇧J, the Needs-you row, the Overview card's Open session). The
 // Needs-you row reads the item's summary; the Overview card offers Mark read for a must-read and answers nothing; the
 // composer neither docks nor shows a notice for either.
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
@@ -143,13 +143,14 @@ describe('opening an owner-channel item at its mark', () => {
 const laterSourceNow = (events: SessionEvent[]): TranscriptSource => ({ subscribe: () => () => {}, snapshot: () => Promise.resolve(events) });
 
 describe('the surfaces', () => {
-  it('the Needs-you row reads the item’s summary and opens at its mark', async () => {
+  const needsRow = () => document.querySelector<HTMLElement>(`[data-testid="sidebar-tree"] [data-menu="session:${APP}"]`)!;
+  it('the sidebar’s row under Needs attention opens at the mark of what it waits for', async () => {
     await useTranscriptStore.getState().attach(APP, laterSourceNow(history()));
     useTranscriptStore.getState().setToHumanView(APP, { lane: true, tailMessage: false });
     act(() => useAttention.getState().applyChanged({ appSessionId: APP, items: [owner('essential_unread', 'Must read — The README is unverified.')] }, TEST_MACHINE));
     render(<Sidebar />);
-    const row = within(screen.getByRole('list', { name: 'Needs you' })).getAllByRole('button').find((b) => b.dataset.needsYou === APP)!;
-    expect(row.getAttribute('aria-label')).toContain('Must read — The README is unverified.');
+    const row = needsRow();
+    expect(row.dataset.place).toBe('attention');
     fireEvent.click(row);
     expect(active()).toMatchObject({ appSessionId: APP });
     expect(useTranscriptStore.getState().entries[APP]!.jump).toMatchObject({ rowId: expect.stringContaining('m2') });
@@ -157,17 +158,17 @@ describe('the surfaces', () => {
 
   // every activation of an owner row goes through the anchor opener, and keeps its way of opening the session
   it.each([
-    ['a click takes the focused pane’s place', (row: HTMLElement) => fireEvent.click(row), false],
-    ['⌘-click opens a tab of its own', (row: HTMLElement) => fireEvent.click(row, { metaKey: true }), true],
-    ['a middle click opens a tab of its own', (row: HTMLElement) => fireEvent(row, new MouseEvent('auxclick', { bubbles: true, button: 1 })), true],
-  ] as const)('the Needs-you row: %s and still lands on the mark', async (_name, activate, kept) => {
+    ['a click goes to its space', (row: HTMLElement) => fireEvent.click(row), false],
+    ['⌘-click opens it here, beside what is shown', (row: HTMLElement) => fireEvent.click(row, { metaKey: true }), true],
+    ['a middle click opens it here, beside what is shown', (row: HTMLElement) => fireEvent(row, new MouseEvent('auxclick', { bubbles: true, button: 1 })), true],
+  ] as const)('the sidebar’s row: %s and still lands on the mark', async (_name, activate, kept) => {
     const other = nine.sessions.find((r) => r.appId !== APP)!.appId as AppSessionId;
     act(() => useLayout.getState().openSession(other));
     await useTranscriptStore.getState().attach(APP, laterSourceNow(history()));
     useTranscriptStore.getState().setToHumanView(APP, { lane: true, tailMessage: false });
     act(() => useAttention.getState().applyChanged({ appSessionId: APP, items: [owner('async_input', 'Question — Which backend?')] }, TEST_MACHINE));
     render(<Sidebar />);
-    activate(within(screen.getByRole('list', { name: 'Needs you' })).getAllByRole('button').find((b) => b.dataset.needsYou === APP)!);
+    activate(needsRow());
     expect(active()).toMatchObject({ appSessionId: APP });
     expect(allTabs(useLayout.getState().main).some((t) => t.id === tabId({ kind: 'session', appSessionId: other }))).toBe(kept);
     expect(useTranscriptStore.getState().entries[APP]!.jump).toMatchObject({ rowId: expect.stringContaining('m2') });

@@ -206,9 +206,12 @@ export const shellFooter = (status: 'done' | 'error' | 'stopped', exitCode: numb
   return exitCode === 0 ? t : `✕ Exit code ${exitCode} · ${t}`;
 };
 
+// Whether a finished thought's time is one its label says.
+export const saysTime = (durationMs: number | null): durationMs is number => durationMs !== null && durationMs >= SHORTEST_FIGURE_MS;
+
 // A block that never streamed (disk history) has no duration: `Thought`, never a live-looking `Thinking`; nor does one
 // measured under a second (P5 O7 M10's follow-up: its start and end read together).
-export const thinkingLabel = (live: boolean, durationMs: number | null) => (live ? 'Thinking' : durationMs === null || durationMs < SHORTEST_FIGURE_MS ? 'Thought' : `Thought for ${duration(durationMs)}`);
+export const thinkingLabel = (live: boolean, durationMs: number | null) => (live ? 'Thinking' : saysTime(durationMs) ? `Thought for ${duration(durationMs)}` : 'Thought');
 
 // W8 (T1): a streaming block's label in the CLI's words (Claude Code 2.1.283, `cli.pretty.js`): the tier by how long the
 // block has run, from 10, 20, 30 and 45 s (`Mo`, `Co`, `Io`, `_o` at :521212, chosen by `Lo` at :521223-521233), then
@@ -409,6 +412,10 @@ export const commandLead = (run: { command: string }) => `/${run.command} · `;
 // UX wave U3b (Interfaces §L): an answer's action row; a greyed Fork says U9's sentence (useForkUnavailable). The word
 // cut (N119): Fork carries no sentence about how a fork works.
 export const ANSWER_ACTIONS = { copy: 'Copy', fork: 'Fork from here' } as const;
+// Mod client repair, U4: the menu a right-click in the transcript opens
+export const TRANSCRIPT_MENU = {
+  name: 'Transcript menu', copy: 'Copy', openLink: 'Open link', copyLink: 'Copy link', copyCode: 'Copy code', copyCommand: 'Copy command', copyPath: 'Copy path', copyMessage: 'Copy message', edit: 'Edit message', fork: ANSWER_ACTIONS.fork,
+} as const;
 
 // UX wave U3b (decision 16, Interfaces §L): while a session compacts, the row at the transcript's end, with the time so
 // far in the turn line's format once it reaches a second ('' before), and the sidebar's hover card (the word cut, N117:

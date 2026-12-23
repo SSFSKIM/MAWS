@@ -14,6 +14,7 @@ import { useLayout } from '../stores/layout';
 import { mainShowing } from '../test-support/panel';
 import { resetShellStores } from '../test-support/shell-stores';
 import * as showing from './show-waiting';
+import { showing as spaceShowing } from '../test-support/spaces';
 
 const A = at('app-front-a' as AppSessionId);
 const B = at('app-front-b' as AppSessionId);
@@ -25,11 +26,11 @@ const surface = (...ids: AppSessionId[]) => new Map(ids.map((id) => [id, { tabs:
 // The two carriers of A's transcript: its tab on screen (the panel docked), and the floating card over the panel's tool.
 const CARRIERS = {
   tab: () => {
-    useLayout.setState({ main: mainShowing(A), regions: panel({}), panelBySession: surface(A) });
+    useLayout.setState({ ...spaceShowing(mainShowing(A)), regions: panel({}), panelBySession: surface(A) });
     useFloatingCard.setState({ closed: false });
   },
   card: () => {
-    useLayout.setState({ main: mainShowing(A), regions: panel({ floating: true }), panelBySession: surface(A, B) });
+    useLayout.setState({ ...spaceShowing(mainShowing(A)), regions: panel({ floating: true }), panelBySession: surface(A, B) });
     useFloatingCard.setState({ closed: false });
   },
 } as const;
@@ -42,8 +43,8 @@ const HIDDEN: [string, () => void, Carrier[]][] = [
   ['a destination page', () => useLayout.getState().openDestination({ kind: 'library' }), BOTH],
   ['the Overview', () => useLayout.getState().setOverviewOpen(true), BOTH],
   ['the card closed', () => useFloatingCard.setState({ closed: true }), ['card']],
-  ['the card showing another session', () => useLayout.setState({ main: mainShowing(B) }), ['card']],
-  ['the tab changed to another session', () => useLayout.setState({ main: mainShowing(A, B) }), BOTH],
+  ['the card showing another session', () => useLayout.setState({ ...spaceShowing(mainShowing(B)) }), ['card']],
+  ['the tab changed to another session', () => useLayout.setState({ ...spaceShowing(mainShowing(A, B)) }), BOTH],
   ['the tab changed to a tab that is no session', () => useLayout.setState((s) => ({ main: { ...s.main, panes: [{ tabs: [...s.main.panes[0].tabs, FILE], activeTabId: FILE.id }] } })), BOTH],
   ['the panel maximized over the main area', () => useLayout.setState((s) => ({ regions: { ...s.regions, panel: { ...s.regions.panel, maximized: true, floating: false } } })), BOTH],
 ];
@@ -62,6 +63,14 @@ describe('the sessions in front', () => {
     hide();
     expect(inFront()).not.toContain(A);
   });
+});
+
+// The Overview covers the main area alone (session tabs, 2026-12-22)
+it('a session in the right sidebar is in front beside the Overview', () => {
+  useLayout.getState().openSession(A);
+  useLayout.getState().openSession(B, { here: { place: 'side' } });
+  useLayout.getState().setOverviewOpen(true);
+  expect(inFront()).toEqual([B]);
 });
 
 // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, Q12): a board item is in no
