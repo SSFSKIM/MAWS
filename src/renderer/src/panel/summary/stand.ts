@@ -50,7 +50,7 @@ type Running = 'waiting' | 'starting' | 'working' | 'background' | 'rest' | 'unk
 
 /** Whether a turn runs, by the one source that knows; the failed phase is the digest's own word of an end. */
 export function runningOf({ turn, digest, held, listed, asks }: StandFacts): Running {
-  if (turn !== null) return turn.unknown ? 'unknown' : turn.running ? (asks ? 'waiting' : 'working') : digest?.background !== undefined ? 'background' : 'rest';
+  if (turn !== null) return turn.unknown ? 'unknown' : turn.running ? (asks ? 'waiting' : 'working') : digest?.background !== undefined || held?.state === 'shell' || listed === 'shell' ? 'background' : 'rest';
   switch (digest?.phase) {
     case 'waiting':
       return 'waiting';

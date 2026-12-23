@@ -87,7 +87,7 @@ const WORD: Record<RunState, string> = { running: 'Running', waiting: 'Waiting f
 export function RunMark({ state, tone, named = true }: { state: RunState; tone?: string; named?: boolean }) {
   const name = named ? ({ role: 'img', 'aria-label': WORD[state] } as const) : ({ 'aria-hidden': true } as const);
   return (
-    <span {...name} data-run-mark={state} className={`grid size-[15px] shrink-0 place-items-center ${tone ?? TONE[state]}`}>
+    <span {...name} data-run-mark={state} className={`grid size-[15px] shrink-0 place-items-center leading-[15px] ${tone ?? TONE[state]}`}>
       {state === 'running' ? (
         <span className={`${SPINNER} size-2.5!`} />
       ) : state === 'stopped' || state === 'rest' ? (

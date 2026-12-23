@@ -48,8 +48,9 @@ export function useTranscriptRead(session: AppSessionId): { read: TranscriptRead
   const read = useWhileShown(transcripts, (s): TranscriptRead => {
     const entry = s.entries[session];
     if (entry === undefined) return 'reading';
+    if (entry.phase === 'failed') return 'failed'; // what was read before stays drawn beside it
     if (entry.state.order.length > 0) return 'read';
-    return entry.phase === 'failed' ? 'failed' : entry.phase === 'hydrating' ? 'reading' : 'read';
+    return entry.phase === 'hydrating' ? 'reading' : 'read';
   });
   const reason = useWhileShown(transcripts, (s) => s.entries[session]?.error ?? null);
   return { read, reason };

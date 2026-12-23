@@ -3,7 +3,7 @@
 // not be read the card says so, beside what the conversation alone gives. It is not asked for another machine's terminal
 // session until its machine gave its record, by which what it made is filed there.
 import { useMemo, useState } from 'react';
-import { formatClock, formatShortDate } from '@shared/app/date-format';
+import { dateFormats, formatDayTime } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineMark } from '../../app/machine-mark';
 import { readable, useHoldsWhileShown, useSameWhileShown, useWhileShown } from '../../app/shown';
@@ -12,6 +12,7 @@ import { useHeldRecord } from '../../lane-a/terminal-records';
 import { KindIcon } from '../../library/icons';
 import { library, libraryList, refreshLibrary, watchLibraryList } from '../../library/store';
 import { useTranscriptStore } from '../../stores/transcript';
+import { SLOW_TICK_MS, useTicker } from '../../tools/agents/subagents/shared';
 import { openArtifactInPanel } from '../../tools/artifacts/ArtifactsTool';
 import { openFile } from '../../tools/code/open-file';
 import { Mark } from '../../ui/Mark';
@@ -40,29 +41,28 @@ export function MadeCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const [inside, setInside] = useState(false);
   const made = useHeldWhile(all, inside);
   const more = useCardChoice(appSessionId, 'made-all', false);
+  const now = useTicker(made.length > 0, SLOW_TICK_MS);
   const failed = listed && !offline && unread !== null;
   if (made.length === 0 && !failed) return null; // nothing made, or not read yet: no card is drawn for either
   const over = made.length > ROWS + 1 ? made.length - ROWS : 0;
   return (
     <CardFrame title={COPY.title} right={made.length > 0 ? made.length : null} onInside={setInside}>
-      {(more.open || over === 0 ? made : made.slice(0, ROWS)).map((one) => <MadeRow key={one.id} appSessionId={appSessionId} made={one} />)}
+      {(more.open || over === 0 ? made : made.slice(0, ROWS)).map((one) => <MadeRow key={one.id} appSessionId={appSessionId} made={one} now={now} />)}
       {over > 0 && !more.open && <MoreButton expanded={false} onClick={more.onToggle}>{COPY.earlier(over)}</MoreButton>}
       {failed && <Standing inCard className="px-1.5! pb-1!" state={{ kind: 'failed', title: COPY.couldNot, reason: unread, retry: () => refreshLibrary() }} />}
     </CardFrame>
   );
 }
 
-const madeAt = (at: number, now = Date.now()): string => (new Date(at).toDateString() === new Date(now).toDateString() ? formatClock(at) : formatShortDate(at, now));
-
-function MadeRow({ appSessionId, made }: { appSessionId: AppSessionId; made: Made }) {
+function MadeRow({ appSessionId, made, now }: { appSessionId: AppSessionId; made: Made; now: number }) {
   const open = () => (made.kind === 'artifact' ? openArtifactInPanel(appSessionId, made.artifactId) : void openFile(appSessionId, made.path, null));
   return (
-    <button type="button" data-made={made.id} title={made.kind === 'artifact' ? made.title : made.path} onClick={open} className={`${ROW} ${FOCUS} hover:bg-bg-hover`}>
+    <button type="button" data-made={made.id} title={`${made.kind === 'artifact' ? made.title : made.path}\n${formatDayTime(made.at)}`} onClick={open} className={`${ROW} ${FOCUS} hover:bg-bg-hover`}>
       <span aria-hidden className="grid size-[15px] shrink-0 place-items-center text-fg-muted">
         {made.kind === 'artifact' ? <KindIcon kind={made.artifact} className="size-3.5" /> : made.kind === 'picture' ? <PictureIcon /> : <KindIcon kind={made.kind === 'document' ? 'document' : 'file'} className="size-3.5" />}
       </span>
       <span className="min-w-0 truncate">{made.title}</span>
-      <span className="ml-auto shrink-0 text-ui-sm text-fg-muted tabular-nums">{madeAt(made.at)}</span>
+      <span className="ml-auto shrink-0 text-ui-sm text-fg-muted tabular-nums">{dateFormats().age(Math.max(0, now - made.at))}</span>
     </button>
   );
 }

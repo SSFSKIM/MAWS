@@ -38,7 +38,7 @@ export function Context({ appSessionId, directory, fold }: { appSessionId: AppSe
   if (said === null && figures === null) return null; // nothing reported it: no card, and no dash
   const last = live || driven ? '' : ' · last';
   return (
-    <FloatingCard title="Context" summary={figures ? `${Math.round(figures.percent)}% of ${tokens(figures.maxTokens)}${last}` : `${tokens(said!.totalTokens)} tokens${last}`} {...fold}>
+    <FloatingCard title="Context" summary={figures ? `${Math.round(figures.percent)}% of ${tokens(figures.maxTokens)}${last}` : `${tokens(said!.totalTokens)} tokens used`} {...fold}>
       {figures ? (
         <>
           <span aria-hidden className="block h-[3px] overflow-hidden rounded-full bg-bg-active"><span className="block h-full rounded-full bg-border-strong" style={{ width: `${Math.min(100, Math.round(figures.percent))}%` }} /></span>

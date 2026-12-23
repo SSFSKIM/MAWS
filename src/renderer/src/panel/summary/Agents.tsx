@@ -7,13 +7,12 @@
 // closed until they open it, and says how many run under it; the heading's own control, or its ⌥-click, opens or closes
 // every branch at once.
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
-import { dateFormats } from '@shared/app/date-format';
 import type { AgentId, AppSessionId, TaskId } from '@shared/graph/ids';
 import { WAITING_TONE_CLASS } from '../../attention/derive';
 import { readable, useWhileShown } from '../../app/shown';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { SUBAGENTS_COPY } from '../../tools/agents/copy';
-import { elapsedOf } from '../../tools/agents/model/elapsed';
+import { elapsedOf, spanWords } from '../../tools/agents/model/elapsed';
 import { agentsRunningUnder, emptyGraph, isEnded, outcomeSummary, rowSecondLine, rowTitle, type TaskGraph, type TaskNode } from '../../tools/agents/model/task-graph';
 import { foldsOf, openOf, useOpenAgents } from '../../tools/agents/open-agents';
 import { useTaskGraph } from '../../tools/agents/store';
@@ -217,7 +216,7 @@ function AgentLine({ appSessionId, node, level, title, own, wait, under: below, 
           {below !== null && !below.open && below.running > 0 && <span aria-hidden data-part="under-count" className="shrink-0 text-ui-sm text-fg-muted tabular-nums">{COPY.under(below.running)}</span>}
         </span>
         <span id={`${id}-time`} data-part="time" className="shrink-0 text-ui-sm whitespace-nowrap text-fg-muted tabular-nums">
-          {elapsed === null ? '' : dateFormats().age(elapsed.ms)}
+          {elapsed === null ? '' : spanWords(elapsed)}
         </span>
       </span>
     </div>

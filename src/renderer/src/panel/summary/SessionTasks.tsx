@@ -22,7 +22,7 @@ import { SUMMARY_COPY } from '../copy';
 
 const CARD_ROWS = 3;
 
-const LINE = 'flex h-7 w-full min-w-0 items-center gap-1.5 px-2.5 text-left text-ui-sm outline-accent hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2';
+const LINE = 'flex min-h-7 w-full min-w-0 items-start gap-1.5 px-2.5 py-1 text-left text-ui-sm leading-5 outline-accent hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2';
 
 function openTask(task: string): void {
   if (!openPageTab('taskBoard', { at: { kind: 'taskBoard', task } })) openTaskBoard(task);
@@ -48,7 +48,7 @@ export function SessionTasksCard({ appSessionId }: { appSessionId: AppSessionId 
             <Tip content={task.title}>
               <button type="button" className={`${LINE} text-fg`} onClick={() => openTask(task.id)}>
                 <span className="shrink-0 text-fg-muted tabular-nums">{task.id}</span>{' '}
-                <span className="min-w-0 flex-1 truncate">{task.title}</span>{' '}
+                <span className="line-clamp-2 min-w-0 flex-1 wrap-anywhere">{task.title}</span>{' '}
                 <span className={`shrink-0 ${task.class === 'blocking' ? 'text-warning' : 'text-fg-muted'}`}>{BOARD_WORDS.classes[task.class]}</span>
               </button>
             </Tip>

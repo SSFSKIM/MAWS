@@ -2022,6 +2022,27 @@ describe('the Files list’s menu for a session on another machine (U6f)', () =>
     expect(document.querySelector('[data-notice="refused"] span')!.textContent).toBe('This folder is outside the folders this session works in on studio.');
   });
 
+  // The right sidebar's five states: a machine that is away is no failure to read, and its files come back with it
+  it('says its machine is away where the folders cannot be asked for, and lists them when it is back, unasked', async () => {
+    let up = false;
+    main = installFakeMain((name, input) => {
+      if (QUIET[name]) return QUIET[name];
+      if (name !== 'files.list') return answer();
+      if (!up) return fail('files.list: machine studio is not reachable', 'host_unavailable');
+      return answer(input.path === undefined ? { root: null, path: '', entries: [dir('/r')], truncated: false } : { root: '/r', path: input.path, entries: [], truncated: false });
+    });
+    rosterSays(T, { state: 'down', since: '2026-01-01T00:00:00.000Z' });
+    act(() => useLayout.getState().goTo(T));
+    render(<TestHost />);
+    act(() => void panelHost.addTool('files', { appSessionId: T }));
+    await waitFor(() => expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('studio is offline'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    up = true;
+    act(() => rosterSays(T, { state: 'up' }));
+    await waitFor(() => expect(item('r')).toBeTruthy());
+    expect(document.querySelector('[data-standing="away"]')).toBeNull();
+  });
+
   it('for a terminal session there the row keeps U6e’s sentence', async () => {
     overRl2(TERMINAL, {}, 'A');
     const row = await menuRow(TERMINAL);

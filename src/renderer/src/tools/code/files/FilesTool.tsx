@@ -43,6 +43,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { useShownFolder } from '../../../sessions/gone-folder';
 import { GoneNotice, OfferedFolder } from '../../../sessions/GoneFolder';
+import { useMachineMark } from '../../../app/machine-mark';
 import { Resizer } from '../../../app/Resizer';
 import { panelHost } from '../../../panel/host';
 import { followKeyShow } from '../../../panel/SurfaceRow'; // UX wave U6b-5a
@@ -437,6 +438,12 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
     rootsListed.current = asked;
     useFiles.getState().list(appSessionId, null);
   }, [appSessionId, declared, onScreen]);
+  // its machine away, the roots cannot be asked for; they are asked for again when it is back
+  const mark = useMachineMark(appSessionId);
+  const offline = !mark.local && mark.offline;
+  useEffect(() => {
+    if (!offline && onScreen && useFiles.getState().listing(appSessionId, null)?.status === 'error') useFiles.getState().list(appSessionId, null);
+  }, [appSessionId, offline, onScreen]);
   // Watches follow the expanded directories that are shown: one under a collapsed parent keeps its expansion in memory
   // but is not watched (nor listed) while hidden. Declared before the listing effect, so a first listing waits for its
   // watch.
@@ -555,22 +562,25 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
   // yet (its record lists the roots again), or roots that hold nothing.
   const settingUp = useSetup((s) => s.intents.has(appSessionId));
   const unplaced = roots?.status === 'error' && roots.message.startsWith(UNKNOWN_SESSION);
+  const away = offline && roots?.status === 'error' && !unplaced;
   const quiet: StandingState | null =
-    listRows.length > 0 || (roots?.status === 'error' && !unplaced)
+    listRows.length > 0 || (roots?.status === 'error' && !unplaced && !away)
       ? null
-      : unplaced
-        ? settingUp
-          ? { kind: 'nothing', title: FILES_COPY.noFolderYet, detail: FILES_COPY.noFolderYetDetail }
-          : { kind: 'reading', what: SESSION_STANDING.reading, retry: refresh }
-        : roots?.status === 'ok'
-          ? { kind: 'nothing', title: FILES_COPY.noFiles }
-          : { kind: 'reading', what: FILES_COPY.reading, retry: refresh };
+      : away
+        ? { kind: 'away', machine: mark.name, since: mark.since, returns: SESSION_STANDING.returns(FILES_COPY.standing.subject) }
+        : unplaced
+          ? settingUp
+            ? { kind: 'nothing', title: FILES_COPY.noFolderYet, detail: FILES_COPY.noFolderYetDetail }
+            : { kind: 'reading', what: SESSION_STANDING.reading, retry: refresh }
+          : roots?.status === 'ok'
+            ? { kind: 'nothing', title: FILES_COPY.noFiles }
+            : { kind: 'reading', what: FILES_COPY.reading, retry: refresh };
 
   if (searching) return null;
   return (
     <FilesMenu appSessionId={appSessionId}>
       <div data-tool="files" className="flex h-full min-h-0 flex-col">
-        {roots?.status === 'error' && !unplaced ? <RootsFailure failure={roots.failure} appSessionId={appSessionId} refresh={refresh} /> : null}
+        {roots?.status === 'error' && !unplaced && !away ? <RootsFailure failure={roots.failure} appSessionId={appSessionId} refresh={refresh} /> : null}
         <div className="relative flex min-h-0 flex-1 flex-col">
           {quiet !== null && (
             // over the empty list, which stays mounted: a surface's key gives it the keyboard

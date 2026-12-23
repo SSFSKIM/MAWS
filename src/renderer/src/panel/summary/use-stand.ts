@@ -39,10 +39,11 @@ export function useSessionStand(session: AppSessionId): SessionStand {
   const stand = standOf(
     {
       offline: !machine.local && machine.offline,
-      turn: bridge === undefined || bridge === 'starting' ? null : (controls?.turn() ?? null), // one not joined yet says "not running" of a turn it has not heard of
+      // only a live bridge knows the turn and mirrors what waits in it; without one the engine's record or the listing says
+      turn: bridge === 'live' ? (controls?.turn() ?? null) : null,
       digest,
       held: record?.held ?? null,
-      listed: record === undefined ? (listed?.state ?? null) : listedStateOf(digest, listed),
+      listed: record === undefined || listed?.lane === 'A' ? (listed?.state ?? null) : listedStateOf(digest, listed),
       asks,
       compacting,
       read: read === 'read',

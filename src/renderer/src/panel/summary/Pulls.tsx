@@ -8,7 +8,7 @@ import { keepPreviousData, QueryClientProvider, useQueryClient } from '@tanstack
 import { formatClock } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
 import { pullKey, type CreatedPull } from '@shared/graph/pull-request';
-import type { PullRow, PullState, PullTrouble } from '@shared/ipc/schema/pulls';
+import type { PullRow, PullState } from '@shared/ipc/schema/pulls';
 import { useShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { queryClient, useCommand } from '../../ipc/query';
@@ -71,17 +71,20 @@ function Pulls({ appSessionId, made }: { appSessionId: AppSessionId; made: reado
     void states.refetch();
     void listAgain(client, false, also);
   };
-  const failure = stands === null ? (states.error?.message ?? (trouble === null ? null : troubleWords(trouble))) : null;
+  // what could not be read is a failure only while nothing is held of any of them; else what is held is drawn, and as of when
+  const why = trouble === null ? (states.error?.message ?? null) : troubleWords(trouble);
+  const held = stands !== null || all.some(({ state }) => state !== null);
+  const failure = held ? null : why;
   const numberOpen = open.filter(({ state }) => state !== null).length;
   return (
     <CardFrame title={COPY.title} right={numberOpen > 0 ? `${numberOpen} ${COPY.open}` : null}>
-      {stands === null && failure === null ? (
+      {!held && failure === null ? (
         <Standing inCard className="px-1.5! pb-0!" state={{ kind: 'reading', what: COPY.reading, held: Math.min(made.length, 3), retry: again }} />
       ) : (
         open.map((one) => <PullLine key={pullKey(one.pull)} appSessionId={appSessionId} one={one} />)
       )}
       {failure !== null && <Standing inCard className="px-1.5! pb-1!" state={{ kind: 'failed', title: COPY.couldNot, reason: failure, retry: again }} />}
-      {failure === null && trouble !== null && <Stale trouble={trouble} readAt={readAt} />}
+      {held && why !== null && <Stale why={why} readAt={readAt} />}
       {finished.length > 0 && (
         <MoreButton expanded={over.open} onClick={over.onToggle}>
           {COPY.finished(finished.filter(({ state }) => state === 'merged').length, finished.filter(({ state }) => state === 'closed').length)}
@@ -92,8 +95,8 @@ function Pulls({ appSessionId, made }: { appSessionId: AppSessionId; made: reado
   );
 }
 
-const Stale = ({ trouble, readAt }: { trouble: PullTrouble; readAt: string | null }) => (
-  <p role="status" className="m-0 px-1.5 pb-1 text-ui-sm text-fg-muted">{readAt === null ? troubleWords(trouble) : COPY.asOf(formatClock(Date.parse(readAt)), troubleWords(trouble))}</p>
+const Stale = ({ why, readAt }: { why: string; readAt: string | null }) => (
+  <p role="status" className="m-0 px-1.5 pb-1 text-ui-sm text-fg-muted">{readAt === null ? why : COPY.asOf(formatClock(Date.parse(readAt)), why)}</p>
 );
 
 function PullLine({ appSessionId, one: { pull, state, row } }: { appSessionId: AppSessionId; one: One }) {

@@ -19,6 +19,7 @@ import { A, B, resetPanelStores } from '../../test-support/panel';
 import { preloadOf } from '../../test-support/preload-of';
 import { rowId } from '../../transcript/model/keys';
 import { builder, tool } from '../../transcript/model/test-events';
+import { machineOf } from '@shared/machine/address';
 import { CARDS_COPY } from '../copy';
 import { useCardChoices } from './parts';
 import { Summary } from './Summary';
@@ -106,13 +107,17 @@ describe('Made', () => {
     b.end(['u1']);
     return b.events;
   };
-  const names = () => [...(card('Made')?.querySelectorAll('[data-made]') ?? [])].map((line) => line.getAttribute('title')?.split('/').at(-1));
+  const names = () => [...(card('Made')?.querySelectorAll('[data-made]') ?? [])].map((line) => line.getAttribute('title')?.split('\n')[0].split('/').at(-1));
 
   it('lists the documents and pictures it wrote, never its source, newest first', async () => {
     start(made());
     await mount();
     await waitFor(() => expect(names().sort()).toEqual(['findings.md', 'rows.svg']));
     expect(fake.invoked('library.list')).toHaveLength(1);
+    // how long ago, as the sidebar says it; when, in the tip
+    const line = card('Made')!.querySelector('[data-made]')!;
+    expect(line.lastElementChild!.textContent).toMatch(/^(now|\d+[mhdwy]|\d+mo)$/);
+    expect(line.getAttribute('title')!.split('\n')[1]).toMatch(/\d:\d\d/);
   });
 
   it('a library that could not be read is said beside what the conversation gives; no card stands for having made nothing', async () => {
@@ -128,6 +133,14 @@ describe('Made', () => {
     await mount();
     expect(card('Made')).toBeNull();
   });
+});
+
+it('a session it started stands in Background, by its name', async () => {
+  const peer = { target: B, machine: machineOf(A), alias: 'suite-runner', worksOn: '212 of 412 tests', state: 'working', released: false, thread: false, local: true, sameMachine: true, firstJoined: '2026-12-20T09:50:00.000Z', spawned: 0 };
+  start([], { 'peers.list': { ok: true, revision: 1, readAt: '2026-12-20T10:00:00.000Z', spawner: null, spawned: [peer] } });
+  await mount();
+  await waitFor(() => expect(card('Background')?.querySelector(`[data-background-row="${B}"]`)?.textContent).toContain('suite-runner212 of 412 tests'));
+  expect(within(card('Background')!).getByRole('heading').textContent).toContain('1 running');
 });
 
 describe('Pull requests', () => {
@@ -156,6 +169,19 @@ describe('Pull requests', () => {
     await mount();
     expect(card('Pull requests')).toBeNull();
     expect(fake.invoked('pulls.states')).toEqual([]);
+  });
+
+  it('what is held of them stays drawn, as of when it was read, once GitHub stops answering: no failure over a row that says its state', async () => {
+    let away = false;
+    const lost = { value: null, readAt: null, trouble: { kind: 'offline', detail: '', until: null } };
+    start([], { 'pulls.states': () => (away ? lost : read(stands('open', 'merged', 'merged'))), 'pulls.list': read(list([row(7, { title: 'Try another parser', checks: 'running' })])) });
+    await mount();
+    await waitFor(() => expect(lines()).toEqual([expect.stringMatching(/^#7 Try another parser.+/)]));
+    away = true;
+    act(() => fake.event('pulls.changed', { pulls: null }));
+    await waitFor(() => expect(card('Pull requests')!.textContent).toMatch(/As of .*GitHub could not be reached/));
+    expect(card('Pull requests')!.textContent).toContain('Try another parser');
+    expect(within(card('Pull requests')!).queryByRole('alert')).toBeNull();
   });
 
   it('GitHub not answering is said, with the numbers it knows and no state it does not', async () => {

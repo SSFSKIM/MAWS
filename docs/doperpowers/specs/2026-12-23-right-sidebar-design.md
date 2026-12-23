@@ -56,7 +56,22 @@ What was settled in building it (2026-12-23):
 ## Progress
 
 - 2026-12-23: approved. Built on `ux-right-panel` (the cards, the line, the five states) and `ux-pr-changes` (What changes).
+- 2026-12-23: the cards, the line and the five states are built, reviewed once, and looked at beside the picture in both themes.
+- **Open: the failed step in Now** (Binding 3, and the acceptance's "named in Now"). The rule for what counts as a failure is `ux-tool-rows`'s, and a second one here would drift from it. `failuresOf` in `panel/summary/last-turn.ts` reads the field that branch writes, and until it merges a finished turn with a failed step says "Finished" in Now. A failed background command is named in Background, with its last two lines.
 
 ## Outcomes & Retrospective
 
-To be written when it is built.
+What a person sees that the picture does not show, and why:
+
+- **Titles.** The block of what waits is called "Waiting for you", the words the app had for it, and holds the tasks that block the work too. The session's other tasks stand in "Tasks for you" under it, three at most.
+- **Allow and Deny stand only where the card shows the whole request.** Everything else has "Review", which goes to the chat (Binding 2; the charter's Decision Log). Only a pointer's press on a block that stood still counts, so a card that moves under the hand answers nothing.
+- **No Stop on a scheduled prompt or a session it started.** Stop is on commands alone; a prompt's row goes to the call that made it and a session's row to that session.
+- **Two halves of a split are two chats.** The cards beside a tab need 540 px for each, so with a split they become the line sooner.
+- **Sources** in Context are the latest ones, from the loaded part of the conversation, and the heading says so.
+- **A usage limit is said only of an account the session is known to spend.** For a session nobody verified, and for one that another machine's relay serves, nothing is said.
+
+Provisional, as built: a published artifact does not open its tab by itself.
+
+What each card holds while it is on screen: the session's one transcript attachment, shared with the chat; the watch of its agents and tasks; its bridge; the listing of the sessions it started; its library list; its pull requests' states; the task board; git on its checkout; and an open command's output, read again every two seconds while it runs. Off screen, none.
+
+What building it taught: the render budget found more than the reading did. Cards that redrew at every frame, a hold given back twice, and lists drawn again though they said the same were all invisible in the code and plain in the count. The scene of a session on another machine whose bridge has not joined was wrong more than once; "not heard yet" has to be its own answer, never "not running".

@@ -2,9 +2,10 @@
 // uncut (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, "Answering from a card"). Null means the card shows
 // "Review" alone and the person answers in the chat: a request of another kind, one the engine flags (default to no,
 // its own consent surface), a file change, an MCP tool or an agent, a call with an argument the card does not say, more
-// than WHOLE_LINES lines, or a character that is not drawn as what it is. Pure.
+// than WHOLE_LINES lines (a bridge cuts an input at 1,024 characters, far past them, so no cut one is ever shown), or a character that is not drawn as what it is. Pure.
 import type { SessionEvent } from '@shared/graph/events';
 import { isReadOnlyRequest } from '@shared/attention/read-only-tools';
+import { formatElapsed } from '../tools/agents/model/elapsed';
 import { askedLine, ownReason } from './tools';
 
 export interface WholeRequest {
@@ -17,12 +18,14 @@ export const WHOLE_LINES = 8;
 const WHY_LENGTH = 240;
 const COLUMNS = 36; // the characters of a line in the narrowest sidebar, so the count is never too low
 
-// Characters that draw nothing, turn the text or break its line without saying so; a tab and a line break are drawn
-const UNSEEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+// Characters that draw nothing, turn the text, break its line without saying so, or look like the space they are not; a
+// tab and a line break are drawn
+const UNSEEN = /(?![\t\n ])[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 const PRIMARY = ['command', 'file_path', 'notebook_path', 'pattern', 'url', 'query', 'uri', 'path'];
-// what a command's call may carry that changes nothing of what runs: its own account, and how long it may take
+// what a command's call may carry that is said elsewhere: its own account under it, how long it may take beside `ask`
 const OF_A_COMMAND = new Set(['description', 'timeout']);
+const unsaid = (words: string | null) => words !== null && (UNSEEN.test(words) || words.length > WHY_LENGTH);
 
 export function wholeRequest(request: SessionEvent | null): WholeRequest | null {
   if (request?.kind !== 'permission.requested') return null;
@@ -45,10 +48,14 @@ export function wholeRequest(request: SessionEvent | null): WholeRequest | null 
     else lines.push(`${name}: ${String(value)}`);
   }
   const text = lines.join('\n');
-  const why = ownReason(request);
-  if (UNSEEN.test(text) || (why !== null && (UNSEEN.test(why) || why.length > WHY_LENGTH)) || linesOf(text) > WHOLE_LINES) return null;
+  // a terminal's session gives its account with the call alone
+  const why = ownReason(request) ?? (command && typeof input.description === 'string' && input.description !== '' ? input.description : null);
+  const limit = command && input.timeout ? input.timeout : null;
+  if (limit !== null && typeof limit !== 'number') return null;
+  if (UNSEEN.test(text) || unsaid(why) || unsaid(request.decisionReason ?? null) || linesOf(text) > WHOLE_LINES) return null;
+  const forAtMost = limit === null ? '' : ` for at most ${formatElapsed(limit).replace(/ 00[sm]$/, '')}`;
   const background = command && 'run_in_background' in input && input.run_in_background === true;
-  return { ask: background ? `${askedLine(request)} in the background` : askedLine(request), text, why };
+  return { ask: `${askedLine(request)}${background ? ' in the background' : ''}${forAtMost}`, text, why };
 }
 
 // The lines the text takes at COLUMNS, a tab as eight and a wide character as two

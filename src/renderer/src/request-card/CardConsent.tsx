@@ -2,14 +2,13 @@
 // Log, 2026-12-23, beside §5.1), for a permission the card shows whole (./whole-request.ts). Allow is the chat form's
 // "Allow once" and Deny its plain Deny; nothing lasting is given from here. Only the pointer's own press on a block that
 // has stood whole, uncovered and still answers (./steady-press.ts): a key on either button goes to the request instead,
-// and none is a default. Each is offered only where the session's port carries that answer; with neither, `fallback`.
+// and none is a default. What they do is their description and no tip, which would lie over the command. Each is offered only where the session's port carries that answer; with neither, `fallback`.
 import { useRef, type MouseEvent, type ReactNode } from 'react';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
 import { RACE, settledWords, useRace } from '../lane-a/race';
 import { useSessionControls } from '../session/controls/controls-for';
 import { ANSWERED_ELSEWHERE } from '../stores/attention';
-import { Tip } from '../ui/tip';
 import { CardButton, Muted } from './controls';
 import { WAITING } from './copy';
 import { ALLOW_ONCE, DENY, useDelivery } from './delivery';
@@ -50,18 +49,14 @@ export function CardConsent({ item, request, whole, onReview, fallback }: { item
         {offered && (
           <div className="flex gap-1.5">
             {allow && (
-              <Tip content={WAITING.allowTip} description={WAITING.allowTip}>
-                <CardButton tone="primary" className="text-ui-sm" disabled={phase !== 'pending'} onMouseDown={steady.onMouseDown} onPointerDown={steady.onPointerDown} onClick={(event) => act(event, () => submit(ALLOW_ONCE, 'Allowed once'))}>
-                  {WAITING.allow}
-                </CardButton>
-              </Tip>
+              <CardButton aria-description={WAITING.allowTip} tone="primary" className="text-ui-sm" disabled={phase !== 'pending'} onMouseDown={steady.onMouseDown} onPointerDown={steady.onPointerDown} onClick={(event) => act(event, () => submit(ALLOW_ONCE, 'Allowed once'))}>
+                {WAITING.allow}
+              </CardButton>
             )}
             {deny && (
-              <Tip content={WAITING.denyTip} description={WAITING.denyTip}>
-                <CardButton className="text-ui-sm" disabled={phase !== 'pending'} onMouseDown={steady.onMouseDown} onPointerDown={steady.onPointerDown} onClick={(event) => act(event, () => submit(DENY, 'Denied'))}>
-                  {WAITING.deny}
-                </CardButton>
-              </Tip>
+              <CardButton aria-description={WAITING.denyTip} className="text-ui-sm" disabled={phase !== 'pending'} onMouseDown={steady.onMouseDown} onPointerDown={steady.onPointerDown} onClick={(event) => act(event, () => submit(DENY, 'Denied'))}>
+                {WAITING.deny}
+              </CardButton>
             )}
           </div>
         )}

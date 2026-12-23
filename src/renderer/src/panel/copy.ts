@@ -165,7 +165,7 @@ export const CARDS_COPY = {
     title: 'Pull requests',
     open: 'open',
     reading: 'Reading the pull requests',
-    couldNot: 'GitHub could not be read',
+    couldNot: 'They could not be read',
     asOf: (clock: string, why: string) => `As of ${clock}. ${why}`,
     finished: (merged: number, closed: number) => [merged > 0 && `${merged} merged`, closed > 0 && `${closed} closed`].filter(Boolean).join(' · '),
     unread: 'not read',

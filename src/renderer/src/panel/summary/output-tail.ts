@@ -91,7 +91,8 @@ export function useOutputTail(session: AppSessionId, node: TaskNode, open: boole
   const { taskId } = node;
   useEffect(() => {
     if (!shown) return;
-    if (remote) return followRemote(session, taskId, running, setTail);
+    // asked again as the command ends: what was read stays drawn until the new answer
+    if (remote) return followRemote(session, taskId, running, (next) => setTail((last) => (next.phase === 'reading' && last.phase === 'text' ? last : next)));
     if (path === null) return;
     let over = false;
     let known = 0;

@@ -7,7 +7,8 @@ const bash = (input: Record<string, unknown>, over = {}) => wholeRequest(permiss
 
 describe('the whole of a request', () => {
   it('is a command as written, with the call’s own account of it', () => {
-    expect(bash({ command: 'git push origin release', description: 'Push the release', timeout: 60_000 }, { description: 'Push the release' })).toEqual({ ask: 'Run a command', text: 'git push origin release', why: 'Push the release' });
+    expect(bash({ command: 'git push origin release', description: 'Push the release', timeout: 60_000 }, { description: 'Push the release' })).toEqual({ ask: 'Run a command for at most 1m', text: 'git push origin release', why: 'Push the release' });
+    expect(bash({ command: 'ls', description: 'List it' }, { description: null })?.why, 'a terminal’s, which gives it with the call alone').toBe('List it');
     expect(bash({ command: 'npm run dev', run_in_background: true })).toMatchObject({ ask: 'Run a command in the background' });
   });
 
@@ -23,6 +24,8 @@ describe('the whole of a request', () => {
     ['an argument the card does not say', permission({ input: { command: 'ls', dangerouslyDisableSandbox: true } })],
     ['a character that hides or turns the text', permission({ input: { command: 'ls \u202Etxt.exe' } })],
     ['a zero-width character', permission({ input: { command: 'rm\u200B -rf build' } })],
+    ['a space that is another character', permission({ input: { command: 'rm -rf\u00A0build' } })],
+    ['a reason that turns the text', permission({ input: { command: 'ls' }, decisionReason: 'safe \u202Etxt' })],
     ['a carriage return', permission({ input: { command: 'rm -rf build\recho safe' } })],
     ['a file change', permission({ toolName: 'Write', input: { file_path: '/a', content: 'b' } })],
     ['an MCP tool', permission({ toolName: 'mcp__web__fetch', input: { url: 'https://example.com' } })],

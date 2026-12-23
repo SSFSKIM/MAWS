@@ -6,7 +6,10 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { UsageWindow } from '@shared/usage/types';
 import { formatClock, formatWeekdayClock } from '@shared/app/date-format';
+import { isAddress, machineOf } from '@shared/machine/address';
 import { readable, useWhileShown } from '../../app/shown';
+import { throughClaudeUsage } from '../../gateway/observed-route';
+import { ipc } from '../../ipc/client';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
 import { useSessions } from '../../stores/sessions';
 import { useSessionWindows, type SessionWindows } from '../../stores/usage';
@@ -37,9 +40,19 @@ export function nearLimits(windows: SessionWindows['windows'], now: number): Nea
   ];
 }
 
+// Whether those windows are known to be the ones the session spends: its own direct account's, or, of a session on this
+// Mac, the account it is pinned to or the relay's next one where it is known to go through the relay. The pins and the
+// accounts of another machine's relay are not in this window.
+export function spends(source: SessionWindows['source'], record: SessionRecord, status: EngineSessionStatus | null): boolean {
+  if (source === 'direct') return true;
+  if (isAddress(record.appId) && machineOf(record.appId) !== ipc.localMachine) return false;
+  return source === 'pinned' || throughClaudeUsage(status, record) === true;
+}
+
 export function LimitCards({ record }: { record: SessionRecord }) {
   const status = useWhileShown(sessions, (s) => s.engine.get(record.appId) ?? null);
-  const { windows } = useSessionWindows(record, status);
+  const of = useSessionWindows(record, status);
+  const windows = spends(of.source, record, status) ? of.windows : null;
   const now = useTicker(windows !== null, SLOW_TICK_MS);
   return nearLimits(windows, now).map(({ title, percent, resetsAt }) => {
     const at = Date.parse(resetsAt);

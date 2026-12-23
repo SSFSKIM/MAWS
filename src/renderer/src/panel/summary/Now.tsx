@@ -68,7 +68,7 @@ function StandTime({ session, stand }: { session: AppSessionId; stand: Stand }) 
   const running = stand.since !== null && (stand.kind === 'working' || stand.kind === 'waiting');
   const fast = useTicker(running);
   const slow = useTicker(!running && stand.ended !== null, SLOW_TICK_MS);
-  const text = running ? formatElapsed(ranFor(session, stand, fast)) : stand.ended === null ? null : COPY.ended(formatAgo(Math.max(0, slow - Date.parse(stand.ended.at))), stand.ended.tookMs === null ? null : tookWords(stand.ended.tookMs));
+  const text = running ? formatElapsed(ranFor(session, stand, fast)) : stand.ended === null ? null : COPY.ended(formatAgo(Math.max(0, slow - Date.parse(stand.ended.at))), stand.ended.tookMs === null || stand.ended.tookMs < 1_000 ? null : tookWords(stand.ended.tookMs));
   return text === null ? null : <span data-part="time" className="ml-auto shrink-0 text-ui-sm whitespace-nowrap text-fg-muted tabular-nums">{text}</span>;
 }
 

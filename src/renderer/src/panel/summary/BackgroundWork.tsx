@@ -2,16 +2,17 @@
 // its agents apart: commands, workflows and monitors, the sessions it started, and its scheduled prompts, in the order
 // they started. A command's row opens its last output in place (./output-tail.ts) and offers Stop, which asks no question,
 // as in the Background tasks panel; a session's row goes to that session; a workflow's or a monitor's to the panel; a
-// prompt's to the call that made it. What ended is a count that opens in place; a failure stays named until its row is
-// pressed. While the pointer is in the card no row leaves it. It reads what the panel reads: the graph of a session live
+// prompt's to the call that made it. What ended is a count that opens in place; a failure stays named, with its last two
+// lines under it, until its row is pressed. While the pointer is in the card no row leaves it. It reads what the panel reads: the graph of a session live
 // here; else the graph's workflows with the jobs a terminal's transcript gives, merged by the panel's one rule.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { dateFormats, formatDayTime } from '@shared/app/date-format';
+import { formatDayTime } from '@shared/app/date-format';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, TaskId } from '@shared/graph/ids';
 import type { Peer } from '@shared/peers/model';
 import { machineOf } from '@shared/machine/address';
+import { useMachineMark } from '../../app/machine-mark';
 import { readable, useHoldsWhileShown, useSameWhileShown, useShown, useWhileShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { useDrivenJobs } from '../../lane-a/jobs/lane-jobs';
@@ -26,7 +27,7 @@ import { useScheduledFile } from '../../tools/agents/background/scheduled-file';
 import { BACKGROUND_COPY } from '../../tools/agents/copy';
 import { openLog } from '../../tools/agents/log/LogTool';
 import { KindMark } from '../../tools/agents/marks';
-import { elapsedOf, formatIn } from '../../tools/agents/model/elapsed';
+import { elapsedOf, formatIn, spanWords } from '../../tools/agents/model/elapsed';
 import { createdCrons, cronHistoryActivity, scheduledRows, sessionCrons, type ScheduledRow } from '../../tools/agents/model/scheduled';
 import { emptyGraph, type TaskGraph, type TaskNode } from '../../tools/agents/model/task-graph';
 import { useTaskGraph } from '../../tools/agents/store';
@@ -40,6 +41,7 @@ import { showPeers, usePeers } from '../../tools/peers/store';
 import { cellId } from '../../transcript/model/keys';
 import type { TurnId } from '../../transcript/model/rows';
 import { Mark } from '../../ui/Mark';
+import { STANDING_COPY } from '../../ui/standing';
 import { UnavailableButton } from '../../ui/tip';
 import { CARDS_COPY } from '../copy';
 import { panelHost } from '../host';
@@ -146,6 +148,7 @@ export function useBackground(appSessionId: AppSessionId): BackgroundList {
 }
 
 const ROWS = 8;
+const failedTask = (item: BackgroundItem | undefined): boolean => item?.kind === 'task' && item.node.status === 'failed';
 
 export function BackgroundCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const list = useBackground(appSessionId);
@@ -167,13 +170,15 @@ export function BackgroundCard({ appSessionId }: { appSessionId: AppSessionId })
   if (drawn.length === 0 && finished.length === 0) return null;
   const over = drawn.length > ROWS + 1 && !rest.open ? drawn.length - ROWS : 0;
   const ended = finished.filter((item) => !drawn.includes(item.id));
-  const row = (item: BackgroundItem) => (
+  const failed = drawn.filter((id) => failedTask(all.get(id))).length; // one whose output is open too, though it is seen
+  const row = (item: BackgroundItem, named: boolean) => (
     <BackgroundRow
       key={item.id}
       appSessionId={appSessionId}
       item={item}
       now={now}
       open={output === item.id}
+      named={named}
       onOutput={() => {
         setOutput(output === item.id ? null : item.id);
         markSeen(appSessionId, item.id);
@@ -190,31 +195,31 @@ export function BackgroundCard({ appSessionId }: { appSessionId: AppSessionId })
           parts={[
             { n: list.running, words: COPY.running },
             { n: list.running === 0 ? list.scheduled : 0, words: COPY.scheduled },
-            { n: list.failed, words: COPY.failed, tone: 'text-danger' },
-            { n: list.running + list.scheduled + list.failed === 0 ? finished.length : 0, words: COPY.ended },
+            { n: failed, words: COPY.failed, tone: 'text-danger' },
+            { n: list.running + list.scheduled + failed === 0 ? ended.length : 0, words: COPY.ended },
           ]}
         />
       }
     >
-      {drawn.slice(0, drawn.length - over).map((id) => row(all.get(id)!))}
+      {drawn.slice(0, drawn.length - over).map((id) => row(all.get(id)!, true))}
       {over > 0 && <MoreButton expanded={false} onClick={rest.onToggle}>{COPY.more(over)}</MoreButton>}
       {ended.length > 0 && (
         <MoreButton expanded={done.open} onClick={done.onToggle}>
           {COPY.finished(ended.length)}
         </MoreButton>
       )}
-      {done.open && ended.map(row)}
+      {done.open && ended.map((item) => row(item, false))}
     </CardFrame>
   );
 }
 
 const LINE = 'group/bg relative flex min-h-[29px] min-w-0 items-center gap-2 rounded-md px-1.5 py-[3px] hover:bg-bg-hover';
 
-interface RowProps { appSessionId: AppSessionId; item: BackgroundItem; now: number; open: boolean; onOutput(): void }
-function BackgroundRow({ appSessionId, item, now, open, onOutput }: RowProps) {
+interface RowProps { appSessionId: AppSessionId; item: BackgroundItem; now: number; open: boolean; named: boolean; onOutput(): void }
+function BackgroundRow({ appSessionId, item, now, open, named, onOutput }: RowProps) {
   if (item.kind === 'session') return <SessionRow appSessionId={appSessionId} peer={item.peer} />;
   if (item.kind === 'scheduled') return <PromptRow appSessionId={appSessionId} row={item.row} now={now} />;
-  return <TaskRow appSessionId={appSessionId} node={item.node} now={now} open={open} onOutput={onOutput} />;
+  return <TaskRow appSessionId={appSessionId} node={item.node} now={now} open={open} named={named} onOutput={onOutput} />;
 }
 
 function Line({ icon, name, detail, right, tone = 'text-fg-muted', data, expanded, onPress, act }: {
@@ -230,22 +235,22 @@ function Line({ icon, name, detail, right, tone = 'text-fg-muted', data, expande
           {detail != null && <span className="ml-1.5 text-fg-muted">{detail}</span>}
         </span>
       </span>
-      <span data-part="right" className={`pointer-events-none relative shrink-0 text-ui-sm whitespace-nowrap tabular-nums ${tone} ${act ? 'group-focus-within/bg:hidden group-hover/bg:hidden' : ''}`}>{right}</span>
-      {act && <span className="relative hidden shrink-0 group-focus-within/bg:block group-hover/bg:block">{act}</span>}
+      <span data-part="right" className={`pointer-events-none relative shrink-0 text-ui-sm whitespace-nowrap tabular-nums ${tone} ${act ? 'group-has-[:focus-visible]/bg:hidden group-hover/bg:hidden' : ''}`}>{right}</span>
+      {act && <span className="relative hidden shrink-0 group-has-[:focus-visible]/bg:block group-hover/bg:block">{act}</span>}
     </div>
   );
 }
 
 const ENDED: Partial<Record<TaskNode['status'], { words: string; tone: string }>> = { failed: { words: COPY.failedWord, tone: 'text-danger' }, stopped: { words: BACKGROUND_COPY.status.stopped, tone: 'text-fg-muted' } };
 
-function TaskRow({ appSessionId, node, now, open, onOutput }: { appSessionId: AppSessionId; node: TaskNode; now: number; open: boolean; onOutput(): void }) {
+function TaskRow({ appSessionId, node, now, open, named, onOutput }: { appSessionId: AppSessionId; node: TaskNode; now: number; open: boolean; named: boolean; onOutput(): void }) {
   const running = node.status === 'running';
   const live = useLiveHere(appSessionId);
   const { stop, state, error } = useStop(appSessionId, node, live);
   const capability = useSessionControls(appSessionId)?.capability('stop-task') ?? null;
   const gap = capability !== null && !capability.available ? capability.reason : null;
   const elapsed = elapsedOf(node, now);
-  const time = elapsed === null ? '' : dateFormats().age(elapsed.ms);
+  const time = elapsed === null ? '' : spanWords(elapsed);
   const shell = node.kind === 'shell';
   const stopping = node.stopping || state === 'stopping';
   return (
@@ -270,6 +275,7 @@ function TaskRow({ appSessionId, node, now, open, onOutput }: { appSessionId: Ap
       />
       {error !== null && <p role="alert" className="m-0 py-0.5 pr-1.5 pl-[29px] text-ui-sm wrap-anywhere text-danger">{BACKGROUND_COPY.stopFailed(error)}</p>}
       {state === 'doubt' && running && <p role="status" className="m-0 py-0.5 pr-1.5 pl-[29px] text-ui-sm text-warning">{BACKGROUND_COPY.stopUncertain}</p>}
+      {shell && named && !open && node.status === 'failed' && <LastWords appSessionId={appSessionId} node={node} />}
       {shell && open && <Output appSessionId={appSessionId} node={node} live={live} />}
     </>
   );
@@ -297,9 +303,23 @@ function useStop(appSessionId: AppSessionId, node: TaskNode, live: boolean): { s
   return { stop, state, error };
 }
 
+// The last two lines of a command that failed, under its row until the person has seen it; read once, and nothing where
+// there are none or they cannot be read, which its whole output says when the row is pressed.
+function LastWords({ appSessionId, node }: { appSessionId: AppSessionId; node: TaskNode }) {
+  const { tail } = useOutputTail(appSessionId, node, true);
+  const lines = tail.phase === 'text' ? tail.text.split('\n').filter((line) => line.trim() !== '').slice(-2) : [];
+  if (lines.length === 0) return null;
+  return (
+    <pre data-part="last-words" className="mt-0 mr-1.5 mb-1.5 ml-[29px] line-clamp-4 rounded-md bg-bg-hover px-2 py-[7px] font-mono text-[length:var(--text-code)] leading-[17px] whitespace-pre-wrap wrap-anywhere text-fg-muted">
+      {lines.join('\n')}
+    </pre>
+  );
+}
+
 function Output({ appSessionId, node, live }: { appSessionId: AppSessionId; node: TaskNode; live: boolean }) {
   const { tail, again } = useOutputTail(appSessionId, node, true);
-  const words = outputWords(tail);
+  const machine = useMachineMark(appSessionId);
+  const words = tail.phase === 'reading' && !machine.local && machine.offline ? STANDING_COPY.offline(machine.name) : outputWords(tail);
   return (
     <div data-part="output" className="mr-1.5 mb-1.5 ml-[29px] flex min-w-0 flex-col items-start">
       {/* its room is taken from the first line, so what is under it does not jump as it is read */}
@@ -319,7 +339,7 @@ const QUIET = `mt-1 rounded-sm text-ui-sm text-fg-muted ${FOCUS} hover:text-fg`;
 const outputWords = (tail: Tail): string => {
   switch (tail.phase) {
     case 'reading':
-      return '';
+      return COPY.readingOutput;
     case 'text':
       return tail.text === '' ? COPY.noOutput : tail.text;
     case 'unnamed':

@@ -322,11 +322,26 @@ describe('the Background card', () => {
     expect(taskRows()).toEqual(['w1', 's1', 'm1', 's0']);
   });
 
+  it('a command that failed shows its last two lines under its row, unasked, until its output is opened', async () => {
+    fake.client.readSpill = (_, { offset = 0 }) => Promise.resolve({ content: 'building\n\nsize: 812 kB\nerror: over the 800 kB limit\n', bytes: 60, offset, length: 60, truncated: false });
+    await mount([shellOf('s1', null, 1), event('tool.result', { toolUseId: 'toolu_s1', content: 'Command running in background with ID: s1. Output is being written to: /tmp/claude-501/s1.output' }, { seq: 2 }), taskEnds('s1', 3, 'failed')]);
+    act(() => useTaskGraph.setState((s) => {
+      const entry = s.entries.get(A)!;
+      const node = { ...entry.graph.tasks.get('s1' as TaskId)!, outputFile: '/tmp/claude-501/s1.output' };
+      return { entries: new Map(s.entries).set(A, { ...entry, graph: { ...entry.graph, tasks: new Map(entry.graph.tasks).set('s1' as TaskId, node) } }) };
+    }));
+    const words = () => card('Background')!.querySelector('[data-part="last-words"]')?.textContent;
+    await waitFor(() => expect(words()).toBe('size: 812 kB\nerror: over the 800 kB limit'));
+    pressTask('s1');
+    expect(words(), 'its whole output takes the place').toBeUndefined();
+    await waitFor(() => expect(screen.getByLabelText('Last output of Shell s1').textContent).toContain('building'));
+  });
+
   it('a failure stays named until its row is pressed', async () => {
     await mount([shellOf('s1', null, 1), taskEnds('s1', 2, 'failed')]);
     expect([headingOf('Background'), taskRows()]).toEqual(['1 failed', ['s1']]);
     pressTask('s1');
-    expect(taskRows()).toEqual(['s1']); // its output is open
+    expect([headingOf('Background'), taskRows()], 'its output is open').toEqual(['1 failed', ['s1']]);
     pressTask('s1');
     expect(card('Background')!.textContent).toContain('1 finished');
     expect(headingOf('Background')).toBe('1 finished');

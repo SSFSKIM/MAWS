@@ -46,6 +46,9 @@ describe('whether it runs, by the one source that knows', () => {
     expect(running({ turn: { running: true }, asks: true })).toBe('waiting');
     expect(running({ turn: { running: false }, digest: digest('foreign') })).toBe('rest');
     expect(running({ turn: { running: false, unknown: true } })).toBe('unknown');
+    // a command it left running is the engine's record's to say, or the listing's of another machine
+    expect(running({ turn: { running: false }, listed: 'shell' })).toBe('background');
+    expect(running({ turn: { running: false }, held: { state: 'shell', since: null, what: null } })).toBe('background');
   });
   it('the engine’s record of a process no bridge drives', () => {
     for (const [state, is] of [['busy', 'working'], ['shell', 'background'], ['idle', 'rest'], ['waiting', 'waiting'], ['blocked', 'waiting'], ['unknown', 'unknown']] as const) expect(running({ digest: digest('foreign'), held: { state, since: null, what: null } })).toBe(is);

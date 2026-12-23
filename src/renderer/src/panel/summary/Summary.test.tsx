@@ -304,7 +304,7 @@ describe('floating session cards', () => {
     });
     mount();
     await open('Context');
-    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context110k tokens');
+    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context110k tokens used');
     expect(within(region('Context')).getByText('110,000 tokens used')).toBeTruthy(); // the window not known yet: nothing said of it
     act(() => noteLaneAReading(A, { of: usage, answer: { categories: [], totalTokens: 110_000, maxTokens: 550_000, percentage: 20, autoCompactThreshold: 517_000, isAutoCompactEnabled: true, model: 'claude-opus-5-6' } }));
     expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context20% of 550k');
@@ -489,6 +489,14 @@ describe('the card of another machine’s session that runs outside MAWS', () =>
     expect(within(region('Environment')).getByTestId('card-folder')).toBeTruthy();
     await waitFor(() => expect(fake.invoked('git.watch')).toEqual([{ directory: `/work/${REMOTE}` }]));
     expect(useSessions.getState().records.has(REMOTE), 'the sessions store holds none: the window still knows it for a terminal’s').toBe(false);
+  });
+
+  it('with no bridge there, stands as its listing says, whatever the engine’s record alone reads as', () => {
+    act(() => applyLaneAState(REMOTE, laneAState(REMOTE, { bridge: 'none', turn: { running: true, unknown: false } })));
+    setListing({ state: 'waiting' });
+    render(summaryOf(REMOTE));
+    expect(stands()).toBe('waiting');
+    act(() => resetLaneAStore());
   });
 
   it('follows its row: a new state, a project the sidebar files it under no longer, an offline machine', () => {
