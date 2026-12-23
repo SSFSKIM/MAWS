@@ -58,7 +58,7 @@ export function Sources({ appSessionId, directory, embedded = false }: { appSess
       )}
     </>
   );
-  return embedded ? <div aria-label="Sources" className="flex flex-col gap-1 border-t border-border pt-2"><h4 className="text-ui-sm font-medium text-fg-muted">Sources</h4>{body}</div> : <Section id="sources">{body}</Section>;
+  return embedded ? <div aria-label="Sources" className="flex flex-col gap-1 border-t border-border pt-2"><h4 className="text-ui-sm font-medium text-fg-muted">Latest sources</h4>{body}</div> : <Section id="sources">{body}</Section>;
 }
 
 const keyOf = (source: Source) => (source.kind === 'file' ? `file:${source.path}` : source.kind === 'web' ? `web:${source.url}` : `mcp:${source.server}/${source.tool}`);
