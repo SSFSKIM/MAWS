@@ -265,6 +265,14 @@ describe('the message’s words', () => {
     expect(drawn(container).body).toBe(text);
   });
 
+  it('offers the whole of one line longer than two lines of a narrow column hold, a Korean letter as wide as two', () => {
+    for (const [text, offered] of [['a'.repeat(80), false], ['a'.repeat(81), true], ['가'.repeat(40), false], ['가'.repeat(41), true]] as const) {
+      renderRow(inbound(text), { storeKey: A });
+      expect(opens() !== null, `${text.length} of ${text[0]}`).toBe(offered);
+      cleanup();
+    }
+  });
+
   it('leaves out the tags a sender’s tools put around them', () => {
     const { container } = renderRow(inbound('<system-note>\nThe index is stale.\n</system-note>'), { storeKey: A });
     expect(drawn(container).body).toBe('The index is stale.');
@@ -405,6 +413,7 @@ describe('a message sent to another session, and a subagent’s report', () => {
     }).filter((row): row is Message => row.kind === 'agent_message');
     const { container } = renderRow(row!, { storeKey: A });
     expect(drawn(container)).toEqual({ gutter: 'in', who: 'Report from a1', body: 'all done\nand checked\ntwice' });
+    expect(container.querySelector('.transcript-peer-line-of > .sr-only')).toBeNull(); // its words say which way it went
     expect(opens()?.getAttribute('aria-expanded')).toBe('false');
   });
 });

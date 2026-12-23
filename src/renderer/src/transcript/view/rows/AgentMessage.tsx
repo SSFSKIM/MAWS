@@ -31,8 +31,10 @@ const transcriptStore = readable(useTranscriptStore);
 type AgentMessageData = Extract<Row, { kind: 'agent_message' }>;
 
 // Two lines of a narrow column hold about this much: past it the line says there is more
-const SHORT = 110;
-const hasMore = (text: string) => text.length > SHORT || text.trim().split('\n').length > 2;
+const SHORT = 80;
+// a Korean or a Chinese letter takes two columns
+const columns = (text: string) => text.length + (text.match(/[\u1100-\u11ff\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/g)?.length ?? 0);
+const hasMore = (text: string) => columns(text) > SHORT || text.trim().split('\n').length > 2;
 const LATER_MS = 60_000;
 
 export function AgentMessageRow({ row }: { row: AgentMessageData }) {
@@ -70,7 +72,7 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
     >
       <div className="transcript-peer-line-of">
         <GutterMark name={row.flow} />
-        <span className="sr-only">{`${messageArrowWords(row.flow === 'out' ? '→' : '←')} `}</span>
+        {row.peer?.started === undefined && row.report === undefined && <span className="sr-only">{`${messageArrowWords(row.flow === 'out' ? '→' : '←')} `}</span>}
         <span className="transcript-peer-who">
           {whoOf(row).map((piece, i) => (piece.party === undefined ? piece.text : <PartyName key={i} party={piece.party} />))}
         </span>
