@@ -296,12 +296,12 @@ describe('settings tab writes one field per row', () => {
   });
 
   it('Gateway: asks a running Direct session its login as the page opens, and no other session', async () => {
-    const session = (id: string, over: Partial<EngineSessionStatus>) => ({ ...status(id, over), appSessionId: at(id as AppSessionId) });
-    const verified = (id: string, by: 'direct' | 'gateway') => ({ gateway: { ...status(id).gateway, verified: by } });
+    const session = (id: string, over: Partial<EngineSessionStatus>) => ({ ...status(id), ...over, appSessionId: at(id as AppSessionId) });
+    const verified = (id: string, by: 'direct' | 'routed') => ({ gateway: { ...status(id).gateway, verified: by } });
     const direct = session('app-direct', { process: 'ready', ...verified('app-direct', 'direct') });
-    useSessions.setState({ engine: new Map([[direct.appSessionId, direct], ...[session('app-relay', { process: 'ready', ...verified('app-relay', 'gateway') }), session('app-ended', { process: 'exited', ...verified('app-ended', 'direct') })].map((s) => [s.appSessionId, s] as const)]) });
+    useSessions.setState({ engine: new Map([[direct.appSessionId, direct], ...[session('app-relay', { process: 'ready', ...verified('app-relay', 'routed') }), session('app-ended', { process: 'exited', ...verified('app-ended', 'direct') })].map((s) => [s.appSessionId, s] as const)]) });
     try {
-      const b = renderView(SETTINGS_DEFAULTS_V21, null, { 'session.getStatus': () => ({ sections: [] }) });
+      renderView(SETTINGS_DEFAULTS_V21, null, { 'session.getStatus': () => ({ sections: [] }) });
       await vi.waitFor(() => expect(b.calls.filter((c) => c.name === 'session.getStatus').map((c) => c.input)).toEqual([{ appSessionId: 'app-direct' }]));
     } finally {
       useSessions.setState({ engine: new Map() });

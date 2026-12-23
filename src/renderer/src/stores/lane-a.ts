@@ -25,7 +25,7 @@
 // remote adapter, for the sessions some page watches there; each machine O8's rows list (`listedMachines`) is listed by
 // that machine as the roster gains it, into its own partition, and a machine the roster loses is emptied. A
 // `laneA.changed` from any machine is applied, after the list of its machine when one is on its way.
-import type { Job } from 'desk-hub/protocol';
+import type { Catalog, Job } from 'desk-hub/protocol';
 import { holderOrigin, type LaneAAgent } from '@shared/lane-a/agents';
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
@@ -33,7 +33,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { DeliveryKey, LaneACatalog, LaneADelivery, LaneAState } from '@shared/ipc/schema/lane-a';
-import { machineOf } from '@shared/machine/address';
+import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { bareModel } from '@shared/sessions/model-label';
 import type { ModelCatalogueEntry } from '@shared/sessions/models';
@@ -226,14 +226,15 @@ function readCatalog(appSessionId: AppSessionId, state: LaneAState): void {
 // a session's chip is shown and as its model menu opens, once for a machine and directory in `MODELS_STALE_MS`.
 const MODELS_STALE_MS = 10_000;
 const modelReads = new Map<string, number>(); // when each was last asked, in flight or answered
-function placeKey(appSessionId: AppSessionId): { key: string; cwd: string | null } {
-  const cwd = useSessions.getState().records.get(appSessionId)?.directory || null;
-  return { key: JSON.stringify([machineOf(appSessionId), cwd]), cwd };
-}
+// null for a session id that is no address, which names no machine
+const placeKey = (appSessionId: AppSessionId, cwd: string | null): string | null => (isAddress(appSessionId) ? JSON.stringify([machineOf(appSessionId), cwd]) : null);
+const directoryOf = (appSessionId: AppSessionId): string | null => useSessions.getState().records.get(appSessionId)?.directory || null;
 export function readMachineModels(appSessionId: AppSessionId): void {
   const client = catalogClient;
   if (client === null || !useLaneA.getState().states.has(appSessionId)) return;
-  const { key, cwd } = placeKey(appSessionId);
+  const cwd = directoryOf(appSessionId);
+  const key = placeKey(appSessionId, cwd);
+  if (key === null) return;
   const now = Date.now();
   const asked = modelReads.get(key);
   if (asked !== undefined && now - asked < MODELS_STALE_MS) return;
@@ -247,10 +248,10 @@ export function readMachineModels(appSessionId: AppSessionId): void {
     useLaneA.setState((s) => ({ models: new Map(s.models).set(key, models) }));
   });
 }
-export const laneAModelsOf = (appSessionId: AppSessionId): readonly ModelCatalogueEntry[] | null => useLaneA.getState().models.get(placeKey(appSessionId).key) ?? null;
+export const laneAModelsOf = (appSessionId: AppSessionId): readonly ModelCatalogueEntry[] | null => useLaneA.getState().models.get(placeKey(appSessionId, directoryOf(appSessionId)) ?? '') ?? null;
 export function useLaneAModels(appSessionId: AppSessionId): readonly ModelCatalogueEntry[] | null {
   const cwd = useSessions((s) => s.records.get(appSessionId)?.directory || null);
-  return useLaneA((s) => (s.states.has(appSessionId) ? (s.models.get(JSON.stringify([machineOf(appSessionId), cwd])) ?? null) : null));
+  return useLaneA((s) => (s.states.has(appSessionId) ? (s.models.get(placeKey(appSessionId, cwd) ?? '') ?? null) : null));
 }
 /** Reads the list while a terminal session's chip is shown. */
 export function useMachineModels(appSessionId: AppSessionId): void {
@@ -305,7 +306,8 @@ export function noteLaneAReading(appSessionId: AppSessionId, reading: LaneAReadi
 // The model a terminal session runs: the one MAWS set, by the id the terminal maps an alias to, else its latest request's.
 const runningModel = (state: LaneAState | undefined, catalog: LaneACatalog | undefined): string | null => {
   const set = state?.override?.model ?? null;
-  return set === null ? (state?.model ?? null) : (catalog?.models.aliases[set] ?? set);
+  if (set === null) return state?.model ?? null;
+  return (catalog?.models as Catalog['models'] | undefined)?.aliases[set] ?? set;
 };
 // An id without its context tag and date, which one report of a model has and another leaves off.
 const plainModel = (id: string): string => bareModel(id).replace(/-\d{8}$/, '');

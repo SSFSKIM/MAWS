@@ -661,7 +661,7 @@ describe("composer DOM under C5's dispatcher", () => {
     mount([{ index: 0, id: A }]);
     const chip = () => within(composerOf(0)).getByRole('button', { name: /^Model / });
     await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
-    expect(chip().textContent).toBe('Haikusetting…');
+    expect(chip().textContent).toBe('Haiku 5.5setting…');
     live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the next turn's init frame
     await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
     expect(chip().textContent).toBe('Haiku 5.5');
