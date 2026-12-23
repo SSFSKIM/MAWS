@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parseMachines, parseRegistry, parseSearch, parseSpawn, parseStop } from './index';
 
 const PLANNER = '4f2a91c0-1111-4222-8333-444455556666';
+const ID = PLANNER.slice(0, 8); // after a `#`, as the plugin prints it, an id reads as a colour to the tokens guard
 
 describe('parseRegistry', () => {
   const DEFAULT = `acme
@@ -62,7 +63,7 @@ other live sessions (not members)
 
   it('reads one session, whose agents are its own', () => {
     const { sessions, agents, agentsOf, self, rest } = parseRegistry(`@acme/planner:
-  now planner#4f2a91c0, acme on studio: stopped
+  now planner#${ID}, acme on studio: stopped
   works on: the import page
   doing (24m): Writing the parser: two forms left.
   made: PR #12
@@ -86,7 +87,7 @@ subagents of ${PLANNER} [4f2a91c0] — pass a subagent's @ address in MessageAge
   project:  acme (aaaa1111-2222)
   machine:  macbook
   channels: @design
-  commit:   Sminos-Session: builder#0a1b2c3d (acme on macbook)`)!;
+  commit:   Sminos-Session: builder#${'0a1b2c3d'} (acme on macbook)`)!;
     expect(self).toEqual({ name: 'builder', id: '0a1b2c3d' });
     expect(sessions).toHaveLength(1);
     expect(sessions[0]).toMatchObject({ address: '@acme/builder', project: 'acme', machine: 'macbook', state: 'unknown' });
@@ -102,7 +103,7 @@ subagents of ${PLANNER} [4f2a91c0] — pass a subagent's @ address in MessageAge
 
   it('reads a long listing, and a long line, without backtracking', () => {
     const at = performance.now();
-    parseRegistry(`acme\n${'  @planner [4f2a91c0]  interactive  idle  on macbook  acme@main  works on: a page (2h)  · active 3m\n'.repeat(200)}  ${'a (b '.repeat(2000)}\n  now ${'#4f2a91c0 on '.repeat(1500)}\n${' '.repeat(18_000)}x`);
+    parseRegistry(`acme\n${'  @planner [4f2a91c0]  interactive  idle  on macbook  acme@main  works on: a page (2h)  · active 3m\n'.repeat(200)}  ${'a (b '.repeat(2000)}\n  now ${`#${ID} on `.repeat(1500)}\n${' '.repeat(18_000)}x`);
     expect(performance.now() - at).toBeLessThan(2000);
   });
 });

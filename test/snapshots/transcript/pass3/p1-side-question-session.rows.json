@@ -103,7 +103,6 @@
   {
     "at": "2026-10-06T03:29:38.462Z",
     "autoDenied": 0,
-    "caption": "Created code_word.md",
     "counts": {
       "added": 11,
       "removed": 0
@@ -124,6 +123,10 @@
     "id": "divider:turn:617e8cfa-dbe0-47b1-a6a3-fe616f8cd30a",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "created code_word.md"
     ],
@@ -232,7 +235,6 @@
   {
     "at": "2026-10-06T03:29:51.037Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -245,6 +247,10 @@
     "id": "divider:turn:665fb856-5eea-4c59-a6fc-491796387ba2",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],

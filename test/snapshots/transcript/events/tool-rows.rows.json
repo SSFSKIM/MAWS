@@ -1614,7 +1614,7 @@
       },
       {
         "as": "plain",
-        "text": "“Export writes “null” for an empty date”"
+        "text": "“Export writes ‘null’ for an empty date”"
       },
       {
         "as": "plain",
@@ -1634,7 +1634,7 @@
       }
     ],
     "state": "completed",
-    "summary": "Created an issue in Linear “Export writes “null” for an empty date”, read the skill review-code",
+    "summary": "Created an issue in Linear “Export writes ‘null’ for an empty date”, read the skill review-code",
     "turnId": "turn:u-tr-2"
   },
   {
@@ -1713,7 +1713,7 @@
     "expanded": true,
     "id": "cell:toolu_tr_refused",
     "kind": "cell",
-    "label": "Denied: `rm -rf /tmp/acme/src/old-import` · The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.",
+    "label": "Denied: `rm -rf /tmp/acme/src/old-import`",
     "paths": [],
     "startedAt": "2026-12-23T14:17:23.820Z",
     "status": "denied",
@@ -1768,7 +1768,7 @@
       "scheduled “Check the nightly import”",
       "stopped suite-runner",
       "read the skill review-code",
-      "created an issue in Linear “Export writes “null” for an empty date”"
+      "created an issue in Linear “Export writes ‘null’ for an empty date”"
     ],
     "startedAt": "2026-12-23T14:16:40.000Z",
     "state": "completed",

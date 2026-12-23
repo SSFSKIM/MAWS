@@ -64,7 +64,6 @@
   {
     "at": "2026-09-28T12:00:00.010Z",
     "autoDenied": 0,
-    "caption": "Ran a command (1 stopped)",
     "cause": "crash",
     "counts": {
       "added": 0,
@@ -78,6 +77,10 @@
     "id": "divider:turn:u-exit-1",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command (1 stopped)"
     ],

@@ -31,7 +31,7 @@ const NOISE = [
   /\b(?:0|no) (?:errors?|failures?|failed|problems?)\b/i, /^(?:stdout|stderr)\s*[|:]/i, /^file ".*", line \d+/i,
 ];
 const SAID = /^(?:\S+\s*)?(?:[A-Z]\w*(?:Error|Exception)|error|fatal(?: error)?|panic|thread '.*' panicked)(?:\s*[[(][\w-]+[\])])?(?:\s+[A-Z]{2,}\d+)?:\s*\S/i;
-const TELLS = /\b(?:errors?|fatal|cannot|can't|can not|could not|couldn't|unable|not found|no such|denied|refused|timed? ?out|not allowed|rejected|already exists|failed|aborted|unauthorized|forbidden|too (?:large|long|many))\b/i;
+const TELLS = /\b(?:errors?|fatal|cannot|can't|can not|could not|couldn't|unable|not found|no such|no rule to|denied|refused|timed? ?out|not allowed|rejected|already exists|failed|aborted|unauthorized|forbidden|too (?:large|long|many))\b/i;
 // Words a line of any log may hold: they tell a reason only near the output's end
 const HINTS = /\b(?:expired|invalid|unexpected|unknown|missing|must|conflict|undefined|does not|doesn't|did not|fail(?:ure|s|ing)?)\b/i;
 const NEAR_END = 10;
@@ -52,6 +52,8 @@ function sentence(line: string): string {
     .replace(/^(?:bash|zsh|sh)(?::\s*line \d+)?:\s*/i, '')
     .replace(/^-\[[^\]]+\]\s*:\s*/, '') // XCTest's own name for the test
     .replace(/^(?:[a-z_]\w*\.)+(?=[A-Z]\w*(?::|$))/, '') // the module a Python exception lives in
+    .replace(/^make(?:\[\d+\])?: (?:\*\*\* )?(?=no rule to )/i, '')
+    .replace(/\.\s+Stop\.$/, '')
     .replace(/\[Errno \d+\] /, '')
     .replace(LONG_PATH, (path) => `…/${path.split('/').filter(Boolean).slice(-2).join('/')}`)
     .replace(/(?<!\.)\.$/, '')

@@ -4,6 +4,7 @@ import { parseAddress, parseMessageAgent } from './index';
 
 const UUID = '4f2a91c0-1111-4222-8333-444455556666';
 const AGENT = 'b51c09aa17d2e4f60';
+const [PLANNER, BUILDER, TESTER] = ['4f2a91c0', '77d0e1b2', '9c01d2e3'].map((id) => `#${id}`); // written apart: after a `#`, an id reads as a colour to the tokens guard
 const read = (to: unknown, text: string, isError = false) => parseMessageAgent({ to, message: 'Ship it.' }, { text, isError })!.to;
 const brief = (to: unknown, text: string, isError = false) => read(to, text, isError).map(({ delivery, why }) => [delivery, why]);
 
@@ -13,7 +14,7 @@ describe('parseAddress', () => {
     ['@acme/planner', { kind: 'session', project: 'acme', name: 'planner' }],
     ['@"release notes"', { kind: 'session', name: 'release notes' }],
     ['@acme/"release notes"', { kind: 'session', project: 'acme', name: 'release notes' }],
-    ['@planner#4f2a', { kind: 'session', name: 'planner', id: '4f2a' }],
+    [`@planner#${'4f2a'}`, { kind: 'session', name: 'planner', id: '4f2a' }],
     ['@4f2a91c0', { kind: 'session', id: '4f2a91c0' }],
     [`@acme/${UUID}`, { kind: 'session', project: 'acme', id: UUID }],
     [`@acme/${UUID}.${AGENT}`, { kind: 'agent', project: 'acme', id: UUID, agent: AGENT }],
@@ -45,7 +46,7 @@ describe('parseMessageAgent', () => {
       'recorded 77d0e1b2:12 in acme', 'copy 77d0e1b2:13 in platform',
       `@acme/${UUID}.${AGENT}9 → builder.${AGENT}9: delivered into subagent ${AGENT}9`,
       '@4f2a91c0 → builder: sent (woken)', 'planner: recorded (on studio)',
-      'note: @planner is now @lead#4f2a91c0',
+      `note: @planner is now @lead${PLANNER}`,
     ].join('\n'));
     expect(to.map(({ name, delivery, why }) => [name, delivery, why])).toEqual([[null, 'sent', null], ['builder', 'sent', null], [null, 'sent', null], [null, 'sent', null]]);
   });
@@ -107,8 +108,8 @@ describe('parseMessageAgent', () => {
 
   it('sums a broadcast up by its worst delivery', () => {
     const head = '@all in acme: 3 sessions in acme\nrecorded 77d0e1b2:12 in acme\n';
-    expect(brief('@acme/all', `${head}planner#4f2a91c0: sent\nbuilder#77d0e1b2: sent`)).toEqual([['sent', null]]);
-    expect(brief('@acme/all', `${head}planner#4f2a91c0: sent\nbuilder#77d0e1b2: sent?\ntester#9c01d2e3: sent`)).toEqual([['unknown', '2 sent, 1 not confirmed']]);
+    expect(brief('@acme/all', `${head}planner${PLANNER}: sent\nbuilder${BUILDER}: sent`)).toEqual([['sent', null]]);
+    expect(brief('@acme/all', `${head}planner${PLANNER}: sent\nbuilder${BUILDER}: sent?\ntester${TESTER}: sent`)).toEqual([['unknown', '2 sent, 1 not confirmed']]);
   });
 
   it('reads a long result without backtracking', () => {

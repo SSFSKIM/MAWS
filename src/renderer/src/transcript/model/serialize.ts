@@ -5,7 +5,7 @@ import { bashFooter, bashHeader, COMMAND_LINE, commandLead, dividerCopy, lineCou
 import { ASK, askAnswerCopy, askQuestionTitle, askStateCopy, askStateWhy, deliveryHeading } from './copy'; // E1
 import { AGENTS, agentListCopy, messageArrow } from './copy'; // E7
 import { deliveryOf, whoOf } from './message';
-import { messageWhole } from './rows'; // E7; UX wave U3
+import { firstLineOf, messageWhole } from './rows'; // E7; UX wave U3
 import { artifactHeading } from './copy'; // E2
 import { BROWSER_ACTION, browserActionError, browserActionHeading, took } from './copy'; // E4c
 import { browserActivityLine } from './copy'; // E13
@@ -119,7 +119,7 @@ function askLine(row: Extract<Row, { kind: 'ask' }>): string {
 // (T73): a message leads with the arrow of its direction, as its line does.
 function messagePart(row: Extract<Row, { kind: 'agent_message' }>): string {
   const delivery = deliveryOf(row);
-  const line = `${messageArrow(row)} ${textOf(whoOf(row))}${delivery === null ? '' : ` · ${delivery.text}${delivery.why === null ? '' : `: ${delivery.why}`}`}`;
+  const line = `${messageArrow(row)} ${textOf(whoOf(row))}${delivery === null ? '' : ` · ${delivery.text}${delivery.why === null ? '' : `: ${firstLineOf(delivery.why)}`}`}`;
   return `- ${line}\n${indent(messageWhole(row), '  > ')}`;
 }
 

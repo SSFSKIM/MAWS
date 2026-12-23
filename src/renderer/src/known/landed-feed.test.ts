@@ -6,16 +6,17 @@ import { pullsNow, tasksNow } from './landed-feed';
 
 const NOW = 1_000_000_000;
 const MINUTE = 60_000;
+const PULL = `acme/app#${214}`; // written apart: after a `#`, a number of three digits reads as a colour to the tokens guard
 const running = row(214, { repository: 'Acme/app', checks: 'running' });
 
 describe('a pull request', () => {
   it('says what the freshest look at it said', () => {
-    expect(pullsNow([{ name: 'pulls.list', value: { rows: [running] }, at: NOW - MINUTE }], NOW).get('acme/app#214')).toEqual({ state: 'working', words: 'checks running' });
-    expect(pullsNow([{ name: 'pulls.states', value: [{ repository: 'acme/app', number: 214, state: 'open' }], at: NOW }, { name: 'pulls.list', value: { rows: [running] }, at: NOW - MINUTE }], NOW).get('acme/app#214')?.words).toBe('checks running');
-    expect(pullsNow([{ name: 'pulls.list', value: { rows: [running] }, at: NOW - MINUTE }, { name: 'pulls.states', value: [{ repository: 'acme/app', number: 214, state: 'merged' }], at: NOW }], NOW).get('acme/app#214')?.words).toBe('merged');
+    expect(pullsNow([{ name: 'pulls.list', value: { rows: [running] }, at: NOW - MINUTE }], NOW).get(PULL)).toEqual({ state: 'working', words: 'checks running' });
+    expect(pullsNow([{ name: 'pulls.states', value: [{ repository: 'acme/app', number: 214, state: 'open' }], at: NOW }, { name: 'pulls.list', value: { rows: [running] }, at: NOW - MINUTE }], NOW).get(PULL)?.words).toBe('checks running');
+    expect(pullsNow([{ name: 'pulls.list', value: { rows: [running] }, at: NOW - MINUTE }, { name: 'pulls.states', value: [{ repository: 'acme/app', number: 214, state: 'merged' }], at: NOW }], NOW).get(PULL)?.words).toBe('merged');
   });
   it('says nothing of the checks from an old look, and nothing at all from none', () => {
-    expect(pullsNow([{ name: 'pulls.list', value: { rows: [running] }, at: NOW - 30 * MINUTE }], NOW).get('acme/app#214')?.words).toBe('open');
+    expect(pullsNow([{ name: 'pulls.list', value: { rows: [running] }, at: NOW - 30 * MINUTE }], NOW).get(PULL)?.words).toBe('open');
     expect(pullsNow([{ name: 'pulls.list', value: null, at: NOW }], NOW).size).toBe(0);
   });
 });

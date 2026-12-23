@@ -58,7 +58,7 @@ describe('a Stop with four commands in flight (queue-and-interrupt), on the wire
   const ids = events.flatMap((e) => (e.kind === 'tool.use' && rejected.some((r) => r.toolUseId === e.toolUseId) ? [e.toolUseId as string] : [])); // in call order
   const runsOf = (rows: Row[]) => rows.filter((row): row is Extract<Row, { kind: 'group' }> => row.kind === 'group' && row.cells.some((cell) => ids.includes(cell.toolUseId ?? '')));
 
-  it('one run of four: before the Stop active; from the first rejected result on one group row with one key, its caption counting the stopped calls', () => {
+  it('one run of four: before the Stop active; from the first rejected result on one group row with one key, its line naming the first two stopped', () => {
     const first = events.indexOf(rejected[0]!);
     const before = runsOf(drawn(events.slice(0, first)));
     expect(before.map((run) => [run.state, run.cells.filter((cell) => cell.toolUseId !== null).map((cell) => cell.toolUseId)])).toEqual([['active', ids]]);
@@ -70,7 +70,7 @@ describe('a Stop with four commands in flight (queue-and-interrupt), on the wire
       expect(runs[0]!.cells.filter((cell) => cell.toolUseId !== null).map((cell) => cell.toolUseId), `prefix ${n}`).toEqual(ids);
       expect(rows.some((row) => row.kind === 'cell' && ids.includes(row.toolUseId ?? '')), `no cell row at prefix ${n}`).toBe(false);
       const stopped = events.slice(0, n).filter((e) => rejected.includes(e as never)).length;
-      expect(runs[0]!.summary, `prefix ${n}`).toBe(`Ran 4 commands (${stopped} stopped)`);
+      expect(runs[0]!.summary, `prefix ${n}`).toBe(`Stopped: Count 1${stopped > 1 ? ', stopped: Count 2' : ''} · 4 steps`);
     }
   });
 
@@ -82,15 +82,15 @@ describe('a Stop with four commands in flight (queue-and-interrupt), on the wire
     expect(rowsOf(withAllExpanded(once))).toEqual(drawn(events));
   });
 
-  it('at rest: `Ran 4 commands (4 stopped)`, each row stopped, the turn’s line `You stopped after …` with the caption and no denied count, the run as open as before the Stop', () => {
+  it('at rest: the run names what was stopped, each row stopped, the turn’s line `You stopped after …` with no denied count, the run as open as before the Stop', () => {
     const rows = drawn(events);
     const run = runsOf(rows)[0]!;
-    expect(run.summary).toBe('Ran 4 commands (4 stopped)');
+    expect(run.summary).toBe('Stopped: Count 1, stopped: Count 2 · 4 steps');
     expect(run.cells.filter((cell) => cell.toolUseId !== null).map((cell) => cell.status)).toEqual(['stopped', 'stopped', 'stopped', 'stopped']);
     for (const cell of run.cells.filter((c) => c.toolUseId !== null)) expect(cell.label).toMatch(/^Stopped: \S/);
     const line = linesOf(rows).find((d) => d.turnId === run.turnId)!;
-    expect(line).toMatchObject({ state: 'stopped', denied: 0, caption: 'Ran 4 commands (4 stopped)' });
-    expect(dividerCopy({ ...line, durationMs: line.summary.durationMs ?? 0 })).toMatch(/^You stopped after .+ · Ran 4 commands \(4 stopped\)$/);
+    expect(line).toMatchObject({ state: 'stopped', denied: 0, parts: ['ran 4 commands (4 stopped)'], outcome: { failed: [] } });
+    expect(dividerCopy({ ...line, durationMs: line.summary.durationMs ?? 0 })).toMatch(/^You stopped after [\dhms ]+$/);
     // the person opened the run before the Stop: it stays open after it, under the same key
     const first = events.indexOf(rejected[0]!);
     let state = applyEvents(createState(null, null), events.slice(0, first));

@@ -55,9 +55,12 @@
     "at": "2026-09-28T09:22:09.325Z",
     "id": "subagent:ad286defbc77bc090",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Read and report one.txt content and Read and report two.txt content",
     "status": "working",
+    "statuses": {
+      "ad286defbc77bc090": "working",
+      "ae75ba6ce5d866acc": "working"
+    },
     "turnId": "turn:78bf314c-d854-4662-b810-fede10ae5be3"
   },
   {
@@ -86,7 +89,6 @@
   {
     "at": "2026-09-28T09:22:05.261Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -99,6 +101,10 @@
     "id": "divider:turn:78bf314c-d854-4662-b810-fede10ae5be3",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-09-28T09:22:05.308Z",
     "state": "working",

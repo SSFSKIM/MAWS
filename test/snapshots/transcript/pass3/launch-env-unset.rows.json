@@ -35,9 +35,17 @@
     "at": "2026-09-30T09:13:19.603Z",
     "id": "subagent:a3cdc0225aca8f2dd",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "List files in repo",
     "status": "finished",
+    "statuses": {
+      "a3cdc0225aca8f2dd": "finished"
+    },
+    "told": {
+      "a3cdc0225aca8f2dd": {
+        "ms": 5761,
+        "said": "/private/tmp/maws-c12-probe-1790759568/repo-launch-env-unset-1e2VbU/one.txt: a plain text file. I didn't open it, so I …"
+      }
+    },
     "turnId": "turn:b0e98d89-ae86-45e7-b30c-e6e10592bf94"
   },
   {
@@ -55,7 +63,6 @@
   {
     "at": "2026-09-30T09:13:14.497Z",
     "autoDenied": 0,
-    "caption": "Ran an agent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -68,6 +75,10 @@
     "id": "divider:turn:b0e98d89-ae86-45e7-b30c-e6e10592bf94",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent"
     ],

@@ -46,9 +46,17 @@
     "at": "2026-10-06T10:59:51.178Z",
     "id": "subagent:a1ba7eb1ffe9f0ffa",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Read one.txt and reply",
     "status": "finished",
+    "statuses": {
+      "a1ba7eb1ffe9f0ffa": "finished"
+    },
+    "told": {
+      "a1ba7eb1ffe9f0ffa": {
+        "ms": 2576,
+        "said": "ONE"
+      }
+    },
     "turnId": "turn:22be2241-f79e-4248-a05b-7553331810d5"
   },
   {
@@ -144,7 +152,6 @@
   {
     "at": "2026-10-06T10:59:45.543Z",
     "autoDenied": 0,
-    "caption": "Ran an agent, loaded 1 tool",
     "counts": {
       "added": 0,
       "removed": 0
@@ -157,6 +164,10 @@
     "id": "divider:turn:22be2241-f79e-4248-a05b-7553331810d5",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent",
       "loaded 1 tool"
@@ -266,7 +277,6 @@
   {
     "at": "2026-10-06T10:59:59.286Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -279,6 +289,10 @@
     "id": "divider:turn:d1b2523a-e8f7-4406-b01a-c350f5375391",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-10-06T10:59:59.288Z",
     "state": "completed",

@@ -317,11 +317,30 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "8 steps"
+      }
+    ],
     "icon": "commands",
     "id": "group:cell:toolu_01SMXBfGFku1Ft1xFKQZ5ENE",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Ran"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "plain",
+        "text": "a command"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 8 commands",
+    "summary": "Ran a command · 8 steps",
     "turnId": "turn:c4d464bf-50e4-4a07-8f8f-ef85370a994f"
   },
   {
@@ -339,7 +358,6 @@
   {
     "at": "2026-10-01T09:36:01.680Z",
     "autoDenied": 0,
-    "caption": "Ran 8 commands",
     "counts": {
       "added": 0,
       "removed": 0
@@ -352,6 +370,10 @@
     "id": "divider:turn:c4d464bf-50e4-4a07-8f8f-ef85370a994f",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 8 commands"
     ],

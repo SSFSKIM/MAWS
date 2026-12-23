@@ -6,7 +6,7 @@ import { stoppedMember } from './classify';
 import { doing } from './inflect';
 import { livesOn } from './outcome';
 import type { Cell, CellId, RowId, TurnOutcome } from './rows';
-import { factsOf, failedCall, LONG_LINE_MS, lowerFirst, rankOf, standingFailure, testsFact, textOf, wordsOfCall, type Fact, type LinePiece } from './told';
+import { factsOf, failedCall, LONG_LINE_MS, lowerFirst, rankOf, standingFailure, testsFact, textOf, withoutTool, wordsOfCall, type Fact, type LinePiece } from './told';
 
 export interface RunWords { pieces: LinePiece[]; facts: Fact[]; failure?: CellId /* the call its red words are about */ }
 
@@ -48,9 +48,8 @@ function unitsOf(cells: readonly Cell[], peers: readonly string[], tried: boolea
       known.unit.pieces = known.paths.size === 2 ? [...known.unit.pieces, plain(' and '), pieces.at(-1)!] : [verb, plain(` ${known.paths.size} files`)];
       continue;
     }
-    const same = said.get(textOf(pieces));
-    if (same !== undefined) same.calls += 1;
-    else {
+    // said once, its repeats are left to the count of steps: "Ran a command · 8 steps"
+    if (!said.has(textOf(pieces))) {
       const unit: Unit = { rank, pieces, calls: 1 };
       said.set(textOf(pieces), unit);
       units.push(unit);
@@ -71,7 +70,8 @@ export function runWords(all: readonly Cell[]): RunWords {
   // with nothing done yet, or every call failed and repaired by a later run of the turn, the calls say what was tried
   const units = unitsOf(good.length > 0 ? good : cells.filter((cell) => cell !== failure && (standing.length === 0 || cell.status === 'running')), peers, good.length === 0);
   const named = units.map((unit, at) => ({ unit, at })).toSorted((a, b) => a.unit.rank - b.unit.rank || a.at - b.at).slice(0, failure === undefined ? PLACES : PLACES - 1).map(({ unit }) => unit);
-  const pieces = named.flatMap((unit, i) => (i === 0 ? unit.pieces : [plain(', '), ...lowered(unit.pieces)]));
+  const wordsOf = (unit: Unit) => (cells.length === 1 ? unit.pieces : withoutTool(unit.pieces));
+  const pieces = named.flatMap((unit, i) => (i === 0 ? wordsOf(unit) : [plain(', '), ...lowered(wordsOf(unit))]));
   let told = named.reduce((n, unit) => n + unit.calls, 0);
   const facts: Fact[] = [];
   if (failure !== undefined) {
@@ -98,7 +98,7 @@ export function failureWords(cell: Cell): string {
   if ((cell.outcome?.tests?.failed ?? 0) > 0 && cell.error !== undefined) return cell.error;
   const words = lowerFirst(doing(textOf(wordsOfCall(cell, cell.paths.length > 0 ? cell.paths : []))));
   const cut = words.length > SHORT ? `${words.slice(0, SHORT - 1).trimEnd()}…` : words;
-  return `${cut} failed`;
+  return /^could not\b/.test(words) ? cut : `${cut} failed`; // an app's own row says already that it failed
 }
 
 export interface OtherFailure { cell: CellId | RowId; words: string; reason: string | null }

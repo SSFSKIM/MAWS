@@ -25,7 +25,7 @@ const FIELD = /^ {2}([a-z ]+?)(?: \(\d+[smhd]\))?: +(.*)$/;
 const CLI_HINT = / — sminos list(?: .*)?$/; // how the model would ask for what a count left out
 const EXPLAINS_ITSELF = /^\(runs on .*; subagents can only be listed on that machine\)$/;
 
-/** The one-session layout's line for it: `now planner#4f2a91c0, acme on studio: idle (its session continued)`. */
+/** The one-session layout's line for it: `now <name>#<id>, acme on studio: idle (its session continued)`. */
 function whoLine(line: string): ListedSession | null {
   const opens = /^ {2}(?:now|went on as) /.exec(line);
   const state = / on (\S+): (busy|idle|waiting|stopped|gone|vacant|retired|\?)(?: \(its session .*\))?$/.exec(line);

@@ -30,18 +30,7 @@
         "subagentType": "general-purpose",
         "taskId": "a38d4aebfaea9f6b1",
         "toolUseId": "toolu_01E8qY6SJUkZaEFiPKhdtqAE"
-      }
-    ],
-    "at": "2026-09-29T15:35:23.763Z",
-    "id": "subagent:a38d4aebfaea9f6b1",
-    "kind": "subagent",
-    "overflow": 0,
-    "sentence": "Outer agent dispatching inner",
-    "status": "finished",
-    "turnId": "turn:d157117c-0a34-49ab-bbf5-24815f33a51d"
-  },
-  {
-    "agents": [
+      },
       {
         "agentId": null,
         "glyph": 1,
@@ -52,12 +41,25 @@
         "toolUseId": "toolu_012rAuJDibGrcgfnNbY8TGbL"
       }
     ],
-    "at": "2026-09-29T15:35:26.729Z",
-    "id": "subagent:a425e926e506edeb1",
+    "at": "2026-09-29T15:35:23.763Z",
+    "id": "subagent:a38d4aebfaea9f6b1",
     "kind": "subagent",
-    "overflow": 0,
-    "sentence": "Inner reads one.txt",
+    "sentence": "Outer agent dispatching inner and Inner reads one.txt",
     "status": "finished",
+    "statuses": {
+      "a38d4aebfaea9f6b1": "finished",
+      "a425e926e506edeb1": "finished"
+    },
+    "told": {
+      "a38d4aebfaea9f6b1": {
+        "ms": 9240,
+        "said": "The dispatch worked. I ran a general-purpose agent on haiku in the foreground, and the Agent tool has no name parameter…"
+      },
+      "a425e926e506edeb1": {
+        "ms": 3430,
+        "said": "ONE"
+      }
+    },
     "turnId": "turn:d157117c-0a34-49ab-bbf5-24815f33a51d"
   },
   {
@@ -75,7 +77,6 @@
   {
     "at": "2026-09-29T15:35:19.829Z",
     "autoDenied": 0,
-    "caption": "Ran 2 agents",
     "counts": {
       "added": 0,
       "removed": 0
@@ -88,6 +89,10 @@
     "id": "divider:turn:d157117c-0a34-49ab-bbf5-24815f33a51d",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 2 agents"
     ],

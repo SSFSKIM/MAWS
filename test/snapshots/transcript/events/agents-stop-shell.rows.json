@@ -65,17 +65,23 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_018tRuD61WcQz8FakAbzkFcE",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Slept 30s then wrote BG_DONE to bg.txt"
+      }
+    ],
     "state": "active",
-    "summary": "Ran a command",
+    "summary": "Slept 30s then wrote BG_DONE to bg.txt",
     "turnId": "turn:77244027-54d4-46df-9794-2c1b36b8b601"
   },
   {
     "at": "2026-09-28T10:02:20.696Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -88,6 +94,10 @@
     "id": "divider:turn:77244027-54d4-46df-9794-2c1b36b8b601",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-09-28T10:02:20.758Z",
     "state": "working",

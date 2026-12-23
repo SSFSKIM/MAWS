@@ -112,7 +112,7 @@ export type Row = RowBase &
       }
     // UX wave U2 (O-29; Interfaces §B): `summary` is the run's caption (caption.ts), `counts` its finished edits' lines
     | { kind: 'group'; state: 'active' | 'completed'; cells: Cell[]; summary: string; pieces: LinePiece[]; facts: Fact[]; failure?: CellId /* tool rows: the run's words (run-line.ts), whole in `summary`; `failure` the call its red reason is about */; counts: ChangedLines; icon: ToolCategory; expanded: boolean; activity?: ReadonlyMap<ToolUseId, readonly Extract<Row, { kind: 'browser_activity' }>[]> /* obs23: an opened run's browser activity under its calls, placed by the view (browser-activity.ts) */ }
-    | ({ kind: 'cell'; runExpanded?: boolean /* board ticket 852: present on a run of one (groups.ts `drawsAsRun`), its run's open state */ } & Cell) // a standalone cell
+    | ({ kind: 'cell'; runExpanded?: boolean /* board ticket 852: present on a run of one (groups.ts `aloneInRun`), its run's open state */ } & Cell) // a standalone cell
     | { kind: 'receipt'; files: ChangedFile[]; added: number; removed: number; state: 'applied' | 'undoing' | 'undone' | 'reapplying'; canUndo: boolean; canReapply: boolean }
     // Agents started one after another (spec 2026-12-23). `statuses` is each one's, by its task's id, and `told` what one
     // that ended said first and how long it took; `phases` (the word cut, T87) each working workflow's phase; `exited`
@@ -282,7 +282,7 @@ export function firstLineOf(text: string): string {
   const line = text.trimStart().split('\n')[0]!.trimEnd();
   return line.length > PREVIEW_COLUMNS ? `${line.slice(0, PREVIEW_COLUMNS - 1)}…` : line;
 }
-const LEADING_ADDRESS = /^@\S+\s+/;
+const LEADING_ADDRESS = /^(?:@\S+\s+)+/; // each one of a message to several
 export function previewOf(body: string): string {
   const rest = body.trimStart().replace(LEADING_ADDRESS, '');
   return firstLineOf(rest.trim() === '' ? body : rest);

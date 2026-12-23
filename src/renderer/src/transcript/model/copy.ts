@@ -132,6 +132,13 @@ export type CellLabelInput =
   | { kind: 'generic'; toolName: string; category: ToolCategory; detail?: string | null; scope?: string | null }
   | { kind: 'moved'; name: string; durationMs: number }; // UX wave U4a (decision 33): a call the engine moved to the background so a message sent now could be read
 
+// What the engine tells the model when the person says no is no reason of theirs; what they typed with it is
+const DECLINED = /^The user doesn['’]t want to proceed with this tool use\b/;
+function ownRefusal(reason: string | null): string | null {
+  if (reason === null || !DECLINED.test(reason)) return reason;
+  return /the user said:\s*([^\r\n]+)/.exec(reason)?.[1]?.trim() ?? null;
+}
+
 export function cellLabel(input: CellLabelInput): string {
   switch (input.kind) {
     case 'shell': {
@@ -152,7 +159,8 @@ export function cellLabel(input: CellLabelInput): string {
     case 'read':
       return input.paths.length === 1 ? `Read ${baseName(input.paths[0])}` : `Read ${plural(input.paths.length, 'file')}`;
     case 'denied': {
-      const reason = input.reason ? ` · ${input.reason}` : '';
+      const said = ownRefusal(input.reason);
+      const reason = said ? ` · ${said}` : '';
       switch (input.disposition) {
         case 'denied': return `Denied: \`${input.subject}\`${reason}`;
         case 'auto_denied': // UX wave U1c (Interfaces §A): blocked again, and approved, as the rule over the rows says (blocked.ts)

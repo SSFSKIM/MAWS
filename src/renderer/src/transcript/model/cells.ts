@@ -21,7 +21,7 @@ import { verbOf } from './inflect';
 import { makesSomething } from './told';
 import type { TaskEnd, TurnState } from './reduce';
 import { livesOn, readShell, reasonOf, type Reading } from './outcome';
-import type { Cell, CellDetail, ChangedFile, Hunk, Spill, ToolCategory, Truncation } from './rows';
+import { firstLineOf, type Cell, type CellDetail, type ChangedFile, type Hunk, type Spill, type ToolCategory, type Truncation } from './rows';
 
 type Event<K extends SessionEvent['kind']> = Extract<SessionEvent, { kind: K }>;
 
@@ -234,7 +234,7 @@ function detailOf(rec: ToolRecord, status: Cell['status']): CellDetail {
   if (mcp) return { kind: 'mcp', server: mcp[1], tool: mcp[2], input: use.input, result: result?.content ?? '', structured, spill: spillOf(result) };
   switch (use.toolName) {
     case 'Bash': case 'PowerShell': case 'BashOutput': case 'KillShell': case 'Monitor': { // SHELL_TOOLS
-      const stdout = typeof s.stdout === 'string' ? s.stdout : text;
+      const stdout = typeof s.stdout === 'string' ? s.stdout : text.replace(/^Exit code \d+(?:\r?\n|$)/, ''); // the code is said beside the command
       const stderr = str(s.stderr);
       const parsed = EXIT_CODE.exec(text);
       const exitCode = parsed ? Number(parsed[1]) : status === 'done' ? 0 : null;
@@ -405,11 +405,15 @@ function readResult(use: Event<'tool.use'>, result: Event<'tool.result'>): Readi
   }
   const listing = listingOf(use.toolName, use.input, { text, isError: result.isError, structured: result.structured });
   if (listing !== null) return { listing, ...listingFact(listing), ...(listing.kind === 'stopped' && listing.outcome === 'failed' && { reason: listing.why ?? 'not stopped' }) };
-  if (result.isError) return { reason: reasonOf(toolErrorText(text)) ?? 'failed with no output' };
+  if (result.isError) { // a tool's error is its own words: where none of them reads as a reason, its first line is it
+    const said = toolErrorText(text);
+    const first = firstLineOf(said);
+    return { reason: reasonOf(said) ?? (said === '' ? 'failed with no output' : /^[^{[<]*\p{L}/u.test(first) ? first : 'failed') };
+  }
   if (use.toolName === 'Grep' || use.toolName === 'Glob') return /^No (?:matches|files|content) found/.test(text) || (Array.isArray(s.filenames) && s.filenames.length === 0 && str(s.content) === '' && !s.numMatches) ? { none: 'no matches' } : {};
   if (use.toolName === 'CronCreate') {
     const made = parseCronResult(text);
-    return made === null ? {} : { found: made.humanSchedule };
+    return made === null || /^[\d\s*/,-]+$/.test(made.humanSchedule) ? {} : { found: made.humanSchedule }; // a bare cron expression says nothing to a person
   }
   const mcp = MCP_TOOL.exec(use.toolName);
   if (mcp !== null && makesSomething(mcp[2]) && text.length < 100_000) {

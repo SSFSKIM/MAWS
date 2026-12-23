@@ -75,7 +75,6 @@
   {
     "at": "2026-11-20T10:00:00.800Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -88,6 +87,10 @@
     "id": "divider:turn:u-find-1",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],
@@ -234,11 +237,34 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "exploration",
     "id": "group:cell:toolu_find_flume",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Calibrated the copper flume"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "verb",
+        "text": "read"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "target",
+        "text": "bank.md"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran a command, read bank.md",
+    "summary": "Calibrated the copper flume, read bank.md",
     "turnId": "turn:u-find-2"
   },
   {
@@ -256,7 +282,6 @@
   {
     "at": "2026-11-20T10:00:03.600Z",
     "autoDenied": 0,
-    "caption": "Ran a command, read bank.md",
     "counts": {
       "added": 0,
       "removed": 0
@@ -269,6 +294,10 @@
     "id": "divider:turn:u-find-2",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command",
       "read bank.md"
@@ -428,7 +457,6 @@
   {
     "at": "2026-11-20T10:00:11.200Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -441,6 +469,10 @@
     "id": "divider:turn:u-find-5",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-11-20T10:00:10.800Z",
     "state": "completed",
@@ -662,11 +694,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_find_drift",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Measured the drift of every reference gauge across the northern survey array and logged it beside the hazel quarry"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "listed the logs"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 2 commands",
+    "summary": "Measured the drift of every reference gauge across the northern survey array and logged it beside the hazel quarry, listed the logs",
     "turnId": "turn:u-find-9"
   },
   {
@@ -684,7 +731,6 @@
   {
     "at": "2026-11-20T10:00:18.800Z",
     "autoDenied": 0,
-    "caption": "Ran 2 commands",
     "counts": {
       "added": 0,
       "removed": 0
@@ -697,6 +743,10 @@
     "id": "divider:turn:u-find-9",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 2 commands"
     ],

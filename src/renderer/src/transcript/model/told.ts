@@ -57,7 +57,7 @@ const record = (value: unknown): Record<string, unknown> => (typeof value === 'o
 const str = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null);
 const firstLine = (text: string) => text.trim().split(/\r?\n/, 1)[0]!.trim().replace(/(?<!\.)\.$/, '');
 const cut = (text: string, columns = 72) => (text.length > columns ? `${text.slice(0, columns - 1).trimEnd()}…` : text);
-const quoted = (text: string) => plain(`“${cut(firstLine(text))}”`);
+const quoted = (text: string) => plain(`“${cut(firstLine(text)).replaceAll('“', '‘').replaceAll('”', '’')}”`);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // A server's tool
@@ -122,7 +122,7 @@ function nativePieces(cell: Cell, input: Record<string, unknown>, form: Form): L
     case 'StopThread': {
       const listing = cell.outcome?.listing;
       const stopped = listing?.kind === 'stopped' ? (listing.name ?? nameOf(listing.target)) : str(input.target) === null ? null : nameOf(parseAddress(str(input.target)!));
-      return say(listing?.kind === 'stopped' && listing.outcome === 'retired' ? 'Retire' : 'Stop', name(stopped ?? 'a session'), ...(listing?.kind === 'stopped' && listing.outcome === 'unknown' ? [{ text: 'not confirmed', as: 'faint' as const }] : []));
+      return say(listing?.kind === 'stopped' && listing.outcome === 'retired' ? 'Retire' : 'Stop', name(stopped ?? 'a session'), ...(listing?.kind === 'stopped' && listing.outcome === 'unknown' ? [UNCONFIRMED] : []));
     }
     case 'EnterWorktree': return str(input.name) ?? str(input.path) ? say('Move to the worktree', name(baseName(str(input.name) ?? str(input.path)!))) : say('Move to a new worktree');
     case 'ExitWorktree': return say('Leave the worktree');
@@ -175,6 +175,13 @@ function shellPieces(cell: Cell, command: string, description: string | null, fo
 
 const filePieces = (verb: string, path: string, peers: readonly string[]): LinePiece[] => [{ text: verb, as: 'verb' }, SPACE, { text: shortestFileSuffix(path, peers) || path, as: 'target' }];
 
+// Whose tool it was, said after a lone call's words, is left out among several; "Used notes · tidy" says nothing else
+const UNCONFIRMED: LinePiece = { text: 'not confirmed', as: 'faint' };
+export const withoutTool = (pieces: readonly LinePiece[]): readonly LinePiece[] => {
+  const last = pieces.at(-1);
+  return last?.as === 'faint' && last.text !== UNCONFIRMED.text && pieces.at(-2)?.text === ' ' ? pieces.slice(0, -2) : pieces;
+};
+
 /** What a call's own line reads, its reason and its facts aside. `peers`: the paths its file is told apart from;
  *  `tried`: in the words it was tried in, for one that is held and so not running. */
 export function wordsOfCall(cell: Cell, peers: readonly string[] = [], tried = false): LinePiece[] {
@@ -205,7 +212,7 @@ export function wordsOfCall(cell: Cell, peers: readonly string[] = [], tried = f
     }
     case 'image': {
       const mcp = MCP_TOOL.exec(cell.toolName);
-      if (mcp) return mcpPieces(cell, mcp[1]!, mcp[2]!, { title: detail.title }, form);
+      if (mcp) return cell.label.startsWith('Used ') ? mcpPieces(cell, mcp[1]!, mcp[2]!, { title: detail.title }, form) : codePieces(cell.label);
       return detail.caption === null ? codePieces(cell.label) : filePieces(inForm(cell.toolName === 'Read' ? 'Look at' : 'Open', form), detail.caption, peers);
     }
     default: return codePieces(cell.label);

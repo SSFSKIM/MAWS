@@ -8,7 +8,7 @@ import { isWebFetch } from '@shared/engine/web-fetch'; // UX wave U3b
 import { stoppedMember } from './classify';
 import { baseName } from './copy';
 import { partiesOf } from './message';
-import { textOf, wordsOfCall } from './told';
+import { textOf, withoutTool, wordsOfCall } from './told';
 import type { Cell, ChangedLines, Row, SubagentRef, SubagentStatus } from './rows';
 
 export type CaptionKind =
@@ -122,11 +122,16 @@ function writesOf(cells: readonly Cell[]): Map<string, string> {
   return writes;
 }
 
+// A call of no kind is worded as done whatever became of it, so that the same call done and failed is one part, whose
+// mark says the failure
+const doneWords = (cell: Cell) =>
+  textOf(withoutTool(wordsOfCall({ ...cell, status: 'done', label: cell.doneLabel ?? cell.label, error: undefined, moved: undefined, away: undefined, classification: { ...cell.classification, denial: null } })));
+
 function stepOf(cell: Cell, writes: ReadonlyMap<string, string>): CaptionStep {
   const kind = kindOf(cell, writes);
   const path = kind !== null && FILE_VERB[kind] !== undefined ? pathOf(cell) : null;
   const call = cell.toolUseId ?? cell.id;
-  return { kind, key: path ?? call, words: kind === null ? lowerFirst(cell.doneLabel ?? textOf(wordsOfCall(cell))) : '', outcome: outcomeOf(cell.status), path };
+  return { kind, key: path ?? call, words: kind === null ? lowerFirst(doneWords(cell)) : '', outcome: outcomeOf(cell.status), path };
 }
 
 // A run's steps: its calls, in order; thoughts and refused calls that stand alone give none.
@@ -165,7 +170,11 @@ export function stepsOfTurn(rows: readonly Row[], restarts: ReadonlySet<string>,
       step('agent_message', row.to?.agentId ?? row.to?.taskId ?? row.id, sent(row));
     } else if (row.kind === 'agent_message' && row.direction === 'between' && row.peer?.recipient) {
       if (row.peer.started !== undefined) step('thread', row.id, sent(row));
-      else for (const party of partiesOf(row)) step(party.agent === undefined ? 'peer_message' : 'agent_message', party.agent?.taskId ?? party.address ?? party.name, party.delivery === 'failed' ? 'failed' : row.peer.result === 'failed' ? 'succeeded' : sent(row));
+      else for (const party of partiesOf(row)) {
+        // a message to several is a step for each, by its own delivery; one of a single recipient by its call's outcome
+        const outcome = row.peer.parties === undefined ? sent(row) : party.delivery === 'failed' ? 'failed' : row.peer.result === 'failed' ? 'succeeded' : sent(row);
+        step(party.agent === undefined ? 'peer_message' : 'agent_message', party.agent?.taskId ?? party.address ?? party.name, outcome);
+      }
     }
   }
   return steps;

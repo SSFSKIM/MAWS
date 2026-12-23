@@ -55,9 +55,22 @@
     "at": "2026-09-28T10:20:00.263Z",
     "id": "subagent:ad1synthagent0001",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Survey src for TODOs and List the tests",
     "status": "finished",
+    "statuses": {
+      "ad1synthagent0001": "finished",
+      "ad2synthagent0002": "finished"
+    },
+    "told": {
+      "ad1synthagent0001": {
+        "ms": 2400,
+        "said": "Two TODOs found: app.ts:12 and store.ts:40."
+      },
+      "ad2synthagent0002": {
+        "ms": 3900,
+        "said": "Five test files under src/."
+      }
+    },
     "turnId": "turn:u-agents-and-messages-002"
   },
   {
@@ -95,7 +108,6 @@
   {
     "at": "2026-09-28T10:20:00.045Z",
     "autoDenied": 0,
-    "caption": "Ran 2 agents, messaged a subagent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -108,6 +120,10 @@
     "id": "divider:turn:u-agents-and-messages-002",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 2 agents",
       "messaged a subagent"

@@ -446,7 +446,7 @@ describe('transcript store', () => {
     await store.getState().attach(KEY, pushSource(b.events).source);
     expect(sent()).toBe('Survey src: hi'); // UX wave U3 (O-12): the message line's words
     store.getState().setAgents(KEY, undefined);
-    expect(sent()).toBe('@a912e224: hi');
+    expect(sent()).toBe('a912e224: hi');
     store.getState().setAgents(KEY, lookup);
     expect(sent()).toBe('Survey src: hi');
     store.getState().detach(KEY);

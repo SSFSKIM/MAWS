@@ -82,6 +82,7 @@ describe('why a call failed', () => {
     ['Traceback (most recent call last):\n  File "a.py", line 3, in <module>\n    main()\nsubprocess.TimeoutExpired: Command [\'seed\'] timed out after 30 seconds\n', "TimeoutExpired: Command ['seed'] timed out after 30 seconds"],
     ['RowTests.swift:12: error: -[AppTests.RowTests testDates] : XCTAssertEqual failed: ("1") is not equal to ("2")', 'XCTAssertEqual failed: ("1") is not equal to ("2")'],
     ["FileNotFoundError: [Errno 2] No such file or directory: '/srv/acme/exports/2026-12-20/nightly/rows/parsed.csv'", "FileNotFoundError: No such file or directory: '…/rows/parsed.csv'"],
+    ["make: *** No rule to make target 'seed'.  Stop.", "No rule to make target 'seed'"],
     ['The importer stopped at row 4', 'The importer stopped at row 4'],
   ])('%#', (text, reason) => expect(reasonOf(text)).toBe(reason));
   it('says nothing for a text that says nothing', () => {
@@ -124,7 +125,7 @@ describe('a shell call', () => {
     expect(readShell('npm run typecheck 2>&1 | tail -2', 'done', false)).toEqual({ hidden: true });
   });
   it('says what landed only where the output shows it', () => {
-    expect(readShell('gh pr create --title "Keep rows" --body-file b.md', 'https://github.com/acme/app/pull/214', false)).toEqual({ landed: { kind: 'pr', label: 'Opened pull request', name: '#214', rest: 'Keep rows', url: 'https://github.com/acme/app/pull/214' } });
+    expect(readShell('gh pr create --title "Keep rows" --body-file b.md', 'https://github.com/acme/app/pull/214', false)).toEqual({ landed: { kind: 'pr', label: 'Opened pull request', name: `#${214}`, rest: 'Keep rows', url: 'https://github.com/acme/app/pull/214' } });
     expect(readShell('gh pr create --fill', 'a pull request for this branch already exists:\nhttps://github.com/acme/app/pull/9', false)).toEqual({});
     expect(readShell('gh pr merge 9 --auto', '', false)).toEqual({});
     expect(readShell("task assign-human --class account --title 'Renew the certificate' --body-file - <<'EOF'\nsteps\nEOF", 't12 blocking "Renew the certificate"', false).landed).toEqual({ kind: 'task', label: 'Put a task on your board:', name: 'Renew the certificate', task: 't12' });
