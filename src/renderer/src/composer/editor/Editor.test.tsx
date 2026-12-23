@@ -14,13 +14,13 @@ import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
 import { connectKeys } from '../../keymap/dispatcher';
-import { resetCatalogStore } from '../../stores/catalog';
+import { EMPTY_CATALOG, resetCatalogStore, useCatalogStore } from '../../stores/catalog';
 import { prefillComposer, resetComposerStore, useComposerStore } from '../../stores/composer';
 import { useSettings } from '../../stores/settings';
 import { useNotices } from '../../stores/notices'; // E3
 import { useTranscriptStore } from '../../stores/transcript';
 import { registerSlashWidget } from '../mentions/widgets'; // C11
-import { attachmentsOf, docOf, hardBreak, paragraph, pastedNode, textNode } from './doc';
+import { attachmentsOf, docOf, hardBreak, mentionNode, paragraph, pastedNode, textNode } from './doc';
 import { DRAFT_DELAY_MS } from './drafts';
 import { Editor, type DraftPort, type EditorHandle } from './Editor';
 import { UNAVAILABLE_TITLE } from './nodes/Pasted';
@@ -53,6 +53,41 @@ afterEach(() => {
 });
 
 const contentOf = (container: HTMLElement) => container.querySelector('[contenteditable]') as HTMLElement;
+
+it('accents just a recognized leading text command, even when the catalogue arrives after the draft', async () => {
+  const question = '/plugin:check src/a.ts /plugin:check';
+  const { port } = drafts({ doc: docOf([paragraph(textNode(question))]), attachments: [], updatedAt: '2026-09-29T00:00:00.000Z' });
+  const handle = createRef<EditorHandle>();
+  const { container } = render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={port} client={client} handle={handle} />);
+  const accent = () => Array.from(contentOf(container).querySelectorAll('[data-slash-command]'), (el) => el.textContent);
+  await waitFor(() => expect(contentOf(container).textContent).toBe(question));
+  const original = handle.current!.doc();
+  expect(accent()).toEqual([]);
+
+  const catalog = { ...EMPTY_CATALOG, launchId: 'one', revision: 1, commands: [{ name: 'plugin:check', description: 'Check', argumentHint: null, builtin: false }] };
+  act(() => useCatalogStore.getState().apply(APP, catalog));
+  expect(accent()).toEqual(['/plugin:check']);
+  expect(handle.current!.doc()).toEqual(original);
+  expect(handle.current!.serialize().content).toBe(question);
+
+  for (const text of ['/plugin:check/subdir', '/plugin:checker a', 'ask /plugin:check', 'ask\n/plugin:check']) {
+    act(() => void handle.current!.fill(text, 'replace'));
+    expect(accent()).toEqual([]);
+  }
+  const command = textNode('/plugin:check');
+  const file = mentionNode({ kind: 'file', id: 'a.ts', label: 'a.ts' });
+  act(() => handle.current!.replaceDoc(docOf([paragraph(command, file)])));
+  expect(accent()).toEqual([]);
+  const chip = pastedNode({ id: 'quoted', kind: 'text', name: 'Excerpt', lines: 1, text: 'check this' });
+  act(() => handle.current!.replaceDoc(docOf([paragraph(command, chip)])));
+  expect(handle.current!.serialize().content).toMatch(/^\/plugin:check\n\n[\s\S]*check this/);
+  expect(accent()).toEqual(['/plugin:check']);
+  act(() => void handle.current!.fill('/plugin:check\nnotes', 'replace'));
+  expect(accent()).toEqual(['/plugin:check']);
+  act(() => useCatalogStore.getState().apply(APP, { ...catalog, revision: 2, terminalOnly: ['plugin:check'] }));
+  expect(accent()).toEqual([]);
+  expect(handle.current!.serialize().content).toBe('/plugin:check\nnotes');
+});
 
 describe('the editor mounts over its draft, takes prefills and submits through the dispatcher', () => {
   it('marks only its root as the composer key sink and restores the stored draft', async () => {
@@ -683,6 +718,18 @@ describe('insertText separated', () => {
     expect(handle.current!.serialize().display).toBe(expected.trimEnd()); // the display drops the label's trailing space
   });
 
+  // What another page puts into a session's box (pull requests in the app) follows all of a draft, wherever its caret is
+  it.each([
+    ['a draft', [paragraph(textNode('First this.')), paragraph(textNode('Then that.'))], 'First this.\nThen that.\n\nabout #7\n> as written'],
+    ['an empty one', [paragraph()], 'about #7\n> as written'],
+  ])('goes to the end, apart from it, after %s', async (_, content, expected) => {
+    const handle = createRef<EditorHandle>();
+    render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={drafts({ doc: docOf(content), attachments: [], updatedAt: '2026-12-22T00:00:00.000Z' }).port} client={client} handle={handle} />);
+    await act(async () => {});
+    act(() => handle.current!.insertText('about #7\n> as written', { end: true }));
+    expect(handle.current!.serialize().display).toBe(expected);
+  });
+
   it('leaves text inserted without the option as it was (C11’s insertComposerText)', async () => {
     const handle = createRef<EditorHandle>();
     render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={drafts({ doc: docOf([paragraph(textNode('one'))]), attachments: [], updatedAt: '2026-10-13T00:00:00.000Z' }).port} client={client} handle={handle} />);
@@ -874,7 +921,7 @@ describe('the editor answers a plugin’s prompt read, fill and suggestion (R2)'
     const view = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
     await waitFor(() => expect(handle.current).not.toBeNull());
     const shown = () => contentOf(view.container).querySelector('[data-placeholder]')?.getAttribute('data-placeholder');
-    await waitFor(() => expect(shown()).toBe(''));
+    await waitFor(() => expect(shown()).toMatch(/task/i));
     view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder="Enter to send" />);
     act(() => handle.current!.refreshPlaceholder());
     await waitFor(() => expect(shown()).toBe('Enter to send'));
@@ -883,26 +930,24 @@ describe('the editor answers a plugin’s prompt read, fill and suggestion (R2)'
     await waitFor(() => expect(shown()).toBe('MODS_PROBE_SUGGEST'));
     view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder={null} />);
     act(() => handle.current!.refreshPlaceholder());
-    await waitFor(() => expect(shown()).toBe(''));
+    await waitFor(() => expect(shown()).toMatch(/task/i));
   });
 });
 
-// The word cut (C2): only an empty new chat's box says nothing; a session that has a transcript keeps "Ask a follow-up…",
-// whether or not a message of yours is in it yet (an engine's rows, a notice, a resumed history without a prompt).
-describe('the empty box’s words under the word cut', () => {
+describe('the empty box’s prompt', () => {
   afterEach(() => useTranscriptStore.setState({ entries: {} }));
   const shownIn = (container: HTMLElement) => contentOf(container).querySelector('[data-placeholder]')?.getAttribute('data-placeholder');
 
-  it('says nothing in an empty new chat, and Ask a follow-up… once the transcript has rows, a user’s or not', async () => {
+  it('invites a task in an empty new chat, and Ask a follow-up… once the transcript has rows, a user’s or not', async () => {
     const { port } = drafts(null);
     const handle = createRef<EditorHandle>();
     const view = render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
     await waitFor(() => expect(handle.current).not.toBeNull());
-    await waitFor(() => expect(shownIn(view.container)).toBe(''));
+    await waitFor(() => expect(shownIn(view.container)).toMatch(/task/i));
     act(() => useTranscriptStore.setState({ entries: { [APP]: { rows: [{ id: 'n-1', turnId: null, at: '2026-11-21T10:00:00.000Z', kind: 'notice', text: 'Resumed' }] } as never } }));
     await waitFor(() => expect(shownIn(view.container)).toBe('Ask a follow-up…')); // the history arriving redraws it, no one asks
     act(() => useTranscriptStore.setState({ entries: {} }));
-    await waitFor(() => expect(shownIn(view.container)).toBe(''));
+    await waitFor(() => expect(shownIn(view.container)).toMatch(/task/i));
     view.rerender(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} placeholder="Enter to send" suggestion="MODS_PROBE_SUGGEST" />);
     act(() => handle.current!.refreshPlaceholder());
     await waitFor(() => expect(shownIn(view.container)).toBe('MODS_PROBE_SUGGEST')); // a suggestion over the turn's words, over its own
@@ -1711,5 +1756,40 @@ describe('the handle’s focus at its frame', () => {
     handle.focus();
     expect(seen).toHaveBeenCalledTimes(1);
     expect(frames).toHaveLength(1); // the focus itself still to come
+  });
+});
+
+describe('file references in the conversation draft', () => {
+  it('appends an inspectable atom instead of replacing selected text, survives reload and removes as a unit', async () => {
+    const first = drafts({ doc: docOf([paragraph(textNode('Check this?'))]), attachments: [], updatedAt: '2026-12-21T00:00:00.000Z' });
+    const handle = createRef<EditorHandle>();
+    const mount = (port: DraftPort) => render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
+    const a = mount(first.port);
+    await act(async () => handle.current!.restored());
+    const editor = (contentOf(a.container) as HTMLElement & { editor: TiptapEditor }).editor;
+    act(() => { editor.commands.selectAll(); });
+    const text = 'File "/repo/a & b.ts" lines 1–4 (working file)';
+    act(() => expect(handle.current!.addReference('a & b.ts:1–4', text)).toBe(true));
+    expect(handle.current!.serialize().text).toContain('Check this?');
+    expect(handle.current!.serialize().text).toContain(text);
+    a.unmount();
+    const b = mount(drafts(first.saved.at(-1)!).port);
+    await act(async () => handle.current!.restored());
+    expect(handle.current!.serialize().text).toContain(text);
+    fireEvent.click(within(b.container).getByRole('button', { name: 'a & b.ts:1–4' }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove reference' }));
+    expect(handle.current!.serialize().text).toBe('Check this?');
+  });
+
+  it.each(['!make', '#keep', '/compact', '  /rename log'])('leaves a non-chat draft %s alone', async (original) => {
+    const { port } = drafts({ doc: docOf([paragraph(textNode(original))]), attachments: [], updatedAt: '2026-12-21T00:00:00.000Z' });
+    const handle = createRef<EditorHandle>();
+    render(<Editor appSessionId={APP} cwd="/repo" sessionId={null} drafts={port} client={client} handle={handle} />);
+    expect(handle.current!.addReference('test', 'body')).toBe(false);
+    await act(async () => handle.current!.restored());
+    const before = handle.current!.serialize();
+    expect(handle.current!.addReference('test', 'body')).toBe(false);
+    expect(handle.current!.serialize()).toEqual(before);
   });
 });

@@ -5,7 +5,7 @@
 import type { SessionEvent } from '@shared/graph/events';
 import type { SubagentMeta, SubagentStatusFacts } from 'desk-hub/protocol';
 import { describe, expect, it } from 'vitest';
-import { agentRows, agentTree, type TaskGraph } from '../../tools/agents/model/task-graph';
+import { agentRows, agentTree, rowSecondLine, type TaskGraph } from '../../tools/agents/model/task-graph';
 import { taskGraphOf, withEvents, withStatuses } from './task-feed';
 
 const AT = '2026-10-17T10:00:00.000Z';
@@ -51,6 +51,16 @@ describe('the status patch', () => {
       entry('c', 'completed', { status: 'completed', evidence: 'rows', outcome: { status: 'completed', raw: 'completed', at: AT } }),
     ]);
     expect(['b', 'p', 's', 'r', 'c'].map((id) => graph.tasks.get(id as never)!.evidence)).toEqual(['bridge', 'parent', 'session', undefined, undefined]);
+  });
+
+  it('lays what an agent that waits on work of its own waits on, over rows that said it completed, and takes it off again', () => {
+    const waits = [{ ...entry('a1', 'checker', { status: 'running', evidence: 'rows' }), waiting: { on: ['Run the suite', 'Read the log'] } }];
+    const reads = taskGraphOf(waits, [started('a1', 'checker'), finished('a1', 'completed')]);
+    const node = withStatuses(reads, waits).tasks.get('a1' as never)!;
+    expect(node).toMatchObject({ status: 'running', endedAt: null, waitsOn: 'Run the suite, Read the log' });
+    expect(rowSecondLine(node)).toBe('Waiting on background work · Run the suite, Read the log');
+    expect(rowSecondLine(withStatuses(reads, [{ ...waits[0]!, waiting: { on: [] } }]).tasks.get('a1' as never)!)).toBe('Waiting on background work');
+    expect(withStatuses(reads, [entry('a1', 'checker', { status: 'running', evidence: 'rows' })]).tasks.get('a1' as never)).not.toHaveProperty('waitsOn');
   });
 
   it('leaves an agent DX4 leaves unknown as unknown, under the section that says so', () => {

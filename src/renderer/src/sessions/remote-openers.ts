@@ -5,8 +5,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { useSessions, type ListedSession } from '../stores/sessions';
 
 export type RemoteLane = ListedSession['lane'];
-// P5 O7 M8: `newTab`, the resume chooser's ⌘Enter: a tab of its own rather than the current one
-export type RemoteOpener = (listed: ListedSession, how?: { newTab: boolean }) => void;
+// `here` (session tabs, 2026-12-22): its conversation as a tab of the shown space rather than its own space
+export type RemoteOpener = (listed: ListedSession, how?: { here: boolean }) => void;
 
 const openers = new Map<RemoteLane, RemoteOpener>();
 
@@ -23,10 +23,10 @@ export function remoteOpenerFor(lane: RemoteLane): RemoteOpener | null {
 }
 
 // P5 O7 M6 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M6): a session given by its address, as attention
-// names one (Needs you, ⌘⇧J, a notification click), opens through its lane's opener when it is listed and the lane has one
+// names one (a sidebar row, ⌘⇧J, a notification click), opens through its lane's opener when it is listed and the lane has one
 // registered. Whether it did; the caller opens anything else its own way. UX wave U7 (O-38, ticket 559): `how` goes to the opener,
-// so a new-tab request (a listed row's ⌘-click, middle click and Open in new tab; Needs you's) keeps the lane's retry.
-export function openListed(appSessionId: AppSessionId, how?: { newTab: boolean }): boolean {
+// so an open as a guest (a listed row's ⌘-click, middle click and Open here) keeps the lane's retry.
+export function openListed(appSessionId: AppSessionId, how?: { here: boolean }): boolean {
   const listed = useSessions.getState().listed.get(appSessionId);
   const open = listed === undefined ? null : remoteOpenerFor(listed.lane);
   if (listed === undefined || open === null) return false;

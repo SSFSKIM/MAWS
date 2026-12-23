@@ -836,7 +836,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
     await expect.poll(() => events('fs.holderChanged').length, { timeout: 500, interval: 5 }).toBe(1);
     expect(Date.now() - written).toBeLessThan(500);
     expect(events('fs.holderChanged')[0]).toMatchObject({ sessionId: S1, appSessionId: A1, holder: { kind: 'terminal', pid: process.pid }, job: null });
-    expect(fs.state().holders).toEqual([{ sessionId: S1, appSessionId: A1, holder: { kind: 'terminal', pid: process.pid } }]);
+    expect(fs.state().holders).toEqual([{ sessionId: S1, appSessionId: A1, holder: { kind: 'terminal', pid: process.pid }, held: { state: 'unknown', since: null, what: null } }]);
 
     await fixture.removeRegistryRecord(process.pid);
     await expect.poll(() => events('fs.holderChanged').length, { timeout: 500 }).toBe(2);
@@ -1172,7 +1172,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
         expect(bySession.holders).toEqual(expect.arrayContaining([row(older.pid!, await realpath(dirA)), row(newer.pid!, await realpath(dirB))]));
         expect((await fs.holdersNow({ sessionIds: null, directories: [dirA] })).holders).toEqual([row(older.pid!, await realpath(dirA))]);
         expect((await fs.holdersNow({ sessionIds: null, directories: [dirB] })).holders).toEqual([row(newer.pid!, await realpath(dirB))]);
-        expect(fs.state().holders).toEqual([{ sessionId: S1, appSessionId: null, holder: { kind: 'terminal', pid: newer.pid } }]); // the badge stays one per session
+        expect(fs.state().holders).toEqual([{ sessionId: S1, appSessionId: null, holder: { kind: 'terminal', pid: newer.pid }, held: { state: 'unknown', since: null, what: null } }]); // the badge stays one per session
       } finally {
         older.kill('SIGKILL');
         newer.kill('SIGKILL');
@@ -1221,7 +1221,7 @@ describe('filesystem state service: discovery, sidecars and holders', () => {
       await chmod(record, 0o000); // the fixture's own temp file, never the owner's store
       try {
         await expect(fs.holdersNow({ sessionIds: [S1], directories: null })).rejects.toThrow('holder registry unreadable: EACCES');
-        expect(fs.state().holders).toEqual([{ sessionId: S1, appSessionId: null, holder: { kind: 'terminal', pid: process.pid } }]);
+        expect(fs.state().holders).toEqual([{ sessionId: S1, appSessionId: null, holder: { kind: 'terminal', pid: process.pid }, held: { state: 'unknown', since: null, what: null } }]);
       } finally {
         await chmod(record, 0o644);
         errors.mockRestore();

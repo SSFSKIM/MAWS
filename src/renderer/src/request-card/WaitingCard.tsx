@@ -18,6 +18,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { headingOf } from '@shared/attention/headings';
 import { taskOfItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { boardOpenOf } from '../attention/BoardLine'; // the Task Board's B3 M3
 import { ipc } from '../ipc/client';
 import { questionOfItem } from '@shared/attention/sheet-item';
@@ -71,7 +72,7 @@ export function WaitingCard({ appSessionId }: { appSessionId: AppSessionId }) {
           return (
             <button key={item.id} type="button" className={LINE} title={item.summary} data-waiting-card-line={item.id} onClick={() => showWaiting(appSessionId, item.id)}>
               <span aria-hidden className={`shrink-0 ${TONE_CLASS[heading.tone]}`}>
-                {heading.char}
+                <AttentionSymbol char={heading.char} />
               </span>
               <span className="min-w-0 flex-1 truncate">{item.summary}</span>
               {from !== null && <span className="max-w-[40%] shrink-0 truncate text-fg-muted">from {from}</span>}
@@ -101,7 +102,7 @@ function SheetLine({ item, from, age, onChoose }: { item: AttentionItem; from: s
     <Tip content={asker === null ? item.summary : `${item.summary} ${asker}`}>
       <button type="button" className={LINE} data-waiting-card-line={item.id} onClick={onChoose}>
         <span aria-hidden className={`shrink-0 ${TONE_CLASS[heading.tone]}`}>
-          {heading.char}
+          <AttentionSymbol char={heading.char} />
         </span>
         <span className="flex h-7 min-w-0 flex-1 flex-wrap content-start gap-x-1.5 overflow-hidden">
           <span className="min-w-0 max-w-max grow basis-[20ch] truncate leading-7">{item.summary}</span>
@@ -122,7 +123,7 @@ function TaskLine({ item, age }: { item: AttentionItem; age: string }) {
   const body = (
     <>
       <span aria-hidden className={`shrink-0 ${TONE_CLASS[heading.tone]}`}>
-        {heading.char}
+        <AttentionSymbol char={heading.char} />
       </span>
       <span className="min-w-0 flex-1 truncate">{item.summary}</span>
       <span className="shrink-0 text-fg-muted tabular-nums">{age}</span>

@@ -1,19 +1,19 @@
-// P3-G (§D4.1 to §D4.4): one mark-up session at a time, over the selected panel tab's surface. Start takes the still
+// P3-G (§D4.1 to §D4.4): one mark-up session at a time, over a tab's surface. Start takes the still
 // before anything is drawn (so neither capture route sees the overlay) and freezes the surface; the overlay
 // (MarkupLayer) draws over the still; Add to chat composites and adds it to the shown session's draft (never replacing
-// it), ending the session only once the composer took it; Escape, the surface unmounting, a panel tab switch and the
-// panel collapsing discard. The page or artifact is never changed.
+// it), ending the session only once the composer took it; Escape, the surface unmounting, the tab going out of view
+// (a tab switch, the sidebar closing) discard. The page or artifact is never changed.
 import { create } from 'zustand';
 import { nameSlot } from '@shared/engine/grant'; // ticket 733a
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CapturedImage } from '@shared/markup/image';
 import { oneLine } from '../composer/editor/mention-text'; // board ticket 739
 import type { EditorHostScope } from '../panel/editor-host';
-import { selectedPanelTabId, shownSession } from '../panel/host';
-import { surfaceSession, surfaceTabs } from '../panel/surface-model';
+import { shownSession } from '../panel/host';
 import { queueComposerAttachment, useComposerStore } from '../stores/composer';
 import { pageOpen, useLayout } from '../stores/layout';
 import { toast } from '../stores/notices';
+import { mainInView, sideInView } from '../stores/spaces';
 import { compositeMarkup } from './composite';
 import type { Mark } from './drawing';
 import { coverMarkupSurface, markupSurfaceOf, onMarkupSurfaceRemoved, type MarkupSurface } from './surface';
@@ -55,16 +55,18 @@ let focusBefore: HTMLElement | null = null;
 let uncover: (() => void) | null = null; // the surface and the layers over it made live again
 let discarded = new AbortController(); // aborts when the session ends: a delivery still pending lands nothing
 
-const panelScope = (): EditorHostScope | null => {
-  const tabId = selectedPanelTabId();
-  return tabId === null ? null : { surface: 'panel', tabId };
+// The tool in view in the right sidebar, else the one in front in the main area (a tool stands in either place).
+const toolInFront = (): EditorHostScope | null => {
+  const state = useLayout.getState();
+  const tool = [...sideInView(state), ...mainInView(state)].find((tab) => tab.kind === 'tool');
+  return tool === undefined ? null : { surface: 'panel', tabId: tool.id };
 };
 
-// Mark up (the header's button, the palette's `markup.start`): the selected panel tab's surface, unless another session
-// runs, no session is shown (nothing to attach to), or the panel is hidden.
-export async function startMarkup(scope: EditorHostScope | null = panelScope()): Promise<void> {
+// Mark up (the header's button, the palette's `markup.start`): the surface of the tool in front, unless another session
+// runs, no session is shown (nothing to attach to), or the tool is not in view.
+export async function startMarkup(scope: EditorHostScope | null = toolInFront()): Promise<void> {
   if (starting || useMarkup.getState().session !== null || scope === null) return;
-  if (shownSession() === null || useLayout.getState().regions.panel.collapsed) return;
+  if (shownSession() === null || !current(scope)) return;
   starting = true;
   let taken: Taken | null;
   try {
@@ -112,11 +114,10 @@ async function takeStill(scope: EditorHostScope): Promise<Taken | null> {
   }
 }
 
-// A panel scope stays live while its slot is rendered, regardless of which of the two tools is active.
+// A tab's surface stays live while the tab is in view in its place, whichever tab is active.
 function current(scope: EditorHostScope): boolean {
   const state = useLayout.getState();
-  if (state.regions.panel.collapsed) return false;
-  return scope.surface !== 'panel' || surfaceTabs(state, surfaceSession(state)).some((tab) => tab.id === scope.tabId);
+  return [...sideInView(state), ...mainInView(state)].some((tab) => tab.id === scope.tabId);
 }
 
 function watch(scope: EditorHostScope, surface: MarkupSurface): void {

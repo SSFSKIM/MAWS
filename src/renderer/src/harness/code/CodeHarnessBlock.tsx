@@ -5,7 +5,7 @@
 // that HarnessSession's own source (key `harness:<n>`), which its constructor attached before any history was released:
 // the Transcript re-attaches that same object, and C6's replay source has an empty snapshot, so any other object (the
 // source re-keyed to 'A', as the document first planned) would start its key over with no history. Review reads the
-// turn under 'A' all the same: the receipt's hand-off opens it for the focused pane's session, and C8a attached the
+// turn under 'A' all the same: the column hands off A explicitly, and C8a attached the
 // same player under 'A'. The block loads, plays and tears down nothing: C8a's page owns the lifecycle.
 import { useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import type { TabRef } from '@shared/ipc/schema/layout';
@@ -24,7 +24,7 @@ const TRANSCRIPT_OF = fakeId('A'); // the fake session whose transcript the colu
 // session, so a row's chip would name `<machine>/harness` as its session. UX wave U6b-1 (Interfaces §F, M5's row): a file
 // opens beside a session's chat, so a chip here opens its file for A, the session whose turn Review reads.
 const columnActions: typeof codeTranscriptActions = {
-  ...codeTranscriptActions,
+  reviewChanges: (turn, path) => codeTranscriptActions.reviewChanges(turn, path, TRANSCRIPT_OF),
   openFile: (path, line, _rowSession, options) => codeTranscriptActions.openFile(path, line, TRANSCRIPT_OF, options),
 };
 

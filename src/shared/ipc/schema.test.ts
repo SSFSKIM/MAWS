@@ -86,10 +86,12 @@ import * as projects from './schema/projects'; // the project registry's M12
 import * as sheet from './schema/sheet'; // the question sheet's C3 M2
 import * as taskBoard from './schema/task-board'; // the Task Board's B3 M1
 import * as peers from './schema/peers'; // the Peers spec's M1
+import * as triage from './schema/triage'; // the attention sidebar
+import * as pulls from './schema/pulls'; // pull requests
 import * as ssh from './schema/ssh'; // board ticket 934, Add machine over SSH
 
 // One entry per namespace, checked against NAMESPACES at compile time and at run time.
-const modules = { session, engine, fs, git, pty, layout, attention, settings, files /* C8c */, plugins, marketplaces /* E8 */, voice /* E9 */, maws /* E1 */, scm /* E6 */, side /* E3 */, host /* E10 */, browser /* E4a */, mods /* P2-C */, ownerChannel /* P2-C M4 */, artifacts, spaces /* P3-A M4 */, library /* P3-L M1 */, designSystems /* P3-D */, presentations /* P3-C M6 */, connectors /* P3-H H3b */, delivery /* P4-B5 */, customization /* UX2-K */, catalog /* P4-AGG M2 */, daemon /* P5 O2 M5 */, machine /* P5 O6 M1 */, machines /* P5 O6 M3 */, org /* P5 O8 M1 */, laneA /* P5 O9 M2 */, machineSettings, clientPort /* P5 O3-D */, render /* P5 O5 M3 */, remote /* P5 O7 M2 */, browserEngine /* P5 O17 */, channel /* P5 O8 M7b */, endpoint /* P5 O8 M6b */, projects /* the project registry's M12 */, sheet /* the question sheet's C3 M2 */, taskBoard /* the Task Board's B3 M1 */, ssh /* board ticket 934 */, peers /* the Peers spec's M1 */ } satisfies Record<
+const modules = { session, engine, fs, git, pty, layout, attention, settings, files /* C8c */, plugins, marketplaces /* E8 */, voice /* E9 */, maws /* E1 */, scm /* E6 */, side /* E3 */, host /* E10 */, browser /* E4a */, mods /* P2-C */, ownerChannel /* P2-C M4 */, artifacts, spaces /* P3-A M4 */, library /* P3-L M1 */, designSystems /* P3-D */, presentations /* P3-C M6 */, connectors /* P3-H H3b */, delivery /* P4-B5 */, customization /* UX2-K */, catalog /* P4-AGG M2 */, daemon /* P5 O2 M5 */, machine /* P5 O6 M1 */, machines /* P5 O6 M3 */, org /* P5 O8 M1 */, laneA /* P5 O9 M2 */, machineSettings, clientPort /* P5 O3-D */, render /* P5 O5 M3 */, remote /* P5 O7 M2 */, browserEngine /* P5 O17 */, channel /* P5 O8 M7b */, endpoint /* P5 O8 M6b */, projects /* the project registry's M12 */, sheet /* the question sheet's C3 M2 */, taskBoard /* the Task Board's B3 M1 */, ssh /* board ticket 934 */, peers /* the Peers spec's M1 */, triage /* the attention sidebar */, pulls /* pull requests */ } satisfies Record<
   Namespace,
   { commands: object; events: object }
 >;
@@ -142,6 +144,7 @@ describe('ipc schema validates both directions', () => {
         'pty.attach': 'pty-host',
         'pty.list': 'pty-host',
         'pty.foreground': 'pty-host',
+        'pty.idle': 'pty-host',
         'pty.openLink': 'main',
       });
       expect(Object.keys(events)).toEqual(
@@ -155,7 +158,7 @@ describe('ipc schema validates both directions', () => {
       ]);
       for (const spec of Object.values(fs.commands)) expect(spec.owner).toBe('engine-host');
       expect(Object.keys(fs.events).sort()).toEqual([
-        'fs.continued' /* board 940 */, 'fs.followState', 'fs.foreignWrite' /* W7 */, 'fs.holderChanged', 'fs.scanProgress', 'fs.sessionChanged', 'fs.sessionRemoved', 'fs.subagentsChanged', 'fs.tasksChanged', 'fs.workflowChanged',
+        'fs.continued' /* board 940 */, 'fs.followState', 'fs.foreignWrite' /* W7 */, 'fs.heldChanged' /* the attention sidebar */, 'fs.holderChanged', 'fs.scanProgress', 'fs.sessionChanged', 'fs.sessionRemoved', 'fs.subagentsChanged', 'fs.tasksChanged', 'fs.workflowChanged',
       ]);
     });
 
@@ -675,6 +678,16 @@ describe('ipc schema validates both directions', () => {
     expect(layout.SidebarPeopleSchema.safeParse({ version: 1, on: [1] }).success).toBe(false);
   });
 
+  it('takes sidebar.view as a layout key, outside the panel namespace, and holds its value to its shape', () => {
+    const value = { version: 1, view: 'projects', open: ['attention', 'snoozed', 'quiet'], project: 'remote:github.com/o/r', inProject: ['completed'] };
+    expect(validateCommandInput('layout.get', { key: 'sidebar.view' }).ok).toBe(true);
+    expect(validateCommandInput('layout.set', { key: 'sidebar.view', value })).toEqual({ ok: true, value: { key: 'sidebar.view', value } });
+    expect(layout.SidebarViewSchema.safeParse(value).success).toBe(true);
+    expect(layout.SidebarViewSchema.safeParse(layout.SIDEBAR_VIEW_DEFAULT).success).toBe(true);
+    expect(layout.SidebarViewSchema.safeParse({ ...value, version: 2 }).success).toBe(false);
+    expect(layout.SidebarViewSchema.safeParse({ ...value, open: ['elsewhere'] }).success).toBe(false);
+  });
+
   // UX wave U7, O-16: the hidden sessions' layout key (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §E)
   it('takes sidebar.hidden as a layout key, outside the panel namespace, and holds its value to its shape', () => {
     const value = { version: 1, hidden: { 'machine-a/app-1': { at: '2026-11-12T10:00:00Z', armedAt: null }, 'machine-b/app-2': { at: '2026-11-12T10:00:00Z', armedAt: '2026-11-12T10:05:00Z' } } };
@@ -790,7 +803,7 @@ describe('ipc schema validates both directions', () => {
       // added since; E2's `deliverables` was too, until P3-L's cutover removed it).
       const before = ['session', 'engine', 'fs', 'git', 'pty', 'layout', 'attention', 'settings'];
       for (const name of Object.keys(owners)) expect(before, name).toContain(name.split('.')[0]);
-      expect(NAMESPACES.filter((ns) => !before.includes(ns))).toEqual(['files', 'plugins', 'marketplaces', 'voice', 'maws', 'scm', 'side', 'host', 'browser', 'mods' /* P2-C */, 'ownerChannel' /* P2-C M4 */, 'artifacts', 'spaces' /* P3-A M4 */, 'library' /* P3-L M1 */, 'designSystems' /* P3-D */, 'presentations' /* P3-C M6 */, 'connectors' /* P3-H H3b */, 'delivery' /* P4-B5 */, 'customization' /* UX2-K */, 'catalog' /* P4-AGG M2 */, 'daemon' /* P5 O2 M5 */, 'machine' /* P5 O6 M1 */, 'machines' /* P5 O6 M3 */, 'org' /* P5 O8 M1 */, 'laneA' /* P5 O9 M2 */, 'machineSettings', 'clientPort' /* P5 O3-D */, 'render' /* P5 O5 M3 */, 'remote' /* P5 O7 M2 */, 'browserEngine' /* P5 O17 */, 'channel' /* P5 O8 M7b */, 'endpoint' /* P5 O8 M6b */, 'projects' /* the project registry's M12 */, 'sheet' /* the question sheet's C3 M2 */, 'taskBoard' /* the Task Board's B3 M1 */, 'ssh' /* board ticket 934, Add machine over SSH */, 'peers' /* the Peers spec's M1 */]);
+      expect(NAMESPACES.filter((ns) => !before.includes(ns))).toEqual(['files', 'plugins', 'marketplaces', 'voice', 'maws', 'scm', 'side', 'host', 'browser', 'mods' /* P2-C */, 'ownerChannel' /* P2-C M4 */, 'artifacts', 'spaces' /* P3-A M4 */, 'library' /* P3-L M1 */, 'designSystems' /* P3-D */, 'presentations' /* P3-C M6 */, 'connectors' /* P3-H H3b */, 'delivery' /* P4-B5 */, 'customization' /* UX2-K */, 'catalog' /* P4-AGG M2 */, 'daemon' /* P5 O2 M5 */, 'machine' /* P5 O6 M1 */, 'machines' /* P5 O6 M3 */, 'org' /* P5 O8 M1 */, 'laneA' /* P5 O9 M2 */, 'machineSettings', 'clientPort' /* P5 O3-D */, 'render' /* P5 O5 M3 */, 'remote' /* P5 O7 M2 */, 'browserEngine' /* P5 O17 */, 'channel' /* P5 O8 M7b */, 'endpoint' /* P5 O8 M6b */, 'projects' /* the project registry's M12 */, 'sheet' /* the question sheet's C3 M2 */, 'taskBoard' /* the Task Board's B3 M1 */, 'ssh' /* board ticket 934, Add machine over SSH */, 'peers' /* the Peers spec's M1 */, 'triage' /* the attention sidebar */, 'pulls' /* pull requests */]);
       for (const [name, owner] of Object.entries(owners)) expect(commands[name as keyof typeof owners].owner, name).toBe(owner);
       for (const name of Object.keys(owners)) expect(Object.hasOwn(events, name), name).toBe(false);
     });

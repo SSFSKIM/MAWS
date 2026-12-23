@@ -40,6 +40,17 @@ it('archives only old safe sessions and keeps pinned, waiting, live, background-
   expect(h.host.calledWith('session.stop')).toEqual([]);
 });
 
+it('passes over a session the person snoozed and has not seen come back, by itself and by command', async () => {
+  const [snoozed, other] = [1, 2].map(() => h.index.sessions.upsertFromSummary(summary({ directory: h.work, lastRecordAt: '2026-09-01T00:00:00.000Z' })).record.appId);
+  const archiver = new InactiveArchive({ discovered: () => true, interest: () => new Set(), index: h.index, status: () => null, waiting: () => false, snoozed: (id) => id === snoozed,
+    git: async () => '', archive: (id, eligible, stillEligible) => h.service.archive(id, { onlyIfIdle: true, eligible, stillEligible }),
+    now: () => Date.parse('2026-10-24T00:00:00.000Z'),
+  });
+  await archiver.run(7, null, { automatic: true });
+  await archiver.run(7, null);
+  expect([snoozed, other].map((id) => h.index.sessions.get(id!)!.archived)).toEqual([false, true]);
+});
+
 // UC-1 (A17): a session whose one request was answered waits on nothing, so it is not held back from the sweep
 it('archives an old session whose one request was answered (delivered)', async () => {
   const old = '2026-09-01T00:00:00.000Z';

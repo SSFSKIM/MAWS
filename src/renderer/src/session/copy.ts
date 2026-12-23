@@ -5,3 +5,6 @@ export const HOLDER_NOTICE = {
   backgroundJob: 'Live as background job · read-only',
   pid: (pid: number) => `pid ${pid}`, // not drawn at rest: the line's tooltip and description
 };
+
+// A restored tab whose session is not read yet.
+export const LOADING_SESSION = 'Loading session…';

@@ -1,4 +1,4 @@
-// Files' tree at the file's left (UX wave U6b-1, docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, M3,
+// Files' tree at the file's right (UX wave U6b-1, docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, M3,
 // Interfaces §C): where the tree goes in a tab (`treePlace`, the owner's answer on card R8: the tree in the file's place),
 // and the session's one tree state, read once from `files.tree` and written 250 ms after the last act.
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,7 @@ const DELAY = 250;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const stored = (sessions: Record<string, { width: number | null; folded: boolean; expanded: string[] }>) => ({ version: 1, sessions });
 
-describe('treePlace: the tree at the file’s left, and in the file’s place when the tab is too narrow for both', () => {
+describe('treePlace: the tree at the file’s right, and in the file’s place when the tab is too narrow for both', () => {
   const W = TREE_WIDTH_DEFAULT;
   const cases: [string, Parameters<typeof treePlace>[0], TreePlace][] = [
     ['no file: the tree alone, however narrow', { holdsFile: false, tabWidth: 100, treeWidth: W, folded: false, shown: false }, 'alone'],

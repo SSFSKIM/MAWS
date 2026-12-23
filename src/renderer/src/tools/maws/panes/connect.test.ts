@@ -277,29 +277,32 @@ describe('the pane bridge, window side (E1)', () => {
 });
 
 // UX wave U7b (M6, decision 5; Interfaces §F, "Not the person's act"): what an agent shows closes neither a page nor the
-// Settings dialog, and what it brings forward is in front of the strip behind them; across an await (U6d: the browser's
+// Settings dialog, and lands in its session's space, which it does not bring forward (session tabs, 2026-12-22, Binding 6); across an await (U6d: the browser's
 // open, since the artifact's lookup left with the retired pane) the origin travels with the call, so the person's act in
 // between closes the page as usual and the late add leaves it so.
 describe('show_pane behind a page (UX wave U7b)', () => {
   const PAGE = { kind: 'projects' } as const;
+  // the session whose space is shown, and the tab in front in it
+  const shownAs = () => [useLayout.getState().shown, activeTab(useLayout.getState().main)?.id];
 
-  it('file: beside the chat of its session, which is in front of the strip, and the page and the dialog stay', async () => {
+  it('file: beside the chat of its session, whose space is not brought forward, and the page and the dialog stay', async () => {
     useLayout.getState().openDestination(PAGE);
     useLayout.getState().openSettings();
     show(fake, { appSessionId: B, pane: 'file', target: '/repo/src/b.ts', line: 1 });
     await settle();
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${B}`);
+    expect(shownAs()).toEqual([A, `session:${A}`]);
     expect(useLayout.getState().panelParams[filesOf(B)[0].id]).toMatchObject({ file: '/repo/src/b.ts', line: 1 });
     expect(useLayout.getState().destination).toEqual(PAGE);
     expect(useLayout.getState().settings).toEqual({ section: null });
   });
 
-  it('a panel pane for a session not in front brings it to the front of the strip behind the page, which stays', async () => {
+  it('a panel pane for a session not shown opens in its space, the one shown behind the page as it was, and the page stays', async () => {
     registerPanelTool(probeTool('terminal', { title: 'Terminal' }).tool);
     useLayout.getState().openDestination(PAGE);
     show(fake, { appSessionId: B });
     await settle();
-    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${B}`);
+    expect(panelOf(B)!.tabs.map((tab) => tab.toolId)).toEqual(['terminal']);
+    expect(shownAs()).toEqual([A, `session:${A}`]);
     expect(useLayout.getState().destination).toEqual(PAGE);
   });
 
@@ -313,7 +316,7 @@ describe('show_pane behind a page (UX wave U7b)', () => {
       expect(fake.pending('browser.tabs.open')).toBe(1);
       await fake.reply('browser.tabs.open', { tab: {}, reused: false, page: 'opened' });
       expect(panelOf(B)!.tabs.map((tab) => tab.toolId)).toEqual(['browser']);
-      expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${B}`);
+      expect(shownAs()).toEqual([A, `session:${A}`]);
       expect(useLayout.getState().destination).toEqual(PAGE);
     });
 

@@ -26,13 +26,14 @@ import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
-import { Icon } from '../../app/IconButton';
+import { Mark } from '../../ui/Mark';
 import { useShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { panelHost, setTitle, usePanelHost } from '../../panel/host';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/tool';
 import { sideGroups, surfaceSession } from '../../panel/surface-model';
 import { useLayout } from '../../stores/layout';
+import { mainInView } from '../../stores/spaces';
 import { countsOf, listed, SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
 import { useSessions } from '../../stores/sessions';
@@ -61,10 +62,10 @@ export interface SheetToolState {
 
 function SheetIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <rect x="3" y="2.5" width="10" height="11" rx="1.5" />
-      <path d="M5.75 6.25a1.5 1.5 0 1 1 2.1 1.4c-.4.2-.6.5-.6.9v.2M7.25 10.75v.01" />
-    </Icon>
+    <Mark className={className}>
+      <rect x="3.1" y="2.25" width="13.8" height="15.5" rx="3" />
+      <path d="M7.6 7.65a2.45 2.45 0 1 1 3.8 2.12c-.92.56-1.4.98-1.4 1.85M10 14.4h.01" strokeWidth="1.9" />
+    </Mark>
   );
 }
 
@@ -103,11 +104,12 @@ function Centered({ words }: { words: string }) {
   return <p className="m-0 flex flex-1 items-center justify-center p-6 text-center text-fg-muted">{words}</p>;
 }
 
-// Whether the tab is in view now: the side column shows this session (the scope the panel region draws, which another
-// session's in front changes while this one's groups stay saved) and the tab is the shown tab of one of its groups.
+// Whether the tab is in view now: its session's space is shown, and the tab is in front where it stands there, in the main
+// area or in a group of the side column (whose groups stay saved while another session is shown).
 function tabInView(appSessionId: AppSessionId, tabId: string): boolean {
   const layout = useLayout.getState();
   if (surfaceSession(layout) !== appSessionId) return false;
+  if (mainInView(layout).some((tab) => tab.id === tabId)) return true;
   const groups = sideGroups(layout, appSessionId);
   return !groups.hidden && (groups.upper.shown?.id === tabId || groups.lower?.shown?.id === tabId);
 }
@@ -184,7 +186,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
         {others}
         {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
             running preview are the record's they were drawn on (C9's branch review) */}
-        <SessionSheet key={sheet.session} model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} inView={inView} />
+        <SessionSheet pinNotes key={sheet.session} model={sheet.model} memory={sheet.memory} onMemory={sheet.onMemory} host={sheet.host} focus={pending} unavailable={sheet.unavailable} live={sheet.live} tooLarge={sheet.tooLarge} inView={inView} />
       </>
     );
   }

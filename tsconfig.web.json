@@ -49,9 +49,12 @@
     "test/support/grant-readers.ts", // UX wave U1c, the one-writer rule: what a sender sends, read by the grant readers
     "test/support/later-changes.ts", // UX wave U1c, the one-writer rule: what a later layer might do to a person's text
     "test/support/layout-build-f.ts", // UX wave U8b: build F's frozen reader of the side column's values
+    "test/support/layout-build-one-strip.ts", // session tabs, 2026-12-22: the build before it, over the same layout file
     "test/support/import-reports.ts",
     "test/support/machine.ts", // P5 O6 M2: the unit suites' local machine
     "test/support/memory-reader.ts",
+    "test/support/mod-colours.ts", // the raw colours a mod writes, for the suites of its drawing
+    "test/support/mod-look.ts", // mod client repair, U6: a mod's palette and scene, for the look's suites
     "test/support/optional-heap.ts",
     "test/support/panel-child-fixture.ts",
     "test/support/panel-child-tail.ts",

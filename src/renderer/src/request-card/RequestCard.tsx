@@ -29,10 +29,12 @@
 // the bridge's dismissal, which no key sends) and a double-click that picks a single choice and goes on.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type MouseEvent, type PointerEvent, type RefObject } from 'react';
 import { ATTENTION_HEADINGS, headingOf, type AttentionTone } from '@shared/attention/headings';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { SessionEvent } from '@shared/graph/events';
 import { engineQuestionsOf, nativeQuestionsOf } from '@shared/engine/surface-rows';
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { SurfaceRow } from '../engine-surface/SurfaceRow';
 import { useNow } from '../app/use-now';
 import { ipc } from '../ipc/client';
@@ -78,6 +80,7 @@ import { markRead } from '../owner/report/answering';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // ticket 627
 import { ESSENTIAL } from '../owner/report/copy';
 import { Tip } from '../ui/tip'; // board ticket 815
+import { OwnPart } from '../ui/own-look'; // mod client repair, U6
 // P2-C end
 
 export type { Placement } from './variants/types';
@@ -256,7 +259,7 @@ function RequestCardFor(props: RequestCardProps) {
       appSessionId={item.appSessionId}
       component="AskUserQuestion"
       instanceId={request.toolUseId}
-      props={{ tool: 'AskUserQuestion', questions: engineQuestionsOf(request.questions) }}
+      props={{ tool: 'AskUserQuestion', tool_use_id: request.toolUseId, questions: engineQuestionsOf(request.questions) }}
       enabled={waits(item)}
     >
       {(rewritten, { concealed }) => native({ ...request, questions: nativeQuestionsOf(rewritten.questions)! }, concealed)}
@@ -384,7 +387,9 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
   // P2-C start (2026-10-10; M6): a question an agent left or a must-read opens at its mark in the report, and a must-read
   // offers Mark read; neither is answered here (the card in the session answers a question)
   const anchor = ownerAnchorOf(item);
-  const openSession = () => (anchor !== null ? openAnchor(item.appSessionId, anchor, (id) => useLayout.getState().openSession(id)) : useLayout.getState().openSession(item.appSessionId));
+  // a visit for what waits: the chat is uncovered where it stands
+  const visit = (id: AppSessionId) => useLayout.getState().goToChat(id);
+  const openSession = () => (anchor !== null ? openAnchor(item.appSessionId, anchor, visit) : visit(item.appSessionId));
   // P2-C end
   const variant = { item, placement, busy: busy || concealed, submit, bindKeys, capability };
   const settled = sent ? null : race.settled; // M6: a settlement after our own delivered answer is ours: nothing to say
@@ -454,12 +459,12 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
   // the transcript's end the end's frame is its box.
   const questionCard = placement === 'inline' && region !== 'end' && request?.kind === 'question.requested' ? 'max-w-[480px] rounded-lg border border-border bg-bg-raised p-3' : '';
   return (
-    <div ref={rootRef} data-request-card={item.id} aria-busy={busy} {...named} className={`flex flex-col gap-3 text-fg ${placement === 'docked' || placement === 'inline' ? 'text-ui' : 'text-ui-sm'} ${questionCard}`}>
+    <OwnPart ref={rootRef} data-request-card={item.id} aria-busy={busy} {...named} className={`flex flex-col gap-3 text-fg ${placement === 'docked' || placement === 'inline' ? 'text-ui' : 'text-ui-sm'} ${questionCard}`}>
       {firstLine !== null && (
         <div className="flex flex-col gap-1">
           <h3 className="m-0 flex items-baseline gap-1.5 text-ui font-semibold">
             <span aria-hidden className={TONE[heading.tone]}>
-              {heading.char}
+              <AttentionSymbol char={heading.char} />
             </span>
             <span>{firstLine}</span>
             {from !== null && <span className="font-normal text-fg-muted"> · from {from}</span>}
@@ -469,7 +474,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
       )}
       {firstLine === null && !rowHeader && (
         <div className={`flex items-center gap-1.5 ${TONE[heading.tone]}`}>
-          <span aria-hidden>{heading.char}</span>
+          <AttentionSymbol char={heading.char} />
           <span>{heading.text}</span>
           {from !== null && <span className="text-fg-muted">from {from}</span>}
         </div>
@@ -545,7 +550,7 @@ function NativeRequestCard({ item, request, placement, onAnswered, loading, unre
           )}
         </Controls>
       )}
-    </div>
+    </OwnPart>
   );
 }
 

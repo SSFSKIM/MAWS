@@ -31,6 +31,9 @@ import { useMachines } from '../../stores/machines';
 import { enrollRefusal, useOrgEnroll } from '../../stores/org-enroll';
 import { QuietSpinner } from '../../ui/spinner';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../ui/tip';
+import { ChevronDownIcon } from '../../app/IconButton';
+import { MachineIcon } from './ScopeIcons';
+import { useOpenWhileShown } from './draft-shown';
 import { CHIP, NOTE } from './chip-style';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
 const sessionsStore = readable(useSessions); // perf-under-load M7: read while shown (`useWhileShown`)
@@ -78,7 +81,7 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
   const chosen = useSpawnTarget(appSessionId, projectKey);
   const registry = useWhileShown(sessionsStore, (s) => s.unstarted.get(appSessionId)?.registry ?? null); // the project registry's M11
   const of = tabProject(projectId, registry);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useOpenWhileShown();
   const [sub, setSub] = useState(false);
   const chip = useRef<HTMLButtonElement>(null);
   const subTrigger = useRef<HTMLDivElement>(null);
@@ -135,8 +138,9 @@ export function MachineMenu({ appSessionId, projectId, projectKey, disabled }: {
       {/* board ticket 815: greyed, it keeps Tab and says why; else what it chooses, a tooltip focus opens */}
       <Tip content={disabled ?? MACHINE_WORDS.title} description={disabled ?? MACHINE_WORDS.title} {...unavailableClickProps(disabled)}>
         <DropdownMenu.Trigger ref={chip} aria-label={`Machine ${label}`} className={`${CHIP} ${UNAVAILABLE_LOOK} ${chosen ? 'text-fg' : ''}`}>
+          <MachineIcon />
           <span className="truncate">{label}</span>
-          <span aria-hidden className="shrink-0 text-fg-faint">⌄</span>
+          <ChevronDownIcon className="size-3.5 text-fg-muted" />
         </DropdownMenu.Trigger>
       </Tip>
       <DropdownMenu.Portal>

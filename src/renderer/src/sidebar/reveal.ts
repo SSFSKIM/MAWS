@@ -1,7 +1,7 @@
 // Revealing a project in the sidebar from outside it (the ⌘K palette's project entries; the title bar's chip, which
-// revealed by row, left with the word cut's W4). This shows the sidebar and expands the project's row in place
-// (persisted, W11), then tells the mounted sidebar, which clears its search (it could hide the row), shows every project
-// (the row may be folded under "Show more") and scrolls the row into view and focuses it. A reveal made while no sidebar
+// revealed by row, left with the word cut's W4). This shows the sidebar on its Projects view with that project open, then
+// tells the mounted sidebar, which clears its search (it could hide the row), shows every project (the row may be folded
+// under "Show more") and scrolls the row into view and focuses it. A reveal made while no sidebar
 // body is mounted (it still shows its skeleton) waits for the body to register; only the latest one is kept.
 import { createStore } from 'zustand/vanilla';
 import type { ProjectId } from '@shared/graph/ids';
@@ -10,6 +10,7 @@ import { ipc } from '../ipc/client';
 import { toast } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { useLayout } from '../stores/layout';
+import { useSidebarView } from './view';
 import { machineOf } from '@shared/machine/address';
 import { selectOrgIndex, type RowKey } from '../stores/org-projects';
 
@@ -56,10 +57,9 @@ function revealVisibleProject(projectId: ProjectId): void {
   const sessions = useSessions.getState();
   const project = sessions.projects.get(projectId);
   const key = project ? selectOrgIndex(sessions, ipc.localMachine).keyOf(project) : projectId; // the project registry: its row's key
-  useLayout.getState().setSidebar(({ expandedProjects }) => ({
-    collapsed: false,
-    expandedProjects: expandedProjects.includes(key) ? expandedProjects : [...expandedProjects, key],
-  }));
+  useLayout.getState().setSidebar({ collapsed: false });
+  useSidebarView.getState().show('projects');
+  useSidebarView.getState().openProject(key);
   if (revealer) revealer(key);
   else projectReveal.setState({ pending: key });
 }

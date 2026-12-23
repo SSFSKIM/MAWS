@@ -13,8 +13,8 @@
 //      dialog, InlineEdit's confirm, the resume picker);
 //   3. anything else but the app root, Radix's focus guards and inert elements: the intersection rule (the composer's
 //      `@` and `/` popups, which tiptap mounts into body with no Radix marker; a Dialog's overlay).
-// A second observer watches the toast viewport's toasts (inside the shell, at the window's bottom right, where a panel
-// pane sits) under the intersection rule. The viewport unmounts while toasts are held and remounts as a new element,
+// A second observer watches the toast viewport's toasts (inside the shell, under the toolbar at the window's middle, where
+// a page in the main area sits) under the intersection rule. The viewport unmounts while toasts are held and remounts as a new element,
 // which no observer here sees: `refresh` finds it again, and a layer whose element left the document is forgotten.
 export interface PaneRect {
   x: number;

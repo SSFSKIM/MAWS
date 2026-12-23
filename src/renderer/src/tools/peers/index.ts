@@ -3,8 +3,8 @@
 import { registerPanelTool } from '../../panel/host';
 import { peersTool } from './PeersTool';
 
-export { peersTool, PeersHandle, PEERS_TOOL_ID, type PeersParams } from './PeersTool';
-export { usePeers } from './store';
+export { peersTool, PeersHandle, type PeersParams } from './PeersTool';
+export { PEERS_TOOL_ID, usePeers } from './store';
 
 // The registration's disposer is dropped, as the agent tools' are: it closes the tool's tabs, which StrictMode's effect
 // replay would do on every mount (ruling O2). A second call is taken as a replacement.

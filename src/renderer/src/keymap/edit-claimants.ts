@@ -17,6 +17,7 @@ export interface EditClaimant {
 }
 
 const claimants: EditClaimant[] = [];
+let windows: EditClaimant | null = null; // the window's own acts, asked after every editor
 
 /** Registers a claimant until the returned disposer runs (an editor's lifetime, or while it takes edits). */
 export function registerEditClaimant(claimant: EditClaimant): () => void {
@@ -27,10 +28,18 @@ export function registerEditClaimant(claimant: EditClaimant): () => void {
   };
 }
 
+/** The window's own undo (the acts on sessions), for an op no editor claims, until the returned disposer runs. */
+export function registerWindowUndo(claimant: EditClaimant): () => void {
+  windows = claimant;
+  return () => {
+    if (windows === claimant) windows = null;
+  };
+}
+
 /** Answers an Edit menu op in this page: a claimant's, else main's native command. */
 export function runEdit(op: EditOp, client: MawsBridge = ipc, doc: Document = document): void {
   const active = doc.activeElement;
-  const claimant = active === null ? undefined : claimants.find((c) => c.claims(active));
+  const claimant = active === null ? undefined : [...claimants, ...(windows === null ? [] : [windows])].find((c) => c.claims(active));
   if (claimant) {
     try {
       claimant[op]();

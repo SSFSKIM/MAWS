@@ -34,6 +34,7 @@ describe('pty schema validates and rejects', () => {
       'pty.attach': 'pty-host',
       'pty.list': 'pty-host',
       'pty.foreground': 'pty-host',
+      'pty.idle': 'pty-host',
       'pty.openLink': 'main',
       'pty.recaptureEnv': 'pty-host', // P5 O2 M4: main-only
       'pty.listFor': 'pty-host', // P5 O7 M3
@@ -93,6 +94,8 @@ describe('pty schema validates and rejects', () => {
     expect(validateCommandInput('pty.checkpoint', { ptyId: 'p1', offset: 0 }).ok).toBe(false);
     expect(validateCommandOutput('pty.foreground', { process: 'sleep', busy: true }).ok).toBe(true);
     expect(validateCommandOutput('pty.foreground', { process: null, busy: false }).ok).toBe(true);
+    expect(validateCommandOutput('pty.idle', { idle: true }).ok).toBe(true);
+    expect(validateCommandOutput('pty.idle', {}).ok).toBe(false);
   });
 
   it('answers attach with the info, the checkpoint, the replay bytes and the offsets', () => {

@@ -9,7 +9,7 @@ import type { StoreApi } from 'zustand/vanilla';
 import type { TabRef } from '@shared/ipc/schema/layout';
 import { useWorkingFolder } from '../../../sessions/working-folder';
 import { useLayout } from '../../../stores/layout';
-import { allTabs } from '../../../stores/layout-model';
+import { heldTabs } from '../../../stores/spaces';
 import { REVIEW_COPY } from '../copy';
 import { parseRef } from './review-model';
 import { useReview } from './review-store';
@@ -24,7 +24,7 @@ const views = new Map<string, StoreApi<ReviewUi>>();
 let following: (() => void) | null = null;
 
 function prune(): void {
-  const open = new Set(allTabs(useLayout.getState().main).map((t) => t.id)); // W12: every project's tab set
+  const open = new Set(heldTabs(useLayout.getState()).map(({ tab }) => tab.id)); // in every space, in either place, shown or not
   for (const [id, view] of views) {
     if (open.has(id)) continue;
     views.delete(id);
@@ -47,7 +47,7 @@ const fromRef = (ref: Ref, directory: string): Partial<ReviewUi> => ({
 
 function viewOf(tab: DiffTabRef, ref: Ref, directory: string): StoreApi<ReviewUi> {
   following ??= useLayout.subscribe((state, prev) => {
-    if (state.main !== prev.main) prune();
+    if (state.main !== prev.main || state.spaces !== prev.spaces || state.panelBySession !== prev.panelBySession || state.panelHome !== prev.panelHome) prune();
   });
   let view = views.get(tab.id);
   if (!view) {

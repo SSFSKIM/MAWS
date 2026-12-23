@@ -7,7 +7,7 @@
 // its own (the list is a TanStack query whose observer is the body, invalidated app-wide on `fs.tasksChanged`).
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
-import { Icon } from '../../../app/IconButton';
+import { Mark } from '../../../ui/Mark';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
 import { ChecklistBody, useChecklist } from '../checklist/TaskChecklist';
 import { BareCount } from '../../../ui/count';
@@ -148,9 +148,9 @@ function TaskList({ handle, snapshot, own, ctx }: { handle: TasksHandle; snapsho
 
 export function TasksIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <path d="M2.5 4.5l1.2 1.2 2-2.2M2.5 10.5l1.2 1.2 2-2.2M8 4.5h5.5M8 10.5h5.5" />
-    </Icon>
+    <Mark className={className}>
+      <path d="m2.25 5.4 2.05 2.05L7.55 3.8m2.9 1.85h7.1M2.25 13.8l2.05 2.05 3.25-3.65m2.9 1.85h7.1" strokeWidth="1.8" />
+    </Mark>
   );
 }
 

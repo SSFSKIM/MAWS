@@ -50,6 +50,7 @@ import {
 } from './finder';
 import { fileKey, fileOfTab } from './tabs';
 import { resetTreeState, treeOf, useTreeState } from './tree-state';
+import { showing } from '../../../test-support/spaces';
 
 const offs: (() => void)[] = [];
 const filesOf = (id: typeof A) => (panelOf(id)?.tabs ?? []).filter((tab) => tab.toolId === 'files');
@@ -75,10 +76,10 @@ afterEach(() => {
 describe('canGoToFile (decision 11; R5)', () => {
   it('holds with a session for the side column and neither the Settings dialog nor the Overview open; a page open does not stop it', () => {
     expect(canGoToFile(useLayout.getState())).toBe(true); // the panel stores' reset shows session A
-    act(() => useLayout.setState({ main: LAYOUT_DEFAULTS.main }));
+    act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) }));
     expect(surfaceSession(useLayout.getState())).toBeNull();
     expect(canGoToFile(useLayout.getState())).toBe(false);
-    act(() => useLayout.setState({ main: mainShowing(A) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(A)) }));
     act(() => useLayout.getState().openSettings());
     expect(canGoToFile(useLayout.getState())).toBe(false);
     act(() => useLayout.getState().closeSettings());
@@ -95,9 +96,9 @@ describe('files.goToFile (connectGoToFile)', () => {
 
   it('is registered exactly while canGoToFile holds, following the layout store', () => {
     expect(isActionEnabled('files.goToFile')).toBe(true);
-    act(() => useLayout.setState({ main: LAYOUT_DEFAULTS.main }));
+    act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) }));
     expect(isActionEnabled('files.goToFile')).toBe(false);
-    act(() => useLayout.setState({ main: mainShowing(A) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(A)) }));
     expect(isActionEnabled('files.goToFile')).toBe(true);
     act(() => useLayout.getState().openSettings());
     expect(isActionEnabled('files.goToFile')).toBe(false);

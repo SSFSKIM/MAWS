@@ -56,7 +56,7 @@ describe('a spawn on another machine', () => {
     useLayout.getState().openTab({ kind: 'session', appSessionId: LOCAL_TAB });
     opened();
   });
-  afterEach(() => useLayout.getState().closeTab(tabId({ kind: 'session', appSessionId: NEW })));
+  afterEach(() => [NEW, LOCAL_TAB].forEach((id) => useLayout.getState().dropSession(id)));
 
   const spawnOf = (doc = docOf([paragraph(textNode('fix the build'))]), over: Partial<Parameters<typeof spawnOnMachine>[0]> = {}) => {
     const fake = fakeClient({ 'session.spawn': ok, 'session.intent.discard': { leftover: null } });
@@ -112,6 +112,19 @@ describe('a spawn on another machine', () => {
     const { fake, run } = spawnOf(undefined, { intent: { model: null, effort: null, location: { kind: 'newWorktree', repoRoot: '/work/app', name: 'app-1a2b', branch: { kind: 'new', name: 'worktree-app-1a2b', base: 'HEAD' } } } });
     await run;
     expect(fake.invoked('session.spawn')).toEqual([{ checkout: '/srv/app', permission_mode: 'acceptEdits', worktree: 'app-1a2b', brief: 'fix the build' }]);
+  });
+
+  it('takes the chat’s whole space along, its chat where it stands, and brings nothing forward', async () => {
+    const other = addressOf(TEST_MACHINE, 'other-1' as AppSessionId);
+    const layout = () => useLayout.getState();
+    layout().placeTab(LOCAL_TAB, { id: 't1', kind: 'tool', toolId: 'terminal', pinned: false }, { place: 'main' }, true);
+    layout().moveTo(tabId({ kind: 'session', appSessionId: LOCAL_TAB }), { place: 'side' });
+    layout().openSession(other);
+    await expect(spawnOf().run).resolves.toEqual({ started: true });
+    expect([layout().shown, layout().recent]).toEqual([other, [other, NEW]]);
+    expect(layout().panelTabsOf(NEW).map((tab) => tab.id)).toEqual([tabId({ kind: 'session', appSessionId: NEW })]);
+    expect(layout().spaces.get(NEW)?.main.panes[0].tabs.map((tab) => tab.id)).toEqual(['t1']);
+    layout().dropSession(other);
   });
 
   it('with attachments sends no brief, moves the tab, and hands the whole document to the new session’s composer to upload and send once', async () => {

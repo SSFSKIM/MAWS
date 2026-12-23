@@ -67,6 +67,9 @@ test('the outline lists the questions, follows a draft, leads to a card and mark
   await expect(outline(page).getByText('8 questions', { exact: true })).toBeVisible();
   await expect(outline(page).getByRole('button')).toHaveCount(8); // no control but its lines
 
+  // the mark rests on the first card at the column's top before anything moves the column (a click on a lower card's option may scroll it)
+  await expect(lines(page).nth(0)).toHaveAttribute('aria-current', 'true');
+
   // a draft made on a card is its line's receipt, with no reload
   await expect(lines(page).nth(1)).toContainText('Which way should part 2 go?');
   await page.locator('[data-sheet-question="q2"]').getByRole('radio', { name: 'Way 2b' }).click();
@@ -74,7 +77,6 @@ test('the outline lists the questions, follows a draft, leads to a card and mark
   await expect(outline(page).getByText('8 questions · 1 drafted')).toBeVisible();
 
   // choosing the seventh brings its card into the window with the keyboard on it, and the mark follows the column
-  await expect(lines(page).nth(0)).toHaveAttribute('aria-current', 'true');
   await lines(page).nth(6).click();
   const seventh = page.locator('[data-sheet-question="q7"]');
   await expect(seventh).toBeFocused();

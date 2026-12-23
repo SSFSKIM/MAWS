@@ -13,7 +13,7 @@ import type { AccountUsage, UsageSnapshot } from '@shared/usage/types';
 import { ipc } from '../ipc/client';
 import { createFreshness } from './freshness';
 import { useLayout } from './layout';
-import { allTabs } from './layout-model';
+import { openSessions } from './spaces-stored';
 import { useSessions } from './sessions';
 import { machineOf } from '@shared/machine/address';
 import { throughClaudeUsage } from '../gateway/observed-route'; // P5 O7 M9
@@ -158,6 +158,8 @@ export function useSessionWindows(record: SessionRecord, status: EngineSessionSt
 }
 
 export const MAX_ASKED_SESSIONS = 64; // settings.usage's bound
+// What of the layout says which sessions are open.
+const OPEN_FROM = ['shown', 'main', 'recent', 'panelHome', 'panelBySession', 'panelPinned'] as const;
 
 export interface UsageStores {
   usage: typeof useUsage;
@@ -166,7 +168,7 @@ export interface UsageStores {
 }
 
 // Keeps the usage store live, app-wide: subscribes to `settings.usageChanged` first, then asks `settings.usage` for
-// the engine ids of every open session tab (at most 64), and asks again whenever those ids change and after every
+// the engine ids of every open session (at most 64), and asks again whenever those ids change and after every
 // event, so the pins always answer for the tabs on screen whoever asked main last. A reply an event overtook is dropped.
 export function connectUsage(client: MawsBridge = ipc, stores: UsageStores = { usage: useUsage, sessions: useSessions, layout: useLayout }): () => void {
   const freshness = createFreshness();
@@ -174,9 +176,9 @@ export function connectUsage(client: MawsBridge = ipc, stores: UsageStores = { u
   const openEngineIds = () => {
     const records = stores.sessions.getState().records;
     const ids = new Set<string>();
-    for (const tab of allTabs(stores.layout.getState().main)) { // W12: every project's tab set
+    for (const session of openSessions(stores.layout.getState())) { // the shown space's in either place, and the ones shown last (Binding 9)
       // P5 O6 M4: this machine's sessions only, whose account pins this machine's main holds (another's: O3)
-      const record = tab.kind === 'session' && machineOf(tab.appSessionId) === client.localMachine ? records.get(tab.appSessionId) : undefined;
+      const record = machineOf(session) === client.localMachine ? records.get(session) : undefined;
       if (record?.engineSessionId) ids.add(record.engineSessionId);
       for (const earlier of record?.continuedFrom ?? []) ids.add(earlier); // board 940: a pin made before the move
     }
@@ -203,7 +205,7 @@ export function connectUsage(client: MawsBridge = ipc, stores: UsageStores = { u
     ask();
   });
   ask();
-  const offLayout = stores.layout.subscribe((state, before) => state.main !== before.main && askIfChanged());
+  const offLayout = stores.layout.subscribe((state, before) => OPEN_FROM.some((key) => state[key] !== before[key]) && askIfChanged());
   const offSessions = stores.sessions.subscribe((state, before) => state.records !== before.records && askIfChanged());
   return () => {
     off();

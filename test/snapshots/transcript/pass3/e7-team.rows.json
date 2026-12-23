@@ -21,6 +21,17 @@
     "turnId": "turn:22be2241-f79e-4248-a05b-7553331810d5"
   },
   {
+    "at": "2026-10-06T10:59:46.250Z",
+    "durationMs": 3969,
+    "id": "think:msg_011CfksEkBWdaC1hUYDJDveh:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "52eb3616-a20c-4879-ae48-435c97fc6ec8",
+    "recordedMs": 3969,
+    "text": "",
+    "turnId": "turn:22be2241-f79e-4248-a05b-7553331810d5"
+  },
+  {
     "agents": [
       {
         "agentId": "a1ba7eb1ffe9f0ffa",

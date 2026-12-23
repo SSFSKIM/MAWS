@@ -1,28 +1,15 @@
-// One project in Codex's flat tree (§5.1 as amended 2026-10-01, W11, I4 and I8): a 36px disclosure row (Codex's is 30px;
-// the owner asked for a little taller) with a folder that opens while expanded and no chevron, the name, the waiting (◐,
-// warning) and working (●, accent) counts while collapsed, and its actions on hover in their place (Codex's hover swaps
-// the collapsed status for its actions: readable/chatgpt-26.928.40906/renderer/app/app-initial-27bc4044d9e8.js:543909-
-// 543917 for the folders, :544150 and :466180 for the swap). A click, Enter or Space expands it in place with the shared
-// disclosure motion (`ui/disclosure.tsx`, Codex's group motion at :377892-377927), no slide. Expanded, its sessions in
-// one flat list of 30px rows (pinned first, worktree sessions marked by their ⎇ branch), their titles under the
-// project's name as Codex's leading slot sets them (:437865-437867), at most five, then "Show more" to eight; a gap
-// after the group (Codex's `pb-2`, :377821). A project's hover card is `ProjectHoverCard.tsx` (I6). The pre-W5 group
-// (`ProjectGroup.tsx` at 6d50bf26^) is the template. P5 O6 M5 (P5 Decision Log 28): a row is an org project's, its
-// sessions from every machine, and it names no machine (T4); its actions act on its checkout (`entry.project`), and New
-// chat only on this machine's (another machine's is O7's picker). Each machine's own row (T3: its name, after the
-// projects) is the same row without hover actions or a card, with a context menu for its archived sessions. A row whose
-// machines are all offline greys (T2). P5 O8 M2: other machines' listed sessions sit among its sessions (`ListedRow.tsx`).
-// P5 O8 M5 (Q3): its People toggle (the first hover action, and its menu's checked item; a machine's row has the menu
-// alone) draws other people's sessions among them; while it is off, "+N others", faint, counts those it leaves out. The
-// toggle is offered only where it can act, with others to show or while it is on (`data-people` tells the menu), so a
-// row with neither (every row of a person with no org) is as it was before M5.
-// The project registry (docs/doperpowers/plans/2026-11-10-project-registry.md, Interfaces §J.3): a row whose folders are
-// on another machine names its machines after its name (` · `, this Mac's first; a row on this Mac alone, and every row
-// signed out, still names none, T4), faint, giving way to the hover actions as the counts do; a row of a project you see only through its
-// sessions has no actions and no card, and its menu is `registry:<id>`'s.
-// UX wave U7, O-16 (docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, Interfaces §D): after
-// "Show more", "Hidden · N" with its chevron, while any of its sessions is hidden; open, its hidden sessions follow it as
-// ordinary rows one level deeper, each indented one step, so they read as its contents.
+// A project in the sidebar's Projects view and in its search. It is a disclosure whose folder is also the hint for the
+// chevron on hover; how many of its sessions need the person and how many run stand at its end, and give way to its quick
+// actions on hover or keyboard focus. One project is open at a time: what needs attention and what is in work first, then
+// its snoozed and completed sessions, each folded (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The
+// sidebar"). Search results are already open and stay open.
+//
+// A row is an org project's, its sessions from every machine (P5 O6 M5); its actions act on its checkout
+// (`entry.project`), and New chat on this machine's, or on one of a registry project's locations elsewhere. Each
+// machine's own row, after the projects, holds its sessions of no project, this one's named "No project"; it has a
+// context menu and no hover actions or card. A row whose machines are all offline greys. Its People toggle (P5 O8 M5) is
+// offered where it can act; while it is off, "+N others" counts what it leaves out. A row whose folders are on another
+// machine names its machines, and one of a project seen only through its sessions has no actions and no card.
 import { useState } from 'react';
 import type { ProjectId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
@@ -30,13 +17,15 @@ import { MACHINE_OFFLINE, selectShownOffline, usePhaseClock } from '../app/machi
 import { ipc } from '../ipc/client';
 import { useMachines } from '../stores/machines';
 import { usePeople } from '../stores/people'; // P5 O8 M5
-import { ChevronDownIcon, FolderIcon, Icon, PlusIcon, SearchIcon } from '../app/IconButton';
+import { Mark } from '../ui/Mark';
+import { ChevronDownIcon, FolderOpenIcon, FolderIcon, Icon, PlusIcon, SearchIcon } from '../app/IconButton';
 import { newChat, useSessionCreatorRegistered } from '../keymap/actions-runtime';
 import { DisclosureBody } from '../ui/disclosure';
 import { NamedGlyph } from '../ui/glyph';
-import { WAITING_TONE_CLASS } from '../attention/derive'; // the question sheet's C3 look wave (L5)
-import { isListedRow, type ProjectEntry, type ProjectKey, type SidebarTreeRow } from './derive';
-import { ListedRow } from './ListedRow'; // P5 O8 M2
+import { WAITING_TONE_CLASS, type WaitingTone } from '../attention/derive'; // the question sheet's C3 look wave (L5)
+import { PLACE_WORDS, QUIET_WORDS } from '../triage/copy';
+import type { ProjectLists, RowAt } from './arrange';
+import type { ProjectEntry, ProjectKey } from './derive';
 import { focusVisible } from './HoverCard';
 import { ProjectHoverCard } from './ProjectHoverCard';
 import { machinesWords } from './locations'; // the project registry
@@ -45,46 +34,46 @@ import type { RegistryProject } from '../stores/registry'; // the project regist
 import { useLocationView } from './location-view'; // the project registry
 import { runProjectAction, useProjectActionEnabled } from './project-actions';
 import { openResumeChooser } from '../resume/host'; // P2-D
-import { SessionRow } from './SessionRow';
-import { HIDDEN } from './copy'; // UX wave U7, O-16
-import { hiddenNodeId, moreNodeId, projectNodeId, useTree } from './tree';
+import { SIDEBAR } from './copy';
+import { Heading, RowList, SHOW_MORE, WordRow } from './RowList';
+import { foldNodeId, moreNodeId, projectNodeId, useTree, useTreeMark } from './tree';
+import type { ProjectFold } from './view';
+
+/** How many of its sessions need the person and how many run, yours alone. */
+export interface Rollup { waiting: number; working: number; tone: WaitingTone }
 
 export interface ProjectRowProps {
   entry: ProjectEntry;
+  rollup: Rollup;
   open: boolean;
-  sessions: SidebarTreeRow[]; // the rows shown while open (ordered, capped by trees, E3's nested under their parent; P5 O8 M2's listed rows among them); empty while closed
-  matchCount?: number;
-  more: number; // how many more "Show more" reveals; 0: no Show more row
-  hidden?: HiddenRows; // UX wave U7, O-16: its hidden sessions; none while closed or searching
+  lists: ProjectLists | null; // the open project's rows
+  folds: ReadonlySet<ProjectFold>; // which of its folded lists are open
+  dropping?: boolean; // a session of it is being dragged: its empty lists show, to be dropped on
+  found?: readonly RowAt[]; // a search's matches, in place of the lists
   onToggle(key: ProjectKey): void;
-  onShowMore(key: ProjectKey): void;
-  onToggleHidden?(key: ProjectKey): void;
+  onToggleFold(id: string): void;
+  onMore(id: string): void;
 }
 
-// UX wave U7, O-16: a project's Hidden row and, while it is open, the rows under it (nested among themselves by lineage).
-export interface HiddenRows {
-  count: number; // 0: no Hidden row
-  open: boolean;
-  rows: SidebarTreeRow[]; // empty while closed
-}
-const NO_HIDDEN: HiddenRows = { count: 0, open: false, rows: [] };
-
-export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, matchCount, onToggle, onShowMore, onToggleHidden }: ProjectRowProps) {
-  const { key, project, name, rollup } = entry;
+export function ProjectRow({ entry, rollup, open, lists, folds, dropping = false, found, onToggle, onToggleFold, onMore }: ProjectRowProps) {
+  const { key, project, name } = entry;
   const people = usePeople((s) => (s.on.has(key) || entry.others > 0 ? s.on.has(key) : null)); // null: no toggle offered
   const now = usePhaseClock(); // the UX wave, U9 (O-39): greyed only in the offline and removed phases
   const offline = useMachines((s) => {
-    const machines = entry.machine !== null ? [entry.machine] : entry.org.checkouts.map((c) => c.machine);
+    const folders = entry.org.checkouts.map((c) => c.machine);
+    const machines = entry.machine !== null ? [entry.machine] : folders.length === 0 && project !== null ? [machineOf(project.id)] : folders; // one nobody added has no checkout
     return machines.length > 0 && machines.every((m) => selectShownOffline(s, m, now));
   });
   const view = useLocationView();
   const machinesLine = entry.registry !== null ? machinesWords(entry.machines, view) : null; // signed out, a row names no machine, as before
   const tree = useTree();
   const nodeId = projectNodeId(key);
+  const nameId = `project-${encodeURIComponent(key)}`;
+  const tabStop = useTreeMark((marks) => marks.tabStop === nodeId);
   // The rows stay as they were through the close, so the body folds over what it showed.
-  const [kept, setKept] = useState({ sessions, more, hidden });
-  if (open && (kept.sessions !== sessions || kept.more !== more || kept.hidden !== hidden)) setKept({ sessions, more, hidden });
-  const shown = open ? { sessions, more, hidden } : kept;
+  const [kept, setKept] = useState(lists);
+  if (open && kept !== lists) setKept(lists);
+  const shown = open ? lists : kept;
   // The hover card (I6) hangs on the line, so a pointer over the expanded sessions does not open it; keyboard focus sits
   // on the treeitem, which opens it (a focus the pointer caused does not, as on every card).
   const [card, setCard] = useState(false);
@@ -94,31 +83,39 @@ export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, ma
     <div
       data-project-line
       onClick={() => onToggle(key)}
-      className="group/line flex h-9 [content-visibility:auto] [contain-intrinsic-size:auto_36px] cursor-default items-center gap-[7px] rounded-sm pr-1 pl-[9px] select-none hover:bg-bg-hover group-focus-visible/project:outline-2 group-focus-visible/project:-outline-offset-2 group-focus-visible/project:outline-accent"
+      className="group/line flex h-8 [content-visibility:auto] [contain-intrinsic-size:auto_32px] cursor-default items-center gap-2 rounded-sm pr-2 pl-2 select-none hover:bg-bg-hover group-focus-visible/project:outline-2 group-focus-visible/project:-outline-offset-2 group-focus-visible/project:outline-focus"
     >
-      {open ? <FolderOpenIcon className={`size-[13px] ${project ? 'text-fg-muted' : 'text-fg-faint'}`} /> : <FolderIcon className={`size-[13px] ${project ? 'text-fg-muted' : 'text-fg-faint'}`} />}
-      <span className={`min-w-0 flex-1 truncate text-ui ${offline ? 'text-fg-faint' : project ? 'text-fg' : 'text-fg-muted'}`}>{name}</span>
+      <span className="relative flex size-4 shrink-0 items-center justify-center text-fg-muted">
+        <span className={found === undefined ? 'group-hover/line:invisible group-focus-visible/project:invisible' : ''}>
+          {open ? <FolderOpenIcon className="size-4" /> : <FolderIcon className="size-4" />}
+        </span>
+        {found === undefined && (
+          <ChevronDownIcon className={`invisible absolute size-4 transition-transform group-hover/line:visible group-focus-visible/project:visible motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
+        )}
+      </span>
+      <span id={nameId} className={`min-w-0 flex-1 truncate text-ui font-medium ${offline ? 'text-fg-faint' : project ? 'text-fg' : 'text-fg-muted'}`}>{name}</span>
       {machinesLine !== null && (
-        <span data-row-machines title={machinesLine} className="max-w-[45%] shrink-0 truncate text-ui-sm text-fg-faint group-hover/line:hidden group-focus-visible/project:hidden">
+        <span data-row-machines title={machinesLine} className="max-w-[36%] truncate text-ui-sm text-fg-muted group-hover/line:hidden group-focus-visible/project:hidden">
           {machinesLine}
         </span>
       )}
-      {matchCount !== undefined && <span aria-label={`${matchCount} matching sessions`} className="text-ui-sm text-fg-muted tabular-nums">{matchCount}</span>}
+      {found !== undefined && <span aria-label={`${found.length} matching sessions`} className="text-ui-sm text-fg-muted tabular-nums">{found.length}</span>}
       {entry.others > 0 && (
         <span aria-label={othersText(entry.others).slice(1)} className="shrink-0 text-ui-sm text-fg-faint tabular-nums group-hover/line:hidden group-focus-visible/project:hidden">
           {othersText(entry.others)}
         </span>
       )}
-      {!open && (rollup.waiting > 0 || rollup.working > 0) && (
-        <span className="flex shrink-0 items-center gap-[7px] group-hover/line:hidden group-focus-visible/project:hidden">
+      {found === undefined && (rollup.waiting > 0 || rollup.working > 0) && (
+        <span className="flex shrink-0 items-center gap-2 text-ui-sm tabular-nums group-hover/line:hidden group-focus-visible/project:hidden">
           {rollup.waiting > 0 && (
-            <span aria-label={`${rollup.waiting} waiting`} data-tone={rollup.tone} className={`text-ui-sm tabular-nums ${WAITING_TONE_CLASS[rollup.tone]}`}>
-              ◐{rollup.waiting}
+            <span aria-label={`${rollup.waiting} waiting`} data-tone={rollup.tone} className={`font-semibold ${WAITING_TONE_CLASS[rollup.tone]}`}>
+              {rollup.waiting}
             </span>
           )}
           {rollup.working > 0 && (
-            <span aria-label={`${rollup.working} working`} className="text-ui-sm text-accent tabular-nums">
-              ●{rollup.working}
+            <span aria-label={`${rollup.working} working`} className="flex items-center gap-1 text-fg-faint">
+              <Mark className="size-3"><path d="M10 2.9a7.1 7.1 0 1 1-7.1 7.1" strokeWidth="2.2" /></Mark>
+              {rollup.working}
             </span>
           )}
         </span>
@@ -130,11 +127,19 @@ export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, ma
         <span className={HOVER_ACTIONS}>
           <PeopleAction rowKey={key} name={name} people={people} />
         </span>
-      ) : (
-        <span aria-hidden className="size-[22px] shrink-0" />
-      )}
+      ) : null}
     </div>
   );
+  const fold = (id: ProjectFold, label: string, count: number, level: number) => (
+    <Heading id={foldNodeId(id)} labelId={`${nameId}-${id}`} label={label} count={count} open={folds.has(id)} level={level} place={id === 'completed' ? 'completed' : 'snoozed'} onToggle={onToggleFold} />
+  );
+  const foldRows = (id: ProjectFold, level: number) =>
+    shown !== null && folds.has(id) && (
+      <>
+        <RowList rows={shown.folds[id].rows} level={level} within={`${nameId}-${id} ${nameId}`} />
+        {shown.folds[id].more > 0 && <WordRow id={moreNodeId(id)} label={SHOW_MORE} level={level} onPress={onMore} />}
+      </>
+    );
 
   return (
     <div
@@ -143,7 +148,7 @@ export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, ma
       aria-expanded={open}
       aria-selected={false}
       aria-label={offline ? `${name}, ${MACHINE_OFFLINE}` : name}
-      tabIndex={tree.tabStop === nodeId ? 0 : -1}
+      tabIndex={tabStop ? 0 : -1}
       data-tree-id={nodeId}
       data-kind="project"
       data-offline={offline || undefined}
@@ -164,28 +169,31 @@ export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, ma
       className="group/project outline-none"
     >
       {project ? (
-        <ProjectHoverCard entry={{ ...entry, project }} open={card} onOpenChange={setCard} keyboard={keyboard}>
+        <ProjectHoverCard entry={{ ...entry, project }} rollup={rollup} open={card} onOpenChange={setCard} keyboard={keyboard}>
           {line}
         </ProjectHoverCard>
       ) : (
         line
       )}
       <DisclosureBody open={open} role="group" aria-label={name} className="pt-px pb-2">
-        {shown.sessions.map((row) =>
-          isListedRow(row) ? (
-            <ListedRow key={row.listed.appId} listed={row.listed} level={2} />
-          ) : (
-            <SessionRow key={row.record.appId} record={row.record} level={2 + row.depth} nested={row.depth > 0} /* E3: under its lineage parent, at its real depth */ />
-          ),
-        )}
-        {shown.more > 0 && <ShowMoreRow id={moreNodeId(key)} level={2} onShow={() => onShowMore(key)} />}
-        {shown.hidden.count > 0 && <HiddenRow id={hiddenNodeId(key)} count={shown.hidden.count} open={shown.hidden.open} onToggle={() => onToggleHidden?.(key)} />}
-        {shown.hidden.rows.map((row) =>
-          isListedRow(row) ? (
-            <ListedRow key={row.listed.appId} listed={row.listed} level={3} indented />
-          ) : (
-            <SessionRow key={row.record.appId} record={row.record} level={3 + row.depth} nested={row.depth > 0} indented />
-          ),
+        {found !== undefined ? (
+          <RowList rows={found} level={2} within={nameId} />
+        ) : shown !== null && (
+          <>
+            <RowList rows={shown.top} level={2} within={nameId} />
+            {shown.top.length === 0 && <p className="m-0 px-2 py-1 text-ui-sm text-fg-muted">{SIDEBAR.nothingOpen}</p>}
+            {shown.more > 0 && <WordRow id={moreNodeId('top')} label={SHOW_MORE} level={2} onPress={onMore} />}
+            {(shown.folds.snoozed.count + shown.folds.quiet.count > 0 || dropping) && (
+              <>
+                {fold('snoozed', PLACE_WORDS.snoozed, shown.folds.snoozed.count, 2)}
+                {foldRows('snoozed', 3)}
+                {folds.has('snoozed') && shown.folds.quiet.count > 0 && fold('quiet', QUIET_WORDS, shown.folds.quiet.count, 3)}
+                {folds.has('snoozed') && foldRows('quiet', 4)}
+              </>
+            )}
+            {(shown.folds.completed.count > 0 || dropping) && fold('completed', PLACE_WORDS.completed, shown.folds.completed.count, 2)}
+            {foldRows('completed', 3)}
+          </>
         )}
       </DisclosureBody>
     </div>
@@ -193,7 +201,7 @@ export function ProjectRow({ entry, open, sessions, more, hidden = NO_HIDDEN, ma
 }
 
 const ACTION =
-  'inline-flex size-[22px] shrink-0 items-center justify-center rounded-sm text-fg-muted hover:bg-bg-active hover:text-fg disabled:text-fg-faint disabled:hover:bg-transparent';
+  'inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-fg-muted hover:bg-bg-active hover:text-fg disabled:text-fg-faint disabled:hover:bg-transparent';
 
 const NOT_HERE = 'Not available here'; // a greyed action's reason, its tip and its description (board ticket 815)
 
@@ -213,7 +221,7 @@ function PeopleAction({ rowKey, name, people }: { rowKey: ProjectKey; name: stri
       }}
       className={`${ACTION} aria-pressed:bg-bg-active aria-pressed:text-fg`}
     >
-      <PeopleIcon className="size-[13px]" />
+      <PeopleIcon className="size-4" />
     </NamedGlyph>
   );
 }
@@ -248,7 +256,7 @@ function ProjectActions({ projectId, rowKey, name, people, registry }: { project
         }}
         className={ACTION}
       >
-        <SearchIcon className="size-[13px]" />
+        <SearchIcon className="size-4" />
       </NamedGlyph>
       <NamedGlyph
         tabIndex={-1}
@@ -261,7 +269,7 @@ function ProjectActions({ projectId, rowKey, name, people, registry }: { project
         }}
         className={ACTION}
       >
-        <Icon className="size-[13px]"><path d="M3 8h10" /></Icon>
+        <Icon className="size-4"><path d="M3 8h10" /></Icon>
       </NamedGlyph>
       <NamedGlyph
         tabIndex={-1}
@@ -273,54 +281,9 @@ function ProjectActions({ projectId, rowKey, name, people, registry }: { project
         }}
         className={ACTION}
       >
-        <PlusIcon className="size-[13px]" />
+        <PlusIcon className="size-4" />
       </NamedGlyph>
     </span>
-  );
-}
-
-// "Show more" (Codex's label, `sidebarElectron.showMore`): a tree item of its own, so the keyboard reaches it.
-export function ShowMoreRow({ id, level, onShow }: { id: string; level: 1 | 2; onShow(): void }) {
-  const tree = useTree();
-  return (
-    <div
-      role="treeitem"
-      aria-level={level}
-      aria-selected={false}
-      aria-label="Show more"
-      tabIndex={tree.tabStop === id ? 0 : -1}
-      data-tree-id={id}
-      data-kind="more"
-      onFocus={(event) => event.target === event.currentTarget && tree.onFocusItem(id)}
-      onClick={onShow}
-      className="flex h-(--row-h) cursor-default items-center rounded-sm pr-[9px] pl-[30px] text-ui-sm text-fg-muted outline-accent select-none hover:bg-bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2"
-    >
-      Show more
-    </div>
-  );
-}
-
-// UX wave U7, O-16: "Hidden · N", aligned with "Show more", and the chevron the app's other folds use, right while it is
-// closed and down while it is open. A tree item that acts as a button (Enter and Space toggle it, `tree.ts`).
-export function HiddenRow({ id, count, open, onToggle }: { id: string; count: number; open: boolean; onToggle(): void }) {
-  const tree = useTree();
-  return (
-    <div
-      role="treeitem"
-      aria-level={2}
-      aria-selected={false}
-      aria-expanded={open}
-      aria-label={HIDDEN.label(count)}
-      tabIndex={tree.tabStop === id ? 0 : -1}
-      data-tree-id={id}
-      data-kind="hidden"
-      onFocus={(event) => event.target === event.currentTarget && tree.onFocusItem(id)}
-      onClick={onToggle}
-      className="flex h-(--row-h) cursor-default items-center gap-[5px] rounded-sm pr-[9px] pl-[30px] text-ui-sm text-fg-muted outline-accent select-none hover:bg-bg-hover hover:text-fg focus-visible:outline-2 focus-visible:-outline-offset-2"
-    >
-      {HIDDEN.row(count)}
-      <ChevronDownIcon className={`size-[11px] shrink-0 transition-transform motion-reduce:transition-none ${open ? '' : '-rotate-90'}`} />
-    </div>
   );
 }
 
@@ -329,12 +292,5 @@ const PeopleIcon = ({ className }: { className?: string }) => (
   <Icon className={className}>
     <circle cx="6" cy="5.5" r="2.5" />
     <path d="M1.5 13.5v-1a3 3 0 0 1 3-3h3a3 3 0 0 1 3 3v1M10.5 3.1a2.5 2.5 0 0 1 0 4.8M14.5 13.5v-1a3 3 0 0 0-2.2-2.9" />
-  </Icon>
-);
-
-// A folder with its front swung open (Codex's `folder-open` beside `folder` for an expanded project).
-const FolderOpenIcon = ({ className }: { className?: string }) => (
-  <Icon className={className}>
-    <path d="M2 13V4h5l1.5 2H13v1.5M2 13l1.6-5.5H15L13.4 13z" />
   </Icon>
 );

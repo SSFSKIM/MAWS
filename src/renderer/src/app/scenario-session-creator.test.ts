@@ -9,12 +9,13 @@ import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { hostStatus } from '../test-support/host-status';
 import { connectScenarioSessionCreator } from './scenario-session-creator';
+import { showing } from '../test-support/spaces';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('the scenario’s session creator', () => {
   afterEach(() => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     useSessions.setState({ unstarted: new Map(), records: new Map() });
   });
 

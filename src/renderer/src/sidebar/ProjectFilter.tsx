@@ -1,6 +1,7 @@
 import { Popover } from 'radix-ui';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ProjectRecord } from '@shared/ipc/schema';
+import { FilterIcon } from '../ui/workspace-icons';
 import { IconButton } from '../app/IconButton';
 import type { OrgIndex, RowKey } from '../stores/org-projects';
 import { projectLabels } from './project-labels';
@@ -39,8 +40,8 @@ export function ProjectFilter({ projects, index, current, selected, onChange }: 
       <IconButton label="Filter projects" aria-haspopup="dialog" aria-expanded={open} aria-pressed={selected !== null}
         onPointerEnter={enter} onPointerLeave={leave}
         onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); enter(); requestAnimationFrame(() => content.current?.querySelector<HTMLInputElement>('input')?.focus()); } }}
-        onClick={() => { if (selected) onChange(null); else if (current) onChange(new Set([current])); else enter(); }} className="size-[22px]">
-        <svg viewBox="0 0 16 16" aria-hidden className="size-[13px] fill-none stroke-current [stroke-linejoin:round] [stroke-width:1.5]"><path d="M2 3h12L9 8v4l-2 1V8z" /></svg>
+        onClick={() => { if (selected) onChange(null); else if (current) onChange(new Set([current])); else enter(); }} className="size-6!">
+        <FilterIcon className="size-4" />
       </IconButton>
     </Popover.Anchor>
     <Popover.Portal><Popover.Content ref={content} aria-label="Filter projects" side="right" align="start" sideOffset={8}

@@ -6,7 +6,7 @@
 // is reached through Review's `Open file ↗` on a hunk at that line (the product's own path to a line), and a diff tab
 // is opened by writing it into layout.json and reloading (C5's restore path). UX wave U6b-1
 // (docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, Interfaces §G): a file a session opens is a tab of
-// its side column, beside the chat, with Files' tree at its left; the main strip gains a file tab only on ⌘-click.
+// its side column, beside the chat, with Files' tree at its right; the main strip gains a file tab only on ⌘-click.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,7 +30,7 @@ import { addressed, localRef } from './support/address';
 import { goToFile, goToFileRow } from './support/go-to-file'; // UX wave U6b-3b
 import { launchMaws, test, type MawsLaunch } from './support/launch';
 import { latencyBudgets, MEASURED_WAIT_MS } from './support/latency';
-import { activeMainTab, hideSurfaces, mainTabById, mainTabs, mountedTabs, moveSideTab, openSurface, pinSurfaceForSessions, sessionCard, sideColumn, sideGroup, sideTab, surface, unfoldSessionCard } from './support/shell';
+import { activeMainTab, hideSurfaces, mainTab, mainTabById, mainTabs, mountedTabs, moveSideTab, openSurface, pinSurfaceForSessions, sessionCard, sideColumn, sideGroup, sideTab, surface, unfoldSessionCard } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import { windowFactors, zoomOfPage } from './support/zoom'; // the owner's pinch, 2026-12-01: the window's zoom as it was
 
@@ -39,20 +39,25 @@ const FOLDER_OUTSIDE = 'This folder is outside the folders this session works in
 const DIR_A = '/tmp/maws-harness/a'; // session A's directory in the harness scenario
 const HARNESS_ENV = { MAWS_HARNESS: '1', MAWS_SESSION_SOURCE: 'stub:test/fixtures/panel/harness-sessions.json' };
 
-// UX wave U6b-1: what layout.json holds of the files open beside a chat (each Files tab's `file` in `panelTools.params`,
-// sorted) and of the main strip's file tabs (their ids, in every tab set).
 // The main strip's tab ids, in strip order (an inventory: hidden tabs included).
 const stripIds = (page: Page) => mountedTabs(page).evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute('data-tab-id') ?? ''));
 
+// UX wave U6b-1, session tabs: what layout.json holds of the shown session's space: the files open beside the chat (each
+// side tab's `file` among the space's params, sorted), and the ids of the main tabs that show a file, of its own or in Files.
 async function storedFiles(page: Page): Promise<{ beside: string[]; main: string[] }> {
   return page.evaluate(async () => {
-    const params = await window.maws.invoke('layout.get', { key: 'panelTools.params' });
-    const tabs = await window.maws.invoke('layout.get', { key: 'main.tabs' });
-    type Params = { params?: Record<string, { file?: unknown } | null> };
-    type Sets = { sets: Record<string, { panes: { tabs: { id: string; kind: string }[] }[] }> };
-    const beside = params.ok ? Object.values((params.value.value as Params | null)?.params ?? {}).flatMap((held) => (typeof held?.file === 'string' ? [held.file] : [])) : [];
-    const main = tabs.ok ? Object.values((tabs.value.value as Sets | null)?.sets ?? {}).flatMap((set) => set.panes.flatMap((pane) => pane.tabs.filter((tab) => tab.kind === 'file').map((tab) => tab.id))) : [];
-    return { beside: beside.sort(), main };
+    type Tab = { id: string; kind?: string };
+    type Space = { main: { panes: { tabs: Tab[] }[] }; side: { tabs: Tab[] }; params: Record<string, { file?: unknown } | null> };
+    const spaces = await window.maws.invoke('layout.get', { key: 'spaces' });
+    const shown = spaces.ok ? (spaces.value.value as { shown: string | null } | null)?.shown : null;
+    const read = shown == null ? null : await window.maws.invoke('layout.get', { key: `space.${shown}` as never });
+    const space = read?.ok ? (read.value.value as Space | null) : null;
+    if (space === null) return { beside: [], main: [] };
+    const fileOf = (tab: Tab) => (typeof space.params[tab.id]?.file === 'string' ? [space.params[tab.id]!.file as string] : []);
+    return {
+      beside: space.side.tabs.flatMap(fileOf).sort(),
+      main: space.main.panes.flatMap((pane) => pane.tabs.filter((tab) => tab.kind === 'file' || fileOf(tab).length > 0).map((tab) => tab.id)),
+    };
   });
 }
 
@@ -563,7 +568,7 @@ test.describe('the #panel harness: Review and its hand-offs', () => {
             await expect(viewMenu).toHaveCount(0);
           }
         }
-        await h.panel('switchSession', 'A'); // back to the transcript for the next theme
+        await h.panel('showChat', 'A'); // back to the transcript for the next theme
       };
       await scan('dark');
       await scan('light');
@@ -601,10 +606,10 @@ test.describe('the product in stub mode over a scratch repository', () => {
       const strip = await stripIds(p.page);
       await treeRow(p, p.scratch.path('src/app.ts')).click();
       // UX wave U6b-1 (A1): the file opens beside the chat, in the tab the tree was drawn in (its preview, the title in
-      // italics), the tree at its left; the main strip holds the session's tab alone, still in front
+      // italics), the tree at its right; the main strip holds the session's tab alone, still in front
       const app = p.scratch.path('src/app.ts');
       await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"] [data-file-viewer][data-path="${app}"]`)).toBeVisible();
-      await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"] [data-files-tree][data-place="beside"]`), 'the tree at the file’s left').toBeVisible();
+      await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"] [data-files-tree][data-place="beside"]`), 'the tree at the file’s right').toBeVisible();
       await expect(sideFileTab(p.page, 'app.ts')).toHaveAttribute('data-preview', 'true');
       await expect(sideFileTab(p.page, 'app.ts').getByRole('tab').getByText('app.ts', { exact: true }), 'the preview’s title in italics').toHaveCSS('font-style', 'italic');
       expect(await stripIds(p.page), 'the main strip gains nothing').toEqual(strip);
@@ -853,8 +858,9 @@ test.describe('the product in stub mode over a scratch repository', () => {
 
   // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, M6; B1, B8): a PDF a session's path
   // names is drawn in its own tab by Chromium's viewer, from a token whose URL ends in the file's name; its toolbar is
-  // hidden beside the chat and kept in the main area (card 4); Open externally is the bar's; no artifact is made.
-  test("a PDF is drawn in its tab: Chromium's viewer in the frame with no toolbar beside the chat, its URL ending in the file's name; Open externally in the bar; nothing new in the Library; moved to the main area its frame is a new one with the main area's fragment", async () => {
+  // hidden in a tab of Files and shown in a tab of the file's own (card 4); a tab that moves keeps its frame, the page it
+  // was read to with it (session tabs, Binding 1); Open externally is the bar's; no artifact is made.
+  test("a PDF is drawn in its tab: Chromium's viewer in the frame with no toolbar beside the chat, its URL ending in the file's name; Open externally in the bar; nothing new in the Library; moved to the main area its frame is the same one, and a tab of the file's own there shows the viewer's toolbar", async () => {
     await withProduct(
       async (p) => {
         const path = p.scratch.path('doc.pdf');
@@ -878,15 +884,24 @@ test.describe('the product in stub mode over a scratch repository', () => {
         await open.click();
         await expect.poll(() => openedFiles(p)).toEqual([path]);
 
-        // moved to the main area: a new frame element, from the same token, with the main area's fragment, the viewer's
-        // toolbar shown and titled with the file's name
+        // moved to the main area: the same tab and the same frame element, with the fragment it was given
         await frame.evaluate((element) => void ((element as unknown as { u6b2Side?: boolean }).u6b2Side = true));
         await sideColumn(p.page).locator(`[data-files-tab][data-file="${path}"] [data-move-to-main]`).click();
-        const moved = p.page.locator(`[data-region="main"] [data-file-viewer][data-path="${path}"] [data-artifact-frame="pdf"]`);
-        await expect(moved, 'the same token, the main area’s fragment').toHaveAttribute('src', `${url}#navpanes=0`, { timeout: 20_000 });
-        expect(await moved.evaluate((element) => (element as unknown as { u6b2Side?: boolean }).u6b2Side === true), 'a new frame element').toBe(false);
-        await expect.poll(async () => (await pdfViewerOf(p.maws, url)).map((shown) => (shown === NOT_READY ? shown : [shown.toolbar > 0, shown.title])), { message: 'the viewer’s toolbar, titled with the file’s name' }).toEqual([[true, 'doc.pdf']]);
-        await expect.poll(() => drawnMark(p, moved), { timeout: 15_000, message: 'the page drawn in the main area' }).toBeGreaterThan(DRAWN);
+        const inMain = p.page.locator(`[data-region="main"] [data-file-viewer][data-path="${path}"] [data-artifact-frame="pdf"]`);
+        await expect(inMain, 'the frame in the main area, its URL as it was').toHaveAttribute('src', side, { timeout: 20_000 });
+        expect(await inMain.evaluate((element) => (element as unknown as { u6b2Side?: boolean }).u6b2Side === true), 'the same frame element').toBe(true);
+        await expect.poll(() => drawnMark(p, inMain), { timeout: 15_000, message: 'the page drawn in the main area' }).toBeGreaterThan(DRAWN);
+
+        // a tab of the file's own (that tab closed, the file ⌘-clicked in the tree): the main area's fragment, the viewer's
+        // toolbar shown and titled with the file's name
+        await mainTab(p.page, 'doc.pdf').getByRole('button', { name: 'Close doc.pdf', exact: true }).click();
+        await expect(inMain).toHaveCount(0);
+        await (await reveal(p, 'doc.pdf')).click({ modifiers: ['Meta'] });
+        await expect(mainTabById(p.page, `file:${await localRef(p.page)}:${path}`), 'a main tab of the file').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
+        await expect(inMain, 'the main area’s fragment').toHaveAttribute('src', /^maws-artifact:\/\/[0-9a-f]{32}\/doc\.pdf#navpanes=0$/, { timeout: 20_000 });
+        const own = (await inMain.getAttribute('src'))!;
+        await expect.poll(async () => (await pdfViewerOf(p.maws, own.slice(0, own.indexOf('#')))).map((shown) => (shown === NOT_READY ? shown : [shown.toolbar > 0, shown.title])), { message: 'the viewer’s toolbar, titled with the file’s name' }).toEqual([[true, 'doc.pdf']]);
+        await expect.poll(() => drawnMark(p, inMain), { timeout: 15_000, message: 'the page drawn in the file’s own tab' }).toBeGreaterThan(DRAWN);
 
         // nothing created: the Library, the session's artifacts and every artifact as they were, and nothing written
         // under the profile's artifacts folder
@@ -942,7 +957,7 @@ test.describe('the product in stub mode over a scratch repository', () => {
   });
 
   // UX wave U6b-2 (M6; B2): a video by a path plays and seeks in the artifact store's player and starts by itself never;
-  // its position is the tab's, so moved to the main area the new element is at the time it left, paused. A sound plays,
+  // its position is the tab's, so moved to the main area it is at the time it left, paused. A sound plays,
   // and seeks to a time it has not loaded: two minutes of WAV at 44.1 kHz (10.6 MB, as the scene of record's), of which
   // the player, preloading metadata, holds the start; the seek near its end is answered by a ranged request for it.
   // Playing, hidden by the tree in its place, it leaves no element, and comes back paused at its time (Decision Log 29).
@@ -1415,14 +1430,6 @@ test.describe('the product in stub mode over a scratch repository', () => {
   test('Review with a path outside the roots is refused', async () => {
     await withProduct(async (p) => {
       const id = await addressed(p.page, p.scratch.appSessionId); // the page's tabs hold the session's address
-      await expect
-        .poll(async () =>
-          p.page.evaluate(async () => {
-            const result = await window.maws.invoke('layout.get', { key: 'main.tabs' });
-            return result.ok ? JSON.stringify(result.value.value) : '';
-          }),
-        )
-        .toContain(`session:${id}`);
       await restoreWithTab(p, [
         { id: `diff:${id}:uncommitted @ src/app.ts`, kind: 'diff', appSessionId: id as AppSessionId, ref: 'uncommitted @ src/app.ts', pinned: false },
         { id: `diff:${id}:uncommitted @ /etc/hosts`, kind: 'diff', appSessionId: id as AppSessionId, ref: 'uncommitted @ /etc/hosts', pinned: false },
@@ -1808,10 +1815,10 @@ test.describe('the product over a session discovered from its transcript', () =>
 // docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, Interfaces §G. A session discovered from a
 // transcript of invented rows in a scratch engine store, its reply linking two files of its folder, over a scratch
 // repository with one change for Review. No engine runs. Every open is read on what the screen shows: the file's tab of
-// the side column with Files' tree at its left, the main strip as it was, the session's tab in front and the reply in view.
+// the side column with Files' tree at its right, the main strip as it was, the session's tab in front and the reply in view.
 
 test.describe('UX wave U6b-1: a file opens beside the chat', () => {
-  test('a file opens beside the chat: from a path link, from Review and from the tree; the preview tab is reused, a double-click keeps it, ⌘-click opens a main tab', async () => {
+  test('a file opens beside the chat: from a path link, from Review and from the tree; the preview tab is reused, a double-click keeps it, ⌘-click takes the file’s tab to the main area', async () => {
     const repo = await ScratchRepo.create({ sentinels: false });
     const store = await StoreFixture.create();
     let maws: MawsLaunch | null = null;
@@ -1840,7 +1847,6 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
       const sessionTab = `session:${await addressed(page, appId)}`;
       await expect(activeMainTab(page)).toHaveAttribute('data-tab-id', sessionTab);
       const strip = await stripIds(page);
-      const machine = await localRef(page);
 
       // The Files tab that holds `name`, in the side column; the one preview tab of the strip; a row of the tree drawn in
       // the Files tab in view (one group here, so one tree is drawn).
@@ -1851,7 +1857,7 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
       const titleOf = (name: string) => sideFileTab(page, name).getByRole('tab').getByText(name, { exact: true });
       const besideTheChat = async (name: string, by: string) => {
         await expect(holding(name).locator(`[data-file-viewer][data-path="${repo.path(name)}"]`), `${name} beside the chat, from ${by}`).toBeVisible({ timeout: 20_000 });
-        await expect(holding(name).locator('[data-files-tree][data-place="beside"]'), 'Files’ tree at its left').toBeVisible();
+        await expect(holding(name).locator('[data-files-tree][data-place="beside"]'), 'Files’ tree at its right').toBeVisible();
         expect(await stripIds(page), 'the main strip gains nothing').toEqual(strip);
         await expect(activeMainTab(page), 'the session’s tab still in front').toHaveAttribute('data-tab-id', sessionTab);
         await expect(link('alpha.txt'), 'the transcript keeps its place').toBeVisible();
@@ -1907,19 +1913,20 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
       await expect(sideFileTab(page, 'alpha.txt')).toHaveCount(1);
       await expect(sideFileTab(page, 'beta.txt')).toHaveCount(1);
 
-      // ⌘-click on a path link whose file is beside the chat: a main tab, in front, and nothing of it beside the chat
-      const mainFile = (name: string) => mainTabById(page, `file:${machine}:${repo.path(name)}`);
+      // ⌘-click on a path link whose file is beside the chat: its tab goes to the main area as itself (session tabs,
+      // Binding 1), in front, and nothing of it is left beside the chat
+      const [deltaTab, gammaTab] = [(await sideFileTab(page, 'delta.txt').getAttribute('data-tab-id'))!, (await sideFileTab(page, 'gamma.txt').getAttribute('data-tab-id'))!];
       await link('delta.txt').click({ modifiers: ['Meta'] });
-      await expect(mainFile('delta.txt'), 'a main tab of the file, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
+      await expect(mainTabById(page, deltaTab), 'the file’s tab in the main area, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
       await expect(main.locator(`[data-file-viewer][data-path="${repo.path('delta.txt')}"]`)).toBeVisible();
       await expect(sideFileTab(page, 'delta.txt')).toHaveCount(0);
 
-      // ⌘-click on a row of the tree, whose file is beside the chat: a main tab, and its side tab gone (one view of a file)
+      // ⌘-click on a row of the tree, whose file is beside the chat: the same (one view of a file)
       await treeRowOf('gamma.txt').click({ modifiers: ['Meta'] });
-      await expect(mainFile('gamma.txt'), 'a main tab of the file, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
+      await expect(mainTabById(page, gammaTab), 'the file’s tab in the main area, in front').toHaveAttribute('aria-selected', 'true', { timeout: 20_000 });
       await expect(sideFileTab(page, 'gamma.txt'), 'no side tab of it is left').toHaveCount(0);
       await expect(sideFileTab(page, 'beta.txt')).toHaveCount(1);
-      expect((await stripIds(page)).sort(), 'the main strip gained the two files, and only them').toEqual([...strip, `file:${machine}:${repo.path('delta.txt')}`, `file:${machine}:${repo.path('gamma.txt')}`].sort());
+      expect((await stripIds(page)).sort(), 'the main row gained the two files’ tabs, and only them').toEqual([...strip, deltaTab, gammaTab].sort());
       expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
     } finally {
       await maws?.cleanup();

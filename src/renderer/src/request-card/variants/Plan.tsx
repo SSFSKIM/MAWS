@@ -28,6 +28,7 @@ import { toAnswer } from '../answers';
 import { CardButton, CardTextarea, Controls, Muted } from '../controls';
 import { SHOW } from '../copy';
 import { carried, gated, type VariantProps } from './types';
+import { useOwnLook } from '../../ui/own-look'; // mod client repair, U6
 
 const MENU = 'z-50 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg';
 const MENU_ITEM = 'cursor-default rounded-sm px-2.5 py-1 outline-none data-[disabled]:text-fg-faint data-[highlighted]:bg-bg-hover';
@@ -52,6 +53,7 @@ export function planChoices({ prePlanMode, here, applies, carries }: { prePlanMo
 const onThisMac = (appSessionId: AppSessionId) => !isAddress(appSessionId) || machineOf(appSessionId) === ipc.localMachine;
 
 export function PlanBody({ item, request, busy, submit, bindKeys, capability = carried }: VariantProps<'plan.requested'>) {
+  const ownLook = useOwnLook();
   const [expanded, setExpanded] = useState(false);
   // UX wave U1b (the branch review): the feedback is the request's, kept in the window's memory while it waits, so the
   // form scrolled out of a transcript's list and back keeps it (null: the box is closed); the box opened by a press
@@ -139,7 +141,7 @@ export function PlanBody({ item, request, busy, submit, bindKeys, capability = c
                 </CardButton>
               </DropdownMenu.Trigger>
               <DropdownMenu.Portal>
-                <DropdownMenu.Content align="end" sideOffset={4} className={MENU}>
+                <DropdownMenu.Content align="end" sideOffset={4} className={MENU} {...ownLook}>
                   {choices.menu.map((mode) => (
                     <DropdownMenu.Item key={mode} onSelect={() => implementInMode(mode)} className={MENU_ITEM}>
                       {implementLabel(mode)}

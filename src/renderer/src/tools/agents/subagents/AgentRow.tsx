@@ -11,13 +11,14 @@
 // unknown status has no second line and a running one with no start time no elapsed (T167, T168). An agent waiting on
 // sheet questions alone reads `Question waiting` there, its disc calm (`agentWaitsOf`; the composite's writer, 2026-11-27).
 import { useId, useRef } from 'react';
-import type { AgentId, TaskId } from '@shared/graph/ids';
+import type { AgentId, AppSessionId, TaskId } from '@shared/graph/ids';
 import { Icon } from '../../../app/IconButton';
 import { SubagentGlyph } from '../../../transcript';
 import { Tip } from '../../../ui/tip';
 import { SUBAGENTS_COPY } from '../copy';
 import { elapsedOf, formatElapsed } from '../model/elapsed';
 import { agentsRunningUnder, isEnded, outcomeSummary, rowSecondLine, rowTitle, runningUnder, tasksRunningUnder, type TaskGraph, type TaskNode, type TreeRow } from '../model/task-graph';
+import { useModAgentRow } from './mod-row'; // mod client repair, U4
 import { outcomeOf, outcomeWord, refOf, type AgentWait } from './shared';
 
 type AgentTreeRow = Extract<TreeRow, { kind: 'agent' }>;
@@ -46,8 +47,9 @@ const TONE = { muted: 'text-fg-muted', danger: 'text-danger' } as const;
 const DISC = { calm: 'bg-info', warning: 'bg-warning' } as const; // the waiting mark's tone (`AgentWait`)
 
 export function AgentRow({
-  row, graph, waiting, now, onOpen, under,
+  appSessionId, row, graph, waiting, now, onOpen, under,
 }: {
+  appSessionId: AppSessionId;
   row: AgentTreeRow;
   graph: TaskGraph;
   waiting: AgentWait | null;
@@ -59,18 +61,20 @@ export function AgentRow({
   const node = graph.tasks.get(row.taskId)!;
   const parent = row.parentTaskId === null ? undefined : graph.tasks.get(row.parentTaskId as TaskId);
   const listedParent = parent !== undefined && parent.kind === 'agent' && (parent.agent?.runId ?? null) === null;
-  const title = rowTitle(node);
+  const mod = useModAgentRow(appSessionId, row.taskId, node.status);
+  const title = mod.words ?? mod.title ?? rowTitle(node);
   let elapsed = '';
   if (node.status === 'running') {
     const e = elapsedOf(node, now);
     elapsed = e ? formatElapsed(e.ms) : SUBAGENTS_COPY.elapsedUnavailable;
   }
-  const line = lineOf(node, graph, now);
+  const line = mod.words === null ? lineOf(node, graph, now) : null; // a mod's drawing stands for the row's words
   // the row is where pointing opens its tip (its disclosure included); the open button its keyboard owner (T166). Board
   // ticket 815: a nested row's parent, once the system tooltip of its "nested" (which the row's open button covered), is
   // a line of the same tip and of the description.
   const rowRef = useRef<HTMLDivElement>(null);
   const facts = [waiting?.word ?? null, row.orphan ? (listedParent ? SUBAGENTS_COPY.childOf(rowTitle(parent)) : SUBAGENTS_COPY.childOfUnlisted) : null].filter((fact) => fact !== null);
+  if (mod.hidden) return null;
   return (
     <div
       ref={rowRef}

@@ -1,22 +1,26 @@
-import { useLayoutEffect, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type RefObject } from 'react';
 import type { ScrollSite, SurfaceElement } from '@shared/engine/surface';
 import { focus as sendFocus, type Site } from './actions';
 
 // Geometry keys also address Markdown; only these nodes belong to the focus ring.
-const focusControl = ':is([data-surface="button"], [data-surface="input"], [data-surface="select"])';
+// A mod's live drawing is one stop, as the engine counts it, while it listens for keys; what it draws names no plugin.
+const focusControl = ':is([data-surface="button"], [data-surface="input"], [data-surface="select"], [data-surface="client"][tabindex="0"])';
 const elementOf = (target: HTMLElement | null): SurfaceElement | null => {
   const element = target?.closest(`[data-plugin][data-key]${focusControl}`);
   return element ? { plugin: element.getAttribute('data-plugin')!, key: element.getAttribute('data-key')! } : null;
 };
-const controlOf = (target: HTMLElement | null): HTMLElement | null => target?.matches('button, input, select') ? target : target?.querySelector<HTMLElement>('input, select, button') ?? null;
+const controlOf = (target: HTMLElement | null): HTMLElement | null => target?.matches('button, input, select, textarea, [data-surface="client"]') ? target : target?.querySelector<HTMLElement>('input, textarea, select, button') ?? null;
 
 // Native focus reaches us after it moved. Reconcile the engine's answer without turning the correction (or a push)
-// into another person gesture. A newer gesture, push, site identity or unmount invalidates every older reply.
-export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site & { component: ScrollSite }): void {
+// into another person gesture. A newer gesture, push, site identity or unmount invalidates every older reply. A resting
+// drawing's site follows nothing (U3): the next engine hears where the keyboard is once it has drawn the site.
+export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site & { component: ScrollSite }, resting = false): void {
   const { client, appSessionId, component, instanceId } = site;
+  const woke = useRef(false);
+  useLayoutEffect(() => { if (resting) woke.current = true; }, [resting]);
   useLayoutEffect(() => {
     const container = ref.current;
-    if (!container) return;
+    if (!container || resting) return;
     // PaneBody is the panel's keyboard entry stop; the band has its own stop.
     const host = container.closest<HTMLElement>('[data-plugin-pane]') ?? container;
     const address = { client, appSessionId, component, instanceId };
@@ -44,7 +48,8 @@ export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site &
           return;
         }
         // A null identity covers native stops too; only a redirect off a keyed stop means the host.
-        accepted = held ? (answer.element ? holder : element ? host : target) : null;
+        // A stop inside a live drawing is that drawing's: it stays where the person put it.
+        accepted = held ? (answer.element ? (holder?.contains(target) ? target : holder) : element ? host : target) : null;
         if (held) place(accepted);
       });
     };
@@ -72,11 +77,13 @@ export function useSiteFocus(ref: RefObject<HTMLDivElement | null>, site: Site &
     });
     // The panel may have taken the keyboard while its first render answer was still in flight.
     if (host === document.activeElement) take(host, null);
+    else if (woke.current && host.contains(document.activeElement)) request(true, document.activeElement as HTMLElement, null, 'person');
+    woke.current = false;
     return () => {
       generation += 1;
       off();
       host.removeEventListener('focusin', onFocus);
       host.removeEventListener('focusout', onBlur);
     };
-  }, [ref, client, appSessionId, component, instanceId]);
+  }, [ref, client, appSessionId, component, instanceId, resting]);
 }

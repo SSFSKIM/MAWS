@@ -1,42 +1,35 @@
-// One group of the Overview board: its heading (the Needs-you group carries its count) over a grid of cards. The word cut
-// (W104): the Needs-you group's heading is not drawn, its cards' glyphs and place first saying it; it stays for assistive
-// technology. A project's group keeps its name.
+// The list owns inspection and session navigation. Answer shortcuts belong to a separate focus scope in SessionCard.
 import type { KeyboardEvent } from 'react';
-import { HiddenHeading } from '../ui/hidden-heading';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CardGroup as Group } from './derive';
-import { SessionCard } from './SessionCard';
+import { SessionRow } from './SessionCard';
 
-export interface CardGroupProps {
+interface CardGroupProps {
   group: Group;
-  count: number | null;
-  paneIndex: 0 | 1;
   stop: AppSessionId | null;
-  onCardFocus(appSessionId: AppSessionId): void;
-  onCardKeyDown(appSessionId: AppSessionId): (event: KeyboardEvent<HTMLElement>) => void;
+  selected: AppSessionId | null;
+  onSelect(id: AppSessionId, here: boolean): void;
+  onKeyDown(id: AppSessionId, event: KeyboardEvent<HTMLButtonElement>): void;
 }
 
-export function CardGroup({ group, count, paneIndex, stop, onCardFocus, onCardKeyDown }: CardGroupProps) {
+export function CardGroup({ group, stop, selected, onSelect, onKeyDown }: CardGroupProps) {
+  const needs = group.id === 'needs-you';
   return (
-    <section role="listitem" aria-label={group.title} className="flex flex-col gap-2.5">
-      {count === null ? (
-        <h2 className="m-0 text-ui-sm font-semibold tracking-wide text-fg-muted">{group.title}</h2>
-      ) : (
-        <HiddenHeading level={2}>{`${group.title} · ${count}`}</HiddenHeading>
-      )}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3">
-        {group.sessions.map((appSessionId) => (
-          <SessionCard
-            key={appSessionId}
-            appSessionId={appSessionId}
-            paneIndex={paneIndex}
-            showProject={group.id === 'needs-you'}
-            stop={stop === appSessionId}
-            onFocus={() => onCardFocus(appSessionId)}
-            onKeyDown={onCardKeyDown(appSessionId)}
-          />
-        ))}
-      </div>
+    <section role="listitem" aria-label={group.title} className="mb-3 last:mb-0">
+      <h2 className="m-0 truncate px-2.5 py-1.5 text-ui-sm font-medium text-fg-muted">
+        {needs ? `${group.title} · ${group.sessions.length}` : group.title}
+      </h2>
+      {group.sessions.map((id) => (
+        <SessionRow
+          key={id}
+          appSessionId={id}
+          needs={needs}
+          selected={id === selected}
+          stop={id === stop}
+          onSelect={(here) => onSelect(id, here)}
+          onKeyDown={(event) => onKeyDown(id, event)}
+        />
+      ))}
     </section>
   );
 }

@@ -42,7 +42,7 @@ function inProcessView(model: SessionReadModel, bus: FakeBus) {
   model.register(emittedAttentionSource(bus.onEmitted));
   return createSpineView({
     mode: 'index', model, tap: bus.onEmitted,
-    index: { unavailable: null, projects: { list: () => [], listWithRemoved: () => [] }, library: { fileLinkedPaths: () => [] } },
+    index: { unavailable: null, projects: { list: () => [], listWithRemoved: () => [] }, library: { fileLinkedPaths: () => [] }, triage: { get: () => null } },
     intents: { get: () => null, list: () => [] },
     acquire: () => Promise.reject(new Error('no session service here')),
   }).view;

@@ -25,6 +25,7 @@ import { DrawnAnswerActions, FoldedAssistantProbes, SurfaceAgentMessageRow /* UX
 import { SurfaceFollower } from '../../surface/follow'; // UX wave U2b
 import { CutTextRow } from './AssistantText'; // P5 O9
 import { ActivityRow } from './Activity'; // UX wave U3b (M4)
+import { ModRow } from '../../surface/ModRow'; // mod client repair, U4
 import { BashRow } from './Bash';
 import { BoundaryRow } from './Boundary';
 import { GapRow } from './GapRow'; // P5 O7 M2
@@ -38,6 +39,7 @@ import { SheetRow } from './SheetRow'; // the question sheet's C3 M5
 import { SubagentRow } from './Subagent';
 import { TimeRow } from './Time';
 import { ToHumanMessageRow } from '../../../owner/to-human/MessageRow'; // P4-R7
+import { TaskMentions } from '../markdown/task-mentions'; // the assistant's words: a task's number opens the task
 import { isMessageStop } from '../../model/navigation'; // UX wave U3b, landing 2 (M7): the arrows read the mark alone
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
 const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: read while shown (`useWhileShown`)
@@ -46,7 +48,7 @@ export function body(row: Row) {
   switch (row.kind) {
     case 'time': return <SurfaceFollower row={row}><TimeRow row={row} /></SurfaceFollower>; // UX wave U2b (§E): drawn while the row after it is
     case 'user': return <SurfaceUserRow row={row} />;
-    case 'assistant_text': return <ReportOnly value={row.reportOnly === true}>{row.cut ? <CutTextRow row={row} /> : <SurfaceAssistantRow row={row} />}</ReportOnly>; // P5 O9: a cut reply is no answer a surface draws; UX wave U2b: a closed stretch's head draws only its messages, a cut one's under its note
+    case 'assistant_text': return <TaskMentions><ReportOnly value={row.reportOnly === true}>{row.cut ? <CutTextRow row={row} /> : <SurfaceAssistantRow row={row} />}</ReportOnly></TaskMentions>; // P5 O9: a cut reply is no answer a surface draws; UX wave U2b: a closed stretch's head draws only its messages, a cut one's under its note
     case 'thinking': return <SurfaceThinkingRow row={row} />; // UX wave U2b (§E)
     case 'divider': return <><FoldedAssistantProbes row={row} /><SurfaceTurnLine row={row}><DividerRow row={row} /></SurfaceTurnLine></>; // UX wave U2b (§E): a closed turn's line asks TurnDuration
     case 'group': return <SurfaceGroupRow row={row} />;
@@ -75,8 +77,9 @@ export function body(row: Row) {
     case 'browser_action': return <SurfaceCallRow row={row}><BrowserActionRow row={row} /></SurfaceCallRow>; // E4c; UX wave U2b (§E): asks ToolUse
     case 'browser_activity': return row.toolUseId === null ? <BrowserActivityRow row={row} /> : <SurfaceFollower row={row}><BrowserActivityRow row={row} /></SurfaceFollower>; // E13; UX wave U2b (point 24): under a call, drawn while its call's row is
     case 'record_fold': return <RecordFold row={row} />; // UX wave U2b: placed by the mirror
-    case 'to_human': return <SurfaceCallRow row={row}><ToHumanMessageRow row={row} /></SurfaceCallRow>; // P4-R7: a message tool's message; UX wave U2b (§E): asks ToolUse
+    case 'to_human': return <TaskMentions><SurfaceCallRow row={row}><ToHumanMessageRow row={row} /></SurfaceCallRow></TaskMentions>; // P4-R7: a message tool's message; UX wave U2b (§E): asks ToolUse
     case 'activity': return <ActivityRow row={row} />; // UX wave U3b (M4): placed by the view at the drawn list's end
+    case 'mod_row': return <ModRow row={row} />; // mod client repair, U4: a row a mod placed
   }
 }
 

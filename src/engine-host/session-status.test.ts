@@ -110,6 +110,21 @@ describe('SessionStatusTracker.published', () => {
     tracker.observe({ type: 'system', subtype: 'code_change_published', parent_tool_use_id: 'toolu_1', provider: 'gerrit', url: 'https://x.googlesource.com/c/r/+/9', repo: 'r', identifier: '9' }, '2026-10-29T06:41:00.000Z');
     expect(tracker.snapshot().published).toEqual({ url: 'https://x.googlesource.com/c/r/+/9', action: null, at: '2026-10-29T06:41:00.000Z' });
   });
+
+  it('keeps every pull request the session created, each on its own, and none it only worked on', () => {
+    const tracker = new SessionStatusTracker(spec, () => {});
+    const say = (action: string, number: number, at: string, repo = 'o/r') =>
+      tracker.observe({ type: 'system', subtype: 'code_change_published', provider: 'github', url: `https://github.com/${repo}/pull/${number}`, repo, identifier: String(number), action }, at);
+    for (const action of ['edited', 'merged', 'closed', 'pushed', 'checked_out']) say(action, 3, 't0');
+    expect(tracker.snapshot().created).toBeUndefined();
+    say('created', 7, 't1');
+    say('created', 7, 't2', 'O/R'); // the same one, its name in another case
+    say('created', 8, 't2');
+    say('edited', 9, 't3');
+    expect(tracker.snapshot().created).toEqual([{ repository: 'o/r', number: 7, at: 't1' }, { repository: 'o/r', number: 8, at: 't2' }]);
+    tracker.observe({ type: 'system', subtype: 'code_change_published', provider: 'gitlab', url: 'https://gitlab.com/o/r/-/merge_requests/9', repo: 'o/r', identifier: '9', action: 'created' }, 't4');
+    expect(tracker.snapshot().created).toHaveLength(2);
+  });
 });
 
 // P5 O2 M2 (P5 Decision Log 49): the cron record goes out at each Stop and cron tool when it differs from the one last
@@ -217,6 +232,89 @@ describe('SessionStatusTracker: a background task’s starter', () => {
       { taskId: 'b1', taskType: 'shell', description: 'sleep 30', ambient: false, parentTaskId: 'a1' },
       { taskId: 'b2', taskType: 'shell', description: 'tail', ambient: false },
     ]);
+  });
+});
+
+// An agent whose turn is over while work it started goes on (waiting-agents.ts). The frames are as the engine sent them
+// in a run of 2.1.356 against a stub model; ids and texts invented.
+describe('SessionStatusTracker: an agent that waits on work of its own', () => {
+  const AT = '2026-12-22T20:48:42.000Z';
+  const AGENT = { task_id: 'a1', task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Check the build' };
+  const SHELL = { task_id: 'b1', task_type: 'local_bash', description: 'Run the suite', parent_task_id: 'a1' };
+  const NESTED = { task_id: 'a2', task_type: 'local_agent', subagent_type: 'general-purpose', description: 'Read the log', parent_task_id: 'a1' };
+  const system = (subtype: string, more: Record<string, unknown>) => ({ type: 'system', subtype, ...more });
+  const listing = (tasks: unknown[], waiting?: string[]) => system('background_tasks_changed', { tasks, ...(waiting && { waiting_task_ids: waiting }) });
+  const started = (task: { task_id: string }) => system('task_started', { ...task });
+  const updated = (id: string, status: string) => system('task_updated', { task_id: id, patch: { status } });
+  const told = (id: string, status: string, more = {}) => system('task_notification', { task_id: id, status, summary: '…', ...more });
+  const completes = (id: string, more = {}) => [updated(id, 'completed'), told(id, 'completed', more)];
+  const tracker = (...frames: Record<string, unknown>[]) => {
+    const t = new SessionStatusTracker(spec, () => {});
+    const feed = (...more: Record<string, unknown>[]) => {
+      for (const frame of more) t.observe(frame, AT);
+      return t.snapshot().backgroundTasks.map((task) => `${task.taskId}${task.waiting === true ? ' waits' : ''}`);
+    };
+    feed(...frames);
+    return { t, feed };
+  };
+  const launched = [started(AGENT), listing([AGENT])];
+
+  it('keeps it listed as waiting on its command, until it works again, waits again, and is over', () => {
+    const { t, feed } = tracker(...launched, started(SHELL), listing([AGENT, SHELL]));
+    expect(feed(...completes('a1'), listing([SHELL], ['a1']))).toEqual(['b1', 'a1 waits']);
+    expect(t.snapshot().backgroundTasks[1]).toEqual({ taskId: 'a1', taskType: 'local_agent', description: 'Check the build', ambient: false, waiting: true });
+    expect(feed(...completes('b1'), listing([], ['a1']))).toEqual(['a1 waits']); // its command ended: it is about to wake
+    expect(feed(listing([AGENT]), started(AGENT))).toEqual(['a1']);
+    expect(feed(listing([AGENT, { ...SHELL, task_id: 'b2' }]), ...completes('a1'), listing([{ ...SHELL, task_id: 'b2' }], ['a1']))).toEqual(['b2', 'a1 waits']);
+    expect(feed(listing([AGENT]), started(AGENT), ...completes('a1'), listing([]))).toEqual([]);
+  });
+
+  it('waits on agents it started, while one is alive', () => {
+    const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]));
+    expect(feed(...completes('a1', { waiting_on_agents: true }), listing([NESTED]))).toEqual(['a2', 'a1 waits']);
+    expect(feed(...completes('a2'), listing([]))).toEqual([]); // nothing left that could start it again
+  });
+
+  it('waits on an agent that waits in its turn, until that one is over', () => {
+    const own = { ...SHELL, parent_task_id: 'a2' }; // the command of the nested agent
+    const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]), ...completes('a1', { waiting_on_agents: true }), listing([NESTED]), started(own), listing([NESTED, own]));
+    expect(feed(...completes('a2'), listing([own], ['a2']))).toEqual(['b1', 'a2 waits', 'a1 waits']);
+    expect(feed(...completes('b1'), listing([], ['a2']))).toEqual(['a2 waits', 'a1 waits']);
+    expect(feed(started(NESTED), listing([NESTED]))).toEqual(['a2', 'a1 waits']);
+    expect(feed(...completes('a2'), listing([]))).toEqual([]);
+    expect(feed(started(AGENT), listing([AGENT]))).toEqual(['a1']);
+  });
+
+  it('does not hold two agents that wait only on each other, and lets go of one whose agent is killed', () => {
+    const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]), ...completes('a1', { waiting_on_agents: true }), listing([NESTED]));
+    expect(feed(...completes('a2', { waiting_on_agents: true }), listing([]))).toEqual([]);
+    const other = tracker(...launched, started(NESTED), listing([AGENT, NESTED]), ...completes('a1', { waiting_on_agents: true }), ...completes('a2'), listing([], ['a2']));
+    expect(other.feed()).toEqual(['a2 waits', 'a1 waits']);
+    expect(other.feed(updated('a2', 'killed'))).toEqual([]);
+  });
+
+  it('takes a plain end for an end, whatever agent of its goes on', () => {
+    const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]));
+    expect(feed(...completes('a1'), listing([NESTED]))).toEqual(['a2']);
+  });
+
+  it.each(['killed', 'failed'])('is over at once when it is %s', (status) => {
+    const { feed } = tracker(...launched, started(SHELL), listing([AGENT, SHELL]), ...completes('a1'), listing([SHELL], ['a1']));
+    expect(feed(updated('a1', status))).toEqual(['b1']);
+  });
+
+  it('stays through a Stop, whose list names no agent that waits', () => {
+    const { t } = tracker(...launched, started(SHELL), listing([AGENT, SHELL]), ...completes('a1'), listing([SHELL], ['a1']));
+    t.stopped({ hook_event_name: 'Stop', session_crons: [], background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: 'Run the suite' }] });
+    expect(t.snapshot().backgroundTasks.map((task) => [task.taskId, task.waiting])).toEqual([['b1', undefined], ['a1', true]]);
+  });
+
+  // The recording of 2.1.322 (findings-uxwave-U8-subagent-tasks.txt): the same life, the listing naming nobody
+  it('reads the wait of an engine that never says so from the command still listed as its own', () => {
+    const { feed } = tracker(...launched, started(SHELL), listing([AGENT, SHELL]));
+    expect(feed(...completes('a1'), listing([SHELL]))).toEqual(['b1', 'a1 waits']);
+    expect(feed(...completes('b1'), listing([]))).toEqual([]);
+    expect(feed(started(AGENT), listing([AGENT]))).toEqual(['a1']);
   });
 });
 

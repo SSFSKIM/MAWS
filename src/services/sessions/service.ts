@@ -13,7 +13,6 @@
 // set of MAWS's tools from the machine's default; `patch` refuses a set on a fork and drops the key at the full set.
 import { NO_USER_DEFAULTS } from '../settings/user-engine-defaults'; // W3
 import { randomUUID } from 'node:crypto';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AppSessionId, MessageUuid, ProjectId } from '@shared/graph/ids';
 import { HANDOVER_REINIT_FAILED } from '@shared/graph/enums'; // P5 O16 M3b
@@ -50,6 +49,7 @@ import { InvalidSideInput } from '@shared/anchor/invalid';
 import { sendToMain, type SendToMainInput, type SendToMainOutput } from '../side/send-to-main';
 // E3 end
 import { trustKeyOf, trustStateOf, type TrustDeps } from './trust';
+import { awaitedChatFolder, awaitsChatFolder } from '@shared/machine/chat-folder';
 import { findPane, paneCall, readProcesses } from './pane-holder';
 import { pauseTakeOver, until } from './pause-take-over';
 import { holderAuthority } from './holders';
@@ -97,6 +97,10 @@ export class CeilingRefused extends Error {
     super(`the session's permission mode ${mode} is above what this machine starts from another machine`);
     this.name = 'CeilingRefused';
   }
+}
+
+function refuseNamedChatFolder(location: Location | null): void {
+  if (awaitsChatFolder(location)) throw new IntentRefused('invalid', 'location: a chat in no project is given its folder', 'location');
 }
 
 // E10: what a start reads of an intent (its message and progress), compared across a deferred recovery: a draft edit
@@ -221,6 +225,7 @@ export class SessionService {
         return sent;
       },
       env,
+      chatFolders: this.deps.chatFolders,
       replay: this.deps.replay ?? null,
       settings: this.deps.settings ?? readSettings,
       userDefaults: this.deps.userDefaults ?? (async () => NO_USER_DEFAULTS), // W3
@@ -493,6 +498,8 @@ export class SessionService {
   // (`session.create`'s takes `projectId` and `location` alone) can carry one here.
   async create(req: { projectId: ProjectId | null; location: Location | null }, spawned?: { launchedBy: LaunchedBy }): Promise<{ appSessionId: AppSessionId; intent: SetupIntent }> {
     const s = await this.ready();
+    // a chat's folder is asked for by the person's choice alone (patch), never named: no location a caller gives is it
+    refuseNamedChatFolder(req.location);
     const appSessionId = randomUUID() as AppSessionId;
     const now = this.now();
     const location = req.location ?? this.projectLocation(req.projectId);
@@ -533,9 +540,10 @@ export class SessionService {
   }
 
   // The location a project choice moves a New chat to when the patch names none: the project's directory, or for
-  // "Don't work in a project" (null) the home directory the engine receives, whose session lists under Other sessions.
+  // "Don't work in a project" (null) the folder of its own the chat gets when its first message is sent (2026-12-22):
+  // nothing is made before that, and this choice alone has one made (awaitedChatFolder).
   private projectChoiceLocation(projectId: ProjectId | null): Location {
-    if (projectId === null) return { kind: 'directory', path: this.s.env.HOME ?? homedir() };
+    if (projectId === null) return { kind: 'directory', path: awaitedChatFolder(this.s.chatFolders) };
     const location = this.projectLocation(projectId);
     if (location === null) throw new IntentRefused('invalid', `projectId: unknown project ${projectId}`, 'projectId');
     return location;
@@ -553,6 +561,7 @@ export class SessionService {
       if (requested.projectId != null && this.knownProject(requested.projectId) === undefined) {
         throw new IntentRefused('invalid', `projectId: unknown project ${requested.projectId}`, 'projectId');
       }
+      refuseNamedChatFolder(requested.location ?? null);
       const patch = requested.projectId !== undefined && requested.location === undefined ? { ...requested, location: this.projectChoiceLocation(requested.projectId) } : requested;
       if (patch.location !== undefined && intent.progress.worktree?.createdHere) {
         throw new IntentRefused('retained_worktree', `retained_worktree: the failed attempt's worktree ${intent.progress.worktree.path} is kept; discard it or keep it first`);
@@ -567,7 +576,7 @@ export class SessionService {
         next = { ...rest, ...mawsToolsOf(patch.mawsTools) };
       }
       if (patch.location !== undefined) {
-        this.rule(await checkLocation(s, next, { forStart: false }));
+        if (!awaitsChatFolder(next.location)) this.rule(await checkLocation(s, next, { forStart: false }));
         if (intent.progress.worktree !== null) next = { ...next, progress: { ...next.progress, worktree: null } }; // an existing worktree's note: the next start re-reads it
       }
       if (patch.location !== undefined || patch.additionalDirectories !== undefined) {
@@ -1323,7 +1332,7 @@ export class SessionService {
     });
   }
 
-  archive(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean; eligible?: () => Promise<boolean>; stillEligible?: () => boolean } = {}): Promise<ArchiveOutcome> {
+  archive(appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean; unlessWorking?: boolean; eligible?: () => Promise<boolean>; stillEligible?: () => boolean } = {}): Promise<ArchiveOutcome> {
     return this.serial(appSessionId, async () => {
       const outcome = await archiveRecord(await this.ready(), appSessionId, opts);
       if ('archived' in outcome) this.endRelease(this.deps.index.sessions.get(appSessionId)); // MAWS #974
