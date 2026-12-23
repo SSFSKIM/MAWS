@@ -1,6 +1,6 @@
 # Tool rows that say what happened
 
-Status: proposed, waiting for the owner. Picture: [mockups/tool-rows.html](../../../mockups/tool-rows.html) (Today and New, dark and light, every row opens).
+Status: approved by the owner on 2026-12-23 ("Build it"), messages in two lines as drawn. Picture: [mockups/tool-rows.html](../../../mockups/tool-rows.html) (Today and New, dark and light, every row opens).
 
 ## Purpose
 
@@ -36,3 +36,11 @@ The to-human view keeps its fold and its summaries; opened, it shows these rows.
 - Every standing failure of a finished turn is named in red in its last line; a repaired one is not.
 - Sending, listing sessions, listing machines, starting, searching and stopping sessions show no JSON when opened, on this engine's and plugin's present formats, and their raw text on an unknown format.
 - Folded rows mount no result bodies; long-transcript scrolling and the row anchoring tests stay green.
+
+## Progress
+
+- 2026-12-23: approved; the build starts from this commit.
+
+## Outcomes & Retrospective
+
+To be written when it is built.
