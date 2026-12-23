@@ -38,6 +38,19 @@ The rank is the caller's on the terminal session's record in sminos (owners, acc
 
 **This widens no right.** Whoever holds a rank on a terminal session gets with it what the same rank on a session MAWS runs in the same folder already gives; the grades, the bounds and the machine's policy are the existing ones. The question "what does a rank on a session give" had two answers by who ran the process, and now has one.
 
+### What crosses in the record
+
+`session.terminalRecord` is answered by the index's own `session.get` for the asking member, so the two are equal field for field, and `view` is what `session.get` asks for a session MAWS runs. A viewer of a MAWS-run session on that machine is told each of these today:
+
+- Which it is: `appId`, `engineSessionId`, `continuedFrom`, `projectId`, `title`, `lineage`, `createdAt`, `updatedAt`, `archived`.
+- Where it works, as paths on that machine: `directory`, `additionalDirectories`, `worktree`, `branch`, `launchFolder`, `agentFolder`.
+- How it runs: `engineVersion`, `model`, `effort`, `permissionMode`, `mawsTools`, `gateway` (whether and through which base address its inference goes, and the login's name where the engine reported one). For a session MAWS did not launch the index has no reading of `gateway`, `model` and `effort` but what its transcript says.
+- Who holds it: `holder` (a terminal's or a background job's process id), `held` (busy, waiting or idle, since when, and for what), `launchedBy` (the member and device that started it from elsewhere; a session MAWS runs only).
+- What it did: `person` (times of the last prompt, answer and error), `pullRequests` (repository and number).
+- The reader's own, never the owners': `pinned`, `lastSeen`, `unread`.
+
+`holder` and `held` say more of a terminal's session than of one MAWS's process runs, and are not new to a viewer either: a MAWS session that a terminal has taken over carries them in the same answer. No environment variable, credential, launch argument or remote address of the repository is in the record. The repository's remote address is in `git.status`, which asks `view` for both kinds of session.
+
 ## Not offered for a terminal session
 
 The machine has nothing to answer these from, on its own window either: the agent's browser tabs, side questions, the engine's dialogs (hooks, memory, skills, sandbox), its queue and drafts. Pull requests are read by this Mac's own `gh` and need only the session's name and folder.

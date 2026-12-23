@@ -41,13 +41,13 @@ describe('the record of a terminal session on another machine', () => {
   });
 
   it('a pane asks main for its word only where none was heard yet', () => {
-    const client = fakeClient({ 'session.get': null });
-    renderHook(() => useTerminalRecordOpening(E, false, client));
-    expect(client.invoked('session.get')).toEqual([]);
-    renderHook(() => useTerminalRecordOpening(E, true, client));
-    expect(client.invoked('session.get')).toEqual([{ appSessionId: E }]);
+    const fake = fakeClient({ 'session.get': null });
+    renderHook(() => useTerminalRecordOpening(E, false, fake.client));
+    expect(fake.invoked('session.get')).toEqual([]);
+    renderHook(() => useTerminalRecordOpening(E, true, fake.client));
+    expect(fake.invoked('session.get')).toEqual([{ appSessionId: E }]);
     act(() => applyRemoteTerminal({ appSessionId: E, standing: 'reading', record: null }));
-    renderHook(() => useTerminalRecordOpening(E, true, client));
-    expect(client.invoked('session.get')).toHaveLength(1);
+    renderHook(() => useTerminalRecordOpening(E, true, fake.client));
+    expect(fake.invoked('session.get')).toHaveLength(1);
   });
 });

@@ -120,6 +120,8 @@ describe('the record of a terminal session', () => {
     index.sessions.setPinned(own.appId, true);
     // each as the member reads it: the pin is the owners'
     for (const [r, pinned] of [[a, true], [b, false]] as const) expect(await call(r, 'session.terminalRecord', { session: E })).toMatchObject({ ok: true, output: { appId: own.appId, engineSessionId: E, pinned } });
+    // and with it exactly what `session.get` says of the session to the same member, which asks the same rank of a session MAWS runs
+    for (const r of [a, b]) expect((await call(r, 'session.terminalRecord', { session: E })).output).toEqual((await call(r, 'session.get', { appSessionId: own.appId })).output);
     // A session MAWS runs is no terminal session's: the row ranks on sminos's lane A record of the id alone.
     f.records.set({ lane: 'B', session: 'eng-maws', owners: ['@machine'] }, 'app-maws');
     expect(code(await call(a, 'session.terminalRecord', { session: 'eng-maws' }))).toBe('grade');

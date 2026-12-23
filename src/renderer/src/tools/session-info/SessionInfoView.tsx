@@ -169,6 +169,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   // P2-A (X17): with no live process the sections show what the engine last reported, labelled with when; a read, never
   // a start (the 30 s reads above stay enabled only while the process is ready)
   const controls = useSessionControls(appSessionId); // P5 O9 M5
+  const remote = useRemoteLaneA(appSessionId); // 2026-12-23: a terminal's on another machine, which no Refresh here starts
   const driven = controls !== null && controls.turn() !== null ? controls : null;
   const observed = useObservedFacts(appSessionId, { enabled: visible && !live });
 
@@ -208,7 +209,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   return (
     <div data-session-info={appSessionId} className="h-full overflow-auto p-3 text-ui text-fg">
       {/* P2-A M3: not live, the owner's Refresh starts the session; the 30 s reads follow at ready */}
-      {!live && !firstLaunch && !driven && (
+      {!live && !firstLaunch && !driven && !remote && (
         <div className="mb-2">
           <DormantGesture appSessionId={appSessionId} label={FRAME.refresh} />
         </div>
