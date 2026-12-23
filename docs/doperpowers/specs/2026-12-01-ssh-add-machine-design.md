@@ -688,7 +688,7 @@ The servers and clients of that file never reach the account's own `~/.ssh`: the
 
 **Proves:** Acceptance 1, 2, 5, 11, 12, 13 and 14 in the window, and 3, 4, 7, 8, 9 and 10 in the built app over the fake `ssh`. Component tests pin: the picker's rows with their literal details, marks, search and empty states; a typed target's refusal; each step's mark from a status, and a failed status drawn right on a sheet mounted after the failure; the name step's lock and its refusals; each question kind's dialog, its origin line and what it answers, and a challenge that imitates the passphrase sentence drawn as the server's; every reason of §12 drawn with its title, fix and details from one table; each row of A34's table, none of whose words says to unenroll; the Org row's action; the Org page's "Enroll a machine…" opening the picker.
 
-The e2e group `ssh-add` walks, in the built app:
+The e2e group `ssh-add` walks, in the built app (since the test purge of 2026-12-23 it keeps the picker, the host without Claude Code and the update; the rest are the unit suites', `src/main/ssh-add/run.test.ts` and `src/renderer/src/machines-add/machines-add.test.tsx`):
 
 - the picker from the machine menu and from the Org page;
 - a first contact answered "Trust and connect", and a password;
@@ -764,7 +764,7 @@ The real host (M4, M7). `devcloud` is the devcloud plugin's command, on a sessio
     # and passwordless sudo, which the run must never use
     #   sudo useradd -m -s /bin/bash probe; its ~/.ssh/authorized_keys from stdin, mode 600, owned by probe
     MAWS_LIVE=1 MAWS_SSH_ADD_LIVE=1 MAWS_SSH_ADD_LIVE_HOST=sshadd-probe MAWS_SSH_ADD_LIVE_CONFIG=<the scratch config's path> \
-      pnpm exec vitest run --project live test/live/ssh-add.live.test.ts      # this file alone; it starts no engine
+      pnpm exec vitest run --project live test/live/ssh-add.live.test.ts      # deleted in the test purge of 2026-12-23; git history has it
     devcloud vm down <name>
 
 The scratch config names `Host sshadd-probe` with the VM's address, `User probe`, the scratch key and a scratch `UserKnownHostsFile`. If the VM's `sshd` does not admit the new account, change its configuration on the VM: the VM is disposable. Expected, on the VM as `probe` after the install:

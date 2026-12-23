@@ -2567,7 +2567,7 @@ test('ticket 851: a New chat prestarts its engine on A as the person types; choo
 // replay list) and then the session (the second), the tab moves to it and its row shows in A's group; B's status names
 // the login its machine route reached, and A's Session info names it in the Route row.
 // Not driven: a non-owner's greyed item. The scene's org has one member, who owns B; a non-owner is a second member
-// signed in on an app of their own, which the local org does not stage. sessions/MachineMenu.test.tsx holds the greyed
+// signed in on an app of their own, which the local org does not stage. composer/frame/MachineMenu.test.tsx holds the greyed
 // item and its reason, test/endpoint/setup-rows.test.ts the endpoint's `owners-only` for a member and a grant-holder.
 const M9_SPAWNED = 'b0c0d0e0-0000-4000-8000-0000000000b7'; // the engine session id the session's journal pins
 const M9_TITLE = 'B’s session set up from A';
@@ -5380,7 +5380,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
 
         test(`case 7 (B8 in the app), ${which}: a question too large for a page draws its header and the sentence ahead of a small one drawn as a card; answering the small one sends one line`, async () => {
           const { page, b } = s;
-          // C6.1's built record (test/endpoint/sheet-rows.test.ts, A10): a question past the view's page ahead of a small one
+          // C6.1's built record (src/services/sheet/remote.test.ts, the view of a record past the bound): a question past the view's page ahead of a small one
           seedRecord(b.sminosHome, 'two-surfaces', 'before', large.engine, (state) => {
             const q1 = state.questions.find((q) => q.id === 'q1')!;
             return { ...state, nextId: 3, questions: [{ ...q1, id: 'q2', question: 'i'.repeat(600 * 1024), callId: 'toolu_01C62Large', importedFrom: { callId: 'toolu_01C62Large', index: 0 } }, q1] };

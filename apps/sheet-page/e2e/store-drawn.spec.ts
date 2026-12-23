@@ -4,7 +4,7 @@
 // page of its own (./store-drawn/); a press is pressed on the card as a person presses it, through its host, and the hub's
 // next move is a scene's step the spec runs (`window.h7`, ./store-drawn/live.ts). What the board draws of a press, a copy, a
 // stub and a part, and the sheet and the overview, is the components' own suites' (TaskBoard.store.test.tsx,
-// TaskBoard.parts.test.tsx, store-host.test.tsx, SheetOverview.parts.test.tsx, under src/renderer/src/).
+// store-host.test.tsx, SheetOverview.parts.test.tsx, under src/renderer/src/).
 //
 // The spec builds the harness itself with Vite's `build` under the page's configuration (its aliases, Tailwind, the
 // React plugin), the harness's HTML the one input, into a scratch directory of its own (the configuration's `outDir` is
@@ -183,7 +183,7 @@ for (const width of ['wide', 'narrow'] as const) {
   test(`${width}: a waiting Done on a task with a due date, on a Mac with a long name, and an applied one on Later with two dates: the words and the dates stand whole in the row`, async ({ page }) => {
     await page.setViewportSize(WIDTHS[width]);
     await page.clock.setFixedTime(DRAWN_AT);
-    await page.goto(`${harness!.url}/?scene=waiting-due&theme=light&pane=list`);
+    await page.goto(`${harness!.url}/`);
     await expect(page.locator('#root[data-harness="ready"]')).toBeAttached({ timeout: 20_000 });
     // a Done with a note on t2, and on Later a Done on t4, which its Mac applies before the copy shows it
     await row(page, 't2').locator('a, button').first().click();

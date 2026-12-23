@@ -167,7 +167,7 @@ const reasonOf = (status: number): UsageControlReason => (status === 401 ? 'bad_
 
 // The state as MAWS uses it, read leniently: fields ClaudeUsage adds are ignored and a missing one takes its empty value;
 // only an answer without the version, the routing object and the accounts list is not the state.
-export function parseState(value: unknown): UsageControlState | null {
+function parseState(value: unknown): UsageControlState | null {
   if (!isObject(value) || typeof value.version !== 'number' || !isObject(value.routing) || !Array.isArray(value.accounts)) return null;
   const routing = value.routing;
   return {

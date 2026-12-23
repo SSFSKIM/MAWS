@@ -73,7 +73,7 @@ export type TipSide = 'top' | 'bottom' | 'left' | 'right';
 // tip, at the group's lower edge, not the page's).
 const Boundary = createContext<Element[] | null>(null);
 const CLIPS = new Set(['auto', 'scroll', 'hidden', 'clip']);
-export function tipBoundaryOf(element: Element | null): Element[] {
+function tipBoundaryOf(element: Element | null): Element[] {
   if (!element) return [];
   const view = element.ownerDocument.defaultView;
   for (let ancestor = element.parentElement; ancestor && view; ancestor = ancestor.parentElement) {

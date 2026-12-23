@@ -8,8 +8,7 @@
 // head and the hub's machines for anything of the run's still there.
 //
 // The machine is the devcloud acceptance VM's scratch scene (endpoint-machine.ts's VmMachine, through `devcloud vm
-// ssh` alone, P5 DL 103), or, in the endpoint's own suite, a local mawsd from out/main/mawsd.js
-// (test/endpoint/acceptance-local.test.ts). `--vm-setup` and `--vm-teardown` run vm/setup.sh and vm/teardown.sh there.
+// ssh` alone, P5 DL 103). `--vm-setup` and `--vm-teardown` run vm/setup.sh and vm/teardown.sh there.
 //
 // Production (acceptance item 7, O14's cutover) is a mode of its own, refused unless asked for by name twice
 // (`--production --confirm-production <production's host>`): there is no admin key, the run's device pairs through

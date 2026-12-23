@@ -8,7 +8,7 @@
 // The trace: what a page sees of keys, compositions, input and focus, recorded by listeners the recorder adds (the
 // window's capture phase first, so each record holds the text before the page's own handlers, and its bubble phase
 // last, for the text after them and whether a handler cancelled the event). A trace recorded on the real Mac with the
-// Korean 2-Set input method (spikes/p4-click-model/cua-live.js, e2e/presentations-ime-live.spec.ts) is what that input
+// Korean 2-Set input method (spikes/p4-click-model/cua-live.js) is what that input
 // method did; `signature` reads it as the renderer's entry points produced it.
 import type { CDPSession, Page } from '@playwright/test';
 
@@ -129,22 +129,6 @@ export interface TraceEvent {
   textBefore?: string;
   textAfter?: string;
   defaultPrevented?: boolean;
-}
-
-/** A recorded trace and where it came from. */
-export interface ImeTrace {
-  /** `live-hid` (the real Mac, keys at the HID level) or `cdp-synthetic` (this harness's own steps, a stand-in) */
-  source: 'live-hid' | 'cdp-synthetic';
-  case: string;
-  recordedAt: string;
-  host?: string;
-  macos?: string;
-  inputSource?: string;
-  electron?: string;
-  chrome?: string;
-  mode?: string;
-  notes?: string;
-  events: TraceEvent[];
 }
 
 const TRACED = ['keydown', 'keyup', 'keypress', 'compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'input', 'focusin', 'focusout', 'pointerdown', 'copy', 'cut', 'paste'] as const;

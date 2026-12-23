@@ -1,6 +1,6 @@
 // The time from picking an option to its frame's first height (the question sheet's C9, its MAWS plan's §I7 figure and
 // E15's second question), measured on the timing question's card (test/support/sheet-html.ts's `timingQuestion`) in the
-// surface's own document: the app's side sheet (e2e:lane-a) and the page (apps/sheet-page/e2e/shots.spec.ts) alike.
+// surface's own document, the app's side sheet (e2e:lane-a).
 import type { Locator } from '@playwright/test';
 
 export const TIMED = [['Sidebar', 'sidebar'], ['Tabs', 'tabs'], ['Dashboard', 'dashboard']] as const;

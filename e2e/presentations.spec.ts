@@ -15,8 +15,8 @@
 // - M5 fix wave 1: an element drawn scaled picked, handled and resized where it is painted; a turned group ungrouped
 //   with each child kept where it was painted; another replica's selection outlined; a crop's focus read from pixels;
 //   a picture copied across decks drawn from the second deck's own store.
-// - M5, the scale gate's drag (Acceptance 7): since P4-B2 M0 in e2e/presentations-drag.spec.ts, whose agent republishes
-//   through the host's `artifact_publish` (this group runs it too).
+// - M5, the scale gate's drag (Acceptance 7): in e2e/presentations-scale.spec.ts, whose agent republishes through the
+//   host's `artifact_publish`.
 // - P3-F wave S F3: the deck in the panel at its 280 px minimum, its toolbar wrapped by whole controls (the owner's
 //   obs 9: labels one letter a line over the canvas).
 // - P4-B2 (D1 to D9, D12; F9's c43 rewritten): words typed on a selected text element replace its text (ARMED, T10);

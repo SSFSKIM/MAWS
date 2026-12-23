@@ -4,8 +4,7 @@
 //            user scope and the exact command; the real CLI adds it (the scratch configuration has it, type http); My
 //            items lists it with "Sign in needed"; the url_regex server asks an instance URL and refuses one off its
 //            pattern; the authless server reads "No sign-in needed"; a name configured already is refused with the
-//            existing entry; Remove removes it (acceptance 8). Without the directory, its words and Retry are acceptance
-//            11's Connectors side, in discover.spec.ts's offline case.
+//            existing entry; Remove removes it (acceptance 8).
 //   custom:  the UX wave's U11g (docs/doperpowers/plans/2026-11-14-ux-wave-U11g-custom-connector.md, M2's scene, G1 to
 //            G3): from My items' "Add custom connector…" (in the page's head since U11c) and the real CLI, on the
 //            user configuration's page a local command with two arguments and one variable for all projects, and a

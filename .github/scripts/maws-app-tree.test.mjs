@@ -35,7 +35,7 @@ const run = (gitDir, sha, out) => spawnSync('bash', [filter, gitDir, sha, out], 
 function exported(gitDir, sha, out) {
   const r = run(gitDir, sha, out);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(r.stdout, 'v2\n');
+  assert.equal(r.stdout, 'v3\n');
   return out;
 }
 
@@ -73,8 +73,6 @@ function fixtureRepo(t) {
   put('.github/ci-kit.yml', 'version: 1\n');
   put('.github/ci-setup.sh', '#!/usr/bin/env bash\n', 0o755);
   put('research/p3-bundle.md', 'quoted\n');
-  put('docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt', 'probe\n');
-  put('docs/doperpowers/evidence/p1-e8/other.txt', 'other\n');
   put('docs/doperpowers/evidence/c12/shot.png', 'png');
   put('spikes/p4-parity-bench/record-1/sitting.json', '{}\n');
   put('spikes/p4-parity-bench/recorder.ts', 'export {};\n');
@@ -93,7 +91,7 @@ function fixtureRepo(t) {
   return { dir, gitDir: join(dir, '.git'), sha: git(dir, 'rev-parse', 'HEAD') };
 }
 
-test('the fixture: removes the denied paths, keeps the probe, writes the overlay to its places and nothing else', (t) => {
+test('the fixture: removes the denied paths, writes the overlay to its places and nothing else', (t) => {
   const { gitDir, sha } = fixtureRepo(t);
   const out = exported(gitDir, sha, scratch(t, 'maws-app-tree-out-'));
   assert.deepEqual(files(out), [
@@ -103,7 +101,6 @@ test('the fixture: removes the denied paths, keeps the probe, writes the overlay
     '.gitignore',
     'README.md',
     'docs/charter.md',
-    'docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt',
     'fixtures/blob.bin',
     'mockups/desk/index.html',
     'out/kept.txt',
@@ -112,7 +109,6 @@ test('the fixture: removes the denied paths, keeps the probe, writes the overlay
   ]);
   assert.equal(readFileSync(join(out, 'README.md'), 'utf8'), '# maws-app\n\nThe overlay.\n');
   assert.equal(readFileSync(join(out, '.github/workflows/hosted-mac.yml'), 'utf8'), 'name: hosted-mac\n');
-  assert.equal(readFileSync(join(out, 'docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt'), 'utf8'), 'probe\n');
   assert.ok(statSync(join(out, 'scripts/run.sh')).mode & 0o100, 'the executable bit is kept');
   assert.ok(!existsSync(join(out, '.github/maws-app')));
 });
@@ -216,10 +212,9 @@ test("HEAD: what a request of this commit publishes", (t) => {
   const out = exported(gitDir, sha, scratch(t, 'maws-app-tree-head-'));
   const all = files(out);
 
-  for (const denied of ['research/', '.smns', 'mockups/shots/', 'spikes/p4-parity-bench/record-', '.github/maws-app/']) {
+  for (const denied of ['research/', '.smns', 'mockups/shots/', 'spikes/p4-parity-bench/record-', 'docs/doperpowers/evidence/', '.github/maws-app/']) {
     assert.deepEqual(all.filter((f) => f.startsWith(denied)), [], denied);
   }
-  assert.deepEqual(all.filter((f) => f.startsWith('docs/doperpowers/evidence/')), ['docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt']);
   assert.deepEqual(all.filter((f) => f.startsWith('mockups/desk/') && /\.png$/i.test(f)), []);
   assert.deepEqual(all.filter((f) => f.startsWith('.github/workflows/')), ['.github/workflows/hosted-mac.yml']);
 

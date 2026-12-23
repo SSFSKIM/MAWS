@@ -24,8 +24,8 @@
 // refuses it unless every gate asked for is a LIVE_E2E group: `default`'s bare `pnpm e2e` collects every live spec and
 // would run them all under those flags, and that no other group's spec reads them is only today's convention, MAWS_LIVE
 // being the name a new live case most likely gates on.
-// It refuses a LIVE_E2E group in a run that is not live too: design-live and dashboard-live set MAWS_LIVE in their own
-// scripts and would spend, the others would build and skip (Decision Log 75); a DRY_E2E group is the exception, a live
+// It refuses a LIVE_E2E group in a run that is not live too: a group whose script sets its own run flag would spend, and
+// the others would build and skip (Decision Log 75); a DRY_E2E group is the exception, a live
 // group whose run with no run flag spends nothing and does something (board-live's dry run, BOARD_LIVE_DRY=1). Every live
 // run also takes the LIVE_GUARD_E2E groups (P4-A2, X34: the tool-time guard's heavy-case fixture), whichever live groups
 // it names.

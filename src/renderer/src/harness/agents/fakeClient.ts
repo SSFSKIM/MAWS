@@ -20,8 +20,6 @@ import type { AgentWorkClient } from '../../tools/agents/client';
 import { fakeFileHash } from '../../tools/agents/fake-work-client'; // E7
 import { FAKE_STOP_REFUSAL, type AgentsHarnessCalls } from './api';
 
-export { FAKE_STOP_REFUSAL } from './api';
-
 export interface FakeDisk {
   sidecars: SubagentEntry[];
   runs: WorkflowRun[];

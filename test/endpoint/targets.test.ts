@@ -241,6 +241,16 @@ const statusOf = async (r: Remote, app: string) => codeOf(await call(r, 'session
 const markPath = (f: Fixture) => join(f.services.machine.stateDir, 'handed-off.json');
 const marksOf = (f: Fixture): { appSessionIds: string[]; engineSessionIds: string[] } => (fs.existsSync(markPath(f)) ? JSON.parse(fs.readFileSync(markPath(f), 'utf8')) : { appSessionIds: [], engineSessionIds: [] });
 const handedOff = (f: Fixture): string[] => marksOf(f).appSessionIds;
+/** The index's bindings as the engine host's spine records name them. */
+function spineBindings(host: FakeEngineHost) {
+  return {
+    ready: () => true,
+    of: (engine: string) => {
+      for (const record of host.spine!.records.values()) if (record.engineSessionId === engine) return { appSessionId: record.appSessionId as string };
+      return null;
+    },
+  };
+}
 const withSminosRecords = (f?: Fixture) => ({ records: new SminosRecords(), ...(f && { services: f.services, host: f.host, chain: f.chain, key: f.key }) });
 
 describe('the spawner as owner (P5 O12 M11)', () => {
@@ -499,6 +509,23 @@ describe('the spawner as owner (P5 O12 M11)', () => {
       s.engineSessionId = 'eng-u2';
       g.spine.set('app-u', 'eng-u2', { launchedBy: launchedBy(org.B) });
       expect(await statusOf(b, 'app-u')).toBe('grade');
+    });
+
+    // C6.3 (the branch review, round 3): the index already names the engine session when sminos's member arrives, and
+    // announces nothing more of it: the member's arrival reads the binding and places the mark, so the `/clear` after it,
+    // which writes the new engine session before any word of the app session, is covered
+    it('for a record the engine host could not place, by the index’s binding read at the member’s arrival, with no word of the index after it', async () => {
+      const host = new FakeEngineHost();
+      const f = await startEndpoint(org, started, { ...withSminosRecords(), host, sheetBindings: spineBindings(host) });
+      spawned(f, 'app-j', org.B, { recorded: 'eng-j', live: 'eng-j' });
+      f.host.fail('engine.sessions');
+      await sminos(f, [laneAMember(), laneBMember('eng-j', [org.C], { access: 'private' })]);
+      await until(() => handedOff(f).includes('app-j'), 'the app session marked by the index’s binding');
+      const b = await openRemote(f, org.b1, org.B);
+      const s = f.host.session('app-j');
+      s.engineSessionId = 'eng-j2';
+      f.spine.set('app-j', 'eng-j2', { launchedBy: launchedBy(org.B) });
+      expect(await statusOf(b, 'app-j')).toBe('grade');
     });
   });
 

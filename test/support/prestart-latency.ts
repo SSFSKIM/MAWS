@@ -1,7 +1,7 @@
 // The prestart measure's numbers (ticket 851, M5; docs/doperpowers/plans/2026-11-24-prestart-engine.md, D14): the arms'
-// order, which runs count, what makes the measure invalid, the medians and the bound. The scenes that take the runs are
-// e2e/prestart-latency.spec.ts (the bound, on test/support/latency-engine-stub.mjs) and e2e/prestart-engine.spec.ts (the
-// acceptance, on the pinned engine), both through e2e/support/prestart-measure.ts.
+// order, which runs count, what makes the measure invalid, the medians and the bound. The runs are
+// e2e/prestart-latency.spec.ts's (the bound, on test/support/latency-engine-stub.mjs), taken through
+// e2e/support/prestart-measure.ts; e2e/prestart-engine.spec.ts proves the path on the pinned engine and takes no measure.
 //
 // A run is one New chat on a fresh launch: 3 s of real typing from the first key press to Send, then Send to the first
 // assistant row painted, read in the page. The "before" arm is flag-off on this branch (MAWS_E2E_PRESTART unset: Send

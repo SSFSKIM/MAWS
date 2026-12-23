@@ -136,10 +136,6 @@ const draftOf = (drafts: ReadonlyMap<string, Draft> | undefined, question: AskQu
 export const toAnswers = (questions: readonly AskQuestion[], drafts: ReadonlyMap<string, Draft> | undefined, projects: readonly ProjectRef[] = []): AskAnswer[] =>
   questions.map((question) => toAnswer(question, draftOf(drafts, question), projects));
 
-// How many questions Submit would send as skipped: the ones skipped and the ones left empty.
-export const skippedCount = (questions: readonly AskQuestion[], drafts: ReadonlyMap<string, Draft> | undefined): number =>
-  questions.filter((question) => ['skipped', 'empty'].includes(draftStatus(question, draftOf(drafts, question)))).length;
-
 // UX wave U1a §E: whether the form is complete, every question answered, skipped or decided: a double-click that leaves
 // it so submits it.
 export const complete = (questions: readonly AskQuestion[], drafts: ReadonlyMap<string, Draft> | undefined): boolean =>

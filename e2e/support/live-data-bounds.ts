@@ -1,6 +1,6 @@
 // E3 M4 (docs/doperpowers/plans/2026-10-16-p3-e3-live-datasets.md, M4: owner controls at wide and narrow widths): the
 // judgement of whether the source sheet's live query block lies wholly on screen, over measurements the spec takes in
-// the page (live-data.ts `unclipped`). Pure and import-free, so test/support/live-data-bounds.test.ts runs it under Node.
+// the page (live-data.ts `unclipped`). Pure and import-free.
 
 export interface Rect {
   left: number;

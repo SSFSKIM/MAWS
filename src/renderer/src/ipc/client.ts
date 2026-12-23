@@ -213,7 +213,7 @@ export function createClient(bridge: () => PreloadBridge): MawsBridge {
     const source: EventSource = { machine: from };
     // the spec's constraint: a value handed to several listeners is never mutated by one; a test build holds them to it.
     // Binary leaves (`pty.data`'s bytes) are shared, not frozen: a typed array with elements cannot be frozen, and terminal
-    // output is too hot to copy per listener; no listener writes into one (pinned in terminal/synthetic-owners.test.ts).
+    // output is too hot to copy per listener; no listener writes into one.
     if (FREEZES) {
       deepFreeze(lifted);
       Object.freeze(source);

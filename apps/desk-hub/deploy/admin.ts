@@ -126,10 +126,6 @@ import { deviceEntry, purgeOrgKeys, restoreLegacyKey, retireLegacyKey, successor
 import { withRunLock } from './run-lock';
 import { openTerminal, type Terminal } from './terminal';
 
-// The pairing judges live in org-protocol (O8 M4a), where the app's pairing reads them too, and `printable` with the
-// delegation judges whose words carry it (O8 M4c); re-exported for admin's suites.
-export { isPairedDeviceId, isRpId, judgeEntry, printable } from 'org-protocol';
-
 export const SUBCOMMANDS = ['init', 'genesis', 'adopt', 'refresh', 'pair', 'devices', 'remove-device', 'root', 'show', 'enroll', 'delegation', 'machine', 'code', 'provisioning', 'keys', 'abandon-pending'] as const;
 /** The subcommands that name a verb of their own after them (`delegation create`). */
 const GROUPS = { root: ['add'], delegation: ['create', 'publish', 'drop'], machine: ['drop'], code: ['inspect', 'strip-legacy'], provisioning: ['revoke'], keys: ['retire', 'purge'] } as const;
@@ -254,7 +250,7 @@ function writeAnchor(keys: string, anchor: Anchor): void {
 }
 
 /** "head version n, issued d days ago": every subcommand's first line, so the owner sees the backstop's clock. */
-export function ageLine(head: SignedOrgState | null, now = new Date()): string {
+function ageLine(head: SignedOrgState | null, now = new Date()): string {
   if (head === null) return 'head: none';
   const days = Math.max(0, Math.floor((now.getTime() - Date.parse(head.state.issued)) / DAY_MS));
   return `head version ${head.state.version}, issued ${days} day${days === 1 ? '' : 's'} ago`;
@@ -943,7 +939,7 @@ function delegationOver(state: OrgState, name: string): string | null {
  * One line per root of the state: its step-up key id and the device listed in the head that holds the key. A verified
  * head lists a device for every root; `no listed device` is for a head that somehow does not.
  */
-export async function rootLines(state: OrgState): Promise<string[]> {
+async function rootLines(state: OrgState): Promise<string[]> {
   const holders = new Map<string, string>();
   for (const m of state.members) for (const d of m.devices) if (d.stepUpPub !== undefined) holders.set(await keyId(d.stepUpPub), `${printable(m.email)} device ${printable(d.id)}`);
   return state.root.keys.map((kid) => `root ${printable(kid)} (${holders.get(kid) ?? 'no listed device'})`);

@@ -1111,8 +1111,8 @@ test.describe('E7: the orchestration views', () => {
 // E7 end
 
 // The direct tell (docs/charter.md, Decision Log 2026-11-24): a live launch on the stub engine replaying the shipped mod's
-// probe of a running background child, derived for a replay (spikes/protocol-probe/uxwave-tell-replay.mjs; the engine
-// host's own run of it is src/engine-host/tell-replay.test.ts). The session's status says `tell` once system/init lists
+// probe of a running background child, derived for a replay (spikes/protocol-probe/uxwave-tell-replay.mjs). The
+// session's status says `tell` once system/init lists
 // the mod's server; the drill-in's box names no parent, its Send writes the host's call the replay holds for, and its
 // line reads Sent.
 const TELL_REPLAY = 'spikes/protocol-probe/fixtures/uxwave/uxwave-tell-builtin-replay.jsonl';

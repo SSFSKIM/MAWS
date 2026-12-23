@@ -126,7 +126,7 @@ And, the same day, on the forks this document put (each relayed by the landing s
 
 - **A machine reads more than its signed-in member may.** The hub gives a machine a private stream when any of the machine's owners is in the stream's audience (`mayRead`, `apps/desk-hub/src/objects/project.ts:799-813`). So this Mac's sminos can list a private session that the member signed in to this app has no right to see.
 - **MAWS already keeps that line for listings.** Main holds the signed listings it verified for the signed-in member, and when another member signs in it drops the private ones read for the last (`sessionChanged`, `src/main/org/rows.ts:425-449`); a window is given only the current reader's rows (`rows`, `rows.ts:603-625`). When the held listings change, for the same member too, main works the rows out again and says so (`schedule`, `rows.ts:647-659`).
-- **A listing is keyed by machine and session together** (`rows.ts:98`). One engine session id can be held on two machines, and MAWS already has a regression test for exactly that (`src/renderer/src/stores/sheet.test.ts:261-274`).
+- **A listing is keyed by machine and session together** (`rows.ts:98`). One engine session id can be held on two machines, and MAWS already has a regression test for exactly that (`src/renderer/src/stores/sheet.test.ts`, "keeps each machine’s partition…").
 
 ### On the owner's fleet (read 2026-12-04 with `sminos list --org --all --json`; counts only)
 

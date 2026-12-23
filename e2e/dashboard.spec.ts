@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
 import { GDP_CSV, PENGUINS_CSV } from '../src/artifacts/dashboard/fixtures/datasets';
 import { DatasetError, parseDataset } from '../src/artifacts/dashboard/parse';
-import { imeStep } from './support/document-scale'; // U10a: the gap caret's composition, as e2e/document-provisional.spec.ts drives it
+import { imeStep } from './support/document-scale'; // U10a: the gap caret's composition
 import { keystrokes } from './support/hangul';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { sidebarRow } from './support/sidebar';
@@ -464,7 +464,7 @@ async function clickUnderLast(page: Page, editor: Locator): Promise<void> {
   await page.mouse.click(at.x, at.y);
 }
 
-/** The owner composes `syllable` through the debugger's input-method calls (as e2e/document-provisional.spec.ts does), then ends it. */
+/** The owner composes `syllable` through the debugger's input-method calls (`imeStep`), then ends it. */
 async function compose(page: Page, syllable: string): Promise<void> {
   const cdp: CDPSession = await page.context().newCDPSession(page);
   const steps = keystrokes(syllable);

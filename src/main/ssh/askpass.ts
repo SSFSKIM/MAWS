@@ -13,7 +13,7 @@ import { join } from 'node:path';
 
 export type AskpassQuestion = { text: string; hint: string | null };
 
-export const HELPER_SOURCE = `'use strict';
+const HELPER_SOURCE = `'use strict';
 const net = require('node:net');
 const path = require('node:path');
 let answered = false;

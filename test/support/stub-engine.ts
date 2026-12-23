@@ -14,9 +14,7 @@
 // names each launch's journal after the app has started); `--stub-row-ms <n>` paces each `in` row; the directives `--stub-spawn-child` (a `sleep` it
 // parents, its pid printed as the stderr line `stub-engine child <pid>`, ended with the stub), `--stub-count-stdin`
 // (the stderr line `stub-engine stdin <frames> frames, <user> user` at its exit) and `--stub-print-env <K1,K2>` (each
-// as the stderr line `stub-engine env K=V` at its start); `--stub-burst <file>,<lines>` (once `<file>` exists, that
-// many padded `system/status` lines of about 1 KB at once: output nobody asked for, a session host's ring overflow
-// under a reader that stopped reading); `--stub-mcp-status <json>` (every `mcp_status` read answered at once with that
+// as the stderr line `stub-engine env K=V` at its start); `--stub-mcp-status <json>` (every `mcp_status` read answered at once with that
 // response, where the replay would answer an unrecorded read empty: the question sheet's C5, M4, whose ring is written
 // only for a process that shows sminos's tool); `--stub-inbox <dir>` (MAWS #974: the harness's peer inbox, as the
 // engine keeps one: a record `<dir>/sessions/<pid>.json` naming the session and the Unix socket `<dir>/<pid>.sock`, each
@@ -88,17 +86,6 @@ for (const key of (option('--stub-print-env') ?? '').split(',').filter(Boolean))
 
 const mcpStatus = option('--stub-mcp-status');
 const mcpAnswer: unknown = mcpStatus === undefined ? undefined : JSON.parse(mcpStatus);
-
-const burst = option('--stub-burst');
-if (burst !== undefined) {
-  const [file, lines] = burst.split(',');
-  const poll = setInterval(() => {
-    if (!existsSync(file!)) return;
-    clearInterval(poll);
-    const line = `${JSON.stringify({ type: 'system', subtype: 'status', status: null, pad: 'x'.repeat(1_000) })}\n`;
-    for (let i = 0; i < Number(lines); i += 1) process.stdout.write(line);
-  }, 5);
-}
 
 // MAWS #974: the peer inbox a delivery reaches (above)
 const inbox = option('--stub-inbox');

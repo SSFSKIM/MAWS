@@ -8155,7 +8155,7 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
       await dsAtRest('official');
       await dsAction('delete').click();
       // the delete asks first; confirmed, the store refuses it while a live artifact names the system, and the sheet says
-      // so (e2e/design-systems.spec.ts's Acceptance 13); nothing is deleted
+      // so (src/engine-host/design-systems/index.test.ts, Acceptance 13); nothing is deleted
       await page.getByRole('dialog', { name: /^Delete “.+”\?$/ }).getByRole('button', { name: E.confirmDelete, exact: true }).click();
       await expect(inUse(), 'the in-use sheet').toBeVisible({ timeout: 15_000 });
     }, {

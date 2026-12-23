@@ -31,7 +31,7 @@ test('no chunk from a stranger: a preview drawn first while the port is anotherâ
   await expect(preview(page, 'Way 1a')).toContainText('Keep the module as it is.');
 
   await mawsd.stop();
-  const stand = await impostor(mawsd.port, 'silent', undefined, { scripts: true });
+  const stand = await impostor(mawsd.port, 'silent', { scripts: true });
   try {
     await until(() => stand.heard.requests.length >= 1, 20_000, 'the tabâ€™s reconnection to the stand-in');
     await option(page, 'Way 1b').focus();

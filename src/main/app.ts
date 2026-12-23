@@ -74,7 +74,7 @@ import { createRemoteLaneA, routeLaneA } from './lane-a/remote'; // P5 O9 M9
 import { createRemoteLaneB, routeLaneB, standInForMachines } from './lane-b/remote'; // P5 O7 M2; the project registry's M11: standInForMachines, its e2e fixture's
 import { ArtifactMachines } from './artifacts/machines'; // P5 O7 M5a
 import { dialDirect } from './machines/remote/carriers'; // P5 O7 M2: the dev session's directMap in front of it
-import { relayOnlyDial } from './machines/remote/bench-seam'; // P5 O7 M7: the live bench's relay case
+import { relayOnlyDial } from './machines/remote/bench-seam'; // P5 O7 M7: the relay case
 import { createWakeSource, installWakeSeam } from './net/wake'; // P5 O15 M2b: main's one listener to suspend, resume and unlock
 import { createReach } from './net/reach'; // P5 O15 M2b: the window after a wake or an address change, and its probes
 // C3 end
@@ -498,7 +498,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     wake, // P5 O15 M2b: its wake notices reach every link, its unlocks probe them
     reach,
     // P5 O7 M2: the development session's directMap, read at each dial (it is set once the session signed in); P5 O7 M7:
-    // the live bench's relay case before it (MAWS_E2E_REMOTE_CARRIER=relay, MAWS_E2E, unpackaged), every direct dial refused.
+    // the relay case before it (MAWS_E2E_REMOTE_CARRIER=relay, MAWS_E2E, unpackaged), every direct dial refused.
     // P5 O15 M2b §F: the window's probes go where the dials go (`directTarget`): through the directMap, and on the relay
     // case nowhere, so its direct lane has no target
     ...(relayOnly !== null

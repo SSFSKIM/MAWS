@@ -1,12 +1,11 @@
 // @vitest-environment happy-dom
 // The flag (UX wave U2b; the execution document, M1's "The flag", ruling R5): the to-human view is in force once the
 // session holds a message, wherever that message is: in the store's events, in a streaming block of the store, or in
-// rows the mount hands the transcript from outside the store (lane A's streamed reply here; the desk's in its own
-// `TranscriptPane.test.tsx`). Each route stages the same scene: the only mark is in the stream, an earlier turn is
-// closed, and opening that turn's record at once shows its work, so no pass drew rows a closed turn withheld; then an
-// interrupt cuts the reply, or the stream resets, and the turn fold is back. Lane A's scene starts with a fold the reader
-// began as the first mark arrives. Then two mounts of one key, each with its own part of the outside rows' term. Every
-// text is invented.
+// rows the mount hands the transcript from outside the store (lane A's streamed reply here). Each route stages the same
+// scene: the only mark is in the stream, an earlier turn is closed, and opening that turn's record at once shows its
+// work, so no pass drew rows a closed turn withheld; then an interrupt cuts the reply, or the stream resets, and the
+// turn fold is back. Lane A's scene starts with a fold the reader began as the first mark arrives. Then two mounts of
+// one key, each with its own part of the outside rows' term. Every text is invented.
 import type { SessionEvent } from '@shared/graph/events';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';

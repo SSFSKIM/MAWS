@@ -5,8 +5,7 @@
 // main. The grandchild's command line names the scene's root, so a leak is caught and cleaned by the scene's own
 // survivor check. Every value is a scratch fake; nothing of the owner's is read.
 //
-// P3-HD M4b: the integrated scenes' stdio support beside it: the plain entry with a hold file (the lifecycle scene) or a
-// `${…}` reference (the engine-only scene), the owner's pages in one Space, the page's refreshes counted against the
+// P3-HD M4b: the integrated scenes' support beside it: the owner's pages in one Space, the page's refreshes counted against the
 // submissions they made, the Servers rows of the sheet, and the scratch sessions' journals (launches, model traffic and
 // the owner-only modes), read only from the scene's own profile.
 import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -54,14 +53,6 @@ export function newMembers(scene: ConnectorScene, before: WrapperPids): WrapperP
 }
 
 // P3-HD M4b start
-// H's plain fixture entry (support/connector-scene.ts), with more arguments.
-export function plainServer(scene: ConnectorScene, extra: readonly string[] = []): Record<string, unknown> {
-  return { type: 'stdio', command: process.execPath, args: [FIXTURE_SERVER, '--id', 'series', '--log', scene.log, '--tools', JSON.stringify([TOOL]), ...extra] };
-}
-export const heldServer = (scene: ConnectorScene) => plainServer(scene, ['--hold', holdFileOf(scene)]);
-// A `${…}` reference (with a default, so the engine runs it): route D's literal-only policy keeps the entry the session's.
-export const referencingServer = (scene: ConnectorScene) => plainServer(scene, ['--note', '${MAWS_SCENE_NOTE:-literal}']);
-
 // The owner's HTML page in a Space linked to the project (a new one unless `spaceId` names it), as H's createPage makes it.
 export async function createPageIn(page: Page, scene: ConnectorScene, options: { html: string; title: string; spaceId?: string }): Promise<{ artifactId: string; spaceId: string }> {
   const spaceId = options.spaceId ?? value(await invoke(page, 'spaces.create', { name: 'Live data', linkedDir: scene.project })).space.id;

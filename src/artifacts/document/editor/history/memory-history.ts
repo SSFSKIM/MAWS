@@ -10,7 +10,6 @@ import { actorKey, type Actor } from '@shared/artifacts/actor';
 import type { ArtifactVersion } from '@shared/artifacts/version';
 import { applyV2, attributionMap, carryAttribution, contentIdsOf, encodeMap, mergeMaps, newDoc, revertUpdate, stateV2, type Carry, type ContentMap } from '../../../yjs';
 import { revertScope } from '../../adapter';
-import type { TokenOverrides } from '../../meta';
 import type { MemoryDocumentHost } from '../memory-host';
 import type { HistoryApi } from './api';
 
@@ -25,8 +24,6 @@ export interface MemoryHistoryOptions {
   now?: () => number;
   /** Titles of the sessions acting on the document. */
   sessionTitles?: Record<string, string>;
-  /** Each pinned design-system revision's tokens, keyed `<id>@<versionSeq>`. */
-  designTokens?: Record<string, TokenOverrides>;
 }
 
 export class MemoryHistory implements HistoryApi {
@@ -54,7 +51,6 @@ export class MemoryHistory implements HistoryApi {
       const key = actorKey(actor);
       this.rows.push({ fromSeq: revision, toSeq: revision, map: attributionMap(contentIdsOf(update), { insertActor: key, deleteActor: key, at: this.now() }) });
     });
-    if (options.designTokens) this.designTokens = async (ref) => options.designTokens?.[`${ref.id}@${ref.versionSeq}`] ?? {};
   }
 
   /** A version of the host doc as it is now (what A's store writes at idle, a turn's end, a save or a restore). */
@@ -91,8 +87,6 @@ export class MemoryHistory implements HistoryApi {
   }
 
   // ── HistoryApi ──
-  designTokens?: HistoryApi['designTokens'];
-
   sessionTitle = (appSessionId: string): string | undefined => this.options.sessionTitles?.[appSessionId];
 
   async versions(): Promise<ArtifactVersion[]> {

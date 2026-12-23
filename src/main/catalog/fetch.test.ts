@@ -38,7 +38,7 @@ describe('the catalog’s requests', () => {
     await expect(fetchSource('directory:plugins', looping)).rejects.toThrow('already read');
   });
 
-  // P4-AGG M5: the live smoke (e2e/discover-live.spec.ts) runs the app under MAWS_E2E=1 against the real sources, so it
+  // P4-AGG M5: an opt-in live run drives the app under MAWS_E2E=1 against the real sources, so it
   // names MAWS_CATALOG_LIVE=1, and the walk then goes out through the same guarded GET as outside the harness.
   it('reaches the network under MAWS_E2E=1 only when MAWS_CATALOG_LIVE=1 names the live smoke, through the catalog rule', async () => {
     const asked: string[] = [];

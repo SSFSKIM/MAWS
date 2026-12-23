@@ -350,11 +350,11 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
 
     // killed after the door appended and before the hub confirmed the receipt
     const again = [await answer(q, R2, 1), await answer(q, R2, 2), await answer(q, R2, 3)];
-    q.hold('print');
+    q.hold();
     const second = await press(owner, q, R2, again);
     await until(() => q.pressFile(R2).length === 3, 'the door appended');
     await q.fleet.kill();
-    q.release('print'); // the door prints to a daemon that is gone
+    q.release(); // the door prints to a daemon that is gone
     expect(isAnswered(await fate(owner, q, second))).toBe(false);
     await q.fleet.start();
     expect(receipt(await answered(owner, q, second))).toEqual({ sheet: 'appended', lines: 3 });

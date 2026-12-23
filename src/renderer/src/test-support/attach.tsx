@@ -1,6 +1,6 @@
-// What the suites of "Attach selection to chat" stand on (UX wave U6b-5a, M2; docs/doperpowers/plans/2026-11-17-ux-wave-
-// U6b-5-rest-of-keyboard.md, "What it proves"): a session's draft store as a fake with the real store's rule for
-// `replaces` (`DraftStore.set`, src/services/index/drafts.ts; build F's rule at f1852de3a beside it), whose commands the
+// What the suites of "Attach selection to chat" stand on (UX wave U6b-5a, M2;
+// docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, "What it proves"): a session's draft store as a
+// fake with the real store's rule for `replaces` (`DraftStore.set`, src/services/index/drafts.ts), whose commands the
 // test may hold, letting a held write land and answering it apart; and a composer as the Composer registers it (the
 // real editor, its port, and the focus target's `attachPasted` through `takeIntoBox`), mounted and unmounted at will.
 import { act, render, waitFor } from '@testing-library/react';
@@ -40,17 +40,14 @@ export interface Held {
   land(): Result;
   /** Answers with what it landed as (landing it first if it has not), or with the result given. */
   answer(result?: Result): Promise<void>;
-  /** Rejects the command's promise, as a route that fails rejects it (landing it first, if `landed`). */
-  reject(landed: boolean): Promise<void>;
 }
 
 /**
  * A session's draft store. `overLink`: read as the machine link answers (a cleared draft with its stamp), else as this
- * Mac's window reads it (a cleared draft as none). `rule`: this build's (`DRAFT_CLAIM`, a stage) or build F's (every
- * `replaces` a revision). Every command is answered at once unless held; `delayMs` answers each after that long.
+ * Mac's window reads it (a cleared draft as none). Every command is answered at once unless held.
  */
-export function draftStore(appSessionId: AppSessionId, options: { overLink?: boolean; rule?: 'this-build' | 'build-f'; delayMs?: number } = {}) {
-  const { overLink = false, rule = 'this-build' } = options;
+export function draftStore(appSessionId: AppSessionId, options: { overLink?: boolean } = {}) {
+  const { overLink = false } = options;
   let row: (Draft & { cleared: boolean }) | null = null;
   let known = true;
   let offered = true;
@@ -83,14 +80,12 @@ export function draftStore(appSessionId: AppSessionId, options: { overLink?: boo
     if (writeFails !== null) return writeFails;
     const { draft, replaces } = input;
     const now = row !== null && !row.cleared ? row : null;
-    if (rule === 'this-build') {
-      if (now !== null && isStage(now)) {
-        if (replaces !== settles(now.updatedAt)) return failure('internal', STAGED_DRAFT_WORDS);
-      } else if (replaces === DRAFT_CLAIM) {
-        if (now !== null) return failure('internal', DRAFT_KEPT_WORDS);
-      } else if (replaces?.startsWith('settle:')) return failure('internal', STALE_DRAFT_WORDS);
-      else if (replaces !== undefined && (row?.updatedAt ?? null) !== replaces) return failure('internal', STALE_DRAFT_WORDS);
-    } else if (replaces !== undefined && (row?.updatedAt ?? null) !== replaces) return failure('internal', STALE_DRAFT_WORDS);
+    if (now !== null && isStage(now)) {
+      if (replaces !== settles(now.updatedAt)) return failure('internal', STAGED_DRAFT_WORDS);
+    } else if (replaces === DRAFT_CLAIM) {
+      if (now !== null) return failure('internal', DRAFT_KEPT_WORDS);
+    } else if (replaces?.startsWith('settle:')) return failure('internal', STALE_DRAFT_WORDS);
+    else if (replaces !== undefined && (row?.updatedAt ?? null) !== replaces) return failure('internal', STALE_DRAFT_WORDS);
     stamps += 1;
     row = draft === null ? { doc: null, attachments: [], updatedAt: `2026-11-17T12:00:00.000Z#cleared-${stamps}`, cleared: true } : { ...draft, cleared: false };
     accepted += 1;
@@ -115,7 +110,7 @@ export function draftStore(appSessionId: AppSessionId, options: { overLink?: boo
       const at = holds.indexOf(name);
       if (at >= 0) {
         holds.splice(at, 1);
-        return new Promise<Result>((resolve, rejectWith) => {
+        return new Promise<Result>((resolve) => {
           let landedAs: Result | null = null;
           const call: Held = {
             name,
@@ -133,19 +128,11 @@ export function draftStore(appSessionId: AppSessionId, options: { overLink?: boo
               resolve(given);
               await settle();
             },
-            async reject(landed) {
-              if (landed) call.land();
-              call.answered = true;
-              rejectWith(new Error('the route failed'));
-              await settle();
-            },
           };
           held.push(call);
         });
       }
-      const result = run(name, input as SetInput);
-      if (options.delayMs !== undefined) await new Promise((resolve) => setTimeout(resolve, options.delayMs));
-      return result;
+      return run(name, input as SetInput);
     }),
   } as unknown as MawsBridge;
 
@@ -212,9 +199,9 @@ export const textOf = (doc: JSONContent | null | undefined): string => {
 /**
  * A composer for the session, mounted as the Composer mounts one: the real editor over its port (the window's
  * `session.drafts.*` on this Mac, the remote queue over the link), and a focus target whose `attachPasted` is the
- * Composer's (`takeIntoBox`). `covered`: a card holds its box. `inert`: its pane is covered (a maximized side column).
+ * Composer's (`takeIntoBox`). `covered`: a card holds its box.
  */
-export function mountComposer(appSessionId: AppSessionId, client: MawsBridge, options: { overLink?: boolean; covered?: boolean; inert?: boolean; disabled?: string | null; port?: DraftPort; onSubmit?: (s: Serialized) => Promise<boolean>; takingBack?: () => boolean } = {}) {
+export function mountComposer(appSessionId: AppSessionId, client: MawsBridge, options: { overLink?: boolean; covered?: boolean; port?: DraftPort; onSubmit?: (s: Serialized) => Promise<boolean>; takingBack?: () => boolean } = {}) {
   const handle = createRef<EditorHandle>();
   const base = options.port ?? ipcDrafts(client, appSessionId);
   const port = options.overLink ? rememberingRemoteDrafts(base, appSessionId, () => true, client) : base;
@@ -231,11 +218,9 @@ export function mountComposer(appSessionId: AppSessionId, client: MawsBridge, op
       [],
     );
     return (
-      <div inert={options.inert ?? false}>
-        <section ref={root} aria-label="Composer">
-          <Editor appSessionId={appSessionId} cwd="/work" sessionId={null} drafts={port} client={client} handle={handle} disabled={options.disabled ?? null} {...(options.onSubmit && { onSubmit: options.onSubmit })} />
-        </section>
-      </div>
+      <section ref={root} aria-label="Composer">
+        <Editor appSessionId={appSessionId} cwd="/work" sessionId={null} drafts={port} client={client} handle={handle} disabled={null} {...(options.onSubmit && { onSubmit: options.onSubmit })} />
+      </section>
     );
   }
   const view = render(<Box />);
@@ -248,11 +233,8 @@ export function mountComposer(appSessionId: AppSessionId, client: MawsBridge, op
     send: () => act(() => editor().submit()),
     unmount: () => act(() => view.unmount()),
     content: () => view.container.querySelector('[contenteditable]') as HTMLElement,
-    /** The element standing for its pane, which a maximized side column makes inert. */
-    pane: () => view.container.firstElementChild as HTMLElement,
   };
 }
-export type MountedComposer = ReturnType<typeof mountComposer>;
 
 /** A send the test answers: each submission waits until the test settles it, and the serialised message is kept. */
 export function heldSends() {

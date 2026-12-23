@@ -14,15 +14,13 @@
 // nothing of the sheet's snapshot state, and sending does not count as the tab being heard.
 import { boardStamp } from '../../services/task-board/stamp';
 
-export const BOARD_STAMP_MS = 500;
+const BOARD_STAMP_MS = 500;
 
 export type BoardMessage = { t: 'board'; stamp: string };
 
 export interface BoardLiveDeps {
   boardOn(): boolean | null; // null: the switch is still being asked
   home(): string | null;
-  stampMs?: number; // a test's
-  stamp?(home: string): Promise<string>; // a test's; else boardStamp. Never rejects, as boardStamp does not
 }
 
 export interface BoardLive {
@@ -34,7 +32,6 @@ export interface BoardLive {
 const NO_STORE = '-'; // boardStamp's own word for a home with no store, said too where there is no home to stat
 
 export function createBoardLive(deps: BoardLiveDeps): BoardLive {
-  const stampOf = deps.stamp ?? boardStamp;
   const joined = new Map<object, { send: (message: BoardMessage) => void; told: string | null }>();
   let timer: NodeJS.Timeout | null = null;
   let polling = false;
@@ -43,7 +40,7 @@ export function createBoardLive(deps: BoardLiveDeps): BoardLive {
 
   const running = () => {
     if (joined.size > 0 && timer === null) {
-      timer = setInterval(() => void poll(), deps.stampMs ?? BOARD_STAMP_MS);
+      timer = setInterval(() => void poll(), BOARD_STAMP_MS);
       timer.unref();
     } else if (joined.size === 0 && timer !== null) {
       clearInterval(timer);
@@ -67,7 +64,7 @@ export function createBoardLive(deps: BoardLiveDeps): BoardLive {
         if (on === false) return void letGo(); // decided off (or the page stopped listening): nothing joined is told anything
         if (on === null) return; // still being asked: looked at again at the next tick
         const home = deps.home();
-        const stamp = home === null ? NO_STORE : await stampOf(home);
+        const stamp = home === null ? NO_STORE : await boardStamp(home);
         if (closed || deps.boardOn() !== true) return;
         for (const member of joined.values()) {
           if (member.told === stamp) continue;

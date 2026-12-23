@@ -6,16 +6,15 @@
 // changes go out as `connectors.grantChanged` (the tool and the change, nothing more). Every operation and outcome ends
 // when its owner goes, and at the host's shutdown. The owner is the connectors' presence (P5 O4 M2,
 // @shared/host/runtime's `connectorsPresence`): a client that listed `host.connectors` (a post-O4 `mawsd`) until its
-// connection ends; any other client's app (P5 O3-D M3: the app's presence; a direct link's connection).
+// connection ends; any other client's app (P5 O3-D M3: the app's presence; a direct link's connection). `connectors.add`,
+// `connectors.remove` and `connectors.addJson` are the plugin runner's (ipc.ts registers them beside `plugins.*`).
 import { HostCommandError, type AppPresence, type HostEmit, type HostOn } from '@shared/host/runtime';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandOutput } from '@shared/ipc/schema';
 import type { ArtifactRefusal } from '@shared/ipc/schema/artifacts';
-import type { commands as ConnectorCommands } from '@shared/ipc/schema/connectors';
 import type { AppSessionId } from '@shared/graph/ids';
 import { ArtifactStoreError, StoreTooNewError } from '../documents/errors';
 import type { ArtifactStore } from '../documents/store';
-import type { DeadlineShape } from '../ipc';
 import type { EngineSession } from '../session';
 import { ConnectorCalls } from './calls';
 import type { DatasetRefreshRequests } from './dataset-requests'; // E3
@@ -24,21 +23,6 @@ import { ConnectorStatusCache } from './provenance'; // P3-HD
 import { DirectCalls } from './direct-calls'; // P3-HD M2
 import { DirectConnectionPool } from './direct-client'; // P3-HD M2
 import { ConfiguredDeliverySources } from './configured-delivery'; // WR 76/78
-
-// P4-AGG M4: `connectors.add` and `connectors.remove` are the plugin runner's (ipc.ts registers them beside `plugins.*`);
-// UX wave U11g: and `connectors.addJson`, a custom connector's
-export const RUNNER_CONNECTOR_COMMANDS = ['connectors.add', 'connectors.remove', 'connectors.addJson'] as const;
-type HostConnectorCommand = Exclude<{ [N in keyof typeof ConnectorCommands]: (typeof ConnectorCommands)[N]['owner'] extends 'engine-host' ? N : never }[keyof typeof ConnectorCommands], (typeof RUNNER_CONNECTOR_COMMANDS)[number]>;
-
-export const CONNECTORS_DEADLINE_SHAPES: Record<HostConnectorCommand, DeadlineShape> = {
-  'connectors.grants': 'immediate', 'connectors.grant': 'immediate', 'connectors.revoke': 'immediate', 'connectors.check': 'immediate',
-  'connectors.resolve': 'bounded', 'connectors.start': 'immediate', 'connectors.take': 'immediate', 'connectors.cancel': 'immediate',
-  // P3-HD M2: route D's, each answered from the operation table at once (a lookup or connection is an operation's)
-  'connectors.directResolve': 'immediate', 'connectors.directStart': 'immediate', 'connectors.directDiscover': 'immediate',
-  'connectors.directTake': 'immediate', 'connectors.directCancel': 'immediate', 'connectors.directClose': 'immediate',
-  // P4-B5: the owner's delivery (operations, as route D's), and route E's observation (a status read, as `resolve`)
-  'connectors.directLocate': 'immediate', 'connectors.directSend': 'immediate', 'connectors.observe': 'bounded',
-};
 
 export interface ConnectorsSurfaceDeps {
   sessions: {

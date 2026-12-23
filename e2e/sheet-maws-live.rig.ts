@@ -1632,7 +1632,7 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
 // sheet-live-c9.ts's LIVE_VIDEO): a picture and a recording placed in its context, a second recording not placed, two HTML
 // previews and a Markdown one. Before its first paid request it reads the engine's build and the loaded plugin's
 // VIDEO_ROUTE_BUILDS and stops, having spent nothing, where the build is not on it; then it writes the files into the
-// folder the session is launched in (videoSetup, which test/support/sheet-live-c9.test.ts runs in the unit gate). The
+// folder the session is launched in (videoSetup). The
 // app's side sheet and then a page paired to the same scratch machine read the question by the same steps, in the
 // acceptance's order (placedRead, then previewsRead); then a second turn asks for a recording outside that folder and a
 // text under a video's name, each refused, with nothing of either under the sheet's directory. It rests on no scene

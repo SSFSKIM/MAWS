@@ -1,6 +1,6 @@
 // P3-C's live run (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, M10, Acceptance 2; the P3 composite's §2
 // item 5, the agent's half, read at property level per its Decision Log 53 (1)). Its cap and scratch layout are P3-L's
-// and P3-D's live runs' (e2e/library-live.spec.ts, e2e/design-systems-live.spec.ts): the product app (a plain build, as
+// live run's (e2e/library-live.spec.ts): the product app (a plain build, as
 // MAWS ships it) with the installed Claude Code (unmodified, D-1) under a scratch CLAUDE_CONFIG_DIR under /tmp
 // (`settings.json` `{}`, a `.claude.json` trusting the scratch project), through ClaudeUsage's relay (GET /api/hello, one
 // retry two minutes later, else the run is `blocked: relay`), on Haiku in default permission mode with the session's

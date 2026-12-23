@@ -3,8 +3,8 @@
 // push service's would arrive. Each notification it asks for is recorded as it asks (headless Chromium may show none,
 // and the Linux lane's reads the permission as denied whatever the context grants). It draws content only on the page's
 // grant for the subscription it holds (src/sw/grant.ts), read from IndexedDB at each push by a worker started afresh.
-// And a tap: the worker itself tells the open window where to go, which moves there in place. What each payload draws,
-// and the worker's choice of a window, are src/sw/notice.test.ts's and handlers.test.ts's. Headless Chromium has no push
+// And a tap: the worker itself tells the open window where to go, which moves there in place. What a notice draws is
+// test/push.test.ts's, and the worker's choice of a window src/sw/handlers.test.ts's. Headless Chromium has no push
 // service to subscribe through, so the worker's own `getSubscription` answers one stand-in endpoint, and the grant is
 // written here as the page writes it after the hub took a registration.
 import type { BrowserContext, Page } from '@playwright/test';

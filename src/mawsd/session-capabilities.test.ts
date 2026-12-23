@@ -60,8 +60,8 @@ describe('the browser entry (P5 O17 M5, Interfaces §I)', () => {
     expect(browserCapability({ machine: 'mini', appSessionId: id, path: `${daemonDir}/${id}.sock`, renderPath: null, tabEngine: daemonDir, headless: null })).toEqual(local);
   });
 
-  // The same over the paths mawsd computes for each socket kind, as daemon.ts reads it (files.test.ts holds the default
-  // profiles' lengths)
+  // The same over the paths mawsd computes for each socket kind, as daemon.ts reads it (src/shared/daemon/files.test.ts holds the
+  // default profiles' lengths)
   it('a render host’s socket that fits nowhere while mawsd’s does is named before any use', () => {
     const id = '0b6f3c1e-7d2a-4c59-9e41-2f8a6b0d5c73' as AppSessionId;
     // mawsd's cua socket at exactly 103 bytes in the profile, the render host's one byte over, and a fallback too long

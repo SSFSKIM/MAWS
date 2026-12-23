@@ -13,12 +13,11 @@
 // What it makes is undone by name (sweep.ts) however the run ends; the endpoint's profile is a scratch directory.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { base64urlEncode, encodePairingCode, endorseDevice, generateSigningKey, pairingFingerprint, verifyEnrollmentMac, type Device, type DeviceIdentity, type OrgPins } from 'org-protocol';
+import { base64urlEncode, encodePairingCode, endorseDevice, generateSigningKey, judgeEntry, pairingFingerprint, verifyEnrollmentMac, type Device, type DeviceIdentity, type OrgPins } from 'org-protocol';
 import { SoftwareAuthenticator } from 'org-protocol/test-support';
 import { encodeEnrollmentCodeV2, ORG_STATE_PATH, PENDING_DEVICES_PATH, type EnrollmentIssued, type EnrollmentKey, type OrgStateView, type PendingDevice } from 'desk-hub/protocol';
 import { create } from 'zustand';
 import { checkTestHub, readDeployConfig, STAGING_HOST, STAGING_WORKER } from '../../../apps/desk-hub/deploy/config';
-import { judgeEntry } from '../../../apps/desk-hub/deploy/admin';
 import type { Person } from '../../../apps/desk-hub/deploy/hub';
 import { loadAdminDevice, OrgAdmin } from '../../../apps/desk-hub/deploy/org-admin';
 import { Cleanup } from '../../../apps/desk-hub/deploy/proof';

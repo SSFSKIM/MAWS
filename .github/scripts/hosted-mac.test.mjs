@@ -166,7 +166,7 @@ test('success: the request is the filtered tree on main with the provenance trai
   assert.deepEqual(trailers, {
     'MAWS-Source': fx.nonce,
     'MAWS-Source-Tree': fx.mawsGit('rev-parse', `${fx.nonce}^{tree}`),
-    'MAWS-Filter': 'v2',
+    'MAWS-Filter': 'v3',
     'MAWS-Run': `${RUN}/1`,
     'Hosted-Group': 'document-app',
     'Hosted-Script': 'e2e:document-app',

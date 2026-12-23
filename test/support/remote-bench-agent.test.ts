@@ -1,9 +1,9 @@
-// The live bench's agent (test/support/remote-bench-agent.ts; P5 O7 M7), as far as it could touch a host that is not the
-// bench's: stop-hosts, which the RW rig's paired target also runs.
+// The end of a scratch daemon's hosts (test/support/remote-bench-agent.ts), as far as it could touch a host that is not
+// the rig's: the RW rig's paired target runs it.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
-import { hostDeps, stopHosts, type AgentArgs } from './remote-bench-agent';
+import { hostDeps, stopHosts } from './remote-bench-agent';
 import { SOCKET_PROTOCOL } from '@shared/host/socket-protocol';
 
 /** A host process: its token written where the daemon's hosts keep it, its socket served; it exits when told to. */
@@ -21,7 +21,6 @@ const lock = (child: ChildProcess, socketPath: string) => JSON.stringify({ pid: 
 it('stop-hosts: a host the profile’s lock names is told to exit through its socket and waited for; a lock naming a socket outside the profile is never connected to, and its host is named', async () => {
   const root = realpathSync(mkdtempSync('/tmp/bra-'));
   const profile = `${root}/p`;
-  const a: AgentArgs = { name: 'mini-bench', profile, bench: `${profile}/bench`, head: `${profile}/head`, engineVersion: '2.1.283' };
   const children: ChildProcess[] = [];
   const alive = (child: ChildProcess) => child.exitCode === null && child.signalCode === null;
   try {
@@ -31,7 +30,7 @@ it('stop-hosts: a host the profile’s lock names is told to exit through its so
     mkdirSync(`${profile}/mawsd/pty-host`, { recursive: true, mode: 0o700 });
     writeFileSync(`${profile}/mawsd/pty-host/host.token`, 'tok\n', { mode: 0o600 });
     writeFileSync(`${profile}/mawsd/pty-host/host.lock`, lock(outside, `${root}/elsewhere/host.sock`));
-    expect(await stopHosts(a, hostDeps(), 10_000)).toEqual(['the pty host']);
+    expect(await stopHosts(profile, hostDeps(), 10_000)).toEqual(['the pty host']);
     await expect.poll(() => alive(engine)).toBe(false);
     expect(alive(outside)).toBe(true);
   } finally {

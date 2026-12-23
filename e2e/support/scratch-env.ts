@@ -1,7 +1,6 @@
 // The environments the e2e runs start the app and a terminal engine with, as pure functions of the runner's environment
 // (E11 W-E review m7; Decision Log 22): the scrub of every inherited CLAUDE* variable is pinned by
-// test/support/scratch-env.test.ts. launch.ts and c12-prerun.ts add the side effects (the profile's directories, the
-// login-shell capture) around them.
+// test/support/scratch-env.test.ts. launch.ts adds the side effects (the profile's directories) around them.
 import { join } from 'node:path';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { withoutClaudeVariables } from '../../test/support/claude-env';
@@ -75,7 +74,3 @@ export function terminalEnvironment(config: string, loginShell: Env, runner: Env
   env.TERM = 'xterm-256color';
   return { ...env, CLAUDE_CONFIG_DIR: config, ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: GATEWAY_AUTH_TOKEN, CLAUDE_CODE_SUBAGENT_MODEL: 'haiku', ...extra };
 }
-
-// The engine's arguments for one `claude -p` exchange on `model` (printRun) and for an interactive terminal on `model`
-// (ptyEngine); `args` follow (a resume, more flags).
-export const ptyArgs = (model: string, args: string[]): string[] => ['--model', model, ...args];

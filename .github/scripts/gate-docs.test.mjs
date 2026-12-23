@@ -11,9 +11,9 @@ import { planOf } from './gate-plan.mjs';
 
 const scripts = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url))).scripts;
 
-test('only unread documentation counts: evidence, code, renames across the border, and empty diffs do not', () => {
+test('only documentation counts: code, a file outside docs/, and an empty diff do not', () => {
   assert.equal(docsOnlyPaths(['docs/charter.md', 'docs/doperpowers/plans/records.md']), true);
-  for (const paths of [[], ['README.md'], ['docs/doperpowers/evidence/p1-e8/probe.txt'], ['docs/notes.md', 'src/notes.ts'], ['docs/notes.md', 'docs/doperpowers/evidence/p1-e8/probe.txt']]) assert.equal(docsOnlyPaths(paths), false);
+  for (const paths of [[], ['README.md'], ['docs/notes.md', 'src/notes.ts']]) assert.equal(docsOnlyPaths(paths), false);
 });
 
 test('docs replaces static on a docs-only diff, runs beside it otherwise, leaves every other gate untouched, and cannot be requested by a caller', () => {

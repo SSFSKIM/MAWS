@@ -20,7 +20,7 @@ it('hashes sealed bytes once', async () => {
 it('checks every segment at its own bounds, and fails closed on an incomplete list or a short read', async () => {
   const first = new PrefixHasher();
   first.update(Buffer.from('old\n'));
-  const next = new PrefixHasher(PREFIX_FUNCTION, first.finish(4));
+  const next = new PrefixHasher(first.finish(4));
   next.update(Buffer.from('new\n'));
   const digest = next.finish(8);
   const file = new MemoryFileReader('old\nnew\n');
@@ -30,8 +30,8 @@ it('checks every segment at its own bounds, and fails closed on an incomplete li
   expect(await checkPrefix(file, digest)).toBe('mismatch');
   file.truncate(6);
   expect(await checkPrefix(file, digest)).toBe('short');
-  expect(() => new PrefixHasher(PREFIX_FUNCTION, { ...digest, segments: digest.segments.slice(1) })).toThrow();
-  expect(() => new PrefixHasher(PREFIX_FUNCTION, { ...digest, segments: [{ start: 0, end: 4, hash: '' }] })).toThrow();
+  expect(() => new PrefixHasher({ ...digest, segments: digest.segments.slice(1) })).toThrow();
+  expect(() => new PrefixHasher({ ...digest, segments: [{ start: 0, end: 4, hash: '' }] })).toThrow();
 });
 
 it('a deferred line sealed by a later page is hashed once through the parser’s re-read, not another read', async () => {

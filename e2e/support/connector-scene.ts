@@ -42,8 +42,7 @@ export const WATCH_MS = 30_000; // the shortest watch interval main allows
 export type FixtureRow = Record<string, string | number | boolean | null>;
 export type FixtureReply = ({ reply: 'rows'; rows: FixtureRow[] } | { reply: 'invalid' } | { reply: 'isError' }) & { delayMs?: number };
 
-/** The fixture server as the scene configures it; with a control file, in its rows mode answering what that names
- * (test/support/connector-mcp-server-e3.test.ts runs it with these arguments). */
+/** The fixture server as the scene configures it; with a control file, in its rows mode answering what that names. */
 function fixtureServer(log: string, control: string | null): { type: 'stdio'; command: string; args: string[] } {
   const rows = control === null ? [] : ['--mode', 'rows', '--control', control];
   return { type: 'stdio', command: process.execPath, args: [FIXTURE_SERVER, '--id', 'series', '--log', log, '--tools', JSON.stringify([TOOL]), ...rows] };

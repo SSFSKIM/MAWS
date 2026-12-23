@@ -1,6 +1,5 @@
 import { resolve } from 'node:path';
 import { configDefaults, defineConfig, type TestUserConfig } from 'vitest/config';
-import { BaseSequencer, type TestSpecification } from 'vitest/node';
 // C8a start
 import react from '@vitejs/plugin-react';
 // C8a end
@@ -32,26 +31,22 @@ const TIMING_NODE_TESTS = [
   'src/engine-host/binary-info.test.ts', // W13: every case runs real stand-in binaries for --version
   'src/engine-host/fs/follow.test.ts',
   'src/engine-host/fs/history-window.test.ts', // the long-transcript window: real follows over a real store, a release clock
-  'src/engine-host/fs/history-window-transport.test.ts', // the same over a real Unix socket and C1's runtime
   'src/mawsd/long-transcript.test.ts', // the same through mawsd's relay and its link to the engine host, real sockets
   'src/engine-host/fs/sidecars.test.ts', // its retry cases wait out the retry schedule against a real writer
   'src/engine-host/fs/watcher.test.ts',
-  'src/engine-host/plugins/runner.test.ts', // E8: real /bin/sh children, process-group kills and a ~2 s SIGKILL escalation
+  'src/engine-host/plugins/runner.test.ts', // E8: real /bin/sh children and process-group kills
   'src/services/git/watcher.test.ts',
-  'src/shared/fs/watch-tree.test.ts', // P5 O3-E M1: its Linux cases wait on real inotify, a 2,000-file burst among them
-  'src/services/git/ignored.test.ts', // P5 O3-E M1: the loop's worst gap while a million-path listing is read
+  'src/shared/fs/watch-tree.test.ts', // P5 O3-E M1: its Linux cases wait on real inotify
+  'src/services/git/ignored.test.ts', // P5 O3-E M1: real git over a watched repository, and a long listing read a chunk a turn
   'src/services/index/source.test.ts', // its wired cases follow real transcripts through the fs service
-  'src/shared/perf/load-probe.test.ts', // perf-under-load M0: real probe ticks, a heap snapshot and a CPU profile written
+  'src/shared/perf/load-probe.test.ts', // perf-under-load M0: real probe ticks
   'src/services/sessions/pause-take-over.pty.test.ts', // real bash and zsh job control in a PTY, read through real `ps` calls
   'src/main/usage/claude-usage-reader.test.ts',
   'test/artifacts/portability.test.ts', // P3-A: loads the repository's whole ESLint config and lints through it
   'src/engine-host/documents/sigkill.test.ts', // P3-A: bundles and forks a writer, kills it mid-stream, reopens the store
-  'test/artifacts/one-schema.test.ts', // P3-B: the portability test's pattern, for the one-schema rule
-  'test/one-locale.test.ts', // the same pattern, for the one-locale rule over src/ and the desk's web app
-  'test/services/boundary.test.ts', // P5 O3-C M3: the same pattern, for the services library's boundary (rules A and B)
+  'test/services/boundary.test.ts', // P5 O3-C M3: the portability test's pattern, for the services library's boundary (rules A and B)
   'test/sheet/boundary.test.ts', // Question sheet C3: the same pattern, for the sheet's components
   'src/services/spine-root.test.ts', // P5 O3-C M4: a replay played at its fastest and a real spine.lock wait (5 s)
-  'test/mawsd/checkouts-clients.test.ts', // P5 O3-E M2: git.changed and files.changed from real watches, over a real machine.sock
   'test/endpoint/enroll.test.ts', // P5 O10 M2: enrolls against desk-hub's local runner, a wrangler dev child process
   'test/endpoint/provision.test.ts', // P5 O14 M1: provisions, retires and unenrolls against the same local runner
   'test/endpoint/hub-link.test.ts', // P5 O10 M3: reconnects on the hub link's backoff, timed against a stand-in hub
@@ -64,7 +59,7 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/question-sync.test.ts', // the hosted store's H4 M3: the question kind's reads and private counts on real timers against the hub's double
   'test/endpoint/question-press.test.ts', // the hosted store's H4 M4: the question kind's presses, the scripted door run, on real timers against the hub's double
   'test/endpoint/fleet-store.local.test.ts', // Fleet View's FV2 M4: its acceptance with built mawsd daemons, a scripted sminos and the store's scripted member, through desk-hub's Worker in Miniflare
-  'test/endpoint/question-store.local.test.ts', // the hosted store's H4 M5: its acceptance with built mawsd daemons, a seeded sminos home, the scripted door and the store's scripted member, through desk-hub's Worker in Miniflare
+  'test/endpoint/question-store.local.test.ts', // the hosted store's H4 M5: a question's push and a Send across a kill, with built mawsd daemons, a seeded sminos home, the scripted door and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/message-store.local.test.ts', // the hosted store's H5 M7: its acceptance with built mawsd daemons, the scripted words door and sminos's RL10 side, and the store's scripted member, through desk-hub's Worker in Miniflare
   'test/endpoint/store-file.local.test.ts', // the hosted store's H3 M1: the engine and desk-hub's Worker in Miniflare together with a file and a door, an endpoint in process given the kind made for H2's tests
   'test/endpoint/task-store.local.test.ts', // the hosted store's H3 M5: its acceptance with built mawsd daemons, the board's stand-in and the store's scripted member, through desk-hub's Worker in Miniflare
@@ -73,47 +68,40 @@ const TIMING_NODE_TESTS = [
   'test/endpoint/task-kind.test.ts', // the hosted store's H3 M3: the board kind's link wait and file copies on real timers
   'test/endpoint/task-sync.test.ts', // the hosted store's H3 M3: the board kind's reads and files on real timers against the hub's double
   'test/endpoint/task-presses.test.ts', // the hosted store's H3 M4: the board kind's presses, their retries on real timers against the hub's double
-  'test/endpoint/rl10/host-messages.test.ts', // the hosted store's H5 M3: RL10's hand-over of a host message to the journal, polled over a real socket, a `press?` against a real wait
+  'test/endpoint/rl10/host-messages.test.ts', // the hosted store's H5 M3: RL10's hand-over of a host message to the journal, polled over a real socket
   'test/endpoint/rl10/press.test.ts', // the hosted store's H5 M5: `press?` answered over a real socket, its frames polled and a replacement against a real wait
   'test/endpoint/message-sync.test.ts', // the hosted store's H5 M3: the message kind's reads, notices and private counts on real timers against the hub's double
   'test/endpoint/message-press.test.ts', // the hosted store's H5 M4: the message kind's replies, the scripted words door run, on real timers against the hub's double
   'test/endpoint/hub-link.local.test.ts', // P5 O10 M3: RL1 against desk-hub's Worker in Miniflare (cuts, redeploys, leases)
   'test/endpoint/sheet-push.local.test.ts', // the question sheet's C6.3 M3: the sheet's count and push through desk-hub's Worker in Miniflare, its confirmation by the real hb-ack
   'test/endpoint/sheet-reach.local.test.ts', // the question sheet's C6.4 M2: the cards registration judged at the moments an endpoint enrolled on desk-hub's Worker in Miniflare meets, its beat a real one
-  'test/endpoint/sheet-hub-walk.local.test.ts', // the question sheet's C6.3 M4: what the endpoint tells desk-hub's Worker in Miniflare, and what the hub keeps, logs and pushes, with a sheet and without
+  'test/endpoint/sheet-hub-walk.local.test.ts', // the question sheet's C6.3 M4: what desk-hub's Worker in Miniflare logs, pushes and stores of a sheet's text
   'test/endpoint/sheet-join-scope.test.ts', // the question sheet's C6.3 M4's review: a stopped MAWS-run session's join on its sheet's account, through real Members and RL10, its negatives a real wait
   'test/endpoint/sheet-class-walk.test.ts', // the question sheet's C6.3 M4: a phone's whole transcript in two worlds of real endpoints and sheet services, each step's quiet a real wait
   'test/endpoint/sheet-floor-write.test.ts', // the question sheet's C6.3, the branch review: a request below the floor writes nothing, through real Members and RL10, a real wait for the member's sight
   'test/endpoint/org-recovery.local.test.ts', // P5 O10: an org recovery whose first state is a sibling of the endpoint's head, followed through desk-hub's Worker in Miniflare
   'test/endpoint/channels.local.test.ts', // P5 O10 M4: RL2 over the hub's multiplex (desk-hub's Worker in Miniflare) and the direct listener
   'test/endpoint/rl10/conversation.local.test.ts', // P5 O10 M6: RL10's conversation replayed against the real socket and desk-hub's Worker in Miniflare
-  'test/endpoint/subscriptions.local.test.ts', // P5 O10 M8: subscriptions across a forced drop over the hub's multiplex (desk-hub's Worker in Miniflare) and the direct listener
-  'test/endpoint/mixed-fleet.local.test.ts', // MW M2: the endpoint's frames for an sminos without `channels` against the baseline captured from 77af813a4, through desk-hub's Worker in Miniflare
   'test/endpoint/projects.local.test.ts', // the project registry's M9: two endpoints' projects records through desk-hub's Worker in Miniflare, sminos's stand-in told the locations, a restart with the hub away
   'test/endpoint/peer-rpc.local.test.ts', // Phase 3 A3: live host presence, RL10 peer-hello door, and end-to-end confidential peer-machine RL2 RPC through desk-hub's Worker in Miniflare
-  'test/endpoint/rl10/uplink.test.ts', // P5 O10: the log plane's uploads held at a stand-in hub's real socket and RL10's, a burst signed and sent
+  'test/endpoint/rl10/uplink.test.ts', // P5 O10: the log plane's uploads held at a stand-in hub's real socket and RL10's, a burst queued behind them
   'test/endpoint/rl10/held-read.test.ts', // P5 O10: a started endpoint's held events and revocations against a stand-in hub's real socket and RL10's
-  'test/machines/remote-link.test.ts', // P5 O7 M1: main's RL2 link against a real endpoint on its direct listener (real sockets, the handshake's WebCrypto)
   'test/lane-a/remote.test.ts', // P5 O9 M9: remote lane A through main's RL2 link against a real endpoint (real sockets, the handshake's WebCrypto)
   'test/lane-b/remote.test.ts', // P5 O7 M2: remote lane B through main's RL2 link against a real endpoint (real sockets, the handshake's WebCrypto)
-  'test/machines/remote-link.local.test.ts', // P5 O7 M1: the link over the hub's multiplex (desk-hub's Worker in Miniflare), a relay drop, the switch to direct, the hub away
-  'test/org/sign-in.local.test.ts', // P5 O8 M1: the app's sign-in against desk-hub's Worker in Miniflare, O13's real `pair` approving
-  'test/org/rows.local.test.ts', // P5 O8 M2: a real endpoint's listings as rows through desk-hub's Worker in Miniflare and the app's feed
+  'test/machines/remote-link.local.test.ts', // P5 O7 M1: the link over the hub's multiplex (desk-hub's Worker in Miniflare), a relay drop, the switch to direct
   'test/org/signer.local.test.ts', // P5 O8 M3: the app as the org's signer against desk-hub's Worker in Miniflare, revocations delivered over O7's link
-  'test/org/org-page.local.test.ts', // P5 O8 M4a: the Org page's people and devices against desk-hub's Worker in Miniflare, a second member added, paired, promoted, demoted and removed; M4b: its machines with real endpoints, one enrolled from the app, B granted on it behind a head push and on this Mac's own through the local door, the lost ledger re-enrolled and re-granted, the owners changed and the machine dropped through the hub's keyed delete; M4c: a delegation created through a fake gcloud against the hub's own mint, a VM provisioned from the code it stored, renewed and dropped
-  'test/org/channel.local.test.ts', // P5 O8 M7a: the project channel against desk-hub's Worker in Miniflare: machines' v2 events, a DX1 writer attested, words sent and read back, the cache as of offline; M7b: real endpoints' and this Mac's to-human entries, an older peer read once, a dropped link's entries as of
-  'test/org/policy.local.test.ts', // P5 O8 M6b: a session's reach against desk-hub's Worker in Miniflare: a real endpoint and a sminos stand-in executing the record acts, A's session made private and shared with B as Can message, B's rows from the hub then the channel, B's converse refused, the local door
-  'test/org/projects.local.test.ts', // the project registry's M10: real endpoints' projects records through desk-hub's Worker in Miniflare and the app's feed, verified, keyed and kept by main; a retired machine's locations gone; a relaunch with the hub stopped
+  'test/org/org-page.local.test.ts', // P5 O8 M4: the Org page's people, devices and machines against desk-hub's Worker in Miniflare and real endpoints: a second member added, paired and removed, a machine enrolled, granted on and dropped, a delegation created through a fake gcloud, renewed and dropped
+  'test/org/channel.local.test.ts', // P5 O8 M7: the project channel against desk-hub's Worker in Miniflare: machines' v2 events, a DX1 writer attested, words sent and read back, a real endpoint's and this Mac's to-human entries
+  'test/org/policy.local.test.ts', // P5 O8 M6b: a session's reach against desk-hub's Worker in Miniflare: a real endpoint and a sminos stand-in executing the record acts, A's session made private and shared with B as Can message, B's rows from the hub then the channel, B's owners act refused
+  'test/org/projects.local.test.ts', // the project registry's M10: a real endpoint's projects records through desk-hub's Worker in Miniflare and the app's feed
   'src/mawsd/process-endpoint.test.ts', // P5 O10 M10: the built mawsd and its endpoint as processes, enrolling against desk-hub's Worker in Miniflare
-  'test/endpoint/acceptance-local.test.ts', // P5 O10 M11: the endpoint acceptance run end to end against the built mawsd and a Miniflare hub, its direct dials paced under the listener's limit
-  'test/support/local-org.test.ts', // P5 O10 M10: the enrolled idle scene's org, a built mawsd enrolling against desk-hub's local runner (wrangler dev)
 ];
 // Suites that hold what the compiled build does, and so run under the React Compiler alone (`renderer-compiled`): the
 // render-count gate's commit counts (perf-under-load M2) are the compiled renderer's, and an uncompiled run counts others.
 const COMPILED_ONLY_RENDERER_TESTS = ['src/renderer/src/perf/render-count.test.tsx'];
 const TIMING_RENDERER_TESTS = [
   'src/renderer/src/App.test.tsx',
-  'src/renderer/src/sessions/resource.test.tsx', // a whole-tree mount switched across 20 sessions (gate offload, Decision Log 11)
+  'src/renderer/src/sessions/resource.test.tsx', // the whole tree mounted twice (gate offload, Decision Log 11)
 ];
 // P3-B: the portable artifact layer's DOM suites (docs/doperpowers/plans/2026-10-12-p3-b-documents.md); P3-C M4 shares the
 // project (the slide canvas, the deck editor).
@@ -176,27 +164,9 @@ const reporters: TestUserConfig['reporters'] = junit
     ]
   : undefined;
 
-// Files queued ahead of every other: a file whose time is one long wall-clock wait, which would otherwise end its
-// shard alone. vitest queues files by project name and then by size, so `acceptance-local.test.ts` (one case, about
-// 320 s, most of it the direct dials' pacing) started some two minutes into unit 3/4 and ran alone for the last two
-// and a half: 7.7 min for that shard against 4.3 to 5.0 for the other three (100 runs of bf4ea8007, 2026-11-21).
-// Queued first, it runs beside the rest. Which shard holds a file is `shard()`'s, inherited and unchanged.
-const LONG_FIRST = ['test/endpoint/acceptance-local.test.ts'];
-class LongFirst extends BaseSequencer {
-  override async sort(files: TestSpecification[]): Promise<TestSpecification[]> {
-    const sorted = await super.sort(files);
-    const long = (spec: TestSpecification): boolean => LONG_FIRST.some((path) => spec.moduleId.endsWith(`/${path}`));
-    return [...sorted.filter(long), ...sorted.filter((spec) => !long(spec))];
-  }
-}
-// A run that asks for shuffled files (`--sequence.shuffle`, `--sequence.shuffle.files`) keeps vitest's own sequencer:
-// vitest picks its random one only when none is configured, so naming LongFirst would turn that shuffle off silently.
-const shuffled = process.argv.some((arg) => arg.startsWith('--sequence.shuffle'));
-
 // Two projects: shared, main, preload and the hosts run under Node; the renderer runs under happy-dom.
 export default defineConfig({
   test: {
-    ...(shuffled ? {} : { sequence: { sequencer: LongFirst } }),
     ...(reporters ? { reporters } : {}),
     projects: [
       {

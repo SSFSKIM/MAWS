@@ -96,9 +96,8 @@ cut_tuples() {
 
 # ---- what the run calls its own --------------------------------------------------------------------------------------
 # A process is the run's only inside the run's private mount namespace: nothing but this script's verbs enters it, so
-# every process there descends from them. The selection is pure, over tables read from /proc (the suite,
-# test/deploy/production-scene.test.ts, sources this script and feeds them); of the owner's other processes only their
-# executable and their namespace are read, never their arguments or environment.
+# every process there descends from them. The selection is pure, over tables read from /proc; of the owner's other
+# processes only their executable and their namespace are read, never their arguments or environment.
 
 # Why the session engine described on stdin (`KEY=value` lines: CLAUDE_CONFIG_DIR, ANTHROPIC_BASE_URL, cwd, ns) is not
 # the run's lane A session, one line a reason; none, status 0, when it is ($1: the run's namespace).

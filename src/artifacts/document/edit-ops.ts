@@ -79,8 +79,6 @@ export interface ApplyOptions {
   origin?: unknown;
   /** Mints the ids of the blocks the batch writes (deterministic in tests). */
   generateID?: () => string;
-  /** S5's whitespace merge of word hunks (A5); off only to show what it prevents. */
-  mergeWhitespace?: boolean;
 }
 
 export type EditRefusal =

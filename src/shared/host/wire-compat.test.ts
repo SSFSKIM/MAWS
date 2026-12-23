@@ -22,7 +22,7 @@ const TIMING = { connectTimeoutMs: 200, helloTimeoutMs: 150, startTimeoutMs: 1_2
 const host = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => ({ input, output, owner: 'engine-host' as const });
 
 // Two options that both accept `{x}` up to unknown keys, so a newer field in one of them reaches the older reader as an
-// `invalid_union` nested in the outer union's (tolerant.test.ts pins zod's shapes).
+// `invalid_union` nested in the outer union's (tolerant.test.ts reads such values).
 const innerOf = (added: boolean) =>
   z.union([z.strictObject({ x: z.number(), ...(added ? { added: z.string().optional() } : {}) }), z.strictObject({ x: z.number(), y: z.number().optional() })]);
 const shapeOf = (added: boolean) =>

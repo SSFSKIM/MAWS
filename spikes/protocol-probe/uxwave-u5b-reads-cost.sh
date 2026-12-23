@@ -8,7 +8,7 @@
 # It makes, in that clone only, a branch some hundreds of commits of the default branch back with a few hundred changed
 # files (a one-file commit, a 200-file commit, three of 20 files, the rest uncommitted) and a few hundred untracked
 # files, an emulated upstream holding the first two commits, and writes the commits the timing reads to
-# <scratch>/probe.json. Then uxwave-u5b-reads-cost.test.ts times this build's GitService over it.
+# <scratch>/probe.json. The probe's timing of GitService over it is in findings-uxwave-u5b-reads-cost.txt.
 set -euo pipefail
 scratch=$(cd "$1" && pwd)
 cd "$scratch/repo"

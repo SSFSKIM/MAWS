@@ -202,10 +202,3 @@ function decideSubmit(i: SubmitInput): Decided {
   if (queue.entries.length > 0) return decide('send', 'Send', !empty, null, SENDS_AFTER_QUEUED);
   return decide('send', 'Send', !empty);
 }
-
-// The one place the priority of each steer lives: a Send while a turn runs and a held row's "Send at the next step"
-// fold into the running turn at its next tool boundary; Esc and a row's Send now end the turn and run the message as
-// its own. Always passed explicitly (the command's default is 'now').
-export function steerPriority(action: 'queue' | 'interrupt_and_send'): 'next' | 'now' {
-  return action === 'queue' ? 'next' : 'now';
-}

@@ -16,7 +16,7 @@ export function joinQuestionText(plugins: readonly string[], updates: readonly s
 
 export type JoinFrame = ControlRequestFrame;
 
-export function joinFrame(plugins: readonly string[], updates: readonly string[] = [], ids: { requestId?: string; toolUseId?: string } = {}): JoinFrame {
+function joinFrame(plugins: readonly string[], updates: readonly string[] = [], ids: { requestId?: string; toolUseId?: string } = {}): JoinFrame {
   return {
     type: 'control_request',
     request_id: ids.requestId ?? 'join-1',

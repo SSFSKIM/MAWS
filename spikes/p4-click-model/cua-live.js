@@ -5,8 +5,8 @@
 // The order: setup, L8, L0, L1 … L7. L8 comes first because it makes no native edit: it must run while the page's undo
 // stack (Blink's) is empty, which is what the Edit menu's Undo turns on (findings.txt finding 1); it needs no input source.
 //
-// The protocol. e2e/presentations-ime-live.spec.ts (`pnpm e2e:ime-live`) brings MAWS up foreground, and for each case
-// writes /tmp/maws-ime-live/<case>.ready.json (what to press: page px, the window, the steps in words), then waits for
+// The protocol, of a spec since deleted (e2e/presentations-ime-live.spec.ts, in git history before 2026-12-23): it
+// brings MAWS up foreground, and for each case writes /tmp/maws-ime-live/<case>.ready.json (what to press: page px, the window, the steps in words), then waits for
 // /tmp/maws-ime-live/<case>.done. For each case the session:
 //   1. reads <case>.ready.json (Bash: cat), and sets `T = <its page targets>` at the top of the case's cell;
 //   2. runs the case's cell below through mcp__plugin_cua_cua_repl__js (one call; observe its output and screenshot);

@@ -1,8 +1,8 @@
 // The sheets through the page server, over a service stand-in (docs/doperpowers/plans/2026-11-24-question-sheet-c4-local-page.md,
 // §N; T14, T15, T29): `createSheetPage` alone over the fixture bundle, its `sheets`, `discovery`, `onEvent` and `hold`
 // played by this suite, so the order of a snapshot (hold, the spine, discovery, the subscription, then the list) and the
-// holds can be watched step by step. The real service behind the real spine, and every refusal it meets, are
-// src/mawsd/process-sheet-page-sheets.test.ts's.
+// holds can be watched step by step. src/mawsd/process-sheet-page-sheets.test.ts runs a write's Origin and a line's author
+// over the real service behind the real spine; the service's own refusals are src/services/sheet/service.test.ts's.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -307,7 +307,7 @@ describe('a request for data (§N; T15)', () => {
 
 // The question sheet's C9, Track V (E5, §I3): a video on the body route, `?video=<hash>`, written a page at a time from the
 // service's `file`, each page's drain waited for before the next is asked; the service's own refusals and the real
-// record's are src/mawsd/process-sheet-page-sheets.test.ts's.
+// record's bytes are src/services/sheet/video.test.ts's.
 describe('a video on the body route (C9, Track V)', () => {
   const HASH = 'e'.repeat(64);
   const MP4_HEAD = Buffer.from('000000186674797069736f6d0000020069736f6d69736f326d703431', 'hex'); // an MP4's first bytes (ftyp isom)

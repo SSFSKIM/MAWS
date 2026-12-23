@@ -208,6 +208,16 @@ describe('the ignore check over a real repository', () => {
     expect(warned.mock.calls.map((call: unknown[]) => String(call[0]))).toEqual([expect.stringMatching(/^\[files\] the ignore check gave no answer: the repository belongs to another user/)]);
   });
 
+  it('gives no answer when only the config of the git directory is another user’s, beside the same repository whose config is this user’s', async () => {
+    const repo = await repository();
+    await repo.write('.gitignore', '*.log\n');
+    await repo.write('a.log', 'x\n');
+    const check = checkOf({ env: repo.serviceEnv() });
+    expect(sorted(await check.names(repo.root, ['a.log']))).toEqual(['a.log']);
+    ownedByAnother(repo.path('.git/config'));
+    expect(await check.names(repo.root, ['a.log'])).toBeNull();
+  });
+
   it('gives no answer for a linked worktree whose common git directory is another user’s, beside the same worktree answering as this user’s', async () => {
     const repo = await repository();
     await repo.write('.gitignore', '*.log\n');

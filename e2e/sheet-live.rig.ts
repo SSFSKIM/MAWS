@@ -604,7 +604,7 @@ if (C9 === 'html') test('[c9-html] the question sheet live: a terminal session a
 // a scratch, a terminal and an app of its own, so it rests on nothing above. Before its first paid request it reads the
 // terminal's engine's build (SHEET_LIVE_CLAUDE) and the loaded plugin's VIDEO_ROUTE_BUILDS, and stops, having spent
 // nothing, where the build is not on it; then it writes the question's files into the folder the session is launched in
-// (e2e/support/sheet-live-c9.ts's videoSetup, which test/support/sheet-live-c9.test.ts runs in the unit gate). The
+// (e2e/support/sheet-live-c9.ts's videoSetup). The
 // session asks Acceptance 21's one question: a picture and a recording placed in its context, a second recording not
 // placed, two HTML previews and a Markdown one. The app's side sheet and then a page paired to the same scratch machine
 // read it by the same steps, in the acceptance's order (placedRead, then previewsRead); then a second turn asks for a

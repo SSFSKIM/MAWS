@@ -369,12 +369,12 @@ describe('the whole drawing at rest is the same by every route, but for the moni
   }
 });
 
-// The same file's second proof (§F): over every session the snapshot suite walks, which exist in one form only, each
+// The same file's second proof (§F): over every recorded and synthetic session, which exist in one form only, each
 // drawn turn is whole. Every call the turn drew as a call before is drawn in exactly one place (a block of one run, or
 // a row of its own), in the order the engine made the calls; a run's parts count exactly its calls (a refused call that
 // stands alone is in no run); a folded run and the same run opened name the same calls; no two thought lines of a run
-// are adjacent; and no row is drawn twice. What stands against the rows the same events gave before this landing is the
-// snapshot diff's, read once at M5 (the report's account); this proof is what makes that diff evidence.
+// are adjacent; and no row is drawn twice. What stands against the rows the same events gave before this landing was read
+// once, at M5 (the report's account).
 const SESSIONS: Record<string, () => SessionEvent[]> = {
   ...Object.fromEntries(FIXTURE_PASSES.flatMap((pass) => listJournals(pass).map((name) => [`${pass}/${name}`, () => journalToEvents(loadJournal(pass, name))] as const))),
   ...Object.fromEntries(listSyntheticJournals().map((name) => [`transcript/${name}`, () => journalToEvents(loadSyntheticJournal(name))] as const)),
@@ -422,7 +422,7 @@ const BEFORE_THIS_LANDING: Record<string, string[]> = {
   'pass3/relay-to-child': ['subagent:accea5ba03e220b64: drawn twice'],
 };
 
-describe('every session the snapshot suite walks draws each turn whole (§F, the second proof)', () => {
+describe('every recorded and synthetic session draws each turn whole (§F, the second proof)', () => {
   for (const [name, events] of Object.entries(SESSIONS)) {
     it(name, () => {
       expect(wholeness(events())).toEqual(BEFORE_THIS_LANDING[name] ?? []);

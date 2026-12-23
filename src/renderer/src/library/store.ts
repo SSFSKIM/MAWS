@@ -25,7 +25,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import { artifactKey } from '../artifacts/machines';
 import { ipc } from '../ipc/client';
 
-export const UNWATCHED_KEPT = 16;
+const UNWATCHED_KEPT = 16;
 
 export interface LibraryRead<T> {
   status: 'idle' | 'reading' | 'ready' | 'error';

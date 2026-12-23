@@ -1,5 +1,5 @@
 // What the harness's fake sminos says on a machine's RL10 socket to list one lane B session (P5 O7 M2's §Q pattern,
-// e2e/support/fake-sminos.ts; P5 O7 M7's live bench agent, test/support/remote-bench-agent.ts): the hello with the
+// e2e/support/fake-sminos.ts): the hello with the
 // endpoint's token, per project its `machine` presence (its checkouts) and its log-plane `hello`, and each session's
 // `member` frame as sminos's lane B observer would restate it. Frames only: the connection is the caller's.
 

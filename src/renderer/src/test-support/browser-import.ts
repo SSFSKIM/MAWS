@@ -19,7 +19,7 @@ export const OTHER_IMPORT_ID = '33333333-3333-4333-8333-333333333333';
 export const PROBE_ID = 'cddgipniephaglaopjjeihjehogcpggh';
 export const FAILS_ID = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 export const WALLET_ID = 'cccccccccccccccccccccccccccccccc';
-export const DISABLED_ID = 'dddddddddddddddddddddddddddddddd';
+const DISABLED_ID = 'dddddddddddddddddddddddddddddddd';
 
 export const PROFILES_ANSWER = {
   userDataDir: CHROME,

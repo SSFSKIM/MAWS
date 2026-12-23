@@ -22,7 +22,7 @@ export interface FixtureStoreSheetHost extends StoreSheetHost, Pick<RecordingHos
  *  `frame`: C9's, as `fixtureHost`'s; absent: an option's HTML preview is drawn as its text. */
 export type FixtureStoreSheetOptions = Pick<FixtureHostOptions, 'body' | 'frame'> & { by?: 'maws' | 'desk'; markdown?: StoreSheetHost['markdown']; saveImage?: boolean } & FixturePressesOptions<SheetLine>;
 
-// `pressUploadName`'s extensions (src/shared/sheet/store.ts, which a component imports for a type alone); store-host.test.tsx holds the two equal
+// `pressUploadName`'s extensions (src/shared/sheet/store.ts, which a component imports for a type alone)
 const EXTENSION: Record<SheetImageType, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 

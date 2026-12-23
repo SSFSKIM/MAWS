@@ -22,7 +22,7 @@ export { ZOOM_MAX, ZOOM_MIN };
 const ZOOM_KEY = 'window.zoom';
 
 // The factor after an act: a step of the in-app browser's presets held to the two bounds, 1, or the factor as it is.
-export function nextFactor(current: number, to: ZoomTo): number {
+function nextFactor(current: number, to: ZoomTo): number {
   switch (to) {
     case 'in':
       return Math.min(stepZoom(current, 'in'), ZOOM_MAX);

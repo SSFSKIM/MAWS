@@ -499,6 +499,20 @@ describe('the source continues a session', () => {
       expect(ids()).toEqual([Y]);
     });
 
+    it('a failed read decides nothing and is asked again at the next summary', async () => {
+      const { fake } = await phase2();
+      disk.delete(X);
+      fake.fire('fs.sessionChanged', { summary: at(X, { size: 154_000 }), appSessionId: null });
+      await until(() => expect(source!.discoveryApplied()).toBe(true));
+      await settle();
+      expect(ids()).toEqual([Y]);
+      expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', clearTo: 500 });
+      disk.set(X, { row: { successor: Y, at: 480 }, size: 154_000 });
+      await discover(fake, at(X, { size: 154_000 }));
+      expect(s().continuation(X, Y)).toMatchObject({ state: 'joined', clearTo: 154_000 });
+      expect(fake.reads.filter((r) => r.sessionId === X && r.name === 'fs.continuation')).toHaveLength(2);
+    });
+
     it('a live process on X in phase 2 sets X apart: X is a row from its kept summary, drawn as a fork, and later summaries update it', async () => {
       const { own, fake } = await phase2();
       s().applySummary(moved(X, Y, { size: 520 })); // the summary its entry keeps

@@ -5,7 +5,7 @@
 // (M9 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md, the scale gate).
 import type { Transaction } from '@tiptap/pm/state';
 
-export const MAX_MAPPED_STEPS = 64;
+const MAX_MAPPED_STEPS = 64;
 
 /** `[from, to)` in `tr.doc` for every step (a mark or attribute step, whose map is empty, by its own range), or null when there are too many steps to map. */
 export function touchedRanges(tr: Transaction): Array<[number, number]> | null {

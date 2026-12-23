@@ -2,8 +2,7 @@
 // version 20, an index at version 13 holding the machine's rows (two sessions, a project, a draft, an attention item, a
 // library row) and the browser's three tables with their rows, and no browser database beside it. The index's rows are
 // written through its own stores at today's version, then the file is rewound to 13 with the browser's tables put back,
-// as O2's build left it. src/main/profile-upgrade.test.ts starts it through main's data start in one process, and
-// src/main/profile-upgrade-mawsd.test.ts through the built `mawsd` beside the browser in the test's process.
+// as O2's build left it. src/main/profile-upgrade.test.ts starts it through main's data start in one process.
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -34,7 +33,7 @@ export const O2_CHOSEN_SETTINGS: Settings = {
 };
 export const O2_PARTITION = 'persist:maws';
 export const O2_LIBRARY_ARTIFACT = '0d9e8f7a-6b5c-4d3e-8f2a-1b0c9d8e7f6a';
-export const O2_BROWSER_TABLES = ['browser_history', 'browser_bookmarks', 'browser_activity'] as const;
+const O2_BROWSER_TABLES = ['browser_history', 'browser_bookmarks', 'browser_activity'] as const;
 
 export interface O2Profile {
   indexPath: string;

@@ -1,7 +1,7 @@
 // Remote lane A through a real link against a real endpoint (P5 O9 M9, docs/doperpowers/plans/2026-10-28-p5-o9-lane-a.md,
 // M9's "Proves"; acceptance 9's main half): the endpoint's own harness (test/endpoint/sub-harness.ts) on its direct
 // listener at loopback, O7's `createRemoteLink` driven by the profile's real device keys as a second device of the
-// machine's owner (test/machines/remote-link.test.ts's pattern), and sminos on RL10 played by ./fake-plane.ts. The
+// machine's owner (test/machines/remote-link.local.test.ts's pattern), and sminos on RL10 played by ./fake-plane.ts. The
 // adapter is reached as the router reaches it, through `routeLaneA` over the manager's dispatch. A carrier switch is the
 // link's own: its relay is a second carrier to the same listener (no hub runs), and a probe moves it to direct.
 import { mkdtempSync, rmSync } from 'node:fs';

@@ -1,6 +1,6 @@
 // Question sheet C9, Track V: the facts the video route rests on, held from a run's records (doperpowers
 // docs/doperpowers/plans/2026-12-06-question-sheet-c9-sminos.md, §S9 "The rerun", V1, V3, V18; findings-qsheet-c9.txt).
-// One function, judgeQc9(dir), shared by fixtures.test.mjs (on the committed records, fixtures/qsheet/) and by
+// One function, judgeQc9(dir), shared by qsheet-c9-reprobe.test.mjs (on the committed records, fixtures/qsheet/) and by
 // qsheet-c9-reprobe.mjs (on a rerun's scratch records). It reads the two halves' records in `dir`, the wire's journals
 // (qsheet-c9-<cell>.jsonl) and the terminal's notes (qsheet-c9-t-<cell>.ndjson), and the probe's own recordings
 // (scenarios/pass3/qsheet-c9-files/, for the compaction's byte needles); it starts nothing, and it never throws: a record

@@ -1,5 +1,5 @@
 // A stand-in for one cua host process connecting to a MAWS session's socket (the socket peer authentication spec of
-// 2026-10-09, M2; e2e/browser-cua.spec.ts's scenes 6 and 7): `node cua-connector.mjs <socket> [<report>]` connects, waits
+// 2026-10-09, M2; e2e/browser-cua.spec.ts): `node cua-connector.mjs <socket> [<report>]` connects, waits
 // for MAWS's hello and keeps the connection until MAWS closes it (at most two minutes), writing what it saw to <report>
 // (default `cua-connector.json` in its working directory) as `{ pid, hello, closed }`: the hello's params or null, and
 // whether the socket has closed. It writes nothing to stdout, so an engine stub may start it with any stdio.

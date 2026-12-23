@@ -29,6 +29,14 @@ export function spentUnder(userData: string): number {
   return readdirSync(dir).reduce((usd, id) => usd + sessionSpent(join(dir, id)), 0);
 }
 
+// The same figure to a hundredth of a cent, with how many journal files it was read from. A PTY run writes no journal, so
+// its cost is counted only once MAWS resumes it.
+export function journalSpend(userData: string): { usd: number; journals: number } {
+  const dir = join(userData, 'engine-host', 'journal');
+  const journals = existsSync(dir) ? readdirSync(dir).reduce((n, id) => n + readdirSync(join(dir, id)).filter((f) => f.endsWith('.jsonl')).length, 0) : 0;
+  return { usd: Number(spentUnder(userData).toFixed(4)), journals };
+}
+
 const rowsOf = (file: string): JournalRow[] => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as JournalRow);
 const metaRow = (rows: readonly JournalRow[], event: string) => rows.findLast((r) => r.direction === 'meta' && (r.frame as { event?: unknown }).event === event);
 
@@ -88,9 +96,9 @@ export interface CappedEngine {
 // quote, a newline, `$`, a backtick) is shell syntax.
 export const shellWord = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
-// The forwarding script's source (this module's and P2-C's). A path reaches it as a quoted word where the script runs it
+// The forwarding script's source. A path reaches it as a quoted word where the script runs it
 // and JSON-encoded where a comment names it, since a raw newline would end the comment and run the rest as a command.
-export function forwardingScript({ label, real, budgetFile, declares, cap }: { label: string; real: string; budgetFile: string; declares: boolean; cap: number }): string {
+function forwardingScript({ label, real, budgetFile, declares, cap }: { label: string; real: string; budgetFile: string; declares: boolean; cap: number }): string {
   return [
     '#!/bin/sh',
     `# ${label}: forwards every argument to the installed Claude Code at ${JSON.stringify(real)}, unmodified.`,

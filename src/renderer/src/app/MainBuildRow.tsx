@@ -6,7 +6,7 @@ import type { HostStatus } from '@shared/ipc/schema/host';
 import { useHosts } from '../stores/hosts';
 import { MAIN_BUILD_ROW } from './copy';
 
-export function describeMainBuild(status: HostStatus | null): string {
+function describeMainBuild(status: HostStatus | null): string {
   if (!status) return MAIN_BUILD_ROW.unknown;
   const { version, commit, builtAt } = status.mainBuild;
   return MAIN_BUILD_ROW.line(version, commit, builtAtLabel(builtAt));

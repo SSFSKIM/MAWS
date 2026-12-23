@@ -8,7 +8,6 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import process from 'node:process';
 import { afterEach, beforeEach, test } from 'node:test';
 import { heapOwners } from './heap-owners.mjs';
 import { lstartOf, outside, parseCaught, reduceDay, start, summarize } from './load-day.mjs';

@@ -616,7 +616,7 @@ test('pass 3: the render host as the agent’s tab engine against a fake mawsd: 
       await host!.request('tabs.remove', { tabId: opener.id });
     });
 
-    // the producer's pace, one image held and one frame sent at a time, is src/main/browser/screencast.test.ts's
+    // one frame in flight with the newest paint held, and at most ten a second, are src/main/browser/screencast.test.ts's
     await test.step('a viewer of an animating page across cua’s screenshot, a detach and a re-attach: its frames keep coming, and cua hears none of them', async () => {
       const tab = await host!.request<{ id: number }>('tabs.create', { url: pages.url('/anim'), group: { key: 's', title: 'cua' } });
       await expect.poll(() => tabIdOf('/anim')).not.toBeNull();

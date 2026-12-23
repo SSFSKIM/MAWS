@@ -5,7 +5,6 @@
 // sminos's own rig makes them (doperpowers sminos/tests/test_threads.py, `Machine`). Another machine's session is
 // written into the project's log through sminos's own module, as sminos's test of the guard does
 // (test_send_session.py, `test_a_seatless_thread_gone_from_here_never_reaches_another_machines_session_of_its_id`).
-// The cases that need a session to run (a long turn kept, a seat filled again) are test/live/peers-wake.live.test.ts.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';

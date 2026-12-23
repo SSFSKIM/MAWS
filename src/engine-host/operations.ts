@@ -39,7 +39,7 @@ function operationError(error: unknown): OperationError {
 }
 
 /** Completions kept a session (`session.operations`), the oldest going first. */
-export const OPERATIONS_KEPT = SESSION_OPERATIONS_MAX;
+const OPERATIONS_KEPT = SESSION_OPERATIONS_MAX;
 /** How long a completion is kept after it went out. */
 export const OPERATION_KEPT_MS = 10 * 60_000;
 

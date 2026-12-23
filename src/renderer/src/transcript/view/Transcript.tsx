@@ -101,7 +101,7 @@ const ESTIMATES: Record<RowKind, number> = {
 // padding, so an answer that carries one is 16 px taller.
 const ANSWER_ACTIONS_HEIGHT = 16;
 const END_ESTIMATE = 220; // UX wave U1b (§C): the end row, one card and its lines
-export function estimateRow(row: Row, answerActions = false): number {
+function estimateRow(row: Row, answerActions = false): number {
   if (row.id === END_ROW) return END_ESTIMATE;
   if (row.kind === 'group' && row.expanded) return 280;
   if (row.kind === 'cell' && row.expanded) return 220;

@@ -25,9 +25,7 @@
 // id, the request id) a fresh one per turn, as the replay transport maps ids (src/engine-host/replay-transport.ts). Just
 // before each delta is written it reads `performance.timeOrigin + performance.now()`, and appends `{turn, k, writtenAt}`
 // to the samples file once the delta is on its way. P5 O7 M7: also `wallAt`, the wall clock's millisecond read with it
-// (Date.now), the clock the endpoint stamps its pongs with, so the live remote bench reads a write on the machine's own
-// clock (test/support/remote-latency.ts's live clock) rather than this process's monotonic one, which a slewing
-// wall clock leaves behind.
+// (Date.now), which a frame timed on that clock is read against (`delaysOf` in test/support/remote-latency.ts).
 //
 // P5 O17 M7: `mcp_status` is answered only when MAWS_LATENCY_STUB_MCP_SERVERS names the servers (a JSON array of
 // mcp_status entries): the cua engine stub runs this engine in its own process and names its connector there, as the

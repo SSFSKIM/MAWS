@@ -164,11 +164,6 @@ export class TaskMachine {
     stageStep(this.home, step);
   }
 
-  /** The door's bindings of the pin's keys forgotten, so a step staged again binds afresh. */
-  unbind(): void {
-    rmSync(join(this.home, 'tasks.next', 'bindings.json'), { force: true });
-  }
-
   /** The barrier armed: the door's next run that meets its step waits between writing the store and printing. */
   hold(): void {
     rmSync(join(this.knobs, 'hold.at'), { force: true });

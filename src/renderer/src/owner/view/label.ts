@@ -295,7 +295,7 @@ function runAt(stretch: Stretch, places: Places, index: RunIndex): StoredRun | u
 }
 
 /** §M's one rule from a line's stretch to its stored run, over the runs in the file's order; no fallback of MAWS's own. */
-export function runOf(stretch: Stretch, rows: readonly Row[], runs: readonly StoredRun[], turns?: ReadonlyMap<TurnId, TurnState>): StoredRun | undefined {
+function runOf(stretch: Stretch, rows: readonly Row[], runs: readonly StoredRun[], turns?: ReadonlyMap<TurnId, TurnState>): StoredRun | undefined {
   const places = placesOf(rows, turns);
   return runAt(stretch, places, indexOf(places, runs));
 }
@@ -310,9 +310,6 @@ const LINE_MAX = 120;
 // one space and a run with none stays as it is, which is what the mod's `/\s*[\r\n]+\s*/g` matches, without its
 // rescans of a long run that holds no line break. `\s` holds no character outside the basic plane, so code units do.
 const SPACE = /\s/;
-let charsJoined = 0; // counted for tests, as `work` is: the characters the join has visited, cumulatively
-/** How many characters a call's line has visited as its lines were joined, cumulatively. */
-export const joinedChars = (): number => charsJoined;
 function joinLines(text: string): string {
   let joined = '';
   let copied = 0; // the text before this is in `joined`
@@ -327,7 +324,6 @@ function joinLines(text: string): string {
     breaks = false;
   };
   for (let at = 0; at < text.length; at += 1) {
-    charsJoined += 1;
     const char = text[at]!;
     if (!SPACE.test(char)) {
       if (run >= 0) close(at);
@@ -474,7 +470,7 @@ function holdsOpenCall(stretch: Stretch, turns: Turns): boolean {
  * run stored); with none, it has no line and the stored summary reads on. A call's tool and raw input are looked up by
  * its tool-use id in its turn's records.
  */
-export function liveLine(stretch: Stretch, covered: StoredRun | undefined, last: boolean, running: boolean, turns?: ReadonlyMap<TurnId, TurnState>): string | undefined {
+function liveLine(stretch: Stretch, covered: StoredRun | undefined, last: boolean, running: boolean, turns?: ReadonlyMap<TurnId, TurnState>): string | undefined {
   const lastRunning = last && running;
   // a settled stretch, the most of them, is told by its turns alone: none holds a call with no result
   if (!lastRunning && !holdsOpenCall(stretch, turns)) return undefined;
@@ -503,7 +499,7 @@ export function liveLine(stretch: Stretch, covered: StoredRun | undefined, last:
  * undefined, which reads `working record`. Card 11 ("Only new folds") is answered here: no switch is among its inputs,
  * so a summary made before the switch went off stays.
  */
-export function recordLabel(stretch: Stretch, rows: readonly Row[], labels: StretchLabels, last: boolean): string | undefined {
+function recordLabel(stretch: Stretch, rows: readonly Row[], labels: StretchLabels, last: boolean): string | undefined {
   const covered = runOf(stretch, rows, labels.stored, labels.turns);
   return liveLine(stretch, covered, last, labels.running, labels.turns) ?? covered?.summary;
 }

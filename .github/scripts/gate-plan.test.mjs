@@ -122,7 +122,7 @@ test('a live run refuses any gate that is not a live group: e2e:default, a fake 
   assert.match(refusal({ ...live, EVENT: 'workflow_dispatch', INPUT_GATES: 'e2e:library-live,e2e:default', INPUT_RUNNER: 'macos', INPUT_LIVE: 'true' }), /not e2e:default:/);
 });
 
-// design-live and dashboard-live set MAWS_LIVE=1 in their own scripts, so outside a live run they would spend.
+// Outside a live run a live group would build and skip, or spend where its script sets its own run flag.
 test('a run that is not live refuses a live group, whether a trailer or a dispatch asks for it', () => {
   for (const scenario of [
     { HEAD_MESSAGE: livePush('static,e2e:library-live,e2e:presentations-live', '') },
@@ -142,7 +142,7 @@ test("every LIVE_E2E group's spec skips on a flag the e2e job sets under live", 
   // The e2e job's env, which e2e-vm aliases: each flag once in either job.
   const exportedBy = (job) => [...jobBody(workflow, job).matchAll(/^ {6}(MAWS_\w+): \$\{\{ needs\.plan\.outputs\.live == 'true' && '1' \|\| '' \}\}$/gm)].map((match) => match[1]).sort();
   const exported = exportedBy('e2e');
-  assert.deepEqual(exported, ['MAWS_C8B_LIVE', 'MAWS_E1_LIVE', 'MAWS_E8_LIVE', 'MAWS_LIBRARY_LIVE', 'MAWS_LIVE', 'MAWS_LIVE_DOCUMENT', 'MAWS_P1_LIVE', 'MAWS_P2A_LIVE']);
+  assert.deepEqual(exported, ['MAWS_C8B_LIVE', 'MAWS_E1_LIVE', 'MAWS_E8_LIVE', 'MAWS_LIBRARY_LIVE', 'MAWS_LIVE', 'MAWS_LIVE_DOCUMENT', 'MAWS_P1_LIVE']);
   assert.deepEqual(exportedBy('e2e-vm'), exported);
   const guards = /^ {2}LIVE_GUARD_E2E: (.*)$/m.exec(workflow)[1].split(/\s+/).filter(Boolean);
   assert.deepEqual(guards.filter((group) => !groups.includes(group)), [], 'every LIVE_GUARD_E2E group is a LIVE_E2E group');
@@ -435,29 +435,21 @@ test("gate.yml carries ci-kit's VM contract line, and keeps its promise: every t
 // which a guest or ci-kit's VM lane holds to its loaded ceiling); or as one of the bounds below, each on a timer of the
 // product's own with seconds of margin, or in a spec no gate job runs, which a neighbour's load cannot reach. A new raw
 // bound fails here until it takes one of those forms, or joins this list with its reason. A time window that only halts
-// or skips a case is no bound: presentations-ime-live's L4 retries a press-to-first-key window of 100 ms and halts the
-// case when no try lands in it, in a spec that skips without MAWS_IME_LIVE=1, which no gate job sets.
+// or skips a case is no bound.
 const LIVENESS_BOUNDS = {
   'e2e/browser-cua.spec.ts': {
     'expect(Date.now() - refusedAt).toBeLessThan(2_000);': 'the refusal of an acting command while a person holds the tab is immediate; 2 s against the command\'s own 3 s timeout tells it from a timeout',
     "expect(servedAt - lostAt, 'served within cua’s 5 s retry, and the read’s slack').toBeLessThan(5_000 + 3_000);": 'the connector\'s own 5 s retry timer (cua\'s CLIENT_RETRY_MS, P5 O17 M8 scene 2) after the handover closed its connection, then one accept on the app\'s socket, from the loss to the next hello, each timed when observed: a timer, against 3 s of margin; a slower reach is cua waiting another cycle, the finding',
   },
   'e2e/c12-quit.spec.ts': {
-    "expect(exitAt - started, 'no stop-all: the quit is the report and the exit').toBeLessThan(PROBE_BOUND_MS + 8_000);": 'the daemon shape\'s quit (P5 O3-D): the same probe and quit path as the embedded bound below, with nothing to stop',
-    'expect(reportMs).toBeLessThan(PROBE_BOUND_MS);': 'the quit probe\'s own 2 s bound (C12 acceptance 8), a timer of the product\'s',
-    'expect(exitAt - started).toBeLessThan(PROBE_BOUND_MS + 8_000); // the report, then the existing quit path (the hosts stop)': 'that probe and the existing quit path, with 8 s of margin',
+    "expect(exitAt - started, 'no stop-all: the quit is the report and the exit').toBeLessThan(PROBE_BOUND_MS + 8_000);": 'the daemon shape\'s quit (P5 O3-D): the quit probe\'s own 2 s bound (C12 acceptance 8) and the quit path, with nothing to stop and 8 s of margin',
   },
   'e2e/cross-build.spec.ts': {
     "expect(refusalToReleaseMs, '§L ordering: the yielded spine released within the yield’s own bound of the refusal').toBeLessThanOrEqual(REFUSAL_TO_RELEASE_MS);": 'the yield of an idle spine (P5 O3-D M6): the hello\'s synchronous check and the stores\' close, measured at 10 ms (run 41036338153), against 5 s; a release that waits on work in flight (the product\'s 60 s settle) is itself the finding',
   },
   'e2e/connectors-direct.spec.ts': {
-    'expect(closedMs).toBeLessThan(5_000);': 'the transport\'s close of its process group: a signal, against 5 s',
-    'expect(goneMs).toBeLessThan(10_000);': 'the transport\'s own 5 s idle bound, read between 5 s and 10 s',
     'expect(goneMs).toBeLessThan(5_000);': 'the lifeline\'s end when its host is killed: a signal, against 5 s',
     "expect(elapsedMs, 'from the connector client’s kill until every member is gone').toBeLessThan(5_000);": 'the detached host\'s client-gone cleanup after its connector client\'s kill (main on the embedded shape, the profile\'s mawsd on the daemon shape, P5 O4 D10): signals, against 5 s',
-  },
-  'e2e/document-provisional.spec.ts': {
-    "expect(Date.now() - composingAt, 'the batch landed inside the hold’s cap').toBeLessThan(4_500);": 'the hold\'s own cap, a timer of the product\'s',
   },
   'e2e/machines.spec.ts': {
     "expect(Date.parse(down.since) - exitedAt, 'B down within 2 s of its exit').toBeLessThanOrEqual(2_000);": 'the link\'s close when the far daemon stops (its clients closed before it exits): a signal, against acceptance 6\'s 2 s (P5 O6; P5 O3-D M6, B a daemon alone)',
@@ -717,7 +709,6 @@ test('every fallback runs the full suite and names the path that sent it there',
     ['M\tapps/desk-hub/vitest.config.ts', /^a vitest or vite config/],
     ['M\ttest/support/compiled-suites.ts', /^test support/],
     ['M\tscripts/darwin-unit-files.sh', /^a gate file/],
-    ['R100\tdocs/doperpowers/plans/a.md\tdocs/doperpowers/evidence/p1-e8/a.md', /^read through fs, a glob or a query import/],
     ['R100\tdocs/a.ts\tsrc/shared/a.ts', /^a renamed non-test file/],
     ['M\te2e/library.spec.ts', /^outside the source and test trees/],
     ['D\tsrc/shared/sessions/models.ts', /^a deleted non-test file/],
@@ -839,8 +830,8 @@ test('direct preserves never-hosted, no-hosted, Linux, live and final-ref exclus
   const { outputs } = plan({ ...lists, HEAD_MESSAGE: `Gates: ${groups.map((g) => `e2e:${g}`).join(',')}\nRunner: macos\nLane: hosted` });
   assert.ok(JSON.parse(outputs.e2e).every((entry) => !entry.hosted));
   for (const group of groups) assert.throws(() => plan({ ...lists, HOSTED_MAC_E2E: group }), /HOSTED_MAC_E2E names/);
-  for (const group of ['design-live', 'tool-time-heavy-live']) assert.throws(() => plan({ ...lists, HOSTED_MAC_E2E: group }), /HOSTED_MAC_E2E names/);
-  const live = plan({ ...lists, HEAD_MESSAGE: 'Gates: e2e:design-live\nRunner: macos\nLane: hosted\nLive: yes' }).outputs;
+  for (const group of ['document-live', 'tool-time-heavy-live']) assert.throws(() => plan({ ...lists, HOSTED_MAC_E2E: group }), /HOSTED_MAC_E2E names/);
+  const live = plan({ ...lists, HEAD_MESSAGE: 'Gates: e2e:document-live\nRunner: macos\nLane: hosted\nLive: yes' }).outputs;
   assert.ok(JSON.parse(live.e2e).every((entry) => !entry.hosted));
   const cases = [
     { HEAD_MESSAGE: 'Gates: e2e:document\nRunner: macos\nLane: no-hosted' },
@@ -917,7 +908,7 @@ test('overflow never moves home, measured, live, unlisted, hosted-lane, no-hoste
     { HEAD_MESSAGE: `${message}\nLane: no-hosted` },
     { HEAD_MESSAGE: `${message}\nLane: hosted` },
     { EVENT: 'workflow_dispatch', INPUT_RUNNER: 'macos', INPUT_GATES: 'e2e:document' },
-    { HEAD_MESSAGE: `Runner: macos\nGates: e2e:design-live\nLive: yes\nMac-Backlog: ${overflowSample()}`, LIVE_E2E: 'design-live' },
+    { HEAD_MESSAGE: `Runner: macos\nGates: e2e:document-live\nLive: yes\nMac-Backlog: ${overflowSample()}`, LIVE_E2E: 'document-live' },
   ]) {
     assert.ok(JSON.parse(overflowPlan(overflowSample(), extra).outputs.e2e).every((e) => !e.overflow), JSON.stringify(extra));
   }

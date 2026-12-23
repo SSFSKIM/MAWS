@@ -3,7 +3,7 @@
 // MAWS_HARNESS=1 and a launch inherits the runner's environment); the harness cases (M3's persistence and pin cases,
 // M4's strip, summary, R7, theme and side-column Terminal cases) run the `#panel` page, over the harness scenario's two
 // sessions (ruling O1), so that main's read model knows A and B, accepts their panel keys, and a Terminal tab has a
-// directory to start in. The last two cases run the product over a scenario derived from C5's nine-sessions.json.
+// directory to start in. The product host's cases run the product over a scenario derived from C5's nine-sessions.json.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

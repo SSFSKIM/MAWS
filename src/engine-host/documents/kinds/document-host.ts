@@ -99,9 +99,6 @@ export function warmInSlices(doc: Doc, sliceMs = WARM_SLICE_MS): void {
   setImmediate(step);
 }
 
-/** Whether `doc` still has blocks to warm. */
-export const isWarming = (doc: Doc): boolean => warming.has(doc);
-
 /**
  * What changed in `doc` (the session's replica, at the live revision) since `since`: the top-level blocks the changes
  * touched and the block ids deleted; null when the host cannot tell (the revision is older than the head checkpoint and

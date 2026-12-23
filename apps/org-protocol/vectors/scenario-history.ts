@@ -38,8 +38,8 @@ const NOW = '2026-10-28T00:00:00.000Z';
 const SESSION = '0c5f3c86-5d2e-4b8f-9a61-3e2a1b0c9d8e';
 const SESSION_2 = '7a1b2c3d-4e5f-4061-8a9b-0c1d2e3f4a5b';
 
-/** The case names the package's suite looks for (test/history.test.ts). */
-export const HISTORY_CASES = [
+/** The case names, each of which a case below must carry (`add`'s type). */
+const HISTORY_CASES = [
   'a machine attests its own writer',
   'an event changed after the attestation',
   'an event dropped inside the attested prefix',

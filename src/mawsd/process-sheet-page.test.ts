@@ -58,7 +58,7 @@ function options(env: Record<string, string> = {}, sheetPage: DaemonOptions['she
         atomicWriteFileSync(file, text);
       },
       timing: TIMING,
-      sheets: NO_SHEETS, // who is let in asks nothing of the spine: the sheets themselves are process-sheet-page-sheets.test.ts's
+      sheets: NO_SHEETS, // who is let in asks nothing of the spine: the sheets themselves are ./sheet-page/sheets.test.ts's
       ...sheetPage,
     },
   };

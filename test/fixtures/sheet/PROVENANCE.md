@@ -37,7 +37,6 @@ as `session.events` would; `src/renderer/src/lane-a/sheet-ring-routes.test.ts` s
 |---|---|
 | `maws-ring.jsonl` | W1's transcript: the ring filled, its context bound to it through a `budget_usd` attachment, as the engine wrote it |
 | `maws-ring-direct.jsonl` | the same, the attachment taken out and the context made the ring's direct child |
-| `maws-ring-terminal.jsonl` | the same session under a terminal's entrypoint (`cli`, prompts `typed`): the ring's own text typed alone, an invented reply, then the ring's text with the tool's envelope attached (B6a) |
 | `maws-ring-unbound.jsonl` | the asking turn under MAWS's entrypoint, then the plain sentence and the ring's own text with no context bound, each with an invented reply |
 | `maws-ring-dropped.jsonl` | W2's whole transcript (two rings dropped, then the person's message carrying the dismissal), its listings kept as bare attachments, and an invented unrelated hook warning beside the first drop's, with its own `promptSubmitEnding` (B6b) |
 

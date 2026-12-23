@@ -12,7 +12,7 @@
 //          (PATH, cwd, argv, env, the SDK-minimal keys, H's fingerprint, an HTTP header as sent); a referencing entry
 //          unattested; project and dynamic entries never direct. No engine here is ever configured with a resource that
 //          advertises authorization (Decision Log 23): the needs-auth bootstrap is proven on the retained real reports
-//          of runs 39007800364 and 39011899461 (src/engine-host/connectors/retained-needs-auth.test.ts).
+//          of run 39011899461 (src/engine-host/connectors/retained-needs-auth.test.ts).
 //   git root: the `projects` key the engine reads in a repository's child directory (the root's), and route D's local
 //          source from it, run as the engine ran it.
 // Reference, settings, worktree, contradiction and home-file rules are provenance.test.ts's, source-entry.test.ts's and

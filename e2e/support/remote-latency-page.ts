@@ -1,6 +1,5 @@
 // The remote bench's measures as A's page and main take them (P5 O7 M7, docs/doperpowers/plans/2026-10-28-p5-o7-remote-
-// lane-b.md, M7 and Interfaces §S), shared by the measured group (e2e/remote-latency.spec.ts) and its live mode
-// (e2e/remote-latency-live.spec.ts): the local bench's observer and clock check (e2e/local-latency.spec.ts), open to
+// lane-b.md, M7 and Interfaces §S), used by the measured group (e2e/remote-latency.spec.ts): the local bench's observer and clock check (e2e/local-latency.spec.ts), open to
 // first row, the round trips, one case's turns, the local case on its own scratch profile, and the link's pings through
 // main's bench seam (src/main/machines/remote/bench-seam.ts).
 //

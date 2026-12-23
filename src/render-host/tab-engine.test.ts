@@ -376,7 +376,7 @@ describe('the tab engine’s sessions', () => {
     await hostB.request('tabs.create', { url: 'http://127.0.0.1:4000/b' });
     t.engine.request({ id: 'd1', appSessionId: A, operation: { op: 'drop' } });
     await expect.poll(() => t.calls.some((c) => c.name === 'browserEngine.answer' && c.input.id === 'd1')).toBe(true);
-    await hostA.closed; // ended by MAWS (the server's side closed before the answer: cua/index.test.ts's closeSession)
+    await hostA.closed; // ended by MAWS (the server's side closed before the answer: src/main/browser/cua/engine-options.test.ts's closeSession)
     const tail = t.calls.slice(-2).map((c) => `${c.name} ${String(c.input.appSessionId ?? c.input.id)}`);
     expect(tail).toEqual(['browserEngine.work A', 'browserEngine.answer d1']); // the zero before the answer
     expect(t.works()).toEqual(['A held', 'B held', 'A zero']);

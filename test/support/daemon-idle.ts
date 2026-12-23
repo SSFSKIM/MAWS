@@ -19,12 +19,11 @@
 // the bare Electron binary as Node holding an empty script alive, which is what `mawsd` runs on, recorded as the median
 // of their footprint medians with the Electron version, since it measures the runtime and not `src/`. It tells how much
 // of a footprint is the runtime's, and enters no bound. Each record is written by a recording commit touching only this
-// file (and, at O2's landing, its test, which since derives from the records).
+// file; the floor's scene is retired too, so its record stands.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import type { SpineFixtureCounts } from './spine-fixture';
 
 // The window, and its load rule (the architect's Rule B at 4.7). A window is void on load when its 1-minute
 // load reaches maxLoad at a sample and its 30 s pair reaches pairLoad: the highest load two adjacent 30 s intervals both
@@ -69,18 +68,6 @@ export interface DaemonIdleRuntimeFloor extends IdleRecord {
   electron: string; // process.versions.electron of the binary the floor ran
 }
 
-// History, no longer the bound's: M1's record, from three e2e:daemon-idle runs on the mini at d14e92991, the footprint
-// reader on M1's `src/` (P5 Decision Log 54): footprints 64481, 66033 and 63969 KiB, CPU 0.12, 0.11 and 0.11 s, load
-// 3.3, 3.0 and 2.7. It gave the bound 96721 KiB and 1.11 s.
-export const DAEMON_IDLE_BASELINE_M1: DaemonIdleBaseline = { commit: 'd14e92991', runs: ['40490756731', '40492851056', '40495339208'], footprintKiB: 64481, cpuS: 0.11 };
-
-// History, no longer the bound's: O2's landing record, from three valid e2e:daemon-idle-baseline runs on the mini: 65729
-// KiB at 7ff8f582 (40650181035, load 4.2, CPU 0.10 s), 70881 KiB (40669418019, load 3.4, 0.11 s) and 67409 KiB
-// (40673974571, load 4.6, 0.14 s), the latter two at d6037a48a; three more were invalid on the load rule: 40647561480
-// (11.0), 40652728419 (14.8) and 40657230165 (25.8). It gave the bound 101113 KiB and 1.11 s, which master itself read
-// above on 2026-10-28 (103203 KiB) while the mini held 9.76 GB wired from a tart leak.
-export const DAEMON_IDLE_BASELINE_O2: DaemonIdleBaseline = { commit: 'd6037a48a', runs: ['40650181035', '40669418019', '40673974571'], footprintKiB: 67409, cpuS: 0.11 };
-
 // The bound's baseline: the embedded shape's detached supervisor on the landing tree itself. The architect's ruling at
 // O2's landing (superseding P5 Decision Log 57's fixed number): the bound is 1.5 times that supervisor measured on the
 // same tree, re-measured with e2e:daemon-idle-baseline whenever a landing missed it; since P5 O15 M1 retired that group,
@@ -124,19 +111,6 @@ export function idleBound(baseline: DaemonIdleBaseline, windowS: number = IDLE_R
 // host 66497; load 4.7), x1.452 its own detached mean, within it. At O2's landing it was 101113 KiB, the daemon shape on
 // d6037a48a reading 97683 KiB (40671838782, load 3.4) and 99219 KiB (40676048769, load 3.8).
 export const DAEMON_IDLE_BOUND: DaemonIdleBound = idleBound(DAEMON_IDLE_BASELINE);
-
-// What is wrong with a recorded baseline or runtime floor, each one line; empty when it is well formed, and for none
-// recorded yet.
-export function baselineProblems(record: DaemonIdleBaseline | DaemonIdleRuntimeFloor | null): string[] {
-  if (record === null) return [];
-  const problems: string[] = [];
-  if (!/^[0-9a-f]{7,40}$/.test(record.commit)) problems.push(`commit ${record.commit} is not a sha`);
-  if (record.runs.length !== 3 || new Set(record.runs).size !== 3) problems.push(`runs [${record.runs.join(', ')}] are not three distinct run ids`);
-  if (!(record.footprintKiB > 0)) problems.push(`footprintKiB ${record.footprintKiB} is not a positive number of KiB`);
-  if ('cpuS' in record && !(record.cpuS >= 0)) problems.push(`cpuS ${record.cpuS} is negative`);
-  if ('electron' in record && !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(record.electron)) problems.push(`electron ${record.electron} is not a version`);
-  return problems;
-}
 
 export function median(values: readonly number[]): number {
   if (values.length === 0) throw new Error('no samples to take the median of');
@@ -536,11 +510,6 @@ export function invalidReasons(run: IdleRunCheck): string[] {
   return reasons;
 }
 
-// The runtime floor's line, with the Electron version the floor measured.
-export function floorLine(run: { footprintKiB: number; rssKiB: number; samples: number; cpuS: number; electron: string; load: number; loadPair: number }): string {
-  return `[daemon-idle] runtime floor footprint ${Math.round(run.footprintKiB)} KiB (median of ${run.samples}) · rss ${Math.round(run.rssKiB)} KiB · cpu ${run.cpuS.toFixed(2)} s · electron ${run.electron} · load ${loadText(run.load, run.loadPair)}`;
-}
-
 // P5 O2 M9: where the daemon shape's processes together exceed the bound, each one line; empty when within it. The
 // footprint is compared in whole KiB, as the line prints it and the bound is derived.
 export function boundMisses(run: { footprintKiB: number; cpuS: number }, bound: DaemonIdleBound = DAEMON_IDLE_BOUND): string[] {
@@ -571,107 +540,6 @@ export function idleLine(run: { footprintKiB: number; rssKiB: number; samples: n
   return `[daemon-idle] footprint ${Math.round(run.footprintKiB)} KiB (median of ${run.samples}) · rss ${Math.round(run.rssKiB)} KiB · cpu ${run.cpuS.toFixed(2)} s over ${IDLE_RUN.windowS} s · processes ${processes}${verdict} · electron ${electron} · load ${loadText(run.load, run.loadPair)}`;
 }
 
-// P5 O2 M5 (P5 Decision Log 57's early check): `mawsd` alone, idle, with no hosts and no app. The line names its
-// footprint beside what the combined bound leaves it once the engine host's baseline is counted: the bound less the
-// baseline's footprint. A miss is no failure here; it reaches the architect as a P5 §10 finding.
-export const MAWSD_HEADROOM_KIB = DAEMON_IDLE_BOUND.footprintKiB - DAEMON_IDLE_BASELINE.footprintKiB;
-
-export function mawsdLine(run: { footprintKiB: number; rssKiB: number; samples: number; cpuS: number; load: number; loadPair: number }): string {
-  const fits = run.footprintKiB <= MAWSD_HEADROOM_KIB ? 'within' : 'over';
-  return `[daemon-idle] mawsd footprint ${Math.round(run.footprintKiB)} KiB (median of ${run.samples}) · rss ${Math.round(run.rssKiB)} KiB · cpu ${run.cpuS.toFixed(2)} s over ${IDLE_RUN.windowS} s · ${fits} the ${MAWSD_HEADROOM_KIB} KiB the bound leaves it beside the engine host's ${DAEMON_IDLE_BASELINE.footprintKiB} KiB · load ${loadText(run.load, run.loadPair)}`;
-}
-
-// P5 O10 M10 (P5 Decision Log 114): an enrolled machine's endpoint has a budget of its own, 8 MiB of physical footprint
-// over the unenrolled daemon shape (its idle CPU share set at landing to 1.5 times the enrolled reading). The scene
-// measures both in one run (e2e/daemon-idle.spec.ts): its window unenrolled, then the same processes' window once the
-// scene's mawsd is enrolled and listed. The line states the budget's verdict and asserts nothing.
-export const ENROLLED_INCREMENT_BUDGET_KIB = 8 * 1024;
-
-export interface ProcessReading extends ProcessFootprint {
-  pid: number;
-  cpuS: number; // this process's CPU seconds over the window
-}
-
-export interface ShapeReading {
-  footprintKiB: number; // the measured processes summed per sample, the median
-  cpuS: number;
-  samples: number;
-  load: number; // the highest 1-minute load the window read
-  loadPair: number; // the window's 30 s pair (loadPair)
-  processes: readonly ProcessReading[];
-}
-
-const signed = (value: number, digits = 0) => `${value < 0 ? '-' : '+'}${Math.abs(value).toFixed(digits)}`;
-
-// The job log's line: the increment in footprint and CPU, each process's share of it (matched by pid across the two
-// windows), the budget's verdict, whether the run is valid (`reasons`, both windows' and the scene's) and both loads,
-// each with its 30 s pair.
-export function enrolledLine(run: { unenrolled: ShapeReading; enrolled: ShapeReading; reasons: readonly string[] }): string {
-  const { unenrolled, enrolled } = run;
-  const footprint = Math.round(enrolled.footprintKiB) - Math.round(unenrolled.footprintKiB);
-  const cpu = Math.round((enrolled.cpuS - unenrolled.cpuS) * 100) / 100;
-  const before = new Map(unenrolled.processes.map((p) => [p.pid, p]));
-  const after = new Set(enrolled.processes.map((p) => p.pid));
-  const share = (p: ProcessReading) => {
-    const was = before.get(p.pid);
-    return was === undefined ? `${p.argv0} ${Math.round(p.footprintKiB)} KiB ${p.cpuS.toFixed(2)} s, in the enrolled window alone` : `${p.argv0} ${signed(Math.round(p.footprintKiB) - Math.round(was.footprintKiB))} KiB ${signed(Math.round((p.cpuS - was.cpuS) * 100) / 100, 2)} s`;
-  };
-  const gone = unenrolled.processes.filter((p) => !after.has(p.pid)).map((p) => `${p.argv0} ${Math.round(p.footprintKiB)} KiB ${p.cpuS.toFixed(2)} s, in the unenrolled window alone`);
-  const processes = [...enrolled.processes.map(share), ...gone].join(', ');
-  const budget = `${footprint <= ENROLLED_INCREMENT_BUDGET_KIB ? 'within' : 'over'} the ${ENROLLED_INCREMENT_BUDGET_KIB} KiB budget (P5 Decision Log 114)`;
-  const validity = run.reasons.length === 0 ? 'valid' : `invalid: ${run.reasons.join('; ')}`;
-  return `[daemon-idle] enrolled endpoint footprint ${signed(footprint)} KiB (enrolled ${Math.round(enrolled.footprintKiB)} KiB, unenrolled ${Math.round(unenrolled.footprintKiB)} KiB; medians of ${enrolled.samples} and ${unenrolled.samples}) · cpu ${signed(cpu, 2)} s over ${IDLE_RUN.windowS} s (enrolled ${enrolled.cpuS.toFixed(2)} s, unenrolled ${unenrolled.cpuS.toFixed(2)} s) · processes ${processes} · ${budget} · ${validity} · load ${loadText(enrolled.load, enrolled.loadPair)} enrolled, ${loadText(unenrolled.load, unenrolled.loadPair)} unenrolled`;
-}
-
-// P5 O3-C M5 (docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, D18 and D19): the spine composed alone, the
-// services entry's idleReading under the Electron binary as Node over the profile-sized fixture, read in IDLE_RUN's
-// window while loaded, then, once its root has stopped and its data is released (V8's last-resort collection, P5 O3-D
-// M2), after this settle in a window half as long. O3-D's starting point, recorded without a bound.
-export const SPINE_RELEASED_RUN = { settleS: 120, windowS: 300, everyS: 30, samples: 11, maxLoad: IDLE_RUN.maxLoad, pairLoad: IDLE_RUN.pairLoad } as const;
-
-// The job log's line: the loaded and released medians and what the release gave back, each window's CPU, the fixture's
-// counts, what the release's collection said (P5 O3-D M2: the last-resort collection, with the heap before and after),
-// the validity (both windows' `reasons`) and both loads, each with its 30 s pair.
-export function spineLine(run: { loaded: ShapeReading; released: ShapeReading; counts: SpineFixtureCounts; collection: string; reasons: readonly string[] }): string {
-  const { loaded, released, counts } = run;
-  const drop = Math.round(released.footprintKiB) - Math.round(loaded.footprintKiB);
-  const fixture = `${counts.sessions} sessions in ${counts.projects} projects, ${counts.attention} attention items (${counts.pending} pending), ${counts.library} library rows, ${counts.drafts} drafts, ${counts.history} prompt-history lines`;
-  const validity = run.reasons.length === 0 ? 'valid' : `invalid: ${run.reasons.join('; ')}`;
-  return `[daemon-idle] spine loaded footprint ${Math.round(loaded.footprintKiB)} KiB (median of ${loaded.samples}) · released ${Math.round(released.footprintKiB)} KiB (median of ${released.samples}), ${signed(drop)} KiB · cpu ${loaded.cpuS.toFixed(2)} s over ${IDLE_RUN.windowS} s loaded, ${released.cpuS.toFixed(2)} s over ${SPINE_RELEASED_RUN.windowS} s released · fixture ${fixture} · before the released window, ${run.collection} · ${validity} · load ${loadText(loaded.load, loaded.loadPair)} loaded, ${loadText(released.load, released.loadPair)} released`;
-}
-
-// P5 O3-D M2 (docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, Interfaces §K; D5): `mawsd` with the spine over the
-// profile-sized fixture, read in three windows of SPINE_RELEASED_RUN's form: loaded (a private daemon, a client holding
-// its connection), released (the same daemon once the quiet passed) and re-executed (a unit daemon after its exit 75
-// and restart). The line names, per window, mawsd's median and the engine host's (the host the spine's start wakes,
-// read beside it), the window's CPU, load and validity; then the peak load with its 30 s pair, and the verdict the
-// architect reads (§11's mechanism): the released mawsd against MAWSD_HEADROOM_KIB, then the re-executed one. It
-// asserts no bound.
-export type SpineWindow = 'loaded' | 'released' | 'reexecuted';
-const SPINE_WINDOWS: readonly [SpineWindow, string][] = [['loaded', 'loaded'], ['released', 'released'], ['reexecuted', 're-executed']];
-
-export function mawsdSpineLine(run: { windows: Record<SpineWindow, ShapeReading | null>; reasons: Record<SpineWindow, readonly string[]>; counts: SpineFixtureCounts }): string {
-  const own = (reading: ShapeReading, argv0: string) => reading.processes.find((p) => p.argv0 === argv0);
-  const window = ([key, name]: [SpineWindow, string]) => {
-    const reading = run.windows[key];
-    const validity = run.reasons[key].length === 0 ? 'valid' : `invalid: ${run.reasons[key].join('; ')}`;
-    if (reading === null) return `${name}: not read, ${validity}`;
-    const mawsd = own(reading, 'mawsd');
-    const engine = own(reading, 'maws-supervisor');
-    const kib = (p: ProcessReading | undefined, what: string) => (p === undefined ? `${what} not running` : `${what} ${Math.round(p.footprintKiB)} KiB`);
-    return `${name}: ${kib(mawsd, 'mawsd')}, ${kib(engine, 'engine host')} (medians of ${reading.samples}), cpu ${reading.cpuS.toFixed(2)} s, load ${loadText(reading.load, reading.loadPair)}, ${validity}`;
-  };
-  const read = SPINE_WINDOWS.flatMap(([key]) => (run.windows[key] === null ? [] : [run.windows[key]!]));
-  const peak = read.reduce<ShapeReading | null>((top, reading) => (top === null || reading.load > top.load ? reading : top), null);
-  const fits = (key: SpineWindow) => {
-    const mawsd = run.windows[key] === null ? undefined : own(run.windows[key]!, 'mawsd');
-    return mawsd === undefined ? 'not read' : mawsd.footprintKiB <= MAWSD_HEADROOM_KIB ? 'within' : 'over';
-  };
-  const released = fits('released');
-  const reexecuted = fits('reexecuted');
-  const verdict = `released mawsd ${released === 'not read' ? 'not read' : `${released} the ${MAWSD_HEADROOM_KIB} KiB headroom`}, re-executed mawsd ${reexecuted === 'not read' ? 'not read' : released === 'not read' ? `${reexecuted} the ${MAWSD_HEADROOM_KIB} KiB headroom` : `${reexecuted} it`}`;
-  return `[daemon-idle] mawsd with the spine · ${SPINE_WINDOWS.map(window).join(' · ')} · peak load ${peak === null ? 'not read' : loadText(peak.load, peak.loadPair)} · ${verdict} · fixture ${run.counts.sessions} sessions in ${run.counts.projects} projects`;
-}
 
 // ---- P5 O17 M8: what O17 adds at mawsd's cold start and idle (OX7) -----------------------------------------------------
 

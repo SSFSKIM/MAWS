@@ -13,11 +13,12 @@
 // same page in a viewer frame, whose inline script runs (the app-wide policy leaves the handler's alone) and whose console
 // error main attributes to the deliverable. M6 added the bridge script's pick on the real Chromium.
 //
-// M7's seven cases drive the product as the owner does, over a scratch project the sidebar shows (support/
+// M7's cases drive the product as the owner does, over a scratch project the sidebar shows (support/
 // maws-tools.ts): (1) the `p1-maws-artifacts` replay, its rows and cells, the screenshot main captured for it and
 // the console chip; (2) the Deliverables tool's list, viewer, versions and main tab; (3) a delivered file of every kind
 // and the frame policies on the real session; (4) `show_pane 'deliverable'` (U6d: retired; e2e/maws-tools.spec.ts holds its refusal); (5) comment mode into the
-// comment card beside the element (P2-E1; E3's composer before it); (6) a relaunch over the same profile and the All scope (its import is e2e/library.spec.ts's upgrade case); (7) a capture beside the attention relay; P2-F added (8) the media viewers' fit, zoom and actual size (L95). Records
+// comment card beside the element (P2-E1; E3's composer before it); (6) a capture beside the attention relay; P2-F added (7) the media
+// viewers' fit, zoom and actual size (L95). A pre-P3 profile's import is e2e/library.spec.ts's upgrade case. Records
 // are written straight into the store's layout (`<userData>/deliverables/<appSessionId>/<id>.json`, the reader's format)
 // where no replay writes them; main's reader has no cache. MAWS_E2_SHOTS=1 also writes the evidence shots in both themes
 // under docs/doperpowers/evidence/p1-e2/ (`e2-<surface>-<theme>.png`).
