@@ -11,6 +11,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CardId } from '@shared/ipc/schema/layout';
 import { workingFolder } from '@shared/sessions/working-folder';
+import { useGone } from '../../sessions/gone-folder';
 import { useHoldsWhileShown } from '../../app/shown';
 import { useSlot } from '../../app/slots';
 import { BlockedCard } from '../../blocked-call/BlockedCard'; // board ticket 703
@@ -82,14 +83,15 @@ function SessionCards({ appSessionId }: { appSessionId: AppSessionId }) {
 // agent's folder and where the session was launched beside it.
 function RecordCards({ appSessionId, record, fold }: { appSessionId: AppSessionId; record: SessionRecord; fold: (card: CardId) => CardFold }) {
   const folder = workingFolder(record);
-  const directory = folder.path;
+  const gone = useGone(record);
+  const directory = folder.path; // watched when it is gone too: git's answer there is how it is known to be back
   const machine = machineFor(appSessionId);
   // P5 O7 M4: made from the session. perf-under-load M7 (board 951): held while the cards are shown, the change line read
   // once when they are shown again
   useHoldsWhileShown(directory === '' ? [] : [`${checkoutKey(machine, directory)}\n${appSessionId}`], () => useGit.getState().watch(machine, directory, appSessionId, 'cards'));
   return (
     <>
-      <CardBoundary name="Environment"><Environment appSessionId={appSessionId} record={record} folder={folder} fold={fold('environment')} /></CardBoundary>
+      <CardBoundary name="Environment"><Environment appSessionId={appSessionId} record={record} folder={folder} gone={gone} fold={fold('environment')} /></CardBoundary>
       <CardBoundary name="Context"><Context appSessionId={appSessionId} directory={directory} fold={fold('context')} /></CardBoundary>
       <CardBoundary name="Usage limits"><LimitCards record={record} /></CardBoundary>
       <CardBoundary name="Connectors"><ConnectorCard appSessionId={appSessionId} /></CardBoundary>

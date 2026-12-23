@@ -257,7 +257,9 @@ export class IndexSessionSource implements SessionSource {
     const warm = this.options.warmLinkedWorktrees ?? warmLinkedWorktrees;
     warm(projects.map((p) => p.directory))
       .then(() => {
-        if (!stopped) this.write('linked-worktree refold', () => this.index.sessions.refoldLinkedWorktrees());
+        if (stopped) return;
+        this.write('linked-worktree refold', () => this.index.sessions.refoldLinkedWorktrees());
+        this.write('gone folders', () => this.index.sessions.refreshGoneFolders());
       })
       .catch((error: unknown) => console.error('[index] linked-worktree warm-up failed:', error instanceof Error ? error.message : error));
 

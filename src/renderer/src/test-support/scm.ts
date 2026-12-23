@@ -4,7 +4,7 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import type { GitBranchCommit, GitBranchCommits, GitDiff, GitStatus } from '@shared/ipc/schema/git';
 import type { ScmPrState, ScmStatus } from '@shared/ipc/schema/scm';
-import { fail, installFakeMain, ok } from './code';
+import { answeredAt, fail, installFakeMain, ok } from './code';
 
 type Answer = ReturnType<typeof ok> | ReturnType<typeof fail>;
 
@@ -65,7 +65,7 @@ export function scmMain(init: { status?: GitStatus; scm?: ScmStatus } = {}) {
   const fake = installFakeMain((name, input) => {
     switch (name) {
       case 'git.watch':
-        return state.answers[name]?.(input) ?? (state.watchError !== null ? fail(state.watchError) : ok(state.status));
+        return state.answers[name]?.(input) ?? (state.watchError !== null ? fail(state.watchError) : ok(answeredAt(state.status, input)));
       case 'git.unwatch':
         return ok();
       case 'git.diff':

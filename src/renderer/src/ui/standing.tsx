@@ -39,7 +39,8 @@ export function lastSeen(since: string | null, now: number = Date.now()): string
   return STANDING_COPY.lastSeen(sameDay ? `at ${formatClock(at)}` : formatDayTime(at));
 }
 
-const BUTTON =
+/** The button of a state, for a notice drawn as one. */
+export const STANDING_BUTTON =
   'mt-1 rounded-md border border-border-strong px-3 py-1 text-ui text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2 focus-visible:outline-offset-2';
 
 export function Standing({ state, inCard = false, className = '' }: { state: StandingState; inCard?: boolean; className?: string }) {
@@ -121,7 +122,7 @@ function Bars({ lines, drawn, inCard }: { lines: number; drawn: boolean; inCard:
 
 function Act({ act }: { act: StandingAct }) {
   return (
-    <button type="button" className={BUTTON} onClick={act.run}>
+    <button type="button" className={STANDING_BUTTON} onClick={act.run}>
       {act.label}
     </button>
   );
