@@ -209,8 +209,7 @@ next. The output is counts and fixed reasons, never an account, host or key.
 
 The old root is removed when this tool made it and its slot has ended: no process
 names it, and the runner whose pid it holds is gone. A slot still tearing down is
-given 45 s. An enrolled or hand-staged
-root is left for you to remove.
+given 45 s. An enrolled or hand-staged root is left for you to remove.
 
 `restage` stops, exit 1, rather than take an actor back:
 
@@ -223,7 +222,7 @@ root is left for you to remove.
   its weekly signature, which the app would ask for in every fresh profile.
 * The master changed, a slot still runs, or the two manifests' pairs differ.
 
-Both are put right in the roots the manifests name now, never in the master. For an
+The first two are put right in the roots the manifests name now, never in the master. For an
 ended sign-in, sign in again with the app over each client profile (`p/` and any
 `control/` and `responder/`), quit it, and take the client's snapshot again with
 `replace` at the end. For a moved org state every profile must first hold the new
