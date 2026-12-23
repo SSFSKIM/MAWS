@@ -78,6 +78,25 @@ describe('models catalogue cache', () => {
     expect(again.answer()).toEqual(cache.answer(RELAY));
   });
 
+  // A session kept on an older engine lists its models when it is resumed, after the current engine has: its list never
+  // answers for the installed version, which has listed none yet.
+  it("answers for a version that has listed nothing with the closest older version's list, however late an older one was written", async () => {
+    let clock = 0;
+    const cache = new ModelsCache(userData, { now: () => `2026-12-23T02:15:0${clock++}.000Z` });
+    await cache.load();
+    const opus = (name: string) => [{ value: 'opus', displayName: name }];
+    await cache.update(modelsKey('2.1.358', 'gateway'), opus('Opus 5.7'));
+    await cache.update(modelsKey('2.1.356', 'gateway'), opus('Opus 5.6'));
+    await cache.update(modelsKey('2.1.99', 'gateway'), opus('Opus 4'));
+    await cache.update(modelsKey('2.1.335', 'gateway'), opus('Opus 5.5'));
+    const named = (key?: string) => cache.answer(key).models[0]!.displayName;
+    expect(named(modelsKey('2.1.357', 'gateway'))).toBe('Opus 5.6');
+    expect(named(modelsKey('2.1.357', 'direct'))).toBe('Opus 5.6'); // a route never listed, by the same order
+    expect(named(modelsKey('2.1.340', 'gateway'))).toBe('Opus 5.5');
+    expect(named(modelsKey('2.1.90', 'gateway'))).toBe('Opus 5.7'); // none older: the newest there is
+    expect(named()).toBe('Opus 5.7');
+  });
+
   it('drops entries that are not catalogue entries and ignores an empty list', async () => {
     const cache = new ModelsCache(userData);
     await cache.load();

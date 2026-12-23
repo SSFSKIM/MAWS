@@ -36,6 +36,15 @@ export const BUILTIN_MODELS: readonly ModelCatalogueEntry[] = Object.freeze([
   { value: 'haiku', displayName: 'Haiku', resolvedModel: 'claude-haiku-4-5-20251001', supportsAutoMode: false },
 ]);
 
+// The context window a session on a catalogue row would run with, in tokens, where the engine host could work it out from
+// the machine's settings (src/engine-host/context-window.ts), under this key of the loose entry; null where it could not,
+// and nothing is said of the window then (a model's own maximum is not the window in force).
+export const EFFECTIVE_WINDOW = 'effectiveWindow';
+export function effectiveWindowOf(row: object): number | null {
+  const window = (row as Record<string, unknown>)[EFFECTIVE_WINDOW];
+  return typeof window === 'number' && window > 0 ? window : null;
+}
+
 // The relay's aliases for non-Anthropic providers (`claude/astra`, `claude/<vendor>/…`).
 export function isGatewayModel(value: string): boolean {
   return value.startsWith('claude/');
@@ -46,7 +55,7 @@ export const autoFallbackNotice = (fallback: PermissionMode): string => `Auto mo
 export const cannotHoldAutoNote = (model: string, fallback: PermissionMode): string => `Auto mode isn't available for ${model}. This session will use ${PERMISSION_MODE_LABELS[fallback]} instead.`;
 // The UX wave (obs 4): a launch on another machine falls back to that machine's mode, which this one doesn't know.
 export const cannotHoldAutoElsewhereNote = (model: string, machine: string): string => `Auto mode isn't available for ${model}. This session will use ${machine}'s fallback mode instead.`;
-export const GATEWAY_AUTO_NOTE = 'Auto-mode reviews for this model run locally on Sonnet 5 and count against your usage.';
+export const GATEWAY_AUTO_NOTE = 'Auto-mode reviews for this model run locally and count against your usage.'; // on the model the engine picks, which it does not say
 
 // A model that cannot hold auto mode, when auto is chosen (W3: with the fallback the launch will set; the UX wave, obs 4:
 // another machine's, `{ machine }`, by its name alone); else a gateway model's local auto-mode lane (§19), when the mode

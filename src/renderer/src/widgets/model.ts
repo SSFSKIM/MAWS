@@ -12,7 +12,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import type { ListModelsResponse } from '@shared/wire/control';
 import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
-import { isGatewayModel } from '@shared/sessions/models';
+import { unsized } from '@shared/sessions/model-label';
+import { effectiveWindowOf, isGatewayModel } from '@shared/sessions/models';
 import { MODEL } from './copy';
 import { transportWords } from './read';
 import { remoteUnavailableOf } from '../lane-b/remote-unavailable'; // ticket 627
@@ -25,7 +26,7 @@ export interface ModelEntryView {
   value: string;
   displayName: string;
   description: string | null;
-  oneM: boolean; // the resolved model is a 1M-context one
+  window: number | null; // the context window in force on it, in tokens; null where it is not known
   cannotHoldAuto: boolean; // `supportsAutoMode !== true`: absent (Haiku) is not `false`, and the engine runs it in default
   fast: boolean;
   efforts: Effort[];
@@ -57,13 +58,19 @@ export const effortLevelsOf = (row: { supportedEffortLevels?: unknown; supportsE
 // beside them and the id, which is the row's tooltip.
 const ENGINE_MADE = /^Custom \w+ model \(\S+\)$/;
 
+// The engine's words for the most a model can hold, which some rows' descriptions open with: the row says the window in
+// force instead, and nothing where that is not known.
+const MAXIMUM = /^1M context(?: · |$)/i;
+
+// `running`: the model a session runs with the window its engine reports, over what the list says of that row.
 // `autoUnreported`: a list that says nothing of auto mode for any row (a terminal session's), so its absence means nothing.
-export function presentModels(models: readonly ModelRow[], { autoUnreported = false }: { autoUnreported?: boolean } = {}): { claude: ModelEntryView[]; gateway: ModelEntryView[] } {
+export function presentModels(models: readonly ModelRow[], { autoUnreported = false, running = null }: { autoUnreported?: boolean; running?: { value: string; window: number } | null } = {}): { claude: ModelEntryView[]; gateway: ModelEntryView[] } {
   const view = (m: ModelRow): ModelEntryView => ({
     value: m.value,
-    displayName: m.displayName,
-    description: m.description && !ENGINE_MADE.test(m.description) ? m.description : null,
-    oneM: (m.resolvedModel ?? m.value).endsWith('[1m]'),
+    // a title keeps "(1M context)" only where it tells two rows of one model apart
+    displayName: models.some((other) => other !== m && other.displayName === unsized(m.displayName)) ? m.displayName : unsized(m.displayName),
+    description: m.description && !ENGINE_MADE.test(m.description) ? m.description.replace(MAXIMUM, '') || null : null,
+    window: running?.value === m.value ? running.window : effectiveWindowOf(m),
     cannotHoldAuto: !autoUnreported && m.supportsAutoMode !== true,
     fast: m.supportsFastMode === true,
     efforts: effortsOf(m),

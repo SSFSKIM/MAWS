@@ -22,6 +22,7 @@ import { paceLine, type DirectLogin, type RoutingFacts } from '../../gateway/rou
 import { present as presentMcp } from '../../widgets/McpWidget';
 import { MODEL } from '../../widgets/copy';
 import type { ModelRow } from '../../widgets/model';
+import type { TerminalFacts } from '../../lane-a/bridge-facts';
 import { DEFAULT_ROW, EFFORT_WORDS, modelAsk, modelName, type HeldAsk } from '@shared/sessions/model-label';
 import { INFO, LANE } from './copy';
 import { contestLine, holderLine } from '../../attention/derive'; // W7
@@ -68,6 +69,7 @@ export interface SessionInfoInput {
   // none), which the model, effort, mode, output style, plugin count and context rows show labelled with when
   observed?: { facts: ObservedFactsAnswer | null; loading: boolean };
   driven?: Pick<SessionControls, 'capability' | 'bindings'> | null; // P5 O9 M5: the port of a session driven through its terminal's bridge
+  terminal?: TerminalFacts | null; // what that session's own process says through the bridge (lane-a/bridge-facts.ts)
   reads: {
     status: GetStatusResponse | null;
     rules: ListPermissionRulesResponse | null;
@@ -152,6 +154,12 @@ export function mawsToolsRows(record: SessionRecord, status: EngineSessionStatus
 
 function engineSection({ record, status, digest, budget, browserTabs, observed, now, driven }: SessionInfoInput): InfoSection { // C12: digest, budget; E4a: browserTabs; P2-A: observed, now
   const version = status?.engineVersion ?? record.engineVersion;
+  // a terminal's process is none of MAWS's: no binary it spawned, no memory it measures or budgets, no plugins it loaded
+  if (driven)
+    return {
+      title: INFO.sections.engine,
+      rows: [...(version ? [{ label: INFO.version, value: version }] : []), { label: INFO.sessionId, value: record.engineSessionId ?? NONE }, heldByRow(record, { bridged: true })],
+    };
   const tree = status?.memory.treeRssKiB ?? null;
   const tabs = browserTabsRow(browserTabs); // E4a
   return {
@@ -164,7 +172,7 @@ function engineSection({ record, status, digest, budget, browserTabs, observed, 
       { label: INFO.binary, value: status ? homeAbbreviated(status.bin) : NONE },
       ...mawsToolsRows(record, status), // board ticket 421
       { label: INFO.sessionId, value: record.engineSessionId ?? NONE },
-      heldByRow(record, { bridged: driven != null }), // W7; P5 O9 M5
+      heldByRow(record), // W7
       { label: INFO.processTree, value: tree === null ? NONE : INFO.tree(mb(tree), status?.memory.rssKiB == null ? null : mb(status.memory.rssKiB)) },
       ...budgetRows(budget, digest), // C12
       ...(tabs ? [tabs] : []), // E4a
@@ -213,9 +221,28 @@ function drivenModelRows(driven: Pick<SessionControls, 'bindings'>): InfoRow[] {
   ];
 }
 
+const given = (label: string, value: string | null): InfoRow[] => (value === null ? [] : [{ label, value }]);
+
+// The sections of a session driven through its terminal's bridge, from what that session says of itself: the model and
+// effort its chip names, the mode it reported, and the facts its bridge reads. A row whose fact the bridge did not give is
+// left out; nothing an earlier MAWS run of the session left behind stands in for it.
+export function terminalSections(driven: Pick<SessionControls, 'bindings'>, now: number, facts: TerminalFacts | null): InfoSection[] {
+  const { rules, hooks, servers, costUsd, outputStyle } = facts ?? { rules: null, hooks: null, servers: null, costUsd: null, outputStyle: null };
+  const connected = servers?.filter((s) => s.status === 'connected').map((s) => s.name) ?? [];
+  return [
+    { title: INFO.sections.model, rows: [...drivenModelRows(driven), ...given(INFO.outputStyle, outputStyle)] },
+    { title: INFO.sections.permissions, rows: [drivenModeRow(driven, now), ...given(INFO.rules, rules && INFO.settingsRules(rules.allow, rules.ask, rules.deny))] },
+    { title: INFO.sections.usage, rows: given(INFO.cost, costUsd === null ? null : usd(costUsd)) },
+    {
+      title: INFO.sections.hooks,
+      rows: [...given(INFO.hooks, hooks === null ? null : INFO.settingsHooks(hooks)), ...given(INFO.mcp, servers && [INFO.mcpConnected(connected.length), connected.join(', ')].filter(Boolean).join(' · '))],
+    },
+  ].filter((section) => section.rows.length > 0);
+}
+
 // P2-A (X17): with no live process, the model, the effort and the output style the engine last reported, each with its
 // own age (they are reported at different moments)
-function observedModelSection({ status, now, driven, models, modelNames }: SessionInfoInput, observed: NonNullable<SessionInfoInput['observed']>): InfoSection {
+function observedModelSection({ status, now, models, modelNames }: SessionInfoInput, observed: NonNullable<SessionInfoInput['observed']>): InfoSection {
   const id = observed.facts?.model?.value ?? null;
   const named = modelName(id, models && models.length > 0 ? models : (modelNames ?? []));
   const row = observedRow(INFO.main, observed, (f) => f.model, (model) => named?.name ?? model, now);
@@ -223,7 +250,8 @@ function observedModelSection({ status, now, driven, models, modelNames }: Sessi
   return {
     title: INFO.sections.model,
     rows: [
-      ...(driven ? drivenModelRows(driven) : [main, observedRow(INFO.effort, observed, (f) => f.effort, effortWords, now)]),
+      main,
+      observedRow(INFO.effort, observed, (f) => f.effort, effortWords, now),
       subagentsRow(status),
       observedRow(INFO.outputStyle, observed, (f) => f.outputStyle, (style) => style, now),
     ],
@@ -331,6 +359,12 @@ function hooksSection({ status, reads }: SessionInfoInput): InfoSection {
 }
 
 export function sessionInfoSections(input: SessionInfoInput): InfoSection[] {
-  const unavailable = input.driven ? drivenSection((key) => input.driven!.capability(key)) : null; // P5 O9 M5
-  return [engineSection(input), ...(unavailable ? [unavailable] : []), modelSection(input), gatewaySection(input), permissionsSection(input), usageSection(input), hooksSection(input)];
+  if (input.driven) {
+    const { driven } = input;
+    const unavailable = drivenSection((key) => driven.capability(key)); // P5 O9 M5
+    const [model, ...rest] = terminalSections(driven, input.now, input.terminal ?? null);
+    const gateway = gatewaySection(input);
+    return [engineSection(input), ...(unavailable ? [unavailable] : []), model!, { ...gateway, rows: gateway.rows.filter((row) => row.value !== NONE) }, ...rest];
+  }
+  return [engineSection(input), modelSection(input), gatewaySection(input), permissionsSection(input), usageSection(input), hooksSection(input)];
 }

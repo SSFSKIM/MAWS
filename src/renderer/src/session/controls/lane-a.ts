@@ -13,13 +13,13 @@
 //   and hands them to the bridge's `media` op), its text after them as the words; the upload's states are followed into
 //   the composer's upload strip (`lane-a/uploads.ts`). Nothing goes unless all of it can: the count, a `/` text, media's
 //   capability and the words' are checked first.
-// - The model chip lists the catalog's models (with `fable`, which the bridge takes though the catalog leaves it out)
-//   and the five efforts, names the bridge's override when set and otherwise the model and effort the session's latest
-//   request ran on, and sends only what changed. The mode and the directories are closed: no bridge op sets them. The
+// - The model chip lists the machine's models as a session MAWS runs there would (`modelRows`), each by the name the
+//   bridge's `model` op takes it by, and the five efforts, names the bridge's override when set and otherwise the model and
+//   effort the session's latest request ran on, and sends only what changed. The mode and the directories are closed: no bridge op sets them. The
 //   mode chip names the mode the session last reported and when (`state.mode`: sminos 1.27.14's heartbeat and status
 //   read, which main keeps only from such a bridge), and no mode while none is reported.
 // - The palette lists the bridge's catalog and opens only the widgets a lane A read or op backs (the model selector,
-//   compact, MCP, the side question).
+//   compact, the context window, MCP, the side question).
 // - M6: a card's answer is closed with its reason where §D can't carry it, and every answer once the request is the
 //   terminal's alone (a background request past its window, or one the bridge refused as `terminalOnly`); a late
 //   answer keeps the settlement it was told (`noteLaneASettlement`), so the card says who won the race.
@@ -39,7 +39,7 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName, CommandResult, IpcError, MawsBridge } from '@shared/ipc/schema';
 import { ipcError } from '@shared/ipc/errors';
 import { AGENT_SCOPE_CAPABILITY, type ControlResult, type LaneAAct, type LaneARaised, type LaneAState } from '@shared/ipc/schema/lane-a';
-import { modelName, NO_MODEL, rowFor, shortAlias } from '@shared/sessions/model-label';
+import { bareModel, claudeName, DEFAULT_ROW, modelName, NO_MODEL, rowFor, shortAlias } from '@shared/sessions/model-label';
 import { workingBranch, workingFolder } from '@shared/sessions/working-folder';
 import type { HookResult, ModelInfo } from '../../composer/setup-intent';
 import type { FrameBindings } from '../../composer/frame/bindings';
@@ -136,9 +136,10 @@ const ACT_OF: Partial<Record<ControlKey, { control: string; target?: string }>> 
   'mcp.reconnect': { control: 'command', target: 'mcp' },
 };
 type BridgeEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'; // the bridge's efforts (`model` op)
-// The widgets a lane A read or op backs in O9 (M5): the model selector's three names, compact, MCP and the side question;
+// The widgets a lane A read or op backs in O9 (M5): the model selector's three names, compact, MCP, the side question and
+// the context window (the engine's reading through the bridge);
 // and MAWS's own three acts on where a session is listed, which ask nothing of the terminal.
-const BACKED_WIDGETS = new Set(['model', 'effort', 'fast', 'compact', 'mcp', 'btw', 'complete', 'snooze', 'archive']);
+const BACKED_WIDGETS = new Set(['model', 'effort', 'fast', 'compact', 'context', 'mcp', 'btw', 'complete', 'snooze', 'archive']);
 const OP_OF: Partial<Record<ControlKey, string>> = { send: 'deliver', interrupt: 'interrupt', command: 'command', 'stop-task': 'stop' };
 const CONTROLLED = new Set<ControlKey>(['decide', 'decide.scope', 'decide.interrupt', 'decide.addDirectory', 'model', 'btw', 'compact', 'mcp.enable', 'mcp.disable', 'mcp.reconnect', 'stop-agent', 'tell', 'media', 'forget', 'rewind-files', 'elicitation.answer']);
 // A gap MAWS words itself, whatever the bridge says (Q2).
@@ -163,37 +164,66 @@ async function control(call: Promise<CommandResult<CommandName>>): Promise<Contr
 // bare one.
 const offered = (entry: Catalog['commands'][number]) => (entry.withArgs && (entry.withArgs.class === 'run' || entry.withArgs.class === 'run-prompt') ? entry.withArgs : entry.route);
 
-// The bridge's catalog lists Claude Code's bare aliases, with no display names: the names a person reads, and what the
-// one alias that runs two models does. An alias not listed here keeps its own word.
-const ALIAS_NAMES: Record<string, string> = { opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku', fable: 'Fable', best: 'Best', opusplan: 'Opus for planning' };
-const ALIAS_NOTES: Record<string, string> = { opusplan: 'Opus in plan mode, Sonnet otherwise' };
-function aliasName(value: string): string {
-  const base = value.replace(/\[1m\]$/, '');
-  const name = Object.hasOwn(ALIAS_NAMES, base) ? ALIAS_NAMES[base] : undefined;
-  return name === undefined ? value : base === value ? name : `${name} (1M context)`;
+// What the bridge's `model` op takes (sminos's `chooseModel`): one of these four family aliases where the session's own
+// `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` maps it, refused where none does; anything else as the id it sends on the wire. So a
+// composite alias the catalog lists (`best`, `opusplan`, `sonnet[1m]`) would reach the API as a model of that name, and
+// none is offered.
+const FAMILIES = new Set(['opus', 'sonnet', 'haiku', 'fable']);
+const LONG = /\[1m\]$/i;
+// The id a row runs, with the context tag a setting asks for, which the engine reports only in the row's description.
+const MAPPED_ID = /^Custom \w+ model \((\S+)\)$/;
+function idOf(row: ModelInfo): string | null {
+  const id = row.resolvedModel ?? null;
+  const mapped = MAPPED_ID.exec(row.description ?? '')?.[1];
+  return mapped !== undefined && (id === null || bareModel(mapped) === bareModel(id)) ? mapped : id;
 }
 
-// The catalog's models as the selector's rows: its options, then its aliases, then `fable`; each takes every effort.
-// The catalog reports no auto-mode support, so no row claims any (`useDrivenBinding` keeps the menu silent about it).
-// An alias that already runs with the 1M context makes its `[1m]` twin the same choice twice, so the twin is listed only
-// when it is the `chosen` one, whose row the menu checks.
-export function modelRows(catalog: Catalog | null, chosen: string | null = null): ModelInfo[] {
-  const aliases = catalog?.models.aliases ?? {};
-  const names = [...(catalog?.models.options ?? []), ...Object.keys(aliases).filter((name) => name !== 'default'), 'fable'];
-  const twin = (value: string) => value.endsWith('[1m]') && value !== chosen && aliases[value.slice(0, -4)]?.endsWith('[1m]') === true;
-  return [...new Set(names)].filter((value) => !twin(value)).map((value) => {
-    const resolved = aliases[value];
-    return { value, displayName: aliasName(value), ...(Object.hasOwn(ALIAS_NOTES, value) && { description: ALIAS_NOTES[value] }), supportsEffort: true, ...(typeof resolved === 'string' && { resolvedModel: resolved }) };
-  });
+// The models a terminal session's menu lists: those its machine lists for a session MAWS runs there (`machine`, the same
+// names, order and groups, the person's gateway models and custom option among them), each by the name the bridge takes
+// it by. Where the terminal says what an alias runs, that is what the row is and is named by, whatever version of the
+// engine the list came from; an alias it does not map is chosen by the id the list gives it. With no list of the machine's
+// (another machine's not read, none kept yet) the aliases the terminal maps are named from their ids. The model it runs is
+// listed whether or not the list has it, so the menu always checks one; no name is listed twice.
+export function modelRows(catalog: Catalog | null, machine: readonly ModelInfo[] | null, running: string | null = null): ModelInfo[] {
+  const mapped = (alias: string): string | null => catalog?.models.aliases[alias]?.trim() || null;
+  const nameOf = (id: string): string => machine?.find((row) => row.resolvedModel === id && row.value !== DEFAULT_ROW)?.displayName ?? claudeName(id) ?? shortAlias(id);
+  const rows: ModelInfo[] = [];
+  const add = (row: ModelInfo): void => {
+    if (!rows.some((r) => r.value === row.value || r.displayName === row.displayName || (row.resolvedModel !== undefined && r.resolvedModel === row.resolvedModel))) rows.push(row);
+  };
+  // a row under what the terminal runs for it; `listed` the machine's, whose facts stand only for the same model
+  const byId = (value: string, id: string, listed: ModelInfo | null): ModelInfo => {
+    const same = listed !== null && listed.resolvedModel !== undefined && bareModel(listed.resolvedModel) === bareModel(id) ? listed : null;
+    const from: ModelInfo = same ?? { value, displayName: nameOf(id), supportsEffort: true };
+    const { effectiveWindow, ...facts } = from;
+    const titled = facts.displayName !== '' && facts.displayName !== facts.value;
+    return { ...facts, value, displayName: claudeName(facts.displayName) ?? (titled ? facts.displayName : nameOf(id)), resolvedModel: id, ...(effectiveWindow !== undefined && LONG.test(id) && { effectiveWindow }) };
+  };
+  if (machine !== null) {
+    for (const row of machine) {
+      if (row.value === DEFAULT_ROW) continue;
+      const own = FAMILIES.has(row.value) ? mapped(row.value) : null;
+      if (own !== null) add(byId(row.value, own, row));
+      else if (FAMILIES.has(bareModel(row.value))) {
+        const id = idOf(row);
+        if (id !== null && !FAMILIES.has(bareModel(id))) add(byId(id, id, row));
+      } else if (row.resolvedModel === row.value || /[-/.:]/.test(row.value)) add(row); // an id of its own; any other alias is none the op takes
+    }
+  } else {
+    for (const alias of FAMILIES) {
+      const id = mapped(alias);
+      if (id !== null) add(byId(alias, id, null));
+    }
+    for (const option of catalog?.models.options ?? []) if (/[-/.:]/.test(option)) add(byId(option, option, null));
+  }
+  if (running !== null && rowRunning(rows, running) === undefined) rows.push(byId(running, running, null));
+  return rows;
 }
 
-// The id the chip names the running model by: a full id the catalog resolves none of its aliases to is named by its family
-// (these names carry no version, so the family is all they claim).
-const nameable = (id: string | null, rows: readonly ModelInfo[]): string | null => {
-  if (id === null || rowFor(rows, id)) return id;
-  const family = shortAlias(id);
-  return rows.some((row) => row.value === family) ? family : id;
-};
+// The row of the model a terminal session runs: by its value or id, else by the id without its context tag, which one
+// engine version reports and another leaves off.
+export const rowRunning = (rows: readonly ModelInfo[], id: string | null): ModelInfo | undefined =>
+  id === null ? undefined : (rowFor(rows, id) ?? rows.find((row) => bareModel(row.resolvedModel ?? row.value) === bareModel(id)));
 
 type Block = { type: string; text?: unknown; source?: { type?: unknown; media_type?: unknown; data?: unknown } };
 type MediaFile = { name: string; mediaType: string; data: string };
@@ -337,14 +367,16 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
     return { disposition: 'sent', started: false };
   }
 
-  const models = () => modelRows(catalogNow(), stateNow().override?.model ?? stateNow().model);
+  const runs = () => stateNow().override?.model ?? stateNow().model;
+  const machineModels = () => (useLaneA.getState().models.get(appSessionId) as readonly ModelInfo[] | undefined) ?? null;
+  const models = () => modelRows(catalogNow(), machineModels(), runs());
   const current = () => ({ model: stateNow().override?.model ?? null, effort: stateNow().override?.effort ?? null });
 
   const bindings = (): FrameBindings => {
     const override = state.override;
     const rows = models();
     const modelClosed = capability('model');
-    const named = modelName(nameable(override?.model ?? state.model, rows), rows, { effort: override?.effort ?? state.effort });
+    const named = modelName(rowRunning(rows, runs())?.value ?? runs(), rows, { effort: override?.effort ?? state.effort });
     const refusedWith = (reason: string) => async (): Promise<HookResult> => ({ ok: false, error: reason });
     return {
       location: { path: record ? workingFolder(record).path : '', branch: branchLabel(record ? workingBranch(record) : null, null), note: LANE_A_WORDS.location }, // UX wave U8c-2: the working folder's branch
@@ -353,7 +385,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
         value: { model: override?.model ?? null, effort: (override?.effort ?? null) as BridgeEffort | null },
         // what the session runs on (its latest request's, so a `/model` or `/effort` typed in the terminal too), an
         // override MAWS set naming itself before the next request carries it; UX wave U4a (decision 19): named as every
-        // chip is, from `modelRows`' names for the bridge's aliases, and never Fast (no engine status)
+        // chip is, from `modelRows`' names, and never Fast (no engine status)
         label: named?.text ?? NO_MODEL,
         name: named,
         options: rows,

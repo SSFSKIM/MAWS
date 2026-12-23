@@ -32,7 +32,7 @@ export function useClaudeModels(machine: MachineRef, enabled = true, cwd: string
   const read = useCommand('engine.models', cwd === null ? { refresh: false, gateway: 'direct' } : { refresh: false, gateway: 'direct', cwd }, { staleTime: 60_000, enabled }, { machine });
   if (!read.data) return read.isError ? [] : null;
   const all = rowsOf(read.data);
-  const rows = all.map((m) => (m.value === DEFAULT_ROW ? { ...m, displayName: listName(m, all) } : m)); // W3: `default` named by the model it runs
+  const rows = all.map((m) => ({ ...m, displayName: listName(m, all) })); // W3: `default` named by the model it runs
   const claude = new Set(presentModels(rows).claude.map((m) => m.value));
   return rows.filter((m) => claude.has(m.value));
 }

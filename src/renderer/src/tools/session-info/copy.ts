@@ -9,7 +9,7 @@ import { MAWS_TOOLS } from '../../settings-tab/copy'; // board ticket 421: the g
 
 export const LANE = {
   off: (mode: PermissionMode) => `Auto mode is off · ${PERMISSION_MODE_LABELS[mode]}`,
-  observed: (account: string) => `Local · Sonnet 5 through ${account} · counted as usage · the engine's notice is in the transcript`,
+  observed: (account: string) => `Local · through ${account} · counted as usage · the engine's notice is in the transcript`,
   someAccount: 'the routing account',
   expectedGateway: 'Local (expected) · a GPT route carries no Anthropic verdict',
   expectedFast: 'Local (expected) · fast mode is on',
@@ -113,6 +113,7 @@ export const INFO = {
   lane: 'Auto-mode lane',
   rules: 'Rules',
   ruleCounts: (allow: number, ask: number, deny: number, grants: number) => `${allow} allow · ${ask} ask · ${deny} deny · ${grants} session grant${grants === 1 ? '' : 's'}`,
+  settingsRules: (allow: number, ask: number, deny: number) => `${allow} allow · ${ask} ask · ${deny} deny in settings`, // a terminal session's: its own session rules are not reported
   grantsOnly: (grants: number) => `${grants} session grant${grants === 1 ? '' : 's'}`, // T258: until the rules are read
   openPermissions: '/permissions',
   // Usage (P176: the context and the usage windows are the context ring's and the usage displays', not repeated here)
@@ -122,6 +123,7 @@ export const INFO = {
   // Hooks and MCP
   hooks: 'Hooks',
   hookCounts: (settings: number, plugin: number) => `${settings} settings hook${settings === 1 ? '' : 's'} · ${plugin} plugin hook${plugin === 1 ? '' : 's'}`,
+  settingsHooks: (n: number) => `${n} settings hook${n === 1 ? '' : 's'}`, // a terminal session's: its plugins' hooks are not reported
   mcp: 'MCP',
   mcpConnected: (n: number) => `${n} connected`,
   failed: (name: string, error: string | null) => (error ? `${name} failed · ${error}` : `${name} failed`),

@@ -57,7 +57,7 @@ describe('autoModeLane derives the lane from status and model', () => {
 
   it('local (observed) only while the observation belongs to the open turn', () => {
     const lane = autoModeLane(status({ model: 'claude/astra', localLane: T12, turn: T12 }), null, null, '3@example.test');
-    expect(lane).toMatchObject({ kind: 'local_observed', sentence: "Local · Sonnet 5 through 3@example.test · counted as usage · the engine's notice is in the transcript" });
+    expect(lane).toMatchObject({ kind: 'local_observed', sentence: "Local · through 3@example.test · counted as usage · the engine's notice is in the transcript" });
   });
 
   it('unavailable with the refusal in words, off for any other mode', () => {

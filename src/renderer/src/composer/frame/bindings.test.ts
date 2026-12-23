@@ -301,14 +301,14 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(liveBindings(s, record(APP), { modelNames: catalogue }).model.label).toBe('Opus 5.5');
     expect(liveBindings({ ...s, effort: 'max' }, record(APP), { modelNames: catalogue }).model.label).toBe('Opus 5.5 Max');
     expect(liveBindings({ ...s, model: { requested: 'claude/sol', resolved: 'claude/sol' } }, record(APP), { modelNames: catalogue, effort: 'xhigh' }).model.label).toBe('sol Extra high');
-    expect(liveBindings({ ...s, model: { requested: 'haiku', resolved: 'claude-haiku-4-5-20251001' } }, record(APP), { modelNames: catalogue, effort: null }).model.label).toBe('haiku');
+    expect(liveBindings({ ...s, model: { requested: 'haiku', resolved: 'claude-haiku-4-5-20251001' } }, record(APP), { modelNames: catalogue, effort: null }).model.label).toBe('Haiku 4.5');
   });
 
   it('a live session says Fast while the engine’s status has fast mode on, and gives the chip its parts', () => {
     const s = { ...status(APP), model: { requested: null, resolved: 'claude-opus-5-5[1m]' }, effort: null };
     const on = liveBindings({ ...s, fastMode: { state: 'on', disabledReason: null } }, record(APP), { modelNames: catalogue, effort: 'high' }).model;
     expect(on.label).toBe('Opus 5.5 Fast High');
-    expect(on.name).toEqual({ name: 'Opus 5.5', fast: true, effort: 'High', text: 'Opus 5.5 Fast High', display: 'Opus 5.5 (1M context)', alias: 'opus' });
+    expect(on.name).toEqual({ name: 'Opus 5.5', fast: true, effort: 'High', text: 'Opus 5.5 Fast High', display: 'Opus 5.5', alias: 'opus' });
     expect(liveBindings({ ...s, fastMode: { state: 'cooldown', disabledReason: null } }, record(APP), { modelNames: catalogue, effort: 'high' }).model.label).toBe('Opus 5.5 High');
     expect(liveBindings(null, record(APP, { model: { requested: null, resolved: 'claude-opus-5-5[1m]' } }), { modelNames: catalogue }).model.name?.fast).toBe(false); // no status: none
     expect(liveBindings({ ...s, model: { requested: null, resolved: null } }, record(APP, { model: { requested: null, resolved: null } }), { modelNames: catalogue }).model.name).toBeNull();
@@ -330,7 +330,7 @@ describe('the model chip names the model and the effort the engine uses', () => 
     expect(liveBindings({ ...s, model: { requested: 'default', resolved: 'claude-opus-5-5[1m]' } }, record(APP), { modelNames: catalogue }).model.requested).toBe(false);
     expect(liveBindings({ ...s, model: { requested: 'haiku', resolved: 'claude-haiku-4-5-20251001' } }, record(APP), { modelNames: catalogue }).model.requested).toBe(false);
     // `default` with no catalogue to say what it runs: nothing to compare, so the reported model, unmarked (never "default")
-    expect(liveBindings({ ...s, model: { requested: 'default', resolved: 'claude-opus-5-5[1m]' } }, record(APP), {}).model).toMatchObject({ label: 'opus', requested: false });
+    expect(liveBindings({ ...s, model: { requested: 'default', resolved: 'claude-opus-5-5[1m]' } }, record(APP), {}).model).toMatchObject({ label: 'Opus 5.5', requested: false });
     // nothing reported yet (a launch before its first turn): the model asked for, marked until the engine reports it
     expect(liveBindings({ ...s, model: { requested: 'fable', resolved: null } }, record(APP), { modelNames: catalogue }).model).toMatchObject({ label: 'Fable 5.1', requested: true });
     // nothing asked and nothing reported: no model to name, nothing marked

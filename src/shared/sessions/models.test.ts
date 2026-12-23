@@ -26,7 +26,7 @@ describe('the model catalogue', () => {
   });
 
   it('notes the local auto-mode lane of a gateway model under auto or the settings default', () => {
-    const note = 'Auto-mode reviews for this model run locally on Sonnet 5 and count against your usage.';
+    const note = 'Auto-mode reviews for this model run locally and count against your usage.';
     expect(autoModeNote(astra, 'auto')).toBe(note);
     expect(autoModeNote(astra, null)).toBe(note);
     expect(autoModeNote(astra, 'default')).toBeNull();

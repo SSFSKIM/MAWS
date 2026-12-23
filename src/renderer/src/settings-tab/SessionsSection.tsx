@@ -76,7 +76,7 @@ function SubagentModel({ settings }: { settings: Settings }) {
       <datalist id={list}>
         {suggestions.map((m) => (
           <option key={m.value} value={m.value}>
-            {m.value === DEFAULT_ROW ? `${listName(m, suggestions)} · Default` : m.displayName}
+            {m.value === DEFAULT_ROW ? `${listName(m, suggestions)} · Default` : listName(m, suggestions)}
           </option>
         ))}
       </datalist>

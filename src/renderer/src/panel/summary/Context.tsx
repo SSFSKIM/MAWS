@@ -1,10 +1,10 @@
 import type { AppSessionId } from '@shared/graph/ids';
 import { FRESHNESS, useObservedFacts } from '../../sessions/observed';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
-import { contextOfUsage, useLaneAUsage } from '../../stores/lane-a';
+import { useLaneAContext } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { readable, useWhileShown } from '../../app/shown'; // perf-under-load M7
-import { tokens } from '../../statusline/format';
+import { CONTEXT_POPOVER } from '../../statusline/copy';
 import { Tip, UNAVAILABLE_LOOK, unavailableClickProps } from '../../ui/tip';
 import { num } from '../../widgets/parts';
 import { FloatingCard, type CardFold } from './FloatingCard';
@@ -26,20 +26,22 @@ export function Context({ appSessionId, directory, fold }: { appSessionId: AppSe
   const sampled = useWhileShown(sessionsStore, (s) => s.digests.get(appSessionId)?.context ?? null);
   const observed = useObservedFacts(appSessionId, { enabled: !live }).facts?.contextUsage ?? null;
   const usage = live ? sampled : (observed?.value ?? sampled);
-  // a terminal session's bridge reports the live fill, as the composer's ring draws it (ContextRing.tsx), with no token count
-  const bridged = contextOfUsage(useLaneAUsage(appSessionId));
+  // a terminal session's is what its engine says through the bridge, as the composer's ring draws it (ContextRing.tsx); its
+  // tokens alone while the window in force is not known
+  const bridged = useLaneAContext(appSessionId);
   const driven = live ? null : bridged;
+  const figures = driven ? (driven.window ? { totalTokens: driven.totalTokens, ...driven.window } : null) : usage;
   const hasComposer = useComposerStore((s) => !!s.focusTargets.get(appSessionId)?.openWidget);
   const detailsTip = hasComposer ? 'Context breakdown' : DETAILS_UNAVAILABLE;
   return (
-    <FloatingCard title="Context" summary={driven ? `${Math.round(driven.percent)}%` : usage ? `${Math.round(usage.percent)}%${live ? '' : ' · last'}` : null} {...fold}>
-      {driven ? (
-        <p>{Math.round(driven.percent)}% of {tokens(driven.maxTokens)} used</p>
-      ) : usage ? (
+    <FloatingCard title="Context" summary={figures ? `${Math.round(figures.percent)}%${live || driven ? '' : ' · last'}` : null} {...fold}>
+      {driven && !figures ? (
+        <p>{CONTEXT_POPOVER.used(num(driven.totalTokens))}</p>
+      ) : figures ? (
         <>
-          <p>{num(usage.totalTokens)} of {num(usage.maxTokens)} tokens</p>
-          {usage.autoCompactThreshold !== null && <p className="text-ui-sm text-fg-muted">Autocompacts at {num(usage.autoCompactThreshold)} tokens</p>}
-          {!live && observed && <p className="text-ui-sm text-fg-muted">{FRESHNESS.asOf(observed.at)}</p>}
+          <p>{num(figures.totalTokens)} of {num(figures.maxTokens)} tokens</p>
+          {figures.autoCompactThreshold !== null && <p className="text-ui-sm text-fg-muted">Autocompacts at {num(figures.autoCompactThreshold)} tokens</p>}
+          {!live && !driven && observed && <p className="text-ui-sm text-fg-muted">{FRESHNESS.asOf(observed.at)}</p>}
         </>
       ) : <p className="text-ui-sm text-fg-muted">{FRESHNESS.unknown}</p>}
       <div className="flex flex-wrap gap-1.5">

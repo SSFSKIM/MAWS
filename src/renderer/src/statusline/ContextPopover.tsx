@@ -10,7 +10,7 @@
 import type { SessionRecord } from '@shared/graph/session';
 import type { GetContextUsageResponse } from '@shared/wire/control';
 import { compactSession, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
-import { contextOfUsage, useLaneAUsage } from '../stores/lane-a'; // P5 O9 M5
+import { useLaneAContext, useLaneAReading } from '../stores/lane-a'; // P5 O9 M5
 import { useCommand } from '../ipc/query';
 import { FRESHNESS, useObservedFacts } from '../sessions/observed'; // P2-A
 import { useSessionCatalog } from '../stores/catalog';
@@ -74,7 +74,8 @@ export function ContextPopoverBody({ record, close }: { record: SessionRecord; c
   // P5 O9 M5: a terminal session driven through its bridge: the bridge's latest usage, and its compact control
   const controls = useSessionControls(id);
   const driven = controls !== null && controls.turn() !== null;
-  const drivenContext = contextOfUsage(useLaneAUsage(id));
+  const drivenContext = useLaneAContext(id);
+  const drivenReading = useLaneAReading(id)?.answer ?? null; // the engine's own breakdown, through the bridge
   const compactable = driven ? controls.capability('compact').available : live && catalog.commands.some((c) => c.name === 'compact') && !catalog.terminalOnly.includes('compact');
 
   const compact = async () => {
@@ -85,7 +86,7 @@ export function ContextPopoverBody({ record, close }: { record: SessionRecord; c
 
   const reading = (context: { percent: number; maxTokens: number }) => `${Math.round(context.percent)}% of ${tokens(context.maxTokens)} used`;
   let body;
-  if (driven) body = <p className="text-fg-muted">{drivenContext ? reading(drivenContext) : FRESHNESS.notObserved}</p>; // P5 O9 M5
+  if (driven) body = drivenReading ? <Breakdown usage={drivenReading} /> : <p className="text-fg-muted">{drivenContext ? CONTEXT_POPOVER.used(tokens(drivenContext.totalTokens)) : FRESHNESS.notObserved}</p>; // P5 O9 M5
   else if (live && usage.data) body = <Breakdown usage={usage.data} />; // P2-A: a cached full read is a live view; dormant, the dated reading below
   else if (!live && observed)
     body = (

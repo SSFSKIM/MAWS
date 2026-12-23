@@ -55,7 +55,7 @@ import { displayTitle } from '../sessions/title';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
 import { useCompactingSince } from '../stores/compacting'; // UX wave U3b (M4)
 import { COMPACTING_SESSION } from '../transcript/model/copy'; // UX wave U3b (M4)
-import { useLaneAState } from '../stores/lane-a'; // P5 O9 M5
+import { useLaneAContext, useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { SidebarInteractionContext } from './interaction';
 import { CARD } from './copy';
 import { requestWords } from '../triage/copy';
@@ -305,6 +305,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   const machine = useMachineMark(appSessionId);
   const controlled = useSessionControls(appSessionId) !== null; // P5 O9 M4: a session held elsewhere takes no reply
   const bridged = useLaneAState(appSessionId)?.bridge === 'live'; // P5 O9 M5
+  const terminalContext = useLaneAContext(appSessionId);
   const compacting = useCompactingSince(appSessionId) !== null; // UX wave U3b (M4)
   const atRest = useContext(OpenedByKeyboard);
   const placed = useListing(appSessionId);
@@ -317,7 +318,9 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
   const held = heldLine(record); // W75: who runs it, with no pid
   // P5 O9 M5 (the owner's Q1): a foreign session MAWS drives through its bridge says so (a terminal's line already does)
   const doing = compacting ? COMPACTING_SESSION : ((held !== null && bridged && record.holder.kind !== 'terminal' ? BRIDGED_LINE(held) : held) ?? (working ? digest?.activity : null) ?? null); // UX wave U3b (M4)
-  const context = digest?.context && digest.context.percent >= CONTEXT_SHOWN_FROM ? `ctx ${Math.round(digest.context.percent)}%` : null; // W69
+  // a session a terminal or a job holds: its engine's reading where this page has one, never an earlier MAWS run's sample
+  const filled = record.holder.kind === 'terminal' || record.holder.kind === 'background_job' ? terminalContext?.window?.percent : digest?.context?.percent;
+  const context = filled !== undefined && filled >= CONTEXT_SHOWN_FROM ? `ctx ${Math.round(filled)}%` : null; // W69
   // W69: the age; the state word the glyph's, at rest only on a card the keyboard opened, or a word the glyph doesn't tell (N155)
   const meta = [atRest && resting === null ? glyph.label : wordAtRest(glyph), sessionAge(record, digest, now, seenAt, listing), context].filter(Boolean).join(' · ');
 

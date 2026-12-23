@@ -134,7 +134,7 @@ describe('the effort view: the effort in words over the model, a slider over its
     setStatus({ model: { requested: 'opus', resolved: 'claude-opus-5-5[1m]' } });
     mount('fast', 'on');
     const fast = await screen.findByRole('switch', { name: 'Fast mode' });
-    await waitFor(() => expect(screen.getByText('Fast mode disables the auto-mode server lane: reviews then run locally on Sonnet 5 and count against usage')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Fast mode disables the auto-mode server lane: reviews then run locally and count against usage')).toBeTruthy());
     expect(fast.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(screen.getByRole('button', { name: 'Turn on fast mode' }));
     await waitFor(() => expect(calls('apply_flag_settings').map((c) => c.input)).toEqual([{ appSessionId: BARE, settings: { fastMode: true } }]));
@@ -304,7 +304,7 @@ describe('the model view: Model, the catalogue with the model the session runs c
     expect(screen.getByRole('heading', { name: 'Model' })).toBeTruthy();
     expect(screen.getByRole('group', { name: 'Select model' })).toBeTruthy();
     const claude = await screen.findByRole('group', { name: 'Claude models' });
-    expect(names(claude)).toEqual(['Opus 5.5 (1M context)', 'Fable 5.1', 'Sonnet 5', 'Haiku']); // `default` is no row
+    expect(names(claude)).toEqual(['Opus 5.5', 'Fable 5.1', 'Sonnet 5', 'Haiku']); // `default` is no row
     expect(within(screen.getByRole('group', { name: 'Gateway models' })).getAllByRole('menuitemradio')).toHaveLength(7);
     expect(item(/^astra/).textContent).toContain('From gateway');
     expect(within(item(/^Haiku/)).getByText('Cannot hold auto mode')).toBeTruthy(); // L99: the mode it runs in is the chip's and the note's, not the caption's
@@ -322,7 +322,7 @@ describe('the model view: Model, the catalogue with the model the session runs c
     await waitFor(() => expect(calls('set_model').map((c) => c.input)).toEqual([{ appSessionId: BARE, model: 'opus' }]));
     await waitFor(() => expect(view()).toBe('effort'));
     expect(screen.getByText('setting…')).toBeTruthy(); // the word cut (C39): until an init frame reports it
-    fireEvent.click(screen.getByRole('button', { name: 'Opus 5.5 (1M context) · Select model' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Opus 5.5 · Select model' }));
     expect(view()).toBe('model');
     expect(item(/^Opus/).getAttribute('aria-checked')).toBe('true');
     // the word cut (P549): the checked row's change on its way is a quiet spinner in place of its check, no word
@@ -504,7 +504,7 @@ describe('an unstarted session writes its intent, with no route segment and no D
     mount('model', '', INTENT);
     await screen.findByRole('group', { name: 'Claude models' });
     expect(screen.queryByRole('menuitemradio', { name: /^Default/ })).toBeNull();
-    expect(screen.getAllByRole('menuitemradio', { checked: true }).map((r) => r.querySelector('.truncate')?.textContent)).toEqual(['Opus 5.5 (1M context)']);
+    expect(screen.getAllByRole('menuitemradio', { checked: true }).map((r) => r.querySelector('.truncate')?.textContent)).toEqual(['Opus 5.5']);
     fireEvent.click(item(/^Opus/));
     await waitFor(() => expect(view()).toBe('effort'));
     expect(patches).toEqual([]);
@@ -549,7 +549,7 @@ describe('an unstarted session writes its intent, with no route segment and no D
     offHook();
     stub({ model: 'opus' }, INTENT, { defaults: null });
     mount('effort', '', INTENT);
-    expect(screen.getByRole('button', { name: 'Opus 5.5 (1M context) · Select model' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Opus 5.5 · Select model' })).toBeTruthy();
   });
 
   it('checks the model the intent names while its start is otherwise unknown, and writes nothing for it', async () => {

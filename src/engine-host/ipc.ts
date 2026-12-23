@@ -24,6 +24,7 @@ import { utf8Length } from '@shared/graph/history-window'; // UX wave, ticket 77
 import type { C3_SESSION_COMMANDS, E8_SESSION_COMMANDS, O10_SESSION_COMMANDS /* P5 O10 M8 */, O7M8_SESSION_COMMANDS /* P5 O7 M8 */, P2C_SESSION_COMMANDS /* P2-C */, P5O2_SESSION_COMMANDS /* P5 O2 M2 */, R2_SESSION_COMMANDS, TELL_SESSION_COMMANDS /* the direct tell */, U4A_SESSION_COMMANDS /* UX wave U4a */, EventsSnapshot } from '@shared/ipc/schema/session';
 import { notAskedMessage, RENDER_SITE_ONLY, SURFACE_CLIENT_ID, type ClientAddress } from '@shared/engine/surface'; // R2
 import { binaryInfoOf, createBinaryProbe, PROBE_BOUND_MS, type BinaryCheck } from './binary-info';
+import { withEffectiveWindows } from './context-window';
 import { TESTED_ENGINE_VERSION } from './engine-compat'; // W13
 import * as controls from './controls';
 import { tellAgent } from './tell'; // the direct tell
@@ -953,11 +954,21 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
   handle('session.mcpOAuthCallback', async ({ appSessionId, serverName, callbackUrl }) =>
     bounded(() => refusedOr(async () => (await controls.mcpOAuthCallbackUrl(ready(appSessionId).client, { serverName, callbackUrl }), { ok: true as const }))),
   );
+  // Each row with the context window a session in `cwd` would run it with (context-window.ts), worked out at every answer
+  // and never cached: the settings it comes from change under a list that does not.
+  const windowed = async <M extends { value: string }>(models: readonly M[], cwd: string | null): Promise<M[]> => {
+    try {
+      return await withEffectiveWindows(models, { env: await captureEnv(), cwd, systemRoot: deps.systemRoot });
+    } catch (error) {
+      log(`the models' context windows were not worked out (${error instanceof Error ? error.message : String(error)})`);
+      return [...models];
+    }
+  };
   // C10 start: every list_models answer also refreshes the catalogue cache
   handle('session.listModels', async (input) => {
     const answer = await read('list_models')(input);
     updateModels(input.appSessionId as AppSessionId, answer.models);
-    return answer;
+    return { ...answer, models: await windowed(answer.models, sessionOf(input.appSessionId).status().cwd) };
   });
   // C10 end
   handle('session.getSessionCost', read('get_session_cost'));
@@ -979,7 +990,8 @@ export function registerEngineIpc(hostOn: HostOn, emit: HostEmit, deps: EngineIp
     const machine = input.route === 'machine' ? await effectiveBaseUrl({ env: await captureEnv(), cwd: cwd ?? null, systemRoot: deps.systemRoot }).catch(() => null) : null;
     const gateway = input.route === undefined ? input.gateway : input.route !== 'machine' ? input.route : machine?.kind === 'resolved' ? legacyRouteOf(machine.baseUrl, RELAY_URL) : 'direct';
     const catalogue = await answerModels(refresh, gateway, cwd);
-    return input.route === 'machine' && machine?.kind !== 'resolved' ? { ...catalogue, models: catalogue.models.filter((model) => !isGatewayModel(model.value)) } : catalogue;
+    const listed = input.route === 'machine' && machine?.kind !== 'resolved' ? catalogue.models.filter((model) => !isGatewayModel(model.value)) : catalogue.models;
+    return { ...catalogue, models: await windowed(listed, cwd ?? null) };
   });
   const answerModels = async (refresh: boolean, gateway: 'gateway' | 'direct' | undefined, cwd: string | undefined): Promise<ModelCatalogue> => {
     await modelsLoaded;

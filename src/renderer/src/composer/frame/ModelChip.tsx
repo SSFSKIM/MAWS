@@ -13,7 +13,7 @@ import type { ModelBinding } from './bindings';
 import { CHIP } from './chip-style';
 import { useDraftShown } from './draft-shown';
 
-// The tooltip: the row's whole display name and the alias ("Opus 5.5 (1M context) · opus"), once where they are one.
+// The tooltip: the row's whole display name and the alias ("GLM 5.3 (OpenRouter) · glm-5.3"), once where they are one.
 const tooltipOf = ({ name }: ModelBinding): string => (name === null ? 'Model and effort' : name.alias === null || name.alias === name.display ? name.display : `${name.display} · ${name.alias}`);
 
 const chipWidget = (name: string) => {

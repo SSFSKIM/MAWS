@@ -13,8 +13,9 @@ import { PAUSED_COPY } from '../composer/queue/QueueList';
 import { useSessionQueue } from '../stores/queue';
 import { useSessions } from '../stores/sessions';
 import { compactSession, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
-import { contextOfUsage, useLaneAUsage } from '../stores/lane-a'; // P5 O9 M5
+import { useLaneAContext } from '../stores/lane-a'; // P5 O9 M5
 import { FRESHNESS } from '../sessions/observed'; // P5 O9 M5
+import { CONTEXT_POPOVER } from '../statusline/copy';
 import { present as presentContext } from './ContextWidget';
 import { COMPACT, CONTEXT, FRAME, WIDGET_TITLE } from './copy';
 import { num } from './parts';
@@ -27,7 +28,8 @@ export function CompactWidget({ appSessionId, args, close }: { appSessionId: App
   // usage, and its compact control's reason is what blocks it (the bridge keeps no MAWS queue)
   const controls = useSessionControls(appSessionId);
   const driven = controls !== null && controls.turn() !== null ? controls.capability('compact') : null;
-  const drivenContext = contextOfUsage(useLaneAUsage(appSessionId));
+  const drivenContext = useLaneAContext(appSessionId);
+  const drivenWindow = drivenContext?.window ?? null;
   const read = useEngineRead('session.getContextUsage', { appSessionId, detail: 'summary' }, { enabled: driven === null });
   const status = useSessions((s) => s.engine.get(appSessionId) ?? null);
   // C3's sample (the status line's `ctx`) first; the read's own figures, corrected as C3 corrects them, before one arrives
@@ -63,7 +65,9 @@ export function CompactWidget({ appSessionId, args, close }: { appSessionId: App
         <p className="m-0 text-fg-muted">
           {driven
             ? drivenContext
-              ? `${Math.round(drivenContext.percent)}% of ${num(drivenContext.maxTokens)}`
+              ? drivenWindow
+                ? CONTEXT.line(num(drivenContext.totalTokens), num(drivenWindow.maxTokens), Math.round(drivenWindow.percent), drivenWindow.autoCompactThreshold === null ? null : num(drivenWindow.autoCompactThreshold))
+                : CONTEXT_POPOVER.used(num(drivenContext.totalTokens))
               : FRESHNESS.unknown // the word cut (P174)
             : sampled
             ? CONTEXT.line(num(sampled.totalTokens), num(sampled.maxTokens), Math.round(sampled.percent), sampled.autoCompactThreshold === null ? null : num(sampled.autoCompactThreshold))

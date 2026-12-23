@@ -9,7 +9,7 @@ import type { UserEngineDefaults } from '@shared/ipc/schema/settings';
 import type { PermissionMode } from '@shared/graph/enums';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { ModelCatalogue, ModelCatalogueEntry } from '@shared/sessions/models';
-import { autoModeNote } from '@shared/sessions/models';
+import { autoModeNote, effectiveWindowOf } from '@shared/sessions/models';
 import type { FirstMessage, Location, SetupIntent, SetupIntentPatch } from '@shared/sessions/intent';
 import type { SetupEvent } from '@shared/sessions/setup';
 import { defaultBranchName, type WorktreeInfo } from '@shared/sessions/worktree';
@@ -155,6 +155,8 @@ export function modelsOf(catalogue: ModelCatalogue): ModelInfo[] {
     if (entry.supportsFastMode !== undefined) info.supportsFastMode = entry.supportsFastMode;
     const levels: unknown = entry.supportedEffortLevels;
     if (Array.isArray(levels) && levels.every((level) => typeof level === 'string')) info.supportedEffortLevels = levels;
+    const window = effectiveWindowOf(entry);
+    if (window !== null) info.effectiveWindow = window;
     return info;
   });
 }

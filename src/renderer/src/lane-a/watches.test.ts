@@ -8,7 +8,7 @@ import { addressOf } from '@shared/machine/address';
 import { record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
-import { applyLaneAState, resetLaneAStore, useLaneA } from '../stores/lane-a';
+import { applyLaneAState, contextOf, resetLaneAStore, useLaneA } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { laneAState } from './test-support/lane-a-state';
 import { opMessagesOf, readLaneA, resetLaneAWatches, watchLaneA, type PlaneEvent } from './watches';
@@ -25,6 +25,43 @@ beforeEach(() => {
   useCompacting.setState({ held: new Map() }); // UX wave U3b (M4)
 });
 afterEach(() => vi.useRealTimers());
+
+// The pushed usage names the most the model can hold; the engine's own reading, asked through the bridge after it, names
+// the window in force and where auto-compact runs.
+describe('the context reading', () => {
+  const breakdown = (totalTokens: number) => ({ categories: [], totalTokens, maxTokens: 550_000, percentage: 0, autoCompactThreshold: 517_000, isAutoCompactEnabled: true, model: 'claude-opus-5-6' });
+  const usage = (tokens: number) => ({ context: { tokens, window: 1_000_000, percent: Math.round(tokens / 10_000) }, cost: { usd: 1 } });
+  const contextNow = () => contextOf(useLaneA.getState().usage.get(A) ?? null, useLaneA.getState().readings.get(A) ?? null);
+
+  it('is asked at the snapshot and after each turn’s usage, one at a time, and gives the window in force', async () => {
+    const fake = fakeClient({ 'laneA.watch': { watch: 'w-1' } });
+    applyLaneAState(A, laneAState(A));
+    watchLaneA(A, () => {}, { client: fake.client });
+    await settle();
+    fake.event('laneA.plane', { appSessionId: A, watch: 'w-1', messages: [msg('snapshot', { streaming: [], usage: usage(100_000) }, 0)] });
+    expect(fake.invoked('laneA.read')).toEqual([{ appSessionId: A, watch: 'w-1', kind: 'usage', args: { breakdown: 'summary' } }]);
+    expect(contextNow()).toEqual({ totalTokens: 100_000, window: null }); // never the 1M the bridge pushed
+    fake.event('laneA.plane', { appSessionId: A, watch: 'w-1', messages: [msg('usage', usage(110_000))] });
+    fake.event('laneA.plane', { appSessionId: A, watch: 'w-1', messages: [msg('usage', usage(275_000))] });
+    expect(fake.invoked('laneA.read')).toHaveLength(1);
+    await fake.reply('laneA.read', { ok: true, result: { context: { breakdown: breakdown(100_400) } } });
+    expect(contextNow()).toEqual({ totalTokens: 275_000, window: { percent: 50, maxTokens: 550_000, autoCompactThreshold: 517_000 } }); // the newer usage's tokens
+    expect(fake.invoked('laneA.read')).toHaveLength(2);
+    await fake.reply('laneA.read', { ok: true, result: { context: { breakdown: { ...breakdown(286_000), isAutoCompactEnabled: false } } } });
+    expect(contextNow()).toEqual({ totalTokens: 286_000, window: { percent: 52, maxTokens: 550_000, autoCompactThreshold: null } });
+    expect(fake.invoked('laneA.read')).toHaveLength(2);
+  });
+
+  it('leaves the tokens alone where the bridge serves no such read', async () => {
+    const fake = fakeClient({ 'laneA.watch': { watch: 'w-1' }, 'laneA.read': { ok: false, code: 'unsupported', message: 'no usage read' } });
+    applyLaneAState(A, laneAState(A));
+    watchLaneA(A, () => {}, { client: fake.client });
+    await settle();
+    fake.event('laneA.plane', { appSessionId: A, watch: 'w-1', messages: [msg('usage', usage(100_000))] });
+    await settle();
+    expect(contextNow()).toEqual({ totalTokens: 100_000, window: null });
+  });
+});
 
 describe('watchLaneA', () => {
   it('opens one watch for the session once its bridge is live, shares it, and lets it go with the last consumer', async () => {
