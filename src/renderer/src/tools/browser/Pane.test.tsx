@@ -2,17 +2,26 @@
 // claim on mount (with the first real rect when it mounted under 1 px), rounded rects in CSS px, silence once another
 // pane owns the tab, "Show here", a claim of its own when the owner lets go, `null` on unmount (an unknown tab's refusal
 // swallowed), and the page's picture while covered.
+import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserTab } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
+import { registerSlot, resetSlots } from '../../app/slots';
+import { queryClient } from '../../ipc/query';
+import { MainArea } from '../../main/MainArea';
+import { panelHost, registerPanelTool } from '../../panel/host';
+import { PanelHost } from '../../panel/PanelHost';
+import { PanelRegion } from '../../panel/PanelRegion';
 import { useFloatingCard } from '../../shell/floating';
+import { TabBodies } from '../../shell/tab-bodies';
+import { moveTab } from '../../shell/transfer';
 import { useLayout } from '../../stores/layout';
 import { useZoom } from '../../stores/zoom'; // UX wave U6b-5b
 import { browserTab, T1, T2 } from '../../test-support/browser';
-import { installFakeMain, ok } from '../../test-support/code';
-import { mainShowing } from '../../test-support/panel';
+import { fail, installFakeMain, ok } from '../../test-support/code';
+import { A as HERE, mainShowing, probeTool, resetPanelStores } from '../../test-support/panel';
 import { closeCard, openCard, useCommentCard } from '../../side/card/store';
 import { dockOf } from './comment/dock';
 import { watchPageCard } from './comment/page-card'; // UX wave U5a
@@ -20,6 +29,7 @@ import { BROWSER_COPY } from './copy';
 import { resetCovering } from './covering';
 import { BrowserPane } from './Pane';
 import { browser, requestShow, resetBrowser } from './store';
+import { showing } from '../../test-support/spaces';
 
 const A = 'app-a' as AppSessionId;
 const PLACEHOLDER = 'data:image/jpeg;base64,AAAA';
@@ -41,7 +51,7 @@ beforeEach(() => {
   resetCovering();
   refuse = false;
   box = { left: 10.4, top: 20.6, right: 310.4, bottom: 220.4 };
-  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, main: LAYOUT_DEFAULTS.main, overviewOpen: false });
+  useLayout.setState({ regions: LAYOUT_DEFAULTS.regions, ...showing(LAYOUT_DEFAULTS.main), overviewOpen: false });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (!this.matches('[data-browser-pane]')) return { left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
     return { ...box, x: box.left, y: box.top, width: box.right - box.left, height: box.bottom - box.top, toJSON: () => box } as DOMRect;
@@ -384,7 +394,7 @@ describe('the floating card’s column', () => {
   const float = (over: Partial<{ closed: boolean }> = {}) =>
     act(() => {
       useLayout.setState({
-        main: mainShowing(A),
+        ...showing(mainShowing(A)),
         regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, floating: true } },
         panelBySession: new Map([[A, { tabs: [{ id: BROWSER_TAB, toolId: 'browser', pinned: false }], activeTabId: BROWSER_TAB }]]),
       });
@@ -497,6 +507,76 @@ describe('the floating card’s column', () => {
     expect([...column.children].map((child) => (child.matches('[data-browser-page-box]') ? 'page' : child.matches('[data-card-dock]') ? 'strip' : child.outerHTML))).toEqual(['page', 'strip']); // U12a: the page in its box
     act(() => useFloatingCard.getState().setClosed(false));
     expect(spacer(container)).not.toBeNull();
+  });
+});
+
+// Session tabs (2026-12-22, Binding 1): a move between the main area and the right sidebar keeps the one pane, so main
+// never hears the page let go, and what covers the page goes by the place its tab stands in, not by what draws it.
+describe('a change of place', () => {
+  const setWindowWidth = (width: number) => (window as unknown as { happyDOM: { setWindowSize(size: { width: number }): void } }).happyDOM.setWindowSize({ width });
+  const page = () => document.querySelector('[data-browser-pane]');
+  const offs: (() => void)[] = [];
+  beforeEach(() => {
+    setWindowWidth(1440);
+    resetPanelStores(); // puts a main of its own in the window, so the fake one comes after it
+    main = installFakeMain((name) => (name.startsWith('browser.') ? ok() : fail(`unexpected ${name}`)));
+    registerSlot('panelHost', PanelHost);
+    registerSlot('browserTab', () => <BrowserPane tab={browserTab(T1, HERE)} surface="main" />);
+    offs.push(registerPanelTool(probeTool('browser', { multiInstance: false, render: () => <BrowserPane tab={browserTab(T1, HERE)} surface="panel" /> }).tool));
+    render(<QueryClientProvider client={queryClient}><TabBodies><MainArea /><PanelRegion /></TabBodies></QueryClientProvider>);
+  });
+  afterEach(() => {
+    cleanup();
+    offs.splice(0).forEach((off) => off());
+    resetSlots();
+    setWindowWidth(1440);
+  });
+
+  it('a Browser moved to the main area and back keeps its element and its hold of the page, placed anew and never let go', async () => {
+    let id = '';
+    act(() => void (id = panelHost.addTool('browser', { appSessionId: HERE })));
+    await frames();
+    const element = page();
+    expect(element).not.toBeNull();
+    for (const [place, left] of [['main', 0], ['side', 900]] as const) {
+      box = { left, top: 40, right: left + 500, bottom: 640 };
+      act(() => void moveTab(id, { place }));
+      await frames();
+      expect(page()).toBe(element);
+      expect(places().at(-1)).toMatchObject({ rect: { x: left, y: 40, width: 500, height: 600 }, claim: false });
+    }
+    expect(new Set(places().map((report) => report.paneId)).size).toBe(1);
+    expect(places().filter((report) => report.claim)).toHaveLength(1);
+    expect(places().every((report) => report.rect !== null)).toBe(true);
+  });
+
+  it('a Browser in the main area lets go of the page under a sheet, which the page would cover, and takes it back', async () => {
+    const other = probeTool('files');
+    offs.push(registerPanelTool(other.tool));
+    let id = '';
+    act(() => void (id = panelHost.addTool('browser', { appSessionId: HERE })));
+    act(() => void moveTab(id, { place: 'main' }));
+    act(() => void panelHost.addTool('files', { appSessionId: HERE }));
+    await frames();
+    expect(places().at(-1)!.rect).not.toBeNull();
+    act(() => setWindowWidth(600));
+    await frames();
+    expect(places().at(-1)!.rect).toBeNull();
+    act(() => setWindowWidth(1440));
+    await frames();
+    expect(places().at(-1)).toMatchObject({ rect: expect.anything(), claim: true });
+  });
+
+  it('a page’s own tab in the right sidebar stays placed while the sidebar is maximized or a sheet', async () => {
+    act(() => useLayout.getState().openTab({ kind: 'browser', appSessionId: HERE, browserTabId: T1 }));
+    act(() => void moveTab(`browser:${HERE}:${T1}`, { place: 'side' }));
+    await frames();
+    act(() => useLayout.getState().setPanel({ maximized: true }));
+    await frames();
+    act(() => setWindowWidth(600));
+    await frames();
+    expect(places().length).toBeGreaterThan(0);
+    expect(places().every((report) => report.rect !== null)).toBe(true);
   });
 });
 
@@ -699,7 +779,7 @@ describe('a device size (U12a)', () => {
   it('the comment strip stays the column’s last child, under the box, and the floating card’s column beside the column', async () => {
     act(() => {
       useLayout.setState({
-        main: mainShowing(A),
+        ...showing(mainShowing(A)),
         regions: { ...LAYOUT_DEFAULTS.regions, panel: { ...LAYOUT_DEFAULTS.regions.panel, floating: true } },
         panelBySession: new Map([[A, { tabs: [{ id: 'browser:1', toolId: 'browser', pinned: false }], activeTabId: 'browser:1' }]]),
       });

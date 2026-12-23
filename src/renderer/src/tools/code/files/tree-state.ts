@@ -1,5 +1,5 @@
-// Files' tree at the file's left (UX wave U6b-1, docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, M3
-// and Interfaces §C): every Files tab draws the tree in a column at the left of its file, or alone when it holds none,
+// Files' tree at the file's right (UX wave U6b-1, docs/doperpowers/plans/2026-11-14-ux-wave-U6b-1-file-beside-chat.md, M3
+// and Interfaces §C): every Files tab draws the tree in a column at the right of its file, or alone when it holds none,
 // and the tree is the session's, not the tab's: one state per session, so two Files tabs of a session cannot disagree.
 //
 // Where the tree goes in a tab is one pure function (`treePlace`), written for the owner's answer on card R8 (Decision Log

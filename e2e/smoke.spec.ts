@@ -8,8 +8,8 @@ import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { collectConsoleErrors, REPO_ROOT, test } from './support/launch';
 import { clientSettingsDefaults } from '../src/shared/settings/defaults';
 
-const LIGHT_BG = 'rgb(250, 249, 246)'; // #faf9f6, light `--bg`
-const DARK_BG = 'rgb(19, 19, 19)'; // #131313, dark `--bg`
+const LIGHT_BG = 'rgb(253, 252, 249)'; // #fdfcf9, light `--bg`
+const DARK_BG = 'rgb(32, 32, 31)'; // #20201f, dark `--bg`
 
 // P5 O3-B: item 1 times the window's own start from `launchedAt`, which the launch's wait for the daemon shape's engine
 // host would count.

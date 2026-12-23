@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CHECKPOINT_LAG_BYTES, FLUSH_BYTES, READ_BYTES_MAX, RING_BYTES, UNACKNOWLEDGED_MAX } from '@shared/terminal/output-window';
 import { HIGH_WATERMARK, INITIAL_FLOW, LOW_WATERMARK, stepFlow, type Flow } from './flow';
 
 const KiB = 1024;
@@ -25,6 +26,17 @@ describe('pty host flow control pauses and resumes', () => {
     // measured against the acknowledged offset, not against zero
     expect(stepFlow(flow(300 * KiB, 100 * KiB), { kind: 'data', bytes: 60 * KiB }).effect).toBe('pause');
     expect(stepFlow(flow(300 * KiB, 100 * KiB), { kind: 'data', bytes: 50 * KiB }).effect).toBe(null);
+  });
+
+  // The bound an exact reattach rests on: from the last acknowledgement to the pause, at the largest chunk a flush can be.
+  it('emits so little past the last acknowledgement that the ring still reaches a checkpoint CHECKPOINT_LAG_BYTES behind it', () => {
+    expect(CHECKPOINT_LAG_BYTES).toBe(128 * KiB);
+    const acked = 1024 * KiB;
+    const nearly = stepFlow(flow(acked, acked), { kind: 'data', bytes: HIGH_WATERMARK - 1 });
+    const last = stepFlow(nearly.flow, { kind: 'data', bytes: FLUSH_BYTES - 1 + READ_BYTES_MAX });
+    expect(last.effect).toBe('pause');
+    expect(last.flow.total - acked).toBeLessThan(UNACKNOWLEDGED_MAX);
+    expect(last.flow.total - RING_BYTES).toBeLessThanOrEqual(acked - CHECKPOINT_LAG_BYTES); // the ring's oldest byte
   });
 
   it('counts chunks node-pty had already read while paused, without pausing again', () => {

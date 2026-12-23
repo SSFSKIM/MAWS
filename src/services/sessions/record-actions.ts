@@ -29,9 +29,10 @@ export function recordOf(s: Setup, appSessionId: AppSessionId): SessionRecord {
 const authorityOf = (s: Setup, record: SessionRecord) => holderAuthority({ dispatch: s.dispatch, sessions: s.sessions }, { engineSessionId: record.engineSessionId, appSessionId: record.appId });
 
 // `session.archive`: never a foreign holder's process; under `onlyIfIdle` (the cleanup dialog's step, whose snapshot
-// may be stale) any live session is skipped, nothing stopped. The store file is kept (C3's archive deletes only the
+// may be stale) any live session is skipped, nothing stopped; under `unlessWorking` (the person's act on one session) the
+// engine host stops a process that only waits, deciding in the step that stops it, and any other is skipped. The store file is kept (C3's archive deletes only the
 // journal), so an unarchived session resumes with its queue and grants.
-export async function archiveRecord(s: Setup, appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean; eligible?: () => Promise<boolean>; stillEligible?: () => boolean }): Promise<ArchiveOutcome> {
+export async function archiveRecord(s: Setup, appSessionId: AppSessionId, opts: { onlyIfIdle?: boolean; unlessWorking?: boolean; eligible?: () => Promise<boolean>; stillEligible?: () => boolean }): Promise<ArchiveOutcome> {
   const record = recordOf(s, appSessionId);
   const verdict = await authorityOf(s, record);
   if (verdict.live === 'foreign') return { status: 'held', holder: verdict.holder };
@@ -39,8 +40,16 @@ export async function archiveRecord(s: Setup, appSessionId: AppSessionId, opts: 
   if (opts.eligible && !(await opts.eligible())) return { status: 'skipped_ineligible' };
   if ((await reservationOf(s.dispatch, appSessionId)) !== null) {
     if (opts.onlyIfIdle) return { status: 'skipped_live', holder: { kind: 'self' } };
-    await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive' });
+    if (opts.unlessWorking) {
+      const ended = await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive', unlessWorking: true }).catch((error: unknown) => {
+        if (error instanceof HostError && error.code === 'invalid_input') return { exited: false }; // a host of the build before cannot say
+        throw error;
+      });
+      if (!ended.exited) return { status: 'skipped_live', holder: { kind: 'self' } };
+    } else await hostCall(s.dispatch, 'session.stop', { appSessionId, reason: 'archive' });
   }
+  // the session runs under another record's process, whose work this one cannot answer for
+  else if (opts.unlessWorking && verdict.live === 'self') return { status: 'skipped_live', holder: verdict.holder };
   // C12 start: a session released under the memory budget is archived as the live session it reads as: the host drops
   // its journal and its row as for a live archive, and with the row the released id, so the unarchived session's next
   // launch is a fresh one, not a resume after a release (C12 execution document, Decision Log: the released id on archive)

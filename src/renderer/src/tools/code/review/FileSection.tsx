@@ -61,17 +61,17 @@ export interface FileSectionProps {
   wrap: boolean;
   target: DiffTarget | null; // the scope's read, for the file's own
   scopeDiff: ScopeDiff | undefined; // its answer: a re-read drops the files read alone, and an unfolded one asks again
-  openLine: number | null; // the line "Open file ↗" opens: the counter's hunk's when it is in this file, else its first
-  firstLine: number | null; // the line "Open the file" opens under a file too large to draw
   onFold(): void;
   onViewed(): void;
-  onOpen(line: number | null): void;
+  onOpen(at: 'first' | 'current'): void;
   onRefresh(): void; // the file held under an open card takes its latest hunks
 }
 
-export function FileSection({ section, drawn, near, spacer, width, mode, wrap, target, scopeDiff, openLine, firstLine, onFold, onViewed, onOpen, onRefresh }: FileSectionProps) {
+export function FileSection({ section, drawn, near, spacer, width, mode, wrap, target, scopeDiff, onFold, onViewed, onOpen, onRefresh }: FileSectionProps) {
   const { file, hunks, blocks, binary, signature, viewed, folded, fetch, failed, changed } = section;
   const narrow = width > 0 && width < NARROW_HEADER_WIDTH;
+  const workingTree = target?.scope === 'uncommitted' || target?.scope === 'branch';
+  const openLabel = workingTree ? REVIEW_COPY.openFile : REVIEW_COPY.openWorkingFile;
   const untracked = file.kind === 'untracked';
   const untrackedDirectory = untracked && file.path.endsWith('/');
 
@@ -117,8 +117,8 @@ export function FileSection({ section, drawn, near, spacer, width, mode, wrap, t
         <p data-review-too-large className="m-0 px-3 py-2 text-ui-sm text-fg-muted">
           {REVIEW_COPY.tooLarge}{' '}
           {file.openPath !== null ? (
-            <button type="button" className="text-accent hover:underline" onClick={() => onOpen(firstLine)}>
-              {REVIEW_COPY.openTheFile}
+            <button type="button" className="text-accent hover:underline" onClick={() => onOpen('first')}>
+              {workingTree ? REVIEW_COPY.openTheFile : REVIEW_COPY.openTheWorkingFile}
             </button>
           ) : (
             REVIEW_COPY.openTheFile
@@ -148,18 +148,18 @@ export function FileSection({ section, drawn, near, spacer, width, mode, wrap, t
           <ViewedControl markable={signature !== null} viewed={viewed} narrow={narrow} onToggle={onViewed} />
           {file.openPath !== null ? (
             narrow ? (
-              <NamedGlyph data-open-file="" label={REVIEW_COPY.openFile} className={glyph} onClick={() => onOpen(openLine)}>
+              <NamedGlyph data-open-file="" label={openLabel} className={glyph} onClick={() => onOpen('current')}>
                 {REVIEW_COPY.openFileGlyph}
               </NamedGlyph>
             ) : (
-              <button type="button" data-open-file className={quiet} onClick={() => onOpen(openLine)}>
-                {REVIEW_COPY.openFile}
+              <button type="button" data-open-file className={quiet} onClick={() => onOpen('current')}>
+                {openLabel}
               </button>
             )
           ) : (
             // a deleted file: nothing to open, and the column kept so the Viewed controls stay in line (D10)
             <span aria-hidden data-review-open-placeholder className={`${narrow ? glyph : quiet} invisible`}>
-              {narrow ? REVIEW_COPY.openFileGlyph : REVIEW_COPY.openFile}
+              {narrow ? REVIEW_COPY.openFileGlyph : openLabel}
             </span>
           )}
         </div>

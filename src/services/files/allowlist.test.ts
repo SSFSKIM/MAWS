@@ -123,6 +123,7 @@ describe('the allowlist of a session that has not started', () => {
   it('is nothing for an unknown id or a New chat with no project chosen yet', () => {
     expect(recordOf(null, null)(ID)).toBeNull();
     expect(recordOf(null, intent(null))(ID)).toBeNull();
+    expect(recordOf(null, intent({ kind: 'directory', path: '/Users/someone/MAWS/.new-chat' }, { additionalDirectories: [] }))(ID)).toBeNull(); // 2026-12-22: its own folder is made at Send
   });
 });
 

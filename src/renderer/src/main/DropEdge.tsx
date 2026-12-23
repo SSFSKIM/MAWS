@@ -1,24 +1,26 @@
-// The drop zone that opens the split (residue *Split*): the rightmost 15 % of the main region's content (below the
+// The drop zone that opens the split (residue *Split*): a strip along the right of the main region's content (below the
 // strips, which win over it, Z4), shown only while a drag it takes is under way and there is no second pane
-// (`dragAccepted('edge')`: a main tab whose pane keeps another, or a panel record, P4-B3). While hovered, the right half
-// is highlighted, the pane that will open (Z6), labelled with the outcome. A main tab dropped there moves into a new right
-// pane; a panel record moves there as a main tab (X38).
+// (`dragAccepted('split')`). While the right sidebar is closed its own target stands at the window's edge
+// (`shell/SideDropEdge.tsx`), and this one beside it. While hovered, the right half is highlighted, the pane that will open
+// (Z6), labelled with the outcome. What is dropped there goes into a new right pane.
 import { useState } from 'react';
 import { DropHighlight } from '../shell/DropOverlay';
-import { dropPanelRecord, endDrag, PANEL_TAB_DRAG_TYPE, TAB_DRAG_TYPE } from '../shell/transfer';
-import { TRANSFER_COPY } from '../tools/artifacts/copy';
+import { SPACE_COPY } from '../shell/copy';
+import { SIDE_EDGE_PX, sideClosed } from '../shell/SideDropEdge';
+import { dropOn } from '../shell/transfer';
 import { useLayout } from '../stores/layout';
 
 const CONTENT_ROW = { gridRow: 3, gridColumn: 1 } as const; // the region's content row (MainArea's grid), below the strips
 
 export function DropEdge() {
   const [over, setOver] = useState(false);
+  const right = useLayout((s) => (sideClosed(s) ? SIDE_EDGE_PX : 0));
   return (
     <>
-      {over && <DropHighlight data-testid="drop-edge-highlight" label={TRANSFER_COPY.openInSplit} style={CONTENT_ROW} className="inset-y-0 right-0 z-20 w-1/2" />}
+      {over && <DropHighlight data-testid="drop-edge-highlight" label={SPACE_COPY.split} style={CONTENT_ROW} className="inset-y-0 right-0 z-20 w-1/2" />}
       <div
         data-testid="drop-edge"
-        style={CONTENT_ROW}
+        style={{ ...CONTENT_ROW, right }}
         onDragEnter={(event) => {
           event.preventDefault();
           setOver(true);
@@ -30,16 +32,13 @@ export function DropEdge() {
         onDragLeave={() => setOver(false)}
         onDrop={(event) => {
           event.preventDefault();
-          endDrag();
-          if (event.dataTransfer.types.includes(PANEL_TAB_DRAG_TYPE)) return dropPanelRecord(event, { pane: 1, index: 0 });
-          const id = event.dataTransfer.getData(TAB_DRAG_TYPE);
-          if (id) useLayout.getState().moveTab(id, 1, 0);
+          dropOn(event, { place: 'main', pane: 1, index: 0 });
         }}
-        className={`absolute inset-y-0 right-0 z-30 flex w-[15%] items-center justify-center border-l-2 border-dashed text-ui-sm ${
+        className={`absolute inset-y-0 z-30 flex w-[15%] items-center justify-center border-l-2 border-dashed text-ui-sm ${
           over ? 'border-accent text-fg' : 'border-border-strong bg-bg-hover text-fg-muted'
         }`}
       >
-        {!over && TRANSFER_COPY.openInSplit}
+        {!over && SPACE_COPY.split}
       </div>
     </>
   );

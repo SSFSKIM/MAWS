@@ -54,6 +54,8 @@ export interface TaskBoardHost extends Partial<AttachedFileHost>, Partial<Sealed
   // path link refused, its title saying it opens in the app. A link naming one of the task's files needs neither: it
   // opens through `file`. `options.main`: a Command-click's, the main area rather than beside the chat, as the chip's.
   openPath?(path: string, line: number | undefined, session: string, options?: { main?: boolean }): void;
+  // H8: why a path link opens nothing here for now, its title in the place of the words for a surface with no `openPath`
+  readonly pathClosed?: string;
   // B7c: whether the engine session that wrote a card's words is one this machine holds, which a relative path resolves
   // against; where it is not, a relative path link is drawn refused, its title saying so, and an absolute one still opens
   // (`openPath`). Absent: every path link opens as `openPath` says.

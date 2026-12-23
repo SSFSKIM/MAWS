@@ -1,6 +1,7 @@
-// Which sessions are on screen (residue *Unread*; §5.7): a session is visible while its tab is the active tab of a
-// pane, the main region is not covered by a maximized panel or a sheet, the window has the focus (the in-app browser holding the
-// keys included: ../app/window-active.ts, ticket 979) and the page is visible. Every change
+// Which sessions are on screen (residue *Unread*; §5.7): a session is visible while its conversation, in its own space or
+// as a guest in another's, is the active tab of a pane or of the open right sidebar, the main region is not covered by a
+// maximized panel or a sheet, the window has the focus (the in-app browser holding the keys included:
+// ../app/window-active.ts, ticket 979) and the page is visible. Every change
 // is reported to main as `session.setVisible`, which the source turns into the unread rule and `lastSeen`. A session
 // tab with no record yet (an unstarted session) is reported once its record arrives. E3: a side thread the Side pane
 // draws is visible too while the panel is open on its parent, maximized or not (the pane publishes it only while its
@@ -20,60 +21,46 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { isAddress, machineOf } from '@shared/machine/address'; // board 951
 import { isWindowActive, onWindowActivity } from '../app/window-active'; // ticket 979
 import { ipc } from '../ipc/client';
-import { surfaceSession, surfaceTabs } from '../panel/surface-model';
 import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
-import { SIDE_TOOL_ID } from '../side/actions';
-import { currentSet, floatingPane } from '../stores/layout-model';
+import { mainInView } from '../stores/spaces';
 import { useSessions } from '../stores/sessions';
 import { isRemoteLaneB } from '../lane-b/remote-session'; // P5 O7 M2
 import { showRemote } from '../lane-b/remote-reading'; // P5 O8 M6a
 import { sideChildrenShown, useSidePane } from '../side/store'; // E3
 import { useCommentCard } from '../side/card/store'; // P2-E1
-import { mainAreaOnScreen } from '../app/shell-view';
-import { cardHost, openCardSession, useFloatingCard } from '../shell/floating'; // P3-G
+import { PEERS_TOOL_ID } from '../tools/peers/store';
+import { inputOf } from '../triage/places'; // the attention sidebar
+import { show } from '../triage/shown';
+import { useFloatingCard } from '../shell/floating'; // P3-G
+import { conversationsDrawn, conversationWithKeyboard } from './in-view';
 
 export function visibleSessions(
   layout: LayoutState,
   records: ReadonlyMap<AppSessionId, SessionRecord>,
   windowActive: boolean,
   sideChildren: ReadonlyMap<AppSessionId, AppSessionId> = new Map(), // E3: parent → the child its Side pane draws
+  purpose: 'reading' | 'mounted' = 'reading',
 ): Set<AppSessionId> {
   const visible = new Set<AppSessionId>();
   if (!windowActive || pageOpen(layout)) return visible;
-  const { main, regions } = layout;
-  const context = surfaceSession(layout);
-  const surfaces = surfaceTabs(layout, context);
-  const mainShown = mainAreaOnScreen(layout, window.innerWidth); // the shell's own reading: false under a sheet too
-  if (mainShown) {
-    const set = currentSet(main); // W12: the strips show the current set
-    const floated = floatingPane(set); // P4-B3: a pane that yielded into the split's card is not on screen; its card is
-    set.panes.forEach((pane, i) => {
-      const tab = pane.tabs.find((t) => t.id === pane.activeTabId);
-      if (i !== floated && tab?.kind === 'session' && records.has(tab.appSessionId)) visible.add(tab.appSessionId);
-    });
-  }
-  // E3 start: the open panel shows the session of the focused pane's active tab (a file tab's included, C5's region),
-  // maximized or not; the child its Side pane draws is on screen
-  if (!regions.panel.collapsed && surfaces.some((tab) => tab.toolId === SIDE_TOOL_ID)) {
-    const child = context === null ? undefined : sideChildren.get(context);
-    if (child !== undefined && records.has(child)) visible.add(child);
-  }
-  // E3 end
-  // P2-E1 start (2026-10-09): the thread a comment card draws on screen (its host visible); read from the card's store
+  // The Overview covers what the main area draws, not the right sidebar: what is under it stays mounted and is not read, so
+  // an arrival there is left unread until the person returns.
+  const read = (covered: boolean) => purpose === 'mounted' || !covered;
+  const add = (session: AppSessionId, covered: boolean) => read(covered) && records.has(session) && visible.add(session);
+  for (const { session, covered, bar } of conversationsDrawn(layout, sideChildren)) if (!bar) add(session, covered);
+  // P2-E1 (2026-10-09): the thread a comment card draws on screen (its host visible); read from the card's store. `tab`: a
+  // main tab's card.
   const card = useCommentCard.getState().shownThread;
-  if (card !== null && records.has(card.child)) visible.add(card.child);
-  // P2-E1 end
+  if (card !== null) add(card.child, layout.overviewOpen && card.mode === 'tab');
   // Peers M3: the peers whose conversation a Peers drill-in draws on screen (it publishes one only then)
-  for (const peer of useCommentCard.getState().shownPeers.keys()) if (records.has(peer)) visible.add(peer);
-  // P3-G start: the session the open floating card draws (either card, P4-B3); the split's is in the main area
-  const floating = openCardSession(layout);
-  if (floating !== null && (mainShown || cardHost(layout) !== 'split') && records.has(floating)) visible.add(floating);
-  // P3-G end
+  const peersCovered = layout.overviewOpen && mainInView(layout).some((tab) => tab.kind === 'tool' && tab.toolId === PEERS_TOOL_ID);
+  for (const peer of useCommentCard.getState().shownPeers.keys()) add(peer, peersCovered);
   return visible;
 }
 
 export function connectVisibility(client: MawsBridge = ipc, stores = { layout: useLayout, sessions: useSessions, side: useSidePane /* E3 */ }): () => void {
   let viewing: AppSessionId | null = null;
+  let stopped = false;
   let reported = new Set<AppSessionId>();
   let onScreen = ''; // board 951: the last `attention.onScreen`, joined
   const tellOnScreen = (shown: Iterable<AppSessionId>) => {
@@ -98,43 +85,53 @@ export function connectVisibility(client: MawsBridge = ipc, stores = { layout: u
 
   const update = () => {
     const layout = stores.layout.getState();
-    const { main } = layout;
     const windowActive = isWindowActive();
     const next = visibleSessions(layout, stores.sessions.getState().records, windowActive, sideChildrenShown(stores.side.getState()));
-    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()))); // board 951: focused or not
+    tellOnScreen(visibleSessions(layout, stores.sessions.getState().records, document.visibilityState === 'visible', sideChildrenShown(stores.side.getState()), 'mounted')); // board 951: focused or not
     // P5 O8 M6a (Task 3's review, H2): the set is published before any send, since a send can change what this follows (a
     // remote session shown read at once is a records change) and the nested update must find it reported already
     const before = reported;
     reported = next;
+    show(next, (id) => inputOf(id) ?? { lookAt: null, addressedAt: null }); // the attention sidebar: before main is told of the look, which moves it
     for (const id of before) if (!next.has(id)) send(id, false);
     for (const id of next) if (!before.has(id)) send(id, true);
-    const set = currentSet(main);
-    const pane = set.panes[set.focusedPane];
-    const tab = pane?.tabs.find((entry) => entry.id === pane.activeTabId);
-    const focused = tab?.kind === 'session' && next.has(tab.appSessionId) ? tab.appSessionId : null;
-    if (viewing !== focused) {
-      viewing = focused;
-      void client.invoke('attention.viewing', { appSessionId: focused });
-    }
+    tellViewing();
   };
 
+  // The conversation being looked at: the one with the keyboard, while it is read here. The keyboard goes from one to
+  // another with no change of the layout, so it is asked at each move of it too.
+  const tellViewing = () => {
+    const held = conversationWithKeyboard(stores.layout.getState());
+    const next = held !== null && reported.has(held) ? held : null;
+    if (viewing === next) return;
+    viewing = next;
+    void client.invoke('attention.viewing', { appSessionId: next });
+  };
+  // Once the move is over: while the keyboard is on its way out of an element the page's focus is on nothing.
+  const onFocusMoved = () => queueMicrotask(() => !stopped && tellViewing());
+
   const offLayout = stores.layout.subscribe((state, before) => {
-    if (state.main !== before.main || state.regions !== before.regions || state.panelPinned !== before.panelPinned || state.panelBySession !== before.panelBySession || state.panelActiveNoSession !== before.panelActiveNoSession || state.panelSurfaces !== before.panelSurfaces || state.knownSession !== before.knownSession || state.destination !== before.destination) update();
+    if (state.overviewOpen !== before.overviewOpen || state.shown !== before.shown || state.focusedPlace !== before.focusedPlace || state.focusedGroup !== before.focusedGroup || state.panelHome !== before.panelHome || state.main !== before.main || state.regions !== before.regions || state.panelPinned !== before.panelPinned || state.panelBySession !== before.panelBySession || state.panelActiveNoSession !== before.panelActiveNoSession || state.panelSurfaces !== before.panelSurfaces || state.knownSession !== before.knownSession || state.destination !== before.destination) update();
   });
   const offSessions = stores.sessions.subscribe((state, before) => state.records !== before.records && update());
   const offSide = stores.side.subscribe((state, before) => state.panes !== before.panes && update()); // E3
   const offCard = useCommentCard.subscribe((state, before) => (state.shownThread !== before.shownThread || state.shownPeers !== before.shownPeers) && update()); // P2-E1; Peers M3: shownPeers
-  const offFloating = useFloatingCard.subscribe((state, before) => state.closed !== before.closed && update()); // P3-G
+  const offFloating = useFloatingCard.subscribe((state, before) => (state.closed !== before.closed || state.hidden !== before.hidden) && update()); // P3-G
   const offWindow = onWindowActivity(update);
+  document.addEventListener('focusin', onFocusMoved);
+  document.addEventListener('focusout', onFocusMoved);
   window.addEventListener('resize', update); // a narrow window's side column is a sheet over main
   update();
   return () => {
+    stopped = true;
     offLayout();
     offSessions();
     offSide(); // E3
     offCard(); // P2-E1
     offFloating(); // P3-G
     offWindow();
+    document.removeEventListener('focusin', onFocusMoved);
+    document.removeEventListener('focusout', onFocusMoved);
     window.removeEventListener('resize', update);
     for (const id of reported) send(id, false);
     void client.invoke('attention.viewing', { appSessionId: null });

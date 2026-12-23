@@ -6,6 +6,8 @@ import { AppSessionIdSchema, MessageUuidSchema, ProjectIdSchema, SessionIdSchema
 import { JsonValueSchema } from '../ipc/schema/common'; // P5 O7 M4: `launchedBy.action`, a JSON value
 import { ObservedRouteSchema, RouteSchema } from '../engine/route'; // P5 O7 M9
 import { MawsToolSetSchema } from '../maws/tool-set'; // board ticket 421
+import { CreatedPullSchema } from './pull-request';
+import { HeldStateSchema, PersonFactsSchema } from '../triage/facts';
 
 // Requested versus effective permission mode with the refusal code when they differ (D-18): `refusal` is null exactly
 // when the request was honoured, and one of AUTO_MODE_REFUSAL_CODES exactly when it was not. Both the silent downgrade
@@ -97,6 +99,15 @@ export const SessionRecordSchema = z.strictObject({
   // the app session had before its current one, oldest first, each superseded when the engine moved the conversation to
   // a new session id in another process; absent, none.
   continuedFrom: z.array(SessionIdSchema).min(1).optional(),
+  // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The facts it needs"; X1,
+  // additive): what the transcript says between the session and the person, absent while no build that reads it has read
+  // the transcript as it now is; and how the process that holds the session elsewhere says it stands, absent for a
+  // session no terminal or background job holds, and before the registry is read
+  person: PersonFactsSchema.optional(),
+  held: HeldStateSchema.optional(),
+  // The pull requests its engine reported creating, oldest first (docs/doperpowers/specs/2026-12-22-pull-requests-design.md,
+  // Binding 7; X1, additive): kept for good, whatever becomes of the branch or the session's archive; absent, none
+  pullRequests: z.array(CreatedPullSchema).min(1).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

@@ -30,7 +30,7 @@ import { watchLaneA } from '../../lane-a/watches';
 import { forgetLaneAAgents, heldByOrigin, useLaneA } from '../../stores/lane-a';
 import { useSessions } from '../../stores/sessions';
 import { agentWorkClient } from './client';
-import { applySnapshot, applyTaskEvents, emptyGraph, markExited, mergeRuns, mergeSidecars, removeTask, setStopping, TASK_EVENT_KINDS, type TaskGraph } from './model/task-graph';
+import { applySnapshot, applyTaskEvents, emptyGraph, markExited, mergeRuns, mergeSidecars, removeTask, setStopping, TASK_EVENT_KINDS, withWaiting, type TaskGraph } from './model/task-graph';
 
 export interface PendingStop {
   requestedAt: string;
@@ -99,15 +99,22 @@ interface Watch {
   workflowTimer: ReturnType<typeof setTimeout> | null;
   initializing: boolean;
   remote: boolean; // P5 O9 M9: bound to another machine's plane (the remote feed), not this machine's reads
-  laid: { reads: TaskGraph; agents: readonly LaneAAgent[]; published: TaskGraph } | null; // U8d: the last overlay published
+  waiting: EngineSessionStatus['backgroundTasks']; // the agents the latest status lists as waiting on work of their own
+  laid: { reads: TaskGraph; agents: readonly LaneAAgent[] | null; waiting: EngineSessionStatus['backgroundTasks']; published: TaskGraph } | null; // U8d: the last overlay published
   binding: number; // bumped at each rebind, so a disk read the old binding started is dropped
 }
+
+const NONE: EngineSessionStatus['backgroundTasks'] = [];
+const waitingIn = (status: EngineSessionStatus | null): EngineSessionStatus['backgroundTasks'] => {
+  const waiting = status === null || status.process === 'exited' ? NONE : status.backgroundTasks.filter((t) => t.waiting === true);
+  return waiting.length === 0 ? NONE : waiting;
+};
 
 export function createTaskGraphStore({ sessions = useSessions }: { sessions?: typeof useSessions } = {}) {
   const watches = new Map<AppSessionId, Watch>();
   const watchOf = (id: AppSessionId): Watch => {
     let w = watches.get(id);
-    if (!w) watches.set(id, (w = { watchers: 0, offs: [], wire: false, held: null, generation: 0, cursorN: Infinity, frozen: null, status: null, settle: new Map(), workflowTimer: null, initializing: false, remote: false, binding: 0, laid: null }));
+    if (!w) watches.set(id, (w = { watchers: 0, offs: [], wire: false, held: null, generation: 0, cursorN: Infinity, frozen: null, status: null, settle: new Map(), workflowTimer: null, initializing: false, remote: false, binding: 0, waiting: NONE, laid: null }));
     return w;
   };
 
@@ -128,17 +135,18 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
     const publish = (id: AppSessionId, reads: TaskGraph): TaskGraph => {
       const w = watchOf(id);
       const agents = layable(id);
-      if (agents === null) {
+      const { waiting } = w;
+      if (agents === null && waiting.length === 0) {
         w.laid = null;
         return reads;
       }
       const last = w.laid;
-      if (last !== null && last.reads === reads && last.agents === agents) return last.published;
+      if (last !== null && last.reads === reads && last.agents === agents && last.waiting === waiting) return last.published;
       // the body crossed IPC as JSON, so each meta is the JSON object DX4's type names
-      const laid = withStatuses(reads, agents as readonly StatusedMeta[]);
+      const laid = withWaiting(agents === null ? reads : withStatuses(reads, agents as readonly StatusedMeta[]), waiting);
       // a body whose change alters no node (what a status rests on, say) publishes the same graph again
       const published = last !== null && last.reads === reads && sameTasks(last.published, laid) ? last.published : laid;
-      w.laid = { reads, agents, published };
+      w.laid = { reads, agents, waiting, published };
       return published;
     };
     // The graph the store's own reads built: the published one, unless that is the overlay last laid over them.
@@ -162,7 +170,11 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
     const settleEnded = (id: AppSessionId) => {
       const e = read(id);
       const graph = readsOf(id);
-      const ended = [...e.pendingStops.keys()].filter((taskId) => graph.tasks.get(taskId)?.status !== 'running');
+      const { waiting } = watchOf(id);
+      const ended = [...e.pendingStops.keys()].filter((taskId) => {
+        const status = graph.tasks.get(taskId)?.status;
+        return status !== 'running' && !(status === 'completed' && waiting.some((t) => t.taskId === taskId)); // one that waits goes on after its completion
+      });
       if (ended.length === 0) return;
       const pendingStops = new Map(e.pendingStops);
       const w = watchOf(id);
@@ -319,16 +331,18 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
 
     const applyStatus = (id: AppSessionId, status: EngineSessionStatus | null) => {
       const w = watchOf(id);
+      const reads = readsOf(id); // before what is laid over them changes
       w.status = status;
+      w.waiting = waitingIn(status);
       const e = read(id);
       if (status === null) {
         w.wire = false;
         w.held = null;
         w.generation += 1; // a snapshot still in flight is stale now
-        write(id, { phase: 'disk' });
+        write(id, { phase: 'disk', graph: reads });
         return;
       }
-      let graph = readsOf(id);
+      let graph = reads;
       const patch: Partial<TaskGraphEntry> = {};
       let relaunched = false;
       if (e.launchId !== status.launchId) {
@@ -452,6 +466,7 @@ export function createTaskGraphStore({ sessions = useSessions }: { sessions?: ty
           watchOf(id).binding += 1; // a disk read the old binding started is dropped
           write(id, { graph: emptyGraph(), launchId: null, lastSeq: null, error: null, disk: { agents: null, runs: null, error: null, runsError: null }, pendingStops: new Map() });
           watchOf(id).status = null;
+          watchOf(id).waiting = NONE;
           bind(id);
         }),
       );

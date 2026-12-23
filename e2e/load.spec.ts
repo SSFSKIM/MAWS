@@ -19,7 +19,10 @@
 //                     stands on outside readings (probeOffReason, DL-54); -idle and -stream record `settle` and the idle or the stream windows,
 //                     to repeat a flagged window, playing the windows before them unrecorded so the scene has aged as it
 //                     had in the whole scene.
-//   e2e:load-diag     the diagnostics, replays outside every compared window (e2e/support/load-diag.ts).
+//   e2e:load-diag     the diagnostics, replays outside every compared window (e2e/support/load-diag.ts); with
+//                     MAWS_LOAD_DIAG_ONLY=terminals also in its script, only what unshown terminal tabs cost, in launches
+//                     of its own (e2e/support/load-terminals.ts, MAWS #1049; about 20 minutes), which the whole set never
+//                     takes.
 //
 // Output (test-results/load/): samples.jsonl, summary.json (the contract of Interfaces §B), counts.json (the counted
 // readings by window, for the commit that records a ceiling), diag/*.json. `node scripts/load-compare.mjs
@@ -43,6 +46,7 @@ import { runDiagnostics } from './support/load-diag';
 import { runArm } from './support/load-arm';
 import { keepSceneLines } from './support/load-keep';
 import { shadowLaunch, type ShadowReading } from './support/load-shadow';
+import { runTerminals } from './support/load-terminals';
 import { gitIn, headCommit, headTree, makeCheckout, prepareProduct, removeCheckout, removeProduct, resetCheckout } from './support/load-scratch';
 import { startLoadPages } from './support/load-pages';
 import { startMachineMeter } from './support/load-sampler';
@@ -59,7 +63,7 @@ if ((counted ? 'counted' : measured ? 'measured' : diag ? 'diag' : null) !== con
 // or the waits and retakes for the machine's other work (testMinutes, DL-65); the counted scene's 15 more for the
 // transcript index's shadow launch after its windows (the load built again, a read through, a release)
 const shadowMinutes = counted ? 15 : 0;
-test.describe.configure({ timeout: (diag ? 90 : testMinutes(config) + shadowMinutes) * 60_000 });
+test.describe.configure({ timeout: (diag ? (config.diagOnly === 'terminals' ? 45 : 90) : testMinutes(config) + shadowMinutes) * 60_000 });
 
 test('the load scene: every arm proves its workload, then its numbers', async () => {
   test.skip(!counted && !measured, 'the load scene runs under pnpm e2e:load-counts (MAWS_LOAD_COUNTS=1) or a measured group (MAWS_LOAD_PERF=1)');
@@ -186,7 +190,7 @@ test('the load diagnostics: replays outside every compared window', async () => 
   const checkout = makeCheckout(root);
   const pages = await startLoadPages();
   try {
-    await runDiagnostics({ config, root, checkout, pages, out, driver: headCommit() });
+    await (config.diagOnly === 'terminals' ? runTerminals : runDiagnostics)({ config, root, checkout, pages, out, driver: headCommit() });
   } finally {
     await pages.close();
     removeCheckout(checkout);

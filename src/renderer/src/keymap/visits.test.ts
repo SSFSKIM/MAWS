@@ -1,9 +1,11 @@
 // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, M3; Interfaces §D; S2; B7): the
 // record's one reader over the layout store, the step Back and Forward take, and their two handlers. Every layout change
-// here goes through the store's own acts (or `setState` for a split's start), and the reader is read after a whole turn.
+// here goes through the store's own acts, and the reader is read after a whole turn. Since session tabs (2026-12-22) a step
+// goes from space to space; the home space, shown as each test starts, is the record's first entry.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { EMPTY_STRIP, type Destination, type TabRef } from '@shared/ipc/schema/layout';
+import type { Destination } from '@shared/ipc/schema/layout';
+import { HOME } from '@shared/layout/spaces';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { ARTIFACTS_TOOL_ID } from '@shared/maws/panes';
 import { isActionEnabled, runAction } from './actions-runtime';
@@ -14,15 +16,15 @@ import { connectVisits, useVisits, type Opened } from './visits';
 
 const S = (id: string) => at(id) as AppSessionId;
 const tabOf = (id: string) => `session:${S(id)}`;
-const T = (id: string): Under => ({ kind: 'tab', id: tabOf(id) });
+const T = (id: string): Under => ({ kind: 'space', key: S(id) });
+const H: Under = { kind: 'space', key: HOME };
 const CUSTOMIZE: Destination = { kind: 'customize', view: 'mine', show: 'all' };
 const P: Under = { kind: 'page', destination: CUSTOMIZE };
 const over = (place: Under): Place => ({ kind: 'overview', over: place });
-const ref = (id: string): TabRef => ({ id: tabOf(id), kind: 'session', appSessionId: S(id), pinned: false });
 const opened = (id: string): Opened => ({ kind: 'session', appSessionId: S(id) });
 
 const layout = () => useLayout.getState();
-const open = (id: string, opts?: { activate?: boolean }) => layout().openTab({ kind: 'session', appSessionId: S(id) }, opts);
+const open = (id: string) => layout().openSession(S(id));
 // The reader reads once per turn, in a microtask after the first change: a macrotask later it has read.
 const turn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const record = () => useVisits.getState().record;
@@ -50,21 +52,21 @@ describe('Back and Forward over the layout', () => {
     await visit('a', 'b');
     layout().openDestination(CUSTOMIZE);
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), T('b'), P], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('a'), T('b'), P], at: 3 });
     runAction('go.back');
     expect(shown()).toMatchObject({ front: tabOf('b'), page: null });
     await turn();
     runAction('go.back');
     expect(shown()).toMatchObject({ front: tabOf('a'), page: null });
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), T('b'), P], at: 0 });
+    expect(record()).toEqual({ entries: [H, T('a'), T('b'), P], at: 1 });
     runAction('go.forward');
     await turn();
     expect(shown()).toMatchObject({ front: tabOf('b'), page: null });
     runAction('go.forward');
     await turn();
     expect(shown()).toMatchObject({ front: tabOf('b'), page: CUSTOMIZE }); // the page opened as it was left
-    expect(record()).toEqual({ entries: [T('a'), T('b'), P], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('a'), T('b'), P], at: 3 });
   });
 
   it('sets the position before it writes the layout', async () => {
@@ -74,14 +76,14 @@ describe('Back and Forward over the layout', () => {
     runAction('go.back');
     stop();
     expect(ats.length).toBeGreaterThan(0);
-    expect(ats.every((at) => at === 0)).toBe(true);
+    expect(ats.every((at) => at === 1)).toBe(true);
   });
 
   it('closes the Settings dialog and shows the place before', async () => {
     await visit('a', 'b');
     layout().openSettings();
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), T('b')], at: 1 }); // the dialog is no place
+    expect(record()).toEqual({ entries: [H, T('a'), T('b')], at: 2 }); // the dialog is no place
     runAction('go.back');
     expect(shown()).toMatchObject({ front: tabOf('a'), settings: null });
   });
@@ -89,9 +91,8 @@ describe('Back and Forward over the layout', () => {
   it('has a handler for go.back exactly while there is an entry before, and for go.forward while there is one after', async () => {
     const enabled = () => [isActionEnabled('go.back'), isActionEnabled('go.forward')];
     expect(enabled()).toEqual([false, false]);
-    await visit('a');
-    expect(enabled()).toEqual([false, false]);
-    await visit('b', 'c');
+    await visit('b');
+    await visit('c');
     expect(enabled()).toEqual([true, false]);
     runAction('go.back');
     await turn();
@@ -104,29 +105,43 @@ describe('Back and Forward over the layout', () => {
     off = () => {};
   });
 
-  it('takes a closed tab out: Back never reopens it (K1, the strip decides what a close shows)', async () => {
-    await visit('a');
-    open('c', { activate: false }); // in the strip, never looked at
-    await visit('b');
-    layout().closeTab(tabOf('b'));
+  it('takes a dropped session’s space out: Back never brings it back, and what is shown then is the session shown before', async () => {
+    await visit('a', 'c', 'b');
+    layout().dropSession(S('b'));
     await turn();
-    expect(frontOf(layout())).toBe(tabOf('c')); // the strip's neighbour
-    expect(record()).toEqual({ entries: [T('a'), T('c')], at: 1 });
+    expect(layout().shown).toBe(S('c'));
+    expect(record()).toEqual({ entries: [H, T('a'), T('c')], at: 2 });
     runAction('go.back');
     await turn();
-    expect(frontOf(layout())).toBe(tabOf('a'));
-    expect(record().entries).toContainEqual(T('a')); // the control: the same read finds a tab that stayed
+    expect(layout().shown).toBe(S('a'));
+    expect(record().entries).toContainEqual(T('a')); // the control: the same read finds a space that stayed
   });
 
-  it('shows nothing and moves nothing for a step whose tab left the strip in the same turn, and drops the entry at the next read', async () => {
+  it('shows nothing and moves nothing for a step whose space was dropped in the same turn, and drops the entry at the next read', async () => {
     await visit('a', 'b', 'c');
-    layout().closeTab(tabOf('b')); // not in front: the strip still shows c
+    layout().dropSession(S('b')); // not shown: the window still shows c
     runAction('go.back');
-    expect(frontOf(layout())).toBe(tabOf('c'));
+    expect(layout().shown).toBe(S('c'));
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), T('c')], at: 1 }); // still on what the strip shows
-    runAction('go.back'); // the control: a step to a tab that stayed shows it
-    expect(frontOf(layout())).toBe(tabOf('a'));
+    expect(record()).toEqual({ entries: [H, T('a'), T('c')], at: 2 }); // still on what the window shows
+    runAction('go.back'); // the control: a step to a space that stayed shows it
+    expect(layout().shown).toBe(S('a'));
+  });
+
+  it('shows a space as it was left, the tab that was in front among it', async () => {
+    await visit('a');
+    layout().openTab({ kind: 'diagnostics' });
+    await visit('b');
+    runAction('go.back');
+    expect(frontOf(layout())).toBe('diagnostics');
+    await turn();
+    expect(record()).toEqual({ entries: [H, T('a'), T('b')], at: 1 });
+  });
+
+  it('comes back to the home space, which the record holds as any other', async () => {
+    await visit('a');
+    runAction('go.back');
+    expect(layout().shown).toBeNull();
   });
 });
 
@@ -135,15 +150,15 @@ describe('a step and the Overview, both ways (finding 5)', () => {
     await visit('x', 'a');
     layout().setOverviewOpen(true);
     await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('a'), over(T('a'))], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('x'), T('a'), over(T('a'))], at: 3 });
     runAction('go.back');
     expect(shown()).toMatchObject({ front: tabOf('a'), overview: false, page: null });
     await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('a'), over(T('a'))], at: 1 });
+    expect(record()).toEqual({ entries: [H, T('x'), T('a'), over(T('a'))], at: 2 });
     runAction('go.forward');
     expect(shown()).toMatchObject({ front: tabOf('a'), overview: true, page: null });
     await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('a'), over(T('a'))], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('x'), T('a'), over(T('a'))], at: 3 });
   });
 
   it('the same over a page', async () => {
@@ -152,15 +167,15 @@ describe('a step and the Overview, both ways (finding 5)', () => {
     await turn();
     layout().setOverviewOpen(true);
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), P, over(P)], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('a'), P, over(P)], at: 3 });
     runAction('go.back');
     expect(shown()).toMatchObject({ page: CUSTOMIZE, overview: false });
     await turn();
-    expect(record().at).toBe(1);
+    expect(record().at).toBe(2);
     runAction('go.forward');
     expect(shown()).toMatchObject({ page: CUSTOMIZE, overview: true });
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), P, over(P)], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('a'), P, over(P)], at: 3 });
   });
 
   it('Back onto an Overview entry from a tab shows what it was over and opens it', async () => {
@@ -170,11 +185,11 @@ describe('a step and the Overview, both ways (finding 5)', () => {
     open('b');
     layout().setOverviewOpen(false);
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), over(T('a')), T('b')], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('a'), over(T('a')), T('b')], at: 3 });
     runAction('go.back');
     expect(shown()).toMatchObject({ front: tabOf('a'), overview: true, page: null });
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), over(T('a')), T('b')], at: 1 });
+    expect(record()).toEqual({ entries: [H, T('a'), over(T('a')), T('b')], at: 2 });
   });
 
   it('Back onto an Overview entry from a page shows what it was over, the page closed, and opens it', async () => {
@@ -184,11 +199,11 @@ describe('a step and the Overview, both ways (finding 5)', () => {
     layout().setOverviewOpen(false);
     layout().openDestination(CUSTOMIZE);
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), over(T('a')), P], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('a'), over(T('a')), P], at: 3 });
     runAction('go.back');
     expect(shown()).toMatchObject({ front: tabOf('a'), overview: true, page: null });
     await turn();
-    expect(record().at).toBe(1);
+    expect(record().at).toBe(2);
   });
 });
 
@@ -205,7 +220,7 @@ describe('the reader', () => {
       open('b');
       expect(layout().overviewOpen).toBe(false);
       await turn();
-      expect(record()).toEqual({ entries: [T('a'), over(T('a')), T('b')], at: 2 }); // no entry for the Overview over b
+      expect(record()).toEqual({ entries: [H, T('a'), over(T('a')), T('b')], at: 3 }); // no entry for the Overview over b
     } finally {
       closer();
     }
@@ -217,7 +232,7 @@ describe('the reader', () => {
     await turn();
     layout().closeDestination(); // Esc, or the page's own Back
     await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('a'), P], at: 1 });
+    expect(record()).toEqual({ entries: [H, T('x'), T('a'), P], at: 2 });
     expect(isActionEnabled('go.forward')).toBe(true);
     runAction('go.forward');
     expect(shown()).toMatchObject({ front: tabOf('a'), page: CUSTOMIZE });
@@ -234,11 +249,11 @@ describe('the reader', () => {
     quietly(() => open('b'));
     await turn();
     expect(layout().destination).toEqual(CUSTOMIZE);
-    expect(record()).toEqual({ entries: [T('a'), P], at: 1 });
+    expect(record()).toEqual({ entries: [H, T('a'), P], at: 2 });
     expect(useVisits.getState().opened).toEqual([opened('a')]);
     layout().closeDestination();
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), P, T('b')], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('a'), P, T('b')], at: 3 });
     expect(useVisits.getState().opened).toEqual([opened('b'), opened('a')]);
   });
 
@@ -256,18 +271,22 @@ describe('the reader', () => {
     expect(record()).toEqual({ entries: [T('b')], at: 0 });
     expect(useVisits.getState().opened).toEqual([]);
     await visit('a');
-    expect(record()).toEqual({ entries: [T('b'), T('a')], at: 1 }); // the control: after it, a tab shown is a visit
+    expect(record()).toEqual({ entries: [T('b'), T('a')], at: 1 }); // the control: after it, a space shown is a visit
     expect(useVisits.getState().opened).toEqual([opened('a')]);
   });
 
-  it('lists the sessions and artifacts that came to be in front, newest first, each once; a page opens nothing', async () => {
+  it('lists the sessions and artifacts that came to be in front, newest first, each once; a page opens nothing, and a space gone back to brings what it has in front', async () => {
     await visit('a');
     layout().openTab({ kind: 'artifact', artifactId: 'doc-1', machine: TEST_MACHINE });
     await turn();
     layout().openDestination(CUSTOMIZE);
     await turn();
-    await visit('a');
-    expect(useVisits.getState().opened).toEqual([opened('a'), { kind: 'artifact', artifactId: 'doc-1', machine: TEST_MACHINE }]);
+    const doc: Opened = { kind: 'artifact', artifactId: 'doc-1', machine: TEST_MACHINE };
+    expect(useVisits.getState().opened).toEqual([doc, opened('a')]);
+    await visit('b');
+    expect(useVisits.getState().opened).toEqual([opened('b'), doc, opened('a')]);
+    await visit('a'); // shown as it was left, the artifact in front of its chat
+    expect(useVisits.getState().opened).toEqual([doc, opened('a'), opened('b')]);
   });
 });
 
@@ -285,7 +304,7 @@ describe('an artifact shown beside the chat', () => {
     useLayout.setState({ hydrated: false });
     off = connectVisits();
     // stored before a record named its machine: the restored tool writes it back with this Mac's
-    useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('a')], activeTabId: tabOf('a') }], focusedPane: 0 } });
+    open('a');
     sideTabs({ id: SIDE, toolId: ARTIFACTS_TOOL_ID });
     useLayout.setState({ panelParams: { [SIDE]: { target: 'doc-1' } }, hydrated: true });
     await turn();
@@ -317,35 +336,37 @@ describe('an artifact shown beside the chat', () => {
     layout().setPanelParams(SIDE, { target: 'doc-1', machine: TEST_MACHINE });
     await turn();
     expect(useVisits.getState().opened).toEqual([artifact('doc-1'), artifact('doc-1', OTHER_MACHINE), artifact('doc-9'), opened('a')]);
-    expect(record()).toEqual({ entries: [T('a')], at: 0 }); // a side tab is no place
+    expect(record()).toEqual({ entries: [H, T('a')], at: 1 }); // a side tab is no place
   });
 });
 
-describe('the projection: a move between the panes of a split (finding 6)', () => {
-  // x and a in pane 0, b and c in pane 1; the record holds x, then a.
+describe('what happens inside a space is no place (finding 6)', () => {
+  // The space of a: its chat and x's as a guest on the left, b's as a guest on the right.
   async function split() {
-    useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('x'), ref('a')], activeTabId: tabOf('x') }, { tabs: [ref('b'), ref('c')], activeTabId: tabOf('b') }], focusedPane: 0 } });
+    await visit('a');
+    layout().openSession(S('x'), { here: true });
+    layout().openSession(S('b'), { here: { place: 'main', pane: 'other' } });
+    layout().focusPane(0);
     await turn();
-    layout().activateTab(tabOf('a'));
-    await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('a')], at: 1 });
-    expect(useVisits.getState().opened).toEqual([opened('a'), opened('x')]);
+    expect(layout().main.panes).toHaveLength(2);
+    expect(record()).toEqual({ entries: [H, T('a')], at: 1 });
+    expect(useVisits.getState().opened).toEqual([opened('a')]);
   }
 
-  it('adds no entry and opens nothing when the keyboard moves to the other pane, nor at a later unrelated write', async () => {
+  it('adds no entry and opens nothing when the keyboard moves to the other pane or another tab comes in front, nor at a later unrelated write', async () => {
     await split();
     layout().focusPane(1);
     await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('b')], at: 1 }); // the entry it is at is the tab now in front
-    expect(useVisits.getState().opened).toEqual([opened('a'), opened('x')]);
     layout().setPanelParams('side-tab', { target: 'anything' });
     await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('b')], at: 1 });
-    expect(useVisits.getState().opened).toEqual([opened('a'), opened('x')]);
-    layout().activateTab(tabOf('c')); // the control: a tab activated in that pane, by the same store, is recorded
+    layout().activateTab(tabOf('a'));
     await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('b'), T('c')], at: 2 });
-    expect(useVisits.getState().opened).toEqual([opened('c'), opened('a'), opened('x')]);
+    expect(record()).toEqual({ entries: [H, T('a')], at: 1 });
+    expect(useVisits.getState().opened).toEqual([opened('a')]);
+    open('b'); // the control: the guest's own space gone to is recorded
+    await turn();
+    expect(record()).toEqual({ entries: [H, T('a'), T('b')], at: 2 });
+    expect(useVisits.getState().opened).toEqual([opened('b'), opened('a')]);
   });
 
   it('adds none when the focus move and an unrelated write come in one turn', async () => {
@@ -353,20 +374,26 @@ describe('the projection: a move between the panes of a split (finding 6)', () =
     layout().focusPane(1);
     layout().setPanelParams('side-tab', { target: 'anything' });
     await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('b')], at: 1 });
-    layout().activateTab(tabOf('c')); // the control, in one turn with an unrelated write as well
+    expect(record()).toEqual({ entries: [H, T('a')], at: 1 });
+    open('b'); // the control, in one turn with an unrelated write as well
     layout().setPanelParams('side-tab', { target: 'another' });
     await turn();
-    expect(record()).toEqual({ entries: [T('x'), T('b'), T('c')], at: 2 });
+    expect(record()).toEqual({ entries: [H, T('a'), T('b')], at: 2 });
   });
 
   it('after the move, Back shows the place before, not a tab already in view', async () => {
-    await split();
-    layout().focusPane(1);
-    await turn();
+    await visit('y');
+    await split0();
     runAction('go.back');
-    expect(frontOf(layout())).toBe(tabOf('x'));
+    expect(layout().shown).toBe(S('y'));
   });
+  const split0 = async () => {
+    await visit('a');
+    layout().openSession(S('b'), { here: { place: 'main', pane: 'other' } });
+    await turn();
+    layout().focusPane(0);
+    await turn();
+  };
 });
 
 // M3's re-review: the step's hand-off of the keyboard yields to anything but a return of the keyboard to another pane.
@@ -387,38 +414,36 @@ describe('the step’s hand-off of the keyboard', () => {
     };
   }
 
-  it('gives a pane that only took the keyboard back to the step’s, and yields to a tab activated by a store act before the frame', async () => {
+  // The frame gives the keyboard to the pane in front then, whatever a store act did in between, so the act that came
+  // last wins without the step having to notice it.
+  it('goes to the pane in front as the frame runs: an act made in between, with no key and no press, is not undone', async () => {
+    await visit('a');
+    layout().openSession(S('b'), { here: { place: 'main', pane: 'other' } });
+    layout().focusPane(0);
+    await visit('c');
     const release = holdFrames();
-    useLayout.setState({ main: { ...EMPTY_STRIP, panes: [{ tabs: [ref('a')], activeTabId: tabOf('a') }, { tabs: [ref('b'), ref('c')], activeTabId: tabOf('b') }], focusedPane: 0 } });
-    await turn();
-    layout().focusPane(1);
-    await turn();
-    useVisits.setState({ record: { entries: [T('a'), T('b')], at: 1 } });
-    runAction('go.back'); // to A, on the left
-    await turn();
-    expect(record()).toEqual({ entries: [T('a'), T('b')], at: 0 });
-    // the control: the keyboard only returned to the right pane (the Overview's return of it, an opener there)
-    layout().focusPane(1);
-    await turn();
-    expect(layout().main.focusedPane).toBe(0);
-    expect(record()).toEqual({ entries: [T('a'), T('b')], at: 0 });
-    // an act that shows another tab, made with no key and no press of the person's (an agent's, a store act)
-    layout().activateTab(tabOf('c'));
-    await turn();
-    expect(frontOf(layout())).toBe(tabOf('c'));
-    expect(layout().main.focusedPane).toBe(1);
-    expect(record()).toEqual({ entries: [T('a'), T('c')], at: 1 });
-    release();
-    await turn();
-    expect(frontOf(layout())).toBe(tabOf('c'));
-    expect(record()).toEqual({ entries: [T('a'), T('c')], at: 1 });
+    const region = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'region-main' }));
+    region.innerHTML = '<div id="pane-0" tabindex="-1"></div><div id="pane-1" tabindex="-1"></div>';
+    try {
+      runAction('go.back');
+      await turn();
+      layout().activateTab(tabOf('b')); // an agent's, a store act: the guest on the right
+      await turn();
+      release();
+      await turn();
+      expect(frontOf(layout())).toBe(tabOf('b'));
+      expect(layout().main.focusedPane).toBe(1);
+      expect(record()).toEqual({ entries: [H, T('a'), T('c')], at: 1 });
+    } finally {
+      region.remove();
+    }
   });
 });
 
-// The branch panel's fix wave (group G4): a close classified against the record as it stood, and a step that brings
-// back a tab under a maximized side column.
+// The branch panel's fix wave (group G4): a removal classified against the record as it stood, and a step to a space whose
+// side column was left maximized.
 describe('history after the branch panel', () => {
-  it('reads a close of the tab in front as a new visit to what the strip then shows, not as Back from a page (scalpel-2#2)', async () => {
+  it('reads the removal of the session shown as a new visit to what is shown then, not as Back from a page (scalpel-2#2)', async () => {
     const LIBRARY: Destination = { kind: 'library' };
     await visit('a');
     layout().openDestination(CUSTOMIZE);
@@ -428,67 +453,55 @@ describe('history after the branch panel', () => {
     await turn();
     runAction('go.back'); // on B, the Library ahead
     await turn();
-    expect(record()).toEqual({ entries: [T('a'), P, T('b'), { kind: 'page', destination: LIBRARY }], at: 2 });
-    layout().closeTab(tabOf('b')); // the strip shows A
+    expect(record()).toEqual({ entries: [H, T('a'), P, T('b'), { kind: 'page', destination: LIBRARY }], at: 3 });
+    layout().dropSession(S('b')); // A, shown before it, comes
     await turn();
-    expect(frontOf(layout())).toBe(tabOf('a'));
-    expect(record()).toEqual({ entries: [T('a'), P, T('a')], at: 2 });
+    expect(layout().shown).toBe(S('a'));
+    expect(record()).toEqual({ entries: [H, T('a'), P, T('a')], at: 3 });
     expect(isActionEnabled('go.forward')).toBe(false); // the abandoned branch is gone
     runAction('go.back');
     expect(shown()).toMatchObject({ page: CUSTOMIZE });
   });
 
-  it('reveals the main area when a step brings back a tab under a maximized side column (scalpel-2#4)', async () => {
-    // a chat and its file share the session's side column: its terminal, maximized while the file is in front
+  it('shows a space whose side column was maximized as it was left, the column over its main area (Binding 5)', async () => {
     await visit('a');
-    layout().openTab({ kind: 'file', path: '/work/notes.md', line: null, appSessionId: S('a'), machine: TEST_MACHINE });
-    await turn();
     layout().setPanelTabs(S('a'), { tabs: [{ id: 'terminal:probe', toolId: 'terminal', pinned: false }], activeTabId: 'terminal:probe' });
     layout().showSurfaceTab(S('a'), 'terminal:probe');
     layout().setPanel({ maximized: true, collapsed: false });
-    await turn();
-    expect(layout().regions.panel.maximized).toBe(true); // the control: reading the layout leaves the column as it is
+    await visit('b');
+    expect(layout().regions.panel.maximized).toBe(false); // the control: another session's column is its own
     runAction('go.back');
-    expect(frontOf(layout())).toBe(tabOf('a'));
-    expect(layout().regions.panel.maximized).toBe(false);
+    expect(layout().shown).toBe(S('a'));
+    expect(layout().regions.panel.maximized).toBe(true);
   });
 });
 
-// The delta review's fix wave (H5): below 700 px the side column is a sheet over the main area.
+// Below 700 px the side column is a sheet over the main area.
 describe('a step under the narrow window’s side sheet', () => {
   const windowSize = () => (window as unknown as { happyDOM: { setWindowSize(size: { width: number }): void } }).happyDOM;
-  async function sheetOverTheFile(width: number) {
+  async function sheetOverTheChat(width: number) {
     windowSize().setWindowSize({ width });
-    // a chat and its file share the session's side column: its terminal, open while the file is in front
     await visit('a');
-    layout().openTab({ kind: 'file', path: '/work/notes.md', line: null, appSessionId: S('a'), machine: TEST_MACHINE });
-    await turn();
     layout().setPanelTabs(S('a'), { tabs: [{ id: 'terminal:probe', toolId: 'terminal', pinned: false }], activeTabId: 'terminal:probe' });
     layout().showSurfaceTab(S('a'), 'terminal:probe');
-    await turn();
-    expect(layout().regions.panel.collapsed).toBe(false);
+    layout().setPanel({ collapsed: false });
+    await visit('b');
   }
 
-  it('collapses a sheet that covers the main area when a step brings back a tab, and keeps its tabs; beside a wide window it stays', async () => {
+  it('shows the space as it was left, the sheet open over its main area, and puts the keyboard on the tab in view in it', async () => {
     const original = window.innerWidth;
     try {
-      await sheetOverTheFile(600);
+      await sheetOverTheChat(650);
+      document.body.innerHTML = `<section id="region-main" inert><div data-chrome-pane="0"><div role="tablist"><button role="tab" aria-selected="true">Chat</button></div></div></section>
+        <section id="region-panel"><section data-side-group="upper"><div role="tablist"><button role="tab" aria-selected="true">Terminal</button></div></section></section>`;
       runAction('go.back');
-      expect(frontOf(layout())).toBe(tabOf('a'));
-      expect(layout().regions.panel.collapsed).toBe(true);
-      expect(layout().effectivePanelTabs(S('a')).map((t) => t.id)).toEqual(['terminal:probe']); // nothing of the column closed
-      // the control, in this test: the same step at 1280 px, where the column stands beside the main area, leaves it open
-      off();
-      resetShellStores();
-      useVisits.setState({ record: EMPTY_RECORD, opened: [] });
-      off = connectVisits();
-      await sheetOverTheFile(1280);
-      runAction('go.back');
-      expect(frontOf(layout())).toBe(tabOf('a'));
+      expect(layout().shown).toBe(S('a'));
       expect(layout().regions.panel.collapsed).toBe(false);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      expect(document.activeElement?.textContent).toBe('Terminal');
     } finally {
+      document.body.innerHTML = '';
       windowSize().setWindowSize({ width: original });
     }
   });
 });
-

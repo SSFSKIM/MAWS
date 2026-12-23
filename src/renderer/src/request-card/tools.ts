@@ -110,3 +110,12 @@ export function pathIn(path: string, folder: string | null): string {
   const root = folder.endsWith('/') ? folder : `${folder}/`;
   return path.startsWith(root) && path.length > root.length ? path.slice(root.length) : path;
 }
+
+// The call's own reason for a request, null where it says no more than the preview over it: for a file tool the engine
+// sends the file's path there, relative to its folder or whole.
+export function ownReason(ev: PermissionEvent): string | null {
+  const { description } = ev;
+  if (!description) return null;
+  const named = description.replace(/^(?:~\/|(?:\.{1,2}\/)+)/, '');
+  return filePaths(ev.input).some((path) => path === description || path.endsWith(`/${named}`)) ? null : description;
+}

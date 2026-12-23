@@ -46,6 +46,7 @@ export interface SessionServiceDeps {
   intents: IntentStore & { load(): Promise<void> };
   bootstraps: BootstrapNotes;
   userData: string; // <userData>/sessions/deletions/ lives here
+  chatFolders: string; // the folder the chats in no project get theirs in (chat-folders.ts' chatFoldersParent)
   env: NodeJS.ProcessEnv | Promise<NodeJS.ProcessEnv>; // the environment the engine receives (C3's login-shell capture)
   emit: Emit;
   trash: (path: string) => Promise<void>; // shell.trashItem

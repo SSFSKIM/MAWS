@@ -53,10 +53,10 @@ import { withoutUserInfo } from '../git/service';
 import { trustedKeyOf, type TrustedKey } from '../sessions/trust';
 import { PlanTable, planPr, planPush, revalidatePlan, type PlanSources } from './plans';
 import { GH_READ_TIMEOUT_MS, prChecksArgv, prViewArgv, readChecks, readGhProbe, readPrView } from './pr-state';
-import { childEnvironment } from './remote-env';
+import { childEnvironment } from '@shared/host/remote-env';
 import { BUSY_DETAIL, pushGitRead, RemoteRunner, runCollected, type KillFn, type SpawnFn } from './remote-runner';
 import { commitRefusal, discardTargets, isRefusal, refusal, stageTargets, UNTRUSTED_DETAIL, unstageTargets } from './validate';
-import { ghProgram, gitProgram } from './which';
+import { ghProgram, gitProgram } from '@shared/host/which';
 import type { Settling } from '../work';
 
 export const LOCAL_TIMEOUT_MS = 10_000; // add, restore, rm, clean

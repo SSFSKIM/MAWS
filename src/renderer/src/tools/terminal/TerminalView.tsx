@@ -122,7 +122,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
       {confirm.lostAtQuit ? (
         // E10: the shell already respawned; the line only says what happened to the one before it
         <div role="status" aria-label={TERMINAL.lostAtQuitLabel} className={`${bar} text-fg-muted`}>
-          <span className="min-w-0 flex-1">{remoteName === null ? TERMINAL.lostAtQuit : TERMINAL.lostOnMachine(remoteName)}</span>
+          <span className="min-w-0 flex-1">{remoteName === null ? (confirm.rested ? TERMINAL.lostWhileArchived : TERMINAL.lostAtQuit) : TERMINAL.lostOnMachine(remoteName)}</span>
           <button
             type="button"
             aria-label={TERMINAL.dismiss}
@@ -222,7 +222,7 @@ function ContextMenu({ at, state, dismiss }: { at: { x: number; y: number }; sta
     { label: 'Copy', enabled: !!renderer?.hasSelection(), run: () => void navigator.clipboard.writeText(renderer!.getSelection()) },
     { label: 'Paste', enabled: !!renderer, run: () => void navigator.clipboard.readText().then((text) => renderer!.paste(text)) },
     { label: 'Select all', enabled: !!renderer, run: () => renderer!.selectAll() },
-    { label: 'Clear', enabled: !!renderer, run: () => renderer!.clear() },
+    { label: 'Clear', enabled: !!renderer, run: () => terminals.clear(state.terminalId!) },
     // the attach's module is loaded at the press, so the terminal's view imports nothing of the composer's hand-over (a
     // static import, joined to this module's cycle with `./index`, left a transcript row's imports unset under vitest);
     // the selection and the session are read at the press, so what the module receives is what the press saw
@@ -262,11 +262,4 @@ function attachAtPress(appSessionId: AppSessionId, text: string): void {
   void import('./attach').then(({ attachText }) => attachText(appSessionId, text));
 }
 
-export function TerminalIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-      <path d="M4.5 6l2 2-2 2M8.5 10.5h3" />
-    </svg>
-  );
-}
+export { TerminalIcon } from '../../ui/workspace-icons';

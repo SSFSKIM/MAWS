@@ -35,7 +35,7 @@
    both, since the tokens change with the theme. Scoped under the diff's scroller (`.review-diff`: Review's stack, UX
    wave U5b, and the desk web app's one-file viewer, which imports this file), one step more specific than the
    library's own rules. Syntax colours are shiki's github-light and github-dark, as the transcript's code blocks (C6),
-   applied inline by the library. */
+   applied inline by the library, but for comments (below). */
 .review-diff .diff-tailwindcss-wrapper[data-theme] .diff-style-root {
   --diff-border--: var(--border);
   --diff-plain-content--: var(--bg);
@@ -63,6 +63,20 @@
 .review-diff .diff-tailwindcss-wrapper[data-theme] [data-state='hunk'] {
   color: var(--fg);
 }
+/* Both of shiki's GitHub themes write comments in the grey 6A737D, 2.6 to 1 on a dark added row and 4.1 on a light one. The
+   library inlines a token's colour as a custom property, so its value is what names a comment here. */
+.review-diff .diff-tailwindcss-wrapper .diff-line-syntax-raw [style*='6A737D' i] {
+  color: var(--code-comment);
+}
+/* A line number is now a target. Context rows halve its opacity in a wrapper in
+   Unified and inline on the number in Split. Use the same readable ink in both. */
+.review-diff .diff-style-root :is([data-line-old-num], [data-line-new-num], [data-line-num]) {
+  color: var(--code-gutter-fg);
+  opacity: 1 !important;
+}
+.review-diff .diff-style-root td > div:has(> [data-line-old-num], > [data-line-new-num]) {
+  opacity: 1;
+}
 /* The library sets its font inline; the app's mono face wins. */
 .review-diff .diff-table-scroll-container {
   font-family: var(--font-mono) !important;
@@ -80,6 +94,11 @@
   width: 24px;
   height: 24px;
   transform: translate(-50%, -50%);
+}
+/* The line's add-to-chat control sits over its number and takes the row's hover from the library's reveal; while the
+   pointer is on that control (ChatLineAction marks the line's cell), the line's add-comment button stays shown beside it. */
+.review-diff [data-review-chat-block]:has([data-review-add-to-chat]:hover) td[data-review-chat-line] .diff-add-widget-wrapper {
+  visibility: visible;
 }
 /* The comment card host's place in Review (M5, §B): while it draws neither the unsent-comments chip nor the place line, it
    takes no room (no gap in the toolbar, no line where the toolbar stands). */

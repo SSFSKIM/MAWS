@@ -59,6 +59,7 @@
 import { Slot, Tooltip } from 'radix-ui';
 import { cloneElement, createContext, forwardRef, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent } from 'react';
 import { pointerMoved } from './pointer-movement';
+import { useOwnLook } from './own-look';
 import { POINTING_DELAY_MS } from './pointing';
 
 const TIP = 'z-50 max-w-[20rem] rounded-sm border border-border-strong bg-bg-overlay px-2 py-1 text-ui-sm leading-normal text-fg shadow-float [overflow-wrap:anywhere]';
@@ -127,6 +128,7 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
   const descriptionId = useId();
   const boundary = useContext(Boundary);
   const above = useContext(Above);
+  const look = useOwnLook();
   const shows = content !== null && content !== undefined && content !== '';
   const [open, setOpen] = useState(false);
   if (open && !shows) setOpen(false); // the content went away: the tip is closed, not merely undrawn
@@ -288,6 +290,7 @@ export function Tip({ content, description, pointedWithin, side = 'top', childre
               collisionPadding={above ? BELOW_IS_OFF : 8}
               collisionBoundary={boundary ?? []}
               className={TIP}
+              {...look}
               onEscapeKeyDown={() => {
                 spend(); // a dismissed tip is not reopened by a pointing still in its delay, nor by a movement in the same stay
                 dismissed.current = true;

@@ -15,6 +15,7 @@ import { useShellView } from './shell-view';
 import { registerSlot, resetSlots } from './slots';
 import { registerSessionAction } from './session-actions';
 import { registerAction } from '../keymap/actions-runtime';
+import { showing } from '../test-support/spaces';
 
 vi.mock('./Diagnostics', () => ({ Diagnostics: () => <section aria-label="Diagnostics">diagnostics</section> }));
 
@@ -66,10 +67,12 @@ describe('the chrome yields to the tab strip', () => {
     const actions = await screen.findByRole('menuitem', { name: 'Session actions' });
     act(() => actions.focus());
     await user.keyboard('{ArrowRight}');
-    // a greyed item keeps the menu's keyboard (ticket 815): Open in split, with no splitter registered, comes first
+    // a greyed item keeps the menu's keyboard (ticket 815): Rename…, with no handler registered, comes after Pin
     const pinItem = await screen.findByRole('menuitem', { name: 'Pin' });
-    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Open in split' }));
+    expect(document.activeElement).toBe(pinItem);
     await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Rename…' }));
+    await user.keyboard('{ArrowUp}');
     expect(document.activeElement).toBe(pinItem);
     await user.keyboard('{Enter}');
     expect(pin).toHaveBeenCalledWith(A);
@@ -77,15 +80,16 @@ describe('the chrome yields to the tab strip', () => {
 
   it('uses the header width left by a wide surface, not the window width, and keeps overflow keyboard accessible', async () => {
     const user = userEvent.setup();
-    setWidth(900);
+    setWidth(1100);
+    useLayout.getState().setSidebar({ width: 440 });
     useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('review:aaaaaaaa')], activeTabId: 'review:aaaaaaaa' }]]) });
     renderShell();
-    expect(document.querySelector('[data-shell]')!.getAttribute('style')).toContain('540px');
+    expect(document.querySelector('[data-shell]')!.getAttribute('style')).toContain('300px');
     const row = within(chrome()).getByRole('toolbar', { name: 'Session surfaces' });
     expect(within(row).queryByRole('button', { name: 'terminal' })).toBeNull();
     expect(within(chrome()).queryByRole('button', { name: 'Session actions' })).toBeNull();
     expect(within(chrome()).getByRole('button', { name: 'Overview' })).toBeTruthy();
-    expect(within(strips()).getByRole('tablist', { name: 'Open tabs' })).toBeTruthy();
+    expect(within(strips()).getByRole('tablist', { name: 'Main space tabs' })).toBeTruthy();
     const more = within(row).getByRole('button', { name: 'More surfaces' });
     act(() => more.focus());
     await user.keyboard('{ArrowDown}');
@@ -94,7 +98,10 @@ describe('the chrome yields to the tab strip', () => {
     await user.keyboard('{Enter}');
     expect(useLayout.getState().effectivePanelTabs(A).some((tab) => tab.toolId === 'terminal')).toBe(true);
 
-    act(() => setWidth(1440));
+    act(() => {
+      useLayout.getState().setSidebar({ width: 240 });
+      setWidth(1440);
+    });
     expect(['terminal', 'review', 'browser', 'files'].map((name) => within(row).getByRole('button', { name }).getAttribute('aria-label'))).toEqual(['terminal', 'review', 'browser', 'files']);
   });
 
@@ -102,7 +109,8 @@ describe('the chrome yields to the tab strip', () => {
     const user = userEvent.setup();
     // UX wave U8b (M2): its tab is drawn in the strip, which reads what an Artifacts instance shows (here, its list)
     offs.push(registerPanelTool(probeTool('artifacts', { multiInstance: false, createState: (init) => ({ id: init.instanceId, init, snapshot: () => ({ view: { kind: 'list' } }) }) }).tool));
-    setWidth(700);
+    setWidth(1100);
+    useLayout.getState().setSidebar({ width: 440 });
     useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('artifacts:aaaaaaaa')], activeTabId: 'artifacts:aaaaaaaa' }]]) });
     renderShell();
     expect(within(chrome()).queryByRole('button', { name: 'artifacts' })).toBeNull();
@@ -112,14 +120,14 @@ describe('the chrome yields to the tab strip', () => {
     const item = await screen.findByRole('menuitem', { name: 'artifacts' });
     act(() => item.focus());
     await user.keyboard('{Shift>}{F10}{/Shift}');
-    const keep = await screen.findByRole('menuitem', { name: 'Pin tab' });
+    const keep = await screen.findByRole('menuitem', { name: 'Show in every session' });
     await user.click(keep);
     expect(useLayout.getState().panelPinned.map((tab) => tab.id)).toContain('artifacts:aaaaaaaa');
   });
 
   it('reopens a held global non-primary pin from More without a session tab', async () => {
     const user = userEvent.setup();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, panelPinned: [ref('scm:pinned00', true)], panelActiveNoSession: null });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), panelPinned: [ref('scm:pinned00', true)], panelActiveNoSession: null });
     renderShell();
     await user.click(within(chrome()).getByRole('button', { name: 'More surfaces' }));
     const item = await screen.findByRole('menuitem', { name: 'scm' });
@@ -334,7 +342,7 @@ it('keeps Overview reachable at 900 with a surface', async () => {
 describe('the portaled pane strip order', () => {
   it('restores left before right in DOM and keyboard order after the left session floats and docks', async () => {
     const user = userEvent.setup();
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...showing(mainShowing(A)) });
     useLayout.getState().openTab({ kind: 'diagnostics' }, { pane: 'other' }); // a tab of no session
     renderShell();
     const order = () => [...strips().querySelectorAll<HTMLElement>('[data-chrome-pane]')].map((node) => node.dataset.chromePane);
@@ -347,9 +355,9 @@ describe('the portaled pane strip order', () => {
     const left = within(strips()).getByRole('tablist', { name: 'Left pane tabs' });
     const right = within(strips()).getByRole('tablist', { name: 'Right pane tabs' });
     act(() => within(left).getByRole('tab').focus());
-    // The greyed New chat buttons keep Tab (ticket 815): Tab reaches the left strip's, then the right active tab.
+    // Tab reaches the left row's "+", then the right active tab.
     await user.tab();
-    expect(document.activeElement).toBe(within(left.parentElement!).getByRole('button', { name: 'New chat' }));
+    expect(document.activeElement).toBe(within(left.parentElement!).getByRole('button', { name: 'Add a tool' }));
     await user.tab();
     expect(document.activeElement).toBe(within(right).getByRole('tab'));
   });

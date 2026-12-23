@@ -23,6 +23,7 @@ import { forgetOpenedThere, openedThere } from '../files/elsewhere';
 import { ExternalRow, OpenExternally, rowWords } from './ExternalRow';
 import { FileViewer } from './FileViewer';
 import { useViewer, type EntryFrame, type ViewerEntry } from './viewer-store';
+import { showing } from '../../../test-support/spaces';
 
 afterEach(() => {
   cleanup();
@@ -220,7 +221,7 @@ describe('what a row says (rowWords)', () => {
   it('an ask answered unframed draws the failure body, not a row', async () => {
     useViewer.getState().reset();
     useFiles.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     installDisk({ '/r/ledger.pdf': '%PDF-1.4 invented\n' }, { frames: () => ok({ status: 'row', why: 'unframed' }) });
     render(<FileViewer tab={{ id: 'file:t:/r/ledger.pdf', kind: 'file', path: '/r/ledger.pdf', line: null, appSessionId: LOCAL, machine: TEST_MACHINE, pinned: false }} />);
     await waitFor(() => expect(screen.getByText('This file stopped loading.')).toBeTruthy()); // the word cut (N12)

@@ -93,7 +93,7 @@ vi.mock('./attention', () => ({ startAttention: vi.fn() }));
 vi.mock('./lifecycle/quit-guard', () => ({ installQuitGuard: vi.fn(), askToQuit: vi.fn(), trackUnsavedFiles: vi.fn(() => ({})) /* E5 */ }));
 // C5 end
 // the login-shell capture main shares with the roots, without a real shell
-vi.mock('@shared/host/shell-env', () => ({ captureShellEnvironment: () => Promise.resolve({}) }));
+vi.mock('@shared/host/shell-env', () => ({ SHELL_START_TIMEOUT_MS: 20_000, captureShellEnvironment: () => Promise.resolve({}) }));
 // C11 start
 vi.mock('./sessions/interest', () => ({ startInterest: () => () => {}, appInterest: () => ({ set: () => new Set(), onChange: () => () => {}, stop: () => {} }) })); // P5 O2 M2: its sibling; P5 O3-C: the app's interest
 vi.mock('./widgets/fixture-backend', () => ({ installWidgetBackend: () => null })); // the widget e2e's stand-in, off here
@@ -136,7 +136,8 @@ describe('main’s root on mawsd', () => {
   it('guards the outside acts and layout.openFile for an app page before the router is installed', async () => {
     const { mainClient } = await import('./ipc/clients');
     const { APP_PAGE_ONLY, OPENS_FROM_APP_PAGE_ONLY } = await import('./files/open-file');
-    expect(APP_PAGE_ONLY, 'the four outside acts, the chooser, Open in, a skill’s file and the follow of a link').toEqual(['files.readOutside', 'files.listOutside', 'files.chooseOutside', 'files.writeOutside', 'layout.openFile', 'layout.openIn', 'customization.skillFile', 'files.follow']);
+    const { commands: pulls } = await import('@shared/ipc/names/pulls');
+    expect(APP_PAGE_ONLY, 'the four outside acts, the chooser, Open in, a skill’s file, the follow of a link and every read and act on a pull request').toEqual(['files.readOutside', 'files.listOutside', 'files.chooseOutside', 'files.writeOutside', 'layout.openFile', 'layout.openIn', 'customization.skillFile', 'files.follow', ...pulls]);
     const guards = router.guards.filter(({ names }) => names.includes('files.writeOutside'));
     expect(guards.map(({ names, installed }) => ({ names, installed }))).toEqual([{ names: [...APP_PAGE_ONLY], installed: 0 }]);
     expect(router.guards.filter(({ names }) => names.includes('layout.frameFile')).map(({ names, installed }) => ({ names, installed })), 'a frame’s open, guarded as early').toEqual([{ names: [...OPENS_FROM_APP_PAGE_ONLY], installed: 0 }]);

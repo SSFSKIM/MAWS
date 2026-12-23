@@ -39,6 +39,7 @@
     // P3-C at the merge of B: B's `src/artifacts/yjs/*.ts` takes in C's seams (slides.ts, slide-text.ts, slides-undo.ts),
     // whose seam imports the dialect's IR
     "src/artifacts/slides/ir.ts",
+    "test/support/fake-github.ts", // the pull requests' stand-in GitHub
     "src/engine-host/binary-info.ts",
     // P5 O16 M5: supervisor case (m)'s fake observer on the engine host's gate.sock
     "src/engine-host/holder/fake-observer.ts",
@@ -89,6 +90,7 @@
     "src/services/index/attention.ts",
     "src/services/index/drafts.ts",
     "src/services/index/index.ts",
+    "src/services/triage/store.ts", // the attention sidebar: the index keeps it
     "src/services/index/org-project.ts",
     "src/services/index/projects.ts",
     "src/services/index/replay-fixtures.ts",
@@ -131,6 +133,7 @@
     "src/renderer/src/app/date-format.ts",
     // the UX wave, U9: e2e:remote reads a listed row's acts over the link by their own labels and order, and the module's registry
     "src/renderer/src/app/session-actions.ts",
+    "src/renderer/src/shell/copy.ts",
     "src/renderer/src/keymap/registry.ts",
     "src/renderer/src/sessions/holder-custody.ts", // board 940: the custody rule session-actions.ts reads
     "src/renderer/src/sessions/prestart.ts", // ticket 851, M5's review: e2e:remote reads the composer's prestart pace
@@ -159,6 +162,7 @@
     "src/renderer/src/tools/agents/copy.ts",
     // UX wave U2a (M5): the reasoning scene reads the thinking tier from the transcript's copy (decision 17), with what
     // the copy imports
+    "src/renderer/src/terminal/constants.ts", // MAWS #1049: the terminals diagnostic fills the app's own scrollback
     "src/renderer/src/transcript/model/agent-listing.ts",
     "src/renderer/src/transcript/model/classify.ts",
     "src/renderer/src/transcript/model/copy.ts",
@@ -212,6 +216,7 @@
     "test/support/load-failure.ts", // perf-under-load M1: a failed reading by step and code (DL-12)
     "test/support/load-diag-math.ts", // perf-under-load M1: the diagnostics' arithmetic
     "test/support/load-memory.ts", // MAWS #1048: the diagnostics' memory section
+    "test/support/load-terminals.ts", // MAWS #1049: what an unshown terminal costs, from the terminals diagnostic
     "test/support/heap-summary.ts", // perf-under-load M1: the owners diagnostic's heap summary
     "test/support/load-release.ts", // perf-under-load M12: the follow-release diagnostic's arithmetic
     "test/support/profile-summary.ts", // perf-under-load M12: main's idle CPU profile by function

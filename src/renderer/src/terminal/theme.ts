@@ -46,5 +46,5 @@ export function readDocumentTheme(): TerminalTheme {
 // Residue *Fonts and palette*: `--font-mono` at `--text-code`, line height 1.2.
 export function readDocumentFont(): TerminalFont {
   const style = getComputedStyle(document.documentElement);
-  return { family: style.getPropertyValue('--font-mono').trim(), size: parseFloat(style.getPropertyValue('--text-code')) || 13, lineHeight: 1.2 };
+  return { family: style.getPropertyValue('--font-mono').trim(), size: parseFloat(style.getPropertyValue('--text-code')) || 12.5, lineHeight: 1.2 };
 }

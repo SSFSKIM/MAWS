@@ -11,8 +11,10 @@ import { cleanupState, type BranchStatus, type CleanupRefusal, type WorktreeStat
 import { ipc } from '../ipc/client';
 import { useSessions } from '../stores/sessions';
 import type { SessionRecord } from '@shared/graph/session';
-import { cleanupTargetAt, type CleanupTarget } from './dialogs';
+import { CLEANUP_WORDS } from './copy';
+import { cleanupTargetAt, closeDialog, type CleanupTarget } from './dialogs';
 import { archiveSession } from './record-ops';
+import { askFilesUnder } from '../tools/code/editor/register';
 import { holderWords } from './holder-words';
 import { Sheet, SheetForm } from './Sheet';
 import { CHOICE, DANGER, PRIMARY } from './ui';
@@ -175,6 +177,13 @@ export function CleanupDialog({ target }: { target: CleanupTarget }) {
     setRunning(true);
     setError(null);
     try {
+      if (steps.remove || steps.discard) {
+        // a file open here with unsaved edits is asked about while it can still be written; one that was saved is a change the
+        // person has not seen among those this sheet counts, so nothing is removed on that answer
+        const answer = await askFilesUnder(identity.machine, [identity.path, target.path]);
+        if (answer === 'stay') return closeDialog();
+        if (answer === 'saved') return setError(CLEANUP_WORDS.savedFirst);
+      }
       if (steps.archive !== null) {
         for (const id of idle) {
           const answer = await archiveSession(id, { onlyIfIdle: true });

@@ -53,6 +53,20 @@ describe('Bypass permissions set apart, and the digits', () => {
     value: 'default', options: ['auto', 'default', 'acceptEdits', 'plan', 'bypassPermissions'], disabled: null, refusal: null, autoUnavailable: null, set: async () => ({ ok: true }), ...over,
   });
 
+  it('marks the mode in force with a check, apart from the row that has focus, and none where nothing reports a mode', () => {
+    const checked = () => screen.getAllByRole('menuitemradio', { checked: true });
+    const marked = () => screen.getAllByRole('menuitemradio').filter((row) => row.querySelector('svg.text-accent'));
+    const view = render(<ModeMenu binding={own({ value: 'auto' })} />);
+    act(() => screen.getByRole('menuitemradio', { name: /^Plan/ }).focus());
+    expect(checked().map((row) => row.firstElementChild?.textContent)).toEqual(['Auto']);
+    expect(marked()).toEqual(checked());
+    view.rerender(<ModeMenu binding={own({ value: null })} />); // the chip names MAWS's default, and so does its menu
+    expect(marked().map((row) => row.firstElementChild?.textContent)).toEqual(['Auto']);
+    view.rerender(<ModeMenu binding={own({ value: null, unreported: true })} />);
+    expect(marked()).toEqual([]);
+    expect(screen.queryAllByRole('menuitemradio', { checked: true })).toEqual([]);
+  });
+
   it('draws a separator before Bypass permissions, which is in the warning tone with its mark after the label and its line', () => {
     render(<ModeMenu binding={own()} />);
     const menu = screen.getByRole('menu', { name: 'Permission mode' });

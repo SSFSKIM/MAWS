@@ -228,6 +228,11 @@ export const HOLDER_CAPABILITY = 'host.holder';
 // go of that client's hold alone. A host without it stops a named follow whoever asks, so `mawsd`'s endpoint sends a
 // remote device's `fs.unfollow` only to a host that lists it.
 export const FOLLOW_OWNERS_CAPABILITY = 'host.followOwners';
+// The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md): on the engine host's welcome, that
+// a scan's summary carries the facts of the person (`person`), and that the registry's state of a session held elsewhere is
+// told (`held`). The index reads transcripts again for those facts, and sessions can be put away, only on a host that lists
+// it: a minor says when a build was cut, and two branches can give one number to different changes.
+export const SESSION_FACTS_CAPABILITY = 'host.sessionFacts';
 // P5 O7 M9 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M9 "The route"; Interfaces §U): on the engine host's
 // welcome, that it launches `route: 'machine'` (nothing injected, nothing blanked). Main sends `machine` only to a host
 // that lists it; to any other it launches the legacy route where that reaches the same inference (the relay, or no base
@@ -270,7 +275,7 @@ export const MACHINE_PROJECT_ACTS_CAPABILITY = 'machine.project-acts';
 // `mawsd`'s hello to it list `host.connectors` too (`mawsd` beside `host.attachment`, under the same option), and main's
 // hellos `machine.connectors` (`mawsd` refuses, on engine-host.sock and machine.sock, an app's hello that lacks it).
 export const PEER_CAPABILITIES = {
-  engineHost: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILITY, HOST_RENDER_CAPABILITY, CONNECTORS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_PROVISIONAL_WINDOW_CAPABILITY, ENGINE_PRESTART_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY], // the engine host's welcome (the question sheet's C5: engine.questionSheet; tail-first: engine.provisionalWindow; ticket 851: engine.prestart; board ticket 421: engine.mawsTools; P5 O3-D M3: it serves host.attachment; P5 O5 M4: host.render; P5 O4 M2: it keys the connectors on a declaring client; P5 O16 M3b: it hands over; P5 O17 M7: host.browserWork; P5 O7 M8: host.followOwners; P5 O7 M9: it launches the machine route)
+  engineHost: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILITY, HOST_RENDER_CAPABILITY, CONNECTORS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY, FOLLOW_OWNERS_CAPABILITY, ENGINE_ROUTE_MACHINE_CAPABILITY, ENGINE_MAWS_TOOLS_CAPABILITY, ENGINE_PROVISIONAL_WINDOW_CAPABILITY, ENGINE_PRESTART_CAPABILITY, ENGINE_QUESTION_SHEET_CAPABILITY, SESSION_FACTS_CAPABILITY], // the engine host's welcome (the attention sidebar: host.sessionFacts; the question sheet's C5: engine.questionSheet; tail-first: engine.provisionalWindow; ticket 851: engine.prestart; board ticket 421: engine.mawsTools; P5 O3-D M3: it serves host.attachment; P5 O5 M4: host.render; P5 O4 M2: it keys the connectors on a declaring client; P5 O16 M3b: it hands over; P5 O17 M7: host.browserWork; P5 O7 M8: host.followOwners; P5 O7 M9: it launches the machine route)
   ptyHost: [PTY_FRAMES_CAPABILITY], // the pty host's welcome
   app: [PTY_FRAMES_CAPABILITY, MACHINE_SPINE_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY, HOLDER_CAPABILITY, BROWSER_ENGINE_CAPABILITY, MACHINE_PROJECT_ACTS_CAPABILITY], // main's hellos, to `mawsd`'s sockets and to a direct engine host (P5 O3-D M5b: machine.spine; P5 O4 M2: machine.connectors; P5 O16 M3b: host.holder; P5 O17 M9b: browser.engine, the app a tab engine of its agent tabs on machine.sock; the project registry's M12: machine.project-acts)
   daemonToEngineHost: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILITY, CONNECTORS_CAPABILITY, HOLDER_CAPABILITY, HOST_BROWSER_WORK_CAPABILITY], // `mawsd`'s hello to the engine host (P5 O3-D M3, O4 M2: both under its permanent-client option; P5 O16 M3b: host.holder, whatever the option; P5 O17 M7 fix 2: host.browserWork, it tells browser work, under the option too)

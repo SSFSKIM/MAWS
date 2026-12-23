@@ -41,6 +41,8 @@ import type { HookResult } from '../setup-intent';
 import type { ProjectRowBinding } from './bindings';
 import { CHIP, NOTE, POPOVER } from './chip-style';
 import { formatCwd } from './LocationChip';
+import { BranchIcon, ChevronDownIcon, FolderIcon } from '../../ui/icons';
+import { useOpenWhileShown } from './draft-shown';
 import { MachineMenu } from './MachineMenu'; // P5 O7 M4
 import { QuietSpinner } from '../../ui/spinner';
 import { Tip, unavailableClickProps } from '../../ui/tip';
@@ -261,7 +263,7 @@ function DirectoriesNote({ directories }: { directories: readonly string[] }) {
 }
 
 export function ProjectRow({ binding, directories = [], appSessionId }: { binding: ProjectRowBinding; directories?: readonly string[]; appSessionId?: AppSessionId }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useOpenWhileShown();
   // P5 O7 M4: the org project the chosen project is, which another machine's checkout must be of
   const projectKey = useWhileShown(sessionsStore, (s) => (binding.projectId === null ? null : (s.projects.get(binding.projectId)?.org?.key ?? null)));
   // 2026-11-06: another machine chosen, the menu is its places; a place of its own there (not the local project's checkout
@@ -291,17 +293,16 @@ export function ProjectRow({ binding, directories = [], appSessionId }: { bindin
   const listed = directories.length > 0 && remote === null ? `${ADDITIONAL_DIRECTORIES}\n${directories.map(formatCwd).join('\n')}` : null;
   const tip = [base, listed].filter((part) => part !== null).join('\n\n') || null;
   return (
-    <div data-project-row className="flex min-w-0 flex-col">
-      <div className="flex min-w-0 items-center justify-between gap-2 px-1 py-1.5">
-        <div className="flex min-w-0 items-center gap-1">
+    <div data-project-row role="group" aria-label="Session location" className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 px-0.5">
+        <div className="flex min-w-0 flex-auto flex-wrap items-center gap-x-1">
           <Popover.Root open={open} onOpenChange={setOpen}>
             {/* board ticket 815: the chip's tooltip and description, which keyboard focus opens */}
             <Tip content={tip && <span className="whitespace-pre-line">{tip}</span>} description={tip}>
               <Popover.Trigger aria-label={chosen ? `Project ${label}` : CHOOSE_PROJECT} className={`${CHIP} ${chosen ? 'text-fg' : ''}`}>
-                {/* the status dot: ready to run where the chip says, or waiting for a project (Codex's size-2 badge, app-initial:453119-453146) */}
-                <span aria-hidden className={`size-2 shrink-0 rounded-full ${chosen ? 'bg-success' : 'bg-fg-faint'}`} />
+                <FolderIcon className="size-4" />
                 <span className="truncate">{chosen ? label : CHOOSE_PROJECT}</span>
-                <span aria-hidden className="shrink-0 text-fg-faint">⌄</span>
+                <ChevronDownIcon className="size-3.5 text-fg-muted" />
               </Popover.Trigger>
             </Tip>
             <Popover.Portal>
@@ -317,13 +318,14 @@ export function ProjectRow({ binding, directories = [], appSessionId }: { bindin
           </Popover.Root>
           {appSessionId !== undefined && <MachineMenu appSessionId={appSessionId} projectId={binding.projectId} projectKey={projectKey} disabled={binding.disabled} />}
           {binding.branch !== null && there === null && (
-            <span aria-label={`Branch ${binding.branch}`} title={binding.branch} className="max-w-40 truncate font-mono text-ui-sm text-fg-muted">
-              ⎇ {binding.branch}
+            <span aria-label={`Branch ${binding.branch}`} title={binding.branch} className="inline-flex h-7.5 min-w-0 max-w-48 items-center gap-1.5 px-2 text-ui-sm text-fg-muted">
+              <BranchIcon className="size-4" />
+              <span className="truncate">{binding.branch}</span>
             </span>
           )}
         </div>
         {binding.worktree !== null && there === null && (
-          <label ref={worktreeLabel} className="relative flex shrink-0 items-center gap-2 pe-2 text-ui-sm text-fg-muted select-none">
+          <label ref={worktreeLabel} className="relative ml-auto flex h-7.5 shrink-0 items-center gap-2 pe-2 text-ui-sm text-fg-muted select-none">
             Worktree
             {/* board ticket 815: greyed by the gate, the box keeps Tab and says why; else its helper sentence */}
             <Tip content={binding.disabled ?? WORKTREE_HINT} description={binding.disabled ?? WORKTREE_HINT} pointedWithin={worktreeLabel} {...unavailableClickProps(binding.disabled)}>

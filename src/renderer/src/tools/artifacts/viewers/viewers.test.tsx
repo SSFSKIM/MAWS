@@ -24,13 +24,15 @@ import { openCard, useCommentCard } from '../../../side/card/store';
 import { useSessions } from '../../../stores/sessions';
 import { useLayout } from '../../../stores/layout'; // UX wave U6b-4b
 import { allTabs } from '../../../stores/layout-model';
-import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
+import { EMPTY_STRIP, LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
 import { deferred, installFakeMain, ok } from '../../../test-support/code';
 import { registerCommentComposer, type CommentContext } from '../../code/anchor/anchor';
 import { useViewer } from '../../code/viewer/viewer-store';
 import { byteViewer, type ByteViewerState } from './ByteViewer';
 import { resetArtifactConsole } from './console';
 import { requestArtifactOpen, resetOpenRequests } from './requests';
+import { showing } from '../../../test-support/spaces';
+import { HOME, stripOfSpace, type SpaceKey } from '../../../stores/spaces';
 
 // The frame the viewer last handed its card host, so a case can call what a card thread's artifact row calls
 // (`showVersion`); the host itself is the real one.
@@ -242,7 +244,7 @@ describe('the HTML viewer', () => {
   // whole-branch review: a revision asked for is exported as that version even while it is the latest, so a publish
   // between the read and the export never exports the newer one; only the latest followed exports live
   it('exports a revision asked for by its version id though it is the latest, and the followed latest live', async () => {
-    requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, 'panel');
+    requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, SCOPE);
     const first = mount('html');
     await waitFor(() => expect(header().exports?.find((e) => e.label === 'PDF')?.disabled).toBe(false));
     act(() => header().exports!.find((e) => e.label === 'PDF')!.onSelect());
@@ -308,7 +310,7 @@ describe('a version asked for from outside', () => {
   });
 
   it('shows the n-th version by revision when it mounts, never revision n, and takes the request once', async () => {
-    requestArtifactOpen(ID, TEST_MACHINE, { version: 2 }, 'panel');
+    requestArtifactOpen(ID, TEST_MACHINE, { version: 2 }, SCOPE);
     mount('html');
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html')));
     expect(main.callsOf('library.content')).not.toContainEqual({ artifactId: ID, revision: 2 });
@@ -320,13 +322,13 @@ describe('a version asked for from outside', () => {
   it('moves a viewer already showing the artifact, follows the latest for the last place, and leaves another surface’s or artifact’s alone', async () => {
     mount('html');
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, 'main'));
-    act(() => void requestArtifactOpen('00000000-0000-4000-8000-0000000000ff', TEST_MACHINE, { version: 1 }, 'panel'));
+    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, { surface: 'panel', tabId: 'artifacts:another' }));
+    act(() => void requestArtifactOpen('00000000-0000-4000-8000-0000000000ff', TEST_MACHINE, { version: 1 }, SCOPE));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html'));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, 'panel'));
+    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, SCOPE));
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(4, 'index.html')));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { version: 3 }, 'panel'));
+    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { version: 3 }, SCOPE));
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
     expect(document.querySelector('[data-artifact-viewer]')?.getAttribute('data-version')).toBe('3');
   });
@@ -335,7 +337,7 @@ describe('a version asked for from outside', () => {
   it('shows X12’s version n of an imported page where the history before it thinned', async () => {
     versions = [{ ...version(1, 4), kind: 'import', label: 'v1' }, { ...version(3, 14), kind: 'import', label: 'v3' }, version(4, 20)]; // v2 gone
     names = { 4: 'index.html', 14: 'index.html', 20: 'index.html' };
-    requestArtifactOpen(ID, TEST_MACHINE, { version: 3 }, 'panel');
+    requestArtifactOpen(ID, TEST_MACHINE, { version: 3 }, SCOPE);
     mount('html');
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
   });
@@ -343,26 +345,26 @@ describe('a version asked for from outside', () => {
   // M6b fix wave 2: a row of a call whose answer named its revision opens that revision, wherever thinning moved its
   // place; a revision thinning dropped is stood for by the next kept version
   it('shows the version that captured a revision, the next kept one when thinning dropped it', async () => {
-    requestArtifactOpen(ID, TEST_MACHINE, { revision: 4 }, 'panel');
+    requestArtifactOpen(ID, TEST_MACHINE, { revision: 4 }, SCOPE);
     mount('html');
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(4, 'index.html')));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 5 }, 'panel')); // revision 5's version thinned: 9 kept after it
+    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 5 }, SCOPE)); // revision 5's version thinned: 9 kept after it
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html')));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 14 }, 'panel'));
+    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 14 }, SCOPE));
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
   });
 
   // P4-B4: a link's `#v<id>` (a location's version) names a retained version by its id, over the version the open asked
   // (a link asks the latest); an id the page does not retain shows the latest; a location without one, the version asked
   it('shows the retained version a link names by its id, the latest for an id not retained', async () => {
-    requestArtifactOpen(ID, TEST_MACHINE, 'latest', 'panel', { version: 1 }); // version 1 captured revision 4
+    requestArtifactOpen(ID, TEST_MACHINE, 'latest', SCOPE, { version: 1 }); // version 1 captured revision 4
     mount('html');
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(4, 'index.html')));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, 'panel', { version: 42 })); // not retained: the latest
+    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, SCOPE, { version: 42 })); // not retained: the latest
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, 'panel', { block: 'b1' })); // no version in the place
+    act(() => void requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, SCOPE, { block: 'b1' })); // no version in the place
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html')));
-    act(() => void requestArtifactOpen(ID, TEST_MACHINE, 'latest', 'panel', { version: 3 })); // the latest now, kept by its revision
+    act(() => void requestArtifactOpen(ID, TEST_MACHINE, 'latest', SCOPE, { version: 3 })); // the latest now, kept by its revision
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
   });
 
@@ -370,7 +372,7 @@ describe('a version asked for from outside', () => {
   // versions read: a version before it thinned away, a Reload and a refresh of the row still show that revision; the
   // picker's own choice is an identity too
   it('keeps showing a revision asked for after an earlier version thins, across a Reload and a refresh', async () => {
-    requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, 'panel');
+    requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, SCOPE);
     mount('html');
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html')));
     versions = [version(2, 9), version(3, 14)]; // revision 4's version thinned: 9 is now the first place
@@ -392,7 +394,7 @@ describe('a version asked for from outside', () => {
   // thread's artifact row meanwhile lands
   describe('while a publish reads the versions again', () => {
     async function shownAt9() {
-      requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, 'panel');
+      requestArtifactOpen(ID, TEST_MACHINE, { revision: 9 }, SCOPE);
       const mounted = mount('html');
       await waitFor(() => expect(main.callsOf('artifacts.versions')).toHaveLength(2)); // before the row is read, and after
       await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(9, 'index.html')));
@@ -477,7 +479,7 @@ describe('a version asked for from outside', () => {
   it('takes a request after a slow versions read, and a later open asking for the latest supersedes an earlier one', async () => {
     const slow = deferred<ReturnType<typeof ok>>();
     versionsAnswer = () => slow.promise;
-    requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, 'panel');
+    requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, SCOPE);
     mount('html');
     await new Promise((resolve) => setTimeout(resolve, 30));
     const later = Date.now() + 60_000; // the read answers a minute later
@@ -487,8 +489,8 @@ describe('a version asked for from outside', () => {
     clock.mockRestore();
     cleanup();
     versionsAnswer = null;
-    requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, 'panel');
-    requestArtifactOpen(ID, TEST_MACHINE, 'latest', 'panel'); // the next open, naming no version
+    requestArtifactOpen(ID, TEST_MACHINE, { version: 1 }, SCOPE);
+    requestArtifactOpen(ID, TEST_MACHINE, 'latest', SCOPE); // the next open, naming no version
     mount('html');
     await waitFor(() => expect(frame('html')?.getAttribute('src')).toBe(frameSrc(14, 'index.html')));
   });
@@ -642,22 +644,23 @@ describe('the File viewer', () => {
   it('leaves a relative link in a Markdown file’s view relative, under the session that made it and with none (N2.7)', async () => {
     names = { 9: 'notes.md' };
     served = { content: '[setup](setup.md)', mime: 'text/markdown' };
-    const opened = () => allTabs(useLayout.getState().main).filter((tab) => tab.kind === 'file');
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, hydrated: true });
+    const opened = (space: SpaceKey = HOME) => allTabs(stripOfSpace(useLayout.getState(), space) ?? EMPTY_STRIP).filter((tab) => tab.kind === 'file');
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), hydrated: true });
     mount('file');
     const chip = await screen.findByRole('button', { description: 'setup.md' }); // ticket 815: a path link's path is its tip
     act(() => void fireEvent.click(chip, { metaKey: true }));
-    expect(opened()).toEqual([expect.objectContaining({ path: 'setup.md', appSessionId: PAGE_P })]); // not /store/9/setup.md, nor /repo/setup.md
+    expect(opened(), 'the file is its session’s (session tabs, Binding 6)').toEqual([]);
+    expect(opened(PAGE_P)).toEqual([expect.objectContaining({ path: 'setup.md', appSessionId: PAGE_P })]); // not /store/9/setup.md, nor /repo/setup.md
     cleanup();
     useViewer.getState().reset();
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
     row = rowOf('file', { title: 'notes', sessions: [] });
     useSessions.setState({ records: new Map() });
     mount('file');
     const alone = await screen.findByRole('button', { description: 'setup.md' });
     act(() => void fireEvent.click(alone, { metaKey: true }));
     expect(opened()).toEqual([expect.objectContaining({ path: 'setup.md', appSessionId: null })]);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) });
   });
 
   it('has no Comment, and its Export menu saves a copy', async () => {

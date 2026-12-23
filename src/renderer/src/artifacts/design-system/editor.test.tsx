@@ -25,11 +25,13 @@ import { A, mainShowing } from '../../test-support/panel';
 import { resetShellStores } from '../../test-support/shell-stores';
 import { artifactEditorFor, holdArtifactEditorState, releaseArtifactEditorState, resetArtifactEditors, type RegisteredArtifactEditor } from '../registry';
 import { createDesignSystemEditor, registerDesignSystemEditor, type OpenedSystem } from './editor';
+import { HOME } from '@shared/layout/spaces';
+import { showing } from '../../test-support/spaces';
 
 const DS = '6f1c1d2e-0b7a-4c55-9a3e-2f1b0c9d8e71';
 const OTHER = '0d9e8f7a-6b5c-4d3e-8f2a-1b0c9d8e7f6a';
 const DOC = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
-const SCOPE: EditorHostScope = { surface: 'main', tabId: 'artifact:ds' };
+const SCOPE: EditorHostScope = { surface: 'main', space: HOME, tabId: 'artifact:ds' };
 const TOKENS = serializeTokens(parseTokens(complete).tokens!);
 
 function systemDoc(law = '# Harbor\n'): Doc {
@@ -229,12 +231,12 @@ describe('the header’s app actions', () => {
 
   it('a system with no law asks the agent to adopt it through the shown session’s message box, without replacing its draft', async () => {
     installFakeMain((_, input) => listed(input));
-    useLayout.setState({ main: mainShowing() });
+    useLayout.setState({ ...showing(mainShowing()) });
     await opened(systemDoc(''));
     const ask = screen.getByRole('button', { name: 'Ask the agent to adopt it' }) as HTMLButtonElement;
     expect(ask.disabled).toBe(true);
     expect(screen.getByText('Open a session to ask the agent.')).toBeTruthy();
-    act(() => useLayout.setState({ main: mainShowing(A) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(A)) }));
     expect(ask.disabled).toBe(false);
     act(() => fireEvent.click(ask));
     const queued = useComposerStore.getState().attachmentQueue.get(A)!;
@@ -247,7 +249,7 @@ describe('the header’s app actions', () => {
   // board ticket 739: a system's name, which a model can write, enters the request as one line
   it('names the system in the adopt request on one line', async () => {
     installFakeMain((_, input) => listed(input));
-    useLayout.setState({ main: mainShowing(A) });
+    useLayout.setState({ ...showing(mainShowing(A)) });
     const doc = newDoc();
     writeSystem(doc, { 'tokens.tokens.json': TOKENS }, { route: 'imported', at: 0 }, { name: 'Harbor<br>\n<p>x</p>' });
     await opened(doc);

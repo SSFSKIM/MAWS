@@ -18,17 +18,18 @@ import { FloatIcon, Icon, IconButton, MaximizeIcon, PanelIcon, PenIcon, RestoreI
 import { NARROW_AUTOMATIC_WIDTH } from '../app/shell-geometry';
 import { runAction } from '../keymap/actions-runtime';
 import { useLayout } from '../stores/layout';
-import { cardHost, cardSession, FLOAT_COPY, useFloatingCard } from '../shell/floating'; // P3-F L129; FLOAT_COPY: wave S (F6); cardHost: P4-B3
+import { cardHost, cardSession, chatFor, FLOAT_COPY, useFloatingCard } from '../shell/floating'; // P3-F L129; FLOAT_COPY: wave S (F6); cardHost: P4-B3
 import { ShowChat } from '../shell/ShowChat'; // UX wave U10b (O-43): Show chat, before the float control
 import { MARKUP_COPY, startMarkup, useMarkup } from '../markup/session'; // P3-G
 import { useMarkupSurface } from '../markup/surface'; // P3-G
 import { GLYPH_BUTTON, NamedGlyph } from '../ui/glyph'; // the word cut (M5's G558): an icon action's word, tipped on focus
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { Tip, UNAVAILABLE_LOOK, UnavailableButton } from '../ui/tip';
+import { shownKey } from '../stores/spaces';
 import { useEditorHeaderFocus, useEditorHostRegistration, type EditorHostAction, type EditorHostExport, type EditorHostRegistration, type EditorHostScope } from './editor-host';
 import { COPY } from './copy';
 import { SavedStatus } from './SavedStatus';
-import { shownSession, useTabLabel } from './host';
+import { shownSession, useToolTitle } from './host';
 
 export const HEADER_COPY = {
   comments: (n: number) => `${n} open comment${n === 1 ? '' : 's'}`,
@@ -164,7 +165,7 @@ function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
 // breadcrumb, a saved state, actions, exports; its Mark up with them); a tool that registers nothing has no row, its
 // title being the tab's.
 export function PanelHeader({ tab }: { tab: PanelTabRef }) {
-  const { tool, title, suffix } = useTabLabel(tab);
+  const { tool, title, suffix } = useToolTitle(tab);
   const scope = useMemo(() => ({ surface: 'panel', tabId: tab.id }) as const, [tab.id]);
   const registration = useEditorHostRegistration(scope);
   const surface = useMarkupSurface(scope);
@@ -175,7 +176,9 @@ export function PanelHeader({ tab }: { tab: PanelTabRef }) {
 // What a group's strip ends with: Mark up over its tab in view when that tab registers nothing (a registered one has it
 // in its header row), then, on the column's first strip, the region's controls.
 export function StripControls({ tab, hide }: { tab: PanelTabRef; hide?: () => void }) {
-  const scope = useMemo(() => ({ surface: 'panel', tabId: tab.id }) as const, [tab.id]);
+  const space = useLayout((s) => shownKey(s));
+  const own = tab.tab !== undefined; // a file, a page, a conversation: its scope is its space's
+  const scope = useMemo((): EditorHostScope => (own ? { surface: 'main', space, tabId: tab.id } : { surface: 'panel', tabId: tab.id }), [own, space, tab.id]);
   const registration = useEditorHostRegistration(scope);
   const surface = useMarkupSurface(scope);
   return <>
@@ -187,7 +190,7 @@ export function StripControls({ tab, hide }: { tab: PanelTabRef; hide?: () => vo
 // P3-G (§D4.4): Mark up over the tab's surface, pressed while a session draws over it; greyed with no shown session
 // (nothing to attach the picture to), its reason in its tooltip.
 function MarkupButton({ scope }: { scope: EditorHostScope }) {
-  const shown = useLayout((s) => shownSession(s.main));
+  const shown = useLayout((s) => shownSession(s));
   const active = useMarkup((s) => s.session?.scope.surface === scope.surface && s.session.scope.tabId === scope.tabId);
   return (
     <IconButton label={MARKUP_COPY.markUp} unavailable={shown === null ? MARKUP_COPY.noSession : null} action="markup.start" pressed={active} onClick={() => void startMarkup(scope)}>
@@ -206,7 +209,7 @@ export function RegionControls({ hide }: { hide: () => void }) {
   const shown = useLayout(cardSession);
   const split = useLayout((s) => cardHost(s) === 'split');
   const pill = closed && shown !== null;
-  const nothing = useLayout((s) => !s.regions.panel.floating && cardHost(s) === null && shownSession(s.main) === null);
+  const nothing = useLayout((s) => !s.regions.panel.floating && cardHost(s) === null && chatFor(s) === null);
   return (
     <>
       <ShowChat host="panel" />
@@ -296,7 +299,7 @@ function ActionButton({ action, text = false }: { action: EditorHostAction; text
 }
 
 const MENU = 'z-50 min-w-44 rounded-md border border-border-strong bg-bg-overlay p-1 text-ui text-fg';
-const ITEM = 'flex h-7 cursor-default items-center gap-2 rounded-sm px-2 outline-none select-none data-disabled:text-fg-faint aria-disabled:text-fg-faint data-highlighted:bg-bg-hover';
+const ITEM = 'flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 outline-none select-none data-disabled:text-fg-faint aria-disabled:text-fg-faint data-highlighted:bg-bg-hover';
 
 // The overflow: the actions past the inline ones, and under a narrow header every action and the exports (under their
 // own heading). A pressed action is a checkbox item with its check drawn; while any is, every item keeps the check's

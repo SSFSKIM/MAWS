@@ -8,6 +8,7 @@ import { COPY_BEHIND_MS, copyBehind, type PressStanding } from './host';
 function drawn(standing: PressStanding): string {
   switch (standing.state) {
     case 'unknown':
+    case 'lost':
     case 'waiting':
     case 'handed':
       return standing.state;
@@ -35,13 +36,14 @@ describe('PressStanding', () => {
     const at = '2026-12-05T10:00:00.000Z';
     const standings: PressStanding[] = [
       { state: 'unknown' },
+      { state: 'lost' },
       { state: 'waiting' },
       { state: 'handed' },
       { key: 'p1', state: 'answered', at, end: 'cancelled' },
       { key: 'p1', state: 'answered', at, refusal: 'read-only' },
       { key: 'p1', state: 'answered', at, receipt: { ok: true }, verdicts: { l1: { verdict: 'applied' } } },
     ];
-    expect(standings.map(drawn)).toEqual(['unknown', 'waiting', 'handed', 'end cancelled', 'refusal read-only', 'receipt 1']);
+    expect(standings.map(drawn)).toEqual(['unknown', 'lost', 'waiting', 'handed', 'end cancelled', 'refusal read-only', 'receipt 1']);
   });
 });
 
@@ -63,5 +65,11 @@ describe('copyBehind (S9)', () => {
   it('reads the machine’s last call and never the copy’s own time: a list an hour old from a Mac heard a minute ago is not behind', () => {
     const copy = { listed: ago(60 * 60_000), heard: ago(60_000) };
     expect(copyBehind(copy, now)).toBe(false);
+  });
+
+  it('goes by the surface’s own link to the machine where it has one, whatever the last call says (H8)', () => {
+    expect(copyBehind({ heard: ago(60 * 60_000), reachable: true }, now), 'awake, with nothing to say for an hour').toBe(false);
+    expect(copyBehind({ heard: ago(1_000), reachable: { since: ago(60_000) } }, now)).toBe(true);
+    expect(copyBehind({ heard: ago(1_000), reachable: { since: null } }, now)).toBe(true);
   });
 });

@@ -13,7 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { ASK_SHEET_TOOL_ID } from '@shared/maws/panes';
 import type { AskAnswer, AskQuestion } from '@shared/maws/tools';
 import { workingFolder } from '@shared/sessions/working-folder';
-import { Icon } from '../../../app/IconButton';
+import { Mark } from '../../../ui/Mark';
 import { ipc } from '../../../ipc/client';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { CardButton } from '../../../request-card/controls';
@@ -30,6 +30,7 @@ import { WaitingWords } from '../../../ui/spinner';
 import { UnavailableButton } from '../../../ui/tip';
 import { DetailedLine } from './detail';
 import { askSheet, chooseOption, dismissAsk, editDraft, ensureLoaded, loadAsks, retryAsk, selectAsk, shownAsk, submitAsk, type AskSheetState as SheetStore, type SheetAsk } from './store';
+import { OwnPart } from '../../../ui/own-look'; // mod client repair, U6
 
 export interface AskSheetState {
   appSessionId: AppSessionId | null;
@@ -42,10 +43,10 @@ function apply(appSessionId: AppSessionId | null, params: AskSheetParams | undef
 
 function QuestionsIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M6.4 6.4a1.7 1.7 0 1 1 2.3 1.6c-.45.2-.7.55-.7 1v.3M8 11.1v.01" />
-    </Icon>
+    <Mark className={className}>
+      <circle cx="10" cy="10" r="7.8" />
+      <path d="M7.65 7.8a2.4 2.4 0 1 1 3.65 2.08c-.9.53-1.3.95-1.3 1.77M10 14.3h.01" strokeWidth="1.9" />
+    </Mark>
   );
 }
 
@@ -220,7 +221,7 @@ function Sheet({ appSessionId, ctx }: { appSessionId: AppSessionId; ctx: PanelTo
   }
 
   return (
-    <div className={SCROLL} data-ask-sheet="" data-ask-id={shown.kind === 'rest' ? undefined : shown.ask.askId}>
+    <OwnPart className={SCROLL} data-ask-sheet="" data-ask-id={shown.kind === 'rest' ? undefined : shown.ask.askId}>
       {state.notice !== null && (
         <p role="status" className="m-0 border-b border-border px-4 py-2 text-ui-sm text-fg-muted">
           {state.notice}
@@ -237,7 +238,7 @@ function Sheet({ appSessionId, ctx }: { appSessionId: AppSessionId; ctx: PanelTo
       )}
       <Switcher appSessionId={appSessionId} asks={held} shown={shown.kind === 'live' ? shown.ask.askId : null} />
       {body}
-    </div>
+    </OwnPart>
   );
 }
 

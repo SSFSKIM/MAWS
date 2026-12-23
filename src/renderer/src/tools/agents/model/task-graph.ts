@@ -62,6 +62,10 @@ export interface TaskNode {
   // UX wave U8d, card C1: what an `exited` status DX4 laid rests on (`withStatuses`, lane-a/agents/task-feed.ts); absent on
   // every other node, and on an exit this app's own reads gave
   evidence?: StatusEvidence;
+  // An agent whose turn is over while work it started goes on, which starts it again when that ends: `running`, and what
+  // it waits on, by name (empty where that is not known). Laid over what the reads gave, as DX4's statuses are
+  // (`withWaiting`, and `withStatuses`); absent on every other node.
+  waitsOn?: string;
 }
 
 // order: first seen. byToolUse: every tool-use id that started a task (a resumed agent keeps both of its own). issuer:
@@ -422,11 +426,9 @@ function snapshotInto(draft: Draft, tasks: EngineSessionStatus['backgroundTasks'
     const kind = kindOf(t.taskType);
     const starter = kind === 'agent' ? null : (t.parentTaskId ?? null);
     const current = draft.get(t.taskId);
-    if (current) {
-      if (current.parentTaskId === null && starter !== null && current.kind !== 'agent') draft.patch(t.taskId, { parentTaskId: starter });
-      continue;
-    }
-    draft.put({ ...blankNode(t.taskId, kind, 'running'), taskType: t.taskType, description: t.description || t.taskId, parentTaskId: starter, provenance: { wire: false, disk: false, snapshot: true } });
+    if (!current) draft.put({ ...blankNode(t.taskId, kind, 'running'), taskType: t.taskType, description: t.description || t.taskId, parentTaskId: starter, provenance: { wire: false, disk: false, snapshot: true } });
+    else if (current.parentTaskId === null && starter !== null && current.kind !== 'agent') draft.patch(t.taskId, { parentTaskId: starter });
+    if (kind === 'agent' && t.parentTaskId !== undefined && draft.get(t.taskId)!.agent?.parentAgentId === null) draft.patch(t.taskId, { agent: { parentAgentId: t.parentTaskId as string as AgentId } });
   }
 }
 
@@ -436,6 +438,25 @@ function snapshotInto(draft: Draft, tasks: EngineSessionStatus['backgroundTasks'
 export function applySnapshot(graph: TaskGraph, tasks: EngineSessionStatus['backgroundTasks']): TaskGraph {
   const draft = new Draft(graph);
   snapshotInto(draft, tasks);
+  return draft.result();
+}
+
+/**
+ * The graph with the agents the status lists as waiting running again, each with what it waits on: its events say that it
+ * completed. One that failed or was stopped is over, whatever a list a moment older says.
+ */
+export function withWaiting(graph: TaskGraph, listed: EngineSessionStatus['backgroundTasks']): TaskGraph {
+  const draft = new Draft(graph);
+  const agents = listed.flatMap((t) => (t.waiting === true ? [t.taskId] : []));
+  const waits = agents.filter((id) => {
+    const node = graph.tasks.get(id);
+    return node?.kind === 'agent' && node.status !== 'failed' && node.status !== 'stopped';
+  });
+  for (const id of waits) draft.patch(id, { status: 'running', endedAt: null, waitsOn: '' });
+  for (const id of waits) {
+    const under = draft.nodes().filter((n) => n.status === 'running' && (n.kind === 'agent' ? n.agent?.parentAgentId : n.parentTaskId) === (id as string));
+    draft.patch(id, { waitsOn: under.map(rowTitle).join(', ') });
+  }
   return draft.result();
 }
 
@@ -579,10 +600,12 @@ export interface AgentRow {
 
 // A row's title and second line, one rule for the lists, the drill-in and the summaries (controller, 2026-09-29, M1 task
 // 2's open item 13): the title is the sidecar's real name, else the dispatch description; the second line is the latest
-// summary, else the current activity, else the description when the title is a name, else `Working`.
+// summary, else the current activity, else the description when the title is a name, else `Working`; of an agent that
+// waits on work of its own, that.
 const present = (text: string | null | undefined) => (text ? text : null);
 export const rowTitle = (node: TaskNode): string => present(node.agent?.name) ?? node.description;
 export function rowSecondLine(node: TaskNode): string {
+  if (node.waitsOn !== undefined) return SUBAGENTS_COPY.waits(node.waitsOn); // its last words are of the turn that is over
   return outcomeSummary(node) ?? present(node.activity) ?? (present(node.agent?.name) ? node.description : null) ?? SUBAGENTS_COPY.working;
 }
 

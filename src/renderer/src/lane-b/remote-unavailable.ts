@@ -27,7 +27,7 @@ import { isAddress, machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
 import { REMOTE_ACTION_COMMAND, type SessionActionId } from '../app/session-actions';
 import { heardNotOffered, notOfferedRefusals, REMOTE_SURFACE_WORDS, useNotOfferedRefusals } from '../artifacts/remote-surfaces';
-import { isWorking } from '../sessions/listed-state';
+import { isMidTurn } from '../sessions/listed-state';
 import { useSessions } from '../stores/sessions';
 import { useIsOverRl2 } from './remote-session';
 import { remoteStandingOf, useRemoteStanding } from './remote-standing';
@@ -86,7 +86,7 @@ export function useForkUnavailable(appSessionId: AppSessionId | null): string | 
   const id = appSessionId ?? NONE;
   const words = useRemoteUnavailable(appSessionId, 'session.fork');
   const remote = useIsOverRl2(id);
-  const working = useSessions((s) => isWorking(s.digests.get(id), s.listed.get(id)));
+  const working = useSessions((s) => isMidTurn(s.digests.get(id), s.listed.get(id)));
   if (!remote) return null;
   return words ?? (working ? TURN_RUNS : null);
 }

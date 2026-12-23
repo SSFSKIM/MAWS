@@ -28,10 +28,11 @@ import { liveBody, SCROLL_SETTLE_MS } from './view-carry';
 import { requestArtifactOpen, resetOpenRequests } from '../artifacts/viewers/requests'; // P4-B4
 import { activeThread, pinnedThread } from '@artifacts/document/editor/comments/plugins';
 import { installResizeObserver } from '../../test-support/resize';
+import { HOME } from '@shared/layout/spaces';
 
 const A = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
 const panel: EditorHostScope = { surface: 'panel', tabId: 'panel-tab-1' };
-const main: EditorHostScope = { surface: 'main', tabId: `artifact:${TEST_MACHINE}:${A}` };
+const main: EditorHostScope = { surface: 'main', space: HOME, tabId: `artifact:${TEST_MACHINE}:${A}` };
 
 let memory: MemoryDocumentHost;
 let off = () => {};
@@ -352,7 +353,7 @@ describe('a document moved between the panel and a main tab comes back where the
       editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at, at + 9)));
     });
     const target = move(panel, main, source, 40);
-    act(() => void requestArtifactOpen(A, TEST_MACHINE, 'latest', 'main', { block: asked }));
+    act(() => void requestArtifactOpen(A, TEST_MACHINE, 'latest', main, { block: asked }));
     const moved = await ready();
     await settle();
     await act(() => new Promise((resolve) => setTimeout(resolve, 60)));

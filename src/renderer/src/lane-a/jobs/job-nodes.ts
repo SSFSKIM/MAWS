@@ -4,11 +4,12 @@
 // graph). A job is always a background one, and its status DX4's, never `unknown`. Its `startedAt` and `endedAt` are the
 // rows' times, so the row's elapsed and its `<status> <ago>` read as MAWS's do.
 import type { TaskId, ToolUseId } from '@shared/graph/ids';
+import type { AgentJob } from '@shared/lane-a/agents';
 import type { Job } from 'desk-hub/protocol';
 import { emptyGraph, monitors, shells, type TaskGraph, type TaskNode } from '../../tools/agents/model/task-graph';
 
 /** One job as MAWS's task node: a shell is a `local_bash` task, a monitor a `monitor` one. */
-export function taskNodeOf(job: Job): TaskNode {
+export function taskNodeOf(job: AgentJob): TaskNode {
   return {
     taskId: job.taskId as TaskId,
     kind: job.kind,
@@ -27,7 +28,7 @@ export function taskNodeOf(job: Job): TaskNode {
     reason: null,
     outputFile: job.outputFile,
     isBackground: true,
-    parentTaskId: null, // DX4's jobs name no starter (the UX wave's U8b, M5 decision 1)
+    parentTaskId: (job.agentId ?? null) as TaskId | null, // DX4's jobs name no starter (the UX wave's U8b, M5 decision 1); this Mac's name the agent that waits on one
     agent: null,
     workflow: null,
     provenance: { wire: false, disk: false, snapshot: false },

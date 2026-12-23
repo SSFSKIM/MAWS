@@ -10,6 +10,7 @@ import { status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { useSessions } from '../stores/sessions';
 import { invalidateSession, resetSurfaceRegistry } from './registry';
+import { connectEngineSurface } from './site';
 import { SurfaceSite } from './SurfaceSite';
 import { TEST_MACHINE } from '../../../../test/support/machine';
 
@@ -190,4 +191,23 @@ it('reports keyed content-space row bounds on layout and subsequent render asks'
   expect(fake.invoked('session.ui.scroll').at(-1)).toMatchObject({ keyed: [{ plugin: 'mod', key: 'target', top: 7, bottom: 9 }] });
   await act(async () => invalidateSession(ID));
   expect(fake.invoked('session.ui.render').at(-1)).toMatchObject({ contentRows: 20, keyed: [{ plugin: 'mod', key: 'target', top: 7, bottom: 9 }] });
+});
+
+// Mod client repair, U3: the site outlives the engine, so the next one has to be told what this one was
+it('tells a resting session’s engine nothing, and the next one the layout as it stands', async () => {
+  const disconnect = connectEngineSurface(fake.client);
+  const { grow, person } = await mount();
+  resize();
+  expect(scrolls()).toHaveLength(1);
+  act(() => useSessions.getState().applyStatus({ appSessionId: ID, status: status(ID, { process: 'exited' }) }, TEST_MACHINE));
+  grow(30);
+  resize();
+  await person(3);
+  await settle();
+  expect(scrolls()).toHaveLength(1);
+  act(() => useSessions.getState().applyStatus({ appSessionId: ID, status: { ...status(ID), uiSurface: { clientId: 'maws-main' } } }, TEST_MACHINE));
+  await settle();
+  resize();
+  expect(scrolls().slice(1)).toEqual([{ offset: 3, by: 0, bodyRows: 4, contentRows: 30 }]);
+  disconnect();
 });

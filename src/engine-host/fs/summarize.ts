@@ -395,7 +395,7 @@ function firstString(records: TranscriptRecord[], field: string): string | null 
 // envelope's opening sentence, the rest of the line being the envelope cut near 200 characters (`flatPersonsWords`).
 function firstLastPrompt(records: TranscriptRecord[]): string | null {
   for (const record of records) {
-    if (record.type !== 'last-prompt' || typeof record.lastPrompt !== 'string') continue;
+    if (record.type !== 'last-prompt' || typeof record.lastPrompt !== 'string' || isNoContent(record.lastPrompt)) continue;
     const words = flatPersonsWords(record.lastPrompt);
     if (words !== null) return words;
   }

@@ -8,6 +8,7 @@ import { GROWTH_BYTES, idleCollector } from '@shared/host/idle-collect';
 import { PROFILE_VARIABLE, writeScratchShellHome } from '../../test/support/shell-home';
 import { terminalEnvironment } from './env';
 import { runProbe } from './foreground';
+import { CHECKPOINT_LAG_BYTES } from '@shared/terminal/output-window';
 import { HIGH_WATERMARK, LOW_WATERMARK } from './flow';
 import { createPtyTable, RING_BYTES, type PtyTable } from './table';
 
@@ -225,6 +226,22 @@ describe('pty host checkpoint and replay window', () => {
     expect(h.table.inspect(ptyId).flow).toMatchObject({ mode: 'flowing', acked: flow.total }); // attach resumed it
   });
 
+  it('still reaches a checkpoint the renderer let fall CHECKPOINT_LAG_BYTES behind, after the pty has filled its allowance unacknowledged', async () => {
+    const h = harness();
+    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'yes | head -c 5000000'] }));
+    h.ackers.add(ptyId);
+    await h.until(() => h.table.inspect(ptyId).flow.acked > 1024 * 1024, WAIT_MS, 'a mebibyte acknowledged');
+    h.ackers.delete(ptyId); // the page goes: nothing more is acknowledged
+    await h.until(() => h.table.inspect(ptyId).flow.mode === 'paused', WAIT_MS, 'paused');
+    await new Promise((r) => setTimeout(r, 200));
+    const { flow } = h.table.inspect(ptyId);
+    const behind = flow.acked - CHECKPOINT_LAG_BYTES;
+    h.table.checkpoint({ ptyId, offset: behind, state: 'BEHIND' });
+    const attach = h.table.attach({ ptyId });
+    expect(attach.replayFrom).toBe(behind); // exact
+    expect(attach.replay).toEqual(h.bytes(ptyId).subarray(behind));
+  });
+
   // P5 O2 M4: a remote viewer reads frames and the ring without taking the output credit from the reader that holds it
   it('an attach with credit: false answers the replay and leaves a paused pty paused, acked unchanged; a crediting attach then resumes it', async () => {
     const h = harness();
@@ -340,11 +357,26 @@ describe('pty host foreground detection', () => {
     await expect(h.table.foreground({ ptyId })).resolves.toEqual({ process: 'sleep', busy: true });
   });
 
+  it.skipIf(process.platform !== 'darwin')('is idle at a bare prompt, and not with a job behind it, which is not in the foreground', async () => {
+    const h = harness();
+    const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: [] }));
+    h.table.write({ ptyId, data: "printf 'MAWS_%s\\n' READY\r" });
+    await h.until(() => h.text(ptyId).includes('MAWS_READY'), WAIT_MS, 'the prompt');
+    await expect.poll(() => h.table.idle({ ptyId }), { timeout: WAIT_MS }).toEqual({ idle: true });
+    h.table.write({ ptyId, data: "sleep 1000 & printf 'MAWS_%s\\n' STARTED\r" });
+    await h.until(() => h.text(ptyId).includes('MAWS_STARTED'), WAIT_MS, 'the job');
+    await expect.poll(() => h.table.foreground({ ptyId }), { timeout: WAIT_MS }).toMatchObject({ busy: false });
+    await expect(h.table.idle({ ptyId })).resolves.toEqual({ idle: false });
+    h.table.write({ ptyId, data: 'kill %1; wait\r' });
+    await expect.poll(() => h.table.idle({ ptyId }), { timeout: WAIT_MS }).toEqual({ idle: true });
+  });
+
   it('reports nothing running for a dead pty', async () => {
     const h = harness();
     const { ptyId } = await h.table.spawn(spawnInput({ shell: '/bin/sh', args: ['-c', 'exit 0'] }));
     await h.exited(ptyId);
     await expect(h.table.foreground({ ptyId })).resolves.toEqual({ process: null, busy: false });
+    await expect(h.table.idle({ ptyId })).resolves.toEqual({ idle: true });
   });
 });
 
@@ -609,6 +641,7 @@ describe('pty host lifecycle', () => {
     expect(() => h.table.ack({ ptyId, offset: 0 })).toThrow('unknown pty');
     expect(() => h.table.attach({ ptyId })).toThrow('unknown pty');
     await expect(h.table.foreground({ ptyId })).rejects.toThrow('unknown pty');
+    await expect(h.table.idle({ ptyId })).rejects.toThrow('unknown pty');
   });
 
   it('writes keystrokes to an interactive shell and streams its output back as bytes', async () => {

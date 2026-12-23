@@ -29,7 +29,7 @@ const registry = vi.hoisted(() => {
   let infos: TerminalInfo[] = [];
   let host: HostState | null = { state: 'ready', pid: 1, restarts: 0, revision: 1 };
   let others = new Map<string, HostState>(); // P5 O7 M3: other machines' pty host states, by machine
-  const renderer = { getSelection: vi.fn(() => 'picked'), hasSelection: vi.fn(() => true), selectAll: vi.fn(), clear: vi.fn(), paste: vi.fn() };
+  const renderer = { getSelection: vi.fn(() => 'picked'), hasSelection: vi.fn(() => true), selectAll: vi.fn(), paste: vi.fn() };
   const publish = () => listeners.forEach((cb) => cb(infos, host));
   let next = 0;
   return {
@@ -94,8 +94,10 @@ const registry = vi.hoisted(() => {
       }),
       mount: vi.fn(),
       unmount: vi.fn(),
+      clear: vi.fn(),
       focus: vi.fn(),
       foreground: vi.fn(async () => ({ process: 'zsh', busy: false })),
+      idle: vi.fn(async () => true),
       close: vi.fn(async (id: string): Promise<void> => void id),
       respawn: vi.fn(async () => {}),
       release: vi.fn((id: string) => {
@@ -149,9 +151,9 @@ function newState(init: { session?: SessionRecord | null; params?: { cwd?: strin
   return terminalTool.createState({ appSessionId: A, session: init.session === undefined ? SESSION_A : init.session, instanceId: init.instanceId ?? 'terminal:1', params: init.params ?? {} });
 }
 
-// A tab restored from layout.json: X5 gives it no params and marks it restored.
-function restoredState(instanceId: string) {
-  return terminalTool.createState({ appSessionId: A, session: SESSION_A, instanceId, params: undefined as never, restored: true });
+// A tab restored from layout.json: X5 gives it what was stored for it and marks it restored.
+function restoredState(instanceId: string, stored?: unknown) {
+  return terminalTool.createState({ appSessionId: A, session: SESSION_A, instanceId, params: stored as never, restored: true });
 }
 
 const View = terminalTool.render;
@@ -161,6 +163,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // clearAllMocks keeps implementations a test replaced; every test starts from an idle shell and a close that works
   registry.terminals.foreground.mockImplementation(async () => ({ process: 'zsh', busy: false }));
+  registry.terminals.idle.mockImplementation(async () => true);
   // a close that works disposes the handle, as the registry's does
   registry.terminals.close.mockImplementation(async (id: string) => registry.remove(id));
 });
@@ -227,7 +230,40 @@ describe('terminal tool state', () => {
   });
 });
 
+describe('the folder a terminal starts again in', () => {
+  const stored = (id: string) => useLayout.getState().panelParams[id];
+
+  it('is the one its shell was started in, asked for or the session’s, and its command is not run again', () => {
+    newState({ session: SESSION_B, instanceId: 'terminal:2' });
+    expect(stored('terminal:2')).toEqual({ cwd: '/tmp/maws-harness/b' });
+    newState({ params: { cwd: '/elsewhere', command: 'claude --bg attach 1' } });
+    expect(stored('terminal:1')).toEqual({ cwd: '/elsewhere' });
+    registry.reset(); // both shells are gone, as after an archive or a restart
+    registry.terminals.open.mockClear();
+    restoredState('terminal:1', stored('terminal:1'));
+    expect(registry.terminals.open.mock.calls).toEqual([[{ appSessionId: A, label: 'terminal:1', cwd: '/elsewhere' }]]);
+  });
+
+  it('is a re-adopted shell’s own, and the session’s when nothing usable was stored', () => {
+    registry.terminals.open({ appSessionId: A, label: 'terminal:9', cwd: '/kept' });
+    restoredState('terminal:9');
+    expect(stored('terminal:9')).toEqual({ cwd: '/kept' });
+    registry.terminals.open.mockClear();
+    restoredState('terminal:3', { cwd: 7 });
+    expect(registry.terminals.open.mock.calls).toEqual([[{ appSessionId: A, label: 'terminal:3', cwd: SESSION_A.directory }]]);
+  });
+});
+
 describe('terminal tool close', () => {
+  it('asks alone what its close would ask, and ends nothing by it', async () => {
+    const state = newState();
+    await expect(terminalTool.mayClose!(state)).resolves.toBe(true);
+    registry.terminals.foreground.mockResolvedValueOnce({ process: 'sleep', busy: true });
+    await expect(terminalTool.mayClose!(state)).resolves.toBe(false);
+    expect(state.ui.getState()).toMatchObject({ confirmClose: true, process: 'sleep' });
+    expect(registry.terminals.close).not.toHaveBeenCalled();
+  });
+
   it('closes an idle terminal without asking, killing its shell before the tab goes', async () => {
     const state = newState();
     await expect(terminalTool.beforeClose(state)).resolves.toBe(true);
@@ -290,6 +326,33 @@ describe('terminal tool close', () => {
     terminalTool.dispose(failing);
     await vi.waitFor(() => expect(logged).toHaveBeenCalledOnce());
     logged.mockRestore();
+  });
+});
+
+// Session tabs, 2026-12-22: the space of an archived session keeps its tabs, not its idle shells.
+describe('a terminal of an archived session', () => {
+  const wanted = () => true;
+
+  it('ends its idle shell, and says so when its tab starts another', async () => {
+    const state = newState();
+    await expect(terminalTool.rest!(state, wanted)).resolves.toBe(true);
+    expect(registry.terminals.close).toHaveBeenCalledWith(state.terminalId);
+    terminalTool.dispose(state);
+    const back = restoredState('terminal:1');
+    expect(back.terminalId).toBe('t2');
+    render(<View state={back} ctx={context()} />);
+    expect(screen.getByText('Previous shell closed while the session was archived')).toBeTruthy();
+  });
+
+  it('is left running while anything runs there, a job behind an idle prompt too, while the host cannot say, and once the archive was taken back', async () => {
+    const state = newState();
+    registry.terminals.idle.mockResolvedValueOnce(false); // the foreground is the shell's, as the mock answers
+    await expect(terminalTool.rest!(state, wanted)).resolves.toBe(false);
+    registry.terminals.idle.mockRejectedValueOnce(new Error('pty.idle failed: unknown command'));
+    await expect(terminalTool.rest!(state, wanted)).resolves.toBe(false);
+    await expect(terminalTool.rest!(state, () => false)).resolves.toBe(false);
+    expect(registry.terminals.close).not.toHaveBeenCalled();
+    expect(state.ui.getState().confirmClose).toBe(false);
   });
 });
 
@@ -969,7 +1032,7 @@ describe('terminal view', () => {
     expect(registry.renderer.selectAll).toHaveBeenCalled();
     open();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Clear' }));
-    expect(registry.renderer.clear).toHaveBeenCalled();
+    expect(registry.terminals.clear).toHaveBeenCalledWith('t1'); // the registry's, which checkpoints what no replay would redo
     open();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Attach selection to chat' }));
     expect(screen.queryByRole('menu', { name: 'terminal' })).toBeNull();

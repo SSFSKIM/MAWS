@@ -28,7 +28,7 @@ import { menu, otherThemeColours } from './support/code-product';
 import { launchMaws, test, type MawsLaunch } from './support/launch';
 import { CHARTER } from './support/panel-support';
 import { buildScmScratch, CHECKS_PASSED, prepareScm, scmLaunchEnv, type ScmScratch } from './support/scm-scratch';
-import { sidebarOf, sidebarRow } from './support/sidebar';
+import { sidebarRow } from './support/sidebar';
 import { mainTab, openSurface, sessionCard, sessionCards, showSessionCards, surface, unfoldSessionCard } from './support/shell';
 
 test.skip(process.env.MAWS_SCM_E2E !== '1', 'the source control e2e runs under pnpm e2e:scm (MAWS_SCM_E2E=1)');
@@ -58,7 +58,7 @@ async function withScm(options: ScmOptions, body: (p: Scm) => Promise<void>): Pr
     options.setup?.(scratch);
     maws = await launchMaws({ env: scmLaunchEnv(scratch, gh), prepare: prepareScm(scratch, { trust: options.trust ?? true, gh }) });
     const { page } = maws;
-    await expect(sidebarOf(page).locator('[data-kind="project"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByTestId('sidebar-tree')).toBeVisible({ timeout: 10_000 });
     await (await sidebarRow(page, CHARTER)).click();
     await expect(mainTab(page, CHARTER)).toHaveAttribute('aria-selected', 'true');
     const p = { maws, page, scratch };

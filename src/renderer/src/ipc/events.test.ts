@@ -16,10 +16,10 @@ import { createClient } from './client';
 import { registerTabRetention } from '../keymap/actions-runtime';
 import { createAttentionStore, selectGreyedNeedsYou, selectNeedsYou } from '../stores/attention';
 import { createLayoutStore } from '../stores/layout';
-import { allTabs } from '../stores/layout-model';
+import { heldTabs } from '../stores/spaces';
 import { createMachinesStore, selectOffline } from '../stores/machines';
 import { createSessionsStore } from '../stores/sessions';
-import { connectShell, ONE_STRIP_NOTICE } from './events';
+import { ASK_AGAIN_MS, connectShell } from './events';
 import { queryClient } from './query';
 import { prStateKey, refreshPrState, scmStatusKey } from '../tools/scm/queries';
 import { useNotices } from '../stores/notices';
@@ -42,8 +42,10 @@ const SAVED_TABS = { version: 1, ...EMPTY_TAB_SET, panes: [{ tabs: [{ id: 'sessi
 
 const newStores = () => ({ sessions: createSessionsStore(), attention: createAttentionStore(), layout: createLayoutStore(), machines: createMachinesStore() });
 
-function setup(batchMs = 0, { machines = [LOCAL_ENTRY], tabs = SAVED_TABS }: { machines?: MachineState[] | null; tabs?: unknown } = {}) {
+// `unlisted`: the sessions main has that its lists leave out (archived ones), by the id it is asked for; it has no other.
+function setup(batchMs = 0, { machines = [LOCAL_ENTRY], tabs = SAVED_TABS, unlisted = {} }: { machines?: MachineState[] | null; tabs?: unknown; unlisted?: Record<string, ReturnType<typeof record>> } = {}) {
   const fake = fakeClient({
+    'session.get': ({ appSessionId }: { appSessionId: string }) => unlisted[appSessionId] ?? null,
     'layout.list': { keys: ['main.tabs'] },
     'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? tabs : null }),
     ...(machines === null ? {} : { 'machines.list': { machines } }),
@@ -53,8 +55,8 @@ function setup(batchMs = 0, { machines = [LOCAL_ENTRY], tabs = SAVED_TABS }: { m
   return { fake, stores, disconnect };
 }
 
-// The ids of every open tab, the strip's set first (W12: one tab set per project).
-const tabIds = (stores: ReturnType<typeof setup>['stores']) => allTabs(stores.layout.getState().main).map((t) => t.id);
+// The ids of every tab some session's space keeps, the shown one's first (session tabs, 2026-12-22).
+const tabIds = (stores: ReturnType<typeof setup>['stores']) => heldTabs(stores.layout.getState()).map(({ tab }) => tab.id);
 
 async function answerSnapshots(fake: ReturnType<typeof fakeClient>) {
   await fake.reply('session.list', { sessions: [record('a')], revision: 1 });
@@ -96,7 +98,7 @@ describe('shell event subscription', () => {
     expect(stores.sessions.getState().digests.get(A)?.phase).toBe('working');
   });
 
-  it('closes a removed session’s tabs', async () => {
+  it('drops a removed session’s space', async () => {
     const { fake, stores } = setup();
     await answerSnapshots(fake);
     await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
@@ -106,7 +108,7 @@ describe('shell event subscription', () => {
   });
 
   // UX wave U13a (rule 1): a session's project changing moves no tab.
-  it('keeps the strip as it is when a record changes project', async () => {
+  it('keeps its space as it is when a record changes project', async () => {
     const { fake, stores } = setup();
     await fake.reply('session.list', { sessions: [record('a', { projectId: 'p1' as ProjectId })], revision: 1 });
     await fake.reply('session.projects.list', { projects: [project('p1', 0), project('p2', 1)], revision: 1 });
@@ -174,25 +176,21 @@ describe('shell event subscription', () => {
     }
   });
 
-  // U13a (its plan's §G): a read that merged a stored value's sets into the one strip says so, once per such read.
-  it('shows the one-strip notice for a read that merged sets, and none for one that did not', async () => {
+  // Session tabs, Binding 8 (which U13a's one-strip notice gave way to): each tab of the stored strips goes to its
+  // session's space, no tab is dropped, and nothing is said.
+  it('divides a stored value of several sets among the sessions its tabs belong to, with no notice', async () => {
     const session = (id: string) => ({ id: `session:${at(id)}`, kind: 'session', appSessionId: at(id), pinned: false }); // a v3 layout holds addresses
     const set = (id: string) => ({ panes: [{ tabs: [session(id)], activeTabId: `session:${at(id)}` }], focusedPane: 0, splitRatio: 0.5 });
-    const notices = () => useNotices.getState().notices.filter((n) => n.text === ONE_STRIP_NOTICE);
     useNotices.setState({ notices: [] });
-    const merged = setup(0, { tabs: { version: 3, current: at('p1'), sets: { [at('p1')]: set('a'), [at('p2')]: set('c') }, closedTabs: [] } });
-    await answerSnapshots(merged.fake);
-    await vi.waitFor(() => expect(merged.stores.layout.getState().hydrated).toBe(true));
-    await vi.waitFor(() => expect(notices()).toHaveLength(1));
-    expect(notices()[0]).toMatchObject({ kind: 'toast', level: 'info', actions: [], dismissible: true });
-    merged.disconnect();
-    useNotices.setState({ notices: [] });
-    const single = setup(0, { tabs: { version: 3, current: at('p1'), sets: { [at('p1')]: set('a') }, closedTabs: [] } });
-    await answerSnapshots(single.fake);
-    await vi.waitFor(() => expect(single.stores.layout.getState().hydrated).toBe(true));
+    const { fake, stores, disconnect } = setup(0, { tabs: { version: 3, current: at('p1'), sets: { [at('p1')]: set('a'), [at('p2')]: set('c') }, closedTabs: [] } });
+    await fake.reply('session.list', { sessions: [record('a'), record('c')], revision: 1 });
+    await fake.reply('session.projects.list', { projects: [project('p1', 0)], revision: 1 });
+    await fake.reply('session.digests', { digests: [digest('a')] });
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    expect(heldTabs(stores.layout.getState()).map(({ space, tab }) => [space, tab.id])).toEqual([[A, `session:${A}`], [at('c'), `session:${at('c')}`]]);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(notices()).toEqual([]);
-    single.disconnect();
+    expect(useNotices.getState().notices).toEqual([]);
+    disconnect();
   });
 
   it('keeps a session’s tabs when its removal is older than what the store knows', async () => {
@@ -205,34 +203,99 @@ describe('shell event subscription', () => {
     expect(tabIds(stores)).toEqual([`session:${A}`]);
   });
 
-  // l1-sessions-13 review: the project command and the inactivity sweep archive in main, past the renderer's own archive
-  // that drops the tabs; the change event closes them instead, by the store's revision rule.
-  it.each([0, 16])('closes the tabs of a session main archived, and only on news of the owner’s archive (batch %i ms)', async (batchMs) => {
+  // l1-sessions-13 review: the project command and the inactivity sweep archive in main, past the renderer's own archive;
+  // the change event leaves the session's space instead, by the store's revision rule, and the space is kept for its return.
+  it.each([0, 16])('leaves the space of a session main archived, keeping it, and only on news of the owner’s archive (batch %i ms)', async (batchMs) => {
     const { fake, stores } = setup(batchMs);
     await answerSnapshots(fake); // session.list at revision 1
     await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
     const archived = { ...record('a'), archived: true };
     fake.event('session.changed', { record: archived, cause: 'facts', revision: 2 }); // its transcript went from disk
     await vi.waitFor(() => expect(stores.sessions.getState().records.get(A)?.archived).toBe(true));
-    expect(tabIds(stores)).toEqual([`session:${A}`]);
+    expect(stores.layout.getState().shown).toBe(A);
     fake.event('session.changed', { record: record('a'), cause: 'facts', revision: 3 }); // and came back
     fake.event('session.changed', { record: archived, cause: 'update', revision: 2 }); // stale: the store knows newer
     await new Promise((resolve) => setTimeout(resolve, batchMs + 5));
     expect(stores.sessions.getState().records.get(A)?.archived).toBe(false);
-    expect(tabIds(stores)).toEqual([`session:${A}`]);
+    expect(stores.layout.getState().shown).toBe(A);
     fake.event('session.changed', { record: archived, cause: 'update', revision: 4 });
-    await vi.waitFor(() => expect(tabIds(stores)).toEqual([]));
+    await vi.waitFor(() => expect(stores.layout.getState().shown).toBeNull());
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
     expect(stores.sessions.getState().records.get(A)?.archived).toBe(true); // the record stays, archived
   });
 
-  it('an archive heard before the layout hydrates closes the persisted tab once it does', async () => {
+  it('goes back past a session archived before it, whose space is kept, to one that is not', async () => {
+    const { fake, stores } = setup();
+    await fake.reply('session.list', { sessions: ['a', 'b', 'c'].map((id) => record(id)), revision: 1 });
+    await fake.reply('session.projects.list', { projects: [project('p1', 0)], revision: 1 });
+    await fake.reply('session.digests', { digests: [] });
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    const [B, C] = [at('b' as AppSessionId), at('c' as AppSessionId)];
+    for (const id of [C, A, B]) stores.layout.getState().openSession(id);
+    fake.event('session.changed', { record: { ...record('b'), archived: true }, cause: 'update', revision: 2 });
+    await vi.waitFor(() => expect(stores.layout.getState().shown).toBe(A));
+    fake.event('session.changed', { record: { ...record('a'), archived: true }, cause: 'update', revision: 3 });
+    await vi.waitFor(() => expect(stores.layout.getState().shown).toBe(C));
+    expect([stores.layout.getState().spaces.has(B), stores.layout.getState().recent]).toEqual([true, [C, A, B]]);
+    fake.event('session.changed', { record: { ...record('c'), archived: true }, cause: 'update', revision: 4 });
+    await vi.waitFor(() => expect(stores.layout.getState().shown).toBeNull());
+  });
+
+  it('an archive heard before the layout hydrates leaves the space it was in, kept, once it does', async () => {
     const { fake, stores } = setup();
     await fake.reply('session.list', { sessions: [record('a')], revision: 1 });
     fake.event('session.changed', { record: { ...record('a'), archived: true }, cause: 'update', revision: 2 });
     await fake.reply('session.projects.list', { projects: [project('p1', 0)], revision: 1 });
     await fake.reply('session.digests', { digests: [digest('a')] });
     await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
-    expect(tabIds(stores)).toEqual([]);
+    expect(stores.layout.getState().shown).toBeNull();
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
+  });
+
+  // The list main answers leaves archived sessions out. Their spaces are kept for their return, over a restart too.
+  it('keeps the space of an archived session at the start, holding its record, and drops the one main does not have', async () => {
+    const { fake, stores } = setup(0, { unlisted: { gone: { ...record('gone'), archived: true } } });
+    const kept = at('gone' as AppSessionId);
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    expect(tabIds(stores)).toEqual([`session:${A}`, `session:${kept}`]);
+    expect(stores.sessions.getState().records.get(kept)?.archived).toBe(true);
+    fake.event('session.changed', { record: record('gone'), cause: 'update', revision: 2 }); // unarchived
+    expect(stores.sessions.getState().records.get(kept)?.archived).toBe(false);
+    fake.event('session.removed', { appSessionId: 'gone', revision: 3 });
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
+  });
+
+  it.each(['host_unavailable', 'timeout', 'internal'] as const)('starts without waiting for a session’s answer, and keeps the space of one nobody could answer for (%s)', async (code) => {
+    const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? SAVED_TABS : null }), 'machines.list': { machines: [LOCAL_ENTRY] } });
+    const stores = newStores();
+    connectShell(pageClient(fake), stores, { batchMs: 0 });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    const every = [`session:${A}`, `session:${at('gone' as AppSessionId)}`];
+    expect([fake.pending('session.get'), tabIds(stores)]).toEqual([1, every]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      await fake.fail('session.get', 'no answer', code);
+      expect(tabIds(stores)).toEqual(every);
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS); // asked again, and answered: main has no such session
+      await fake.reply('session.get', null);
+      expect(tabIds(stores)).toEqual([`session:${A}`]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops the space of a session that is removed before main has answered for it', async () => {
+    const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? SAVED_TABS : null }), 'machines.list': { machines: [LOCAL_ENTRY] } });
+    const stores = newStores();
+    connectShell(pageClient(fake), stores, { batchMs: 0 });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(fake.pending('session.get')).toBe(1));
+    fake.event('session.removed', { appSessionId: 'gone', revision: 2 });
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
+    await fake.reply('session.get', { ...record('gone'), archived: true }); // read before the removal
+    expect(tabIds(stores)).toEqual([`session:${A}`]);
   });
 
   describe('tab retention (C10’s seventh ask)', () => {
@@ -484,7 +547,7 @@ describe('shell event subscription', () => {
   describe('a local snapshot that fails (an upgrade’s mawsd restart)', () => {
     const retentions: (() => void)[] = [];
     afterEach(() => retentions.splice(0).forEach((off) => off()));
-    const savedTabs = (fake: FakeClient) => fake.invoked('layout.set').filter((input) => (input as { key: string }).key === 'main.tabs').map((input) => JSON.stringify(input));
+    const savedTabs = (fake: FakeClient) => fake.invoked('layout.commit').flatMap((input) => (input as { entries: { key: string }[] }).entries).filter(({ key }) => key === 'main.tabs').map((entry) => JSON.stringify(entry));
 
     it('keeps the restored tabs, takes the snapshot again when the local host is heard, and settles them once it is in', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -758,10 +821,33 @@ describe('the shell per machine', () => {
     const { fake, stores } = setup(0, { machines: [LOCAL_ENTRY, other('connecting', 0)], tabs: sessionTabs(A, onB('b1'), onB('b9')) });
     await answerSnapshots(fake);
     await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
-    expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`, `session:${onB('b9')}`].sort()); // each machine's tabs in their sets (P5 O6 M5)
+    expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`, `session:${onB('b9')}`].sort()); // each session's tab in its own space
     fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('up', 1)] });
     await answerOther(fake, [record('b1')], 5);
-    expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`].sort()); // each machine's tabs in their sets (P5 O6 M5)
+    expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`].sort()); // each session's tab in its own space
+  });
+
+  it('keeps the space of another machine’s archived session once that machine has loaded', async () => {
+    const { fake, stores } = setup(0, { machines: [LOCAL_ENTRY, other('connecting', 0)], tabs: sessionTabs(A, onB('b1'), onB('b9')), unlisted: { b9: { ...record('b9'), archived: true } } });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('up', 1)] });
+    await answerOther(fake, [record('b1')], 5);
+    expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`, `session:${onB('b9')}`].sort());
+    expect(stores.sessions.getState().records.get(onB('b9'))?.archived).toBe(true);
+  });
+
+  it.each([['closed', true], ['busy', true], ['grade', false]])('a refusal of another machine’s session says it is gone only when it is about the session (%s)', async (refusal, kept) => {
+    const fake = fakeClient({ 'layout.list': { keys: ['main.tabs'] }, 'layout.get': ({ key }: { key: string }) => ({ value: key === 'main.tabs' ? sessionTabs(A, onB('b9')) : null }), 'machines.list': { machines: [LOCAL_ENTRY, other('connecting', 0)] } });
+    const stores = newStores();
+    const disconnect = connectShell(pageClient(fake), stores, { batchMs: 0 });
+    await answerSnapshots(fake);
+    await vi.waitFor(() => expect(stores.layout.getState().hydrated).toBe(true));
+    fake.event('machines.changed', { machines: [LOCAL_ENTRY, other('up', 1)] });
+    await answerOther(fake, [], 5);
+    await fake.fail('session.get', 'refused', 'internal', { refusal });
+    expect(tabIds(stores).includes(`session:${onB('b9')}`)).toBe(kept);
+    disconnect();
   });
 
   it('hydrates once the roster has answered or failed: a down machine’s tab and a failed roster’s are kept, a machine no longer listed loses its tabs', async () => {
@@ -771,7 +857,7 @@ describe('the shell per machine', () => {
     expect(down.stores.layout.getState().hydrated).toBe(false); // the roster answers after the local snapshot and the layout reads
     await down.fake.reply('machines.list', { machines: [LOCAL_ENTRY, other('down', 3)] });
     await vi.waitFor(() => expect(down.stores.layout.getState().hydrated).toBe(true));
-    expect(tabIds(down.stores).sort()).toEqual([`session:${A}`, `session:${onB('b9')}`].sort()); // each machine's tabs in their sets (P5 O6 M5)
+    expect(tabIds(down.stores).sort()).toEqual([`session:${A}`, `session:${onB('b9')}`].sort()); // each session's tab in its own space
 
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const failed = setup(0, { machines: null, tabs: sessionTabs(A, onB('b9')) });
@@ -780,7 +866,7 @@ describe('the shell per machine', () => {
     expect(failed.stores.layout.getState().hydrated).toBe(false); // the roster is still unread
     await failed.fake.fail('machines.list', 'no main handler registered for machines.list');
     await vi.waitFor(() => expect(failed.stores.layout.getState().hydrated).toBe(true));
-    expect(tabIds(failed.stores).sort()).toEqual([`session:${A}`, `session:${onB('b9')}`].sort()); // each machine's tabs in their sets (P5 O6 M5)
+    expect(tabIds(failed.stores).sort()).toEqual([`session:${A}`, `session:${onB('b9')}`].sort()); // each session's tab in its own space
     expect(warn.mock.calls.map(([line]) => line)).toEqual(['[shell] machines.list unavailable; keeping every other machine’s tabs']);
     warn.mockRestore();
 
@@ -923,7 +1009,7 @@ describe('the org rows', () => {
     expect(stores.machines.getState().loaded.has(OTHER_MACHINE)).toBe(false);
     fake.event('org.rows.changed', rowsOf());
     expect(stores.machines.getState().loaded.has(OTHER_MACHINE)).toBe(true);
-    expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`].sort()); // b1 listed, b9 known to nobody
+    await vi.waitFor(() => expect(tabIds(stores).sort()).toEqual([`session:${A}`, `session:${onB('b1')}`].sort())); // b1 listed, b9 known to nobody, its machine asked
   });
 
   it('hydrates against the rows: a listed tab of a machine already loaded is kept, an unknown one dropped', async () => {

@@ -1,4 +1,6 @@
-/* Transcript component styles (C6). X7 tokens only; layout values after mockup 02 (advisory). */
+/* The conversation and the report share a reading column. Give prose the paper,
+   prompts a quiet fill and opened work a single inset rule. Never animate a row on
+   mount: scrolling the virtual list also mounts rows. */
 
 /* A row sits in the column it shares with the composer frame (`.thread-column`, app.css; W2) */
 .transcript-row {
@@ -12,21 +14,32 @@
 }
 /* The scroller is the query container a wide block measures the pane by */
 [data-transcript-scroller] { container-type: inline-size; }
-.transcript-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.transcript-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Mod client repair, U4: where a mod's own drawing is what stands at a row's top or foot (engine-surface/edges.ts), the
+   row gives it the room MAWS's own drawing of that kind has there, so it keeps the rhythm of the rows around it; an
+   answer's actions, which stand 12 px up in the answer's bottom padding, then stand under the mod's last line. */
+.transcript-row { --mod-head: 4px; --mod-foot: 8px; }
+.transcript-row:is([data-kind="user"], [data-kind="local_command"]) { --mod-head: 0px; --mod-foot: 16px; }
+.transcript-row:is([data-kind="assistant_text"], [data-kind="to_human"]) { --mod-head: 10px; --mod-foot: 16px; }
+.transcript-row:is([data-kind="divider"], [data-kind="question"], [data-kind="mod_row"]) { --mod-foot: 16px; }
+.transcript-row > [data-mod-head]::before { content: ''; display: block; height: var(--mod-head); }
+.transcript-row > [data-mod-foot]::after { content: ''; display: block; height: var(--mod-foot); }
 
 .transcript-disclosure {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   padding: 3px 0;
+  min-height: 26px;
+  border-radius: var(--radius-sm);
   color: var(--fg-muted);
   font-size: var(--text-ui-sm);
   text-align: left;
 }
-.transcript-disclosure:hover { color: var(--fg); }
-.transcript-chevron { width: 12px; height: 12px; flex: none; transition: transform 0.16s; }
+button.transcript-disclosure:hover, .transcript-disclosure[aria-expanded="true"] > .transcript-chevron { color: var(--fg); }
+.transcript-chevron { width: 12px; height: 12px; flex: none; }
 [aria-expanded="true"] > .transcript-chevron { transform: rotate(90deg); }
-.transcript button:focus-visible, .transcript a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
+.transcript button:focus-visible, .transcript a:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius-sm); }
 
 .transcript-chip {
   display: inline-flex;
@@ -45,7 +58,7 @@
 }
 button.transcript-chip:hover { background: var(--bg-hover); }
 /* The transcript's own focus ring, for a chip drawn on a Markdown surface outside it (a shown file's image chip) */
-button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-sm); }
+button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius-sm); }
 .transcript-chip-detail { color: var(--fg-muted); }
 /* UX wave U6d (O-44; its execution document, Interfaces §E): an artifact mention and a path link are link text in the
    prose, Claude Desktop's look (the owner's card C4): inline, so a long title wraps with the words around it; the accent
@@ -57,18 +70,33 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 .transcript-inline-link[data-chip="path"] { font-family: var(--font-mono); font-size: 0.9em; }
 .transcript-inline-link:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent); border-radius: var(--radius-sm); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 
-/* Time separator */
-.transcript-time { display: flex; justify-content: center; padding: 24px 0; color: var(--fg-muted); font-size: var(--text-ui-sm); }
+/* Only a real break in time draws a rule. The date stays in the reading column. */
+.transcript-time {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 18px 0;
+  color: var(--fg-faint);
+  font-size: var(--text-ui-sm);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.transcript-time::before, .transcript-time::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
-/* User bubble (W2, B2: Codex's): right-aligned, at most 70 percent of the column, 22px corners, 10 by 16px inside, the
-   text colour at 5 percent, the prose's size; past 19 rendered lines it is bounded behind Show more */
+/* Preserve the 19-line clamp and caption targets. Reclaim width for prompts
+   beside an inspector, without losing the offset that distinguishes speakers. */
 .transcript-user { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-bottom: 16px; }
-.transcript-user-body { position: relative; min-width: 0; max-width: 70%; }
+.transcript-user-body { position: relative; min-width: 0; max-width: 80%; }
+@container (width < 520px) {
+  .transcript-user-body { max-width: calc(100% - 24px); }
+}
 .transcript-user-bubble {
   box-sizing: border-box;
   max-width: 100%;
-  padding: 10px 16px;
+  padding: 11px 16px;
   border-radius: var(--radius-2xl);
+  font-family: var(--font-prose);
   background: var(--bg-user-message);
   line-height: var(--lh-prose);
   overflow-wrap: anywhere;
@@ -80,7 +108,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 .transcript-user-content > div > * + * { margin-top: 8px; }
 .transcript-user-bubble > .transcript-quiet-button { display: block; margin-top: 6px; }
 .transcript-attachments { display: flex; flex-wrap: wrap; gap: 6px; }
-.transcript-attachment-image { max-width: 240px; max-height: 180px; border-radius: var(--radius-sm); border: 1px solid var(--border); object-fit: contain; }
+.transcript-attachment-image { max-width: min(240px, 100%); max-height: 180px; border-radius: var(--radius-sm); border: 1px solid var(--border); object-fit: contain; }
 .transcript-pasted-text {
   max-height: 144px;
   margin: 6px 0 0;
@@ -155,7 +183,8 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
   .transcript-user-line-actions:not(:last-child) { margin-right: 8px; }
 }
 .transcript-user-line-actions button { padding: 7px 2px 1px; margin: -7px -2px -1px; }
-.transcript-user-line-actions button:hover { color: var(--fg); }
+.transcript-user-line-actions button:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.transcript-user-line-actions, .transcript-answer-actions { font-variant-numeric: tabular-nums; }
 .transcript .transcript-user-line-actions button:focus-visible { outline-offset: 0; }
 /* That a message was not sent: always shown, last on the line under the bubble */
 .transcript-not-sent { color: var(--warning); }
@@ -163,26 +192,41 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 .transcript-user[data-pending] .transcript-user-bubble { opacity: 0.55; }
 .transcript-user-caption { color: var(--fg-muted); }
 /* Board 525: who wrote a prompt someone else wrote (a session another member owns), above its bubble */
-.transcript-user-author { max-width: 70%; color: var(--fg-muted); font-size: var(--text-ui-sm); overflow-wrap: anywhere; }
+.transcript-user-author { max-width: 80%; color: var(--fg-muted); font-size: var(--text-ui-sm); overflow-wrap: anywhere; }
 
 /* Assistant text: a long path or URL wraps rather than scrolling a narrow transcript sideways (as the bubble does) */
-.transcript-answer { padding: 4px 0 12px; line-height: var(--lh-prose); overflow-wrap: anywhere; }
+.transcript-answer, .transcript-commentary { font-family: var(--font-prose); }
+.transcript-answer { padding: 10px 0 16px; line-height: var(--lh-prose); overflow-wrap: anywhere; }
 /* UX wave U3b (decision 12, Interfaces §C; ruled R15 and R22): the action row under the answer its mount placed it on:
    Copy, Fork from here and the time, always laid out, so hovering moves nothing, and shown on hover or focus within the
    row, and always where nothing can point (board 842: a phone's desk gives neither). 20 px tall, it stands 12 px up in the
-   answer's own bottom padding with 8 px under it: an answer that carries it is 16 px taller. Its controls' focus rings
+   answer's bottom padding with 8 px under it: a 4 px gap before the actions, 16 px added overall. Its controls' focus rings
    sit on their boxes, clear of the answer's last line and the next bubble. */
 .transcript-answer-actions { display: flex; align-items: center; gap: 8px; height: 20px; margin: -12px 0 8px; color: var(--fg-muted); font-size: var(--text-ui-sm); line-height: 20px; white-space: nowrap; opacity: 0; transition: opacity 0.12s; }
 .transcript-row:hover > .transcript-answer-actions, .transcript-row:focus-within > .transcript-answer-actions { opacity: 1; }
 @media (hover: none) { .transcript-answer-actions { opacity: 1; } }
-.transcript-answer-actions button:hover:not(:disabled, [aria-disabled="true"]) { color: var(--fg); }
+.transcript-answer-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding-inline: 4px;
+  margin-inline: -4px;
+  border-radius: var(--radius-sm);
+}
+.transcript-answer-actions button:hover:not(:disabled, [aria-disabled="true"]) { background: var(--bg-hover); color: var(--fg); }
+.transcript-answer-actions > span { color: var(--fg-faint); }
+@container (width < 300px) {
+  .transcript-answer-actions { flex-wrap: wrap; height: auto; row-gap: 2px; }
+  .transcript-answer-actions .transcript-icon { display: none; }
+}
 .transcript-answer-actions button:disabled, .transcript-answer-actions button[aria-disabled="true"] { color: var(--fg-faint); } /* the word cut (N120): a greyed Fork keeps the keyboard */
 .transcript .transcript-answer-actions button:focus-visible { outline-offset: 0; }
 /* P5 O9: a terminal session's reply an interrupt cut before the engine kept it: muted, under its note */
 .transcript-cut { padding: 2px 0 6px; color: var(--fg-muted); line-height: var(--lh-prose); overflow-wrap: anywhere; }
 .transcript-cut-note { font-size: var(--text-ui-sm); color: var(--fg-muted); margin-bottom: 2px; }
 /* M2: intermediate assistant prose is message ink, even while it remains inside the work fold. */
-.transcript-commentary { padding: 2px 0 6px; color: var(--fg); line-height: var(--lh-prose); overflow-wrap: anywhere; }
+.transcript-commentary { padding: 6px 0 8px; color: var(--fg); line-height: var(--lh-prose); overflow-wrap: anywhere; }
 /* The streaming caret after the last word. Streamdown puts it on its root's last child, which under `dir="auto"` is the
    block's `display: contents` wrapper, so it would land on a line of its own below the paragraph; it moves into the
    block's last paragraph, heading or list item instead. `--streamdown-caret` is set only while the caret shows. */
@@ -206,18 +250,41 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 .transcript-mermaid:not([data-drawn]) { overflow: hidden; }
 .transcript-mermaid-failed { margin-top: -8px; color: var(--fg-muted); font-size: var(--text-ui-sm); }
 .transcript-mermaid:not([data-drawn]) > .transcript-mermaid-diagram { position: absolute; inset: 0 0 auto 0; visibility: hidden; pointer-events: none; }
-.transcript-prose :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--bg-active); font-family: var(--font-mono); font-size: 0.9em; }
-/* W2: Codex's heading scale (1.5, 1.25, 1.125 and 1 of the prose; 28, 24.5, 24.5 and 21px lines at 14px) */
-.transcript-prose h1 { font-size: calc(var(--text-prose) * 1.5); line-height: calc(var(--text-prose) * 2); }
-.transcript-prose h2 { font-size: calc(var(--text-prose) * 1.25); line-height: calc(var(--text-prose) * 1.75); }
-.transcript-prose h3 { font-size: calc(var(--text-prose) * 1.125); line-height: calc(var(--text-prose) * 1.75); }
-.transcript-prose :is(h4, h5, h6) { font-size: var(--text-prose); line-height: calc(var(--text-prose) * 1.5); }
-/* A fence draws at the code size (Streamdown's body is text-sm, the chrome size) */
-.transcript-prose [data-streamdown="code-block-body"] { font-size: var(--text-code); }
+/* Keep inline code legible in both a tinted bubble and a reply. */
+.transcript-prose :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: var(--bg-hover);
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.transcript-prose :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; line-height: 1.35; text-wrap: pretty; }
+.transcript-prose h1 { font-size: calc(var(--text-prose) * 1.4); }
+.transcript-prose h2 { font-size: calc(var(--text-prose) * 1.2); }
+.transcript-prose h3 { font-size: calc(var(--text-prose) * 1.1); }
+.transcript-prose :is(h4, h5, h6) { font-size: var(--text-prose); }
+.transcript-prose strong { font-weight: 600; }
+.transcript-prose li::marker { color: var(--fg-muted); }
+/* A list's marks hang beside its text, so a line that wraps starts under the text (Streamdown sets them inside the line).
+   Numbers take the room their longest needs, since a hanging mark has none of its own. */
+.transcript-prose :is(ul, ol) { list-style-position: outside; padding-inline-start: 1.4em; }
+.transcript-prose ol { padding-inline-start: 1.7em; }
+.transcript-prose ol:is([start], :has(> li:nth-child(10))) { padding-inline-start: 2.3em; }
+.transcript-prose ol:has(> li:nth-child(100)) { padding-inline-start: 3em; }
+.transcript-prose blockquote { border-inline-start: 2px solid var(--border-strong); padding-inline-start: 14px; color: var(--fg-muted); }
+.transcript-prose :is([data-streamdown="table-wrapper"], [data-streamdown="code-block"]) {
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+}
+.transcript-prose [data-streamdown="code-block"] { background: color-mix(in srgb, var(--fg) 3%, var(--bg-raised)); }
+.transcript-prose [data-streamdown="code-block-body"] { font-size: var(--text-code); line-height: 1.6; }
 .transcript-prose pre code { font-size: inherit; }
-/* UX wave U3b (O-08, reversing W2's breakout; decision 9): a table and a code block are never wider than the text
-   column, at any depth under the prose (an answer's, a commentary's, a message's ink wrapper, a streaming block's). */
-.transcript-prose :is([data-streamdown="table-wrapper"], [data-streamdown="code-block"]) { max-width: 100%; }
+.transcript-prose th { font-weight: 600; background: var(--bg-hover); }
+.transcript-prose :is(th, td) { font-size: var(--text-ui); line-height: 1.5; }
 /* UX wave U3b (O-07; decision 7, R6 to R9): a code block is Streamdown's, restyled. Its outer box is the one frame (one
    ground, one border); the header is not drawn and the copy control's sticky row takes no height (its 32 px and the
    frame's 8 px gap), so the code starts where the frame's padding ends. The lines wrap inside the frame instead of
@@ -228,7 +295,8 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 .transcript-prose [data-streamdown="code-block-body"] { overflow-x: hidden; border: 0; border-radius: 0; background: transparent; }
 .transcript-prose [data-streamdown="code-block-body"] > pre { background: transparent; white-space: pre-wrap; overflow-wrap: break-word; }
 .transcript-prose [data-streamdown="code-block-body"] > pre > code > span:nth-child(-n + 2) { padding-right: 32px; }
-.transcript-prose [data-streamdown="code-block-copy-button"] { padding: 5px; }
+.transcript-prose [data-streamdown="code-block-copy-button"] { padding: 5px; border-radius: var(--radius-sm); }
+.transcript-prose [data-streamdown="code-block-copy-button"]:hover { color: var(--fg); background: var(--bg-hover); }
 /* UX wave U3b (O-08; decision 8, R9 to R11): a table has one frame, Streamdown's wrapper, with one ground. The row that
    holds the copy control takes no height: the control stands at the frame's top right on the code control's ground,
    shown on hover or focus within, and always where nothing can point (board 842); the inner scroller keeps its sideways
@@ -265,10 +333,14 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 .transcript-thinking { padding: 2px 0 8px; }
 /* UX wave U2 (decision 12): inside a run a thought line has the run's own 6 px above and below */
 .transcript-group .transcript-thinking { padding: 6px 0; }
+.transcript-thinking .transcript-chevron { opacity: 0.75; } /* trailing its label, as a run line's does */
 .transcript-thinking-text {
   max-height: 140px;
-  margin: 6px 0 0 19px;
+  margin: 6px 0 0;
+  padding-inline-start: 12px;
+  border-inline-start: 1px solid var(--border-strong);
   overflow: auto;
+  overflow-wrap: anywhere;
   color: var(--fg-muted);
   font-size: var(--text-ui);
   line-height: var(--lh-prose);
@@ -294,6 +366,8 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
   -webkit-text-fill-color: transparent;
   animation: transcript-shimmer 4s steps(48, end) 0.6s infinite;
 }
+/* A finished thought keeps the warmth it ended with, without the sweep. */
+.transcript-thought-warm { color: color-mix(in oklab, var(--warning) var(--thinking-warmth, 0%), currentColor); }
 @keyframes transcript-shimmer {
   0% { background-position: -100% 0; }
   25%, 100% { background-position: 250% 0; }
@@ -302,37 +376,141 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
   .transcript-shimmer { animation: none; background-image: none; }
 }
 
-/* Work divider */
-.transcript-divider { display: flex; align-items: center; gap: 7px; padding: 2px 0 14px; color: var(--fg-muted); font-size: var(--text-ui-sm); }
-.transcript-divider::after { content: ''; flex: 1; height: 1px; margin-left: 6px; background: var(--border); }
-/* UX wave U2b (ruling 3, item vii): a turn's line where no turn folds, set as its disclosure is, its chevron's slot empty */
-.transcript-turn-line { display: inline-flex; align-items: center; gap: 7px; padding: 3px 0; color: var(--fg-muted); font-size: var(--text-ui-sm); }
+/* Keep turn actions together as space runs out. A caption is a sentence, not
+   another separator. The secondary line can wrap but never hides an exception. */
+.transcript-divider {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 0 16px;
+  color: var(--fg-muted);
+  font-size: var(--text-ui-sm);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.transcript-divider > :is(.transcript-disclosure, .transcript-turn-line) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 3px 0;
+}
+.transcript-turn-caption { min-width: 0; overflow-wrap: anywhere; }
+.transcript-turn-caption .transcript-counts { font-weight: 500; }
+.transcript-divider[data-state="working"] .transcript-turn-caption { color: var(--fg); }
+.transcript-divider[data-state="failed"] .transcript-turn-caption { color: var(--danger); }
+.transcript-divider[data-state="stopped"] .transcript-turn-caption { color: var(--warning); }
 .transcript-divider-count { flex: none; color: var(--danger); text-decoration: underline; text-underline-offset: 2px; }
-.transcript-divider-summary { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: var(--radius-sm); color: var(--fg-muted); }
-.transcript-divider-summary:hover { color: var(--fg); background: var(--bg-hover); }
-.transcript-divider-summary svg { width: 12px; height: 12px; }
-/* R1: a plugin's most recent status line under a working divider, aligned with its label (the chevron and the gap) */
+.transcript-review, .transcript-divider-summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 26px;
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+}
+.transcript-divider-summary { width: 26px; }
+.transcript-review {
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  color: var(--fg);
+  font-weight: 500;
+}
+.transcript-review svg { color: var(--fg-muted); }
+.transcript-review:hover, .transcript-divider-summary:is(:hover, [aria-expanded="true"]) { color: var(--fg); background: var(--bg-hover); border-color: var(--border-strong); }
+.transcript-review:active { background: var(--bg-active); }
 .transcript-divider:has(+ .transcript-plugin-status) { padding-bottom: 0; }
 .transcript-plugin-status { margin: 0; padding: 0 0 14px 19px; overflow: hidden; color: var(--fg-faint); font-size: var(--text-ui-sm); white-space: nowrap; text-overflow: ellipsis; }
-/* UX wave U3b (decisions 16 and 17, Interfaces §E; ruled R18): "Compacting session…" at the drawn list's end, in the
-   turn line's type and as tall as it (ESTIMATES.activity, 40 px): the divider's 2 px and its button's 3 px over the
-   words, its 14 px and 3 px under them. It starts at the rows' left edge, where a run's and a text's words start, not
-   indented to the turn line's words. */
-.transcript-activity { margin: 0; padding: 5px 0 17px; color: var(--fg-muted); font-size: var(--text-ui-sm); line-height: 1.5; }
+.transcript-activity { margin: 0; padding: 7px 0 13px; color: var(--fg-muted); font-size: var(--text-ui-sm); line-height: 20px; font-variant-numeric: tabular-nums; }
 .transcript-popover {
-  max-width: 420px;
-  padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  max-width: min(420px, calc(100vw - 24px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
   background: var(--bg-overlay);
   color: var(--fg);
   font-size: var(--text-ui);
   line-height: 1.5;
   z-index: 20;
 }
+.transcript-popover > p { flex-basis: 100%; }
+.transcript-popover [role="alert"], .transcript-restore-dialog [role="alert"] { color: var(--danger); }
+.transcript-popover button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* One line below the caption, aligned past its chevron. The full path is available on focus as well as hover. */
+.transcript-review-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  min-width: 0;
+  gap: 4px 8px;
+  padding-inline-start: 19px;
+}
+.transcript-review-files {
+  display: flex;
+  flex: 1 1 210px;
+  min-width: 0;
+  gap: 6px;
+}
+.transcript-review-files button {
+  flex: none;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  padding: 2px 6px;
+}
+.transcript-review-files [data-turn-review-path] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  background: var(--bg-hover);
+}
+/* Keep the filenames legible beside Files. The button's full name still includes the count. */
+@container (width < 430px) {
+  .transcript-review-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+.transcript-review-more {
+  display: block;
+  max-height: min(320px, var(--radix-popover-content-available-height));
+  padding: 6px;
+}
+.transcript-review-more button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+  font-size: var(--text-ui-sm);
+  white-space: pre-wrap;
+  border-radius: var(--radius-sm);
+}
+.transcript-review-files button:is(:hover, [aria-expanded="true"]),
+.transcript-review-more button:is(:hover, :focus-visible) { color: var(--fg); background: var(--bg-active); }
 
 /* UX wave U3b (O-18, and the architect's rulings R1 to R5 on the drawn example): a slash command's output is a light line
-   under its command's bubble, with no frame and no heading: a dim ⎿, then the output in muted 12 px type at 1.5, with
+   under its command's bubble, with no frame and no heading: a dim ⎿, then the output in muted secondary type at 1.5, with
    16 px under the line. One line of text sits on the bubble's side, as wide as its words; text with a line end is a block
    of the column's width, its words starting after the mark (R2). Closed, the one drawing of the output is cut at the
    bottom of its second drawn line, which the row measures (R19), and fades over at most a third of a line ending there
@@ -389,25 +567,33 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 .transcript-tooltip { max-width: 280px; padding: 6px 9px; font-size: var(--text-ui-sm); }
 @keyframes transcript-spin { to { transform: rotate(360deg); } }
 
-/* Tool summaries share a block; a run's thought line stands between two blocks (UX wave U2). */
-.transcript-tool-block { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+/* An open run is a branch of the conversation, not a stack of cards. Keep
+   its 16px status gutter and reserve the full frame for actual output. */
+.transcript-tool-block { border-inline-start: 1px solid var(--border-strong); }
 .transcript-tool-block:empty { display: none; }
-.transcript-tool-block > * + * { border-top: 1px solid var(--border); }
-.transcript-tool-block .transcript-cell-line { padding: 8px 12px 8px 24px; min-height: 36px; font-size: var(--text-ui); } /* board ticket 852: 24 px on the left, the glyph's 16 px gutter 8 px clear of the frame's border */
+.transcript-tool-block .transcript-cell-line {
+  min-height: var(--row-h);
+  padding: 4px 8px 4px 24px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-ui-sm);
+  line-height: 20px;
+}
+.transcript-tool-block .transcript-cell-line:is(:hover, [aria-expanded="true"]) { background: var(--bg-hover); }
 .transcript-run-body { margin-left: 19px; } /* board ticket 852: a run's blocks hang 19 px in from its line's text */
-.transcript-tool-block .transcript-cell-detail { margin: 0 12px 12px; }
+.transcript-tool-block .transcript-cell-detail { margin: 4px 4px 8px 12px; }
 .transcript-tool-block .transcript-chevron { opacity: 1; }
-.transcript-cell-line:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius-sm); }
+.transcript-cell-line:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius-sm); }
 .transcript-group { padding: 1px 0 6px; }
 /* UX wave U2 (O-29; the U2a document, M4 "The row"): a run is one line, its chevron trailing its text as the old
    header's did; it reads a running call beside the running ring a call's row draws, and a waiting one in the tone of
    the attention glyph it leads with (ATTENTION_HEADINGS: a permission's is the warning tone, the only kind that takes
    the line). */
 .transcript-run-line { display: flex; width: fit-content; align-items: center; gap: 6px; max-width: 100%; min-width: 0; color: var(--fg-muted); font-size: var(--text-ui); line-height: 24px; text-align: left; }
-.transcript-run-line:hover { color: var(--fg); }
+.transcript-run-line:is(:hover, [aria-expanded="true"]) { color: var(--fg); }
+.transcript-run-line[aria-expanded="true"] { font-weight: 500; }
 .transcript-run-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .transcript-run-line > .transcript-counts { flex: none; }
-.transcript-run-line > .transcript-chevron { opacity: 0; }
+.transcript-run-line > .transcript-chevron { opacity: 0.75; }
 .transcript-run-line:hover > .transcript-chevron, .transcript-run-line:focus-visible > .transcript-chevron, .transcript-run-line[aria-expanded="true"] > .transcript-chevron { opacity: 1; }
 .transcript-run-line[data-line="running"] { color: var(--fg); }
 .transcript-run-line[data-line="running"]::before { flex: none; }
@@ -419,7 +605,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 .transcript-cell { flex: none; scroll-margin: 20px; outline: none; }
 .transcript-cell-line, .transcript-run-line { scroll-margin: 20px; } /* obs4: a block folded at its body scrolls its line into view this clear of the edge */
 .transcript-cell-line { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 26px; color: var(--fg-muted); font-size: var(--text-ui-sm); text-align: left; }
-.transcript-cell-line:hover { color: var(--fg); }
+.transcript-cell-line:is(:hover, [aria-expanded="true"]) { color: var(--fg); }
 .transcript-cell-line > .transcript-counts { flex: none; }
 .transcript-cell-line > .transcript-chevron { margin-left: auto; opacity: 0; }
 .transcript-cell-line:hover > .transcript-chevron, .transcript-cell-line:focus-visible > .transcript-chevron, .transcript-cell-line[aria-expanded="true"] > .transcript-chevron { opacity: 1; }
@@ -428,9 +614,9 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
    kept, so the whole command is on the line at any width; "Approve and retry" under it, or under the subject's block */
 .transcript-cell[data-names-whole] .transcript-cell-label { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* UX wave U3b, landing 2 (M10; decision 28): a call's label that holds find's current match is drawn whole while its
-   disclosure `label:<cell id>` is open (find alone opens it), wrapped as a names-whole label is; its line's glyph and
-   chevron keep to its first line */
-.transcript-cell-label[data-whole] { white-space: pre-wrap; overflow-wrap: anywhere; }
+   disclosure `label:<cell id>` is open (find alone opens it). Keep the space in a highlighted phrase inside the
+   label at a line break: pre-wrap hangs it past the clipping edge. */
+.transcript-cell-label[data-whole] { white-space: break-spaces; overflow-wrap: anywhere; }
 .transcript-cell-line:has(> .transcript-cell-label[data-whole]) { align-items: flex-start; }
 .transcript-blocked { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 2px 0 8px 19px; font-size: var(--text-ui-sm); }
 .transcript-tool-block .transcript-blocked { margin: 0 12px 12px; }
@@ -515,10 +701,10 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 .transcript-output {
   max-height: 144px;
   margin: 0;
-  padding: 6px 10px;
+  padding: 8px 12px;
   overflow: auto;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--bg-raised);
   font-family: var(--font-mono);
   font-size: var(--text-code);
@@ -528,11 +714,11 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 }
 .transcript-generic[data-error] .transcript-output:last-child { border-color: var(--danger); }
 
-/* Shell detail (mockup 02) */
-.transcript-shell { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-raised); overflow: hidden; }
+/* Keep command and result together; only the command has a tinted ground. */
+.transcript-shell { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); overflow: hidden; }
 .transcript-shell-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 11px; border-bottom: 1px solid var(--border); }
 .transcript-shell-heading code { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; line-height: 1.6; }
-.transcript-shell-heading { align-items: flex-start; }
+.transcript-shell-heading { align-items: flex-start; background: var(--bg-hover); }
 .transcript-shell-heading > button { flex: none; }
 .transcript-shell-command[data-bounded] { max-height: 12.8em; overflow: hidden; }
 .transcript-shell button { padding: 3px 6px; border-radius: var(--radius-sm); color: var(--fg-muted); font-size: var(--text-ui-sm); }
@@ -544,7 +730,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 /* The word cut (T18): the copy glyph; beside the command and over the output's corner it shows while its part is
    pointed at or holds focus, and stays in the Tab order */
 .transcript-shell .transcript-copy-glyph { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; }
-.transcript-copy-glyph .transcript-icon { width: 13px; height: 13px; }
+.transcript-answer-actions .transcript-icon, .transcript-copy-glyph .transcript-icon { width: 15px; height: 15px; }
 .transcript-copy-glyph[data-on-hover] { opacity: 0; }
 @media (hover: none) { .transcript-copy-glyph[data-on-hover] { opacity: 1; } } /* a pointer that cannot point: always drawn */
 .transcript-shell-heading:hover > .transcript-copy-glyph, .transcript-shell-heading:focus-within > .transcript-copy-glyph,
@@ -557,11 +743,12 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--accent); outline
 
 /* Edit detail: inline diff */
 .transcript-edit { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
-.transcript-diff { align-self: stretch; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-raised); }
+.transcript-diff { align-self: stretch; max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); }
 .transcript-diff-hunk + .transcript-diff-hunk { border-top: 1px dashed var(--border); }
-.transcript-diff-line { display: flex; gap: 8px; padding: 0 8px; font-family: var(--font-mono); font-size: var(--text-code); line-height: 1.75; white-space: pre; }
-.transcript-diff-line[data-diff="add"] { background: var(--diff-add-bg); }
-.transcript-diff-line[data-diff="del"] { background: var(--diff-del-bg); }
+.transcript-diff-line { display: flex; gap: 8px; padding: 0 8px; font-family: var(--font-mono); font-size: var(--text-code); line-height: 1.76; white-space: pre; }
+/* Consecutive rows form one rail per run, without spending another column or hiding +/- . */
+.transcript-diff-line[data-diff="add"] { background: var(--diff-add-bg); box-shadow: inset 2px 0 var(--success); }
+.transcript-diff-line[data-diff="del"] { background: var(--diff-del-bg); box-shadow: inset 2px 0 var(--danger); }
 .transcript-diff-line[data-diff="meta"] { color: var(--fg-muted); }
 .transcript-diff-number { min-width: 24px; color: var(--fg-muted); text-align: right; user-select: none; }
 .transcript-diff-sign { width: 1ch; color: var(--fg-muted); user-select: none; }
@@ -614,13 +801,13 @@ button.transcript-glyph-overflow:hover { color: var(--fg); background: var(--bg-
 .transcript-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--fg); font-size: var(--text-ui-sm); font-weight: 500; }
 .transcript-plan { margin: 4px 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); font-size: var(--text-ui); }
 .transcript-plan-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--fg-muted); font-size: var(--text-ui-sm); }
-.transcript-plan-body { padding: 4px 12px; overflow-wrap: anywhere; }
+.transcript-plan-body { padding: 12px 14px; line-height: var(--lh-prose); overflow-wrap: anywhere; }
 .transcript-plan-body:not([data-open]) { max-height: 144px; overflow: hidden; }
 .transcript-plan-body[data-overflows]:not([data-open]) { mask-image: linear-gradient(to bottom, var(--fg) 70%, transparent); }
 .transcript-plan-more { margin: 0 12px 8px; }
 /* W4: the answered question as one compact widget, a line per question (Claude Desktop's 480 px receipt) */
-.transcript-question { width: fit-content; min-width: 200px; max-width: min(480px, 100%); margin: 4px 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); font-size: var(--text-ui); }
-.transcript-question-lines { display: grid; gap: 2px; margin: 0; padding: 6px 12px; list-style: none; }
+.transcript-question { width: fit-content; min-width: min(200px, 100%); max-width: min(480px, 100%); margin: 6px 0 14px; border-radius: var(--radius); background: var(--bg-hover); font-size: var(--text-ui); }
+.transcript-question-lines { display: grid; gap: 6px; margin: 0; padding: 10px 14px; list-style: none; }
 /* UX wave U1b (the architect's ruling A2): a header is cut only when header and answer together exceed the widget's
    widest allowed width. The widget is as wide as its lines up to that width; past it the header and the answer share
    the line half and half, and whichever needs less keeps its whole width, the other taking the rest (the answer
@@ -630,6 +817,8 @@ button.transcript-glyph-overflow:hover { color: var(--fg); background: var(--bg-
 .transcript-question-label { min-width: 0; overflow: hidden; color: var(--fg); font-weight: 500; white-space: nowrap; text-overflow: ellipsis; }
 .transcript-question-arrow { color: var(--fg-faint); }
 .transcript-question-answer { min-width: 0; color: var(--fg-muted); overflow-wrap: anywhere; }
+.transcript-question .transcript-question-label { color: var(--fg-muted); font-weight: 400; }
+.transcript-question .transcript-question-answer[data-answer=""] { color: var(--fg); font-weight: 500; }
 .transcript-question-answer[data-answer="none"] { color: var(--fg-faint); }
 /* Board ticket 815's touch rule: the question a header's tip shows, drawn at rest under its line where nothing can point.
    It takes the line's whole width without widening the line: inline-size containment keeps its words out of the
@@ -731,10 +920,10 @@ button.transcript-glyph-overflow:hover { color: var(--fg); background: var(--bg-
   border-radius: 50%;
   background: var(--bg-overlay);
   background-clip: padding-box;
+  box-shadow: var(--shadow-strip);
   color: var(--fg-muted);
 }
-.transcript-jump:hover { background-color: var(--bg-hover); color: var(--fg); }
-.transcript-jump svg { width: 14px; height: 14px; }
+.transcript-jump:hover { background-color: var(--rail); color: var(--fg); }
 .transcript-working-dots { display: inline-flex; gap: 2px; }
 .transcript-working-dots span { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); animation: transcript-dot 1.2s infinite ease-in-out; }
 .transcript-working-dots span:nth-child(2) { animation-delay: 0.15s; }
@@ -743,7 +932,7 @@ button.transcript-glyph-overflow:hover { color: var(--fg); background: var(--bg-
 
 /* E1 start: the maws server's rows. The capsule (an ask) and the delivery row (a delivered file) are bordered widgets
    like the question receipt; a delivery the agent marked urgent takes the accent border. */
-.transcript-ask, .transcript-delivery { width: fit-content; min-width: 240px; max-width: min(560px, 100%); margin: 4px 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); font-size: var(--text-ui); }
+.transcript-ask, .transcript-delivery { width: fit-content; min-width: min(240px, 100%); max-width: min(560px, 100%); margin: 4px 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); font-size: var(--text-ui); }
 .transcript-ask-top, .transcript-delivery-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
 .transcript-ask-title, .transcript-delivery-top strong { font-weight: 500; color: var(--fg); }
 .transcript-ask-count, .transcript-delivery-caption { color: var(--fg-muted); }
@@ -859,7 +1048,7 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 
 /* E2 start: the artifact row (a bordered widget like the delivery row) and a delivered file's name as the viewer's
    button: the name's own colour, underlined on hover. */
-.transcript-artifact { width: fit-content; min-width: 240px; max-width: min(560px, 100%); margin: 4px 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); font-size: var(--text-ui); }
+.transcript-artifact { width: fit-content; min-width: min(240px, 100%); max-width: min(560px, 100%); margin: 4px 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-raised); font-size: var(--text-ui); }
 .transcript-artifact-top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
 .transcript-artifact-top strong { min-width: 0; font-weight: 500; color: var(--fg); overflow-wrap: anywhere; }
 .transcript-artifact[data-artifact-state="pending"] .transcript-artifact-top strong { color: var(--fg-muted); }
@@ -878,7 +1067,7 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-artifact-line[data-tone="danger"] { color: var(--danger); }
 .transcript-delivery-open, .transcript-artifact-open { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .transcript-delivery-open:hover:not(:disabled), .transcript-artifact-open:hover:not(:disabled) { text-decoration: underline; }
-.transcript-delivery-open:focus-visible, .transcript-artifact-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+.transcript-delivery-open:focus-visible, .transcript-artifact-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .transcript-artifact-open { min-width: 0; } /* the word cut (T103): the artifact's name is its press */
 .transcript-artifact-open:disabled { cursor: default; }
 /* E2 end */
@@ -904,10 +1093,31 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 /* Code-mode transcript: factual summaries occupy one quiet line; details earn space only when opened. */
 .transcript-thinking .transcript-disclosure { max-width: 100%; }
 .transcript-thinking-summary { display: inline-block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-.transcript-restore-dialog { position: fixed; top: 18%; left: 50%; transform: translateX(-50%); z-index: 50; width: min(480px, 90vw); padding: 16px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-overlay); color: var(--fg); font-size: var(--text-ui); }
-.transcript-restore-dialog ul { max-height: 30vh; overflow: auto; overflow-wrap: anywhere; padding-left: 20px; font-family: var(--font-mono); }
+.transcript-restore-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 50;
+  width: min(480px, 90vw);
+  max-height: 90vh;
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  background: var(--bg-overlay);
+  box-shadow: var(--shadow-float);
+  color: var(--fg);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+.transcript-restore-dialog h2 { font-size: var(--text-prose); font-weight: 600; }
+.transcript-restore-actions button:last-child { color: var(--danger); }
+.transcript-restore-dialog ul { max-height: 30vh; overflow: auto; overflow-wrap: anywhere; padding: 10px; background: var(--bg-hover); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: var(--text-code); }
 .transcript-restore-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.transcript-restore-dialog button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.transcript-restore-dialog button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* UX wave U1b start (Interfaces §D "A call that waits"; the architect's ruling A3): a call waiting for the person's
    permission draws the waiting glyph in place of its status mark, and its glyph and label in the warning tone, as its
@@ -951,5 +1161,26 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-find-more { display: flex; align-items: center; height: 28px; margin-bottom: 8px; }
 .transcript-find-earlier { flex: none; padding: 4px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--fg); font-size: var(--text-ui-sm); line-height: 18px; white-space: nowrap; }
 .transcript-find-earlier:hover { background: var(--bg-hover); }
-.transcript-find-earlier:focus-visible { outline: 2px solid var(--accent); }
+.transcript-find-earlier:focus-visible { outline: 2px solid var(--focus); }
 .transcript-find-searching { padding: 0 6px; color: var(--fg-muted); font-size: var(--text-ui-sm); white-space: nowrap; }
+
+/* Keep the report’s message labels distinct from both a heading and ordinary
+   commentary. A record fold and a tool fold share feedback, including focus. */
+.transcript-row .owner-message-label { padding-bottom: 4px; font-size: var(--text-ui); }
+.transcript-row .owner-record-fold > button { border-radius: var(--radius-sm); }
+.transcript-row .owner-record-fold > button:hover { color: var(--fg); }
+.transcript-row :is(.transcript-run-line, .transcript-disclosure, .owner-record-fold > button):active { color: var(--fg); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .transcript-chevron { transition: transform 160ms ease-out, opacity 120ms ease-out; }
+  .transcript-review svg { transition: transform 140ms ease-out; }
+  .transcript-review:hover svg { transform: translate(1px, -1px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .transcript-working-dots span, .transcript-subagent-ring,
+  .transcript-cell[data-status="running"] > .transcript-cell-line::before,
+  .transcript-run-line[data-line="running"]::before,
+  .transcript-browser-action[data-state="running"] .transcript-browser-action-line::before { animation: none; }
+  .transcript-answer-actions, .transcript-user-line-actions, .transcript-user-body > .transcript-user-actions,
+  .transcript-prose [data-streamdown="table-wrapper"] > div:first-child:not(:last-child) { transition: none; }
+}

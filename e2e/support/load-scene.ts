@@ -16,7 +16,7 @@
 // before then. Copy and names here are the scene's own; nothing is read from a real profile.
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { DAEMON_FILES, daemonPaths } from '@shared/daemon/files';
 import { E2E_COLLECT_DIR_ENV } from '@shared/host/e2e-collect';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -33,6 +33,7 @@ import { FAKE_SMINOS_BOARD, TASK_BOARD_FIXTURES } from '../../test/support/task-
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
 import { addressed } from './address';
 import { invoke, value } from './c7-replay';
+import { oneStrip } from './chat';
 import { clickRevealed } from './hover';
 import { launchMaws, type MawsLaunch } from './launch';
 import { menu } from './menu';
@@ -43,7 +44,7 @@ import { startSampler } from './load-sampler';
 import { probeLines, stubCounts, stubStarts } from './load-scratch';
 import { killScratchProcesses } from './processes';
 import { backToTabs, mainTabById, openSurface, sideColumn, surface } from './shell';
-import { sidebarOf, sidebarRow } from './sidebar';
+import { showProjectList, sidebarOf, sidebarRow } from './sidebar';
 import { tmpSocketDirOf } from './supervisor-socket';
 import { wordsChannel } from './words-channel';
 
@@ -152,6 +153,7 @@ export interface SceneInput {
   // runtime seam and the per-open CPU hook armed (load-release.ts storeReadingsEnv), in e2e:load-diag's follow-release
   // launch only; every other launch leaves both unarmed
   storeReadings?: boolean;
+  longTranscripts?: boolean; // false: the two long transcripts are not written, for a launch that never builds the load (load-terminals.ts); written by default
 }
 
 // The retention replay's sessions (Design §1): five discovered transcripts in each of eight folders of their own, so each
@@ -185,7 +187,7 @@ export async function launchScene(o: SceneInput): Promise<Scene> {
   const { trustKey } = await trustKeyOf(checkoutReal, createGitRunner({ env: process.env }));
   const projectDir = join(configHome, 'projects', slugOf(checkoutReal));
   mkdirSync(projectDir, { recursive: true });
-  for (const t of LONG_TRANSCRIPTS) writeLoadTranscript(join(projectDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd: checkoutReal });
+  if (o.longTranscripts !== false) for (const t of LONG_TRANSCRIPTS) writeLoadTranscript(join(projectDir, `${t.sessionId}.jsonl`), { bytes: t.bytes, sessionId: t.sessionId, cwd: checkoutReal });
   if (o.diskTranscript) writeLoadTranscript(join(projectDir, `${DISK_TRANSCRIPT.sessionId}.jsonl`), { bytes: DISK_TRANSCRIPT.bytes, sessionId: DISK_TRANSCRIPT.sessionId, cwd: checkoutReal });
   if (o.retention) {
     for (let f = 0; f < RETENTION.folders; f += 1) {
@@ -540,7 +542,8 @@ async function reopenStep(scene: Scene, sessions: readonly SceneSession[], recor
 /**
  * IX-31: the session's row ⌘-clicked once, and only then its tab waited for as the selected one, so the click openTiming
  * times is the one that opened it (openTab's retried click could follow a first that had opened it; the panel's
- * scalpel-5#3). A click that opens nothing fails the step rather than being tried again.
+ * scalpel-5#3). A click that opens nothing fails the step rather than being tried again. The tab is one of the shown
+ * session's space (a guest there), so its close lets the session go on every build.
  */
 async function openTabOnce(page: Page, s: SceneSession): Promise<void> {
   const row = await sidebarRow(page, { appSessionId: s.id });
@@ -551,11 +554,16 @@ async function openTabOnce(page: Page, s: SceneSession): Promise<void> {
   s.tab = true;
 }
 
-/** The session's row ⌘-clicked: a new tab, made the active one. */
+/** What a person presses to show a session that is open: its tab in the one strip, else its sidebar row. */
+export const wayTo = async (page: Page, s: Pick<SceneSession, 'id' | 'address'>): Promise<Locator> =>
+  (await oneStrip(page)) ? mainTabById(page, `session:${s.address}`) : sidebarRow(page, { appSessionId: s.id });
+
+/** The session opened and shown: a new tab in the one strip (its row ⌘-clicked), else its own space (its row clicked). */
 async function openTab(page: Page, s: SceneSession): Promise<void> {
   await expect(async () => {
+    const modifiers: 'Meta'[] = (await oneStrip(page)) ? ['Meta'] : [];
     const row = await sidebarRow(page, { appSessionId: s.id });
-    await row.click({ modifiers: ['Meta'], timeout: 2 * SEC });
+    await row.click({ modifiers, timeout: 2 * SEC });
     await expect(mainTabById(page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
   }).toPass({ timeout: 60 * SEC });
   await page.mouse.move(700, 20); // off the sidebar: its hover card would cover what follows
@@ -580,8 +588,10 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   const { sessions: count, tabs } = o.config;
   const project = value(await invoke(page, 'session.projects.add', { directory: checkout }));
 
-  // the channel, as a person opens it: the project row's menu, Channel; its rows read, then left as a tab behind the sessions
+  // the channel, as a person opens it: the project row's menu, Channel; its rows read, then left behind the sessions, a tab
+  // of the one strip or of the home space
   const projectRow = page.locator(`[data-menu="project:${await addressed(page, project.id)}"]`).first();
+  await showProjectList(page);
   await expect(projectRow).toBeVisible({ timeout: 30 * SEC });
   await projectRow.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Channel', exact: true }).click();
@@ -726,6 +736,22 @@ export async function buildLoad(scene: Scene, o: Pick<SceneInput, 'config' | 'pa
   scene.facts.placedBrowserTabs = placed.length;
   scene.facts.placedIntended = placed.length === 1 && placed[0] === intended;
   await page.mouse.move(700, 20);
+}
+
+/**
+ * One session on the stub engine, made in the checkout's project, idle after a two-second reply and shown in its tab: all
+ * the terminals diagnostic needs of a scene (load-terminals.ts), so nothing else in it moves the readings.
+ */
+export async function buildOneSession(scene: Scene): Promise<SceneSession> {
+  const { page, checkout } = scene;
+  const project = value(await invoke(page, 'session.projects.add', { directory: checkout }));
+  const { appSessionId } = value(await invoke(page, 'session.create', { projectId: project.id, location: { kind: 'directory', path: checkout } }));
+  const session: SceneSession = { id: appSessionId, address: await addressed(page, appSessionId), role: 'shown', tab: false, directives: 1 };
+  await start(page, appSessionId, { content: 'load:realistic:2', display: 'load:realistic:2' });
+  scene.sessions = [session];
+  await until(page, appSessionId);
+  await openTab(page, session);
+  return session;
 }
 
 export const engineIdOf = async (page: Page, id: AppSessionId): Promise<string> => {

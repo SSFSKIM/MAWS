@@ -25,11 +25,13 @@ import { join } from 'node:path';
 import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint'; // what X6 launches with; the transcript's records carry it too
 import type { SessionId } from '@shared/graph/ids';
 import type { ForeignHolder } from '@shared/graph/session';
+import type { HeldState } from '@shared/triage/facts';
 import { JobStateSchema, LiveSessionRecordSchema, type Holder, type JobState, type LiveSessionRecord } from '@shared/wire/store';
 import { NotInStore, readEndingContinuation, storeTranscript } from './continuation';
 import type { StorePaths } from './paths';
 import { isMissing, noteReadable, noteUnreadable, readJsonWithRetry } from './sidecars';
 import { SESSION_ID } from './watcher';
+import { heldState } from './held-state';
 
 export type HolderSink = (sessionId: SessionId, holder: Holder, registry: LiveSessionRecord | null, job: JobState | null) => void;
 // W7: a session MAWS runs that a foreign process holds too (`by`, with its record's `startedAt`), or no longer
@@ -49,6 +51,7 @@ export interface HolderDeps {
   // absent, the transcript is found and opened as the exact reads find and open it (`storeTranscript`), a transcript the
   // store does not hold answering null. A rejection is a failed read, which the rule tries again (`Departing`).
   endsWith?: (sessionId: SessionId) => Promise<SessionId | null>;
+  held?: (sessionId: SessionId, held: HeldState) => void; // how a held session stands: at its holder's start and at each change after
   now?: () => number; // the bound's clock (Date.now); tests move it
 }
 
@@ -118,6 +121,7 @@ export class HolderRegistry {
   private readonly held = new Map<SessionId, Held>();
   private readonly continuedSink: NonNullable<HolderDeps['continued']>;
   private readonly endsWith: NonNullable<HolderDeps['endsWith']>;
+  private readonly heldSink: NonNullable<HolderDeps['held']>;
   private readonly now: () => number;
   private parked = new Map<number, Park>(); // board 940: live parked records, by pid
   private handoffs = new Map<SessionId, Park>(); // board 940: `/background` exits, by the session that exited
@@ -143,6 +147,7 @@ export class HolderRegistry {
     this.contestSink = deps.contests ?? (() => {});
     this.continuedSink = deps.continued ?? (() => {});
     this.now = deps.now ?? Date.now;
+    this.heldSink = deps.held ?? (() => {});
     this.endsWith =
       deps.endsWith ??
       (async (sessionId) => {
@@ -239,8 +244,8 @@ export class HolderRegistry {
   }
 
   // Every session with a live foreign holder.
-  holders(): { sessionId: SessionId; holder: Holder }[] {
-    return [...this.held].map(([sessionId, { holder }]) => ({ sessionId, holder }));
+  holders(): { sessionId: SessionId; holder: Holder; held: HeldState }[] {
+    return [...this.held].map(([sessionId, { holder, registry, job }]) => ({ sessionId, holder, held: heldState(registry, job) }));
   }
 
   // The live holders as they are now, for a guard that must not trust an asynchronous projection: a registry read that
@@ -463,9 +468,13 @@ export class HolderRegistry {
 
     // §2's order within one recompute: every holder that is not `none`, then each pair newly held, then every `none`
     const changes: { sessionId: SessionId; held: Held | null }[] = [];
+    const states: [SessionId, HeldState][] = [];
     for (const sessionId of new Set([...this.held.keys(), ...next.keys()])) {
       const held = next.get(sessionId) ?? null;
-      if (!sameHolder(this.held.get(sessionId)?.holder ?? NONE, held?.holder ?? NONE)) changes.push({ sessionId, held });
+      const before = this.held.get(sessionId);
+      if (!sameHolder(before?.holder ?? NONE, held?.holder ?? NONE)) changes.push({ sessionId, held });
+      const state = held === null ? null : heldState(held.registry, held.job);
+      if (state !== null && (before === undefined || JSON.stringify(state) !== JSON.stringify(heldState(before.registry, before.job)))) states.push([sessionId, state]);
       if (held) this.held.set(sessionId, held);
       else this.held.delete(sessionId);
     }
@@ -473,6 +482,7 @@ export class HolderRegistry {
     for (const [key, { sessionId, successor, jobId }] of pairs) if (!this.pairs.has(key)) this.continuedSink(sessionId, successor, jobId);
     this.pairs = new Map(pairs);
     for (const { sessionId, held } of changes) if (!held) this.sink(sessionId, NONE, null, null);
+    for (const [sessionId, state] of states) this.heldSink(sessionId, state);
 
     // W7: a contest is a session with MAWS's own live record and a foreign holder; each start, change and end is told.
     for (const sessionId of new Set([...this.contested.keys(), ...ownSessions])) {

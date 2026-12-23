@@ -333,6 +333,7 @@ export function sceneMain(root: string): SceneMain {
     'org.projects': () => ({ projects: [], keys: {}, moved: {}, removals: [], seen: {} }),
     'org.projectActs': () => ({ asks: [] }),
     'org.view': () => null,
+    'org.store.read': () => ({ n: 0, connection: { state: 'off' }, machines: [], records: [], untold: [] }),
     'org.channel.open': () => channelAnswer(),
     'org.channel.close': () => undefined,
     'session.launchMode': () => ({ mode: 'index' }),
@@ -343,9 +344,11 @@ export function sceneMain(root: string): SceneMain {
     'layout.list': () => ({ keys: [] }),
     'layout.get': () => ({ value: null }),
     'layout.set': () => undefined,
+    'layout.commit': () => undefined,
     'layout.setEnabledActions': () => undefined,
     'layout.quitWait': () => ({ waiting: null }),
     'layout.zoom': () => ({ factor: 1 }),
+    'layout.ground': () => ({}),
     'session.setVisible': () => undefined,
     'attention.viewing': () => undefined,
     'attention.onScreen': () => undefined, // perf-under-load M12
@@ -356,6 +359,8 @@ export function sceneMain(root: string): SceneMain {
     'browser.tabs.list': () => ({ tabs: [], selected: {} }),
     'browser.import.list': () => ({ profiles: [], fileBroken: false, running: null }),
     'laneA.list': () => ({ states: [] }),
+    'triage.list': () => ({ entries: [] }),
+    'triage.folders': () => ({ gone: [] }),
     'ssh.add.status': () => null,
     'ssh.links': () => ({ links: [] }),
     // the scene's sessions

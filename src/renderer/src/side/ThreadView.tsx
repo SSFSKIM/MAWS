@@ -1,8 +1,8 @@
 // One side thread in its parent's Side pane (E3 execution document, Design §6): a header naming what the thread is
 // about (a file or PR line opens its file at the line in the parent's context; a page URL is text until E4's browser
 // exists) with Open as tab, then the thread itself as `SessionPane` draws any session: its transcript, docked request,
-// holder notice, setup state and composer, no second implementation of any. One `SessionPane` per session: while a main
-// tab shows the thread (Open as tab), the pane draws Go to tab instead, the place its tooltip, and closing that tab brings
+// holder notice, setup state and composer, no second implementation of any. One `SessionPane` per session: while a tab
+// of the space shown is the thread's (Open as tab), in either place, the pane draws Go to tab instead, the place its tooltip, and closing that tab brings
 // it back.
 // While the pane draws the thread on screen it is published as shown, so the thread's unread mark clears as a main
 // tab's would. A thread continued from side questions has no anchor to name: its header shows the opening question,
@@ -38,8 +38,8 @@ import { SessionPane } from '../session/SessionPane';
 import { QUIET, SECONDARY } from '../sessions/ui';
 import { Tip } from '../ui/tip';
 import { useLayout } from '../stores/layout';
-import { isOpen } from '../stores/layout-model';
 import { useSessions } from '../stores/sessions';
+import { placeOfTab, shownKey } from '../stores/spaces';
 import { useTranscriptStore } from '../transcript';
 import type { Row } from '../transcript/model/rows';
 import { BtwView } from './BtwView';
@@ -105,10 +105,10 @@ export function ThreadView({ parent, child, visible }: { parent: AppSessionId; c
   const promoted = lineage?.openedBy === 'btw';
   const question = useTranscriptStore((s) => (promoted ? promotionQuestionOf(s.entries[child]?.rows ?? []) : null));
   const childTab = tabId({ kind: 'session', appSessionId: child });
-  const inMain = useLayout((s) => isOpen(s.main, childTab));
+  const inTab = useLayout((s) => placeOfTab(s, shownKey(s), childTab) !== null);
   // P2-F L146: a browser card draws the thread (the re-dock's, or a pick's card left open)
   const inCard = useCommentCard((s) => s.open !== null && s.open.host === 'browser' && s.open.phase.kind === 'thread' && s.open.phase.child === child);
-  const drawn = visible && !inMain && !inCard;
+  const drawn = visible && !inTab && !inCard;
   const questionsOpen = useSidePane((s) => sidePaneOf(s, child).inlineQuestions);
   const asked = useSidePane((s) => (sidePaneOf(s, child).exchanges?.length ?? 0) > 0);
 
@@ -171,7 +171,7 @@ export function ThreadView({ parent, child, visible }: { parent: AppSessionId; c
             </p>
           )}
         </div>
-        {!inMain && !inCard && (questionsOpen || asked) && (
+        {!inTab && !inCard && (questionsOpen || asked) && (
           // board ticket 815: its tip, which its name already says
           <Tip content={COPY.questionsTitle}>
             <button
@@ -186,32 +186,32 @@ export function ThreadView({ parent, child, visible }: { parent: AppSessionId; c
           </Tip>
         )}
         {/* P2-E1 start (2026-10-09) */}
-        {!inMain && redocks && (
+        {!inTab && redocks && (
           <button type="button" className={`${QUIET} text-ui-sm`} onClick={() => showInArtifact(parent, child, anchor)}>
             {COPY.showInArtifact}
           </button>
         )}
         {/* P2-E1 end */}
-        {!inMain && !inCard && pageDock !== null && anchor !== null && (
+        {!inTab && !inCard && pageDock !== null && anchor !== null && (
           <button type="button" className={`${QUIET} text-ui-sm`} onClick={() => showInBrowser(parent, child, anchor)}>
             {COPY.showInBrowser}
           </button>
         )}
-        {!inMain && !inCard && pageDock === null && panelPage !== null && anchor !== null && (
+        {!inTab && !inCard && pageDock === null && panelPage !== null && anchor !== null && (
           <button type="button" className={`${QUIET} text-ui-sm`} onClick={() => reopenInBrowser(parent, child, anchor, panelPage)}>
             {COPY.reopenInBrowser}
           </button>
         )}
-        {!inMain && (
-          <button type="button" className={`${QUIET} text-ui-sm`} onClick={() => useLayout.getState().openTab({ kind: 'session', appSessionId: child })}>
+        {!inTab && (
+          <button type="button" className={`${QUIET} text-ui-sm`} onClick={() => useLayout.getState().openSession(child, { here: true })}>
             {COPY.openAsTab}
           </button>
         )}
       </header>
       {/* the word cut (P424): a thread drawn elsewhere draws its button alone, the sentence its tooltip and description */}
-      {inMain ? (
+      {inTab ? (
         <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-          <Tip content={COPY.shownInMain} description={COPY.shownInMain}>
+          <Tip content={COPY.shownInTab} description={COPY.shownInTab}>
             <button type="button" className={SECONDARY} onClick={() => useLayout.getState().activateTab(childTab)}>
               {COPY.goToTab}
             </button>

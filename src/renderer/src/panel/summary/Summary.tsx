@@ -1,6 +1,7 @@
 // The card column (UX wave U8b; UC-9 and its execution document, Interfaces §D). The shell owns its placement. A
 // scrolling list holds the waiting requests' card (U1b's slot) first, while a request of the session waits, and the
-// blocked calls' card under it, while a call auto mode blocked waits for a grant (board ticket 703); then the three
+// blocked calls' card under it, while a call auto mode blocked waits for a grant (board ticket 703), and its
+// other open tasks for the person under both, while it has some (./SessionTasks.tsx); then the three
 // cards a record feeds, each folded as `cards.open` says, or for a session with no record (another machine's that runs
 // outside MAWS, only listed) its listing's one card in their place; then the two cards for running work (M8), each drawn only
 // while something runs; under the list, outside it, the foot (U4b's slot). The two come and go last, so their coming
@@ -28,6 +29,7 @@ import { Context } from './Context';
 import { Environment } from './Environment';
 import type { CardFold } from './FloatingCard';
 import { ListedSessionCard } from './ListedSessionCard';
+import { SessionTasksCard } from './SessionTasks';
 import { SubagentsCard } from './Subagents';
 
 export interface SummaryProps {
@@ -57,6 +59,7 @@ function SessionCards({ appSessionId, record }: { appSessionId: AppSessionId; re
         {/* eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render */}
         {waiting && <CardBoundary name="Waiting requests"><Waiting appSessionId={appSessionId} /></CardBoundary>}
         <CardBoundary name="Blocked calls"><BlockedCard appSessionId={appSessionId} /></CardBoundary>
+        <CardBoundary name="Tasks for you"><SessionTasksCard appSessionId={appSessionId} /></CardBoundary>
         {record ? <RecordCards appSessionId={appSessionId} record={record} /> : <CardBoundary name="Session"><ListedSessionCard appSessionId={appSessionId} /></CardBoundary>}
         <CardBoundary name="Agents"><SubagentsCard appSessionId={appSessionId} /></CardBoundary>
         <CardBoundary name="Background"><BackgroundTasksCard appSessionId={appSessionId} /></CardBoundary>

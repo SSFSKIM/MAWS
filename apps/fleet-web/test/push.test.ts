@@ -654,11 +654,19 @@ describe('signing out', () => {
     const member = await StoreMember.join(org, 'push-out-ended@example.com');
     const at = phone(member, 'signing-out-ended');
     const left: LeaveNote[] = [];
-    const { controller, view } = await signedIn(member, at, undefined, { leave: (note) => void left.push(note) });
+    // The sign-out's own requests wait until the hub has ended the session, and it begins first: the page can hear of
+    // the ending, from its feed or a 401, only with the sign-out under way
+    let ended!: () => void;
+    const ending = new Promise<void>((done) => (ended = done));
+    const transport = held(at, { request: (_path, init) => (init.method === 'DELETE' ? ending : undefined) });
+    const { controller, view } = await signedIn(member, at, transport, { leave: (note) => void left.push(note) });
     await view.push.enable();
     at.push.letGoWith(async () => false);
+    const signingOut = controller.signOut();
+    expect(controller.view()).toMatchObject({ at: 'signed-in', signingOut: true });
     await member.browserFetch('/api/store/session', { method: 'DELETE', cookie: at.browser.session! });
-    await controller.signOut();
+    ended();
+    await signingOut;
     await until(() => left.length > 0, 'the document left');
     expect(left).toEqual([{ pushNote: true, notEnded: false }]);
   });

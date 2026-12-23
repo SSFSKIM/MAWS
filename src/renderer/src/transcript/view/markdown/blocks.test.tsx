@@ -110,3 +110,25 @@ describe('the width rule (decision 9)', () => {
     }
   });
 });
+
+describe('a list whose items wrap', () => {
+  // Streamdown's own `list-inside` puts the mark in the first line, and a wrapped line then starts under it
+  const listed = (markdown: string) => {
+    const view = render(<Markdown markdown={markdown} live={false} />);
+    return [...view.container.querySelectorAll('ul, ol')].map((list) => ({ tag: list.tagName, position: css(list).listStylePosition, indent: parseFloat(css(list).paddingInlineStart) }));
+  };
+
+  it('hangs its marks beside the text, in nested and numbered lists too, with room for the longest number', () => {
+    const bullets = listed('- Quit the build, then open the installed app and check that every session is still there.\n  1. The first one\n  2. The second one');
+    expect(bullets.map((list) => [list.tag, list.position])).toEqual([['UL', 'outside'], ['OL', 'outside']]);
+    expect(bullets.every((list) => list.indent > 0)).toBe(true);
+    cleanup();
+    const [short] = listed('1. one\n2. two');
+    cleanup();
+    const [long] = listed(Array.from({ length: 12 }, (_, i) => `${i + 1}. item`).join('\n'));
+    cleanup();
+    const [later] = listed('41. forty-one\n42. forty-two');
+    expect(long!.indent).toBeGreaterThan(short!.indent);
+    expect(later!.indent).toBeGreaterThan(short!.indent);
+  });
+});

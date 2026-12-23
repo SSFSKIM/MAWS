@@ -37,7 +37,12 @@ const requests: Record<string, SessionEvent> = Object.assign({}, ...nine.attenti
 const offs: (() => void)[] = [];
 
 const group = (name: string) => screen.getByRole('listitem', { name });
-const cardTitles = (el: HTMLElement) => within(el).getAllByRole('article').map((a) => a.getAttribute('aria-label'));
+const cardTitles = (el: HTMLElement) => within(el).getAllByRole('button').map((a) => a.getAttribute('aria-label'));
+const row = (title: string) => within(screen.getByRole('list', { name: 'Overview' })).getByRole('button', { name: title });
+const inspect = (title: string) => {
+  fireEvent.click(row(title));
+  return card(title);
+};
 const card = (title: string) => screen.getByRole('article', { name: title });
 
 beforeEach(() => {
@@ -53,6 +58,50 @@ afterEach(() => {
 });
 
 describe('overview board', () => {
+  it('compares waits without opening or answering them, then narrows to work beyond waits', async () => {
+    const user = userEvent.setup();
+    render(<Overview paneIndex={0} />);
+    expect(row('Fix sidebar drag').textContent).toContain('git log');
+    expect(row('Sidebar interaction pass').textContent).toContain('Which color');
+    await user.click(row('Sidebar interaction pass'));
+    expect(screen.getAllByRole('article')).toEqual([card('Sidebar interaction pass')]);
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getAllByRole('article')).toEqual([card('Quota reset recovery')]);
+    expect(activeTab(useLayout.getState().main)).toBeNull();
+    expect(cardTitles(group('Needs you'))).toHaveLength(3);
+    await user.click(screen.getByRole('button', { name: /^Working/ }));
+    expect(cardTitles(screen.getByRole('list', { name: 'Overview' }))).toEqual(['Charter + research', 'Usage reset countdown']);
+    expect(card('Charter + research').textContent).toContain('Running bun test');
+    await user.click(screen.getByRole('button', { name: /^Unread/ }));
+    expect(cardTitles(screen.getByRole('list', { name: 'Overview' }))).toEqual(['Fix sidebar drag', 'Quota reset recovery', 'Terminal workflow notes']);
+    await user.click(screen.getByRole('button', { name: /^All/ }));
+    expect(cardTitles(group('Needs you'))).toHaveLength(3);
+  });
+
+  it('keeps the inspected target across arrivals and never hands its focus to a successor in the same session', async () => {
+    const id = idOf('Fix sidebar drag');
+    const original = useAttention.getState().bySession.get(id)![0];
+    const successor = item(id, 'permission', '2026-10-01T01:00:00Z', {
+      id: addressOf(TEST_MACHINE, 'second') as never,
+      summary: 'Read: next file',
+      request: { ...original.request, requestId: 'second' as never },
+    });
+    render(<Overview paneIndex={0} />);
+    const detail = card('Fix sidebar drag');
+    expect(await within(detail).findByText('git log --oneline')).toBeTruthy();
+    detail.focus();
+    const other = idOf('Settings idle probe');
+    act(() => useAttention.getState().applyChanged({ appSessionId: other, items: [item(other, 'question', '2026-01-01T00:00:00Z')] }, TEST_MACHINE));
+    expect(cardTitles(group('Needs you'))[0]).toBe('Settings idle probe');
+    expect(document.activeElement).toBe(detail);
+    expect(card('Fix sidebar drag')).toBe(detail);
+    act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [successor] }, TEST_MACHINE));
+    expect(within(card('Fix sidebar drag')).queryByRole('heading', { level: 3 })).toBeNull();
+    expect(row('Fix sidebar drag').textContent).toContain('Read: next file');
+    expect(within(inspect('Fix sidebar drag')).getByRole('heading', { level: 3 }).textContent).toBe('Read: next file');
+    expect(document.activeElement).not.toBe(card('Fix sidebar drag'));
+  });
+
   it('groups cards: Needs you first, then the projects in sidebar order, then other sessions', () => {
     render(<Overview paneIndex={0} />);
     expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
@@ -62,32 +111,30 @@ describe('overview board', () => {
       'claude-usage-menubar',
       'This Mac', // P5 O6 M5 (T3): the sessions of no project are their machine's
     ]);
-    // the word cut (W104): the Needs-you heading is for assistive technology alone; the projects' are drawn
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.classList.contains('sr-only'))).toEqual([true, false, false, false, false]);
     expect(cardTitles(group('Needs you'))).toEqual(['Fix sidebar drag', 'Sidebar interaction pass', 'Quota reset recovery']);
     expect(cardTitles(group('claude-usage-menubar'))).toEqual(['Usage reset countdown', 'Settings idle probe']);
   });
 
   it('omits exited sessions that are read', () => {
     render(<Overview paneIndex={0} />);
-    expect(screen.queryByRole('article', { name: 'Trace stream reconnects' })).toBeNull();
-    expect(screen.queryByRole('article', { name: 'SDK wire inventory' })).toBeNull();
-    expect(screen.queryByRole('article', { name: 'Workstation north star' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Trace stream reconnects' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'SDK wire inventory' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Workstation north star' })).toBeNull();
   });
 
   it('a Needs-you card shows its request preview inline', async () => {
     render(<Overview paneIndex={0} />);
-    const fix = card('Fix sidebar drag');
+    const fix = inspect('Fix sidebar drag');
     expect(await within(fix).findByText('git log --oneline')).toBeTruthy();
     expect(within(fix).getByText('Bash')).toBeTruthy();
-    expect(within(fix).getByText('MAWS')).toBeTruthy(); // the project, named in the Needs-you group
+    expect(within(fix.parentElement!).getByText('MAWS')).toBeTruthy(); // the project, named in the Needs-you group
     expect(within(fix).queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 
   // the word cut (W110): context, cost since seen and child agents are the card's tooltip and description, no footer
   it('a working card shows its activity; its child agents, context and cost since seen are its description', () => {
     render(<Overview paneIndex={0} />);
-    const charter = card('Charter + research');
+    const charter = row('Charter + research');
     expect(within(charter).getByText('Running bun test')).toBeTruthy();
     expect(accessibleDescription(charter)).toBe('ctx 41% · $0.00 since seen · 2 agents');
     for (const text of ['2 agents', 'ctx 41%', 'since seen']) expect(charter.textContent).not.toContain(text);
@@ -98,12 +145,12 @@ describe('overview board', () => {
     const charter = nine.sessions.find((r) => r.title.text === 'Charter + research')!.appId;
     act(() => fillStores({ ...nine, sessions: nine.sessions.map((r) => (r.appId === charter ? { ...r, branch: 'master', agentFolder: { checkout: '/work/wt', cwd: '/work/wt', branch: 'w1', linked: true } } : r)) }));
     render(<Overview paneIndex={0} />);
-    expect(within(card('Charter + research')).getByText('⎇ w1')).toBeTruthy();
+    expect(within(inspect('Charter + research').parentElement!).getByText('⎇ w1')).toBeTruthy();
   });
 
   it('a working card with a previous answer shows both lines', () => {
     render(<Overview paneIndex={0} />);
-    const usage = card('Usage reset countdown');
+    const usage = row('Usage reset countdown');
     const lines = within(usage).getAllByTestId(/^card-(activity|answer)$/);
     expect(lines.map((l) => l.dataset.testid)).toEqual(['card-activity', 'card-answer']);
     expect(lines[0].textContent).toMatch(/^Running curl/);
@@ -112,34 +159,35 @@ describe('overview board', () => {
 
   it('the idle, read, live session has no activity line over its last answer (the word cut, W107)', () => {
     render(<Overview paneIndex={0} />);
-    const idle = card('Settings idle probe');
+    const idle = row('Settings idle probe');
     expect(within(idle).queryByTestId('card-activity')).toBeNull();
     expect(within(idle).getByTestId('card-answer').textContent).toMatch(/^Settings loaded/);
   });
 
   it('the foreign-live card shows its holder and has no controls', () => {
     render(<Overview paneIndex={0} />);
-    const foreign = card('Somersault terminal run');
+    const foreign = row('Somersault terminal run');
     expect(cardTitles(group('codex_somersault'))).toContain('Somersault terminal run');
     expect(within(foreign).getByTestId('card-activity').textContent).toBe('Running in Terminal'); // the word cut (W75)
     expect(within(foreign).queryAllByRole('button')).toEqual([]);
     expect(foreign.querySelectorAll('[tabindex], a, input, textarea, select')).toHaveLength(0);
   });
 
-  it('a click opens the session; a ⌘-click opens it in the split', async () => {
+  it('an explicit action opens the inspected session; a ⌘-click opens it here, as a tab of the shown space', async () => {
     const user = userEvent.setup();
     render(<Overview paneIndex={0} />);
-    await user.click(within(card('Charter + research')).getByText('Charter + research'));
+    await user.click(within(inspect('Charter + research').parentElement!).getByRole('button', { name: /Open session/ }));
     expect(activeTab(useLayout.getState().main)).toMatchObject({ appSessionId: idOf('Charter + research') });
-    fireEvent.click(within(card('Settings idle probe')).getByText('Settings idle probe'), { metaKey: true });
-    expect(currentSet(useLayout.getState().main).panes).toHaveLength(2);
-    expect(currentSet(useLayout.getState().main).panes[1]?.activeTabId).toBe(`session:${idOf('Settings idle probe')}`);
+    fireEvent.click(row('Settings idle probe'), { metaKey: true });
+    expect(useLayout.getState().shown).toBe(idOf('Charter + research'));
+    expect(currentSet(useLayout.getState().main).panes.map((pane) => pane.tabs.map((tab) => tab.id))).toEqual([[`session:${idOf('Charter + research')}`, `session:${idOf('Settings idle probe')}`]]);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${idOf('Settings idle probe')}`);
   });
 
-  it('arrow keys move focus across cards, Enter opens, ⌘Enter opens in the split', async () => {
+  it('arrow keys move focus across cards, Enter goes to the session', async () => {
     const user = userEvent.setup();
     render(<Overview paneIndex={0} />);
-    const cards = screen.getAllByRole('article');
+    const cards = within(screen.getByRole('list', { name: 'Overview' })).getAllByRole('button');
     expect(cards.filter((c) => c.tabIndex === 0)).toEqual([cards[0]]);
     cards[0].focus();
     await user.keyboard('{ArrowDown}');
@@ -154,13 +202,15 @@ describe('overview board', () => {
     expect(activeTab(useLayout.getState().main)).toMatchObject({ appSessionId: idOf('Sidebar interaction pass') });
   });
 
-  it('⌘Enter on a focused card opens it in the split', async () => {
+  it('⌘Enter on a focused card opens it here, as a tab of the shown space', async () => {
     const user = userEvent.setup();
-    useLayout.getState().openSession(idOf('Settings idle probe')); // a tab beside which to split (an empty pane takes the session itself)
+    useLayout.getState().openSession(idOf('Settings idle probe'));
     render(<Overview paneIndex={0} />);
-    card('Charter + research').focus();
+    row('Charter + research').focus();
     await user.keyboard('{Meta>}{Enter}{/Meta}');
-    expect(currentSet(useLayout.getState().main).panes[1]?.activeTabId).toBe(`session:${idOf('Charter + research')}`);
+    expect(useLayout.getState().shown).toBe(idOf('Settings idle probe'));
+    expect(currentSet(useLayout.getState().main).panes[0].tabs.map((tab) => tab.id)).toEqual([`session:${idOf('Settings idle probe')}`, `session:${idOf('Charter + research')}`]);
+    expect(activeTab(useLayout.getState().main)?.id).toBe(`session:${idOf('Charter + research')}`);
   });
 
   it('an empty board reads "Nothing live or unread" with a new-session action', async () => {
@@ -235,16 +285,16 @@ describe('another machine’s waiting session', () => {
     expect(waitingCount()).toBe(before + 1);
     expect(screen.getByRole('heading', { name: 'Needs you · 4' })).toBeTruthy();
     expect(cardTitles(group('Needs you'))[0]).toBe('Studio build'); // the oldest wait
-    const remote = card('Studio build');
+    const remote = inspect('Studio build');
     expect(remote.dataset.card).toBe(b1);
     expect(within(remote).getByTestId('card-activity').textContent).toBe('Waiting for approval');
     expect(within(remote).getByTestId('card-summary').textContent).toBe('Bash: pnpm deploy --prod');
-    expect(within(remote).getByText('Studio')).toBeTruthy(); // its machine, in the project's place
+    expect(within(remote.parentElement!).getByText('Studio')).toBeTruthy(); // its machine, in the project's place
     expect(activeTab(useLayout.getState().main)).toBeNull();
-    await userEvent.setup().click(within(remote).getByText('Studio build'));
+    await userEvent.setup().click(within(remote.parentElement!).getByRole('button', { name: /Open session/ }));
     expect(opened).toEqual([b1]);
-    remote.focus();
-    fireEvent.keyDown(remote, { key: 'Enter' });
+    row('Studio build').focus();
+    fireEvent.keyDown(row('Studio build'), { key: 'Enter' });
     expect(opened).toEqual([b1, b1]);
   });
 
@@ -256,8 +306,20 @@ describe('another machine’s waiting session', () => {
       listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { title: 'Studio build', state: 'busy' }), appId: b1 }]]),
     });
     render(<Overview paneIndex={0} />);
-    expect(within(card('Studio build')).getByRole('img', { name: 'Working' })).toBeTruthy();
-    expect(within(card('Studio build')).getByTestId('card-activity').textContent).toBe('Working');
+    expect(within(row('Studio build')).getByRole('img', { name: 'Working' })).toBeTruthy();
+    expect(within(row('Studio build')).getByTestId('card-activity').textContent).toBe('Working');
+  });
+
+  // Read, with no digest and nothing waiting, it is still live while its listing says it is mid-turn: on the board and under Working
+  it('a read record of it, with no digest, is carded under Working while its listing says it is busy', async () => {
+    useSessions.setState({
+      records: new Map([...useSessions.getState().records, [b1, record(b1, { title: { text: 'Studio build', source: 'user' }, unread: false })]]),
+      listed: new Map([[b1, { ...remoteRow(OTHER_MACHINE, 'b1', { title: 'Studio build', state: 'idle' }), appId: b1, live: 'running' as const }]]),
+    });
+    render(<Overview paneIndex={0} />);
+    expect(row('Studio build')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Working/ }));
+    expect(cardTitles(screen.getByRole('list', { name: 'Overview' }))).toContain('Studio build');
   });
 
   // M3's review (Q12): a session known only by its listing draws its tasks as any card does, with no Open, since its board
@@ -267,13 +329,13 @@ describe('another machine’s waiting session', () => {
     const task = (id: string, minute: number) => item(b1, 'async_input', `2026-09-28T01:0${minute}:00Z`, { id: addressOf(OTHER_MACHINE, `board:${id}`) as never, summary: `Sign the lease ${id}`, request: { requestId: id as never, toolUseId: null, taskId: null, agentId: null } });
     render(<Overview paneIndex={0} />);
     act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [task('t1', 0), task('t2', 1)], greyed: false }));
-    const remote = card('Studio build');
+    const remote = inspect('Studio build');
     expect(remote.hasAttribute('data-listed-card')).toBe(true);
     expect(within(remote).getByRole('img', { name: 'Task for you' }).textContent).toBe('□');
     expect(within(remote).getByTestId('card-activity').textContent).toBe('Task for you');
     expect(within(remote).queryByTestId('card-summary')).toBeNull();
     expect([...remote.querySelectorAll('[data-board-line]')].map((line) => line.textContent)).toEqual(['t1Sign the lease t1', 't2Sign the lease t2']);
-    expect(within(remote).queryAllByRole('button')).toEqual([]);
+    expect(within(remote).queryByRole('button', { name: /task board/ })).toBeNull();
   });
 
   it('a greyed machine’s session is neither counted nor carded', () => {
@@ -282,7 +344,7 @@ describe('another machine’s waiting session', () => {
     act(() => useAttention.getState().applyRemote({ machine: OTHER_MACHINE, items: [waiting], greyed: true }));
     expect(waitingCount()).toBe(before);
     expect(screen.getByRole('heading', { name: 'Needs you · 3' })).toBeTruthy();
-    expect(screen.queryByRole('article', { name: 'Studio build' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Studio build' })).toBeNull();
   });
 });
 
@@ -293,7 +355,7 @@ describe('a released session’s card', () => {
     const digest = useSessions.getState().digests.get(id)!;
     act(() => useSessions.getState().applyDigest({ ...digest, released: { at: AT_RELEASE, reason: 'budget', limitKiB: 8 * 1024 * 1024 }, revision: digest.revision + 1 }, TEST_MACHINE));
     render(<Overview paneIndex={0} />);
-    const released = card('Settings idle probe');
+    const released = row('Settings idle probe');
     expect(within(released).queryByTestId('card-activity')).toBeNull();
     // board ticket 815: when and why is the card's tip and description, which its keyboard focus shows; the mark has no title
     expect(within(released).getByText('released').hasAttribute('title')).toBe(false);
@@ -323,7 +385,7 @@ describe('a session whose sheet questions wait', () => {
   it.each(['self', 'none'] as const)('mounts one compact sheet a session, its questions folded to their lines (holder %s)', async (holder) => {
     scene(holder);
     render(<Overview paneIndex={0} />);
-    const fix = card('Fix sidebar drag');
+    const fix = inspect('Fix sidebar drag');
     await waitFor(() => expect(fix.querySelectorAll('[data-sheet-in-place]')).toHaveLength(1));
     expect(fix.querySelectorAll('[data-sheet-session][data-density="compact"]')).toHaveLength(1);
     expect([...fix.querySelectorAll('[data-sheet-question]')].map((q) => q.getAttribute('data-sheet-question'))).toEqual(['q4', 'q7']);
@@ -346,6 +408,7 @@ describe('a session whose sheet questions wait', () => {
     act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [asked(id, 'q7', 1)] }, TEST_MACHINE));
     offs.push(connectSheets(ipc));
     render(<Overview paneIndex={0} />);
+    inspect('Fix sidebar drag');
     const fix = () => card('Fix sidebar drag');
     await waitFor(() => expect(fix().querySelector('[data-sheet-question="q7"]')).not.toBeNull());
     fireEvent.click(within(fix()).getByRole('button', { name: /q7/ }));
@@ -390,6 +453,7 @@ describe('a session whose sheet questions wait', () => {
     act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [waiting] }, TEST_MACHINE));
     offs.push(connectSheets(ipc));
     render(<Overview paneIndex={0} />);
+    inspect('Fix sidebar drag');
     const fix = () => card('Fix sidebar drag'); // the card moves out of the Needs-you group once nothing of it waits
     await waitFor(() => expect(fix().querySelector('[data-sheet-question="q7"]')).not.toBeNull());
     const puts = () => fake.invoked('sheet.put') as { lines: SheetLine[] }[];
@@ -409,7 +473,7 @@ describe('a session whose sheet questions wait', () => {
     changed(true);
     await waitFor(() => expect(within(fix()).getByText(SHEET_WORDS.queuedStopped)).toBeTruthy());
     expect(fix().querySelectorAll('[data-sheet-in-place]'), 'the sheet stays where the answer was sent').toHaveLength(1);
-    expect(screen.queryByRole('listitem', { name: 'Needs you' }) === null || !within(group('Needs you')).queryByRole('article', { name: 'Fix sidebar drag' }), 'a queued answer waits nowhere').toBe(true);
+    expect(screen.queryByRole('listitem', { name: 'Needs you' }) === null || !within(group('Needs you')).queryByRole('button', { name: 'Fix sidebar drag' }), 'a queued answer waits nowhere').toBe(true);
 
     fireEvent.click(within(fix()).getByRole('button', { name: SHEET_WORDS.takeBack }));
     await waitFor(() => expect(puts()).toHaveLength(2));
@@ -439,7 +503,7 @@ describe('a session that holds an open blocking task', () => {
     act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [task(id, 't9', 1)] }, TEST_MACHINE));
     render(<Overview paneIndex={0} />);
     expect(cardTitles(group('Needs you'))).toContain('Settings idle probe');
-    const probe = card('Settings idle probe');
+    const probe = inspect('Settings idle probe');
     expect(within(probe).getByRole('img', { name: 'Task for you' }).textContent).toBe('□');
     expect(within(probe).getByTestId('card-activity').textContent).toBe('Task for you');
     const line = probe.querySelector<HTMLElement>('[data-board-line]')!;
@@ -460,7 +524,7 @@ describe('a session that holds an open blocking task', () => {
     }));
     act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [task(id, 't9', 1)] }, TEST_MACHINE));
     render(<Overview paneIndex={0} />);
-    const run = card('Somersault terminal run');
+    const run = inspect('Somersault terminal run');
     expect(within(run).getByRole('img', { name: 'Task for you' }).textContent).toBe('□');
     expect(within(run).getByTestId('card-activity').textContent).toBe('Task for you');
     expect(run.querySelectorAll('[data-board-line]')).toHaveLength(1);
@@ -473,7 +537,7 @@ describe('a session that holds an open blocking task', () => {
     const waiting = useAttention.getState().bySession.get(id) ?? [];
     act(() => useAttention.getState().applyChanged({ appSessionId: id, items: [...waiting, task(id, 't9', 0)] }, TEST_MACHINE));
     render(<Overview paneIndex={0} />);
-    const fix = card('Fix sidebar drag');
+    const fix = inspect('Fix sidebar drag');
     expect(await within(fix).findByText('git log --oneline')).toBeTruthy();
     expect(within(fix).getAllByRole('heading', { level: 3 }).map((h) => h.textContent), 'the permission’s request, alone').toEqual(['Bash']);
     expect(within(fix).getByRole('img', { name: 'Needs approval' })).toBeTruthy();

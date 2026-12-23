@@ -126,6 +126,7 @@ const TOOL_ARGUMENTS = "a tool's argument names (its input schema's properties)"
 const SPACE_SYSTEMS = 'a Space id (uuid) → its design system id';
 const PASTED = "a paste placeholder's number, as a string (the terminal's key)";
 const SURFACE_PROPS = "an engine surface's prop names";
+const CLIENT_MODULES = "a plugin's name → the hash of its Client code"; // the mod client repair's U2
 const PINS = 'an engine session id → the account uuid it is pinned to';
 const BRIDGE_CONTROLS = "a control's key in the bridge's capabilities.controls (desk-hub/protocol's CONTROL_KEYS)"; // P5 O9 M2
 const SESSION_TOOLS = "a tool name (artifact_screenshot, artifact_export, browser; O4's own), never an id"; // P5 O5 M5
@@ -209,6 +210,9 @@ const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
   'commands.session.ui.render.output.props': SURFACE_PROPS,
   'commands.session.ui.renderSite.input.props': SURFACE_PROPS, // UX wave U2b: session.ui.render's props, for a site outside its closed set
   'commands.session.ui.renderSite.output.props': SURFACE_PROPS,
+  'commands.session.ui.render.output.clientModules': CLIENT_MODULES, // the mod client repair's U2
+  'commands.session.ui.renderSite.output.clientModules': CLIENT_MODULES,
+  'commands.session.ui.clientPress.output.reached': SURFACE_PROPS,
   'commands.settings.get.output.settings.artifacts.spaceDesignSystems': SPACE_SYSTEMS,
   'commands.settings.set.input.artifacts.spaceDesignSystems': SPACE_SYSTEMS,
   'commands.settings.set.output.settings.artifacts.spaceDesignSystems': SPACE_SYSTEMS,

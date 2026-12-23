@@ -150,13 +150,15 @@ export function ReviewShell({ appSessionId, directory, ui, hostId, hostMode, chi
   }, [phase, commitTarget]);
 
   // A requested file: brought into view by the stack when the list holds it; a path outside the repository stays, to be
-  // shown refused; any other is dropped (the file has no change in this scope).
+  // shown refused. A missing path on a panel request needs an explanation rather than a silent jump to a
+  // different file. A main diff tab's ref, by contrast, follows the checkout even if its initial file is absent.
   const reveal = useStore(ui, (s) => s.reveal);
   const revealed = files !== null && reveal !== null ? findFile(files, reveal.path) : null;
   const refused = files !== null && reveal !== null && revealed === null && outside(reveal.path, data.status, scope);
+  const missing = files !== null && reveal !== null && revealed === null && !refused;
   useEffect(() => {
-    if (files !== null && reveal !== null && revealed === null && !refused) ui.setState({ reveal: null });
-  }, [files, reveal, revealed, refused, ui]);
+    if (missing && hostMode === 'tab') ui.setState({ reveal: null });
+  }, [missing, hostMode, ui]);
   const onRevealed = useCallback(() => ui.setState({ reveal: null }), [ui]);
 
   const [measured, width] = useWidth();
@@ -210,6 +212,15 @@ export function ReviewShell({ appSessionId, directory, ui, hostId, hostMode, chi
     <div ref={measured} data-review data-scope={scope ?? ''} data-mode={drawnMode(mode, width)} className="flex h-full min-h-0 flex-col bg-bg">
       {createPortal(<CommentCardHost hostId={hostId} host="review" mode={hostMode} layout="inline" row={row} accepts={acceptsNone} frame={CARD_FRAME} visible={visible} restoreFocus={restoreFocus} subject={appSessionId} />, slot)}
       {chips ? <ScopeChips ui={ui} data={data} scope={scope} appSessionId={appSessionId} /> : null}
+      {missing && hostMode === 'panel' ? (
+        <div role="status" data-review-missing className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5 text-ui-sm text-fg-muted">
+          <div className="min-w-0 flex-1">
+            <div>{REVIEW_COPY.missingChange}</div>
+            <div className="truncate font-mono" title={reveal.path}>{reveal.path}</div>
+          </div>
+          <button type="button" className={retryButton} onClick={onRevealed}>{REVIEW_COPY.dismissMissing}</button>
+        </div>
+      ) : null}
       {stacked ? null : (
         <div data-review-card-bar className="flex shrink-0 items-center border-b border-border px-3 py-1.5">
           <CardSlot element={slot} />
@@ -288,7 +299,9 @@ function StackView({ appSessionId, hostId, cardSlot, setRow, keyboardToCard, cla
 
   // The file held still under the open card: its hunks as the card found them in this scope, taken when the card opens
   // on it and let go when the card goes or another scope is drawn (§G, decision 10).
-  const comments = useLineComments({ appSessionId, hostId, repoRoot: data.status?.repoRoot ?? null, commit, state: 'ready', sections });
+  const scope = useStore(ui, (s) => s.scope);
+  const turnId = useStore(ui, (s) => s.turnId);
+  const comments = useLineComments({ appSessionId, hostId, repoRoot: data.status?.repoRoot ?? null, commit, scope, turnId, branch: data.branch.base, state: 'ready', sections });
   const holdPath = comments.holdPath;
   if (holdPath === null ? held !== null : held?.path !== holdPath || held.placeKey !== key) {
     const section = holdPath === null ? undefined : sections.find((each) => each.file.path === holdPath);
@@ -305,8 +318,8 @@ function StackView({ appSessionId, hostId, cardSlot, setRow, keyboardToCard, cla
     },
     [keyboardToCard],
   );
-  const { rows, card, waiting, addable, add } = comments;
-  const value = useMemo<LineCommentsValue>(() => ({ key: comments.key, hostId, card, waiting, rowsOf: (path) => rowsIn(rows, path), addable, add, setRow }), [comments.key, hostId, card, waiting, rows, addable, add, setRow]);
+  const { rows, card, waiting, addable, add, addToChat } = comments;
+  const value = useMemo<LineCommentsValue>(() => ({ key: comments.key, hostId, card, waiting, rowsOf: (path) => rowsIn(rows, path), addable, add, addToChat, setRow }), [comments.key, hostId, card, waiting, rows, addable, add, addToChat, setRow]);
 
   return (
     <LineCommentsContext.Provider value={value}>
@@ -328,6 +341,7 @@ function StackView({ appSessionId, hostId, cardSlot, setRow, keyboardToCard, cla
       {comments.unplaced.length > 0 ? <UnplacedComments appSessionId={appSessionId} passKey={comments.key} hostId={hostId} unplaced={comments.unplaced} opened={comments.opened} onRow={setRow} claimFocus={claimFocus} /> : null}
       <Stack
         key={key}
+        hostId={hostId}
         appSessionId={appSessionId}
         ui={ui}
         sections={sections}
@@ -473,7 +487,7 @@ function ScopeChips({ ui, data, scope, appSessionId }: { ui: StoreApi<ReviewUi>;
     <div ref={group} role="group" aria-label={REVIEW_COPY.title} className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border px-3 py-1.5">
       {chipOf('uncommitted', false, null)}
       {chipOf('branch', !data.branch.settled || (data.branch.base === null && data.branch.failure === null), branchReason)}
-      {chipOf('turn', !turnAvailable, turnAvailable ? null : REVIEW_COPY.noTurnChangedFiles)}
+      {chipOf('turn', !turnAvailable, turnAvailable ? null : REVIEW_COPY.noTurnChangedFiles, turnId !== null && turnId !== latest ? REVIEW_COPY.selectedTurn : REVIEW_COPY.scopes.turn)}
       {stagedShown ? chipOf('staged', !data.staged, data.staged ? null : REVIEW_COPY.nothingStaged) : null}
       {commit ? chipOf('commit', false, null, REVIEW_COPY.commitChip(commit.sha)) : null}
     </div>

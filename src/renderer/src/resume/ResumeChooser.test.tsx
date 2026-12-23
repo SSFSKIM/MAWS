@@ -83,7 +83,7 @@ describe('the resume chooser', () => {
     expect(tooltip()).toBe('⌃A');
     act(() => all.blur());
     expect(screen.getByRole('button', { name: 'Archived' }).getAttribute('aria-describedby')).toBeNull(); // no key, no tip
-    expect(document.querySelector('[data-legend]')?.textContent).toBe('↑↓ navigate⏎ open⌘⏎ new tabesc close');
+    expect(document.querySelector('[data-legend]')?.textContent).toBe('↑↓ navigate⏎ open⌘⏎ open hereesc close');
     const preview = screen.getByTestId('resume-preview');
     expect([...preview.querySelectorAll('dt')].map((dt) => dt.textContent)).toEqual(['Folder', 'Project', 'Last active']);
     expect(within(preview).getByRole('heading', { name: 'Where you left off' })).toBeTruthy();
@@ -247,7 +247,7 @@ describe('the resume chooser', () => {
 
   // P2-F W-V (L131): Claude Desktop's picker (cc43287c9-ua-2O55p.js:34271-34273, 34393-34399, 34519-34525, 34487-34495)
   // P5 O7 M8 (*The sidebar row*): a remote-spawned session whose tab closed stays reachable here, under its machine
-  it('lists another machine’s listed session under its machine, and opens it through its lane’s opener, ⌘Enter in a new tab', async () => {
+  it('lists another machine’s listed session under its machine, and opens it through its lane’s opener, ⌘Enter here, beside what is shown', async () => {
     const user = userEvent.setup();
     fill(base);
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: minute(0), generation: 1, carrier: 'relay' }]);
@@ -263,10 +263,10 @@ describe('the resume chooser', () => {
     await user.click(option);
     expect(screen.getByTestId('resume-preview').textContent).toContain('mini');
     await user.keyboard('{Enter}');
-    expect(open).toHaveBeenLastCalledWith(spawned, { newTab: false });
+    expect(open).toHaveBeenLastCalledWith(spawned, { here: false });
     expect(close).toHaveBeenLastCalledWith('opened');
     await user.keyboard('{Meta>}{Enter}{/Meta}');
-    expect(open).toHaveBeenLastCalledWith(spawned, { newTab: true });
+    expect(open).toHaveBeenLastCalledWith(spawned, { here: true });
     off();
   });
 

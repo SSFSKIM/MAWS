@@ -100,7 +100,7 @@ import { expect, type ElectronApplication, type Locator, type Page } from '@play
 import { daemonPaths } from '@shared/daemon/files';
 import { declaredNames } from '../../scripts/heap-owners.mjs';
 import { heapSummary, type HeapSummary } from '../../test/support/heap-summary';
-import { longTasksIn, probeDelta, windowMetrics, type LoadConfig, type StubCounts } from '../../test/support/load';
+import { cpuVoid, longTasksIn, probeDelta, windowMetrics, type LoadConfig, type StubCounts } from '../../test/support/load';
 import { contrastOf, countsMoved, deliveredDeltas, idleReading, probeCost, stretchValidity, type IdleStretch, replayMismatch, replayState, roundTripSummary, slope, type DiagCounts, type Moved } from '../../test/support/load-diag-math';
 import { PROFILE_FIXTURE, expectedFrames, readProfiles } from '../../test/support/load-profile.mjs';
 import { TEST_FIXTURE_DIR } from '../../test/support/fixtures';
@@ -114,7 +114,7 @@ import { addressed } from './address';
 import { invoke, value } from './c7-replay';
 import { REPO_ROOT } from './launch';
 import type { LoadPages } from './load-pages';
-import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ, RETENTION, buildLoad, engineIdOf, eventFollowStep, launchScene, longTranscriptPath, retentionSession, type Scene, type SceneSession } from './load-scene';
+import { DIAG_FOLLOW_RELEASE_MS, EVENT_READ, RETENTION, buildLoad, engineIdOf, eventFollowStep, launchScene, longTranscriptPath, retentionSession, wayTo, type Scene, type SceneSession } from './load-scene';
 import { probeLines, resetCheckout } from './load-scratch';
 import { menu } from './menu';
 import { mainTabById } from './shell';
@@ -300,12 +300,12 @@ const IDLE_ROLES = ['main', 'engine-host', 'mawsd', 'renderer'];
 const STRETCH_INSTRUMENT = "Playwright's debugger connection to main stays open in every launch and arm; no profiler and no inspector session of the diagnostic's own is open during the stretch";
 
 /**
- * A 60 s idle stretch read from outside (the sampler's readings at its edges and between), by role. The tree's process
+ * An idle stretch (60 s) read from outside (the sampler's readings at its edges and between), by role. The tree's process
  * list is read once before it and pinned, so no reading inside the stretch asks main anything (an `app.evaluate` is
  * main's own work); it is read again after, and a stretch whose set of processes changed is not valid (a process that
  * restarted would read as idle). Playwright's debugger connection to main stays open throughout, as in every launch.
  */
-async function idleStretch(scene: Scene): Promise<IdleStretch> {
+export async function idleStretch(scene: Scene, { seconds = 60, roles = IDLE_ROLES }: { seconds?: number; roles?: readonly string[] } = {}): Promise<IdleStretch> {
   const sampler = samplerOf(scene);
   const before = await sampler.processes();
   sampler.pin(before);
@@ -314,7 +314,7 @@ async function idleStretch(scene: Scene): Promise<IdleStretch> {
     // the clock first, then the opening sample, whose time is taken before its reads: the stretch keeps its opening point
     const from = Date.now();
     await sampler.now();
-    await sleep(60 * SEC);
+    await sleep(seconds * SEC);
     await sampler.now();
     samples = sampler.samples.filter((x) => x.at >= from && x.at <= Date.now());
   } finally {
@@ -322,7 +322,7 @@ async function idleStretch(scene: Scene): Promise<IdleStretch> {
   }
   const after = await sampler.processes();
   if (samples.length < 2) throw new Error('an idle stretch has fewer than two outside readings');
-  return { reading: idleReading(samples, IDLE_ROLES), ...stretchValidity(before, after) };
+  return { reading: idleReading(samples, roles), ...stretchValidity(before, after), otherWork: cpuVoid(samples) };
 }
 
 /**
@@ -448,10 +448,9 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
   const declared = new Set(bundles.flatMap((bundle) => [...declaredNames(bundle)]));
   const bundleNames = Object.fromEntries(FOLLOW_CLASSES.map((name) => [name, declared.has(name)])); // the owners' rows can name it
   const hostLines = () => probeLines(scene.probeDir) as unknown as ReleaseLine[];
-  const longTab = mainTabById(scene.page, `session:${longest.address}`);
   const select = async (s: SceneSession) => {
     await expect(async () => {
-      await mainTabById(scene.page, `session:${s.address}`).click({ timeout: 2 * SEC });
+      await (await wayTo(scene.page, s)).click({ timeout: 2 * SEC });
       await expect(mainTabById(scene.page, `session:${s.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
     }).toPass({ timeout: 30 * SEC });
     await scene.page.mouse.move(700, 20);
@@ -561,7 +560,7 @@ async function followRelease(scene: Scene, write: (name: string, body: unknown) 
       evictions[cycle] = evicted;
       if (cycle === 6) eviction = evicted;
     }
-    const { ms, clickAt, liveAt } = await clickToLive(scene.page, longTab, longest.address);
+    const { ms, clickAt, liveAt } = await clickToLive(scene.page, await wayTo(scene.page, longest), longest.address);
     await scene.page.mouse.move(700, 20);
     const back = await ready(clickAt); // a follow still reading would make the next cycle's release another one
     await sleep(1_500); // a probe period past the wake or read-through, so the engine host's lines hold the switch's reads
@@ -770,7 +769,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
         for (let i = 0; i < SWITCHES; i += 1) {
           const to = i % 2 === 0 ? resumed : shownOne;
           const before = (await scene.reader.counters()) ?? {};
-          const clickMs = await scene.reader.clickToPaint(mainTabById(scene.page, `session:${to.address}`), `[data-region="main"] [data-composer="${to.address}"]`);
+          const clickMs = await scene.reader.clickToPaint(await wayTo(scene.page, to), `[data-region="main"] [data-composer="${to.address}"]`);
           const after = (await scene.reader.counters()) ?? {};
           const timer = (k: string) => round((after[k] ?? 0) - (before[k] ?? 0));
           await sleep(1_500); // the switch's own work settled before the probe's round trip
@@ -843,7 +842,7 @@ export async function runDiagnostics(o: { config: LoadConfig; root: string; chec
     // taken the turn's end (the composer no longer offers Stop)
     const shownEngine = streamers.get('shown')!;
     await expect(async () => {
-      await mainTabById(scene.page, `session:${shownOne.address}`).click({ timeout: 2 * SEC });
+      await (await wayTo(scene.page, shownOne)).click({ timeout: 2 * SEC });
       await expect(mainTabById(scene.page, `session:${shownOne.address}`)).toHaveAttribute('aria-selected', 'true', { timeout: 2 * SEC });
     }).toPass({ timeout: 30 * SEC });
     const stop = scene.page.locator(`[data-region="main"] [data-composer="${shownOne.address}"]`).getByRole('button', { name: 'Stop', exact: true });

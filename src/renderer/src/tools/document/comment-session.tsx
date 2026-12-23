@@ -55,7 +55,7 @@ export type ArtifactCommentTarget = { appSessionId: AppSessionId } | { context: 
  * so the card never says "no context" of an artifact it has not read yet).
  */
 export function useArtifactCommentTarget(artifactId: string, machine: MachineRef): ArtifactCommentTarget | null {
-  const shown = useLayout((s) => shownSession(s.main));
+  const shown = useLayout((s) => shownSession(s));
   const row = useLibraryRow(shown === null ? artifactId : null, machine);
   const spaces = useLibrarySpaces(machine);
   const artifact = shown === null ? (row.value ?? null) : null;
@@ -277,7 +277,7 @@ function Notice({ pending, locate, layoutKey, onClose, inFlow = false /* P4-B1 *
         )}
         {session !== null && (
           <div className="flex justify-end">
-            <button type="button" className={SECONDARY} onClick={() => useLayout.getState().openSession(session, { how: 'tab' })}>
+            <button type="button" className={SECONDARY} onClick={() => useLayout.getState().openSession(session)}>
               {OPEN_SESSION}
             </button>
           </div>

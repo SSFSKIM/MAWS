@@ -26,6 +26,7 @@ import { resetRemoteLaneBStore } from '../../../lane-b/remote-session';
 import { leaveRl2, overRl2, rosterSays } from '../../../test-support/code-disk';
 import { forgetOpenedThere } from './elsewhere';
 import { forgetStarts } from './remote-chooser';
+import { showing } from '../../../test-support/spaces';
 
 // The branch review (scalpel-4#1; Decision Log 33 (4)): the chooser's model as it stands in the window the sheet's passive
 // effect leaves, having not yet heard the offer go (`blind`), so the check open-chosen.ts makes itself is seen alone
@@ -135,17 +136,17 @@ describe('file.open (connectOpenFile)', () => {
   });
 
   it('is removed with no session in front, with a page open over the session’s tab, with a session of another machine or one the page does not know, and back', () => {
-    act(() => useLayout.setState({ main: LAYOUT_DEFAULTS.main }));
+    act(() => useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main) }));
     expect(isActionEnabled('file.open')).toBe(false);
-    act(() => useLayout.setState({ main: mainShowing(A) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(A)) }));
     expect(isActionEnabled('file.open')).toBe(true);
     act(() => useLayout.getState().openDestination({ kind: 'projects' }));
     expect(isActionEnabled('file.open')).toBe(false);
     act(() => useLayout.getState().closeDestination());
     expect(isActionEnabled('file.open')).toBe(true);
-    act(() => useLayout.setState({ main: mainShowing(R) }));
+    act(() => useLayout.setState({ ...showing(mainShowing(R)) }));
     expect(isActionEnabled('file.open')).toBe(false);
-    act(() => useLayout.setState({ main: mainShowing(A), knownSession: (id) => id !== A }));
+    act(() => useLayout.setState({ ...showing(mainShowing(A)), knownSession: (id) => id !== A }));
     expect(isActionEnabled('file.open')).toBe(false);
     act(() => useLayout.setState({ knownSession: () => true }));
     expect(isActionEnabled('file.open')).toBe(true);
@@ -314,7 +315,7 @@ describe('Open File… for a session on another machine (U6f)', () => {
     expect(filesOf(T)).toEqual([]);
     expect(notices()).toEqual([]);
 
-    act(() => useLayout.setState({ knownSession: () => true, main: mainShowing(T) }));
+    act(() => useLayout.setState({ knownSession: () => true, ...showing(mainShowing(T)) }));
     const again = deferred<void>();
     choice = async () => {
       await again.promise;
@@ -323,7 +324,7 @@ describe('Open File… for a session on another machine (U6f)', () => {
     act(() => void openChosenFor(T));
     await chooseNotes();
     await waitFor(() => expect(main.callsOf('files.chooseOutside')).toHaveLength(2));
-    act(() => useLayout.setState({ main: mainShowing(A) })); // another chat in front now
+    act(() => useLayout.setState({ ...showing(mainShowing(A)) })); // another chat in front now
     again.resolve();
     await waitFor(() => expect(filesOf(T)).toHaveLength(1));
     expect(filesOf(A)).toEqual([]);
@@ -332,7 +333,7 @@ describe('Open File… for a session on another machine (U6f)', () => {
   describe('file.open', () => {
     beforeEach(() => {
       offs.push(connectOpenFile());
-      act(() => useLayout.setState({ main: mainShowing(T) }));
+      act(() => useLayout.setState({ ...showing(mainShowing(T)) }));
     });
 
     it('is registered while such a chat is in front for one of the machine’s owners, and opens the sheet, never main’s chooser', async () => {
@@ -354,7 +355,7 @@ describe('Open File… for a session on another machine (U6f)', () => {
 
     it('is not registered for a terminal session there, which keeps U6e’s sentence', () => {
       act(() => overRl2(TERMINAL, {}, 'A'));
-      act(() => useLayout.setState({ main: mainShowing(TERMINAL) }));
+      act(() => useLayout.setState({ ...showing(mainShowing(TERMINAL)) }));
       expect(isActionEnabled('file.open')).toBe(false);
     });
   });

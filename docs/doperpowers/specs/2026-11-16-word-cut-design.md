@@ -618,6 +618,8 @@ Kept by the session that wrote this document (sminos alias `design-experiment`, 
   - **Tips keep opening above by default.** Below stays only on the four owners whose tip covered what it explains (G558, G584, G585, G450). This answers the question the pair review's fix wave left for the owner: below does not become the default.
   - **G289 stays a worded button.** "New Space" stays in the library head as task 1 left it, and G289 is not built.
 
+- 2026-12-22. **W6 reversed by the owner.** Artifacts and Customize draw their names in the title bar again, as Projects and Tasks do, so the four pages match. The answer of 2026-11-20 had left both without one.
+
 ## Outcomes & Retrospective
 
 Written 2026-11-27, after M5 landed on master at `bdc829160` (#883). M0 to M5 are all on master.

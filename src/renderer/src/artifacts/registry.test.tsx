@@ -3,15 +3,18 @@
 // by `createState` and disposed when the tab goes or the surface shows something else.
 import { act, cleanup, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TEST_MACHINE } from '../../../../test/support/machine';
+import type { AppSessionId } from '@shared/graph/ids';
+import { addressOf } from '@shared/machine/address';
+import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import type { EditorHostScope } from '../panel/editor-host';
 import { useLayout } from '../stores/layout';
 import { resetShellStores } from '../test-support/shell-stores';
 import {
-  adoptStagedArtifactEditorState, artifactEditorFor, heldArtifactEditorState, holdArtifactEditorState, registerArtifactEditor, registerArtifactViewCapture,
+  adoptStagedArtifactEditorState, artifactEditorFor, carryArtifactStates, heldArtifactEditorState, holdArtifactEditorState, registerArtifactEditor, registerArtifactViewCapture,
   releaseArtifactEditorState, resetArtifactEditors, stageArtifactEditorState, takeCarriedView, useArtifactEditor, useArtifactViewCapture, useHeldArtifactEditorState,
   type ArtifactEditorHold, type ArtifactEditorProps,
 } from './registry';
+import { HOME } from '@shared/layout/spaces';
 
 const A = '0b6f7d52-1c1f-4c4e-9a37-5d0e7a0d1a01';
 const B = '0b6f7d52-1c1f-4c4e-9a37-5d0e7a0d1a02';
@@ -120,7 +123,7 @@ describe('the state an editor keeps per tab', () => {
     const e = editor();
     registerArtifactEditor('document', e);
     act(() => useLayout.getState().openTab({ kind: 'artifact', artifactId: A, machine: TEST_MACHINE }));
-    const scope: EditorHostScope = { surface: 'main', tabId: `artifact:${TEST_MACHINE}:${A}` };
+    const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: `artifact:${TEST_MACHINE}:${A}` };
     const held = holdArtifactEditorState(scope, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
     act(() => useLayout.getState().openTab({ kind: 'diagnostics' })); // the artifact's tab inactive
     act(() => useLayout.getState().moveTab(scope.tabId, 1, 0)); // to the other pane
@@ -152,7 +155,7 @@ describe('the state an editor keeps per tab', () => {
     expect(seen.result.current).toBeNull();
 
     act(() => useLayout.getState().openTab({ kind: 'artifact', artifactId: A, machine: TEST_MACHINE }));
-    const scope: EditorHostScope = { surface: 'main', tabId: `artifact:${TEST_MACHINE}:${A}` };
+    const scope: EditorHostScope = { surface: 'main', space: HOME, tabId: `artifact:${TEST_MACHINE}:${A}` };
     const main = renderHook(() => useHeldArtifactEditorState(scope));
     let held!: ArtifactEditorHold;
     await act(async () => void (held = holdArtifactEditorState(scope, A, TEST_MACHINE, 'document', docEditor)));
@@ -167,7 +170,7 @@ describe('the state an editor keeps per tab', () => {
 // kind and editor takes it; whatever nobody adopted by the end of the move's task is disposed.
 describe('the hand-off of a hold between surfaces', () => {
   const panel: EditorHostScope = { surface: 'panel', tabId: 'p1' };
-  const main: EditorHostScope = { surface: 'main', tabId: `artifact:${TEST_MACHINE}:${A}` };
+  const main: EditorHostScope = { surface: 'main', space: HOME, tabId: `artifact:${TEST_MACHINE}:${A}` };
   const editor = () => ({ Panel, createState: vi.fn((target: { artifactId: string }) => ({ ...target })), dispose: vi.fn() });
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -184,6 +187,20 @@ describe('the hand-off of a hold between surfaces', () => {
     await tick();
     expect(e.dispose).not.toHaveBeenCalled();
     expect(e.createState).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes with an artifact’s tab when its space becomes another session’s', async () => {
+    const e = editor();
+    registerArtifactEditor('document', e);
+    const [from, to] = [at('draft' as AppSessionId), addressOf(OTHER_MACHINE, 'spawned' as AppSessionId)];
+    const layout = useLayout.getState();
+    layout.openSession(from);
+    layout.openTab({ kind: 'artifact', artifactId: A, machine: TEST_MACHINE });
+    const held = holdArtifactEditorState({ ...main, space: from }, A, TEST_MACHINE, 'document', artifactEditorFor('document')!);
+    carryArtifactStates(from, to, () => layout.handOver(from, to));
+    expect(heldArtifactEditorState({ ...main, space: to })).toBe(held);
+    await tick();
+    expect(e.dispose).not.toHaveBeenCalled();
   });
 
   it('tells the editor the surface its state moved to (a state that keeps its surface follows it)', () => {
@@ -280,7 +297,7 @@ describe('the hand-off of a hold between surfaces', () => {
 // it once (`takeCarriedView`).
 describe('the view carried with a hold', () => {
   const panel: EditorHostScope = { surface: 'panel', tabId: 'p1' };
-  const main: EditorHostScope = { surface: 'main', tabId: `artifact:${TEST_MACHINE}:${A}` };
+  const main: EditorHostScope = { surface: 'main', space: HOME, tabId: `artifact:${TEST_MACHINE}:${A}` };
   const editor = () => ({ Panel, createState: vi.fn((target: { artifactId: string }) => ({ ...target })), dispose: vi.fn() });
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
   const held = () => {

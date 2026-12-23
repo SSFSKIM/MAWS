@@ -20,8 +20,9 @@ export const PENDING_BYTES = 512 * 1024;
 // process); the rest draw with the DOM renderer.
 export const WEBGL_BUDGET = 8;
 
-// Residue *Reattach checkpoint*: a terminal with bytes parsed since its last checkpoint is checkpointed after this much
-// quiet, never on a byte count.
+// Residue *Reattach checkpoint*: a terminal is checkpointed after this much quiet, and then only when one is owed: none
+// yet, another size since the last, or CHECKPOINT_LAG_BYTES of output past it (@shared/terminal/output-window). One
+// serializes the whole buffer, so output with pauses in it must not cost one a pause (ticket 1049).
 export const CHECKPOINT_QUIESCENCE_MS = 500;
 
 // A container's size changes reach the pty through a trailing debounce; the lossy reattach's repaint nudge spaces its

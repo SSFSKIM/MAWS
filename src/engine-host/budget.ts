@@ -97,6 +97,10 @@ export function isIdleRowIgnoringBrowser(s: EngineSessionStatus, stateful: Reado
   delete holds.browser;
   return isIdleRow({ ...s, work: { ...s.work, holds } }, stateful);
 }
+const NONE: ReadonlySet<string> = new Set();
+// A process that has nothing of the person's or the agent's under way, so an archive may end it unasked. A headless tab
+// and a server the owner listed as stateful are what it keeps, not work: both go with the session the person puts away.
+export const onlyWaits = (s: EngineSessionStatus): boolean => isIdleRowIgnoringBrowser(s, NONE);
 
 export function evaluate(input: BudgetInput): BudgetVerdict {
   const stateful = new Set(input.policy.statefulMcpServers);

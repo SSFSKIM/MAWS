@@ -4,8 +4,7 @@
 // the time it has run. That time is the block's own, on this window's clock from when the block was first drawn: never
 // the transcript store's clock, which follows the rows on disk (none arrive while a reply streams) and the digest's word
 // on the process (`foreign` while the bridge is still starting). Once the block closes (the next block of its message
-// starts, or the engine writes its row), a textless one leaves, as lane B's does (W1), and one with text reads its
-// final duration.
+// starts, or the engine writes its row) it reads its final duration, and one with neither text nor a figure leaves.
 import { act, cleanup, screen } from '@testing-library/react';
 import type { SessionMessage } from 'desk-hub/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +13,9 @@ import { builder } from '../../transcript/model/test-events';
 import type { Row } from '../../transcript/model/rows';
 import { renderRow, storeWith } from '../../transcript/view/rows/test-support';
 import { LaneAOverlay } from '../stream/overlay';
+import { rowsOf } from '../../transcript/model/derive';
+import { applyEvents, createState } from '../../transcript/model/reduce';
+import { joinsRun, latestTurn, underRun } from './streaming-rows';
 
 const msg = (kind: string, body: unknown, n = 1) => ({ project: '', machine: 'm', session: 'eng-1', kind, sub: 'w-1', n, body }) as unknown as SessionMessage;
 const step = { turnId: 'turn-1', agentId: null, step: 0 };
@@ -79,20 +81,49 @@ describe('a streamed thinking block’s time', () => {
     expect(label()).toBe('Thinking · 6s');
   });
 
-  // W1, as lane B: a closed block with no text has nothing to disclose, so its row goes at close, never flashing a
-  // duration it then loses when the engine's row lands (which derives no row either).
-  it('a textless block leaves at close: once the next block of its message starts, or once the engine writes its row', () => {
+  // A terminal's thoughts carry no text by default: the time is all a finished one has to say, and the engine's row then
+  // says it too (`groups.ts`, `thoughtRow`).
+  it('a textless block keeps its time at close: once the next block of its message starts, or once the engine writes its row', async () => {
+    const store = await transcript();
     overlay.receive({ kind: 'messages', messages: [snapshot(), thinking(0)] });
     vi.advanceTimersByTime(8_000);
     overlay.receive({ kind: 'messages', messages: [tool(1, 1)] });
-    expect(drawn.some((row) => row.kind === 'thinking')).toBe(false);
+    renderRow(thinkingRow(), { storeKey: store.key });
+    expect(label()).toBe('Thought for 8s');
+    expect(screen.queryByRole('button')).toBeNull(); // nothing to open
 
     overlay.dispose();
     watch();
     overlay.receive({ kind: 'messages', messages: [snapshot(), thinking(0)] });
     vi.advanceTimersByTime(5_000);
     overlay.receive({ kind: 'messages', messages: [msg('block-row', { ...step, uuid: ROW, index: 0 })] });
+    expect(thinkingRow()).toMatchObject({ live: false, durationMs: 5_000 });
+  });
+
+  it('a textless block leaves at close when it ran under a second, or was first seen already closed', () => {
+    overlay.receive({ kind: 'messages', messages: [snapshot(), thinking(0)] });
+    vi.advanceTimersByTime(900);
+    overlay.receive({ kind: 'messages', messages: [tool(1, 1)] });
     expect(drawn.some((row) => row.kind === 'thinking')).toBe(false);
+
+    overlay.dispose();
+    watch();
+    overlay.receive({ kind: 'messages', messages: [snapshot(), thinking(0), tool(1, 1)] });
+    expect(drawn.some((row) => row.kind === 'thinking')).toBe(false);
+  });
+
+  // The engine's row joins the run above it, which draws no thought under ten seconds: no time is shown to be taken back.
+  it('a finished thought that will join a standing run is drawn only at ten seconds or more', () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('t1', 'Bash', { command: 'ls' });
+    b.result('t1', 'a.ts');
+    const stored = rowsOf(applyEvents(createState(null, null), b.events));
+    const turn = latestTurn(stored);
+    const thought = (durationMs: number | null, live = false) => ({ id: 'x', turnId: null, at: '2026-09-28T10:00:00.000Z', kind: 'thinking', messageUuid: null, text: '', live, durationMs, recordedMs: null }) as unknown as Row;
+    expect(joinsRun(stored, turn)).toBe(true);
+    expect(underRun([thought(6_000), thought(12_000), thought(null, true)]).map((row) => row.kind === 'thinking' && row.durationMs)).toEqual([12_000, null]);
+    expect(joinsRun(rowsOf(applyEvents(createState(null, null), b.events.slice(0, 2))), turn)).toBe(false);
   });
 
   it('a block with text reads its final duration at close; first seen already closed, Thought with no time it never saw', async () => {

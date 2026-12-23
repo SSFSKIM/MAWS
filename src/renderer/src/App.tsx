@@ -4,6 +4,7 @@ import { Shell } from './app/Shell';
 import { connectScenarioSessionCreator } from './app/scenario-session-creator';
 import { connectPluginToasts } from './app/plugin-toasts'; // R1
 import { connectEngineSurface, connectSurfaceAsks } from './engine-surface'; // R2
+import { connectModAsks } from './session/mod-asks'; // the mod client repair's U4
 import { connectPluginPanes } from './engine-surface/panes'; // R2
 import { connectAttention } from './attention/navigation';
 import { connectChannelAction } from './channel/open-action'; // U11a M5
@@ -13,7 +14,10 @@ import { connectShell } from './ipc/events';
 import { connectLaneA } from './stores/lane-a'; // P5 O9 M5
 import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
+import { connectOtherMacs } from './task-board-app/other-macs'; // the hosted store's H8
 import { openTaskBoard } from './main/task-board'; // the Task Board's B3 M3
+import { windowBoardTasks } from './task-board-app/session-tasks';
+import { linkBoardTasks } from './transcript/view/markdown/task-mentions';
 import { connectRemoteLaneA } from './lane-a/remote-connect'; // P5 O9 M9
 import { connectRemoteLaneB } from './lane-b/remote-connect'; // P5 O7 M2
 import { connectHubAccess } from './stores/hub-access'; // P5 O7 M2
@@ -32,8 +36,17 @@ import { connectVisibility } from './session/visibility';
 import { connectWindowFocus } from './app/window-active'; // ticket 979
 import { persistLayout } from './stores/layout';
 import { useSettings } from './stores/settings';
+import { LookHost } from './look/LookHost'; // mod client repair, U6
 import { usePeople } from './stores/people'; // P5 O8 M5
-import { connectHidden } from './stores/hidden'; // UX wave U7, O-16
+import { connectTriageUndo } from './triage/acts';
+import { registerTriageActions } from './triage/menu-acts';
+import { connectArchivedRest } from './sessions/archived-rest';
+import { connectElsewhere } from './shell/elsewhere';
+import { registerArtifactRemoval } from './shell/unsaved';
+import { SnoozeMenuHost } from './triage/SnoozeMenu';
+import { connectTriage } from './triage/store';
+import { connectTakeHidden } from './sidebar/take-hidden';
+import { useSidebarView } from './sidebar/view';
 import { connectTranscript } from './transcript/shell'; // C6
 // C8a start
 import { registerSlot } from './app/slots';
@@ -104,6 +117,7 @@ import { registerTranscriptActions as registerMawsTranscriptActions } from './tr
 // E6 start
 import { registerScmTool } from './tools/scm';
 // E6 end
+import { pullTool } from './pulls/PullTool';
 // E3 start
 import { CommentComposerHost } from './side/CommentComposer';
 import { connectSide, registerSidePane } from './side/register';
@@ -143,7 +157,6 @@ import { connectBrowserAgent } from './tools/browser/agent/connect';
 import { registerTranscriptActions as registerBrowserAgentTranscriptActions } from './transcript';
 // E4c end
 // P3-L start
-import { registerArtifactTabs } from './library/ArtifactTab';
 import { openArtifactTab, showOpenArtifactTab, undeleteSessionArtifact } from './library/actions'; // P3-F wave S (F14); UX wave U6d: showOpenArtifactTab; UX wave U10b: undeleteSessionArtifact
 import { artifactsTool, openArtifactInPanel } from './tools/artifacts/ArtifactsTool';
 import { registerByteViewers } from './tools/artifacts/viewers/register';
@@ -186,15 +199,15 @@ provideDocumentDesignSystem(DOCUMENT_DESIGN_SYSTEM);
 // at module load, before any surface renders
 setHostActions({ ...DEFAULT_ACTIONS, openArtifactTab });
 turnFileLinks(true); // UX wave U6b-4b (decision 17): the window draws a `file:` link with an empty host as a path link; the desk does not
+linkBoardTasks(windowBoardTasks); // a task's number in the assistant's words opens the task; the desk, which has no board of this machine, links none
 
 export function App() {
-  const resolvedTheme = useSettings((s) => s.state?.resolvedTheme);
-
   useEffect(() => useSettings.getState().connect(), []);
   useEffect(() => connectShell(), []); // C5: sessions, attention and layout, app-wide
   useEffect(() => connectLaneA(), []); // P5 O9 M5: the terminal sessions MAWS drives through their sminos bridges
   useEffect(() => connectSheets(ipc), []); // the question sheet's C3 M2: this machine's sheets, in lane A's order
   useEffect(() => connectTaskBoard(ipc), []); // the Task Board's B3 M2: this machine's board, for the Tasks row and the page
+  useEffect(() => connectOtherMacs(ipc), []); // the hosted store's H8: the tasks of the person's other Macs, for the same two
   useEffect(() => connectRemoteLaneA(), []); // P5 O9 M9: other machines' terminal sessions: their rows' opener, their cards
   useEffect(() => connectRemoteLaneB(), []); // P5 O7 M2: other machines' lane B sessions: their rows' opener, their panes' reads (after connectShell)
   useEffect(() => connectHubAccess(), []); // P5 O7 M2 (A2): the sidebar's "Hub unreachable"
@@ -213,6 +226,7 @@ export function App() {
   useEffect(() => connectPluginToasts(), []); // R1: a plugin's toast, for a session this window shows
   useEffect(() => connectEngineSurface(), []); // R2: the engine's drawings re-asked when it invalidates them
   useEffect(() => connectSurfaceAsks(), []); // R2: a plugin's copy and prompt requests, answered by this window
+  useEffect(() => connectModAsks(), []); // the mod client repair's U4: its asks for the selection and a view
   useEffect(() => connectPluginPanes(), []); // R2: a plugin's panes as panel tabs, from the engine's roster
   useEffect(() => connectKeys(), []); // C5: renderer-sink chords, bound to the element that holds focus
   useEffect(() => connectActions(), []); // C5: menu actions in, the enabled set out
@@ -232,7 +246,14 @@ export function App() {
   }, []);
   useEffect(() => connectPanelEvents(), []); // the summary's git.changed and fs.workflowChanged
   useEffect(() => void usePeople.getState().load(), []); // P5 O8 M5: the sidebar's People toggles, read once
-  useEffect(() => connectHidden(), []); // UX wave U7, O-16: the sidebar's hidden sessions, read once and looked at as sessions change
+  useEffect(() => connectTriage(ipc), []); // the attention sidebar: what the person did with each session
+  useEffect(() => connectTriageUndo(), []);
+  useEffect(() => registerTriageActions(), []);
+  useEffect(() => connectArchivedRest(), []); // session tabs, 2026-12-22
+  useEffect(() => connectElsewhere(), []);
+  useEffect(() => registerArtifactRemoval(), []);
+  useEffect(() => connectTakeHidden(ipc), []); // what an earlier build hid from its sidebar, once, as snoozed
+  useEffect(() => void useSidebarView.getState().load(), []); // how the person left the sidebar
   // Tool registration is the panel host's line (ruling O2). Never unregistered: a registration's disposer closes the
   // tool's tabs, which StrictMode's effect replay would do on every mount.
   useEffect(() => {
@@ -314,7 +335,7 @@ export function App() {
   }, []);
   useEffect(() => connectAsks(), []);
   // The question sheet's C3 M4: the side sheet beside it, registered once and never unregistered (C8a's rule above), and
-  // the one way a person's act shows it (a row's Open, a line of the "Waiting for you" card, a notice, Needs you)
+  // the one way a person's act shows it (a row's Open, a line of the "Waiting for you" card, a notice, a sidebar row that waits)
   useEffect(() => {
     registerPanelTool(sheetTool);
   }, []);
@@ -328,6 +349,7 @@ export function App() {
     registerScmTool();
   }, []);
   // E6 end
+  useEffect(() => void registerPanelTool(pullTool), []); // a pull request as a tab of a session's space
   // E3 start: side threads (E3 execution document, M3): the Side pane, registered once and never unregistered (C8a's
   // rule above); the comment composer in E5's seam and the transcript's summary-row Open
   useEffect(() => {
@@ -381,7 +403,6 @@ export function App() {
   // P3-L start: the library store reads main's index again at every committed change (`library.changed`), and the
   // `artifact` tab kind's handlers
   useEffect(() => connectLibrary(), []);
-  useEffect(() => registerArtifactTabs(), []); // an `artifact` tab with unsaved changes is not replaced by a session
   useEffect(() => registerSlot('artifactsLibrary', Library), []); // the Artifacts tab's library, in P3-G's slot
   useEffect(() => registerByteViewers(), []); // M5b: the html and file viewers on maws-artifact:, and their frames' console
   // P3-L end
@@ -406,16 +427,13 @@ export function App() {
   useEffect(() => connectDelivery(), []); // P4-B5: main's Send to receipts, for the headers and the library's rows
   useEffect(() => connectRemoteSurfaces(), []); // P5 O7 M5c: what each other machine doesn't offer, for O4's surfaces there
 
-  // index.html ships data-theme="light" for the first paint; from then on main's resolved theme decides.
-  useEffect(() => {
-    if (resolvedTheme) document.documentElement.dataset.theme = resolvedTheme;
-  }, [resolvedTheme]);
-
   return (
     <QueryClientProvider client={queryClient}>
       {/* P3-D start: every design-system consumer reaches the store through the window's ArtifactHost */}
       <DesignSystemHostProvider>
       {/* P3-D end */}
+      {/* mod client repair, U6: the window's theme, and the look of the session in front over it; before what it colours */}
+      <LookHost />
       <Shell />
       {/* C7 start: the one app-level ⌘. and ⌘L, resolving the focused pane's session */}
       <ComposerAppKeys />
@@ -424,6 +442,7 @@ export function App() {
       {/* C7 end */}
       {/* C10 start: the small sheets (rename, fork, archive, delete, cleanup, archived sessions) */}
       <SessionDialogs />
+      <SnoozeMenuHost />{/* the attention sidebar */}
       {/* C10 end */}
       {/* C11 start: the route switch's confirm and pickDirectModel's dialog */}
       <GatewayDialogs />

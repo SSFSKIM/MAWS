@@ -32,6 +32,8 @@ export const SUBAGENTS_COPY = {
   // The UX wave's U8b end
   showMore: (n: number) => `${n} more`, // the word cut (T174)
   working: 'Working', // a row's second line when it has neither a summary nor (under a real name) a description
+  // the line of an agent whose turn is over while work it started goes on
+  waits: (on: string) => `Waiting on background work${on === '' ? '' : ` · ${on}`}`,
   nested: '· nested',
   childOf: (parentTitle: string) => `Child of ${parentTitle}`,
   childOfUnlisted: 'Child of an agent this session does not list',

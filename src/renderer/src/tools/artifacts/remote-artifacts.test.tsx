@@ -28,13 +28,13 @@ import { openArtifactTab } from '../../library/actions';
 import { connectLibrary, resetLibrary } from '../../library/store';
 import { resetLibraryView, useLibraryView } from '../../library/view';
 import { openPaletteArtifact } from '../../palette/artifacts';
-import { editorHostOf } from '../../panel/editor-host';
+import { editorHostOf, type EditorHostScope } from '../../panel/editor-host';
 import { panelHost, registerPanelTool } from '../../panel/host';
 import type { PanelToolContext } from '../../panel/tool';
 import { useLayout } from '../../stores/layout';
 import { allTabs } from '../../stores/layout-model';
 import { fail, installFakeMain, ok } from '../../test-support/code';
-import { resetPanelStores } from '../../test-support/panel';
+import { A, resetPanelStores } from '../../test-support/panel';
 import { artifactRow, countsOf, libraryRow } from '../../test-support/remote-artifacts';
 import { ipc } from '../../ipc/client';
 import { registerDocumentEditor } from '../document';
@@ -230,9 +230,10 @@ it('opens and edits each machine’s document when both copies have the same art
   openPaletteArtifact(DECK.id, TEST_MACHINE);
   const tab = allTabs(useLayout.getState().main).find((tab) => tab.kind === 'artifact')!;
   if (tab.kind !== 'artifact') throw new Error('expected an artifact tab');
+  const scope: EditorHostScope = { surface: 'main', space: A, tabId: tab.id };
   try {
     await mount({ target: DECK.id, machine: OTHER_MACHINE });
-    const mainView = render(<ArtifactTab tab={tab} />);
+    const mainView = render(<ArtifactTab tab={tab} scope={scope} />);
     const editorAt = (root: ParentNode) => (root.querySelector('.ProseMirror') as (HTMLElement & { editor?: Editor }) | null)?.editor;
     const panel = document.querySelector('[data-artifact-record]')!;
     await waitFor(() => {
@@ -244,7 +245,7 @@ it('opens and edits each machine’s document when both copies have the same art
     await act(() => main.emit('library.changed', { revision: 2 }, OTHER_MACHINE));
     expect(main.targetsOf('library.get')).toEqual([OTHER_MACHINE, TEST_MACHINE, OTHER_MACHINE]);
     await waitFor(() => {
-      expect(editorHostOf({ surface: 'main', tabId: tab.id })?.title).toBe('Field notes');
+      expect(editorHostOf(scope)?.title).toBe('Field notes');
       expect(editorHostOf({ surface: 'panel', tabId: TAB })?.title).toBe('Lab notes');
     });
     act(() => {
@@ -259,7 +260,7 @@ it('opens and edits each machine’s document when both copies have the same art
     expect(tabBody(remote.doc, 'page')?.toString()).not.toContain('Field observation');
   } finally {
     cleanup();
-    releaseArtifactEditorState({ surface: 'main', tabId: tab.id });
+    releaseArtifactEditorState(scope);
     for (const handle of handles.splice(0)) artifactsTool.dispose(handle);
     local.destroy();
     remote.destroy();

@@ -7,18 +7,22 @@ import { AttentionItemSchema } from '@shared/graph/attention';
 import { SessionRecordSchema } from '@shared/graph/session';
 import { ProjectRecordSchema, SessionDigestSchema, type SessionDigest } from '@shared/ipc/schema';
 import { compileAddressing } from '@shared/machine/address';
-import { LAYOUT_DEFAULTS } from '@shared/ipc/schema/layout';
+import { LAYOUT_DEFAULTS, SIDEBAR_VIEW_DEFAULT } from '@shared/ipc/schema/layout';
 import { projectReveal } from '../sidebar/reveal';
 import { useAttention } from '../stores/attention';
 import { useShellView } from '../app/shell-view';
 import { useLayout } from '../stores/layout';
 import { EMPTY_REGISTRY } from '../stores/registry';
 import { useSessions } from '../stores/sessions';
-import { resetHidden } from '../stores/hidden'; // UX wave U7, O-16
+import { useSidebarView } from '../sidebar/view';
+import { resetPlaces } from '../triage/places'; // the attention sidebar
+import { useShownHolds } from '../triage/shown';
+import { useTriage } from '../triage/store';
 import { TEST_FIXTURE_DIR } from '../../../../test/support/fixtures';
 import { loadScenario, type Scenario } from '../../../../test/support/scenario';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
 import { resetPlaceNotes } from '../side/card/store'; // UX wave U5a
+import { showing } from './spaces';
 
 export function scenarioFile(name: 'nine-sessions' | 'empty' | 'many-sessions'): Scenario {
   return loadScenario(join(TEST_FIXTURE_DIR, `shell/${name}.json`));
@@ -64,6 +68,7 @@ export function fillStores(bare: Scenario, opts: { loaded?: boolean } = {}): voi
     requests: new Map(),
     unreadable: new Map(),
     drafts: new Map(),
+    elicitationDrafts: new Map(),
     textDrafts: new Map(), // UX wave U1b: no box's text kept from an earlier case
     deliveries: new Map(), // UX wave U1b: no card's answer held from an earlier case
     settling: new Map(), // UX wave U1b (M3): no settling receipt held from an earlier case
@@ -72,19 +77,27 @@ export function fillStores(bare: Scenario, opts: { loaded?: boolean } = {}): voi
   useAttention.getState().forgetAnswersInFlight(); // UX wave U1b (M3): no answer left in flight by an earlier case
 }
 
+/** The sidebar's Projects view with one project open (its row's key; null, none), every list folded inside it open too, so its rows are drawn whatever their place. */
+export function openInSidebar(project: string | null): void {
+  useSidebarView.setState({ state: { version: 1, view: 'projects', open: ['attention'], project, inProject: ['snoozed', 'quiet', 'completed'] } });
+}
+
 export function resetShellStores(): void {
   useShellView.setState({ sidebarOverlay: false, cardsOverlay: false });
   projectReveal.setState({ pending: null });
   fillStores({ projects: [], sessions: [], digests: [], engine: [], attention: [], timeline: [] }, { loaded: false });
   useSessions.setState({ indexing: null, reconnecting: false, listed: new Map(), listedMachines: new Set(), members: new Map(), member: null, turnsSeen: new Map(), acted: new Map() }); // P5 O8 M2, M5: no other machine's rows; P5 O7 M10: no turns seen; UX wave U7 (ticket 407): no refused read; the UX wave, U9: nothing this window did
-  resetHidden(); // UX wave U7, O-16: nothing hidden, and the key not read yet
+  useTriage.setState({ loaded: true, unavailable: false, entries: new Map(), acting: new Map(), gone: new Set() }); // the attention sidebar: nothing done with any session
+  useShownHolds.setState({ holds: new Map(), left: new Map() });
+  resetPlaces();
+  useSidebarView.setState({ state: SIDEBAR_VIEW_DEFAULT });
   useSessions.getState().applyRegistry(EMPTY_REGISTRY, TEST_MACHINE); // the project registry's M11: signed out, no registry record
   // P5 O6 M4: the store's per-machine reconciliation (revisions, tombstones) is no state `setState` reaches, and a
   // suite's earlier writes would refuse a later one's lower revisions.
   useSessions.getState().resetMachine(TEST_MACHINE);
   useLayout.setState({
     regions: LAYOUT_DEFAULTS.regions,
-    main: LAYOUT_DEFAULTS.main,
+    ...showing(LAYOUT_DEFAULTS.main),
     panelPinned: [],
     panelBySession: new Map(),
     panelActiveNoSession: null,

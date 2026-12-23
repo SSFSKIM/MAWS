@@ -31,7 +31,9 @@
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandInput, CommandName, CommandOutput, EventName, EventPayload } from '@shared/ipc/schema';
+import { SESSION_FACTS_CAPABILITY } from '@shared/host/socket-protocol';
 import { isTranscriptMissing, UNFOLLOW_KEEP_MINOR } from '@shared/ipc/schema/fs';
+import type { HeldState } from '@shared/triage/facts';
 import type { Holder, TranscriptAttention, TranscriptSummary } from '@shared/wire/store';
 import type { HostSupervisor } from '@shared/host/host-supervisor';
 import type { ReadModelWriter as ShellReadModelWriter, SessionSource } from '../sessions/read-model';
@@ -136,6 +138,7 @@ export class IndexSessionSource implements SessionSource {
   // l1-sessions-13: whether a scan has answered since the engine host's latest transition (a scan's discoveries all
   // precede its answer), the generation that transition started, and who waits to hear of the next answered scan
   private scanned = false;
+  private scannedWithFacts = false;
   private generation = 0;
   private scanRetry: ReturnType<typeof setTimeout> | null = null; // SCAN_RETRY_MS: the failed sync's next run
   private readonly scanListeners = new Set<() => void>();
@@ -198,6 +201,7 @@ export class IndexSessionSource implements SessionSource {
       this.host.onEvent('fs.sessionChanged', ({ summary }) => this.queueDiscovery(summary)), // E11: warmed, then batched
       this.host.onEvent('fs.sessionRemoved', ({ sessionId }) => this.removed(sessionId)),
       this.host.onEvent('fs.holderChanged', ({ sessionId, holder }) => this.holderChanged(sessionId, holder)),
+      this.host.onEvent('fs.heldChanged', ({ sessionId, held }) => this.write('fs.heldChanged', () => this.index.sessions.setHeld(sessionId, held), [sessionId])),
       this.host.onEvent('fs.continued', ({ sessionId, successor }) => this.continued(sessionId, successor)), // board 940
       this.host.onEvent('session.status', ({ appSessionId, status }) => {
         // P4 W2-B: no queued summary makes this record (discovery allocates fresh app ids); those of the transcripts
@@ -222,6 +226,8 @@ export class IndexSessionSource implements SessionSource {
           const superseded = status.engineSessionId !== null && now !== null && status.engineSessionId !== now.engineSessionId && this.index.sessions.continuationFrom(status.engineSessionId) !== null;
           if (superseded) applied = false;
           else this.index.sessions.applyEngineStatus(appSessionId, patch);
+          // whichever transcript the process is on, what it created is this session's
+          if (status.created !== undefined) this.index.sessions.addPullRequests(appSessionId, status.created);
         }, [status.engineSessionId, record.engineSessionId]);
         if (applied) this.liveStatus(appSessionId, status.process === 'exited', record.engineSessionId !== null);
       }),
@@ -348,6 +354,11 @@ export class IndexSessionSource implements SessionSource {
   // The generation both signals are told in: each engine-host transition moves it.
   discoveryGeneration(): number {
     return this.generation;
+  }
+
+  // A scan answered by an earlier engine host does not carry the facts needed to put a session away.
+  triageCapable(): boolean {
+    return this.readsFacts() && (!this.scanned || this.scannedWithFacts);
   }
 
   // Whether a client shows the session, so what reaches it now is seen (the attention service's unseen rule, the owner's
@@ -625,7 +636,7 @@ export class IndexSessionSource implements SessionSource {
   // fold may clear; a live holder needs no record yet (it is remembered for the record's making).
   // Board 940: each live holder and each end goes through `holderNow`, as an event's does, and the fold waits, as an
   // event does, while a decision is out for a session it is about; `then` runs once it is folded.
-  private foldHolders(live: { sessionId: SessionId; holder: Holder }[], then: () => void): void {
+  private foldHolders(live: { sessionId: SessionId; holder: Holder; held?: HeldState }[], then: () => void): void {
     const now = new Map(live.map(({ sessionId, holder }) => [sessionId, holder]));
     const ended = () =>
       this.index.sessions.list({ includeArchived: true }).flatMap((record) => {
@@ -638,6 +649,7 @@ export class IndexSessionSource implements SessionSource {
     this.write('fs.state', () =>
       this.index.transaction(() => {
         for (const [sessionId, holder] of now) this.holderNow(sessionId, holder);
+        for (const { sessionId, held } of live) if (held !== undefined) this.index.sessions.setHeld(sessionId, held);
         for (const sessionId of ended()) this.holderNow(sessionId, NO_HOLDER);
       }),
       [...this.holders.keys()],
@@ -665,6 +677,7 @@ export class IndexSessionSource implements SessionSource {
     if (superseded !== null) this.setApart(sessionId, superseded.to);
     sessions.setHolder(sessionId, holder);
     if (holder.kind === 'none') {
+      sessions.setHeld(sessionId, null);
       this.withdraw(sessionId);
       this.retryFrom(sessionId);
     } else if (!wasHeld) this.retry(sessionId);
@@ -1232,11 +1245,17 @@ export class IndexSessionSource implements SessionSource {
       const bare = this.index.sessions.bindings().filter((b) => b.size === null || b.mtimeMs === null).map((binding) => ({ sessionId: binding.sessionId, appSessionId: binding.appSessionId, ...chainOf(binding) }));
       const generation = this.generation;
       if (bare.length > 0) await this.command('fs.bind', { bindings: bare });
-      const known = this.index.sessions.bindings().flatMap((binding) => (binding.size === null || binding.mtimeMs === null ? [] : [{ sessionId: binding.sessionId, appSessionId: binding.appSessionId, size: binding.size, mtimeMs: binding.mtimeMs, ...chainOf(binding) }]));
+      const known = this.index.sessions.bindings().flatMap((binding) => (binding.size === null || binding.mtimeMs === null ? [] : [{ sessionId: binding.sessionId, appSessionId: binding.appSessionId, size: binding.size, mtimeMs: binding.mtimeMs, facts: binding.facts, ...chainOf(binding) }]));
       // Keep missing transcripts in known so scan still reports removals; a stale text
       // stamp forces a summary without losing the app/engine binding.
-      const scan = await this.command('fs.scan', { known: known.map((entry) => this.index.sessionSearch.current(entry.appSessionId, entry.sessionId, entry.size, entry.mtimeMs) ? entry : { ...entry, size: -1, mtimeMs: -1 }) });
+      // So does a row without the current rule's facts of the person (one an earlier build wrote, or the rule moved),
+      // where the engine host reads them.
+      const reads = this.readsFacts();
+      const scan = await this.command('fs.scan', {
+        known: known.map(({ facts, ...entry }) => (facts || !reads) && this.index.sessionSearch.current(entry.appSessionId, entry.sessionId, entry.size, entry.mtimeMs) ? entry : { ...entry, size: -1, mtimeMs: -1 }),
+      });
       if (scan !== null && generation === this.generation && !this.stopped) {
+        this.scannedWithFacts = reads;
         this.scanned = true;
         for (const listener of [...this.scanListeners]) listener();
         this.tellApplied(); // P5 O3-D M6: nothing queued, or the drain tells it when the queue empties
@@ -1353,7 +1372,7 @@ export class IndexSessionSource implements SessionSource {
       cost: null,
       childAgents: { active: 0, done: 0 },
       pendingRequests: 0,
-      ...(bridged && bridgedDigest(bridged)), // P5 O9 M6
+      ...(bridged && bridgedDigest(bridged, record.held)), // P5 O9 M6
     });
   }
 
@@ -1413,13 +1432,18 @@ export class IndexSessionSource implements SessionSource {
     // ticket 1176 (IX-36): the session's history follow is kept, started after the resume's own handoff (which stopped
     // every follow) and the live session's seam and older pages; an engine host of an earlier wire is sent none
     for (const appSessionId of unfollows) {
-      this.hostWork = this.hostWork.then(() => this.command('fs.unfollow', { appSessionId, agentId: null, ...(this.readsKeep() && { keep: 'history' as const }) }));
+      this.hostWork = this.hostWork.then(() => this.command('fs.unfollow', { appSessionId, agentId: null, ...(this.reads(UNFOLLOW_KEEP_MINOR) && { keep: 'history' as const }) }));
     }
   }
 
-  private readsKeep(): boolean {
+  private reads(minor: number): boolean {
     const peer = this.host.peer?.('engine-host') ?? null; // null: none served, or a utility host of this build
-    return peer === null || peer.minor >= UNFOLLOW_KEEP_MINOR;
+    return peer === null || peer.minor >= minor;
+  }
+
+  private readsFacts(): boolean {
+    const peer = this.host.peer?.('engine-host') ?? null; // null: as above
+    return peer === null || peer.capabilities.includes(SESSION_FACTS_CAPABILITY);
   }
 
   private async command<N extends CommandName>(name: N, input: CommandInput<N>): Promise<CommandOutput<N> | null> {

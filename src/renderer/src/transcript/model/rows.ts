@@ -220,6 +220,9 @@ export type Row = RowBase &
     // end: placed by the view (`view/compacting.ts`), never derived and never in the store's rows; `since` when this
     // window first saw the session compacting
     | { kind: 'activity'; activity: 'compacting'; since: string }
+    // Mod client repair, U4: a row a mod placed in the conversation (`$.ui.place`, `name` its own id for it), among the
+    // drawn rows by the view (`placed.ts`), never derived and never in the store's rows
+    | { kind: 'mod_row'; plugin: string; name: string; requestId: string }
   );
 
 // E1: an ask as its capsule holds it, without the row base: what the Question sheet shows when the capsule reopens it

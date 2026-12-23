@@ -42,6 +42,7 @@ import { addressed } from './support/address';
 import { actionsNotWhole, addClippedProbes, probeFaults, type ActionEntry } from './support/actions-whole';
 import { launchMaws, REPO_ROOT } from './support/launch';
 import { menu } from './support/menu';
+import { showProjectList } from './support/sidebar';
 
 // A packaged app is built without the harness (`pnpm build:app`), whatever `out/` holds now; a plain build's main lacks the seam.
 const HARNESS_BUILT = !process.env.MAWS_E2E_EXECUTABLE && existsSync(join(REPO_ROOT, 'out/renderer/harness.html'));
@@ -350,6 +351,7 @@ test('channel: a seeded project channel offline, its exchange of 40 opened, its 
       const { page } = maws;
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'light'); // the app's default
       // Opened as a person opens it: the project row's menu, Channel.
+      await showProjectList(page);
       const row = page.locator(`[data-menu="project:${await addressed(page, PROJECT_ID)}"]`).first();
       await expect(row).toBeVisible({ timeout: 15_000 });
       await row.click({ button: 'right' });
@@ -513,6 +515,7 @@ for (const scene of FOOTERS) {
       const maws = await launchMaws({ userData, env: { [FIXTURE_ENV]: fixture, MAWS_SESSION_SOURCE: `stub:${stub}` }, appKitDefaults: { AppleShowScrollBars: 'Always' } });
       try {
         const { page } = maws;
+        await showProjectList(page);
         const row = page.locator(`[data-menu="project:${await addressed(page, PROJECT_ID)}"]`).first();
         await expect(row).toBeVisible({ timeout: 15_000 });
         await row.click({ button: 'right' });
@@ -560,6 +563,7 @@ for (const scrollbars of ['Always', 'WhenScrolling'] as const) {
       const maws = await launchMaws({ userData, env: { [FIXTURE_ENV]: fixture, MAWS_SESSION_SOURCE: `stub:${stub}` }, appKitDefaults: { AppleShowScrollBars: scrollbars } });
       try {
         const { page } = maws;
+        await showProjectList(page);
         const row = page.locator(`[data-menu="project:${await addressed(page, PROJECT_ID)}"]`).first();
         await expect(row).toBeVisible({ timeout: 15_000 });
         await row.click({ button: 'right' });
@@ -608,6 +612,7 @@ test('channel: ⌘K lists "<project> · channel" with what waits in it and opens
     const maws = await launchMaws({ userData, env: { [FIXTURE_ENV]: fixture, MAWS_SESSION_SOURCE: `stub:${stub}` } });
     try {
       const { page, app } = maws;
+      await showProjectList(page);
       await expect(page.locator(`[data-menu="project:${await addressed(page, PROJECT_ID)}"]`).first()).toBeVisible({ timeout: 15_000 });
       const palette = page.getByRole('dialog', { name: 'Command palette' });
       const search = async (query: string) => {
@@ -636,7 +641,8 @@ test('channel: ⌘K lists "<project> · channel" with what waits in it and opens
       await expect(channel).toBeVisible();
       await expect(channelTabs).toHaveCount(1);
 
-      // A session of the project in front, then View › Project channel by its id: the open tab comes forward.
+      // A session of the project in front, in its own space (session tabs, Binding 5), then View › Project channel by its id:
+      // the channel opens as a tab there, one tab of it in the row.
       await search(TITLES[1]);
       await expect(palette.getByRole('group', { name: 'Sessions' }).getByRole('option')).toHaveCount(1);
       await page.keyboard.press('Enter');

@@ -19,7 +19,7 @@ import { localMachine } from './machine/local'; // P5 O6 M2
 import { openAt, trafficLightsAt } from './zoom'; // UX wave U6b-5b
 
 // Each theme's `--bg` (X7), so the window's first frame and any area the page has not painted match the page.
-export const THEME_BACKGROUND: Record<ResolvedTheme, string> = { light: '#faf9f6', dark: '#131313' };
+export const THEME_BACKGROUND: Record<ResolvedTheme, string> = { light: '#fdfcf9', dark: '#20201f' };
 
 // electron-vite sets ELECTRON_RENDERER_URL under `electron-vite dev`; a build loads the page from disk.
 const devServerUrl = process.env.ELECTRON_RENDERER_URL ?? null;
@@ -121,6 +121,16 @@ export function createWindow(theme: ResolvedTheme, placement: WindowState | null
   return win;
 }
 
+let own: string = THEME_BACKGROUND.light;
+let look: string | null = null; // mod client repair, U6: the page colour of the look the page wears (`layout.ground`)
+const paintWindows = () => {
+  for (const win of appWindows()) win.setBackgroundColor(look ?? own); // E2
+};
 export function applyWindowBackground(theme: ResolvedTheme): void {
-  for (const win of appWindows()) win.setBackgroundColor(THEME_BACKGROUND[theme]); // E2
+  own = THEME_BACKGROUND[theme];
+  paintWindows();
+}
+export function applyLookGround(color: string | null): void {
+  look = color;
+  paintWindows();
 }

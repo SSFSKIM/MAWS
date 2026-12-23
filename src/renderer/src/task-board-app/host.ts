@@ -63,6 +63,9 @@
 // `<a download>` of its name in no document and then revoked. Main has no `will-download` of the window's own session,
 // so the engine's own download asks where to save it; no line of main's is changed for it.
 //
+// A card of another Mac's task (the hosted store's H8, ./other-macs-host.ts) opens a path the same way on its own Mac,
+// while there is a link to it: never against a session of this one's, so with none of that Mac's nothing opens.
+//
 // Made once for the window (`windowTaskBoardHost`), as the local page's is, so a remount of the page forgets no key.
 import type { AttachedFileHost, AttachedFileLoad, AttachedStageHost, LinkedCopyHost, LinkedCopyLoad } from '@shared/attached-files/host';
 import type { SealedFrameHost, SealedFrameLoad } from '@shared/sealed-frame/host';
@@ -395,7 +398,7 @@ export function sessionOfEngine(engineSession: string, records: ReadonlyMap<AppS
 }
 
 // This machine's latest session, by its record's last change, an archived one only where none is not
-function latestSession(records: ReadonlyMap<AppSessionId, SessionRecord>, machine: MachineRef): AppSessionId | null {
+export function latestSession(records: ReadonlyMap<AppSessionId, SessionRecord>, machine: MachineRef): AppSessionId | null {
   let latest: SessionRecord | null = null;
   for (const [id, record] of records) {
     if (!ofMachine(id, machine)) continue;
@@ -412,5 +415,9 @@ export function openTaskPath(session: string, path: string, line: number | undef
   const { records } = useSessions.getState();
   const writer = sessionOfEngine(session, records, machine);
   if (writer === null && !(path.startsWith('/') || path === '~' || path.startsWith('~/'))) return; // a relative path is its writer's alone
-  registeredActions().openFile(path, line, writer ?? shownSession() ?? latestSession(records, machine), options);
+  const shown = shownSession();
+  const beside = shown !== null && (machine === ipc.localMachine || ofMachine(shown, machine)) ? shown : null;
+  const opener = writer ?? beside ?? latestSession(records, machine);
+  if (opener === null && machine !== ipc.localMachine) return;
+  registeredActions().openFile(path, line, opener, options);
 }
