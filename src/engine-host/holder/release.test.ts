@@ -942,6 +942,25 @@ describe('the budget release marks the session with sminos first', () => {
     expect(logs.filter((line) => line.includes('not marked with sminos'))).toEqual([]);
   });
 
+  it('nor asks again for a row archived meanwhile: no mark is made after its end, and the budget is free to pick another', async () => {
+    const asked: ReleaseCause[] = [];
+    let keep!: (verdict: ReleaseVerdict) => void;
+    const { table, s } = await rows(['a'], { releaseAsk: (_target, cause) => (asked.push(cause), new Promise((resolve) => (keep = resolve))) });
+    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
+    await until(() => asked.length === 1, 'the idle ask');
+    tree = [proc(ENGINE, 1, 'claude')];
+    table.configure({ enabled: true, limitKiB: 1, statefulMcpServers: [] });
+    await table.sampleMemory();
+    await table.sampleMemory();
+    expect(table.budgetState().releasing).toBe('a');
+    table.retired('a' as AppSessionId); // session.stop('archive'): the ask in flight, then the stop
+    void s.a!.session.stop('archive');
+    keep({ stop: false, marked: false, answered: false, why: 'sminos still holds 1 message for it', awaiting: true });
+    await until(() => table.budgetState().releasing === null, 'the pick given up');
+    expect(s.a!.session.lifecycle, 'before its exit').toBe('exiting');
+    expect(asked).toEqual(['idle']);
+  });
+
   async function overBudget(verdict: ReleaseVerdict | (() => Promise<ReleaseVerdict>)) {
     const asked: ReleaseTarget[] = [];
     const scene = await rows(['a'], { releaseAsk: (target) => (asked.push(target), typeof verdict === 'function' ? verdict() : Promise.resolve(verdict)) });

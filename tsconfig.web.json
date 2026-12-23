@@ -24,6 +24,7 @@
     // MAWS #974: the engine host's release asks sminos as the sheet's door finds and runs it
     "src/services/sheet/door.ts",
     "src/services/sheet/locate.ts",
+    "src/services/sheet/held.ts",
     "src/services/sheet/release.ts",
     "src/services/fs/bounded-file.ts", // the release's settings read
     "src/services/sheet/timing.ts",

@@ -791,7 +791,9 @@ export class ProcessTable {
         return this.budgetReapEnded(session);
       }
       // an idle ask it shared kept the session for a message sminos holds, and marked nothing: the budget stops it all the
-      // same, so it asks for the mark itself
+      // same, so it asks for the mark itself; not for a row the person has archived or stopped since, whose end `retired`
+      // already told sminos of: a mark made after it would have nothing to end it
+      if (answer.awaiting && session.lifecycle !== 'ready') return this.budgetReapEnded(session);
       if (answer.awaiting) return this.budgetAsk(session, reap, this.askRelease(session, 'budget'));
       if (!answer.marked && answer.why !== null) this.log(`budget release of ${target.appSessionId}: not marked with sminos (${answer.why}); stopped anyway, the bound being hard`);
       if (!reap.due('budget', target.engineSessionId)) this.budgetReapEnded(session);
