@@ -1,7 +1,8 @@
 // The words of the pull request surfaces (docs/doperpowers/specs/2026-12-22-pull-requests-design.md; the approved
 // drawing, mockups/pull-requests.html).
-import type { MergeMethod, PullOutcome, PullState, PullTell, PullTrouble } from '@shared/ipc/schema/pulls';
+import type { MergeMethod, PullAccountState, PullOutcome, PullState, PullTell, PullTrouble } from '@shared/ipc/schema/pulls';
 
+const sentence = (words: string): string => (/[.!?]$/.test(words) ? words : `${words}.`);
 const some = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 export const nameOf = (pull: { repository: string; number: number }): string => `${pull.repository.slice(pull.repository.indexOf('/') + 1)} #${pull.number}`;
 export const short = (oid: string): string => oid.slice(0, 7);
@@ -162,6 +163,38 @@ export const VIEW = {
   noSession: 'No session',
 } as const;
 
+/** "What changes" (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md). */
+export const ACCOUNT = {
+  title: 'What changes',
+  offer: 'A short account in plain words. A model writes it, on this Mac.',
+  writing: 'Reading the change and writing. It goes on if you leave.',
+  stop: 'Stop',
+  again: 'Write it again',
+  old: (oid: string) => `Out of date. It tells of commit ${short(oid)}, not the one shown.`,
+  oldBase: (base: string) => `Out of date. It was compared with ${base}.`,
+  oldFresh: 'Out of date. New commits arrived: show them to write it again.',
+  failed: (why: string) => `Couldn’t write it. ${sentence(why)}`,
+  missing: (why: string) => `This Mac writes it, and Claude Code is not ready here. ${sentence(why)}`,
+  when: 'When',
+  before: 'Before',
+  now: 'Now',
+  same: 'Stays the same:',
+  by: (time: string) => `Written by a model from the description and the changed lines, ${time}. It can be wrong.`,
+  unread: (count: number) => `Not read in full: ${some(count, 'file')}`,
+  unreadMore: (count: number) => `and ${count} more`,
+} as const;
+export function accountTrouble({ why, detail }: NonNullable<PullAccountState['failed']>): string {
+  switch (why) {
+    case 'engine_missing': return `Claude Code is not ready on this Mac. ${detail ?? ''}`.trim();
+    case 'relay': return `This Mac’s sessions go through ClaudeUsage, and it does not answer. ${detail ?? ''}`.trim();
+    case 'github': return `GitHub was not read. ${detail ?? ''}`.trim();
+    case 'moved': return 'New commits arrived meanwhile. Look at them first';
+    case 'engine': return detail ?? 'Claude Code ended without an answer';
+    case 'unreadable': return 'The model’s answer was not one that can be shown';
+    case 'timeout': return 'No answer came within three minutes';
+  }
+}
+
 export const MENU = {
   edit: 'Edit title and description…',
   labels: 'Labels…',
@@ -234,7 +267,6 @@ const TROUBLE: Record<PullTrouble['kind'], (trouble: PullTrouble) => string> = {
 };
 export const troubleWords = (trouble: PullTrouble): string => TROUBLE[trouble.kind](trouble);
 
-const sentence = (words: string): string => (/[.!?]$/.test(words) ? words : `${words}.`);
 /** What an act that did not end well says of itself; null for one that is done. */
 export function outcomeWords({ result, reason, detail, commit }: PullOutcome): string | null {
   const said = detail === null ? '' : ` ${sentence(detail)}`;

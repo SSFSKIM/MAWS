@@ -14,10 +14,11 @@ import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
 import { appInitialize } from '@shared/engine/initialize';
 import type { LaunchSpec } from '@shared/engine/launch-spec';
 import { SURFACE_SUPPORT } from '@shared/engine/surface'; // the mod client repair's U2
-import { GATEWAY_KEYS, readRoute, type LegacyRoute, type Route } from '@shared/engine/route'; // P5 O7 M9
+import { readRoute, type LegacyRoute, type Route } from '@shared/engine/route'; // P5 O7 M9
 import type { SessionId } from '@shared/graph/ids';
 import { FULL_MAWS_TOOL_SET, type MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import { TELL_MOD } from '@shared/maws/tell'; // the direct tell
+import { capturedEnvironment, directSettings, routeEnvironment } from './engine-env';
 import { belowModFloor } from './engine-compat'; // board ticket 1114: the sheet's floor
 
 // C11: the relay's URL and its dev-only override live in relay-url.ts (P5 O7 M9: off launch.ts, so mawsd reads it
@@ -44,7 +45,7 @@ const MAWS_SERVER = 'maws';
 export const NATIVE_ASK_TOOL = 'AskUserQuestion';
 export const MAWS_ASK_TOOL = `mcp__${MAWS_SERVER}__ask`;
 
-export const GATEWAY_AUTH_TOKEN = 'claudeusage-local-gateway'; // D-19: a non-secret marker; the relay substitutes the real token
+export { GATEWAY_AUTH_TOKEN } from './engine-env';
 export const CHARTER_PIN = '87f8c7881119ea670901205dae35917d3751459c'; // the parent pin this child was authored against
 
 // §4.1 launch line, verbatim and in this order. `--strict-mcp-config` is never passed: the user's MCP servers must load
@@ -114,31 +115,6 @@ export class LaunchSpecConflict extends Error {
 // ---------------------------------------------------------------------------------------------------------------------
 // Environment
 
-const ALLOWED_KEYS = new Set([
-  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'TZ', 'LANG', 'SSH_AUTH_SOCK',
-  'ENABLE_TOOL_SEARCH', 'MCP_TIMEOUT', 'MCP_CONNECT_TIMEOUT_MS', 'MAX_THINKING_TOKENS',
-]);
-const ALLOWED_PREFIXES = ['LC_', 'XDG_', 'HOMEBREW_', 'GIT_', 'CLAUDE_', 'ANTHROPIC_', 'DISABLE_', 'OTEL_'];
-
-// Excluded whatever the capture holds: what a parent Claude session injects into its children (pass 2 had to scrub
-// them for a clean child), the git worktree pins, and the host's own runtime noise.
-const EXCLUDED_KEYS = new Set([
-  'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE',
-  'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_PID',
-  'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT', 'CLAUDECODE',
-  'CLAUDE_CODE_SSE_PORT', 'CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS', 'CLAUDE_CODE_ENTRYPOINT',
-  'NODE_OPTIONS', 'ELECTRON_RUN_AS_NODE',
-  'MAWS_LAUNCHED_BY', // P5 O12 M11: only the spec names a spawner (buildEnvironment)
-]);
-const EXCLUDED_PREFIXES = ['CMUX_', 'ELECTRON_'];
-
-
-
-function isAllowed(key: string): boolean {
-  if (EXCLUDED_KEYS.has(key) || EXCLUDED_PREFIXES.some((p) => key.startsWith(p))) return false;
-  return ALLOWED_KEYS.has(key) || ALLOWED_PREFIXES.some((p) => key.startsWith(p));
-}
-
 // The question sheet's C5 (docs/doperpowers/plans/2026-11-27-question-sheet-c5-maws-run.md, F2, F32, §R): a sheet launch
 // carries MAWS_QUESTION_SHEET, `<form>:<the session id buildLaunch resolved>`, the value under which sminos's tool takes
 // the session's sheet with runner `maws`. The form names the delivery: 2, the tool delivers and MAWS rings (the
@@ -194,8 +170,7 @@ export function sheetBelowFloor(spec: LaunchSpec, engineVersion: string): boolea
 // MAWS_QUESTION_SHEET names. Board ticket 1114: `engineVersion`, the binary probe's (null, none known), below whose floor
 // a sheet launch names none (sheetBelowFloor).
 export function buildEnvironment(spec: LaunchSpec, captured: Record<string, string>, relayUrl: string, spawnerPid: number, holder: { gateSocket: string } | null, sessionId: SessionId, engineVersion: string | null = null, notifications = SURFACE_SUPPORT.notifications): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(captured)) if (isAllowed(key)) env[key] = value;
+  const env = capturedEnvironment(captured);
   env.CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES = 'false';
   env.CLAUDE_CODE_ENTRYPOINT = OWN_ENTRYPOINT; // the probe's identity; every fixture was recorded under it
   env.CLAUDE_CODE_FORK_SUBAGENT = 'true'; // C12: kept (D9, ruled at M5): the terminal's interactive default; probe fixtures pass3/launch-env-{terminal,fork,unset}
@@ -242,16 +217,7 @@ export function buildEnvironment(spec: LaunchSpec, captured: Record<string, stri
   env.TERM = 'dumb';
   env.DISABLE_AUTOUPDATER = '1'; // W13: MAWS's processes never race the user's own updater; Settings › Engine offers the update
   if (spec.subagentModel !== null) env.CLAUDE_CODE_SUBAGENT_MODEL = spec.subagentModel;
-  // P5 O7 M9 (M9 "The route"): `route` before the legacy field; the machine route sets and deletes nothing of the gateway
-  // keys, so the captured ANTHROPIC_* and CLAUDE_* keys reach the engine as the allowlist passed them, as in the terminal
-  const route = readRoute(spec);
-  if (route === 'gateway') {
-    env.ANTHROPIC_BASE_URL = relayUrl;
-    env.ANTHROPIC_AUTH_TOKEN = GATEWAY_AUTH_TOKEN;
-    env.ENABLE_TOOL_SEARCH = 'true';
-  } else if (route === 'direct') {
-    for (const key of GATEWAY_KEYS) delete env[key]; // the `--settings` env override does the rest (pass 2 verified)
-  }
+  routeEnvironment(env, readRoute(spec), relayUrl); // P5 O7 M9 (M9 "The route"): `route` before the legacy field
   return env;
 }
 
@@ -271,7 +237,7 @@ function protectedSettings(spec: LaunchSpec): { top: Record<string, unknown>; en
     route === 'machine'
       ? {}
       : route === 'direct'
-        ? { ANTHROPIC_BASE_URL: '', ANTHROPIC_AUTH_TOKEN: '' }
+        ? directSettings()
         : { ANTHROPIC_BASE_URL: undefined, ANTHROPIC_AUTH_TOKEN: undefined };
   return { top, env };
 }
