@@ -1,0 +1,73 @@
+// The Made card (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, Binding 4; ./made.ts has the rule). An artifact
+// opens beside the conversation, a file in the viewer. The library is another read than the conversation: where it could
+// not be read the card says so, beside what the conversation alone gives. It is not asked for a session whose machine
+// sends none of it: another machine's terminal session, whose library this Mac cannot see.
+import { useMemo, useState } from 'react';
+import { formatClock, formatShortDate } from '@shared/app/date-format';
+import type { AppSessionId } from '@shared/graph/ids';
+import { useMachineMark } from '../../app/machine-mark';
+import { readable, useHoldsWhileShown, useWhileShown } from '../../app/shown';
+import { isRemoteLaneA } from '../../lane-a/remote-session';
+import { KindIcon } from '../../library/icons';
+import { library, libraryList, refreshLibrary, watchLibraryList } from '../../library/store';
+import { useTranscriptStore } from '../../stores/transcript';
+import { openArtifactInPanel } from '../../tools/artifacts/ArtifactsTool';
+import { openFile } from '../../tools/code/open-file';
+import { Mark } from '../../ui/Mark';
+import { Standing } from '../../ui/standing';
+import { CARDS_COPY } from '../copy';
+import { filesMade, madeOf, type Made } from './made';
+import { CardFrame, FOCUS, MoreButton, ROW, useCardChoice, useHeldWhile } from './parts';
+
+const COPY = CARDS_COPY.made;
+const ROWS = 3;
+const libraryStore = readable(library);
+const transcripts = readable(useTranscriptStore);
+const NO_ROWS: never[] = [];
+
+export function MadeCard({ appSessionId }: { appSessionId: AppSessionId }) {
+  const { offline } = useMachineMark(appSessionId);
+  const listed = !isRemoteLaneA(appSessionId);
+  const filter = useMemo(() => ({ appSessionId, lineage: true }), [appSessionId]);
+  useHoldsWhileShown(listed && !offline ? [appSessionId] : [], (key) => watchLibraryList({ appSessionId: key as AppSessionId, lineage: true }));
+  const read = useWhileShown(libraryStore, (s) => libraryList(s, filter));
+  const state = useWhileShown(transcripts, (s) => s.entries[appSessionId]?.state);
+  const files = useMemo(() => filesMade(state), [state]);
+  const all = useMemo(() => madeOf(read.value?.rows ?? NO_ROWS, files), [read.value, files]);
+  const [inside, setInside] = useState(false);
+  const made = useHeldWhile(all, inside);
+  const more = useCardChoice(appSessionId, 'made-all', false);
+  const failed = listed && !offline && read.status === 'error' && read.value === undefined;
+  if (made.length === 0 && !failed) return null; // nothing made, or not read yet: no card is drawn for either
+  const over = made.length > ROWS + 1 ? made.length - ROWS : 0;
+  return (
+    <CardFrame title={COPY.title} right={made.length > 0 ? made.length : null} onInside={setInside}>
+      {(more.open || over === 0 ? made : made.slice(0, ROWS)).map((one) => <MadeRow key={one.id} appSessionId={appSessionId} made={one} />)}
+      {over > 0 && !more.open && <MoreButton expanded={false} onClick={more.onToggle}>{COPY.earlier(over)}</MoreButton>}
+      {failed && <Standing inCard className="px-1.5! pb-1!" state={{ kind: 'failed', title: COPY.couldNot, reason: read.error, retry: () => refreshLibrary() }} />}
+    </CardFrame>
+  );
+}
+
+function MadeRow({ appSessionId, made }: { appSessionId: AppSessionId; made: Made }) {
+  const now = Date.now();
+  const time = new Date(made.at).toDateString() === new Date(now).toDateString() ? formatClock(made.at) : formatShortDate(made.at, now);
+  const open = () => (made.kind === 'artifact' ? openArtifactInPanel(appSessionId, made.artifactId) : void openFile(appSessionId, made.path, null));
+  return (
+    <button type="button" data-made={made.id} title={made.kind === 'artifact' ? made.title : made.path} onClick={open} className={`${ROW} ${FOCUS} hover:bg-bg-hover`}>
+      <span aria-hidden className="grid size-[15px] shrink-0 place-items-center text-fg-muted">
+        {made.kind === 'artifact' ? <KindIcon kind={made.artifact} className="size-3.5" /> : made.kind === 'picture' ? <PictureIcon /> : <KindIcon kind={made.kind === 'document' ? 'document' : 'file'} className="size-3.5" />}
+      </span>
+      <span className="min-w-0 truncate">{made.title}</span>
+      <span className="ml-auto shrink-0 text-ui-sm text-fg-muted tabular-nums">{time}</span>
+    </button>
+  );
+}
+
+const PictureIcon = () => (
+  <Mark className="size-3.5">
+    <rect x="2.5" y="3.5" width="15" height="13" rx="2.5" />
+    <circle cx="7" cy="8" r="1.4" />
+    <path d="m3.2 14.6 4-3.7 2.9 2.5 2.7-2.6 4.2 3.8" />
+  </Mark>
+);

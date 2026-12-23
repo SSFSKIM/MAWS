@@ -1,0 +1,54 @@
+// How the session in view stands, gathered from the stores for the Now card and the line over a tab (./stand.ts has the
+// rule, ./last-turn.ts the transcript's part). Followed only while what calls it is on screen.
+import type { AppSessionId } from '@shared/graph/ids';
+import { waitsOnAnswer } from '@shared/attention/kinds';
+import { useMachineMark, type MachineMark } from '../../app/machine-mark';
+import { readable, useWhileShown } from '../../app/shown';
+import { useSessionControls } from '../../session/controls/controls-for';
+import { listedStateOf } from '../../sessions/listed-state';
+import { selectPendingOf, useAttention } from '../../stores/attention';
+import { useCompactingSince } from '../../stores/compacting';
+import { useLaneAState } from '../../stores/lane-a';
+import { useSessions } from '../../stores/sessions';
+import { digestWords, type SaidAndDone } from './last-turn';
+import { useSaidAndDone, useTranscriptRead, type TranscriptRead } from './session-transcript';
+import { standOf, type Stand } from './stand';
+
+const sessions = readable(useSessions);
+const attention = readable(useAttention);
+
+export interface SessionStand extends SaidAndDone {
+  stand: Stand;
+  machine: MachineMark;
+  read: TranscriptRead;
+  reason: string | null; // why the transcript could not be read
+  line: string | null; // the listing's last line, for the time its transcript is not read
+}
+
+export function useSessionStand(session: AppSessionId): SessionStand {
+  const machine = useMachineMark(session);
+  const digest = useWhileShown(sessions, (s) => s.digests.get(session) ?? null);
+  const listed = useWhileShown(sessions, (s) => s.listed.get(session));
+  const record = useWhileShown(sessions, (s) => s.records.get(session));
+  const asks = useWhileShown(attention, (s) => selectPendingOf(s, session).some(waitsOnAnswer));
+  const compacting = useCompactingSince(session) !== null;
+  const controls = useSessionControls(session);
+  const bridge = useLaneAState(session)?.bridge;
+  const { read, reason } = useTranscriptRead(session);
+  const said = useSaidAndDone(session);
+  const stand = standOf(
+    {
+      offline: !machine.local && machine.offline,
+      turn: bridge === 'starting' ? null : (controls?.turn() ?? null), // a bridge still joining says "not running" of a turn it has not heard of
+      digest,
+      held: record?.held ?? null,
+      listed: record === undefined ? (listed?.state ?? null) : listedStateOf(digest, listed),
+      asks,
+      compacting,
+      read: read === 'read',
+      last: said.turn,
+    },
+    machine.name,
+  );
+  return { ...said, stand, machine, read, reason, line: digestWords(digest?.lastAssistantLine ?? null) };
+}

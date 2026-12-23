@@ -169,17 +169,25 @@ function giveKeyboardBack(): void {
   });
 }
 
-// The Session cards icon and its menu row: off when the column is shown, else shown (UX wave U8b: read from its one source).
+// The Session cards icon and its menu row (UX wave U8b: read from their one source). With no tab in view: off when the
+// column is shown, else shown. With one: the cards stand beside it or behind the line over it, and the press moves them
+// between the two where both fit, else opens and closes them over the tab (the right sidebar's spec, Binding 1); the tab stays.
 // UX wave U7b (M6, decision 6): with a page open it only shows: the page is left, and a column placed behind it is shown
 // again by that alone.
 export function toggleSessionCards() {
   const state = useLayout.getState();
-  const { session, sessionTab, placed, shown } = cardColumnNow(state, window.innerWidth);
+  const { session, sessionTab, place, shown, roomBeside } = cardColumnNow(state, window.innerWidth);
   if (session === null || !sessionTab) return;
   if (pageOpen(state)) {
     state.closeDestination();
-    if (placed) return;
-  } else if (shown) {
+    if (place !== null) return;
+  }
+  if (!state.regions.panel.collapsed && surfaceTabs(state, surfaceSession(state)).length > 0) {
+    if (roomBeside) useShellView.setState((view) => ({ cardsFolded: !view.cardsFolded, cardsOver: null }));
+    else useShellView.setState((view) => ({ cardsOver: view.cardsOver === session ? null : session }));
+    return;
+  }
+  if (shown) {
     state.setPanel({ collapsed: true });
     return;
   }
@@ -216,7 +224,10 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
   const ids = candidates.slice(0, maxIcons);
   const cardsIcon = maxIcons > ids.length;
   const overflow = [...new Set([...candidates.filter((id) => !ids.includes(id)), ...[...tools.values()].filter((tool) => tool.menu !== false && !ids.includes(tool.id)).map((tool) => tool.id)])].map((id) => tools.get(id)!);
-  const { sessionTab: hasSessionTab, shown: cards } = useCardColumn();
+  const column = useCardColumn();
+  const hasSessionTab = column.sessionTab;
+  const cardsOver = useShellView((s) => s.cardsOver);
+  const cards = column.shown || (column.place === 'line' && cardsOver === column.session);
   const item = (tool: (typeof overflow)[number]) => (
     <SurfaceContext key={tool.id} toolId={tool.id}>
       <DropdownMenu.Item disabled={!session && !held.some((tab) => tab.toolId === tool.id)} className={ITEM} textValue={tool.title} onSelect={() => toggleSurface(tool.id)}>
@@ -228,7 +239,7 @@ export function SurfaceRow({ maxIcons = Infinity, overflowControls }: { maxIcons
   );
   return (
     <div data-surface-row role="toolbar" aria-label="Session surfaces" className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
-      {cardsIcon && <IconButton label="Session cards" action="panel.toggle" pressed={cards} unavailable={hasSessionTab ? null : COPY.cardsNoSession} onClick={toggleSessionCards}><CardsIcon /></IconButton>}
+      {cardsIcon && <span data-cards-icon="" className="contents"><IconButton label="Session cards" action="panel.toggle" pressed={cards} unavailable={hasSessionTab ? null : COPY.cardsNoSession} onClick={toggleSessionCards}><CardsIcon /></IconButton></span>}
       {ids.map((id) => {
         const tool = tools.get(id)!;
         const ToolIcon = tool.icon;

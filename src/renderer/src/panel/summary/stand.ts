@@ -1,0 +1,106 @@
+// How a session stands, for the Now card and the line over a tab (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md,
+// Binding 3): one answer over the four kinds of session, from what each says of itself. Whether it runs is read from the
+// one source that knows it, in this order: the bridge that drives a terminal's session (its port's `turn`); the digest of
+// a session MAWS runs here; the engine's own record of a process no bridge drives (`held`); the listing of a session of
+// another machine. How a turn ended, and its words, are its transcript's (`last-turn.ts`). Pure: the hook gathers.
+//
+// Nothing is guessed. A process that says nothing is `unknown`, not at rest; a turn the transcript left open in a session
+// that rests is `rest`, neither finished nor stopped; a machine that is away has no state of now at all.
+import type { SessionDigest } from '@shared/ipc/schema';
+import type { HeldState } from '@shared/triage/facts';
+import type { LastTurn } from './last-turn';
+
+export type StandKind = 'away' | 'waiting' | 'starting' | 'working' | 'background' | 'finished' | 'stopped' | 'failed' | 'rest' | 'unstarted' | 'unknown';
+
+export interface StandFacts {
+  offline: boolean; // the session's machine
+  turn: { running: boolean; unknown?: true } | null; // the port of a session a bridge drives
+  digest: Pick<SessionDigest, 'phase' | 'activity' | 'turnStartedAt' | 'lastTurnEndedAt' | 'background'> | null;
+  held: HeldState | null; // a terminal's or a background job's process, by the engine's files
+  listed: string | null; // the listing's word, where the listing decides (`listedStateOf`, or a row with no record)
+  asks: boolean; // a request of its own waits for the person
+  compacting: boolean;
+  read: boolean; // its transcript is read
+  last: LastTurn | null;
+}
+
+export interface Stand {
+  kind: StandKind;
+  headline: string;
+  since: string | null; // since when it does that: the turn's start, the request, the end
+  ended: { at: string; tookMs: number | null } | null; // a turn that is over, and how long it took
+}
+
+export const STAND_COPY = {
+  waiting: 'Waiting for you',
+  starting: 'Starting',
+  working: 'Working',
+  compacting: 'Compacting the conversation',
+  background: 'Working in the background',
+  finished: 'Finished',
+  stopped: 'Stopped',
+  failed: 'Failed',
+  rest: 'Not running now',
+  unstarted: 'Nothing run yet',
+  unknown: 'Open in a terminal',
+  away: (machine: string) => `${machine} is offline`,
+} as const;
+
+type Running = 'waiting' | 'starting' | 'working' | 'background' | 'rest' | 'unknown';
+
+/** Whether a turn runs, by the one source that knows; the failed phase is the digest's own word of an end. */
+export function runningOf({ turn, digest, held, listed, asks }: StandFacts): Running {
+  if (turn !== null) return turn.unknown ? 'unknown' : turn.running ? (asks ? 'waiting' : 'working') : digest?.background !== undefined ? 'background' : 'rest';
+  switch (digest?.phase) {
+    case 'waiting':
+      return 'waiting';
+    case 'working':
+      return 'working';
+    case 'starting':
+      return 'starting';
+    case 'idle':
+      return digest.background !== undefined ? 'background' : 'rest';
+    case 'exited':
+    case 'failed':
+      return 'rest';
+  }
+  if (held !== null) return HELD[held.state];
+  if (listed !== null) return LISTED[listed] ?? (listed === '' ? 'unknown' : 'rest');
+  return digest?.phase === 'foreign' ? 'unknown' : 'rest';
+}
+const HELD: Record<HeldState['state'], Running> = { busy: 'working', shell: 'background', idle: 'rest', waiting: 'waiting', blocked: 'waiting', unknown: 'unknown' };
+const LISTED: Readonly<Record<string, Running>> = { busy: 'working', waiting: 'waiting', shell: 'background', unknown: 'unknown' };
+
+export function standOf(facts: StandFacts, machine: string): Stand {
+  const { digest, held, last } = facts;
+  if (facts.offline) return { kind: 'away', headline: STAND_COPY.away(machine), since: null, ended: null };
+  const running = runningOf(facts);
+  const openTurn = last?.state === 'working' ? last : null;
+  const startedAt = openTurn?.startedAt ?? digest?.turnStartedAt ?? (held?.state === 'busy' ? held.since : null);
+  switch (running) {
+    case 'waiting':
+      return { kind: 'waiting', headline: STAND_COPY.waiting, since: held?.since ?? startedAt, ended: null };
+    case 'starting':
+      return { kind: 'starting', headline: STAND_COPY.starting, since: null, ended: null };
+    case 'working':
+      return { kind: 'working', headline: facts.compacting ? STAND_COPY.compacting : (openTurn?.activity ?? digest?.activity ?? STAND_COPY.working), since: startedAt, ended: null };
+    case 'background':
+      return { kind: 'background', headline: STAND_COPY.background, since: null, ended: endOf(last) };
+    case 'unknown':
+      return { kind: 'unknown', headline: STAND_COPY.unknown, since: null, ended: endOf(last) };
+    case 'rest':
+      break;
+  }
+  if (facts.read && last === null) return { kind: digest?.phase === 'failed' ? 'failed' : 'unstarted', headline: digest?.phase === 'failed' ? STAND_COPY.failed : STAND_COPY.unstarted, since: null, ended: null };
+  const kind: StandKind = digest?.phase === 'failed' || last?.state === 'failed' ? 'failed' : last?.state === 'completed' ? 'finished' : last?.state === 'stopped' ? 'stopped' : 'rest';
+  return { kind, headline: STAND_COPY[kind as 'failed' | 'finished' | 'stopped' | 'rest'], since: null, ended: endOf(last) };
+}
+
+function endOf(last: LastTurn | null): Stand['ended'] {
+  if (last === null || last.endedAt === null || last.state === 'working') return null;
+  const took = Date.parse(last.endedAt) - Date.parse(last.startedAt);
+  return { at: last.endedAt, tookMs: Number.isFinite(took) && took >= 0 ? took : null };
+}
+
+/** The states in which something runs, so its time moves. */
+export const standRuns = (kind: StandKind): boolean => kind === 'working' || kind === 'starting' || kind === 'waiting';

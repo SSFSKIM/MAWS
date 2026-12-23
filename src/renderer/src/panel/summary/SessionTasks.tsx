@@ -18,7 +18,8 @@ import { sessionTasksOf } from '../../task-board-app/session-tasks';
 import { BareCount } from '../../ui/count';
 import { Tip } from '../../ui/tip';
 import { SUMMARY_COPY } from '../copy';
-import { CARD_ROWS } from './RunningCard';
+
+const CARD_ROWS = 4;
 
 const LINE = 'flex h-7 w-full min-w-0 items-center gap-1.5 px-3 text-left text-ui-sm outline-accent hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2';
 

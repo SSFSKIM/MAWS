@@ -31,17 +31,20 @@ export function Context({ appSessionId, directory, fold }: { appSessionId: AppSe
   const driven = live ? null : bridged;
   const hasComposer = useComposerStore((s) => !!s.focusTargets.get(appSessionId)?.openWidget);
   const detailsTip = hasComposer ? 'Context breakdown' : DETAILS_UNAVAILABLE;
+  const shown = driven ?? usage;
+  if (shown === null) return null; // nothing reported it: no card, and no dash
   return (
-    <FloatingCard title="Context" summary={driven ? `${Math.round(driven.percent)}%` : usage ? `${Math.round(usage.percent)}%${live ? '' : ' · last'}` : null} {...fold}>
+    <FloatingCard title="Context" summary={`${Math.round(shown.percent)}% of ${tokens(shown.maxTokens)}${driven || live ? '' : ' · last'}`} {...fold}>
+      <span aria-hidden className="block h-[3px] overflow-hidden rounded-full bg-bg-active"><span className="block h-full rounded-full bg-border-strong" style={{ width: `${Math.min(100, Math.round(shown.percent))}%` }} /></span>
       {driven ? (
         <p>{Math.round(driven.percent)}% of {tokens(driven.maxTokens)} used</p>
-      ) : usage ? (
+      ) : (
         <>
-          <p>{num(usage.totalTokens)} of {num(usage.maxTokens)} tokens</p>
-          {usage.autoCompactThreshold !== null && <p className="text-ui-sm text-fg-muted">Autocompacts at {num(usage.autoCompactThreshold)} tokens</p>}
+          <p>{num(usage!.totalTokens)} of {num(usage!.maxTokens)} tokens</p>
+          {usage!.autoCompactThreshold !== null && <p className="text-ui-sm text-fg-muted">Autocompacts at {num(usage!.autoCompactThreshold)} tokens</p>}
           {!live && observed && <p className="text-ui-sm text-fg-muted">{FRESHNESS.asOf(observed.at)}</p>}
         </>
-      ) : <p className="text-ui-sm text-fg-muted">{FRESHNESS.unknown}</p>}
+      )}
       <div className="flex flex-wrap gap-1.5">
         <Tip content={detailsTip} description={detailsTip} {...unavailableClickProps(hasComposer ? null : DETAILS_UNAVAILABLE)}>
           <button type="button" className={DETAILS} onClick={() => openComposerWidget(appSessionId, 'context', '')}>Details…</button>

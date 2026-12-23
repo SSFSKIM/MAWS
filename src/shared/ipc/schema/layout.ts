@@ -626,7 +626,7 @@ export const storedPanelSurfacesSchema = (local: MachineRef) => {
 export const CARD_IDS = ['environment', 'context', 'connectors'] as const;
 export type CardId = (typeof CARD_IDS)[number];
 export const CardsOpenSchema = z.strictObject({ version: z.literal(1), open: z.array(z.enum(CARD_IDS)) });   // key `cards.open`
-export const CARDS_OPEN_DEFAULT: readonly CardId[] = ['environment'];
+export const CARDS_OPEN_DEFAULT: readonly CardId[] = []; // the quiet cards stand folded, each saying its one fact in its heading
 // Key `panelTools.widths`: the side column's two remembered widths, for a column showing Review, Files or the browser
 // (`wide`) and for any other (`narrow`); null: never dragged, the automatic width applies.
 export const PanelWidthsSchema = z.strictObject({ version: z.literal(1), wide: z.number().int().nullable(), narrow: z.number().int().nullable() });   // key `panelTools.widths`
