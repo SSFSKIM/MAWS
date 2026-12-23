@@ -47,7 +47,7 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
 
   const here = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    // the page gives its room to the chat: what the person is at stays in view
+    // the page gives its room to the chat: what the person is at stays in view, above Send (the box's scroll padding)
     const at = here.current?.contains(document.activeElement) === true ? document.activeElement : null;
     if (!page) at?.scrollIntoView?.({ block: 'nearest' });
   }, [page]);
@@ -69,7 +69,7 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
       data-what-waits={page ? 'page' : 'over'}
       onFocus={follow}
       onBlur={(event) => event.relatedTarget !== null && !event.currentTarget.contains(event.relatedTarget) && onAt(false)}
-      className={page ? 'h-full overflow-y-auto' : 'max-h-1/2 shrink-0 overflow-y-auto border-b border-border'}
+      className={page ? 'h-full overflow-y-auto' : `max-h-1/2 shrink-0 overflow-y-auto border-b border-border ${full ? 'scroll-pb-14' : ''}`}
     >
       <div className={`thread-column flex flex-col ${page ? 'gap-5 py-8' : 'gap-3 py-3'}`}>
         {page && <Head appSessionId={appSessionId} sheets={sheets} />}
@@ -133,7 +133,7 @@ function Other({ item, mac }: { item: AttentionItem; mac: string }) {
   const why = isSheetItem(item.id) ? SHEET_WORDS.store.beside(mac) : waitsOnAnswer(item) || item.kind === 'async_input' ? OFFLINE.request(mac) : OFFLINE.other(mac);
   return (
     <div role="group" aria-label={text} data-waits-on-mac={item.id} className="flex min-w-0 gap-2 text-ui">
-      <span className="flex w-3.5 shrink-0 justify-center text-fg-faint"><AttentionSymbol char={char} /></span>
+      <span className="flex w-3.5 shrink-0 justify-center self-start text-fg-faint"><AttentionSymbol char={char} /></span>
       <div className="min-w-0">
         <p className="m-0 text-fg [overflow-wrap:anywhere]">{item.summary}</p>
         <p className="m-0 mt-0.5 text-ui-sm text-fg-muted">{why}</p>
