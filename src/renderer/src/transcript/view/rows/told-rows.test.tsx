@@ -8,7 +8,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import { useLanded } from '../../../known/landed';
 import { useTranscriptStore } from '../../../stores/transcript';
 import type { Row } from '../../model/rows';
-import { BASH_RESULT, builder, type Builder } from '../../model/test-events';
+import { BASH_RESULT, builder, task, tool, type Builder } from '../../model/test-events';
 import { renderRow, storeWith } from './test-support';
 
 afterEach(() => {
@@ -33,6 +33,71 @@ async function finished(build: (b: Builder) => void) {
 }
 const label = (root: ParentNode) => root.querySelector('.transcript-cell-label')?.textContent;
 const facts = (root: ParentNode) => [...root.querySelectorAll('.transcript-fact')].map((fact) => fact.textContent);
+
+// The board's report of 2026-12: an agent whose own turn is over while work it started goes on is still at work, as the
+// agents' card says, by the same fact from the session's task graph.
+describe('the agents a row started', () => {
+  const agent = (b: Builder, call: string, id: string, name: string) => {
+    b.toolUse(call, 'Agent', { description: name, prompt: 'p' });
+    b.emit('subagent.started', { taskId: task(id), toolUseId: tool(call), description: name, subagentType: null, isBackground: true, spawnDepth: 1, prompt: null });
+    b.result(call, 'Async agent launched successfully.', { structured: { isAsync: true, status: 'async_launched', agentId: id } });
+  };
+  const over = (b: Builder, id: string, summary: string) => b.emit('subagent.finished', { taskId: task(id), status: 'completed', summary, outputFile: null, reason: null });
+  const drawn = async (build: (b: Builder) => void) => {
+    const { store } = await finished(build);
+    const row = () => store.rows().find((one): one is Extract<Row, { kind: 'subagent' }> => one.kind === 'subagent')!;
+    const view = renderRow(row(), { storeKey: store.key });
+    return { store, row, ...view, again: () => view.rerenderRow(row()) };
+  };
+  const says = (root: ParentNode) => [...root.querySelectorAll('.transcript-list-line')].map((line) => [line.querySelector<HTMLElement>('.transcript-agent-mark')!.dataset.status, line.querySelector('.transcript-list-says')!.textContent]);
+
+  it('says one that waits on work of its own is still working, on what, its time going on, until it is over', async () => {
+    const scene = await drawn((b) => {
+      agent(b, 'a1', 'k1', 'Research dates');
+      agent(b, 'a2', 'k2', 'Study the export');
+      over(b, 'k1', 'Two pages are safe');
+      over(b, 'k2', 'Started the full export');
+    });
+    expect(scene.row().status).toBe('finished');
+    const { setAgents } = useTranscriptStore.getState();
+    act(() => setAgents(scene.store.key, undefined, new Map([['k2', 'Waiting on background work · npm run export']])));
+    scene.again();
+    expect([scene.row().status, facts(scene.container)]).toEqual(['working', ['1 still working']]);
+    expect(says(scene.container)).toEqual([['finished', 'Two pages are safe'], ['working', 'Waiting on background work · npm run export']]);
+    act(() => setAgents(scene.store.key, undefined, undefined));
+    scene.again();
+    expect([scene.row().status, facts(scene.container)]).toEqual(['finished', []]);
+  });
+
+  it('leaves one that failed as it is, and derives no turn again whose agents do not wait', async () => {
+    const scene = await drawn((b) => {
+      agent(b, 'a1', 'k1', 'Study the export');
+      b.emit('subagent.finished', { taskId: task('k1'), status: 'failed', summary: null, outputFile: null, reason: null });
+    });
+    const before = scene.row();
+    act(() => useTranscriptStore.getState().setAgents(scene.store.key, undefined, new Map([['other', 'Waiting on background work']])));
+    expect(scene.row()).toBe(before);
+    act(() => useTranscriptStore.getState().setAgents(scene.store.key, undefined, new Map([['k1', 'Waiting on background work']])));
+    expect(scene.row().status).toBe('finished_with_errors');
+  });
+
+  it('says what a working one does in words, never by a tool’s bare name', async () => {
+    const doing = async (description: string, lastToolName: string | null) => {
+      const scene = await drawn((b) => {
+        agent(b, 'a1', 'k1', 'Time the import');
+        b.emit('subagent.progress', { taskId: task('k1'), description, lastToolName, summary: null, usage: { totalTokens: 1, toolUses: 6, durationMs: 1 } });
+      });
+      const [line] = says(scene.container);
+      cleanup();
+      return line![1];
+    };
+    expect(await doing('Timing 12 of 31 files', 'Bash')).toBe('Timing 12 of 31 files'); // the engine's words for it
+    expect(await doing('Time the import', 'Bash')).toBe('Running a command'); // the engine had none: it repeats the agent's name
+    expect(await doing('', 'Read')).toBe('Reading files');
+    expect(await doing('', 'mcp__claude_ai_Linear__create_issue')).toBe('Creating an issue in Linear');
+    expect(await doing('', 'Frobnicate')).toBe('');
+  });
+});
 
 describe('a list of sessions', () => {
   const listed = async (text: string) => {

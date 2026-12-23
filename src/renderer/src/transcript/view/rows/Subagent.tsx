@@ -36,7 +36,7 @@ function AgentLine({ row, agent, turn, now, live }: { row: SubagentRowData; agen
   let fact = told?.ms == null ? null : duration(told.ms);
   if (!ENDED.has(status) && turn) {
     const activity = subagentActivity(turn, agent);
-    says = row.phases?.[agent.taskId] ?? activity.doing ?? activity.lastTool;
+    says = row.waits?.[agent.taskId] ?? row.phases?.[agent.taskId] ?? activity.doing;
     const ms = workingDurationMs(useTranscriptStore.getState().entries[storeKey], activity.startedAt ?? row.at, now, live);
     fact = [duration(ms), ...(activity.steps > 0 ? [AGENTS.steps(activity.steps)] : [])].join(' · ');
   }

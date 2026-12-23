@@ -164,6 +164,7 @@ export interface MemoEntry {
   work: TurnWork;
   overlay?: { receipts: TranscriptUi['receipts']; spills: TranscriptUi['spills']; rows: Row[] }; // the reader state laid over `rows` (derive.ts)
   agents?: { read: AgentLookup | undefined }; // present when `rows` read the host's agent lookup: the one they read
+  waits?: { read: AgentWaits | undefined; of: readonly string[] }; // present when `rows` name agents: the waits they read, and whose
 }
 
 // The agents the host knows beyond the loaded turns, by every task id, agent id and real name a message may address one
@@ -171,6 +172,9 @@ export interface MemoEntry {
 // agent from it only when no loaded turn launched one by that key. Replaced, never mutated: a turn whose rows read it
 // re-derives when it changes (derive.ts, rowsOfTurn).
 export type AgentLookup = ReadonlyMap<string, SubagentRef>;
+/** The agents at work though their own turn is over, each waiting on work it started, by task id, with the words for it:
+ *  the host's fact, since the events say that such an agent finished. */
+export type AgentWaits = ReadonlyMap<string, string>;
 
 export interface HiddenBranch {
   fromTurn: TurnId;
@@ -217,6 +221,7 @@ export interface TranscriptState {
   sideThreads?: Map<AppSessionId, SideThreadOwner>;
   // E3 end
   agents?: AgentLookup; // the host's agent lookup (withAgents); absent: none supplied
+  waits?: AgentWaits; // the host's too (withAgents); absent: no agent waits
 }
 
 // Tool rows (spec 2026-12-23): how a background task ended, by its task's id and by the call that started it, from the
@@ -265,12 +270,12 @@ export function withReaderState(state: TranscriptState, patch: Partial<Pick<Tran
   return next;
 }
 
-// A new state with the host's agent lookup replaced (the same lookup returns the state itself). Only the turns whose rows
-// read the lookup re-derive (derive.ts, rowsOfTurn). Joins the lineage like `withUi`.
-export function withAgents(state: TranscriptState, agents: AgentLookup | undefined): TranscriptState {
-  if (state.agents === agents) return state;
+// A new state with the host's agent lookup and waits replaced (the same ones return the state itself). Only the turns
+// whose rows read the lookup, or name an agent whose wait changed, re-derive (derive.ts, rowsOfTurn). Joins the lineage like `withUi`.
+export function withAgents(state: TranscriptState, agents: AgentLookup | undefined, waits?: AgentWaits): TranscriptState {
+  if (state.agents === agents && state.waits === waits) return state;
   if (state.lineage.latest !== null && state.lineage.latest !== state) throw new Error('withAgents: this state is not its lineage’s latest');
-  const next = { ...state, agents };
+  const next = { ...state, agents, waits };
   state.lineage.latest = next;
   return next;
 }

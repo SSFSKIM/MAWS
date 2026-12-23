@@ -1,4 +1,4 @@
-// What a subagent is doing now, for its row's working detail line (Copy: `{A} · {lastTool} · {t}`; Derivation,
+// What a subagent is doing now, for its row's working detail line (Derivation,
 // *Child traffic*): read from the turn that owns the row, whose `children` hold the child's own events (never rendered
 // in the parent) and whose events hold the `subagent.progress` and completion events of its task. And what each turn
 // did, whatever the reader disclosed (`turnActivity`, C8's summary).
@@ -8,34 +8,35 @@ import { turnWork } from './derive';
 import type { TranscriptState, TurnState, TurnWork } from './reduce';
 import type { SubagentRef, TurnId } from './rows';
 import { turnOrchestration, type TurnOrchestration } from './orchestration'; // E7
-import { textOf, wordsOfCall } from './told';
+import { textOf, toolDoing, wordsOfCall } from './told';
 
 type ToolUse = Extract<SessionEvent, { kind: 'tool.use' }>;
 
 export interface SubagentActivity {
-  lastTool: string | null; // the child's latest tool call, else the latest progress report's
-  doing: string | null; // that call in its own line's words ("Reading table.test.tsx"), where the child's calls are heard
+  doing: string | null; // its latest call in that call's own words ("Reading table.test.tsx"), else the engine's words for it, else its tool's
   steps: number;
   startedAt: string | null;
   finished: boolean;
 }
 
 export function subagentActivity(turn: TurnState, ref: SubagentRef): SubagentActivity {
-  let lastTool: string | null = null;
+  let reported: string | null = null;
   let finished = false;
   let startedAt: string | null = null;
   let steps = 0;
   for (const event of turn.events) {
     if ((event.kind === 'subagent.finished' || event.kind === 'task.notification') && event.taskId === ref.taskId) finished = true;
     else if (event.kind === 'subagent.progress' && event.taskId === ref.taskId) {
-      lastTool = event.lastToolName ?? lastTool;
+      // with nothing to say, the engine repeats what the agent was started for
+      if (event.description !== '' && event.description !== ref.name) reported = event.description;
+      else if (event.lastToolName !== null) reported = toolDoing(event.lastToolName);
       steps = event.usage.toolUses;
     } else if (startedAt === null && ((event.kind === 'tool.use' && event.toolUseId === ref.toolUseId) || (event.kind === 'subagent.started' && event.taskId === ref.taskId))) startedAt = event.at;
   }
   const child = ref.toolUseId === null ? undefined : turn.children.get(ref.toolUseId);
   const use = child?.findLast((event) => event.kind === 'tool.use');
-  if (use?.kind !== 'tool.use') return { lastTool, doing: null, steps, startedAt, finished };
-  return { lastTool: use.toolName, doing: doingOf(use), steps: Math.max(steps, child!.reduce((n, event) => n + (event.kind === 'tool.use' ? 1 : 0), 0)), startedAt, finished };
+  if (use?.kind !== 'tool.use') return { doing: reported, steps, startedAt, finished };
+  return { doing: doingOf(use), steps: Math.max(steps, child!.reduce((n, event) => n + (event.kind === 'tool.use' ? 1 : 0), 0)), startedAt, finished };
 }
 
 const doings = new WeakMap<ToolUse, string>();

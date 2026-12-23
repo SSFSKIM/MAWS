@@ -100,6 +100,20 @@ function toolPhrase(tool: string, server: string): string | null {
   return `${verb[0]!.toUpperCase()}${verb.slice(1)}${thing} in ${server}`;
 }
 
+// What a call of a tool does, where only the tool's name is known
+const TOOL_DOING: Readonly<Record<string, string>> = {
+  Bash: 'Running a command', PowerShell: 'Running a command', Monitor: 'Watching a command', Read: 'Reading files', NotebookRead: 'Reading files', LS: 'Looking through files', Grep: 'Looking through files', Glob: 'Looking for files',
+  Edit: 'Editing files', MultiEdit: 'Editing files', Write: 'Writing a file', NotebookEdit: 'Editing files', WebSearch: 'Searching the web', WebFetch: 'Reading a page', Agent: 'Starting an agent', Task: 'Starting an agent',
+  Skill: 'Reading a skill', SendMessage: 'Sending a message', MessageAgent: 'Sending a message', TodoWrite: 'Updating its steps', TaskCreate: 'Updating its steps', TaskUpdate: 'Updating its steps',
+};
+/** What a call of a tool does in the words of a row, by the tool's name alone; null where the name says nothing to a person. */
+export function toolDoing(tool: string): string | null {
+  const mcp = MCP_TOOL.exec(tool);
+  if (mcp === null) return Object.hasOwn(TOOL_DOING, tool) ? TOOL_DOING[tool]! : null;
+  const phrase = isCuaJsTool(tool) ? null : toolPhrase(mcp[2]!, serverName(mcp[1]!));
+  return phrase === null ? null : doing(phrase);
+}
+
 function mcpPieces(cell: Cell, server: string, tool: string, input: Record<string, unknown>, form: Form): LinePiece[] {
   const shown = isCuaJsTool(cell.toolName) ? 'computer use' : serverName(server);
   const where: LinePiece[] = [SPACE, { text: isCuaJsTool(cell.toolName) ? shown : `${shown} · ${tool}`, as: 'faint' }];

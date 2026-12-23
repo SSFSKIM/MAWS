@@ -29,7 +29,7 @@ import { captionParts, finishedLines, stepsOfTurn, turnOrder, type SentOutcome }
 import { markRepaired } from './repair';
 import { turnOutcome, type OtherFailure } from './run-line';
 import { cellId, rowId, turnId as turnIdOf } from './keys';
-import type { LiveBlock, TaskEnd, TranscriptState, TranscriptUi, TurnState, TurnWork } from './reduce';
+import type { AgentWaits, LiveBlock, MemoEntry, TaskEnd, TranscriptState, TranscriptUi, TurnState, TurnWork } from './reduce';
 import { reasonOf } from './outcome';
 import { isEngineOrigin, originOf, runningTurn, taskEndArrived, type ReceiptUndo } from './reduce';
 import { closedByUnseenExit } from './reduce'; // DC9
@@ -311,12 +311,14 @@ export function withAllExpanded(state: TranscriptState): TranscriptState {
 // ---------------------------------------------------------------------------------------------------------------------
 // Per-turn derivation
 
+const waitsChanged = ({ waits }: MemoEntry, state: TranscriptState): boolean => waits !== undefined && waits.read !== state.waits && waits.of.some((id) => waits.read?.get(id) !== state.waits?.get(id));
+
 function rowsOfTurn(state: TranscriptState, turn: TurnState): Row[] {
   let memo = state.memo.get(turn.id);
   const stamp = state.ui.stamps.get(turn.id) ?? 0;
-  if (!memo || memo.version !== turn.version || memo.uiVersion !== state.ui.global || memo.uiStamp !== stamp || (memo.agents !== undefined && memo.agents.read !== state.agents)) {
+  if (!memo || memo.version !== turn.version || memo.uiVersion !== state.ui.global || memo.uiStamp !== stamp || (memo.agents !== undefined && memo.agents.read !== state.agents) || waitsChanged(memo, state)) {
     const derived = deriveTurn(turn, state);
-    memo = { version: turn.version, uiVersion: state.ui.global, uiStamp: stamp, rows: derived.rows, messages: derived.messages, work: derived.work, ...(derived.readAgents && { agents: { read: state.agents } }) };
+    memo = { version: turn.version, uiVersion: state.ui.global, uiStamp: stamp, rows: derived.rows, messages: derived.messages, work: derived.work, ...(derived.readAgents && { agents: { read: state.agents } }), ...(derived.agentIds.length > 0 && { waits: { read: state.waits, of: derived.agentIds } }) };
     state.memo.set(turn.id, memo);
   }
   const { receipts, spills } = state.ui;
@@ -411,6 +413,7 @@ interface TurnDerivation {
   summary: TurnSummary;
   cells: Cell[]; // every cell of the work area, disclosed or not
   work: TurnWork; // what the turn did, disclosed or not
+  agentIds: readonly string[]; // the agents its rows name
   readAgents: boolean; // the rows read the host's agent lookup (L197): they re-derive when it changes
 }
 
@@ -1023,7 +1026,8 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
         for (const ref of item.group.refs) if (ref.toolUseId && agentIds.has(ref.toolUseId)) ref.agentId = agentIds.get(ref.toolUseId)!;
         const told = agentsTold(item.group, results, state?.index, context);
         const exited = item.group.ended && endedByExit(item.group);
-        resolved.push({ kind: 'row', row: subagentRow(item.group, turn.id, exited, told) });
+        const waits = exited ? {} : stillWaiting(item.group, state?.waits, told);
+        resolved.push({ kind: 'row', row: subagentRow(item.group, turn.id, exited, told, waits) });
         break;
       }
       case 'row':
@@ -1161,7 +1165,7 @@ function deriveTurn(turn: TurnState, state: TranscriptState | null): TurnDerivat
   rows.push(...(expanded ? allRows : allRows.filter((row) => staysInView(row) || quiet))); // with no divider there is no work: every row is persistent
   if (line !== null) rows.push(line);
   markLoneOutputs(rows, user !== null && turnCommandLine(turn) !== null ? user : null);
-  return { rows, messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), readAgents };
+  return { rows, messages, summary, cells, work: workOf(turn, tools, cells, subagents, state?.cwd ?? null), agentIds: subagents.flatMap((group) => group.refs.flatMap((ref) => (ref.agentId === null || (ref.agentId as string) === ref.taskId ? [ref.taskId] : [ref.taskId, ref.agentId]))), readAgents };
 }
 
 // What the turn did whatever was disclosed, one entry per tool use from the turn's tool records (so the calls a merged
@@ -1361,6 +1365,21 @@ function summaryOf(turn: TurnState, cells: Cell[], subagents: SubagentGroup[], m
 // than staying in view (`staysInView`). An ordinary end of the turn that made the call is no exit: background agents
 // outlive it. UX wave U3b (M5, decision 19): whether every agent the row names ended so, none having finished or been
 // stopped before the exit.
+// Tool rows: an agent that finished while work it started goes on is at work still, as the agents' card has it, by the
+// host's word; one that failed or was stopped waits on nothing. Its report so far is not its last: it leaves `told`.
+function stillWaiting(group: SubagentGroup, waits: AgentWaits | undefined, told: Record<string, unknown>): Record<string, string> {
+  const found: Record<string, string> = {};
+  if (waits === undefined) return found;
+  for (const { taskId, agentId } of group.refs) {
+    const words = waits.get(taskId) ?? (agentId === null ? undefined : waits.get(agentId));
+    const status = group.statuses.get(taskId);
+    if (words === undefined || status === 'finished_with_errors' || status === 'stopped') continue;
+    group.statuses.set(taskId, 'working');
+    found[taskId] = words;
+    delete told[taskId];
+  }
+  return found;
+}
 function endedByExit(group: SubagentGroup): boolean {
   let every = true;
   for (const ref of group.refs) {
@@ -1415,7 +1434,7 @@ function saidFirst(report: string): string | null {
 
 // `exited`: every agent the row names ended with the session's process (endedByExit); the row is stopped, and its
 // sentence says how
-function subagentRow(group: SubagentGroup, turnId: TurnId, exited: boolean, told: NonNullable<RowOf<'subagent'>['told']>): RowOf<'subagent'> {
+function subagentRow(group: SubagentGroup, turnId: TurnId, exited: boolean, told: NonNullable<RowOf<'subagent'>['told']>, waits: Record<string, string>): RowOf<'subagent'> {
   // Each child's own state; the row is terminal only when every child is (with errors when any failed, stopped when
   // any was stopped), and working while any child has progressed or ended and another still runs.
   const statuses = group.refs.map((ref) => group.statuses.get(ref.taskId) ?? 'started');
@@ -1432,7 +1451,7 @@ function subagentRow(group: SubagentGroup, turnId: TurnId, exited: boolean, told
     return phase !== undefined && !terminal(statuses[i]!) ? [[ref.taskId, phase]] : [];
   }));
   const phases = Object.keys(working).length > 0 ? { phases: working } : {};
-  return { id: group.id, turnId, at: group.at, kind: 'subagent', agents: group.refs, sentence, status, statuses: Object.fromEntries(group.refs.map((ref, i) => [ref.taskId, statuses[i]!])), ...(Object.keys(told).length > 0 && { told }), ...phases, ...(exited && { exited: true as const }) };
+  return { id: group.id, turnId, at: group.at, kind: 'subagent', agents: group.refs, sentence, status, statuses: Object.fromEntries(group.refs.map((ref, i) => [ref.taskId, statuses[i]!])), ...(Object.keys(told).length > 0 && { told }), ...(Object.keys(waits).length > 0 && { waits }), ...phases, ...(exited && { exited: true as const }) };
 }
 
 const pendingOf = (kind: Pending['kind'], use: Event<'tool.use'>): Pending => ({ kind, use, answers: null, outcome: null, feedback: null, requestId: null, error: null });

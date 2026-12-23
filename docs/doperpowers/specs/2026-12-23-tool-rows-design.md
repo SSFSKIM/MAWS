@@ -52,6 +52,7 @@ The to-human view keeps its fold and its summaries; opened, it shows these rows.
 - A failure is repaired only by steps known to have gone through. A pipe, a `;` or a `||` hides a step's result, and a check over fewer files, or one step of several, answers nothing. This leaves some repaired failures red; the other error hides one that stands.
 - A check whose exit code a pipe took fails by its own words ("error TS", "Build failed", a printed exit code). Where they say nothing, the line keeps the model's words and the call repairs nothing.
 - An exit code is not always a verdict: a search or a listing that found nothing, a pipe closed early and a watcher's end are none.
+- An agent whose own turn is over while work it started goes on is still working, and its row says on what, in the agents' card's words: both read the session's task graph, since the events say such an agent finished.
 - A pull request, a merge and a board task are rows of their own, whatever run they were made in, since they go on standing.
 - A refused call keeps its exact command; a relay to a listed session goes through this session's MessageAgent.
 
