@@ -3,7 +3,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import { rowId, turnId } from '../../transcript/model/keys';
 import { applyEvents, createState } from '../../transcript/model/reduce';
 import { BASH_RESULT, builder, tool, uuid } from '../../transcript/model/test-events';
-import { filesMade } from './made';
+import { filesMade } from './results';
 import { digestWords, plainWords, saidAndDone } from './last-turn';
 
 const reduce = (events: SessionEvent[]) => applyEvents(createState(null, null), events);

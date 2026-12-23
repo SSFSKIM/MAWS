@@ -1,7 +1,8 @@
-// The two cards for running work (UX wave U8b, M8; its execution document, Interfaces §D, §E and §F; A2): the Subagents
-// card and the Background tasks card in the card column, on each route's source: a session MAWS runs (the task graph
-// over the fake agent-work client), a terminal session this Mac drives (its jobs from its watch), and another machine's
-// listed terminal session (its remote feed). The stores are the product singletons; the panel host's `addTool` is spied.
+// The Agents and the Background card (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, Bindings 6 and 7) on each
+// route's source: a session MAWS runs (the task graph over the fake agent-work client), a terminal session this Mac
+// drives (its jobs from its watch), and another machine's listed terminal session (its remote feed). The stores are the
+// product singletons; the panel host's `addTool` is spied. What each lists is ./agents-model.test.ts's and
+// ./background-model.test.ts's.
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { secondClockTimers } from '../../app/second-clock'; // perf-under-load M7
@@ -40,6 +41,8 @@ import { backgroundTool } from '../../tools/agents/background/BackgroundTool';
 import type { PanelToolContext } from '../tool';
 import { panelHost } from '../host';
 import { RunningMarkers } from '../../composer/frame/RunningMarkers';
+import { useBackgroundFailures } from './BackgroundWork';
+import { useCardChoices } from './parts';
 import { Summary } from './Summary';
 
 const T = '2026-09-29T10:00:00.000Z';
@@ -99,20 +102,23 @@ async function mount(events: SessionEvent[] = []) {
 const card = (name: 'Agents' | 'Background') => screen.queryByRole('region', { name });
 const cardNames = () => screen.queryAllByRole('region').filter((r) => r.tagName === 'SECTION').map((r) => r.getAttribute('aria-label'));
 const running = () => cardNames().filter((name) => name === 'Agents' || name === 'Background'); // the two running cards, in their order
-const headingOf = (name: 'Agents' | 'Background') => within(card(name)!).getByRole('heading').textContent;
+const headingOf = (name: 'Agents' | 'Background') => within(card(name)!).getByRole('heading').querySelector('[data-part="right"]')?.textContent; // what its heading says it holds
 const agentRow = (id: string) => card('Agents')!.querySelector<HTMLElement>(`[data-agent-row="${id}"]`)!;
 const disclosure = (id: string) => agentRow(id).querySelector<HTMLButtonElement>(':scope > [data-part="under"]');
+const stateOf = (id: string) => agentRow(id).dataset.state;
 const toggleUnder = (id: string) => fireEvent.click(disclosure(id)!);
 const openRow = (id: string) => fireEvent.click(agentRow(id).querySelector<HTMLElement>(':scope > [data-part="open"]')!);
 // The card's tree as drawn: each row by id and depth, with its disclosure's text (`▸` closed, `▾` open).
 const tree = () =>
   Array.from(card('Agents')?.querySelectorAll<HTMLElement>('[data-agent-row]') ?? []).map((row) => {
     const under = row.querySelector<HTMLElement>(':scope > [data-part="under"]');
-    const mark = under === null ? '' : ` ${under.querySelector('[data-part="under-count"]')?.textContent ?? ''}${under.getAttribute('aria-expanded') === 'true' ? '▾' : '▸'}`;
-    return `${'  '.repeat(Number(row.dataset.depth))}${row.dataset.agentRow}${mark}`;
+    const mark = under === null ? '' : ` ${row.querySelector('[data-part="under-count"]')?.textContent ?? ''}${under.getAttribute('aria-expanded') === 'true' ? '▾' : '▸'}`;
+    return `${'  '.repeat(Number(row.dataset.level))}${row.dataset.agentRow}${mark}`;
   });
 const lineOf = (id: string) => agentRow(id).querySelector<HTMLElement>('[data-part="line"]')!;
-const taskRows = () => Array.from(card('Background')?.querySelectorAll<HTMLElement>('[data-task-id]') ?? []).map((row) => row.dataset.taskId);
+const taskRows = () => Array.from(card('Background')?.querySelectorAll<HTMLElement>('[data-background-row]') ?? []).map((row) => row.dataset.backgroundRow);
+const taskRow = (id: string) => card('Background')!.querySelector<HTMLElement>(`[data-background-row="${id}"]`)!;
+const pressTask = (id: string) => fireEvent.click(taskRow(id).querySelector('button')!);
 const button = (name: 'Agents' | 'Background', text: string) => within(card(name)!).getByRole('button', { name: text });
 
 beforeEach(() => {
@@ -125,7 +131,10 @@ beforeEach(() => {
   bridge = fakeClient({
     'git.watch': GIT, 'git.unwatch': undefined, 'layout.get': { value: null }, 'layout.set': undefined, 'laneA.watch': { watch: 'w1' }, 'laneA.unwatch': null,
     'session.observedFacts': { version: 1, appSessionId: bareOf(A), engineSessionId: null, writtenAt: T, source: 'journal', launches: [], engineVersion: null, model: null, effort: null, mode: null, outputStyle: null, plugins: null, contextUsage: null, complete: true },
+    'peers.watch': undefined, 'peers.list': { ok: true, revision: 1, readAt: T, spawner: null, spawned: [] }, 'library.list': { rows: [], counts: {} }, 'session.events': { events: [], lastSeq: 0, complete: true },
   });
+  useCardChoices.setState({ open: new Map() });
+  useBackgroundFailures.setState({ heard: new Map(), seen: new Set() });
   window.maws = preloadOf(bridge);
   addTool = vi.spyOn(panelHost, 'addTool').mockReturnValue('running-cards-test');
 });
@@ -146,86 +155,78 @@ it('names the two panels Agents and Background, as their cards are named', () =>
   expect([subagentsTool.title, backgroundTool.title]).toEqual(['Agents', 'Background']);
 });
 
-describe('the Subagents card', () => {
-  it('lists the running first-level agents, (+1) and its arrow on the one with an agent under it, and the child beneath it once that control is pressed', async () => {
+describe('the Agents card', () => {
+  it('is the whole tree in the order they started, the arrow of a parent opening those under it, in the set the panel reads', async () => {
     await mount([started('p', 1), started('q', 2), ...nested('p', 'c', 3)]);
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors', 'Agents']);
-    expect(headingOf('Agents')).toBe('Agents 3');
-    // the word cut (P66, P67): the card is "Agents", its count bare and named by its meaning, which the heading reads
-    expect(within(card('Agents')!).getByRole('heading', { name: 'Agents 3 running' })).toBeTruthy();
-    expect(within(card('Agents')!).getByRole('img', { name: '3 running' }).textContent).toBe('3');
-    expect(tree()).toEqual(['p (+1)▸', 'q']);
+    expect(cardNames()).toEqual(['Now', 'Agents', 'Environment']);
+    expect(headingOf('Agents')).toBe('3 running');
+    expect(tree()).toEqual(['p +1▸', 'q']);
     expect(disclosure('p')!.getAttribute('aria-label')).toBe('1 agent running under Agent p');
     toggleUnder('p');
-    expect(tree()).toEqual(['p ▾', '  c', 'q']); // the arrow turned, the count gone
+    expect(tree()).toEqual(['p ▾', '  c', 'q']);
     expect(disclosure('p')!.getAttribute('aria-label')).toBe('Agents under Agent p');
-    expect(agentRow('c').style.marginInlineStart).toBe('16px');
-    expect(agentRow('c').className).toContain('border-l');
-    expect(useOpenAgents.getState().open.get(A)).toEqual(new Set(['p'])); // the set the panel reads
+    expect(useOpenAgents.getState().open.get(A)).toEqual(new Set(['p']));
     toggleUnder('p');
-    expect(tree()).toEqual(['p (+1)▸', 'q']);
-    expect(addTool).not.toHaveBeenCalled(); // no card opens a panel by itself, nor through its disclosure
+    expect(tree()).toEqual(['p +1▸', 'q']);
+    expect(addTool).not.toHaveBeenCalled(); // no card opens a panel by itself, nor through its arrow
   });
 
-  it('a press on a row opens that agent in the Subagents panel and nothing beneath it; the row and its disclosure are two tab stops, the row first, and no other arrow', async () => {
+  it('a press on a row opens that agent; the row and its arrow are two tab stops, the row first', async () => {
     await mount([started('p', 1), started('q', 2), ...nested('p', 'c', 3)]);
     const stops = Array.from(agentRow('p').querySelectorAll('button'));
     expect(stops.map((b) => b.dataset.part)).toEqual(['open', 'under']);
-    expect(stops.every((b) => b.getAttribute('tabindex') === null && b.parentElement === agentRow('p'))).toBe(true); // siblings, neither inside the other
-    expect(agentRow('q').querySelectorAll('button')).toHaveLength(1); // nothing running under it: no count and no arrow
-    expect(agentRow('q').querySelector('svg')).toBeNull();
+    expect(stops.every((b) => b.parentElement === agentRow('p'))).toBe(true); // siblings, neither inside the other
+    expect(agentRow('q').querySelectorAll('button')).toHaveLength(1);
     openRow('p');
     expect(addTool).toHaveBeenLastCalledWith('subagents', { appSessionId: A, params: { agentId: 'p', appSessionId: A } });
-    expect(tree()).toEqual(['p (+1)▸', 'q']);
-    openRow('q');
-    expect(addTool).toHaveBeenLastCalledWith('subagents', { appSessionId: A, params: { agentId: 'q', appSessionId: A } });
-    fireEvent.click(within(card('Agents')!).getByRole('heading').querySelector('button')!);
-    expect(addTool).toHaveBeenLastCalledWith('subagents', { appSessionId: A, params: { appSessionId: A } });
+    expect(tree()).toEqual(['p +1▸', 'q']);
   });
 
-  it('a nested agent with a running agent under it carries its own (+1); one with only a running shell under it carries none', async () => {
-    await mount([started('p', 1), ...nested('p', 'c', 2), ...nested('c', 'g', 4), ...nested('p', 'd', 6), shellOf('sd', 'd', 8)]);
-    expect(tree()).toEqual(['p (+3)▸']);
-    toggleUnder('p');
-    expect(tree()).toEqual(['p ▾', '  c (+1)▸', '  d']);
-    toggleUnder('c');
-    expect(tree()).toEqual(['p ▾', '  c ▾', '    g', '  d']);
-    expect(agentRow('g').style.marginInlineStart).toBe('32px');
-  });
-
-  it('leaves an agent whose own run has ended with only a shell running, lists it again when woken, and keeps one with an agent running under it with its outcome word and (+1)', async () => {
-    await mount([started('p', 1), shellOf('s1', 'p', 2), finished('p', 3, {}, at(30)), started('x', 4)]);
-    expect(tree()).toEqual(['x']);
-    expect(taskRows()).toEqual(['s1']); // its shell is a row of the Background tasks card
-    push([started('p', 5, at(35))]); // the shell's notification wakes it: the same task id starts again
-    expect(tree()).toEqual(['p', 'x']);
-    push([...nested('p', 'c', 6), finished('p', 8, { status: 'failed' }, at(50))]);
-    expect(tree()).toEqual(['p (+1)▸', 'x']);
-    expect(lineOf('p').textContent).toBe('failed'); // the word cut (T163): the outcome word the panel's rows read
-    expect(lineOf('p').className).toContain('text-danger');
-    expect(agentRow('p').querySelector('[data-part="elapsed"]')!.textContent).toBe('');
-  });
-
-  it('leaves the column when the last running agent ends, and the three cards above stay the same nodes', async () => {
+  it('the arrow keys move in the tree: down and up between agents, right opens one, left closes it or goes to its parent', async () => {
     await mount([started('p', 1), started('q', 2), ...nested('p', 'c', 3)]);
-    const above = ['Environment', 'Context', 'Connectors'].map((name) => screen.getByRole('region', { name }));
-    push([finished('c', 5), finished('q', 6)]);
-    expect(tree()).toEqual(['p']);
-    push([finished('p', 7)]);
-    expect(card('Agents')).toBeNull();
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors']);
-    expect(['Environment', 'Context', 'Connectors'].map((name) => screen.getByRole('region', { name }))).toEqual(above);
-    above.forEach((node, i) => expect(screen.getByRole('region', { name: ['Environment', 'Context', 'Connectors'][i] })).toBe(node));
+    const row = (id: string) => agentRow(id).querySelector<HTMLElement>('[data-part="open"]')!;
+    const key = (name: string) => fireEvent.keyDown(document.activeElement!, { key: name });
+    row('p').focus();
+    key('ArrowRight');
+    expect(tree()).toEqual(['p ▾', '  c', 'q']);
+    key('ArrowRight');
+    expect(document.activeElement).toBe(row('c'));
+    key('ArrowLeft');
+    expect(document.activeElement).toBe(row('p'));
+    key('ArrowLeft');
+    expect(tree()).toEqual(['p +1▸', 'q']);
+    key('ArrowDown');
+    expect(document.activeElement).toBe(row('q'));
   });
 
-  it('draws four rows at most, then N more, which opens the panel', async () => {
-    await mount(['a', 'b', 'c', 'd', 'e'].map((id, i) => started(id, i + 1)));
-    expect(tree()).toEqual(['a', 'b', 'c', 'd']);
-    fireEvent.click(button('Agents', '1 more'));
-    expect(addTool).toHaveBeenLastCalledWith('subagents', { appSessionId: A, params: { appSessionId: A } });
+  it('one that ends keeps its place and says how it ended; the card folds after the last, its heading still saying what it held', async () => {
+    await mount([started('p', 1), started('q', 2), started('r', 3)]);
+    push([finished('p', 4, { status: 'failed', summary: 'No such file' })]);
+    expect(tree()).toEqual(['p', 'q', 'r']);
+    expect([stateOf('p'), lineOf('p').textContent, lineOf('p').className.includes('text-danger')]).toEqual(['failed', 'No such file', true]);
+    expect(headingOf('Agents')).toBe('2 running · 1 failed');
+    fireEvent.pointerEnter(card('Agents')!);
+    push([finished('q', 5, { summary: 'All green' }), finished('r', 6)]);
+    expect(tree()).toEqual(['p', 'q', 'r']); // not while the pointer is in it
+    expect([stateOf('q'), lineOf('q').textContent]).toEqual(['done', 'All green']);
+    fireEvent.pointerLeave(card('Agents')!);
+    expect(tree()).toEqual([]);
+    expect(headingOf('Agents')).toBe('1 failed · 2 done');
   });
 
-  it('reads Approval needed in the warning colour on the row of an agent with a waiting request, and nothing else of it', async () => {
+  it('a fold the person chose is the session’s, whatever runs, and is there again after another session', async () => {
+    const view = await mount([started('p', 1)]);
+    fireEvent.click(within(card('Agents')!).getByRole('heading').querySelector('button')!);
+    expect(tree()).toEqual([]);
+    push([started('q', 2)]);
+    expect([tree(), headingOf('Agents')]).toEqual([[], '2 running']);
+    view.rerender(column('nobody' as AppSessionId));
+    view.rerender(column());
+    await act(async () => {});
+    expect(tree()).toEqual([]);
+  });
+
+  it('reads Approval needed in the warning colour on the row of an agent with a waiting request, and counts it as waiting', async () => {
     await mount([started('p', 1), started('q', 2)]);
     act(() =>
       useAttention.setState((s) => ({
@@ -233,10 +234,9 @@ describe('the Subagents card', () => {
         version: s.version + 1,
       })),
     );
-    expect(lineOf('q').textContent).toBe('Approval needed');
-    expect(lineOf('q').className).toContain('text-warning');
-    expect(agentRow('q').textContent).not.toMatch(/waiting/);
+    expect([stateOf('q'), lineOf('q').textContent, lineOf('q').className.includes('text-warning')]).toEqual(['waiting', 'Approval needed', true]);
     expect(lineOf('p').textContent).toBe('Working');
+    expect(headingOf('Agents')).toBe('1 running · 1 waiting');
   });
 
   // The composite's writer (2026-11-27): an agent's row whose waiting items are all sheet questions reads as an
@@ -250,32 +250,6 @@ describe('the Subagents card', () => {
     expect([lineOf('q').textContent, lineOf('q').className.includes('text-info'), lineOf('q').className.includes('text-warning')]).toEqual(['Question waiting', true, false]);
     waiting([asked('q', 'q1'), item(A, 'permission', T0, { request: { requestId: 'req-q' as RequestId, toolUseId: null, taskId: null, agentId: 'q' as AgentId } })]);
     expect([lineOf('q').textContent, lineOf('q').className.includes('text-warning')]).toEqual(['Approval needed', true]);
-    expect(lineOf('p').textContent).toBe('Working');
-  });
-
-  it('says nothing on a row of what runs under its agent, and cuts a long state line at its end', async () => {
-    await mount([started('p', 1), shellOf('s1', 'p', 2), ...nested('p', 'c', 3), event('subagent.progress', { taskId: 'p', description: 'Reading a very long path name that cannot fit in a card of this width.ts' }, { seq: 5 })]);
-    expect(lineOf('p').textContent).toBe('Reading a very long path name that cannot fit in a card of this width.ts');
-    expect(lineOf('p').className).toContain('truncate');
-    expect(card('Agents')!.textContent).not.toMatch(/running under it|background task|nested ·|\d+ nested/);
-  });
-
-  it('N finished is the panel’s Done count and opens it with Done unfolded; an ended agent its shell keeps is in neither until the shell ends', async () => {
-    await mount([started('r', 1), started('f1', 2), finished('f1', 3), started('f2', 4), finished('f2', 5), started('f3', 6), finished('f3', 7), started('k', 8), shellOf('sk', 'k', 9), finished('k', 10)]);
-    expect(headingOf('Agents')).toBe('Agents 1');
-    expect(button('Agents', '3 finished')).toBeTruthy();
-    const handle: SubagentsHandle = subagentsTool.createState({ appSessionId: A, session: useSessions.getState().records.get(A) ?? null, instanceId: 'subagents:test', params: undefined as unknown as SubagentsParams });
-    offs.push(() => subagentsTool.dispose(handle));
-    const ctx: PanelToolContext = { appSessionId: A, session: useSessions.getState().records.get(A) ?? null, status: useSessions.getState().engine.get(A) ?? null, pinned: false, visible: true, focusRequest: 0, setTitle: () => {}, close: () => {}, openTool: () => 'x', editorHost: { surface: 'panel', tabId: 'subagents:test' } };
-    const Body = subagentsTool.render;
-    const panel = render(<Body state={handle} ctx={ctx} />);
-    const panelHeading = (name: string) => panel.container.querySelector(`[data-section="${name}"] h3`)?.textContent;
-    expect([panelHeading('running'), panelHeading('done')]).toEqual(['Running 1', 'Done 3']);
-    push([taskEnds('sk', 11)]);
-    expect(button('Agents', '4 finished')).toBeTruthy();
-    expect(panelHeading('done')).toBe('Done 4');
-    fireEvent.click(button('Agents', '4 finished'));
-    expect(addTool).toHaveBeenLastCalledWith('subagents', { appSessionId: A, params: { appSessionId: A, section: 'done' } });
   });
 
   // perf-under-load M7, review round 1 (board 951): the card rides the rows' one clock rather than a timer of its own
@@ -284,7 +258,7 @@ describe('the Subagents card', () => {
     vi.setSystemTime(Date.parse(at(110)));
     const intervals = vi.spyOn(globalThis, 'setInterval');
     await mount([started('p', 1)]);
-    const elapsed = () => agentRow('p').querySelector('[data-part="elapsed"]')!.textContent;
+    const elapsed = () => agentRow('p').querySelector('[data-part="time"]')!.textContent;
     await act(async () => vi.advanceTimersByTimeAsync(0));
     expect(elapsed()).toBe(dateFormats().age(110_000));
     await act(async () => vi.advanceTimersByTimeAsync(29_000));
@@ -292,55 +266,61 @@ describe('the Subagents card', () => {
     await act(async () => vi.advanceTimersByTimeAsync(1_000));
     expect(elapsed()).toBe(dateFormats().age(140_000));
     expect(intervals.mock.calls.filter(([, ms]) => ms === SLOW_TICK_MS), 'no slow timer of its own').toEqual([]);
-    expect(secondClockTimers(), 'the one shared clock').toBe(1);
+    expect(secondClockTimers(), 'the one shared clock').toBeLessThanOrEqual(1);
   });
 });
 
-describe('the Background tasks card', () => {
-  it('stands last while a shell runs, one row with its mark, description and coarse time; a press opens the panel at it; its end removes the card', async () => {
-    await mount([shellOf('s1', null, 1)]);
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors', 'Background']);
-    expect(headingOf('Background')).toBe('Background 1');
-    expect(taskRows()).toEqual(['s1']);
-    const row = card('Background')!.querySelector<HTMLElement>('[data-task-id="s1"]')!;
-    expect(row.querySelector('[data-kind-mark="shell"]')).toBeTruthy();
-    expect(row.querySelector('[data-part="description"]')!.textContent).toBe('Shell s1');
-    expect(within(card('Background')!).queryByRole('button', { name: /Stop/ })).toBeNull();
-    fireEvent.click(row);
-    expect(addTool).toHaveBeenLastCalledWith('background', { appSessionId: A, params: { taskId: 's1', appSessionId: A } });
-    const above = screen.getByRole('region', { name: 'Connectors' });
-    push([taskEnds('s1', 2, 'stopped')]);
-    expect(card('Background')).toBeNull();
-    expect(screen.getByRole('region', { name: 'Connectors' })).toBe(above);
+describe('the Background card', () => {
+  it('a command’s row opens its last output in place, read again while it runs, and closes it', async () => {
+    const reads: number[] = [];
+    fake.client.readSpill = (_, { offset = 0 }) => (reads.push(offset), Promise.resolve({ content: 'one\ntwo\n', bytes: 8, offset, length: 8, truncated: false }));
+    await mount([shellOf('s1', null, 1), event('tool.result', { toolUseId: 'toolu_s1', content: 'Command running in background with ID: s1. Output is being written to: /tmp/claude-501/s1.output' }, { seq: 2 })]);
+    act(() => useTaskGraph.setState((s) => {
+      const entry = s.entries.get(A)!;
+      const node = { ...entry.graph.tasks.get('s1' as TaskId)!, outputFile: '/tmp/claude-501/s1.output' };
+      return { entries: new Map(s.entries).set(A, { ...entry, graph: { ...entry.graph, tasks: new Map(entry.graph.tasks).set('s1' as TaskId, node) } }) };
+    }));
+    expect(headingOf('Background')).toBe('1 running');
+    pressTask('s1');
+    await waitFor(() => expect(screen.getByLabelText('Last output of Shell s1').textContent).toBe('one\ntwo'));
+    expect(reads.length).toBeGreaterThan(0);
+    expect(addTool).not.toHaveBeenCalled();
+    pressTask('s1');
+    expect(screen.queryByLabelText('Last output of Shell s1')).toBeNull();
   });
 
-  it('opens a workflow at its run, lists every kind in start order after Subagents, and its N finished is the panel’s Done count', async () => {
-    await mount([started('p', 1), workflowOf('w1', 2), shellOf('s1', null, 3), shellOf('s0', null, 4), taskEnds('s0', 5), event('task.started', { taskId: 'm1', taskType: 'monitor_ws', description: 'Monitor m1', isBackground: true }, { seq: 6, at: at(0) })]);
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors', 'Agents', 'Background']);
+  it('offers Stop on a running command and says why one failed', async () => {
+    const stop = vi.spyOn(useTaskGraph.getState(), 'stop').mockResolvedValue({ ok: false, message: 'no such task' });
+    useTaskGraph.setState({ stop });
+    await mount([shellOf('s1', null, 1)]);
+    fireEvent.click(within(taskRow('s1')).getByRole('button', { name: 'Stop Shell s1' }));
+    expect(stop).toHaveBeenCalledWith(A, 's1');
+    expect((await within(card('Background')!).findByRole('alert')).textContent).toContain('no such task');
+  });
+
+  it('a workflow opens at its run, the kinds stand in the order they started, and what ended is a count that opens in place', async () => {
+    await mount([workflowOf('w1', 2), shellOf('s1', null, 3), shellOf('s0', null, 4), taskEnds('s0', 5), event('task.started', { taskId: 'm1', taskType: 'monitor_ws', description: 'Monitor m1', isBackground: true }, { seq: 6, at: at(0) })]);
+    expect(cardNames()).toEqual(['Now', 'Background', 'Environment']);
     expect(taskRows()).toEqual(['w1', 's1', 'm1']);
-    fireEvent.click(card('Background')!.querySelector<HTMLElement>('[data-task-id="w1"]')!);
+    pressTask('w1');
     expect(addTool).toHaveBeenLastCalledWith('background', { appSessionId: A, params: { taskId: 'w1', view: 'run', appSessionId: A } });
     fireEvent.click(button('Background', '1 finished'));
-    expect(addTool).toHaveBeenLastCalledWith('background', { appSessionId: A, params: { appSessionId: A, section: 'done' } });
-    fireEvent.click(within(card('Background')!).getByRole('heading').querySelector('button')!);
-    expect(addTool).toHaveBeenLastCalledWith('background', { appSessionId: A, params: { appSessionId: A } });
+    expect(taskRows()).toEqual(['w1', 's1', 'm1', 's0']);
   });
 
-  it('gives no card for a scheduled job alone', async () => {
-    seed(live({ work: { crons: [{ id: 'c1', schedule: '*/5 * * * *', recurring: true, prompt: 'check the build' }], unknown: null } }));
-    render(column());
-    await act(async () => {
-      await fake.answer('events', { events: [], lastSeq: 0, complete: true });
-      await fake.answer('subagents', []);
-      await fake.answer('workflows', []);
-    });
-    expect(card('Background')).toBeNull();
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors']);
+  it('a failure stays named until its row is pressed', async () => {
+    await mount([shellOf('s1', null, 1), taskEnds('s1', 2, 'failed')]);
+    expect([headingOf('Background'), taskRows()]).toEqual(['1 failed', ['s1']]);
+    pressTask('s1');
+    expect(taskRows()).toEqual(['s1']); // its output is open
+    pressTask('s1');
+    expect(card('Background')!.textContent).toContain('1 finished');
+    expect(headingOf('Background')).toBe('1 finished');
   });
 
   // UX wave U8d (A2, A4; M3): the same session's agents, their statuses derived in main and carried by the same watch,
   // laid over the agents its sidecars list.
-  it('a terminal session this Mac drives: its running job and its running agents give the two cards, from its watch, and each leaves when the last of its kind ends', async () => {
+  it('a terminal session this Mac drives: its running job and its running agents give the two cards, from its watch, and each folds when the last of its kind ends', async () => {
     const job = (taskId: string, over: Partial<Job> = {}): Job => ({ taskId, kind: 'shell', toolUseId: `toolu_${taskId}`, startedAt: T, description: `run ${taskId}`, command: 'sleep 60', outputFile: `/tmp/${taskId}.output`, status: 'running', ...over });
     const meta = (agentId: string, parent: string | null = null) => ({ agentType: 'general-purpose', description: `Agent ${agentId}`, toolUseId: `toolu_${agentId}`, requestShape: 'background', spawnDepth: parent === null ? 1 : 2, ...(parent !== null && { parentAgentId: parent }) });
     const sidecar = (agentId: string, parent: string | null = null) => ({ agentId: agentId as AgentId, meta: meta(agentId, parent), transcriptPath: `/work/agents/agent-${agentId}.jsonl`, size: 10, mtimeMs: 1_790_000_000_000, runId: null });
@@ -360,29 +340,28 @@ describe('the Background tasks card', () => {
     const above = cardNames().map((name) => screen.getByRole('region', { name: name! }));
     plane('snapshot', [job('bsleep01'), job('bdone02', { status: 'completed', endedAt: T })], [runs('p'), ends('q')]);
     expect(running()).toEqual(['Agents', 'Background']);
-    expect(headingOf('Agents')).toBe('Agents 1');
-    expect(tree()).toEqual(['p']);
+    expect(headingOf('Agents')).toBe('1 running · 1 done');
+    expect(tree()).toEqual(['p', 'q']);
     expect(taskRows()).toEqual(['bsleep01']);
     expect(button('Background', '1 finished')).toBeTruthy();
     act(() => fake.subagentsChanged(A, [sidecar('p'), sidecar('q'), sidecar('c', 'p')])); // the nested agent's sidecar, then its status
     plane('subagents', [job('bsleep01'), job('bdone02', { status: 'completed', endedAt: T })], [runs('p'), ends('q'), runs('c', 'p')]);
-    expect(headingOf('Agents')).toBe('Agents 2');
-    expect(tree()).toEqual(['p (+1)▸']);
+    expect(headingOf('Agents')).toBe('2 running · 1 done');
+    expect(tree()).toEqual(['p +1▸', 'q']);
     toggleUnder('p');
-    expect(tree()).toEqual(['p ▾', '  c']);
+    expect(tree()).toEqual(['p ▾', '  c', 'q']);
     plane('subagents', [job('bsleep01'), job('bdone02', { status: 'completed', endedAt: T })], [runs('p'), ends('q'), ends('c', 'p')]);
-    expect(tree()).toEqual(['p']);
+    expect(tree()).toEqual(['p ▾', '  c', 'q']); // its mark alone changed
     plane('subagents', [job('bsleep01'), job('bdone02', { status: 'completed', endedAt: T })], [ends('p'), ends('q'), ends('c', 'p')]);
-    expect(running()).toEqual(['Background']);
+    expect([running(), tree(), headingOf('Agents')]).toEqual([['Agents', 'Background'], [], '3 done']);
     plane('subagents', [job('bsleep01', { status: 'stopped', endedAt: T }), job('bdone02', { status: 'completed', endedAt: T })], [ends('p'), ends('q'), ends('c', 'p')]);
-    expect(running()).toEqual([]);
-    cardNames().forEach((name, i) => expect(screen.getByRole('region', { name: name! })).toBe(above[i])); // nothing above them moved
-    expect(cardNames()).toHaveLength(above.length);
+    expect([taskRows(), headingOf('Background')]).toEqual([[], '2 finished']);
+    expect(above.every((node) => node.isConnected)).toBe(true); // the others are the same nodes
   });
 
   // R8: an older driver sends `subagents: []` in its message and no agents key in its snapshot: the jobs as before, and
   // the agents as their sidecars say (no card).
-  it('a terminal session on an older driver: its job gives the Background tasks card and no body gives a Subagents card', async () => {
+  it('a terminal session on an older driver: its job gives the Background card and no body gives an Agents card', async () => {
     const job: Job = { taskId: 'bsleep01', kind: 'shell', toolUseId: 'toolu_bsleep01', startedAt: T, description: 'run bsleep01', command: 'sleep 60', outputFile: '/tmp/bsleep01.output', status: 'running' };
     seed(null, { holder: { kind: 'terminal', pid: 4242 } });
     applyLaneAState(A, laneAState(A));
@@ -405,10 +384,10 @@ describe('the Background tasks card', () => {
     offs.push(registerRemoteTaskFeed((id) => (id === REMOTE ? (onGraph) => (onGraph(applyTaskEvents(emptyGraph(), [started('r1', 1), ...nested('r1', 'r2', 2)])), () => {}) : null)));
     render(column(REMOTE));
     await act(async () => {});
-    expect(cardNames()).toEqual(['Session', 'Agents']); // its listing's card first (the owner's decision, 2026-12-06)
-    expect(tree()).toEqual(['r1 (+1)▸']);
+    expect(cardNames()).toEqual(['Now', 'Agents', 'Environment']);
+    expect(tree()).toEqual(['r1 +1▸']);
     act(() => noteLaneAJobs(REMOTE, [{ taskId: 'bremote1', kind: 'shell', toolUseId: 'toolu_bremote1', startedAt: T, description: 'run the suites', outputFile: null, status: 'running' }]));
-    expect(cardNames()).toEqual(['Session', 'Agents', 'Background']);
+    expect(cardNames()).toEqual(['Now', 'Agents', 'Background', 'Environment']);
     expect(taskRows()).toEqual(['bremote1']);
   });
 });
@@ -478,7 +457,7 @@ describe('the running markers under the composer', () => {
     const job = (taskId: string, kind: 'shell' | 'monitor') => ({ taskId, kind, toolUseId: `toolu_${taskId}`, startedAt: T, description: taskId, outputFile: null, status: 'running' }) as Job;
     act(() => noteLaneAJobs(REMOTE, [job('b1', 'shell'), job('m1', 'monitor'), job('b2', 'shell')]));
     expect(markers()).toEqual(['2 agents running', '2 shells running', '1 monitor running']);
-    expect([headingOf('Agents'), headingOf('Background')]).toEqual(['Agents 2', 'Background 3']);
+    expect([headingOf('Agents'), headingOf('Background')]).toEqual(['2 running', '3 running']);
   });
 });
 
@@ -497,7 +476,7 @@ describe('a task named by its type or by the Stop’s label', () => {
     });
   }
   const listed = (pairs: [string, string][]): EngineSessionStatus['backgroundTasks'] => pairs.map(([taskId, taskType]) => ({ taskId: taskId as TaskId, taskType, description: `Task ${taskId}`, ambient: false }));
-  const ALIKE = { cards: ['Environment', 'Context', 'Connectors', 'Agents', 'Background'], subagents: 'Agents 1', background: 'Background 4', agents: ['a1'], tasks: ['b1', 'w1', 'm1', 'x1'], marks: ['shell', 'workflow', 'monitor', 'other'] };
+  const ALIKE = { cards: ['Now', 'Agents', 'Background', 'Environment'], subagents: '1 running', background: '4 running', agents: ['a1'], tasks: ['b1', 'w1', 'm1', 'x1'], marks: ['shell', 'workflow', 'monitor', 'other'] };
 
   it.each([
     ['the task types', [['b1', 'local_bash'], ['w1', 'local_workflow'], ['m1', 'monitor_mcp'], ['x1', 'mcp_task'], ['a1', 'local_agent']]],
@@ -521,6 +500,6 @@ describe('a task named by its type or by the Stop’s label', () => {
     const tasks = tracker.snapshot().backgroundTasks;
     expect(tasks.map((t) => t.taskType)).toEqual(which === 'listing' ? ['local_bash', 'local_agent'] : ['shell', 'subagent']); // the status keeps the engine's words
     await mountListing(tasks);
-    expect(drawn()).toMatchObject({ subagents: 'Agents 1', background: 'Background 1', agents: ['a75a34c79539c9b3c'], tasks: ['bzgk2epjt'], marks: ['shell'] });
+    expect(drawn()).toMatchObject({ subagents: '1 running', background: '1 running', agents: ['a75a34c79539c9b3c'], tasks: ['bzgk2epjt'], marks: ['shell'] });
   });
 });

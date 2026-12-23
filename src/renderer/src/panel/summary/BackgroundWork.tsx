@@ -159,7 +159,7 @@ export function BackgroundCard({ appSessionId }: { appSessionId: AppSessionId })
   const stay = kept.filter((id) => all.has(id) && (inside || id === output));
   const drawn = withKept(stay.length === 0 ? [] : kept.filter((id) => stay.includes(id) || wanted.includes(id)), wanted);
   if (drawn.join('\n') !== kept.join('\n')) setKept(drawn);
-  const goesOn = useHeldWhile(items.length > 0, inside);
+  const goesOn = useHeldWhile(drawn.length > 0, inside);
   const fold = useCardChoice(appSessionId, 'background', goesOn);
   const done = useCardChoice(appSessionId, 'background-done', false);
   const rest = useCardChoice(appSessionId, 'background-all', false);

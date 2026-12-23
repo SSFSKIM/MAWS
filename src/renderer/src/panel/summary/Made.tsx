@@ -1,4 +1,4 @@
-// The Made card (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, Binding 4; ./made.ts has the rule). An artifact
+// The Made card (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, Binding 4; ./results.ts has the rule). An artifact
 // opens beside the conversation, a file in the viewer. The library is another read than the conversation: where it could
 // not be read the card says so, beside what the conversation alone gives. It is not asked for a session whose machine
 // sends none of it: another machine's terminal session, whose library this Mac cannot see.
@@ -16,7 +16,7 @@ import { openFile } from '../../tools/code/open-file';
 import { Mark } from '../../ui/Mark';
 import { Standing } from '../../ui/standing';
 import { CARDS_COPY } from '../copy';
-import { filesMade, madeOf, type Made } from './made';
+import { filesMade, madeOf, type Made } from './results';
 import { CardFrame, FOCUS, MoreButton, ROW, useCardChoice, useHeldWhile } from './parts';
 
 const COPY = CARDS_COPY.made;
@@ -49,9 +49,9 @@ export function MadeCard({ appSessionId }: { appSessionId: AppSessionId }) {
   );
 }
 
+const madeAt = (at: number, now = Date.now()): string => (new Date(at).toDateString() === new Date(now).toDateString() ? formatClock(at) : formatShortDate(at, now));
+
 function MadeRow({ appSessionId, made }: { appSessionId: AppSessionId; made: Made }) {
-  const now = Date.now();
-  const time = new Date(made.at).toDateString() === new Date(now).toDateString() ? formatClock(made.at) : formatShortDate(made.at, now);
   const open = () => (made.kind === 'artifact' ? openArtifactInPanel(appSessionId, made.artifactId) : void openFile(appSessionId, made.path, null));
   return (
     <button type="button" data-made={made.id} title={made.kind === 'artifact' ? made.title : made.path} onClick={open} className={`${ROW} ${FOCUS} hover:bg-bg-hover`}>
@@ -59,7 +59,7 @@ function MadeRow({ appSessionId, made }: { appSessionId: AppSessionId; made: Mad
         {made.kind === 'artifact' ? <KindIcon kind={made.artifact} className="size-3.5" /> : made.kind === 'picture' ? <PictureIcon /> : <KindIcon kind={made.kind === 'document' ? 'document' : 'file'} className="size-3.5" />}
       </span>
       <span className="min-w-0 truncate">{made.title}</span>
-      <span className="ml-auto shrink-0 text-ui-sm text-fg-muted tabular-nums">{time}</span>
+      <span className="ml-auto shrink-0 text-ui-sm text-fg-muted tabular-nums">{madeAt(made.at)}</span>
     </button>
   );
 }

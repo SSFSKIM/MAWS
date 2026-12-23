@@ -7,11 +7,11 @@ import type { SessionRecord } from '@shared/graph/session';
 import type { UsageWindow } from '@shared/usage/types';
 import { formatClock, formatWeekdayClock } from '@shared/app/date-format';
 import { readable, useWhileShown } from '../../app/shown';
-import { useNow } from '../../app/use-now';
 import { openComposerWidget, useComposerStore } from '../../stores/composer';
 import { useSessions } from '../../stores/sessions';
 import { useSessionWindows, type SessionWindows } from '../../stores/usage';
 import { windowShown } from '../../statusline/format';
+import { SLOW_TICK_MS, useTicker } from '../../tools/agents/subagents/shared';
 import { connectorStatusWords } from '../../widgets/connector-status';
 import { operationLine, useOperation } from '../../widgets/operation';
 import { UnavailableButton } from '../../ui/tip';
@@ -40,7 +40,7 @@ export function nearLimits(windows: SessionWindows['windows'], now: number): Nea
 export function LimitCards({ record }: { record: SessionRecord }) {
   const status = useWhileShown(sessions, (s) => s.engine.get(record.appId) ?? null);
   const { windows } = useSessionWindows(record, status);
-  const now = useNow();
+  const now = useTicker(windows !== null, SLOW_TICK_MS);
   return nearLimits(windows, now).map(({ title, percent, resetsAt }) => {
     const at = Date.parse(resetsAt);
     const when = new Date(at).toDateString() === new Date(now).toDateString() ? formatClock(at) : formatWeekdayClock(at);
