@@ -580,7 +580,8 @@ describe('every record a member is sent carries their own reading', () => {
     const events = new Map((Object.keys(REGISTRY.events) as Array<keyof typeof REGISTRY.events>).map((name) => [name, json(name, REGISTRY.events[name])]));
     const reading = (text: string) => text.includes('"unread"') || text.includes('"lastSeen"');
     expect([...outputs].filter(([, text]) => reading(text)).map(([name]) => name)).toEqual(['session.get', 'session.terminalRecord', 'session.reader.update', 'session.update', 'session.rename', 'session.list']);
-    expect([...events].filter(([, text]) => reading(text)).map(([name]) => name).sort()).toEqual(['ownerChannel.changed', 'session.changed']);
+    // `remote.terminal`: main's own, to its windows, of a record the machine already answered as this member reads it
+    expect([...events].filter(([, text]) => reading(text)).map(([name]) => name).sort()).toEqual(['ownerChannel.changed', 'remote.terminal', 'session.changed']);
     const ARTIFACT_PINS = ['artifacts.create', 'artifacts.duplicate', 'artifacts.get', 'artifacts.list', 'artifacts.update', 'library.get', 'library.list'];
     expect([...outputs].filter(([, text]) => text.includes('"pinned"')).map(([name]) => name).sort()).toEqual(['session.get', 'session.terminalRecord', 'session.reader.update', 'session.update', 'session.rename', 'session.list', ...ARTIFACT_PINS].sort());
     // Bytes (`pty.attach`'s, an artifact's state and attributions, a terminal's and a browser's frames): no reading in them.
