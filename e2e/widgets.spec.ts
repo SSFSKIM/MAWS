@@ -975,12 +975,13 @@ test.describe('interactive', () => {
   // status line's usage popover footer carried before. The restart is C10's `session.start`, which the widget backend
   // answers in main: the process comes up ready on the route asked for, as C10's resume would launch it.
 
-  test('Session info renders the six sections and derives the lane from the status and the model', async ({ backend }) => {
+  test('Session info renders its sections, names what is not reported, and derives the lane from the status and the model', async ({ backend }) => {
     const { page, app } = backend;
     await openPage(page, { appSessionId: READY, mode: 'interactive' });
     const info = page.locator(`[data-session-info="${await addressed(page, READY)}"]`);
-    // the word cut: the group of the context, usage and cost is Usage (T249), and only Permissions and Usage start open
-    for (const title of ['Engine', 'Model', 'Gateway', 'Permissions', 'Usage', 'Hooks and MCP']) await expect(info.getByRole('region', { name: title })).toBeVisible();
+    // the word cut: only Permissions and Usage start open; the cost is not reported here, so Usage has nothing to hold
+    await expect(info.locator('[data-info-unknown]')).toContainText('cost');
+    for (const title of ['Engine', 'Model', 'Gateway', 'Permissions', 'Hooks and MCP']) await expect(info.getByRole('region', { name: title })).toBeVisible();
     await unfoldInfoGroup(info, 'Gateway');
     await expect(valueOf(info, 'Route')).toHaveText('Gateway · http://127.0.0.1:8641Switch to Direct…Back to the machine’s own…'); // W2: with its switch; P5 O7 M9: and back; the word cut (T256): the route and its URL
     // the word cut (P176): no Context row; the composer's ring and its popover show the context

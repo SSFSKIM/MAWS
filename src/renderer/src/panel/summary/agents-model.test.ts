@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { TaskId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
 import { event } from '../../../../../test/support/agents-events';
-import { applyTaskEvents, emptyGraph } from '../../tools/agents/model/task-graph';
+import { applySnapshot, applyTaskEvents, emptyGraph, markExited } from '../../tools/agents/model/task-graph';
 import { AGENT_ROWS, agentCounts, agentsStand, firstLevel, foldedAgents, under } from './agents-model';
 
 const at = (seconds: number) => new Date(Date.parse('2026-12-20T10:00:00.000Z') + seconds * 1000).toISOString();
@@ -27,6 +27,14 @@ describe('the Agents card', () => {
     expect(agentsStand(graph, at(30))).toBe(false); // a later one is over and started none
     expect(agentsStand(graphOf(starts('a', 10)), at(30))).toBe(true); // it still runs
     expect(agentsStand(emptyGraph(), null)).toBe(false);
+  });
+
+  it('stays for one whose start nothing tells, once it was seen to run and its session ended', () => {
+    const seen = applySnapshot(emptyGraph(), [{ taskId: 'd' as TaskId, taskType: 'local_agent', description: 'Count the files' }] as unknown as Parameters<typeof applySnapshot>[1]);
+    expect(seen.tasks.get('d' as TaskId)).toMatchObject({ status: 'running', startedAt: null });
+    expect(agentsStand(markExited(seen, at(20)), at(5))).toBe(true);
+    expect(foldedAgents(markExited(seen, at(20)), at(5), NONE)).toEqual([]);
+    expect(agentsStand(markExited(seen, at(20)), at(30))).toBe(false);
   });
 
   it('puts the finished ones of before behind the count, and never one that runs, waits or has a running one under it', () => {

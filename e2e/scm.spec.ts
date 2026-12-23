@@ -65,7 +65,7 @@ async function withScm(options: ScmOptions, body: (p: Scm) => Promise<void>): Pr
     // On a fresh profile Environment stands folded, saying where the session works; opened, it stays open.
     await showSessionCards(page);
     await expect(cardFold(sessionCard(page, 'Environment'))).toHaveAttribute('aria-expanded', 'false');
-    await expect(cardHeading(sessionCard(page, 'Environment'))).toHaveText('This Mac · main');
+    await expect(cardHeading(sessionCard(page, 'Environment'))).toHaveText(`This Mac · ${scratch.git('branch', '--show-current').trim()}`);
     await showEnvironment(p);
     await expectGh(p, options.ghState ?? (gh === 'fake' ? 'ready' : 'missing'));
     await body(p);

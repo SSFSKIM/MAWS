@@ -46,13 +46,13 @@ test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 const ENV = () => ({ MAWS_SESSION_SOURCE: `stub:${scenario}`, MAWS_SCENARIO_CLOCK: 'manual', MAWS_CLAUDE_USAGE_DIR: usageDir });
 
 // The word cut (P176): the session's tab, then Session info in its panel, which draws no windows row (the context and
-// usage displays show those numbers); its Usage group keeps Cost.
+// usage displays show those numbers); its Usage group holds Cost, where it is known.
 async function noWindowsInSessionInfo(page: Page, title: string): Promise<void> {
   await (await sidebarRow(page, title)).click();
   await expect(page.locator('[data-region="main"]').getByRole('tabpanel').getByRole('group', { name: 'Session status' })).toHaveCount(0);
   await openSurface(page, 'Session info');
   const info = surface(page, 'session-info').locator('[data-session-info]');
-  await expect(info.locator('dt', { hasText: /^Cost$/ })).toHaveCount(1);
+  await expect(info.locator('[data-info-unknown]')).toContainText('cost'); // not reported in this scene, and named as such
   await expect(info.locator('dt', { hasText: /^Usage$/ })).toHaveCount(0);
 }
 // The usage ring's popover (UX wave U7b, O-47): each Claude account by its email, its limit rows a meter and a reset.

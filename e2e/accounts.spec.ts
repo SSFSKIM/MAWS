@@ -115,12 +115,12 @@ async function resize(app: ElectronApplication, page: Page, width: number, heigh
   await page.waitForFunction(([width, height]) => innerWidth === width && innerHeight === height, [width, height] as const);
 }
 // The word cut (P176): Session info no longer repeats a session's windows (the usage displays show them); its Usage group
-// keeps Cost alone.
+// holds Cost alone, where it is known.
 async function noSessionWindows(page: Page, title: string): Promise<void> {
   await (await sidebarRow(page, title)).click();
   await openSurface(page, 'Session info');
   const info = surface(page, 'session-info').locator('[data-session-info]');
-  await expect(info.locator('dt', { hasText: /^Cost$/ })).toHaveCount(1);
+  await expect(info.locator('[data-info-unknown]')).toContainText('cost'); // not reported in this scene, and named as such
   await expect(info.locator('dt', { hasText: /^Usage$/ })).toHaveCount(0);
 }
 

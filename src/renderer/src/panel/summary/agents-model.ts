@@ -25,7 +25,10 @@ export const under = (graph: TaskGraph, parent: TaskId): TaskId[] => {
 };
 
 const goesOn = (graph: TaskGraph, id: TaskId): boolean => graph.tasks.get(id)?.status === 'running' || agentsRunningUnder(graph, id) > 0;
-const since = (node: TaskNode | undefined, asked: string | null): boolean => asked === null || (node?.startedAt ?? null) === null || Date.parse(node!.startedAt!) >= Date.parse(asked);
+// When it ran, as far as it is told: an agent read from a disk, as one of a terminal's session is, has no start, but its end
+// has a time where it was seen to run here
+const ranAt = (node: TaskNode | undefined): string | null => node?.startedAt ?? node?.endedAt ?? null;
+const since = (node: TaskNode | undefined, asked: string | null): boolean => asked === null || ranAt(node) === null || Date.parse(ranAt(node)!) >= Date.parse(asked);
 
 /**
  * Whether the card is drawn: while an agent runs, and after it until a turn someone asked for has ended having started
@@ -34,15 +37,15 @@ const since = (node: TaskNode | undefined, asked: string | null): boolean => ask
 export function agentsStand(graph: TaskGraph, asked: string | null): boolean {
   const agents = cardAgents(graph);
   if (agents.some((node) => node.status === 'running')) return true;
-  // One with no start is known from the disk alone, so it is of before what is loaded
-  return agents.some((node) => node.startedAt !== null && since(node, asked));
+  // One with neither time is known from the disk alone, so it is of before what is loaded
+  return agents.some((node) => ranAt(node) !== null && since(node, asked));
 }
 
 /** The first-level agents that go behind the count, by name; none of them goes on, waits or failed since the last ask. */
 export function foldedAgents(graph: TaskGraph, asked: string | null, waits: ReadonlySet<string>): TaskId[] {
   const first = firstLevel(graph);
   const settled = (id: TaskId) => !goesOn(graph, id) && !waits.has(id as string);
-  const before = first.filter((id) => settled(id) && !(graph.tasks.get(id)!.startedAt !== null && since(graph.tasks.get(id), asked)));
+  const before = first.filter((id) => settled(id) && !(ranAt(graph.tasks.get(id)) !== null && since(graph.tasks.get(id), asked)));
   const old = new Set(before);
   const recent = first.filter((id) => !old.has(id));
   const over = recent.length - AGENT_ROWS;
