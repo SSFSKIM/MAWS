@@ -19,7 +19,7 @@ import { check, comment, head, list, oid, read, row, thread, verdict, view } fro
 import { PullsPage } from './PullsPage';
 import { PullView } from './PullView';
 import { QUOTED } from './quote';
-import { resetPulls, setPage } from './store';
+import { resetPulls, usePage } from './store';
 
 const sid = (name: string) => at(name as AppSessionId);
 const PID = at('atlas' as ProjectId);
@@ -350,7 +350,7 @@ describe('the page', () => {
     await page({ value: null, readAt: null, trouble: { kind: 'gh_missing', detail: '', until: null } });
     expect(await screen.findByText(/^GitHub’s command-line tool, gh, is not installed/)).toBeTruthy();
     cleanup();
-    act(() => setPage({ search: '' }));
+    act(() => usePage.setState({ search: '' }));
     await page(read(list([])));
     expect(await screen.findByText('Nothing open.')).toBeTruthy();
   });

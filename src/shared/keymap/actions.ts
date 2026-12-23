@@ -213,6 +213,8 @@ export const ACTIONS = {
   'markup.start':            { title: 'Mark up',                  chord: null,           sink: 'renderer', menu: null, scope: 'app' },
   // The sidebar's pages as tabs of the session in front (`pages/ways.tsx`), in the palette alone; each registered while there is one
   'page.taskBoard':          { title: 'Open Tasks as a tab',         chord: null,        sink: 'renderer', menu: null, scope: 'app' },
+  'page.projects':           { title: 'Open Projects as a tab',      chord: null,        sink: 'renderer', menu: null, scope: 'app' },
+  'page.pulls':              { title: 'Open Pull requests as a tab', chord: null,        sink: 'renderer', menu: null, scope: 'app' },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionId = keyof typeof ACTIONS;

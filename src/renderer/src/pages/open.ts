@@ -7,7 +7,7 @@ import { placeOfTab } from '../stores/spaces';
 import { boardOnOf, useTaskBoard } from '../stores/task-board';
 import type { PageKind } from './place';
 
-export const PAGE_KINDS = ['taskBoard'] as const satisfies readonly PageKind[]; // in the sidebar's order
+export const PAGE_KINDS = ['taskBoard', 'projects', 'pulls'] as const satisfies readonly PageKind[]; // in the sidebar's order
 export const pageToolId = (kind: PageKind): string => `page-${kind}`;
 
 /** What a page shows when it is opened at nothing in particular. */
