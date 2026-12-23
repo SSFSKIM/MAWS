@@ -18,7 +18,7 @@ const running: RemoteRows[] = [];
 
 async function start(
   w: World,
-  options: { files?: ReturnType<typeof memoryFiles>; roster?: string[]; keys?: Record<string, string>; coalesce?: number; unverifiedMax?: number; onNow?: () => void; links?: ReturnType<typeof fakeLinks>; channelMs?: number } = {},
+  options: { files?: ReturnType<typeof memoryFiles>; roster?: string[]; keys?: Record<string, string>; coalesce?: number; unverifiedMax?: number; onNow?: () => void; links?: ReturnType<typeof fakeLinks>; channelMs?: number; retryMs?: number } = {},
 ) {
   const feed = fakeFeed();
   // M6b: every machine's link down unless a case brings it up, so M2's cases see the hub alone
@@ -40,7 +40,7 @@ async function start(
     files,
     emit: (next) => emitted.push(next),
     now: () => (options.onNow?.(), w.clock),
-    timing: { ROWS_COALESCE_MS: options.coalesce ?? 1, ROWS_CACHE_WRITE_MS: 1, ROWS_CHANNEL_MS: options.channelMs ?? 3_600_000, ...(options.unverifiedMax === undefined ? {} : { UNVERIFIED_MAX: options.unverifiedMax }) },
+    timing: { ROWS_COALESCE_MS: options.coalesce ?? 1, ROWS_CACHE_WRITE_MS: 1, ROWS_CHANNEL_MS: options.channelMs ?? 3_600_000, ROWS_RETRY_MS: options.retryMs ?? 3_600_000, ...(options.unverifiedMax === undefined ? {} : { UNVERIFIED_MAX: options.unverifiedMax }) },
     log: (line) => logs.push(line),
   });
   running.push(rows);
@@ -755,6 +755,25 @@ describe('channel listings (M6b)', () => {
     expect(calls()).toBe(0); // nothing while down
     h.links.setState(w.m1.ref, 'up');
     expect(calls()).toBe(1); // its link up
+  });
+
+  it('keep a machine’s rows while it cannot say yet what sessions it has, and ask it again soon', async () => {
+    const w = await World.make();
+    const h = await up(w, { retryMs: 40 });
+    await snapshot(h, []);
+    await channel(h, w.m1.ref, await w.list(w.m1, 'terminal', 4, { audience: [w.A] }));
+    expect(h.shown()).toEqual(['terminal r4']);
+    // its daemon restarts: the link comes up a moment before its sminos has said what sessions there are
+    h.links.setState(w.m1.ref, 'down');
+    h.links.setState(w.m1.ref, 'up');
+    h.links.fail(w.m1.ref, 'unavailable');
+    await drain(h);
+    expect(h.shown()).toEqual(['terminal r4']);
+    await pause(80);
+    expect(h.links.calls(w.m1.ref).length).toBe(1); // asked again, long before the period
+    h.links.answer(w.m1.ref, [await w.list(w.m1, 'terminal', 5, { audience: [w.A] })]);
+    await drain(h);
+    expect(h.shown()).toEqual(['terminal r5']);
   });
 
   it("are one reader's: another member of the org signed in sees none of the last one's channel rows, nor an answer asked for them", async () => {

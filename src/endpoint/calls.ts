@@ -179,6 +179,8 @@ export type CallsContext = {
    * as the record acts place it (targets.ts' `placeRecord`), for `record.policy`.
    */
   sminos?(): readonly string[] | null;
+  /** H8: whether the members held say what sessions there are: false from this process's start until sminos has restated them. */
+  restated?(): boolean;
   placeRecord?(appSessionId: string): Promise<RecordPlacement>;
   /** P5 O8 M4b: `endpoint.grants` for `member`, the step that makes its answer as it goes (grants.ts' `grantsAnswer`). */
   grants?(member: string): Promise<() => Result>;
@@ -457,7 +459,7 @@ export class Calls {
     else if (row?.executor === 'machine') run = this.#daemonStatus(dispatch);
     else if (m.name === 'record.policy' && row?.executor === 'endpoint') run = this.#recordPolicy(channel.member, m.input);
     else if (m.name === 'endpoint.grants' && row?.executor === 'endpoint') run = this.ctx.grants?.(channel.member) ?? Promise.resolve({ ok: false, code: 'unavailable' });
-    else if (m.name === 'endpoint.listings') run = this.#listings(channel.member).then((listings) => ({ ok: true as const, output: { listings } }));
+    else if (m.name === 'endpoint.listings') run = this.ctx.restated?.() === false ? Promise.resolve({ ok: false, code: 'unavailable' }) : this.#listings(channel.member).then((listings) => ({ ok: true as const, output: { listings } }));
     else run = Promise.resolve({ ok: false, code: 'unavailable' });
     const failed = (error: unknown) => {
       if (error instanceof DecisionMoved) return channel.closed ? undefined : decision.again === undefined ? answer({ ok: false, code: 'unavailable' }) : decision.again();
