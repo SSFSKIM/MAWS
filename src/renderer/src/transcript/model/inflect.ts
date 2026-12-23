@@ -58,7 +58,7 @@ const NOUN_TOO = new Set((
   + 'count crop cut debug delete design detail diff display document download draft draw drive drop dump duplicate edit end estimate exercise export extract file fill filter flag flush focus follow force format forward free '
   + 'freeze gate grant group guard hand handle highlight hold host hide import increase index input insert install iterate join judge kick kill land launch lift lint link live load lock log look lower make map mark match measure mention merge mock model monitor '
   + 'mount move name narrow note number order outline own package pair park parse patch pause peek pick pin ping place plan plot point poll pool port post preview price print probe process produce profile prototype provision pull purge '
-  + 'push queue raise range rank reach rebuild record reference reject relay release reload repair repeat replay reply report request rerun rescan research reset resize restart result return review rework roll sample save scan '
+  + 'push queue raise range rank reach rebuild record reference reject relay release reload repair repeat replay reply report request rerun rescan research reset resize restart result return review rework roll sample scan '
   + 'schedule scope score screenshot scroll search seed select separate set shape share shift ship sign size sketch skip snap snapshot sort split spot squash stage stamp start state stash step stop store stream strip stub study style submit sum '
   + 'supply support survey swap switch sync tag tail take tally tap target test time toggle total touch trace track transfer transform trigger trim try tune turn type upgrade upload use view visit wait walk warm watch wire wrap zip zoom'
 ).split(' '));
