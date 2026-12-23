@@ -178,7 +178,7 @@ export function SessionSheet(props: SessionSheetProps) {
   // the slot, or its host answered with a press the presses do not show yet, since its press then stands over the card,
   // which offers its own acts
   const holding = new Set(held?.lines.map((line) => line.key) ?? []);
-  const standing = new Set(door === null ? [] : [...(pressed?.values() ?? [])].map((card) => card.key)); // H8: drawn from where its press stands, with its own Send again
+  const standing = new Set(under.flatMap((press) => press.lines?.map((line) => line.key) ?? [])); // H8: drawn from where its press stands, with its own Send again
   const awaiting = new Set(memory.acts.filter((act) => act.state === 'sending' && (holding.has(act.key) || (door !== null ? !standing.has(act.key) : act.press !== undefined))).map((act) => act.id));
   const sendable = new Map([...memory.drafts].filter(([id]) => !awaiting.has(id)));
   // A question a press stands over (H7) is left out of Send as a too-large one is: its draft is kept, uncounted, unsent
