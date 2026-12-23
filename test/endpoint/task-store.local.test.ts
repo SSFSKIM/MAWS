@@ -21,13 +21,15 @@
 // blocking tasks under no deferral that the `task` lists of the machines they own say; each case's machines leave the
 // org at its end, as an admin retires a machine, so a later case's count is its own machines' alone. One case keeps a hub
 // whose welcome lists no `store-waits`, and its push is the payload of before, byte for byte. H8's T1 has a case of a
-// delivery, which changes nothing of the board.
+// delivery, which changes nothing of the board, and its T7 one of a deferral set before a press on another arrived (H8's 9).
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeStoreRequest, isStorePush, keyId, storeFilePath, storeIndexPath, storeRecordsPath, type Hex64, type PressFate, type StoreIndex, type StoreIndexKind, type StoreRead } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest';
 import { PEER_CAPABILITIES } from '@shared/host/socket-protocol';
+import { deferLine, undeferLine } from '@shared/task-board/lines';
+import { deferralShown } from '@shared/task-board/model';
 import { TASK_KIND, taskNoticeId, type TaskBody } from '@shared/task-store/records';
 import type { LocalHub } from '../../apps/desk-hub/test/support/local';
 import { decrypt, userAgent, type UserAgent } from '../../apps/desk-hub/test/support/push';
@@ -154,7 +156,7 @@ async function unread(member: StoreMember, t: TaskMachine, ids: string[], what: 
 }
 
 /** What the suite reads of a task a body holds, as the reader printed it. */
-type PrintedTask = { id: string; state: string; revision: number; title: string; comments: Array<Record<string, unknown>>; outcomes: Array<Record<string, unknown>>; reopens: Array<Record<string, unknown>>; files: BoardFile[]; closed: { at: string } | null };
+type PrintedTask = { id: string; state: string; revision: number; title: string; comments: Array<Record<string, unknown>>; outcomes: Array<Record<string, unknown>>; deferred: { outcome: string } | null; reopens: Array<Record<string, unknown>>; files: BoardFile[]; closed: { at: string } | null };
 const bodyOf = (read: StoreRead | undefined) => read?.body as TaskBody | undefined;
 const taskOf = (copy: Copy, id: string) => bodyOf(copy.tasks.get(id))?.task as PrintedTask | undefined;
 /** `member`'s copy of `t` (the owner's unless said) once `check` takes it. */
@@ -269,6 +271,13 @@ const answered = (member: StoreMember, t: TaskMachine, key: string) => until(asy
 const receipt = (f: PressFate) => ('receipt' in f ? f.receipt : f);
 const refusal = (f: PressFate) => ('refusal' in f ? { refusal: f.refusal, ...(f.detail === undefined ? {} : { detail: f.detail }) } : f);
 const handed = (line: Record<string, unknown>) => `${JSON.stringify(line)}\n`;
+/** What the door was handed, each line less the time the hub recorded its press, which the machine adds (H8's T7). */
+const handedOf = (t: TaskMachine): string[] =>
+  t.acts().map((text) => {
+    const { press, ...line } = JSON.parse(text) as { press?: { at: string }; [field: string]: unknown };
+    expect(new Date(press!.at).toISOString()).toBe(press!.at);
+    return handed(line);
+  });
 
 
 // --- the clauses --------------------------------------------------------------------------------------------------
@@ -433,7 +442,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     const { [stale.key]: entry, ...earlier } = kept.applied as Record<string, { verdict: unknown }>;
     expect(earlier).toEqual(unpressed.applied);
     expect(entry?.verdict).toEqual(verdictOf('done-stale', stale.key));
-    expect(t.acts()).toEqual([handed(stale)]);
+    expect(handedOf(t)).toEqual([handed(stale)]);
     await copyWhen(t, (c) => taskOf(c, 't1')?.revision === 2 && taskOf(c, 't1')?.state === 'open', 'the revise read');
     expect(await deliveredSince(t, mark)).toBe(0);
 
@@ -450,9 +459,9 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     const applied = receipt(await answered(owner, t, doneKey));
     expect(applied).toEqual(verdictOf('done-current', done.key)); // word for word
     expect(applied).toMatchObject({ verdict: 'applied', told: 'next-start' });
-    expect(t.acts().slice(acts)).toEqual([handed(done)]);
+    expect(handedOf(t).slice(acts)).toEqual([handed(done)]);
     const closed = await copyWhen(t, (c) => taskOf(c, 't1')?.state === 'done', 'the task closed');
-    expect(taskOf(closed, 't1')!.outcomes).toMatchObject([{ kind: 'done', text: done.text }]);
+    expect(taskOf(closed, 't1')!.outcomes).toMatchObject([{ kind: 'done', text: done.text, press: { at: expect.any(String) } }]);
     expect(await deliveredSince(t, mark)).toBe(0);
 
     // 7 and 10: the owner reopens the closed task at the revision the copy shows: applied, open at the next revision,
@@ -467,6 +476,37 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     expect(taskOf(reopened, 't1')).toMatchObject({ revision: 3, reopens: [{ text: reopen.text }] });
     expect(await deliveredSince(t, mark)).toBe(0);
     expect(await pushesFor(t)).toEqual([assigned]);
+  });
+
+  it('H8’s 9: a Defer pressed on a card with no deferral and a Move to Open pressed on one, each arriving after another deferral was set, are both `stale`, and the newer one stands', async () => {
+    const t = await machine('tasks-deferral', [owner.id], [asker()], pinStore('undefer-none-shown', 'before')); // t2 open, not deferred
+    const deferredIn = (copy: Copy) => taskOf(copy, 't2')?.deferred;
+    let shown = await copyWhen(t, (c) => deferredIn(c) === null, 'the task read with no deferral');
+
+    // deferred on the Mac while its daemon is stopped, the owner's Defer pressed on the copy that shows none
+    await t.machine.stop();
+    t.write(pinStore('defer-over-none-shown', 'before'));
+    t.stage('defer-over-none-shown');
+    const defer = deferLine({ key: crypto.randomUUID(), task: 't2', revision: 1, text: '', until: '2099-12-10', wake: null, deferral: deferralShown(taskOf(shown, 't2') as never) });
+    expect(defer).toMatchObject({ deferral: null });
+    const deferKey = await press(owner, t, defer);
+    await t.machine.start();
+    expect(receipt(await answered(owner, t, deferKey))).toEqual({ v: 1, key: defer.key, act: 'defer', verdict: 'stale', task: 't2', revision: 1, state: 'open' });
+    expect(t.store().tasks).toEqual(pinStore('defer-over-none-shown', 'before').tasks);
+    shown = await copyWhen(t, (c) => deferredIn(c)?.outcome === 't2.1', 'the deferral set meanwhile read');
+
+    // deferred again while it is stopped, the owner's Move to Open pressed on the copy that shows the one before
+    await t.machine.stop();
+    t.write(pinStore('undefer-another-deferral', 'before'));
+    t.stage('undefer-another-deferral');
+    const undefer = undeferLine({ key: crypto.randomUUID(), task: 't2', deferral: deferralShown(taskOf(shown, 't2') as never) });
+    expect(undefer).toMatchObject({ deferral: 't2.1' });
+    const undeferKey = await press(owner, t, undefer);
+    await t.machine.start();
+    expect(receipt(await answered(owner, t, undeferKey))).toEqual({ v: 1, key: undefer.key, act: 'undefer', verdict: 'stale', task: 't2', revision: 1, state: 'open' });
+    expect(t.store().tasks).toEqual(pinStore('undefer-another-deferral', 'before').tasks);
+    await copyWhen(t, (c) => deferredIn(c)?.outcome === 't2.2', 'the newer deferral read');
+    expect(handedOf(t)).toEqual([handed(defer), handed(undefer)]);
   });
 
   it('5: killed after the door applied and before the hub confirmed, the press is handed again and answered the same, applied once', async () => {
@@ -484,7 +524,8 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     expect(isAnswered(await fate(owner, t, key))).toBe(false);
     await t.machine.start();
     expect(receipt(await answered(owner, t, key))).toEqual(verdictOf('done-current', done.key));
-    expect(t.acts()).toEqual([handed(done), handed(done)]); // handed again as the same text
+    expect(handedOf(t)).toEqual([handed(done), handed(done)]);
+    expect(t.acts()[1]).toBe(t.acts()[0]); // handed again as the same text, the time of the press in it
     expect(t.storeText()).toBe(firstApplied); // the task as the first application left it
     expect(t.store().tasks.t1).toMatchObject({ state: 'done', outcomes: [{ kind: 'done' }] });
   });
@@ -526,7 +567,7 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     t.stage('done-current');
     const done = pinLine('done-current');
     expect(receipt(await answered(owner, t, await press(owner, t, done)))).toEqual(verdictOf('done-current', done.key));
-    expect(t.acts()).toEqual([handed(done)]);
+    expect(handedOf(t)).toEqual([handed(done)]);
   });
 
   it('9: kept no longer than its Mac keeps it: a closed task lapses thirty days after it closed, a dropped one leaves at the next sync', async () => {
@@ -583,10 +624,10 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
       expect(app.welcomed()).toBe(true);
       app.ready();
       const open = await app.request('taskBoard.board', {}, 60_000);
-      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true, defers: true, dismisses: true, links: true });
+      expect(open.value).toEqual({ ok: true, board: t.printed('list'), files: true, defers: true, dismisses: true, links: true, namesDeferral: true });
       expect((open.value as { board: { tasks: Array<{ id: string }> } }).board.tasks.map((task) => task.id)).toEqual(['t1', 't3']);
       const closed = await app.request('taskBoard.closed', {}, 60_000);
-      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true, defers: true, dismisses: true, links: true });
+      expect(closed.value).toEqual({ ok: true, board: t.printed('list', '--closed'), files: true, defers: true, dismisses: true, links: true, namesDeferral: true });
       expect((closed.value as { board: { tasks: Array<{ id: string; state: string }> } }).board.tasks.map((task) => [task.id, task.state])).toEqual([['t2', 'declined']]);
     } finally {
       app.destroy();

@@ -6,7 +6,7 @@
 // tab gets one (selected only when it is the pane the engine shows and its session is on screen), a tab whose pane left
 // the roster closes without asking the engine, and a standing focus request selects and focuses its pane's tab.
 // Session tabs, Binding 3 (the owner, 2026-12-22): a pane's tab does not go with its session's process. With no engine
-// there it rests where it is, and goes when an engine that is awake no longer has the pane, or when the person closes it.
+// there it rests where it is, and goes when an engine awake a moment (`PANES_BACK_MS`) does not have the pane, or when the person closes it.
 import type { PaneRoster } from '@shared/engine/surface';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -20,6 +20,8 @@ import { mainInView, sessionOfSpace, sideInView, spaceKeys, toolRefs } from '../
 import { shortNames } from './pane-names';
 import { connectPanePlaces, takePlace, rememberPlace, resetPanePlaces, type PaneName } from './pane-places';
 import { panesClient, setPanesClient, usePaneRosters } from './pane-roster';
+import { siteKey } from './registry';
+import { useWaking } from './wake';
 import { markDropped, PLUGIN_PANE_TOOL, pluginPaneTool, type PluginPaneParams, type PluginPaneState } from './PaneTool';
 
 export { usePaneRoster, usePanes } from './pane-roster';
@@ -59,7 +61,7 @@ function nameTabs(appSessionId: AppSessionId): void {
 const nameAll = () => spaceKeys(useLayout.getState()).forEach((key) => { const session = sessionOfSpace(key); if (session !== null) nameTabs(session); });
 
 // A new tab for a pane, where the person had the pane's last one. `returned`: it had one that went with its engine, and
-// whether that one is in front again; null for a pane opened anew.
+// whether that one was in front; null for a pane opened anew.
 function addPane(appSessionId: AppSessionId, { plugin, id }: PaneName, opts: { activate: boolean; asked?: 'agent' }): { tab: string; returned: boolean | null } {
   const back = takePlace(appSessionId, { plugin, id });
   const pane = { plugin, id };
@@ -82,6 +84,26 @@ const said = new Map<AppSessionId, Set<string>>(); // the panes each session's e
 const answered = new Map<AppSessionId, string>(); // the focus request each session's roster carried and this window answered
 const shownSeen = new Map<AppSessionId, string | null>(); // the pane each session's last roster said the surface shows
 
+// How long an engine just awake may take to open a pane that was at rest: the mods open theirs in turn as the session
+// starts, some a moment after it says it is ready, and a tab that went and came back would shut the sidebar under the
+// person's eyes. The tab waits at rest meanwhile, and as long as a press in it waits for its pane (wake.ts), so that it goes
+// with the sentence that says so.
+export const PANES_BACK_MS = 3_000;
+const waits = new Map<AppSessionId, ReturnType<typeof setTimeout> | null>(); // null: that time is over
+function stillOpening(appSessionId: AppSessionId): boolean {
+  if (!waits.has(appSessionId)) {
+    waits.set(appSessionId, setTimeout(() => {
+      waits.set(appSessionId, null);
+      reconcile(appSessionId);
+    }, PANES_BACK_MS));
+  }
+  return waits.get(appSessionId) !== null;
+}
+function forgetWait(appSessionId: AppSessionId): void {
+  clearTimeout(waits.get(appSessionId) ?? undefined);
+  waits.delete(appSessionId);
+}
+
 function reconcile(appSessionId: AppSessionId): void {
   if (!useLayout.getState().hydrated) return; // the barrier passes hydration's tabs first; reconciled again once it has
   const roster = usePaneRosters.getState().rosters.get(appSessionId) ?? null;
@@ -90,7 +112,7 @@ function reconcile(appSessionId: AppSessionId): void {
   const named = said.get(appSessionId) ?? new Set();
   said.set(appSessionId, named);
   open.forEach((id) => named.add(id));
-  const awake = isAttached(appSessionId); // until then the mods are still opening their panes
+  const awake = isAttached(appSessionId);
   const kept = new Set<string>();
   for (const tab of paneTabs(appSessionId)) {
     const state = stateOf(tab.id);
@@ -103,18 +125,22 @@ function reconcile(appSessionId: AppSessionId): void {
     // The engine has no such pane. One it never named since it started was at rest: it may only not be open yet, and if
     // the mod opens it later it takes this tab's place.
     const rested = pane !== null && !kept.has(pane.id) && !named.has(pane.id);
-    if (rested && !awake) continue;
+    if (rested && (!awake || stillOpening(appSessionId) || useWaking.getState().has(siteKey({ appSessionId, component: 'Pane', instanceId: pane.id })))) continue;
     if (state) markDropped(state, rested);
     else if (pane !== null) rememberPlace(appSessionId, pane, tab.id, rested); // never shown in this run, so nothing asks it
     if (shownSession() === appSessionId) void requestCloseTab(tab.id); // the keyboard, if it was in there, goes where a close puts it
     else void panelHost.closeTab(tab.id);
   }
-  const shown = shownSession() === appSessionId && !pageOpen(useLayout.getState()); // UX wave U7b (§N): not behind a page
+  // UX wave U7b (§N): not behind a page. Nor while a press at rest waits for its mod's place: the person is there, and the
+  // panes other mods open as they start stay behind it
+  const shown = shownSession() === appSessionId && !pageOpen(useLayout.getState());
+  const selects = shown && ![...useWaking.getState()].some((place) => place.startsWith(`${appSessionId}\u0000`));
   for (const pane of roster.panes) {
     if (kept.has(pane.id)) continue;
     const { tab, returned } = addPane(appSessionId, pane, { activate: false, asked: 'agent' });
-    // one that comes back with its engine is in front only if it was; a new one when it is the pane the engine shows
-    if (returned ?? (shown && pane.id === roster.shownId)) panelHost.selectTab(tab, { focus: false });
+    // in front where it was before its engine went; else, as a new one, when it is the pane the engine shows: one opened
+    // this long after the start was asked for, or its tab would still be there (`stillOpening`)
+    if (returned === true || (selects && pane.id === roster.shownId)) panelHost.selectTab(tab, { focus: false });
   }
   nameTabs(appSessionId);
   // the engine moved the shown pane (a plugin's open or show of one that already has a tab): on screen, its tab is
@@ -122,7 +148,7 @@ function reconcile(appSessionId: AppSessionId): void {
   // unchanged roster never overrides the person's own selection
   const previous = shownSeen.get(appSessionId);
   shownSeen.set(appSessionId, roster.shownId);
-  if (shown && roster.shownId !== null && previous !== undefined && previous !== roster.shownId && kept.has(roster.shownId)) {
+  if (selects && roster.shownId !== null && previous !== undefined && previous !== roster.shownId && kept.has(roster.shownId)) {
     const tab = paneTab(appSessionId, roster.shownId);
     const layout = useLayout.getState();
     if (tab !== null && ![...mainInView(layout), ...sideInView(layout)].some((ref) => ref.id === tab)) panelHost.selectTab(tab, { focus: false });
@@ -155,6 +181,7 @@ function setRoster(appSessionId: AppSessionId, roster: PaneRoster | null): void 
     answered.delete(appSessionId);
     shownSeen.delete(appSessionId);
     said.delete(appSessionId);
+    forgetWait(appSessionId);
   }
   reconcile(appSessionId);
 }
@@ -218,12 +245,17 @@ export function connectPluginPanes(client: MawsBridge = ipc): () => void {
     pushed.set(id, (pushed.get(id) ?? 0) + 1);
     setRoster(id, latest);
   });
+  const offWaking = useWaking.subscribe(() => {
+    for (const id of usePaneRosters.getState().rosters.keys()) reconcile(id);
+  });
   return () => {
     disposed = true;
+    offWaking();
     offPlaces();
     offSessions();
     offLayout();
     offEvents();
+    for (const id of [...waits.keys()]) forgetWait(id);
   };
 }
 
@@ -232,6 +264,7 @@ export function resetPaneRosters(): void {
   usePaneRosters.setState({ rosters: new Map() });
   answered.clear();
   said.clear();
+  for (const id of [...waits.keys()]) forgetWait(id);
   shownSeen.clear();
   resetPanePlaces();
   setPanesClient(ipc);

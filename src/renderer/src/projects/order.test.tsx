@@ -10,7 +10,7 @@ import { useHeldPlacement, type Hold } from './order';
 const id = (name: string) => at(name as AppSessionId);
 const row = (name: string, place: 'attention' | 'working' | 'completed', activeAt: number): Listing => ({
   id: id(name), placed: { place, quiet: false, why: place === 'attention' ? 'addressed' : null, since: activeAt, wakesAt: null, changesAt: null },
-  running: false, activeAt, group: 'g' as Listing['group'], inAttention: true, inProject: true, mine: true,
+  running: false, activeAt, askedAt: 0, group: 'g' as Listing['group'], inAttention: true, inProject: true, mine: true,
 });
 const map = (...rows: Listing[]) => new Map(rows.map((r) => [r.id, r]));
 const away: Hold = { pointer: false, keyboard: false, focused: null, staying: null };

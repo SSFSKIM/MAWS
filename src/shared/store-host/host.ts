@@ -25,6 +25,7 @@ export type StorePress<Line> = {
   standing: PressStanding;
   mine?: true; // H8: an act this device made and has not settled, whichever window or run of the app made it
   tried?: true; // H8: its lines were tried over the Mac's link as well, so they may be in the record already
+  told?: true; // H8: what it came to is told, here or by another window or device, so a sheet makes no note of its verdicts
   over?: true; // H8: the Mac's link said what became of its lines, so it stands over nothing, whatever `standing` says
 };
 

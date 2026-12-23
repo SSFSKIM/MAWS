@@ -134,6 +134,13 @@ export class ActsFile {
     return [...new Set([...this.#kinds.values()].flat())].sort();
   }
 
+  /** Forgets the last word of every Mac but those `named`: one that left the org sends nothing any more. */
+  only(named: ReadonlySet<string>): void {
+    const gone = [...this.#kinds.keys()].filter((machine) => !named.has(machine));
+    for (const machine of gone) this.#kinds.delete(machine);
+    if (gone.length > 0) this.#later();
+  }
+
   heard(machine: string, kinds: readonly string[]): void {
     const before = this.#kinds.get(machine);
     if (before !== undefined && before.length === kinds.length && before.every((kind, i) => kind === kinds[i])) return;

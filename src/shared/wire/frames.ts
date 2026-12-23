@@ -134,11 +134,13 @@ export const SystemTaskNotificationFrameSchema = systemFrame('task_notification'
   output_file: z.string().nullable().optional(),
   summary: z.string(),
   usage: z.unknown().optional(),
+  waiting_on_agents: z.boolean().optional(), // `completed`, but it waits for agents it started, and goes on when they end
 });
 export type SystemTaskNotificationFrame = z.infer<typeof SystemTaskNotificationFrameSchema>;
 
 export const SystemBackgroundTasksChangedFrameSchema = systemFrame('background_tasks_changed', {
   tasks: z.array(z.looseObject({ task_id: z.string(), task_type: z.string(), description: z.string(), ambient: z.boolean().optional(), parent_task_id: z.string().optional() /* the UX wave's U8b (M5) */ })),
+  waiting_task_ids: z.array(z.string()).optional(), // 2.1.346 on: the agents not among `tasks` that wait on work of their own; absent for none
 });
 export type SystemBackgroundTasksChangedFrame = z.infer<typeof SystemBackgroundTasksChangedFrameSchema>;
 
@@ -238,7 +240,7 @@ export type SystemElicitationCompleteFrame = z.infer<typeof SystemElicitationCom
 // the hooks engine knows (never plugin-settable); `text` is plain text of at most 4096 characters, drawn as a text node;
 // a toast's `timeout_ms` is the plugin's or the engine's default (4000); a status replaces the plugin's one pinned line
 // and null removes it (no fixture records the removal, so the key may be absent too); an invalidate names the render
-// event (`ui.render`), never a plugin.
+// event (`ui.render`), never a plugin, and with `instances` the only drawings that are stale, on any surface.
 export const SystemUiToastFrameSchema = systemFrame('ui_toast', { plugin: z.string(), text: z.string(), timeout_ms: z.number().optional() });
 export type SystemUiToastFrame = z.infer<typeof SystemUiToastFrameSchema>;
 
@@ -248,7 +250,10 @@ export type SystemUiStatusFrame = z.infer<typeof SystemUiStatusFrameSchema>;
 export const SystemUiLogFrameSchema = systemFrame('ui_log', { plugin: z.string(), text: z.string() });
 export type SystemUiLogFrame = z.infer<typeof SystemUiLogFrameSchema>;
 
-export const SystemUiInvalidateFrameSchema = systemFrame('ui_invalidate', { event: z.string().optional() });
+export const SystemUiInvalidateFrameSchema = systemFrame('ui_invalidate', {
+  event: z.string().optional(),
+  instances: z.array(z.looseObject({ surface: z.string(), component: z.string(), instance_id: z.string() })).optional(),
+});
 export type SystemUiInvalidateFrame = z.infer<typeof SystemUiInvalidateFrameSchema>;
 
 // R2: the pushes a remote surface gets once attached (pass3/mods-surface-*, 2.1.287): the pane roster whenever it
@@ -333,6 +338,17 @@ export const SystemUiPlacedFrameSchema = systemFrame('ui_placed', {
 });
 export type SystemUiPlacedFrame = z.infer<typeof SystemUiPlacedFrameSchema>;
 
+// The mod client repair's U2: `$.ui.notify`, sent only under CLAUDE_CODE_NOTIFICATIONS_HOST. `delay_ms` or `at` (epoch
+// ms), never both, books it; `rewritten` missing reads as false. A cancel with no `key` is the engine's own, as it
+// removes the plugin from the session: whatever that source has waiting goes.
+export const SystemUiNotifyFrameSchema = systemFrame('ui_notify', {
+  plugin: z.string(), source: z.string(), title: z.string(), text: z.string(), key: z.string().optional(),
+  delay_ms: z.number().optional(), at: z.number().optional(), until_back: z.boolean().optional(), rewritten: z.boolean().optional(),
+});
+export type SystemUiNotifyFrame = z.infer<typeof SystemUiNotifyFrameSchema>;
+export const SystemUiNotifyCancelFrameSchema = systemFrame('ui_notify_cancel', { plugin: z.string(), source: z.string(), key: z.string().optional() });
+export type SystemUiNotifyCancelFrame = z.infer<typeof SystemUiNotifyCancelFrameSchema>;
+
 // The validator for every `system` frame: one entry per typed subtype; a subtype absent here parses as UnknownSystemFrame.
 export const SYSTEM_SUBTYPE_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.freeze({
   init: SystemInitFrameSchema,
@@ -375,6 +391,7 @@ export const SYSTEM_SUBTYPE_SCHEMAS: Readonly<Record<string, z.ZodType>> = Objec
   dev_intent: SystemDevIntentFrameSchema, // P5 E312
   session_writes_lost: SystemSessionWritesLostFrameSchema, // P5 E337
   ui_placed: SystemUiPlacedFrameSchema, // P5 E337
+  ui_notify: SystemUiNotifyFrameSchema, ui_notify_cancel: SystemUiNotifyCancelFrameSchema, // the mod client repair's U2
 });
 
 export type SystemFrame =
@@ -389,6 +406,7 @@ export type SystemFrame =
   | SystemSessionTitleChangedFrame | SystemVcsStateChangedFrame | SystemCodeChangePublishedFrame | SystemPermissionCheckStatusFrame // P5 E312
   | SystemPerTurnEffortChangedFrame | SystemMemoryRecallFrame | SystemModelFallbackFrame | SystemModelConsentFallbackFrame | SystemDevIntentFrame // P5 E312
   | SystemSessionWritesLostFrame | SystemUiPlacedFrame // P5 E337
+  | SystemUiNotifyFrame | SystemUiNotifyCancelFrame // the mod client repair's U2
   | UnknownSystemFrame;
 
 // Table lookup that ignores inherited keys, so a frame typed `constructor` or `toString` is unknown, not a prototype method.

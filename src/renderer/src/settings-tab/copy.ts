@@ -7,9 +7,9 @@
 // and the keyboard in the row and is its accessible description; a `line` stands at rest (a condition the person must
 // act on, `state`, or a line the owner kept: a consent). Words cut from view but kept as a control's name, a tooltip or
 // a search keyword are named for that here.
-// Amended 2026-11-23, board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, §H): Settings › Sessions' row
-// of the machine's default set of MAWS's tools (`MAWS_TOOLS`), whose words the composer's Tools submenu and Session info
-// share (its question tool row went with the question sheet's C7).
+// Amended 2026-11-23, board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, §H): Settings › Sessions' two
+// rows of the machine's default set of MAWS's tools (`MAWS_TOOLS`), whose words the composer's Tools submenu and
+// Session info share.
 import { MAX_IDLE_MINUTES } from '@shared/ipc/schema/settings'; // E10
 import { MAX_APP_MCP_SERVERS } from '@shared/engine/app-mcp-servers'; // P4-R8
 
@@ -113,8 +113,7 @@ export const LAUNCH_PROFILE = {
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, §H's text table, under the word cut's rules):
 // Settings › Sessions, the machine's default set of MAWS's tools for a new session. A group's word carries its fact as
-// its tooltip and description. The question tool's words are Session info's alone, for what a running launch is served
-// (the question sheet's C7): "Default" is the engine's own question tool, "MAWS" MAWS's ask.
+// its tooltip and description; "Default" is the engine's own question tool, "MAWS" MAWS's ask.
 export const MAWS_TOOLS = {
   tools: 'MAWS tools',
   toolsNotes: { default: { note: 'What a new session starts with. A session keeps its own.' } },
@@ -126,7 +125,9 @@ export const MAWS_TOOLS = {
   },
   needsArtifacts: 'Needs Artifacts',
   question: 'Question tool',
+  questionNotes: { default: { note: "Default is the question sheet where sminos is installed: the session goes on working while you answer. Without it, Claude Code's own, which waits. A session keeps its own." } },
   questionTools: { engine: 'Default', maws: 'MAWS' },
+  questionWords: ['ask', 'AskUserQuestion'], // search keywords
   dropped: 'This machine’s mawsd predates the choice of MAWS’s tools; its sessions get every tool until it runs this build.',
 } as const;
 
@@ -335,6 +336,25 @@ export const APPEARANCE = {
   transcriptWidth: 'Transcript width',
   transcriptWidths: { 768: 'Narrow', 960: 'Medium', 1280: 'Wide' },
   transcriptWidthNotes: { default: {} }, // the word cut (G22)
+  // Mod client repair, U6: the looks mods give a session. `off`'s line stands: it says what the choice does not do.
+  looks: 'Looks by mods',
+  looksAllOn: 'All on',
+  looksOff: (mod: string) => `${mod} · off`,
+  looksTurnOn: 'Turn on',
+  looksTurnOnName: (mod: string) => `Turn on the look by ${mod}`,
+  looksNotes: {
+    default: { note: 'A mod can change the colors, backdrop, type and sound of a session. Undo, under the message box, turns its look off in every session' },
+    off: { line: 'Off here means its colors, backdrop, type and sound. A clip the mod plays itself is played by Claude Code and still sounds; to stop it, turn the mod off in Plugins' },
+  },
+  lookSound: 'Sound of a look',
+  lookSoundOn: 'Play the sound of a mod’s look',
+  lookAmbience: 'Ambience',
+  lookVolume: 'Volume of a look',
+  lookVolumes: { low: 'Low', medium: 'Medium', high: 'High' },
+  lookSoundNotes: {
+    default: { note: 'Heard only from the session in front of you, while you are in this window' },
+    muted: { line: 'MAWS’s sounds are off in Notifications, so a look is silent too', state: true as const },
+  },
   // U+E0A0 (branch) and U+E0B0 (right arrow): the powerline glyphs a prompt draws
   preview: 'main  ~/project  $',
 };

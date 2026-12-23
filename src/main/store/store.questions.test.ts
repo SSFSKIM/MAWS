@@ -116,6 +116,8 @@ describe('a Send to another Mac’s sheet', () => {
     ['a conversation that moved', { receipt: { sheet: 'fell-back' }, verdicts: {} }],
     ['a sheet that is gone', { receipt: { sheet: 'none' }, verdicts: {} }],
     ['the Mac’s refusal', { refusal: 'read-only' }],
+    ['a receipt this build cannot read', { receipt: { sheet: 'set-adrift' }, verdicts: {} }],
+    ['a verdict this build cannot read', appended(verdict('q1', 'put-off'))],
   ])('is told with the owner’s words for %s, also after a restart', async (_, fate) => {
     const first = await start();
     await first.store.press(send(line('q1')));
@@ -124,7 +126,8 @@ describe('a Send to another Mac’s sheet', () => {
     const { store, hub } = await start(first);
     const [told] = await until(() => store.held().untold.length > 0 && store.held().untold, 'the refusal');
     expect(told).toMatchObject({ press: hub.press!.key, record: S, title: 'Header q1', lines: [{ id: 'q1', text: 'my words' }], fate });
-    store.told(told!.press);
+    expect(store.told(told!.press)).toBe(true);
+    expect(store.told(told!.press)).toBe(false); // another window's word came first
     expect(store.held().untold).toEqual([]);
     expect(store.acts()).toEqual([]);
   });
@@ -164,15 +167,17 @@ describe('a Send to another Mac’s sheet', () => {
     expect(store.held().untold).toEqual([]);
   });
 
-  it('taken back, gives its words to a window that may not hold them; a take back taken back is forgotten', async () => {
+  it('taken back, gives its words to a window that may not hold them; a take back or a dismissal taken back is forgotten', async () => {
     const { store, hub } = await start();
     await store.press(send(line('q1')));
     await store.cancel(STUDIO, hub.press!.key);
     expect(await until(() => store.held().untold.length > 0 && store.held().untold, 'the words')).toMatchObject([{ lines: [{ text: 'my words' }], fate: { end: 'cancelled' } }]);
     store.told(hub.press!.key);
-    await store.press(send(back));
-    await store.cancel(STUDIO, hub.press!.key);
-    await until(() => store.acts().length === 0, 'the take back forgotten');
+    for (const wordless of [back, { v: 1, key: 'line-off-0001', kind: 'dismiss', id: 'q1', bound: { id: 'q1', revision: 1, digest: 'd'.repeat(64) } }]) {
+      await store.press(send(wordless));
+      await store.cancel(STUDIO, hub.press!.key);
+      await until(() => store.acts().length === 0, `the ${wordless.kind} forgotten`);
+    }
     expect(store.held().untold).toEqual([]);
   });
 

@@ -37,6 +37,10 @@ import {
   SetPermissionModeResponseSchema,
   SideQuestionResponseSchema,
   UiAttachResponseSchema,
+  UiClientFaultResponseSchema, // the mod client repair's U2, to UiMessageResponseSchema
+  UiClientModuleResponseSchema,
+  UiClientPressResponseSchema,
+  UiMessageResponseSchema,
   UiCloseResponseSchema,
   UiDetachResponseSchema,
   UiFocusResponseSchema,
@@ -118,6 +122,11 @@ export const CONTROLS = {
   ui_scroll: control<C.UiScrollRequest, typeof UiScrollResponseSchema>(UiScrollResponseSchema, 'mutate'),
   ui_focus: control<C.UiFocusRequest, typeof UiFocusResponseSchema>(UiFocusResponseSchema, 'mutate'),
   ui_prompt_edit: control<C.UiPromptEditRequest, typeof UiPromptEditResponseSchema>(UiPromptEditResponseSchema, 'mutate'),
+  // the mod client repair's U2: a `Client`'s code, and what happens in its frame
+  ui_client_module: control<C.UiClientModuleRequest, typeof UiClientModuleResponseSchema>(UiClientModuleResponseSchema, 'read'),
+  ui_client_press: control<C.UiClientPressRequest, typeof UiClientPressResponseSchema>(UiClientPressResponseSchema, 'mutate'),
+  ui_message: control<C.UiMessageRequest, typeof UiMessageResponseSchema>(UiMessageResponseSchema, 'mutate'),
+  ui_client_fault: control<C.UiClientFaultRequest, typeof UiClientFaultResponseSchema>(UiClientFaultResponseSchema, 'mutate'),
   // E8: the skills reload, a long control like its plugins sibling (an operation, never awaited by a bounded command)
   reload_skills: control<C.EmptyRequest, typeof ReloadSkillsResponseSchema>(ReloadSkillsResponseSchema, 'long'),
   // P3-H: route E's tool call, long because the engine may first wait up to 30 s for the server to connect, then runs the
@@ -206,6 +215,10 @@ export const uiClose = fn('ui_close');
 export const uiScroll = fn('ui_scroll');
 export const uiFocus = fn('ui_focus');
 export const uiPromptEdit = fn('ui_prompt_edit');
+export const uiClientModule = fn('ui_client_module');
+export const uiClientPress = fn('ui_client_press');
+export const uiMessage = fn('ui_message');
+export const uiClientFault = fn('ui_client_fault');
 // E8
 export const reloadSkills = fn('reload_skills');
 // P3-H

@@ -59,6 +59,7 @@ export interface EditorProps {
   placeholder?: string | null; // UX wave U4a: the composer's words for the empty box while a turn runs; a suggestion wins
   searchesFiles?: boolean; // P5 O7 M4 (fix wave 1): false, the @-menu offers no files of this Mac
   uploadsTo?: string | null; // P5 O7 M4: the machine (by name) a lane B session on another machine runs on: its files go up there
+  tellsMods?: boolean; // mod client repair, U4: the session's message box, whose edits its mods hear
   handle?: Ref<EditorHandle>;
   client?: MawsBridge;
 }
@@ -121,6 +122,7 @@ export function Editor(props: EditorProps) {
     placeholder: props.placeholder ?? null, // UX wave U4a
     uploadsTo: props.uploadsTo ?? null, // P5 O7 M4
     searchesFiles: props.searchesFiles ?? true, // P5 O7 M4 (fix wave 1)
+    tellsMods: props.tellsMods ?? false,
   };
   const [controller] = useState(() => new EditorController(client, props.drafts ?? ipcDrafts(client, appSessionId), { setMode, setBusy, setHistory }, inputs));
   useLayoutEffect(() => controller.update(inputs));

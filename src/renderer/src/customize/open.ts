@@ -48,3 +48,4 @@ export function openMine(show: Exclude<CustomizeShow, 'all'>, item: { pluginId?:
 export function openProjects(): void {
   useLayout.getState().openDestination({ kind: 'projects' });
 }
+export const openPulls = (): void => useLayout.getState().openDestination({ kind: 'pulls' });

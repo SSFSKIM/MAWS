@@ -82,6 +82,7 @@ import { RunningMarkers } from './frame/RunningMarkers';
 import { Frame } from './frame/Frame';
 import { ComposerBarContext } from './frame/bar'; // UX wave U10b (O-43, §F.3)
 import { PluginBand, PluginHint } from './frame/PluginSites'; // R2
+import { PluginStatusLine } from './frame/PluginStatusLine'; // mod client repair, U3
 import { useGitWatch, type GitWatch } from './frame/git-watch';
 import { QueueList } from './queue/QueueList';
 import { firstToSend, newestToTake, STACK_WORDS, stackRows, type TakenRow } from './queue/stack'; // UX wave U4a M3
@@ -380,11 +381,11 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         // R2: the engine's prompt requests on a plugin's behalf (engine-surface/asks.ts)
         prompt: {
           read: () => handle.current?.promptBox() ?? { text: '', cursor: 0 },
-          fill: (text, mode) => {
+          fill: (text, mode, dress) => {
             const { docked: covered, readOnly } = promptState.current;
             if (covered || readOnly || !handle.current) return false; // a card holds the box, or it takes no typing
             if (firstSendPending(appSessionId)) return false; // UX wave U6e: the box sends a handed document by itself
-            const filled = handle.current.fill(text, mode);
+            const filled = handle.current.fill(text, mode, dress);
             if (filled) setSuggestion(null);
             return filled;
           },
@@ -697,7 +698,7 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
         cwd={cwd}
         dirty={repo?.status?.dirty ?? false}
         ring={unstarted ? null : <ContextRing appSessionId={appSessionId} />}
-        running={unstarted ? null : <RunningMarkers appSessionId={appSessionId} />}
+        running={unstarted ? null : <><PluginStatusLine appSessionId={appSessionId} /><RunningMarkers appSessionId={appSessionId} /></>}
         attachments={attachmentsOf(doc)}
         editorHandle={handle}
         editor={
@@ -723,13 +724,14 @@ export function Composer({ appSessionId, paneIndex, client = ipc }: ComposerProp
               placeholder={placeholder}
               uploadsTo={uploadsTo}
               searchesFiles={spawnAt === null}
+              tellsMods
             />
           </div>
         }
         submit={<SubmitControl decision={decision} onPrimary={onPrimary} />}
       />
-      {/* R2: a plugin's hint under the frame, only while a plugin draws one; none in the bar (U10b, H11) */}
-      {!unstarted && !bar && <PluginHint appSessionId={appSessionId} isDraft={!draft.empty} isWorking={working} />}
+      {/* R2: a plugin's hint under the frame, only while a plugin draws one; none in the bar (U10b, H11) or under a card that asks */}
+      {!unstarted && !bar && !docked && <PluginHint appSessionId={appSessionId} isDraft={!draft.empty} isWorking={working} />}
     </section>
   );
 }

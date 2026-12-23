@@ -419,6 +419,10 @@ export const commandLead = (run: { command: string }) => `/${run.command} · `;
 // UX wave U3b (Interfaces §L): an answer's action row; a greyed Fork says U9's sentence (useForkUnavailable). The word
 // cut (N119): Fork carries no sentence about how a fork works.
 export const ANSWER_ACTIONS = { copy: 'Copy', fork: 'Fork from here' } as const;
+// Mod client repair, U4: the menu a right-click in the transcript opens
+export const TRANSCRIPT_MENU = {
+  name: 'Transcript menu', copy: 'Copy', openLink: 'Open link', copyLink: 'Copy link', copyCode: 'Copy code', copyCommand: 'Copy command', copyPath: 'Copy path', copyMessage: 'Copy message', edit: 'Edit message', fork: ANSWER_ACTIONS.fork,
+} as const;
 
 // UX wave U3b (decision 16, Interfaces §L): while a session compacts, the row at the transcript's end, with the time so
 // far in the turn line's format once it reaches a second ('' before), and the sidebar's hover card (the word cut, N117:

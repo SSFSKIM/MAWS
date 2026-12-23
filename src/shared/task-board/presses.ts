@@ -10,6 +10,7 @@ import {
   BoardDismissVerdictSchema,
   BoardFileMissingSchema,
   BoardReopenVerdictSchema,
+  BoardUndeferStaleSchema,
   BoardVerdictSchema,
   type BoardActLine,
   type BoardActResult,
@@ -18,6 +19,7 @@ import {
   type BoardFileMissing,
   type BoardReopenVerdict,
   type BoardTask,
+  type BoardUndeferStale,
   type BoardVerdict,
 } from './model';
 
@@ -36,12 +38,12 @@ export const refOfKey = (key: string): { machine: string | null; task: string } 
 export type BoardStub = { id: string; title: string; state: string; blocking: boolean };
 
 /** One verdict the board's door prints, of any act, as a receipt carries it. */
-export type ReceiptVerdict = BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardDismissVerdict | BoardFileMissing;
+export type ReceiptVerdict = BoardVerdict | BoardReopenVerdict | BoardDeferVerdict | BoardUndeferStale | BoardDismissVerdict | BoardFileMissing;
 
 /** A press's receipt read as the door's verdict (the composite's section 4: for a task, the object the door printed), by
  *  the model's own schema for each act; null where it is no verdict this build reads. */
 export function verdictOfReceipt(receipt: Record<string, unknown>): ReceiptVerdict | null {
-  for (const schema of [BoardVerdictSchema, BoardReopenVerdictSchema, BoardDeferVerdictSchema, BoardDismissVerdictSchema, BoardFileMissingSchema]) {
+  for (const schema of [BoardVerdictSchema, BoardReopenVerdictSchema, BoardDeferVerdictSchema, BoardUndeferStaleSchema, BoardDismissVerdictSchema, BoardFileMissingSchema]) {
     const read = schema.safeParse(receipt);
     if (read.success) return read.data;
   }
@@ -102,7 +104,7 @@ export function awaited(presses: readonly StorePress<BoardActLine>[], open: read
 
 /**
  * M3, S5: a door's receipt as a `BoardActResult`, its one verdict in the list its act rides (`verdicts`, `reopened`,
- * `deferred`, `dismissed`, or its key in `fileMissing`), so that it is read as a door's answer is; null where the fate is
+ * `deferred`, `undeferStale`, `dismissed`, or its key in `fileMissing`), so that it is read as a door's answer is; null where the fate is
  * no receipt, or the receipt is no verdict this build reads. `line`: the line it was pressed with, to which the receipt's
  * key and act are held (a verdict for another line answers nothing of this one); or null where the host holds none, when
  * the receipt's own are read.
@@ -114,8 +116,10 @@ export function resultOfFate(line: BoardActLine | null, fate: Answered): BoardAc
   switch (verdict.act) {
     case 'reopen':
       return { ok: true, verdicts: [], reopened: [verdict as BoardReopenVerdict] };
-    case 'defer':
     case 'undefer':
+      if (verdict.verdict === 'stale') return { ok: true, verdicts: [], undeferStale: [verdict as BoardUndeferStale] };
+      return { ok: true, verdicts: [], deferred: [verdict as BoardDeferVerdict] };
+    case 'defer':
       return { ok: true, verdicts: [], deferred: [verdict as BoardDeferVerdict] };
     case 'dismiss':
       return { ok: true, verdicts: [], dismissed: [verdict as BoardDismissVerdict] };

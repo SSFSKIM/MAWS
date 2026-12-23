@@ -36,7 +36,7 @@ describe('an app replay of the R2 fixtures (surface reads on)', () => {
     const { session, journal, logs } = appReplay('mods-surface-render-sites');
     void session.start();
     await until(() => session.lifecycle === 'ready', 'ready');
-    expect(session.status().uiSurface).toEqual({ clientId: 'maws-main' });
+    expect(session.status().uiSurface).toMatchObject({ clientId: 'maws-main' });
     const client = session.control!;
     const ask = (component: string, instance_id: string) => uiRender(client, { ...session.surface.address, component, instance_id, props: {} });
     expect(JSON.stringify((await ask('SessionMode', 'session-mode')).tree)).toContain('MODS_PROBE_MODE');

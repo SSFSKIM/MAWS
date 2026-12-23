@@ -26,8 +26,9 @@ export type WindowKind = KindStanding & { loading: boolean; presses: CopiedPress
 /** `indexed`: the machine's index has been read, so `kinds` is its, not yet-unknown. */
 export type WindowMachine = Omit<MachineStanding, 'kinds'> & { indexed: boolean; kinds: WindowKind[] };
 
-/** An act of this device's that was not applied and has not been told: its press's key, what it was, and its answer;
- * `fate` null where the hub knows no such press. */
+/** An act of this device's that ended with something for the person no window has given them yet: refused, answered in
+ * words this build does not read, or taken back with a note. Its press's key, what it was, and its answer; `fate` null
+ * where the hub knows no such press. A window that showed it, or put the note back, says so (`org.store.told`). */
 export type StoreUntold = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string; fate: Extract<PressFate, { state: 'answered' }> | null };
 
 export type StoreHeld = { n: number; connection: StoreConnection; machines: WindowMachine[]; records: Array<{ machine: string; kind: string; records: StoreRead[] }>; untold: StoreUntold[] };

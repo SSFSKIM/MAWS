@@ -15,7 +15,7 @@ import {
   TaskIdSchema,
   ToolUseIdSchema,
 } from './ids';
-import { PaneRosterSchema, PromptFillModeSchema, SURFACE_ASKS } from '../engine/surface'; // R2
+import { PaneRosterSchema, PromptFillModeSchema, SURFACE_ASKS, TextRunSchema } from '../engine/surface'; // R2
 import { ArrivalEntrySchema } from '../engine/arrival-schema'; // UX wave U3 (UC-2)
 // E1 start
 import { PaneSchema } from '../maws/panes';
@@ -308,18 +308,21 @@ export const SessionEventSchema = z.discriminatedUnion('kind', [
   event('plugin.toast', { plugin: z.string(), text: z.string(), timeoutMs: z.number() }),
   event('plugin.status', { plugin: z.string(), text: z.string() }),
   event('plugin.log', { plugin: z.string(), text: z.string() }),
-  event('plugin.invalidate', { event: nullableString() }),
+  // `instances` (the mod client repair's U2): only these drawings of this surface are stale; absent, every one may be.
+  event('plugin.invalidate', { event: nullableString(), instances: z.array(z.strictObject({ component: z.string(), instanceId: z.string() })).optional() }),
   event('plugin.load_issue', { plugin: z.string(), level: z.enum(['error', 'warning']), message: z.string() }),
   // R2 (charter D-9 as amended 2026-10-01): `plugin.panes` is the roster from the engine's `ui_panes` push and from the
   // host's roster read (`ui_panes` answered), camelCased (shared/engine/surface.ts PaneRosterSchema). `plugin.scroll` and
   // `plugin.focus` are a plugin's own moves of a site's window (`followEnd`: keep the end in view) and focus ring (the
   // element by its plugin and key). `plugin.ask` is the engine's request to this surface, `requestId` the engine's id,
   // which `session.ui.answer` answers within the engine's 5 s: `copy` with the text and the asking plugin, `prompt_read`,
-  // `prompt_fill` with the text and where it goes, `prompt_suggest` with the suggestion.
+  // `prompt_fill` with the text and where it goes, `prompt_suggest` with the suggestion. Optional, the mod client repair's
+  // U2: a fill's `cursor` (an offset into the whole draft it leaves) and the `runs` to paint over its text; `answersPress`,
+  // the `pressId` of the press whose own handler made this copy or fill, which no plugin can set.
   event('plugin.panes', { ...PaneRosterSchema.shape }),
   event('plugin.scroll', { component: z.string(), instanceId: z.string(), offset: z.number().int(), followEnd: z.boolean() }),
   event('plugin.focus', { component: z.string(), instanceId: z.string(), plugin: z.string(), key: z.string() }),
-  event('plugin.ask', { requestId: RequestIdSchema, ask: z.enum(SURFACE_ASKS), plugin: nullableString(), text: nullableString(), mode: PromptFillModeSchema.nullable() }),
+  event('plugin.ask', { requestId: RequestIdSchema, ask: z.enum(SURFACE_ASKS), plugin: nullableString(), text: nullableString(), mode: PromptFillModeSchema.nullable(), cursor: z.number().int().nonnegative().optional(), runs: z.array(TextRunSchema).optional(), answersPress: z.string().optional() }),
   event('frame.unknown', { frameType: z.string(), subtype: nullableString() }),
   // E1 start (E1 execution document, Interfaces "X1 events", residue 1): mapped from the `maws` server's `tools/call`
   // rows and the host's answers, an async answer and a cancellation from the host's meta rows. `askId` is the call's

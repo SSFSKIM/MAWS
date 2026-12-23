@@ -2,7 +2,7 @@
 // read "In this chat…" and "Manage…" (C18), and a submenu with no rows says so in a few words: "No plugins" (C19),
 // "No connectors" (P578), "Session not running" (P579).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -75,9 +75,8 @@ describe('the "+" menu’s submenus', () => {
 });
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, D11 and §H): the Tools submenu of a chat not yet
-// started, after Connectors and Plugins: the four groups as checkbox items, each item's fact its row note, open at once
-// on keyboard focus and its description at all times. The question sheet's C7 (docs/doperpowers/specs/
-// 2026-11-23-question-sheet-design.md §9): the question tool is no choice, and a choice writes the set's stored one.
+// started, after Connectors and Plugins: the four groups as checkbox items, then the question tool as a radio group;
+// each item's fact is its row note, open at once on keyboard focus and its description at all times.
 describe('the "+" menu’s Tools submenu', () => {
   const NO_ARTIFACTS: MawsToolSet = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'maws' };
   const binding = (value: MawsToolSet = FULL_MAWS_TOOL_SET, disabled: string | null = null) => ({
@@ -136,7 +135,7 @@ describe('the "+" menu’s Tools submenu', () => {
     await enterTools(user);
     return user;
   }
-  const checked = (name: string) => screen.getByRole('menuitemcheckbox', { name }).getAttribute('aria-checked');
+  const checked = (role: 'menuitemcheckbox' | 'menuitemradio', name: string) => screen.getByRole(role, { name }).getAttribute('aria-checked');
   async function enterTools(user: ReturnType<typeof userEvent.setup>) {
     act(() => screen.getByRole('menuitem', { name: 'Tools' }).focus());
     await user.keyboard('{ArrowRight}');
@@ -144,7 +143,7 @@ describe('the "+" menu’s Tools submenu', () => {
   }
   const descriptionOf = (item: HTMLElement) => document.getElementById(item.getAttribute('aria-describedby') ?? '');
 
-  it('is drawn after Plugins, with the four groups checked as the set says and nothing else: no question tool', async () => {
+  it('is drawn after Plugins, with the four groups checked as the set says and the question tool as a radio group', async () => {
     const user = await openTools(binding({ ...FULL_MAWS_TOOL_SET, auxiliary: false, question: 'engine' }));
     const rows = screen.getAllByRole('menuitem');
     expect(rows.filter((item) => item.getAttribute('aria-haspopup') === 'menu').map((item) => item.textContent)).toEqual(['Connectors', 'Plugins', 'Tools']);
@@ -160,17 +159,20 @@ describe('the "+" menu’s Tools submenu', () => {
       ['Dashboards', 'true'],
       ['Auxiliary', 'false'],
     ]);
-    const submenu = screen.getAllByRole('menu').find((menu) => within(menu).queryByRole('menuitemcheckbox', { name: 'Artifacts' }) !== null)!;
-    expect([...submenu.querySelectorAll('[role^="menuitem"]')].map((item) => item.getAttribute('aria-label'))).toEqual(['Artifacts', 'Documents', 'Dashboards', 'Auxiliary']);
-    expect(screen.queryAllByRole('menuitemradio')).toEqual([]);
-    expect(submenu.textContent).not.toMatch(/Question|Default|MAWS/); // neither its label nor its two words
+    const question = screen.getByRole('group', { name: 'Question' });
+    expect(question).toBeTruthy();
+    const radios = screen.getAllByRole('menuitemradio');
+    expect(radios.map((item) => [item.getAttribute('aria-label'), item.getAttribute('aria-checked')])).toEqual([
+      ['Default', 'true'],
+      ['MAWS', 'false'],
+    ]);
   });
 
   it('toggles a group through the binding and stays open; Artifacts turns Documents and Dashboards with it', async () => {
     const intent = intentBinding(FULL_MAWS_TOOL_SET);
     const user = await openLive(intent.Menu);
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'Auxiliary' }));
-    expect(checked('Auxiliary')).toBe('false'); // the menu stays open, over the new set
+    expect(checked('menuitemcheckbox', 'Auxiliary')).toBe('false'); // the menu stays open, over the new set
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'Artifacts' }));
     expect(intent.writes).toEqual([
       { ...FULL_MAWS_TOOL_SET, auxiliary: false },
@@ -184,17 +186,17 @@ describe('the "+" menu’s Tools submenu', () => {
     const intent = intentBinding(FULL_MAWS_TOOL_SET, true);
     const user = await openLive(intent.Menu);
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'Auxiliary' }));
-    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Documents' }));
-    const both = { ...FULL_MAWS_TOOL_SET, auxiliary: false, documents: false };
+    await user.click(screen.getByRole('menuitemradio', { name: 'Default' }));
+    const both = { ...FULL_MAWS_TOOL_SET, auxiliary: false, question: 'engine' as const };
     expect(intent.writes).toEqual([{ ...FULL_MAWS_TOOL_SET, auxiliary: false }, both]);
-    expect([checked('Auxiliary'), checked('Documents')]).toEqual(['false', 'false']);
+    expect([checked('menuitemcheckbox', 'Auxiliary'), checked('menuitemradio', 'Default')]).toEqual(['false', 'true']);
     await intent.answer(0); // the first answer: the intent holds the first set alone, the menu still the newest choice
-    expect([checked('Auxiliary'), checked('Documents')]).toEqual(['false', 'false']);
+    expect([checked('menuitemcheckbox', 'Auxiliary'), checked('menuitemradio', 'Default')]).toEqual(['false', 'true']);
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'Dashboards' })); // a third, still over the newest
     expect(intent.writes.at(-1)).toEqual({ ...both, dashboards: false });
     await intent.answer(1);
     await intent.answer(2);
-    expect([checked('Auxiliary'), checked('Documents'), checked('Dashboards')]).toEqual(['false', 'false', 'false']);
+    expect([checked('menuitemcheckbox', 'Auxiliary'), checked('menuitemcheckbox', 'Dashboards'), checked('menuitemradio', 'Default')]).toEqual(['false', 'false', 'true']);
   });
 
   it('shows the intent’s set again when the newest write is refused', async () => {
@@ -203,7 +205,7 @@ describe('the "+" menu’s Tools submenu', () => {
     const user = await openTools(tools);
     await enterTools(user);
     await user.click(screen.getByRole('menuitemcheckbox', { name: 'Auxiliary' }));
-    await waitFor(() => expect(checked('Auxiliary')).toBe('true'));
+    await waitFor(() => expect(checked('menuitemcheckbox', 'Auxiliary')).toBe('true'));
   });
 
   it('refuses Documents and Dashboards while Artifacts is off, saying it needs Artifacts, and turns them on with it', async () => {
@@ -222,29 +224,28 @@ describe('the "+" menu’s Tools submenu', () => {
     expect(tools.set.mock.calls.map(([set]) => set)).toEqual([{ ...NO_ARTIFACTS, artifacts: true, documents: true, dashboards: true }]);
   });
 
-  it('walks by the arrow keys alone from Artifacts, turned off, through the two refused rows to Auxiliary, the last', async () => {
+  it('walks by the arrow keys alone from Artifacts, turned off, through the two refused rows to the question tool', async () => {
     const intent = intentBinding(FULL_MAWS_TOOL_SET);
     const user = await openLive(intent.Menu);
     const focused = () => document.activeElement?.getAttribute('aria-label') ?? null;
     act(() => screen.getByRole('menuitemcheckbox', { name: 'Artifacts' }).focus());
     await user.keyboard('{Enter}');
-    await waitFor(() => expect(checked('Artifacts')).toBe('false'));
+    await waitFor(() => expect(checked('menuitemcheckbox', 'Artifacts')).toBe('false'));
     expect(focused()).toBe('Artifacts');
     const walked: (string | null)[] = [];
-    for (let row = 0; row < 4; row++) {
+    for (let row = 0; row < 5; row++) {
       await user.keyboard('{ArrowDown}');
       walked.push(focused());
     }
-    expect(walked).toEqual(['Documents', 'Dashboards', 'Auxiliary', 'Auxiliary']); // no question tool past it
+    expect(walked).toEqual(['Documents', 'Dashboards', 'Auxiliary', 'Default', 'MAWS']);
   });
 
-  // the stored question tool, which the submenu does not show, goes out with every choice as it stood
-  it.each(['maws', 'engine'] as const)('writes the whole set, its question tool (%s) as it stood', async (question) => {
-    const tools = binding({ ...FULL_MAWS_TOOL_SET, question });
+  it('chooses the question tool through the binding', async () => {
+    const tools = binding();
     const user = await openTools(tools);
     await enterTools(user);
-    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Auxiliary' }));
-    expect(tools.set.mock.calls.map(([set]) => set)).toEqual([{ ...FULL_MAWS_TOOL_SET, auxiliary: false, question }]);
+    await user.click(screen.getByRole('menuitemradio', { name: 'Default' }));
+    expect(tools.set.mock.calls.map(([set]) => set)).toEqual([{ ...FULL_MAWS_TOOL_SET, question: 'engine' }]);
   });
 
   it('opens each item’s note at once on keyboard focus, and keeps it as the item’s description', async () => {
@@ -255,8 +256,10 @@ describe('the "+" menu’s Tools submenu', () => {
       ['Documents', 'Edit documents and dashboard blocks. Answer comments on any artifact.'],
       ['Dashboards', "Bind a dashboard's data"],
       ['Auxiliary', 'Open panes for you'],
+      ['Default', "The question sheet, or Claude Code's own"],
+      ['MAWS', "MAWS's question"],
     ];
-    const items = screen.getAllByRole('menuitemcheckbox');
+    const items = [...screen.getAllByRole('menuitemcheckbox'), ...screen.getAllByRole('menuitemradio')];
     expect(items.map((item) => [item.getAttribute('aria-label'), descriptionOf(item)?.textContent])).toEqual(facts);
     for (const item of [...items].reverse()) {
       act(() => item.focus()); // the keyboard lands on it: its note opens at once, and only its own

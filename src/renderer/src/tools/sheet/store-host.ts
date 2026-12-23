@@ -48,7 +48,7 @@ export function createOtherMacSheetHost(machine: string, client: MawsBridge = ip
     client: { fileBytes: (ref, sha256, at) => fileBytes(client, ref, sha256, at) },
     frames: { frame: (document) => sealedFrame(client, document) },
     by: 'maws',
-    openLink: (url) => registeredActions().openExternal(url, null),
+    openLink: (url, options) => registeredActions().openExternal(url, null, options),
     diagrams: true,
     log: (line, error) => console.warn(`[sheet] ${line}`, error),
   });

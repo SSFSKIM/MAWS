@@ -15,6 +15,7 @@ import { BrowserTabIdSchema } from '../../browser/tab';
 import { addressOf, isAddress } from '../../machine/address';
 import { MachineRefSchema, type MachineRef } from '../../machine/ref';
 import { OrgKeySchema } from '../../machine/org-key'; // P5 O6 M5
+import { FRAME_FILES_MAX, FRAME_SOURCES_MAX } from '../../client-frame/protocol'; // the mod client repair's U5
 import { FRAME_TOKEN } from '../../files/framed'; // UX wave U6b-2
 import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Board's B7 (M4): a sealed frame's document
 
@@ -671,6 +672,7 @@ export const LayoutKeySchema = z.union([
   z.literal('destination'), // UX wave U7b (O-40): StoredDestinationSchema
   z.literal('files.tree'), // UX wave U6b-1 (M3): FilesTreeSchema
   z.literal('window.zoom'), // UX wave U6b-5b: WindowZoomSchema, main's own key
+  z.literal('mods.looks'), // mod client repair, U6: ModLooksSchema
   z.literal('btw.size'), // the owner, 2026-12-01: BtwSizeSchema
   z.literal('projects.open'), // OpenProjectSchema; an older build never asks for it
   z.literal('spaces'), z.literal('spaces.projected'), z.string().regex(/^space\.[^.]+$/), // session tabs: `@shared/layout/spaces`
@@ -682,6 +684,17 @@ export const LayoutKeySchema = z.union([
 // A key of its own rather than a field of `SidebarRegionSchema`, which an older build would fail to parse.
 export const SidebarPeopleSchema = z.strictObject({ version: z.literal(1), on: z.array(z.string()) });   // key `sidebar.people`
 export type SidebarPeople = z.infer<typeof SidebarPeopleSchema>;
+// Mod client repair, U6 (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md): the mods whose look the person
+// turned off, by plugin name, and what they chose of a look's sound; written by `look/choices.ts`. Absent: every look
+// draws, and none is heard.
+export const LOOK_VOLUMES = ['low', 'medium', 'high'] as const;
+export type LookVolume = (typeof LOOK_VOLUMES)[number];
+export const ModLooksSchema = z.strictObject({   // key `mods.looks`
+  version: z.literal(1),
+  off: z.array(z.string()),
+  sound: z.strictObject({ on: z.boolean(), ambience: z.boolean(), volume: z.enum(LOOK_VOLUMES) }),
+});
+export type ModLooks = z.infer<typeof ModLooksSchema>;
 // The attention sidebar (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"): which of its two
 // views shows, the Attention view's open lists, the project open in the Projects view (a row's key) and that project's
 // open lists. Written by `sidebar/view.ts`; an absent or unreadable value is the default. A key of its own, so the build
@@ -729,6 +742,7 @@ export const DestinationSchema = z.discriminatedUnion('kind', [
   // `project`: the group (a project's row key, or the chats with no project) whose list of sessions the page shows; absent,
   // the grid. It is kept under a key of its own (`projects.open`), since the build before it reads this one strictly.
   z.strictObject({ kind: z.literal('projects'), project: z.string().min(1).optional() }),
+  z.strictObject({ kind: z.literal('pulls') }), // the Pull requests page; a build before it reads it as no page, as it does the board's
   // The Task Board's B3 M2 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §18, Q1): the board, with the
   // task whose card it shows (null: the list), as Customize carries its view. A stored value of this kind is read by a
   // build before it as no page (this union is strict), and hydration falls back to the tabs.
@@ -930,6 +944,20 @@ const b7Commands = {
   'layout.sealedFrame': { input: z.strictObject({ document: SealedDocumentSchema }), output: z.strictObject({ token: FrameTokenSchema, url: z.string() }), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // The Task Board's B7 end
+// The mod client repair's U5 start (docs/doperpowers/specs/2026-12-22-mod-client-repair-design.md): a code frame. The page
+// hands main the modules a mod's live drawings run, each under the key its importers name, and main answers a token whose
+// address serves the document that runs them in a worker with no network; released with `layout.releaseFrame`, as any.
+const u5Commands = {
+  'layout.codeFrame': {
+    input: z.strictObject({
+      files: z.array(z.strictObject({ key: z.string().min(1).max(4096), source: z.string() })).min(1).max(FRAME_FILES_MAX)
+        .refine((files) => files.reduce((sum, { source }) => sum + source.length, 0) <= FRAME_SOURCES_MAX, `at most ${FRAME_SOURCES_MAX} characters together`),
+    }),
+    output: z.strictObject({ token: FrameTokenSchema, url: z.string() }),
+    owner: 'main',
+  },
+} as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
+// The mod client repair's U5 end
 // UX wave U6b-4a start (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4a-open-in.md, Interfaces §A): "Open in". The apps
 // found installed on this Mac, in the menu's order (Terminal and Finder always), and the hand-off of a file (at a line) or
 // of the session's working folder to one of them. Main launches with the path the daemon admits (`files.admit`), never
@@ -953,6 +981,9 @@ const u6b4aCommands = {
 // Main's own, outside the wire's manifest
 const u6b5bCommands = {
   'layout.zoom': { input: z.strictObject({ to: ZoomToSchema }), output: z.strictObject({ factor: z.number() }), owner: 'main' },
+  // Mod client repair, U6: the page colour of the look the window wears, behind the page while it draws; null: MAWS's own.
+  // Kept by nobody: a window opens in MAWS's own and is told again.
+  'layout.ground': { input: z.strictObject({ color: z.string().regex(/^#[0-9a-f]{6}$/i).nullable() }), output: z.strictObject({}), owner: 'main' },
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 // UX wave U6b-5b end
 
@@ -975,6 +1006,7 @@ export const commands = {
   ...u6eCommands, // UX wave U6e: Open File…
   ...u6b2Commands, // UX wave U6b-2
   ...b7Commands, // the Task Board's B7: a sealed frame
+  ...u5Commands, // the mod client repair's U5: a code frame
   ...u6b4aCommands, // UX wave U6b-4a: Open in
   ...u6b5bCommands, // UX wave U6b-5b: zoom
 } as const satisfies Record<`layout.${string}`, CommandSpec<z.ZodType, z.ZodType>>;

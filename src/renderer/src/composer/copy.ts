@@ -14,9 +14,12 @@ export const PLUS_MENU = {
 };
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, §H's table): the "+" menu's Tools submenu. The group
-// words, their facts and "Needs Artifacts" are Settings › Sessions' (`MAWS_TOOLS`, settings-tab/copy.ts), shared.
+// words, their facts and "Needs Artifacts" are Settings › Sessions' (`MAWS_TOOLS`, settings-tab/copy.ts), shared; the
+// question tool's facts here are the submenu's own, each a row note.
 export const TOOLS_MENU = {
   label: 'Tools',
+  question: 'Question',
+  questionFacts: { engine: "The question sheet, or Claude Code's own", maws: "MAWS's question" },
 } as const;
 
 // The location popover's copy glyph, its name and its tooltip (C24)
@@ -35,3 +38,19 @@ export const PATH_REFUSAL = {
 // The markers of running work under the composer: each one's name and tooltip, in the panels' words for its kind
 const running = (one: string) => (n: number) => `${n} ${n === 1 ? one : `${one}s`} running`;
 export const RUNNING_MARKERS = { agent: running('agent'), shell: running('shell'), monitor: running('monitor'), workflow: running('workflow'), other: running('task') };
+
+// The band's menu of its mods' rows (mod client repair, U4), and the way back in the toast and the "+" menu
+export const BAND_MENU = {
+  name: 'Mod rows',
+  hide: (mod: string) => `Hide ${mod}`,
+  hidden: (mod: string) => `${mod} is hidden above the message box`,
+  show: (mod: string) => `Show ${mod} again`,
+  undo: 'Undo',
+};
+
+// The mods' status line in the row under the composer (mod client repair, U3): the line's name, which says it whole at
+// any width, and its list's
+export const MOD_STATUS = {
+  name: (plugin: string, text: string, more: number) => `Status from ${plugin}: ${text}${more > 0 ? `, and ${more} more` : ''}`,
+  list: 'Status from mods',
+};

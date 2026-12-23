@@ -1228,6 +1228,10 @@ describe('the sidebar under a page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
     expect(useLayout.getState().destination).toEqual({ kind: 'projects' });
     expect(current('Projects')).toBe('page');
+    fireEvent.click(screen.getByRole('button', { name: 'Pull requests' }));
+    expect(useLayout.getState().destination).toEqual({ kind: 'pulls' });
+    expect([current('Pull requests'), current('Projects')]).toEqual(['page', null]);
+    fireEvent.click(screen.getByRole('button', { name: 'Projects' }));
     expect(current('Customize')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Artifacts' }));
     expect(useLayout.getState().destination).toEqual({ kind: 'library' });

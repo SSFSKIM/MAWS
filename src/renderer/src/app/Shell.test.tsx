@@ -104,7 +104,7 @@ describe('shell frame', () => {
     expect(within(region('sidebar')).queryByText('MAWS')).toBeNull();
     const destinations = within(region('sidebar')).getByRole('navigation', { name: 'App destinations' });
     expect(within(destinations).getByRole('searchbox')).toBeTruthy();
-    expect(within(destinations).getAllByRole('button').map((button) => button.textContent?.replace('⌘N', '').trim())).toEqual(['New chat', 'Projects', 'Artifacts', 'Customize']);
+    expect(within(destinations).getAllByRole('button').map((button) => button.textContent?.replace('⌘N', '').trim())).toEqual(['New chat', 'Projects', 'Pull requests', 'Artifacts', 'Customize']);
     act(() => useLayout.getState().setSidebar({ collapsed: true }));
     expect(region('sidebar').inert).toBe(true);
     for (const name of ['Toggle sidebar', 'Overview']) {
@@ -676,7 +676,7 @@ describe('the Artifacts entry', () => {
     const strip = useLayout.getState().main;
     const sidebar = region('sidebar');
     const row = within(sidebar).getByRole('button', { name: 'Artifacts' });
-    expect(within(sidebar).getByRole('button', { name: 'Projects' }).nextElementSibling).toBe(row);
+    expect(within(sidebar).getByRole('button', { name: 'Pull requests' }).nextElementSibling).toBe(row);
     expect(row.getAttribute('aria-current')).toBeNull();
 
     await user.click(row);
@@ -909,7 +909,7 @@ describe('a page beside the sidebar', () => {
     renderShell();
     const [area, cards, columns] = [mainArea(), region('cards'), grid().style.gridTemplateColumns];
     const padding = area.parentElement!.style.paddingRight;
-    expect(padding).toBe('304px');
+    expect(padding).toBe('296px');
     act(() => useLayout.getState().openDestination(PAGE));
     expect([mainArea(), region('cards')]).toEqual([area, cards]);
     expect([hiddenNow(area), hiddenNow(cards)]).toEqual([[true, true], [true, true]]);

@@ -51,6 +51,7 @@ import { OutcomeCard, WithdrawnCard, movedAway } from './OutcomeCard';
 import { CopyAge } from './CopyAge';
 import { behindLine, cardPresses, carriedCards, hiddenSettling, retractsOut, standsOver, targetsOf } from './press-words';
 import { QuestionCard } from './QuestionCard';
+import { OwnPart } from '../ui/own-look'; // mod client repair, U6
 
 interface SheetProps {
   model: SheetModel;
@@ -403,14 +404,14 @@ export function SessionSheet(props: SessionSheetProps) {
 
   if (compact) {
     return (
-      <section ref={root} data-sheet-session={model.session} data-density="compact" className="flex min-w-0 flex-col text-ui-sm text-fg">
+      <OwnPart as="section" ref={root} data-sheet-session={model.session} data-density="compact" className="flex min-w-0 flex-col text-ui-sm text-fg">
         {content}
         {(!nothing || !takes.takes) && <div className="flex items-center justify-end gap-2 border-t border-border pt-2">{foot}</div>}
-      </section>
+      </OwnPart>
     );
   }
   return (
-    <section ref={root} data-sheet-session={model.session} data-density="full" className="flex h-full min-h-0 flex-col bg-bg text-ui text-fg">
+    <OwnPart as="section" ref={root} data-sheet-session={model.session} data-density="full" className="flex h-full min-h-0 flex-col bg-bg text-ui text-fg">
       {pinned && notices && (
         <div ref={noticeList} className="max-h-1/3 shrink-0 overflow-y-auto [overflow-wrap:anywhere]">{notices}</div>
       )}
@@ -420,7 +421,7 @@ export function SessionSheet(props: SessionSheetProps) {
           {foot}
         </div>
       )}
-    </section>
+    </OwnPart>
   );
 }
 

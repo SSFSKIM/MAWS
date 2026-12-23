@@ -387,13 +387,15 @@ export function endPresses(memory: SheetMemory, model: SheetModel, presses: read
  *   it), else KS12's "A Take back sent from another page came too late.";
  * - `stale`, where its question is listed: the card's stale mark, which the person's edit clears (`editDraft`), as for a
  *   door's refused answer, with no draft to give back.
- * `applied` and `retracted` make nothing: the copy and the card say them.
+ * `applied` and `retracted` make nothing: the copy and the card say them. Nor does a verdict of a press that was told
+ * already (`StorePress.told`, H8).
  */
 export function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now: number): SheetMemory {
   const held = new Set(memory.acts.map((act) => act.key));
   const listed = new Set(model.open.map((question) => question.id));
   const targets = targetsOf(model, presses);
   const made: SentAct[] = [];
+  const told = new Set(presses.flatMap(({ told, standing }) => (told === true && 'verdicts' in standing ? Object.keys(standing.verdicts) : [])));
   const seen: string[] = []; // a verdict an act of this memory holds is folded by `reconcile`, and once
   for (const sent of model.sent) {
     if (sent.state === 'queued' || memory.folded?.has(sent.key)) continue;
@@ -401,6 +403,7 @@ export function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: re
       seen.push(sent.key);
       continue;
     }
+    if (told.has(sent.key)) continue;
     const header = 'id' in sent && typeof sent.id === 'string' ? memory.headers.get(sent.id) : undefined;
     const kind = sent.kind === 'dismiss' ? ('dismiss' as const) : ('answer' as const);
     if (sent.state === 'closed') made.push({ key: sent.key, kind, id: sent.id, draft: null, sentAt: now, state: 'closed', note: NA.closed(mac), ...(header === undefined ? {} : { header }) });
@@ -520,6 +523,16 @@ export function recallSend(memory: SheetMemory, lines: readonly SheetLine[], sen
     return [{ key: line.key, kind: line.kind, id: line.id, draft, sentAt, state: 'sending', note: null, stored: true }];
   });
   return acts.length === 0 ? memory : { ...memory, acts: [...memory.acts, ...acts] };
+}
+
+/** Takes out again what `recallSend` put in (`recalled`, its acts) where another window gave the words back first: those not
+ * edited since. */
+export function unrecallSend(memory: SheetMemory, recalled: readonly SentAct[]): SheetMemory {
+  const keys = new Set(recalled.map((act) => act.key));
+  const words = new Set(recalled.map((act) => act.draft));
+  const acts = memory.acts.filter((act) => !(keys.has(act.key) && act.state === 'sending'));
+  const drafts = new Map([...memory.drafts].filter(([, draft]) => !words.has(draft)));
+  return acts.length === memory.acts.length && drafts.size === memory.drafts.size ? memory : { ...memory, acts, drafts };
 }
 
 /** The lines a Take back of a press must withdraw beside it: its answers and dismissals tried over a link before, by this

@@ -266,7 +266,9 @@ expected to agree, but it was not run there. The pictures (`hi/*.png`, `hi-rever
 2. **PDFium runs no document script in Electron 44.4.5.** None of four scripts (the open action, the document-level
    name tree, a page's open action, each setting the page) ran, and nothing an `app.alert`, `this.print`,
    `submitForm`, `launchURL` or `exportDataObject` asks happened, while a page's non-script open action did run. Row e
-   would need running again if an Electron pin turned PDF script on.
+   would need running again if an Electron pin turned PDF script on. Run again 2026-12-22 on Electron 44.13.3 (Chromium
+   152.0.7977.169), with 44.4.5 beside it: every row reads the same on both (row a's linearized parts not run: no `--qpdf`),
+   and still no script ran.
 3. **Electron decodes an unlabelled page as windows-1252 whatever the interface language.** Under `--lang=ko`
    (`app.getLocale()` answered `ko`) the bare UTF-8 page was still windows-1252, not EUC-KR as the drawn example saw in
    a browser. The page reads wrong under both, so decision 18 is needed as written; only its reason is narrower.

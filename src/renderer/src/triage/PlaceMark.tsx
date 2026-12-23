@@ -1,7 +1,7 @@
 // The mark before a session's title in every list that places sessions
 // (docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The sidebar"): what it waits for in the glyphs the
-// rest of the app draws (attention/glyph.ts), a dot for a message to the person, a turning ring while it runs, a hollow
-// one while it is open and nothing runs, a clock and a tick for what was put away.
+// rest of the app draws (attention/glyph.ts), a dot for a message to the person, a turning ring while it runs (around
+// the dot for both), a hollow one while it is open and nothing runs, a clock and a tick for what was put away.
 import type { ReactNode } from 'react';
 import { readable, useWhileShown } from '../app/shown';
 import { glyphFor, listedGlyph, type Glyph } from '../attention/glyph';
@@ -18,6 +18,12 @@ interface Drawn { label: string; tone: string; art: ReactNode; spin?: boolean }
 const DOT = <circle cx="10" cy="10" r="5" fill="currentColor" stroke="none" />;
 const RING = <circle cx="10" cy="10" r="5.2" strokeWidth="1.8" />;
 const ORBIT = <path d="M10 2.9a7.1 7.1 0 1 1-7.1 7.1" strokeWidth="2.4" />;
+const DOT_IN_ORBIT = (
+  <>
+    <circle cx="10" cy="10" r="3.4" fill="currentColor" stroke="none" />
+    {ORBIT}
+  </>
+);
 const CLOCK = (
   <g strokeWidth="1.8">
     <circle cx="10" cy="10" r="7" />
@@ -42,7 +48,7 @@ function drawn({ placed, running }: Listing, unknown: boolean): Drawn {
     case 'attention':
       if (placed.why === 'error') return { label: 'Stopped on an error', tone: 'text-danger', art: ERROR };
       if (placed.why === 'reminder') return { label: 'Back from snooze', tone: 'text-info', art: CLOCK };
-      if (placed.why === 'addressed') return { label: 'Wrote to you', tone: 'text-info', art: DOT };
+      if (placed.why === 'addressed') return running ? { label: 'Wrote to you, still running', tone: 'text-info', art: DOT_IN_ORBIT, spin: true } : { label: 'Wrote to you', tone: 'text-info', art: DOT };
       return { label: 'Needs you', tone: 'text-warning', art: SHIELD };
     default:
       if (running) return { label: 'Running', tone: 'text-accent', art: ORBIT, spin: true };

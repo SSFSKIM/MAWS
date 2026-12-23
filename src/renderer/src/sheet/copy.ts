@@ -125,6 +125,7 @@ export const SHEET_WORDS = {
     takeBackAll: (n: number) => `This was sent with ${plural(n - 1, 'other answer', 'other answers')}, which ${n === 2 ? 'goes' : 'go'} back with it.`,
     takeBackAllConfirm: 'Take back all', // own
     againWaits: (mac: string) => `Send again once ${mac} is back.`, // own (H8): a Send over the link that its copy cannot carry as it was answered
+    unreadReply: (mac: string, when: string | null, title: string) => `${mac} replied to your answer${when === null ? '' : ` from ${when}`} on “${title}”, and this version cannot read the reply.`, // own, as the board's (H8): a notice; it may have been applied
     beside: (mac: string) => `Only ${mac} can take an answer to this one. It can be answered once ${mac} is back.`, // own (H8): a question asked too late to reach the hub
     pictureWaits: (mac: string) => `Its picture is at the hub, which does not have this question from ${mac} as you answered it yet.`, // own (H8): a picture pasted while the Mac was offline, sent once it is back
     // own, as the board's (H8): in Send's place while the hub cannot be used

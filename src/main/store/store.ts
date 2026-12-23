@@ -12,8 +12,11 @@
 //   minutes, at each opening of the feed and at a wake, and a failed read made again.
 // - A window asks once for the whole and is then sent what changed, numbered; nothing is sent where nothing moved, and
 //   nothing at all before the first ask.
-// - An act is written to the file (./acts-file.ts) before it is sent, and leaves it when it is applied or taken back, or
-//   when a window has told that it was not (`told`). The retries of an act of unknown arrival live here, with the run.
+// - An act is written to the file (./acts-file.ts) before it is sent, and this is the one keeper of its words. It leaves
+//   the file when it is applied. One that ended any other way and still has something for the person (refused, answered in
+//   words this build does not read, or taken back with a note) is `untold`: a window is given it with its lines, after a
+//   reload too, until one says that it showed it or put the note back (`told`), and none is given it from then on. The
+//   retries of an act of unknown arrival live here, with the run.
 //
 // A kind a Mac does not say, over its link, that it sends reads as switched off there, whatever its copy says (section
 // 5): a Mac put back to a build that sends nothing leaves its last copy at the hub. Its last word stands while the link
@@ -103,8 +106,9 @@ export interface Store extends StoreReading {
   cancel(machine: string, press: string): Promise<void>;
   /** One page of a file a record names, from `offset`, at most `ATTACHED_PAGE_BYTES`. */
   file(input: { machine: string; kind: string; record: string; sha256: string; offset: number }): Promise<StorePage>;
-  /** A window has told that this act was not applied. */
-  told(press: string): void;
+  /** A window has shown that this act was not applied, or put its note back; false where it was not this word that let the
+   * act go, as another window's had. */
+  told(press: string): boolean;
   /** `tried`: this act's lines are about to go over its Mac's link as well, so a Take back must withdraw them there too.
    * `over`: the link said what became of them, so nothing of it is under way, and what the hub says later is not told. */
   note(press: string, note: 'tried' | 'over'): Promise<void>;
@@ -118,24 +122,35 @@ export type StoreUploaded = { ok: true; sha256: string } | { ok: false; message:
 type Told = Map<string, string>;
 const at = (machine: string, kind: string) => `${machine}\n${kind}`;
 
+/** The verdicts on a sheet's line this build reads (`SheetVerdictSchema`). */
+const VERDICTS: readonly string[] = ['applied', 'retracted', 'stale', 'closed', 'too-late'];
+
 /** What became of an answered act: `applied`, `refused`, `open` (its Mac has it, and says later what came of it), or
  * `unread`, an answer this build does not read. */
-function endOf(act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): 'applied' | 'refused' | 'open' | 'unread' {
+function endOf(kind: string, act: Pick<KeptAct, 'press' | 'record' | 'lines'>, fate: Extract<PressFate, { state: 'answered' }>): 'applied' | 'refused' | 'open' | 'unread' {
   if (!('receipt' in fate)) return 'refused';
-  if (act.kind === STORE_KINDS.question) {
+  if (kind === STORE_KINDS.question) {
     const { sheet } = fate.receipt as { sheet?: unknown };
     if (sheet === 'fell-back' || sheet === 'none') return 'refused';
     if (sheet !== 'appended') return 'unread';
     // One step of the session reads every line of a Send, so its lines are judged together, once each has its verdict.
     const words = act.lines.map((line) => (Object.hasOwn(fate.verdicts, line.key) ? fate.verdicts[line.key]!.verdict : null));
     if (words.includes(null)) return 'open';
+    if (words.some((word) => typeof word !== 'string' || !VERDICTS.includes(word))) return 'unread';
     return words.every((word) => word === 'applied' || word === 'retracted') ? 'applied' : 'refused';
   }
-  if (act.kind !== STORE_KINDS.task) return 'unread';
+  if (kind !== STORE_KINDS.task) return 'unread';
   const press: StorePress<BoardActLine> = { key: act.press, record: act.record, recorded: null, lines: act.lines as unknown as BoardActLine[], standing: fate };
   const verdict = receiptOf(press);
-  return verdict === null ? 'unread' : verdict.verdict === 'applied' ? 'applied' : 'refused';
+  if (verdict === null) return 'unread';
+  // a Move to Open of a task that came back by itself meanwhile did all it was for, as its card reads it
+  return verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open') ? 'applied' : 'refused';
 }
+
+/** Whether a line of an act taken back holds what the person wrote or chose, which goes back to them: a note, a day; an
+ * answer's text, choices or pictures. */
+const carriesWords = ({ lines }: Pick<KeptAct, 'lines'>): boolean =>
+  lines.some((line) => [line.text, line.until].some((words) => typeof words === 'string' && words !== '') || [line.picks, line.images].some((chosen) => Array.isArray(chosen) && chosen.length > 0));
 
 const taskOf = (read: StoreRead | undefined): { title: string; state: string } => {
   const body: unknown = read === undefined ? undefined : isStoreStub(read.body) ? read.body : (read.body as { task?: unknown }).task;
@@ -253,6 +268,8 @@ class Run {
     this.copy.subscribe(() => {
       if (this.#over) return;
       this.judge();
+      // A Mac the hub's list does not name has left the org, unless a link to it says the list is behind.
+      if (this.copy.rostered()) file.only(new Set([...this.copy.machines().map((m) => m.ref), ...deps.links.linked()]));
       on.changed();
     });
   }
@@ -357,9 +374,9 @@ class Run {
   // ---- What became of each act ---------------------------------------------------------------------------------------
 
   /**
-   * Settles each kept act whose end is known: one applied, taken back, or answered in words this build does not read
-   * (which its card draws) is forgotten; one its Mac has and has not judged yet stays; one refused is told. One the copy knows nothing of is asked for by its key,
-   * whatever else reads, and a miss there is an act not applied, told unless its record is closed already.
+   * Settles each kept act whose end is known: one applied, or taken back with nothing written or chosen in it, is
+   * forgotten; one its Mac has and has not judged yet stays; any other is told. One the copy knows nothing of is asked for
+   * by its key, whatever else reads, and a miss there is an act not applied, told unless its record is closed already.
    */
   judge(): void {
     if (this.#over || !this.copy.rostered()) return;
@@ -373,12 +390,9 @@ class Run {
   }
 
   #end(act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): void {
-    // An answer taken back holds words of the owner's, which go back to their field in a window: one that never held them
-    // (a restart since, or a press this app itself took back) is given them as it is given a refused one's, with no notice.
-    const words = act.kind === STORE_KINDS.question && questionsNamed(act.lines).size > 0;
-    const end = 'end' in fate && fate.end === 'cancelled' ? (words ? 'refused' : 'applied') : endOf(act, fate);
+    const end = 'end' in fate && fate.end === 'cancelled' ? (carriesWords(act) ? 'refused' : 'applied') : endOf(act.kind, act, fate);
     if (end === 'open') return;
-    if (end !== 'refused') return this.file.drop(act.press);
+    if (end === 'applied') return this.file.drop(act.press);
     this.#tell(act, fate);
   }
 
@@ -504,10 +518,19 @@ class Run {
       const { ref, name, store, heard, silent, indexed } = machine;
       const kinds = machine.kinds.map((entry) => {
         const { kind } = entry;
-        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: pressesOf(ref, kind) };
+        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: pressesOf(ref, kind).filter((press) => this.#gives(kind, press)) };
       });
       return [{ ref, name, store, heard, silent, indexed, kinds }];
     });
+  }
+
+  /** Whether a window is given `press`. One answered and not applied only while it waits to be told: a window opened after
+   * that would tell it, and give its note back, again. One applied always, for its card says which act the copy does not
+   * show yet; and one whose lines the hub does not give, whoever pressed it. Every one on a sheet, whose lines are judged
+   * each for itself: an applied line beside a refused one still says that its question waits no more, here (./waits.ts)
+   * and on the card, and a window tells none of it that was told (`StorePress.told`). */
+  #gives(kind: string, { key, record, lines, standing }: CopiedPress): boolean {
+    return kind === STORE_KINDS.question || standing.state !== 'answered' || lines === null || this.untold.has(key) || endOf(kind, { press: key, record: record ?? '', lines }, standing) === 'applied';
   }
 
   /** The records a window is shown of `kind`: none of a kind the Mac does not send now. */
@@ -798,9 +821,10 @@ export function createStore(deps: StoreDeps): Store {
       }
     },
     told(press) {
-      if (!keeping?.offered.delete(press)) return;
+      if (!keeping?.offered.delete(press)) return false;
       run?.told(press);
       keeping.file?.drop(press);
+      return true;
     },
     note: async (press, note) => run?.note(press, note),
     async close() {

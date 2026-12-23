@@ -121,12 +121,12 @@ describe('a store’s board host', () => {
     expect(rig().host.takesFiles).toBe(false);
   });
 
-  it('takes a deferral by S14 as it takes a reopen, from the set that defers; and no dismissal while H3’s kind names none', () => {
+  it('takes a deferral by S14 as it takes a reopen, from the set whose door takes the deferral a press names (H8’s T7); and no dismissal while H3’s kind names none', () => {
     const cases: Array<[StoreIndexKind['status'] | null, boolean]> = [
-      [{ on: true, readOnly: false, set: 8 }, true],
-      [{ on: true, readOnly: false, set: 7 }, false],
-      [{ on: true, readOnly: true, set: 9 }, false],
-      [{ on: false, readOnly: false, set: 9 }, false],
+      [{ on: true, readOnly: false, set: 12 }, true],
+      [{ on: true, readOnly: false, set: 11 }, false], // its door defers, and would refuse a line that names the deferral shown
+      [{ on: true, readOnly: true, set: 12 }, false],
+      [{ on: false, readOnly: false, set: 12 }, false],
       [null, false],
     ];
     for (const [status, takes] of cases) expect(rig(status).host.takesDefer, JSON.stringify(status)).toBe(takes);

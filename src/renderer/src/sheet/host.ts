@@ -23,7 +23,7 @@ export interface SheetHost {
   by: 'maws' | 'page' | 'desk';
   newKey(): string; // one per act, of [A-Za-z0-9._:-], 8 to 128
   send(session: string, lines: SheetLine[]): Promise<SheetSendResult>;
-  openLink(url: string): void; // an http or https link of agent-written Markdown; no other link reaches a host but through `openPath`
+  openLink(url: string, options?: { external?: boolean }): void; // `external`: ⌘ was held, so it leaves the app. An http or https link of agent-written Markdown; no other link reaches a host but through `openPath`
   body(session: string, of: SheetBodyRequest): Promise<RemoteSheetBody>;
   // absent: pasting is not offered (the phone). The host downscales.
   saveImage?: (session: string, image: { mediaType: SheetImageType; bytes: Uint8Array }) => Promise<{ ok: true; path: string } | { ok: false; why: string }>;

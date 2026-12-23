@@ -41,10 +41,14 @@ export function AnswerActions({ row }: { row: Extract<Row, { kind: 'assistant_te
   );
 }
 
+type ForkFrom = NonNullable<TranscriptActions['forkFrom']>;
+/** Why the mount's fork cannot run now for the session; null when it can (mod client repair, U4: the menu's item reads it too). */
+export const useForkRefusal = (forkFrom: ForkFrom, appSessionId: AppSessionId): string | null => forkFrom.useUnavailable(appSessionId);
+
 // Press, then disabled and busy until the act settles; a press meanwhile does nothing. The act runs on if the row leaves
 // the list; if it never settles, this mount of the row stays disabled until the act's own budget ends it.
-function ForkButton({ forkFrom, appSessionId, entry }: { forkFrom: NonNullable<TranscriptActions['forkFrom']>; appSessionId: AppSessionId; entry: AnswerAction }) {
-  const unavailable = forkFrom.useUnavailable(appSessionId);
+function ForkButton({ forkFrom, appSessionId, entry }: { forkFrom: ForkFrom; appSessionId: AppSessionId; entry: AnswerAction }) {
+  const unavailable = useForkRefusal(forkFrom, appSessionId);
   const [busy, setBusy] = useState(false);
   const out = useRef(false);
   const fork = async () => {

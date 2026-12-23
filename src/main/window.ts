@@ -121,6 +121,16 @@ export function createWindow(theme: ResolvedTheme, placement: WindowState | null
   return win;
 }
 
+let own: string = THEME_BACKGROUND.light;
+let look: string | null = null; // mod client repair, U6: the page colour of the look the page wears (`layout.ground`)
+const paintWindows = () => {
+  for (const win of appWindows()) win.setBackgroundColor(look ?? own); // E2
+};
 export function applyWindowBackground(theme: ResolvedTheme): void {
-  for (const win of appWindows()) win.setBackgroundColor(THEME_BACKGROUND[theme]); // E2
+  own = THEME_BACKGROUND[theme];
+  paintWindows();
+}
+export function applyLookGround(color: string | null): void {
+  look = color;
+  paintWindows();
 }
