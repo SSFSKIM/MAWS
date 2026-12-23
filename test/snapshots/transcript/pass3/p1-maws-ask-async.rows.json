@@ -175,6 +175,9 @@
     "id": "cell:toolu_01KWovG21LNv4wASDsfaYkEF",
     "kind": "cell",
     "label": "Ran `sleep 15; echo WAITED` in 1s",
+    "outcome": {
+      "ended": "stopped"
+    },
     "paths": [],
     "runExpanded": true,
     "startedAt": "2026-10-06T06:35:37.839Z",
@@ -198,7 +201,6 @@
   {
     "at": "2026-10-06T06:35:31.641Z",
     "autoDenied": 0,
-    "caption": "Ran a command, loaded 1 tool",
     "counts": {
       "added": 0,
       "removed": 0
@@ -211,6 +213,10 @@
     "id": "divider:turn:e26615e0-8187-4ee5-aa9e-b25b8fa7660d",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command",
       "loaded 1 tool"
@@ -306,7 +312,6 @@
   {
     "at": "2026-10-06T06:35:41.130Z",
     "autoDenied": 0,
-    "caption": "Read bufnxcjfn.output",
     "counts": {
       "added": 0,
       "removed": 0
@@ -319,6 +324,10 @@
     "id": "divider:turn:c36b75ca-a621-4c8c-8bed-bc9e5a87298a",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "read bufnxcjfn.output"
     ],

@@ -1,12 +1,12 @@
 // Board ticket 850: every fold of the transcript opens and closes through the one disclosure motion (`ui/disclosure.tsx`:
 // 300 ms open, 150 ms close, nothing under reduced motion): the to-human view's stretch (its rows are rows of the list,
 // moved as a turn's work area is), a long message's Show more, a rewound branch's reveal, a browser action's detail, the
-// glyphs a subagent row's `+N` reveals, a shell call's whole command and an arrival line's whole text. A local command's
+// agents a row started, a shell call's whole command and an arrival line's whole text. A local command's
 // output, whose bound the row measures, is pinned beside its measurement (`rows/LocalCommand.test.tsx`). Layout is
 // stubbed (`test-support/motion-layout.ts`). Every text is invented.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useLayoutEffect, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTranscriptStore } from '../../stores/transcript';
 import { advance, closing, opening, reduceMotion, restoreMotionLayout, stubMotionLayout, type MotionStart } from '../../test-support/motion-layout';
 import { mirrorRows } from '../../owner/view/mirror';
@@ -18,7 +18,7 @@ import type { TranscriptSource } from '../source/types';
 import { Disclosures, NO_ACTIONS, TranscriptProvider, type TranscriptContextValue } from './context';
 import { WorkMotion } from './motion';
 import { RowView } from './rows/Row';
-import { renderRow, spyActions, storeWith } from './rows/test-support';
+import { renderRow, storeWith } from './rows/test-support';
 
 const AT = '2026-11-23T10:00:00.000Z';
 let starts: MotionStart[] = [];
@@ -34,7 +34,8 @@ const press = (name: string | RegExp, within_: HTMLElement = document.body) => f
 
 describe('a body that mounts and unmounts: it grows in, and goes only once its close has run', () => {
   const notice: Row = { id: 'notice:1' as never, turnId: null, at: AT, kind: 'notice', class: 'task', outcome: 'completed', text: 'Background task finished', durationMs: null, detail: 'All 42 files checked.', taskId: null, toolUseId: null, outputFile: null };
-  const message: Row = { id: 'agent:1' as never, turnId: null, at: AT, kind: 'agent_message', direction: 'from_child', from: null, to: null, text: 'Done with the scan', flow: 'in', body: 'Done with the scan, and the report is in the folder.' };
+  const agent = (n: number): SubagentRef => ({ taskId: `task-${n}` as never, agentId: null, toolUseId: null, name: `scout-${n}`, glyph: n, kind: 'agent', subagentType: null });
+  const agents: Row = { id: 'subagent:1' as never, turnId: null, at: AT, kind: 'subagent', agents: [1, 2, 3].map(agent), sentence: 'Three agents finished', status: 'finished', statuses: { 'task-1': 'finished', 'task-2': 'finished', 'task-3': 'finished' } };
   const browser: Row = {
     id: 'browser:t1' as never, turnId: null, at: AT, kind: 'browser_action', toolUseId: 't1' as never, tool: 'browser_snapshot', action: 'snapshot', tabId: 'b_000000000001', target: null,
     targetRole: null, targetName: null, value: null, url: 'https://example.com/form', title: 'Order form', ms: 40, deliverableId: null, error: null, waitedFor: null, waitedMs: null,
@@ -42,7 +43,7 @@ describe('a body that mounts and unmounts: it grows in, and goes only once its c
   };
   const cases: [string, Row, () => HTMLElement, () => Element | null][] = [
     ['a notice line’s whole sentence', notice, () => screen.getByRole('button', { expanded: false }), () => document.querySelector('.transcript-notice-detail')],
-    ['an agent message line’s whole text', message, () => screen.getByRole('button', { expanded: false }), () => document.querySelector('.transcript-peer-body')],
+    ['the agents a row started', agents, () => screen.getByRole('button', { expanded: false }), () => document.querySelector('.transcript-list')],
     ['a browser action’s detail', browser, () => screen.getByRole('button', { name: /Show/ }), () => document.querySelector('.transcript-output')],
   ];
   for (const [name, row, control, body] of cases) {
@@ -72,32 +73,6 @@ describe('a body that mounts and unmounts: it grows in, and goes only once its c
       expect(starts).toEqual([]);
     });
   }
-
-  const agent = (n: number): SubagentRef => ({ taskId: `task-${n}` as never, agentId: null, toolUseId: null, name: `scout-${n}`, glyph: n, kind: 'agent', subagentType: null });
-  const agents: Row = { id: 'subagent:1' as never, turnId: null, at: AT, kind: 'subagent', agents: [1, 2, 3, 4, 5, 6].map(agent), sentence: 'Six agents finished', status: 'finished', overflow: 2 };
-  const more = () => document.querySelector('[data-glyphs-more]');
-
-  it('the glyphs a subagent row’s +N reveals: in, and out once the close has run', () => {
-    renderRow(agents, { actions: spyActions() });
-    expect(more()).toBeNull();
-    press('+2 more agents');
-    expect(opening(more())).toBe(true);
-    expect(within(more() as HTMLElement).getAllByRole('button')).toHaveLength(2);
-    advance(300);
-    press('+2 more agents');
-    expect(closing(more())).toBe(true);
-    advance(150);
-    expect(more()).toBeNull();
-  });
-
-  it('the glyphs a subagent row’s +N reveals: under reduced motion, at once', () => {
-    reduceMotion();
-    renderRow(agents, { actions: spyActions() });
-    press('+2 more agents');
-    expect((more() as HTMLElement).style.transition).toBe('');
-    press('+2 more agents');
-    expect(more()).toBeNull();
-  });
 });
 
 describe('a bounded preview: it moves between its bound and its whole, and stays drawn', () => {
@@ -168,6 +143,10 @@ describe('a bounded preview: it moves between its bound and its whole, and stays
 
 // The rows a fold adds to the list or takes from it: each mounts through the motion, as a turn's work area does.
 describe('a fold whose body is rows of the list', () => {
+  // The rows that mount within 300 ms of the press grow in, a window read off the real clock: held still here, or a slow
+  // machine mounts them after it.
+  beforeEach(() => void vi.spyOn(performance, 'now').mockReturnValue(1000));
+
   // A list of rows through `RowView`, as `Transcript` draws them, with one motion for the mount.
   function List({ storeKey, rows }: { storeKey: string; rows: readonly Row[] }) {
     const [motion] = useState(() => new WorkMotion());

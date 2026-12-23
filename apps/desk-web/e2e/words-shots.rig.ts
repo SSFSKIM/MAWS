@@ -409,7 +409,7 @@ test.describe('phone', () => {
       id: 'desk-phone-subagents',
       title: "A subagent row on the phone while its agents work",
       how: "The staged project; the fake machine replays the session-view recording as a DC8 producer to just past its second Agent call's result (both agents launched, none reported); the phone on the session's channel",
-      state: 'The cut: under the row\'s line, each working agent\'s "<name> · <tool> · <time>" drawn at rest, one a line. Master: the row at rest, working, with no such lines',
+      state: 'The cut: each working agent a line of the list, its name, what it does and its time drawn at rest. Master: the row at rest, working, with no such lines',
       viewport: PHONE_NAME,
       rows: ['T87', 'ticket 830'],
     },
@@ -433,9 +433,8 @@ test.describe('phone', () => {
           await expect(row!).not.toHaveAttribute('data-status', /^(finished|finished_with_errors|stopped)$/);
           const fact = row!.locator('[data-touch-fact]');
           if (cut) {
-            await expect(fact).toBeVisible();
-            await expect(fact).toHaveCSS('display', 'block');
-            await expect(fact).toHaveText(/ · \d/); // "<name> · [<tool> · ]<time>"
+            await expect(row!.locator('.transcript-list-fact').first()).toBeVisible();
+            await expect(row!.locator('.transcript-list-fact').first()).toHaveText(/^\d/); // "<time>[ · <n> steps]"
           } else {
             await expect(fact).toHaveCount(0);
           }

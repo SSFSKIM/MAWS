@@ -64,7 +64,6 @@
   {
     "at": "2026-10-01T09:21:28.568Z",
     "autoDenied": 0,
-    "caption": "Ran a command (1 failed)",
     "cause": "message",
     "counts": {
       "added": 0,
@@ -78,6 +77,16 @@
     "id": "divider:turn:0e8c4bbd-6918-48ae-920f-13160299782d",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [
+        {
+          "cell": "cell:toolu_019hqrGKb63xtMsjPwxFE7F6",
+          "reason": "Command was aborted before completion",
+          "words": "sleeping then printing 1 failed"
+        }
+      ],
+      "pulls": []
+    },
     "parts": [
       "ran a command (1 failed)"
     ],

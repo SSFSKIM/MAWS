@@ -35,9 +35,17 @@
     "at": "2026-10-14T08:54:03.367Z",
     "id": "subagent:a36a6515462b8275c",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Call maws ask tool",
     "status": "finished",
+    "statuses": {
+      "a36a6515462b8275c": "finished"
+    },
+    "told": {
+      "a36a6515462b8275c": {
+        "ms": 16667,
+        "said": "DONE"
+      }
+    },
     "turnId": "turn:d42da5b4-ee9a-41fc-847e-e4a84522832e"
   },
   {
@@ -55,7 +63,6 @@
   {
     "at": "2026-10-14T08:53:55.467Z",
     "autoDenied": 0,
-    "caption": "Ran an agent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -68,6 +75,10 @@
     "id": "divider:turn:d42da5b4-ee9a-41fc-847e-e4a84522832e",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent"
     ],
@@ -148,9 +159,17 @@
     "at": "2026-10-14T08:54:33.246Z",
     "id": "subagent:a074eb64fc2b83f49",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Call maws ask tool",
     "status": "finished",
+    "statuses": {
+      "a074eb64fc2b83f49": "finished"
+    },
+    "told": {
+      "a074eb64fc2b83f49": {
+        "ms": 4729,
+        "said": "DONE"
+      }
+    },
     "turnId": "turn:64cdb020-07d8-400e-b936-da6ed2cf4c4a"
   },
   {
@@ -168,7 +187,6 @@
   {
     "at": "2026-10-14T08:54:20.623Z",
     "autoDenied": 0,
-    "caption": "Ran an agent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -181,6 +199,10 @@
     "id": "divider:turn:64cdb020-07d8-400e-b936-da6ed2cf4c4a",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent"
     ],
@@ -223,7 +245,6 @@
   {
     "at": "2026-10-14T08:54:38.025Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -236,6 +257,10 @@
     "id": "divider:turn:ereplay:journal:205:1",
     "kind": "divider",
     "origin": "engine",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-10-14T08:54:38.025Z",
     "state": "stopped",

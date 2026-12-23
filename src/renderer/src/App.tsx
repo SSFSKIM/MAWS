@@ -16,6 +16,7 @@ import { connectSheets } from './stores/sheet'; // the question sheet's C3 M2
 import { connectTaskBoard } from './stores/task-board'; // the Task Board's B3 M2
 import { openTaskBoard } from './main/task-board'; // the Task Board's B3 M3
 import { windowBoardTasks } from './task-board-app/session-tasks';
+import { connectLanded } from './known/landed-feed';
 import { linkBoardTasks } from './transcript/view/markdown/task-mentions';
 import { connectRemoteLaneA } from './lane-a/remote-connect'; // P5 O9 M9
 import { connectRemoteLaneB } from './lane-b/remote-connect'; // P5 O7 M2
@@ -58,6 +59,7 @@ import { adoptTerminals, terminalTool } from './tools/terminal';
 import { ComposerAppKeys, connectComposer, connectInlineEdit, WidgetDialogHost } from './composer';
 import { connectRequestCard } from './request-card';
 import { connectStatusLine } from './statusline';
+import { newSessionOn, openKnownSession } from './known';
 import { DEFAULT_ACTIONS, registerTranscriptActions } from './transcript';
 import { setHostActions, turnFileLinks } from './transcript/view/context'; // P3-F wave S (F14 review 2); UX wave U6b-4b
 // C7 end
@@ -292,6 +294,7 @@ export function App() {
   useEffect(() => registerPeersTool(), []); // Peers M2 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §6): after Agents
   useEffect(() => connectThreadStanding(), []); // Peers M3 (§9): the command client asks where a thread Peers showed stands before starting it
   useEffect(() => registerTranscriptActions(agentTranscriptActions), []);
+  useEffect(() => registerTranscriptActions({ known: { open: openKnownSession, newSessionOn } }), []); // the sessions and machines a row names
   useEffect(() => connectAgentWorkEvents(), []);
   useEffect(() => {
     if (import.meta.env.DEV) window.__maws_agents = agentsDevSurface();
@@ -334,6 +337,7 @@ export function App() {
     registerPanelTool(askSheetTool);
   }, []);
   useEffect(() => connectAsks(), []);
+  useEffect(() => connectLanded(), []); // tool rows: how a pull request or a task a row names stands now
   // The question sheet's C3 M4: the side sheet beside it, registered once and never unregistered (C8a's rule above), and
   // the one way a person's act shows it (a row's Open, a line of the "Waiting for you" card, a notice, a sidebar row that waits)
   useEffect(() => {

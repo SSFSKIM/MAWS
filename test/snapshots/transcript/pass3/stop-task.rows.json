@@ -52,6 +52,9 @@
     "id": "cell:toolu_01ADVdMxLsbLibjw1MgLepqS",
     "kind": "cell",
     "label": "Ran `sleep 120 && echo DONE > bg.txt` in 2s",
+    "outcome": {
+      "ended": "stopped"
+    },
     "paths": [],
     "runExpanded": true,
     "startedAt": "2026-09-29T15:33:47.595Z",
@@ -75,7 +78,6 @@
   {
     "at": "2026-09-29T15:33:45.840Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -88,6 +90,10 @@
     "id": "divider:turn:3b554458-484d-4333-bae1-a226650ae08b",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],
@@ -170,9 +176,17 @@
     "at": "2026-09-29T15:33:57.727Z",
     "id": "subagent:ac2bd8a00d8e492f4",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Sleep 90 seconds · stopped",
     "status": "stopped",
+    "statuses": {
+      "ac2bd8a00d8e492f4": "stopped"
+    },
+    "told": {
+      "ac2bd8a00d8e492f4": {
+        "ms": null,
+        "said": null
+      }
+    },
     "turnId": "turn:e4fd229a-e799-4d3d-88cb-7ffe1dfd542f"
   },
   {
@@ -190,7 +204,6 @@
   {
     "at": "2026-09-29T15:33:55.852Z",
     "autoDenied": 0,
-    "caption": "Ran an agent (1 stopped)",
     "counts": {
       "added": 0,
       "removed": 0
@@ -203,6 +216,10 @@
     "id": "divider:turn:e4fd229a-e799-4d3d-88cb-7ffe1dfd542f",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent (1 stopped)"
     ],
@@ -284,9 +301,17 @@
     "at": "2026-09-29T15:34:12.284Z",
     "id": "subagent:wkmzd07jp",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "One slow agent · stopped",
     "status": "stopped",
+    "statuses": {
+      "wkmzd07jp": "stopped"
+    },
+    "told": {
+      "wkmzd07jp": {
+        "ms": null,
+        "said": null
+      }
+    },
     "turnId": "turn:1b21fa19-adda-4fd4-9a79-e6cd27f88468"
   },
   {
@@ -304,7 +329,6 @@
   {
     "at": "2026-09-29T15:34:09.904Z",
     "autoDenied": 0,
-    "caption": "Ran an agent (1 stopped)",
     "counts": {
       "added": 0,
       "removed": 0
@@ -317,6 +341,10 @@
     "id": "divider:turn:1b21fa19-adda-4fd4-9a79-e6cd27f88468",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent (1 stopped)"
     ],

@@ -211,11 +211,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "skills",
     "id": "group:cell:toolu_01GkV4kpFesa5bppWSWaHvUa",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Looked up the schedules"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "loaded 1 tool"
+      }
+    ],
     "state": "completed",
-    "summary": "Loaded 1 tool, used CronList",
+    "summary": "Looked up the schedules, loaded 1 tool",
     "turnId": "turn:7a30e587-493f-47fc-a592-2397d7fe9938"
   },
   {
@@ -233,7 +248,6 @@
   {
     "at": "2026-10-06T11:16:56.038Z",
     "autoDenied": 0,
-    "caption": "Loaded 1 tool, used CronList",
     "counts": {
       "added": 0,
       "removed": 0
@@ -246,9 +260,13 @@
     "id": "divider:turn:7a30e587-493f-47fc-a592-2397d7fe9938",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "loaded 1 tool",
-      "used CronList"
+      "looked up the schedules"
     ],
     "startedAt": "2026-10-06T11:16:56.059Z",
     "state": "completed",

@@ -101,11 +101,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_01Eu21W4avHdQXawFme4uM4y",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Created granted.txt file"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "created granted.txt file again"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 2 commands",
+    "summary": "Created granted.txt file, created granted.txt file again",
     "turnId": "turn:97f0bde7-943e-49c3-9f54-571410819204"
   },
   {
@@ -123,7 +138,6 @@
   {
     "at": "2026-09-28T10:06:54.639Z",
     "autoDenied": 0,
-    "caption": "Ran 2 commands",
     "counts": {
       "added": 0,
       "removed": 0
@@ -136,6 +150,10 @@
     "id": "divider:turn:97f0bde7-943e-49c3-9f54-571410819204",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 2 commands"
     ],

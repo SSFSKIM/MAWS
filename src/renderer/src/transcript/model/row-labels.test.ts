@@ -194,11 +194,12 @@ describe('twelve edits of one document (acceptance 10)', () => {
     return b;
   };
 
-  it('are one run whose caption counts them as one part, with the failures marked', () => {
+  it('are one run said once, and the two that failed are marked, not on its line, since the same edit went through after them', () => {
     const [run] = groupsOf(twelve());
     expect(run.cells).toHaveLength(12);
-    expect(run.summary).toBe('Edited ‹Q3 memo› 12 times (2 failed)');
-    expect(dividersOf(twelve()).at(-1)?.caption).toBe('Edited ‹Q3 memo› 12 times (2 failed)');
+    expect(run.summary).toBe('Edited ‹Q3 memo› · 12 steps');
+    expect(run.cells.flatMap((cell, i) => (cell.repaired === true ? [i] : []))).toEqual([3, 8]);
+    expect(dividersOf(twelve()).at(-1)).toMatchObject({ parts: ['edited ‹Q3 memo› 12 times (2 failed)'], outcome: { failed: [] } });
   });
 
   it('opened, each row names the document by its title, and a failed row carries the first line of its error', () => {
@@ -210,7 +211,7 @@ describe('twelve edits of one document (acceptance 10)', () => {
   });
 });
 
-describe('a failed call carries the first line of its error', () => {
+describe('a failed call carries the line of its error that says why', () => {
   const failed = (name: string, input: Record<string, unknown>, content: string) => {
     const b = builder();
     b.turn('u1');
@@ -221,8 +222,9 @@ describe('a failed call carries the first line of its error', () => {
   };
 
   it.each([
-    ['a shell call', 'Bash', { command: 'make build' }, 'Exit code 2\nmake: no rule to make target', 'Exit code 2'],
-    ['a read, the engine’s refusal tags stripped', 'Read', { file_path: 'src/missing.ts' }, '<tool_use_error>File does not exist.</tool_use_error>', 'File does not exist.'],
+    ['a shell call, never its exit code where a line says why', 'Bash', { command: 'make build' }, 'Exit code 2\nmake: Cannot find a rule for the target', 'make: Cannot find a rule for the target'],
+    ['a shell call whose lines give no reason', 'Bash', { command: 'make build' }, 'Exit code 2\nrow 1 of 40\nrow 2 of 40', 'ended with code 2'],
+    ['a read, the engine’s refusal tags stripped', 'Read', { file_path: 'src/missing.ts' }, '<tool_use_error>File does not exist.</tool_use_error>', 'File does not exist'],
     ['an MCP call, blank lines skipped', 'mcp__docs__search', { query: 'tokens' }, '\n\n  rate limited  \ntry again later', 'rate limited'],
     ['a shell call the engine aborted, its tags stripped', 'Bash', { command: 'sleep 60' }, '<error>Command was aborted before completion</error>', 'Command was aborted before completion'],
     ['an artifact call, the host’s own tool name stripped', MAWS('artifact_export'), { artifact: 'q3-memo', format: 'pdf' }, 'artifact_export: the exporter is not available', 'the exporter is not available'],

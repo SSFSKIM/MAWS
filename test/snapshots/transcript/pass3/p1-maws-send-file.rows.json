@@ -170,9 +170,32 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "skills",
     "id": "group:cell:toolu_016SPZGMptYwjDFRxxrnhdA6",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "verb",
+        "text": "Created"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "target",
+        "text": "hello.txt"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "loaded 1 tool"
+      }
+    ],
     "state": "completed",
     "summary": "Created hello.txt, loaded 1 tool",
     "turnId": "turn:77b1efd4-ce84-4368-b4ec-767350ff2d60"
@@ -209,7 +232,6 @@
   {
     "at": "2026-10-06T06:35:09.786Z",
     "autoDenied": 0,
-    "caption": "Created hello.txt, loaded 1 tool",
     "counts": {
       "added": 1,
       "removed": 0
@@ -230,6 +252,10 @@
     "id": "divider:turn:77b1efd4-ce84-4368-b4ec-767350ff2d60",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "created hello.txt",
       "loaded 1 tool"

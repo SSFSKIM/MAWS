@@ -34,7 +34,6 @@
   {
     "at": "2026-10-01T12:00:00.010Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -47,6 +46,10 @@
     "id": "divider:turn:u-think-1",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-10-01T12:00:00.000Z",
     "state": "working",

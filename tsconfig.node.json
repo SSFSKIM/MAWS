@@ -82,6 +82,7 @@
     // applyEvents, rowsOf) and journalToEvents; the project is composite (tsconfig.base.json), which refuses a file the
     // include does not list
     "src/renderer/src/transcript/model/*.ts",
+    "src/renderer/src/transcript/model/sminos/*.ts",
     "src/renderer/src/transcript/dev/journal.ts",
     // C8a end
     // C8b start: test/support/agents-fixtures.test.ts checks the derived fixtures' tails through the agent tools' pure

@@ -123,17 +123,31 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_group_1",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Ran"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "code",
+        "text": "pnpm test anchoring"
+      }
+    ],
     "state": "active",
-    "summary": "Ran a command",
+    "summary": "Ran pnpm test anchoring",
     "turnId": "turn:u-think-2"
   },
   {
     "at": "2026-10-01T12:00:00.010Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -146,6 +160,10 @@
     "id": "divider:turn:u-think-2",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-10-01T12:00:00.000Z",
     "state": "working",

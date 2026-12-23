@@ -133,7 +133,6 @@
   {
     "at": "2026-10-06T11:56:42.160Z",
     "autoDenied": 0,
-    "caption": "Loaded 1 tool, used maws · red_square",
     "counts": {
       "added": 0,
       "removed": 0
@@ -146,6 +145,10 @@
     "id": "divider:turn:2ee07738-6363-49fe-a568-a7bf009a883a",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "loaded 1 tool",
       "used maws · red_square"

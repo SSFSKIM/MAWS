@@ -221,7 +221,6 @@
   {
     "at": "2026-10-06T06:35:20.207Z",
     "autoDenied": 0,
-    "caption": "Loaded 1 tool",
     "counts": {
       "added": 0,
       "removed": 0
@@ -234,6 +233,10 @@
     "id": "divider:turn:6ba4fc44-c08d-4db3-97ae-16e0152d9ba9",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "loaded 1 tool"
     ],

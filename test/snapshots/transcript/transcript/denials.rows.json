@@ -182,7 +182,6 @@
   {
     "at": "2026-09-28T10:40:00.045Z",
     "autoDenied": 2,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -195,6 +194,10 @@
     "id": "divider:turn:u-denials-002",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-09-28T10:40:00.100Z",
     "state": "completed",
@@ -314,7 +317,6 @@
   {
     "at": "2026-09-28T10:40:03.759Z",
     "autoDenied": 0,
-    "caption": "Ran a command (1 stopped)",
     "counts": {
       "added": 0,
       "removed": 0
@@ -327,6 +329,10 @@
     "id": "divider:turn:u-denials-059",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command (1 stopped)"
     ],
@@ -525,11 +531,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_synth_deny_6",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Stopped: Deploy to production"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "stopped: Verify the deploy"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 2 commands (2 stopped)",
+    "summary": "Stopped: Deploy to production, stopped: Verify the deploy",
     "turnId": "turn:u-denials-077"
   },
   {
@@ -547,7 +568,6 @@
   {
     "at": "2026-09-28T10:40:04.040Z",
     "autoDenied": 0,
-    "caption": "Ran 2 commands (2 stopped)",
     "counts": {
       "added": 0,
       "removed": 0
@@ -560,6 +580,10 @@
     "id": "divider:turn:u-denials-077",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 2 commands (2 stopped)"
     ],

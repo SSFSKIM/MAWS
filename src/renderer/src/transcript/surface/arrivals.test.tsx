@@ -34,16 +34,16 @@ const engine = { type: 'engine', ref: 0 };
 const answer = (props: unknown, tree: unknown = engine) => ({ tree, props, rewritten: false, hooked: true });
 const of = <K extends Row['kind']>(rows: Row[], kind: K) => rows.find((row): row is Extract<Row, { kind: K }> => row.kind === kind)!;
 
-const INBOX = 'Another Claude session sent a message:\n<cross-session-message from-name="docs">\nthe index is stale\n</cross-session-message>';
+const inboxOf = (text: string) => `Another Claude session sent a message:\n<cross-session-message from-name="docs">\n${text}\n</cross-session-message>`;
 const TASK = '<task-notification>\n<task-id>bt1</task-id>\n<tool-use-id>tu-bt1</tool-use-id>\n<status>failed</status>\n<summary>Background command "count files" failed with exit code 1</summary>\n</task-notification>';
 const taskEnd: ArrivalEntry = { class: 'task', taskId: 'bt1', toolUseId: 'tu-bt1', runId: 'run-1', outcome: 'failed', summary: 'Background command "count files" failed with exit code 1', durationMs: null, outputFile: null, detail: null };
 
 // A peer's message the engine's inbox delivered, in a turn it opened (left running, so its line is in the rows).
-function inbound() {
+function inbound(text = 'the index is stale') {
   const b = builder();
   b.emit('turn.started', { userMessageUuid: null, origin: 'peer' });
-  b.emit('user.message', { messageUuid: uuid('p1'), content: INBOX, isReplay: true, isSynthetic: true, origin: 'peer', bash: null });
-  b.emit('peer.message', { messageUuid: uuid('p1'), from: 'uds:/tmp/socks/docs.sock', fromSession: null, fromName: 'docs', fromMode: null, fromPlugin: null, hopChain: [], text: 'the index is stale', midTurn: false, lineage: 'peer', replyable: true });
+  b.emit('user.message', { messageUuid: uuid('p1'), content: inboxOf(text), isReplay: true, isSynthetic: true, origin: 'peer', bash: null });
+  b.emit('peer.message', { messageUuid: uuid('p1'), from: 'uds:/tmp/socks/docs.sock', fromSession: null, fromName: 'docs', fromMode: null, fromPlugin: null, hopChain: [], text, midTurn: false, lineage: 'peer', replyable: true });
   return b;
 }
 // A task's end in the turn the engine opened for it: from the replayed frame, or (content '') told while idle.
@@ -53,6 +53,8 @@ function taskTurn(content: string) {
   b.emit('user.message', { messageUuid: uuid('n1'), content, isReplay: true, isSynthetic: true, origin: 'task-notification', bash: null, arrival: [taskEnd] });
   return b;
 }
+// A message's line: whom it is from, and its words (Tool rows, binding 4)
+const message = (container: HTMLElement) => [container.querySelector('.transcript-peer-who')?.textContent, container.querySelector('.transcript-peer-body')?.textContent];
 const line = (container: HTMLElement) => container.querySelector('.transcript-line-text')?.textContent;
 // The native drawing is concealed (inert, out of the accessibility tree) when a mod's drawing replaces it.
 const concealed = (container: HTMLElement, selector: string) => container.querySelector(selector)?.closest('[inert]') !== null;
@@ -67,7 +69,7 @@ describe('the arrival rows with a mods surface attached', () => {
     expect(asks('UserMessage')).toHaveLength(1);
     expect(asks('UserMessage')[0]).toMatchObject({ instanceId: 'p1', props: { text: 'the index is stale', origin: { kind: 'peer' }, isExpanded: false, from: { name: 'docs' } } });
     await act(() => fake.reply('session.ui.render', given ?? answer(asks('UserMessage')[0]!.props)));
-    expect(line(view.container)).toBe('@docs: the index is stale');
+    expect(message(view.container)).toEqual(['docs', 'the index is stale']);
     expect(concealed(view.container, '.transcript-peer')).toBe(false);
   });
 
@@ -79,11 +81,11 @@ describe('the arrival rows with a mods surface attached', () => {
     expect(concealed(view.container, '.transcript-peer')).toBe(true);
   });
 
-  it('opening the line asks again with the message expanded', async () => {
-    const store = await mounted(inbound());
+  it('opening the message asks again with it expanded', async () => {
+    const store = await mounted(inbound('the index is stale\nrebuild it\nthen say so'));
     renderRow(of(store.rows(), 'agent_message'), { storeKey: store.key });
     await act(() => fake.reply('session.ui.render', answer(asks('UserMessage')[0]!.props)));
-    fireEvent.click(screen.getByRole('button', { name: /^Message from @docs/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show the whole message' }));
     expect(asks('UserMessage')).toHaveLength(2);
     expect(asks('UserMessage')[1]?.props).toMatchObject({ isExpanded: true });
   });
@@ -128,7 +130,7 @@ describe('the arrival rows with a mods surface attached', () => {
     expect(useTranscriptStore.getState().entries[store.key]!.state.ui.revealed).toBe(row.id);
     const view = renderRow(of(store.rows(), 'agent_message'), { storeKey: store.key });
     expect(asks('UserMessage')).toHaveLength(0);
-    expect(line(view.container)).toBe('@docs: the index is stale');
+    expect(message(view.container)).toEqual(['docs', 'the index is stale']);
   });
 });
 

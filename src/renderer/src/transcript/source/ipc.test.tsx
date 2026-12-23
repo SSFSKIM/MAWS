@@ -1967,7 +1967,7 @@ describe('child source provenance', () => {
     useTranscriptStore.getState().detach(CHILD_KEY);
   });
 
-  it('the parent’s finish event settles the child’s divider: its duration and what it did, through the reset to disk as before', async () => {
+  it('the parent’s finish event settles the child’s divider: its duration, through the reset to disk as before', async () => {
     const { parent, child } = live();
     const disk = onDisk(child);
     const fake = fakeClient();
@@ -1994,7 +1994,7 @@ describe('child source provenance', () => {
         <RowView row={divider()} />
       </TranscriptProvider>,
     );
-    expect(view.container.querySelector('button[aria-expanded]')?.textContent).toMatch(/^\d+s · /); // the word cut (T1): settled, not Working
+    expect(view.container.querySelector('button[aria-expanded]')?.textContent).toMatch(/^\d+s$/); // settled, not Working; what it did its rows say
     view.unmount();
     store.detach(CHILD_KEY);
   });

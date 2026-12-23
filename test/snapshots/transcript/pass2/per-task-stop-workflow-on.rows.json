@@ -36,9 +36,17 @@
     "at": "2026-09-28T10:04:36.990Z",
     "id": "subagent:wf0ru4om3",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "One slow agent",
     "status": "finished",
+    "statuses": {
+      "wf0ru4om3": "finished"
+    },
+    "told": {
+      "wf0ru4om3": {
+        "ms": null,
+        "said": null
+      }
+    },
     "turnId": "turn:69cb2b41-4f82-4845-95a0-9a4235cf57fe"
   },
   {
@@ -90,7 +98,6 @@
   {
     "at": "2026-09-28T10:04:32.984Z",
     "autoDenied": 0,
-    "caption": "Ran an agent, ran a command (1 stopped)",
     "counts": {
       "added": 0,
       "removed": 0
@@ -103,6 +110,10 @@
     "id": "divider:turn:69cb2b41-4f82-4845-95a0-9a4235cf57fe",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent",
       "ran a command (1 stopped)"

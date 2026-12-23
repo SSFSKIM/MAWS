@@ -55,9 +55,22 @@
     "at": "2026-09-28T09:22:09.325Z",
     "id": "subagent:ad286defbc77bc090",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Read and report one.txt content and Read and report two.txt content",
     "status": "finished",
+    "statuses": {
+      "ad286defbc77bc090": "finished",
+      "ae75ba6ce5d866acc": "finished"
+    },
+    "told": {
+      "ad286defbc77bc090": {
+        "ms": 2788,
+        "said": "ONE"
+      },
+      "ae75ba6ce5d866acc": {
+        "ms": 2693,
+        "said": "TWO"
+      }
+    },
     "turnId": "turn:78bf314c-d854-4662-b810-fede10ae5be3"
   },
   {
@@ -86,7 +99,6 @@
   {
     "at": "2026-09-28T09:22:05.261Z",
     "autoDenied": 0,
-    "caption": "Ran 2 agents",
     "counts": {
       "added": 0,
       "removed": 0
@@ -99,6 +111,10 @@
     "id": "divider:turn:78bf314c-d854-4662-b810-fede10ae5be3",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 2 agents"
     ],
@@ -164,7 +180,6 @@
   {
     "at": "2026-09-28T09:22:12.445Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -177,6 +192,10 @@
     "id": "divider:turn:ereplay:journal:355:1",
     "kind": "divider",
     "origin": "engine",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-09-28T09:22:12.445Z",
     "state": "completed",
@@ -240,7 +259,6 @@
   {
     "at": "2026-09-28T09:22:13.829Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -253,6 +271,10 @@
     "id": "divider:turn:ereplay:journal:425:1",
     "kind": "divider",
     "origin": "engine",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-09-28T09:22:13.829Z",
     "state": "completed",

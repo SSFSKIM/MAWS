@@ -316,7 +316,7 @@ describe('TranscriptSlot', () => {
       act(() => useTranscriptStore.getState().expandAll(key));
       return useTranscriptStore.getState().rows(key).find((row) => row.kind === 'agent_message')?.text;
     };
-    expect(sent()).toBe('@a912e224: ready?'); // no graph yet; UX wave U3 (O-12): the message line's words
+    expect(sent()).toBe('a912e224: ready?'); // no graph yet; UX wave U3 (O-12): the message line's words
     put(graph());
     expect(sent()).toBe('Survey src: ready?');
     const lookup = useTranscriptStore.getState().entries[key]!.state.agents;

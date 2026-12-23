@@ -75,7 +75,6 @@
   {
     "at": "2026-11-20T10:00:00.800Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -88,6 +87,10 @@
     "id": "divider:turn:u-find-1",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],
@@ -227,18 +230,114 @@
         "status": "done",
         "toolName": "Read",
         "toolUseId": "toolu_find_read"
+      },
+      {
+        "agent": null,
+        "background": false,
+        "category": "files",
+        "classification": {
+          "category": "files",
+          "denial": null,
+          "groupable": true,
+          "humanDecision": false,
+          "safeguard": "not_evaluated",
+          "startsGroup": false,
+          "subagentLifecycle": null
+        },
+        "detail": {
+          "added": 1,
+          "change": "update",
+          "filePath": "notes/sluice.md",
+          "hunks": [],
+          "kind": "edit",
+          "removed": 1
+        },
+        "endedAt": "2026-11-20T10:00:06.500Z",
+        "expanded": true,
+        "id": "cell:toolu_find_sluice",
+        "label": "Edited notes/sluice.md +1 −1",
+        "paths": [
+          "notes/sluice.md"
+        ],
+        "startedAt": "2026-11-20T10:00:06.500Z",
+        "status": "done",
+        "toolName": "Edit",
+        "toolUseId": "toolu_find_sluice"
+      },
+      {
+        "agent": null,
+        "background": false,
+        "category": "commands",
+        "classification": {
+          "category": "commands",
+          "denial": null,
+          "groupable": true,
+          "humanDecision": false,
+          "safeguard": "not_evaluated",
+          "startsGroup": false,
+          "subagentLifecycle": null
+        },
+        "detail": {
+          "backgroundTaskId": null,
+          "command": "npm test",
+          "cwd": null,
+          "description": "Test the gauges",
+          "exitCode": 0,
+          "interrupted": false,
+          "kind": "shell",
+          "spill": null,
+          "stderr": "",
+          "stdout": "all steady",
+          "truncated": null
+        },
+        "endedAt": "2026-11-20T10:00:06.650Z",
+        "expanded": true,
+        "id": "cell:toolu_find_gauge",
+        "label": "Ran `npm test` in 0s",
+        "paths": [],
+        "startedAt": "2026-11-20T10:00:06.650Z",
+        "status": "done",
+        "toolName": "Bash",
+        "toolUseId": "toolu_find_gauge"
       }
     ],
     "counts": {
-      "added": 0,
-      "removed": 0
+      "added": 1,
+      "removed": 1
     },
     "expanded": true,
-    "icon": "exploration",
+    "facts": [
+      {
+        "text": "4 steps"
+      }
+    ],
+    "icon": "files",
     "id": "group:cell:toolu_find_flume",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "verb",
+        "text": "Edited"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "target",
+        "text": "sluice.md"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "tested the gauges"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran a command, read bank.md",
+    "summary": "Edited sluice.md, tested the gauges · 4 steps",
     "turnId": "turn:u-find-2"
   },
   {
@@ -256,31 +355,43 @@
   {
     "at": "2026-11-20T10:00:03.600Z",
     "autoDenied": 0,
-    "caption": "Ran a command, read bank.md",
     "counts": {
-      "added": 0,
-      "removed": 0
+      "added": 1,
+      "removed": 1
     },
     "denied": 0,
     "endedAt": "2026-11-20T10:00:07.200Z",
     "expanded": true,
-    "files": [],
+    "files": [
+      {
+        "added": 1,
+        "cellId": "cell:toolu_find_sluice",
+        "change": "update",
+        "path": "notes/sluice.md",
+        "removed": 1
+      }
+    ],
     "firstDeniedCell": null,
     "id": "divider:turn:u-find-2",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
-      "ran a command",
-      "read bank.md"
+      "edited a file",
+      "ran 2 commands",
+      "read a file"
     ],
     "startedAt": "2026-11-20T10:00:03.200Z",
     "state": "completed",
     "summary": {
       "autoDenied": 0,
       "byCategory": {
-        "commands": 1,
+        "commands": 2,
         "exploration": 1,
-        "files": 0,
+        "files": 1,
         "mcp": 0,
         "other": 0,
         "skills": 0,
@@ -293,11 +404,11 @@
       "model": "claude-test",
       "safeguard": {
         "flagged": 0,
-        "notEvaluated": 2,
+        "notEvaluated": 4,
         "reviewed": 0
       },
       "terminalReason": "completed",
-      "toolCalls": 2,
+      "toolCalls": 4,
       "usage": {
         "cacheCreationInputTokens": 0,
         "cacheReadInputTokens": 0,
@@ -306,7 +417,7 @@
         "thinkingTokens": null
       }
     },
-    "toolCalls": 2,
+    "toolCalls": 4,
     "turnId": "turn:u-find-2"
   },
   {
@@ -428,7 +539,6 @@
   {
     "at": "2026-11-20T10:00:11.200Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -441,6 +551,10 @@
     "id": "divider:turn:u-find-5",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-11-20T10:00:10.800Z",
     "state": "completed",
@@ -662,11 +776,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_find_drift",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Measured the drift of every reference gauge across the northern survey array and logged it beside the hazel quarry"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "listed the logs"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 2 commands",
+    "summary": "Measured the drift of every reference gauge across the northern survey array and logged it beside the hazel quarry, listed the logs",
     "turnId": "turn:u-find-9"
   },
   {
@@ -684,7 +813,6 @@
   {
     "at": "2026-11-20T10:00:18.800Z",
     "autoDenied": 0,
-    "caption": "Ran 2 commands",
     "counts": {
       "added": 0,
       "removed": 0
@@ -697,6 +825,10 @@
     "id": "divider:turn:u-find-9",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 2 commands"
     ],

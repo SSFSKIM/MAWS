@@ -75,7 +75,6 @@
   {
     "at": "2026-09-30T09:17:20.604Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -88,6 +87,10 @@
     "id": "divider:turn:c6da1325-8858-4a30-a6bb-01567d82918f",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],

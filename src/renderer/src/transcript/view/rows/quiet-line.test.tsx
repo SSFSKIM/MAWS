@@ -1,5 +1,5 @@
 // Board ticket 852: the bordered tool card retired. Every call that stands alone is the quiet line a run uses, with what
-// the card showed at rest under it, indented, and no box: a failed call (its error mark and its error's first line), a
+// the card showed at rest under it, indented, and no box: a failed call (why, in red), a
 // denied one (its mark in the error tint, the turn line's jump target, which takes focus), a cua_repl `js` call (its
 // browser activity indented under it), an image result (its thumbnail under the line), the one call of a completed run
 // (its run's line), and a running call (the running ring in the mark's place). Which calls stand alone is unchanged.
@@ -89,15 +89,16 @@ function everyCase(report = false) {
 }
 
 describe('each case of the table, as a line', () => {
-  it('failed: its error mark and its error’s first line on the line, no box; the whole error once it opens', async () => {
+  it('failed: what was tried, then why in red, no box; the whole error once it opens', async () => {
     const store = await opened(everyCase());
     const row = cellRow(store.rows(), 'fail');
     const view = renderRow(row, { storeKey: store.key });
     const cell = view.container.querySelector<HTMLElement>('[data-cell-id]')!;
     expect(cell.hasAttribute('data-standalone')).toBe(true);
-    expect(cell.dataset.status).toBe('error');
-    expect(style.textContent).toContain(".transcript-cell[data-status=\"error\"] > .transcript-cell-line::before { content: '✕'; color: var(--danger); }"); // its mark, in the error tint
-    expect(cell.querySelector('.transcript-cell-reason')?.textContent).toBe('cat: notes/missing.txt: No such file or directory');
+    expect([cell.dataset.status, cell.hasAttribute('data-failed')]).toEqual(['error', true]);
+    expect(cell.querySelector('.transcript-cell-label')?.textContent).toMatch(/^Run cat notes\/missing\.txt cat: notes\/missing\.txt: No such file or directory$/);
+    expect(cell.querySelector('.transcript-reason')?.textContent).toBe('cat: notes/missing.txt: No such file or directory');
+    expect(style.textContent).toContain('.transcript-reason { color: var(--danger); }'); // its red words are its mark
     expect(boxed(view.container)).toEqual([]);
     fireEvent.click(cell.querySelector('.transcript-cell-line')!);
     view.rerenderRow(cellRow(store.rows(), 'fail'));
@@ -128,17 +129,18 @@ describe('each case of the table, as a line', () => {
     expect(indent(alone.container)).toBe('0px'); // a row at its own time stands at the margin
   });
 
-  // The pair review of 2026-11-24: with no box whose corner held it, Raw opens the opened result's first row, under the
-  // label, instead of floating at the column's far edge.
-  it('cua_repl js opened: Raw at the start of its result, under the label', async () => {
+  // Tool rows (binding 7): opened, what it was given as fields, under the label; its data as sent one press further
+  it('cua_repl js opened: its fields under the label, and the raw data only when asked for', async () => {
     const store = await opened(everyCase());
     const view = renderRow(cellRow(store.rows(), 'js'), { storeKey: store.key });
     fireEvent.click(view.container.querySelector('.transcript-cell-line')!);
     view.rerenderRow(cellRow(store.rows(), 'js'));
-    const heading = view.container.querySelector<HTMLElement>('.transcript-mcp > .transcript-detail-heading')!;
-    expect(heading.querySelector('button')?.textContent).toBe('Raw');
-    expect(getComputedStyle(heading).justifyContent).toBe('flex-start');
-    expect(getComputedStyle(heading.closest('.transcript-cell-detail')!).marginLeft).toBe('19px');
+    const detail = view.container.querySelector<HTMLElement>('.transcript-cell-detail')!;
+    expect([...detail.querySelectorAll('.transcript-field')].map((field) => [...field.children].map((part) => part.textContent))).toEqual([['Code', "await page.goto('http://127.0.0.1:17391/')"]]);
+    expect(getComputedStyle(detail).marginLeft).toBe('19px');
+    expect(detail.textContent).not.toContain('"code"');
+    fireEvent.click(screen.getByRole('button', { name: 'Raw data' }));
+    expect(detail.textContent).toContain('"code"');
   });
 
   it('an image result: its thumbnail under the line at rest, gone while the line is open', async () => {
@@ -154,8 +156,8 @@ describe('each case of the table, as a line', () => {
     expect(view.container.querySelector('.transcript-cell-detail img.transcript-detail-image')).not.toBeNull();
   });
 
-  // The owner's call of 2026-11-24: a run of one reads its call's description (the run's words only where it has none,
-  // work.test.tsx's "Ran a command"), and one press opens it straight onto the command and its result, with no block.
+  // The owner's call of 2026-11-24: a run of one reads its call's description (its command where it has none,
+  // work.test.tsx's "Ran git status…"), and one press opens it straight onto the command and its result, with no block.
   it('a run of one: a run’s line reading its call’s description, one press opening onto its command and result', async () => {
     const store = await opened(everyCase());
     const row = cellRow(store.rows(), 'one');
@@ -438,7 +440,7 @@ describe('the last fix round', () => {
   });
 
   // (2) Decision 21: a foreground call left alone while its turn runs, held by a permission request that names no call of
-  // the turn, is not running: its line reads its run's words with no running ring, as its run's line did. A call in the
+  // the turn, is not running: its line reads what it is to do with no running ring, as its run's line did. A call in the
   // background (it has its result and still runs) is not held.
   it('a lone call held by a permission for no call of its turn reads as held, not running', async () => {
     const b = builder('2026-11-20T10:00:00.000Z');
@@ -455,7 +457,7 @@ describe('the last fix round', () => {
     act(() => useAttention.setState({ bySession: new Map([[session, [terminal]]]) }));
     try {
       const held = draw();
-      expect([held.hasAttribute('data-held'), held.querySelector('button')?.textContent]).toEqual([true, 'Ran a command']); // its run's words, as its run's line read them
+      expect([held.hasAttribute('data-held'), held.querySelector('button')?.textContent]).toEqual([true, 'Run make']); // what it is to do: neither running nor done
       expect(style.textContent).toContain('.transcript-cell[data-held] > .transcript-cell-line::before { content: \'\'; border: 0;'); // no ring in its slot
     } finally {
       act(() => useAttention.setState({ bySession: new Map() }));

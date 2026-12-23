@@ -82,7 +82,6 @@
   {
     "at": "2026-09-29T01:26:29.572Z",
     "autoDenied": 0,
-    "caption": "Created notes.txt",
     "counts": {
       "added": 1,
       "removed": 0
@@ -103,6 +102,10 @@
     "id": "divider:turn:f64e9148-f98a-4092-b4d7-178a326216ae",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "created notes.txt"
     ],
@@ -232,7 +235,6 @@
   {
     "at": "2026-09-29T01:26:35.093Z",
     "autoDenied": 0,
-    "caption": "Edited notes.txt",
     "counts": {
       "added": 1,
       "removed": 1
@@ -253,6 +255,10 @@
     "id": "divider:turn:2af844ef-3dd0-4830-abe3-1f2a0e6baf36",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "edited notes.txt"
     ],

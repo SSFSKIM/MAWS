@@ -107,7 +107,7 @@ describe('where an arrival’s row sits (decision 5)', () => {
     const list = expanded(b.events);
     expect(kinds(list)).toEqual(['notice', 'divider', 'agent_message', 'divider', 'notice', 'user', 'cell', 'divider']);
     expect(divider(list, 0).opener).toEqual({ class: 'wake', line: NOTICE.wake });
-    expect(divider(list, 1).opener).toEqual({ class: 'peer', line: '@docs: hello from the docs session' });
+    expect(divider(list, 1).opener).toEqual({ class: 'peer', line: 'docs: hello from the docs session' });
     expect(divider(list, 2).opener).toBeUndefined(); // the person's own turn
   });
 
@@ -199,7 +199,7 @@ describe('what stays through a fold (Interfaces D)', () => {
     expect(of(shown(expanded(b.events)), 'notice').map((row) => row.class)).toEqual(['answer']);
     const line = divider(folded);
     expect(line.opener?.class).toBe('answer');
-    expect(dividerCopy({ ...line, durationMs: line.summary.durationMs ?? 0 })).toMatch(/^\d+s · /);
+    expect(dividerCopy({ ...line, durationMs: line.summary.durationMs ?? 0 })).toMatch(/^\d+s$/);
   });
 
   it('leaves a subagent’s started and finished rows as they were (l2-transcript-14)', () => {
@@ -584,20 +584,20 @@ describe('a peer’s message whose body opens with a receipt’s marker', () => 
     b.end([], { origin: 'peer' });
     const list = expanded(b.events);
     expect(kinds(list)).toEqual(['agent_message', 'divider']);
-    expect(of(list, 'agent_message')[0]).toMatchObject({ text: '@docs: the index is stale', peer: { body: 'the index is stale', sender: { owners: ['ana@example.com'] } } });
+    expect(of(list, 'agent_message')[0]).toMatchObject({ text: 'docs: the index is stale', peer: { body: 'the index is stale', sender: { owners: ['ana@example.com'] } } });
   });
 });
 
 describe('the words of the lines (Interfaces D)', () => {
-  it('a peer’s message: Message from @name, its preview without a leading @address token, which the body keeps', () => {
+  it('a peer’s message: its sender’s name, its preview without a leading @address token, which the body keeps', () => {
     const b = builder();
     peerTurn(b, '@notes-main can you rerun the build?\nthanks');
     const [row] = of(expanded(b.events), 'agent_message');
-    expect(row!.text).toBe('@docs: can you rerun the build?');
+    expect(row!.text).toBe('docs: can you rerun the build?');
     expect(row!.peer).toMatchObject({ preview: 'can you rerun the build?', body: '@notes-main can you rerun the build?\nthanks' });
   });
 
-  it('a hand-back: Report from the agent and the report’s first line; sends: Sent to @peer, Sent to the agent', () => {
+  it('a hand-back: Report from the agent and the report’s first line; sends: the recipient’s name, a session or an agent', () => {
     const b = builder();
     b.turn('u1');
     b.toolUse('ag1', 'Agent', { description: 'Survey notes', subagent_type: 'general-purpose', prompt: 'go' });
@@ -614,7 +614,7 @@ describe('the words of the lines (Interfaces D)', () => {
     // its whole text as `body` even when its line holds all of it
     expect(of(expanded(b.events), 'agent_message').map((row) => [row.text, row.body ?? row.report ?? row.peer?.body ?? null])).toEqual([
       ['Survey notes: look at the index first', 'look at the index first\nthen the notes'],
-      ['@docs: done here', 'done here'],
+      ['docs: done here', 'done here'],
       ['Report from Survey notes: Found three notes.', 'Found three notes.\nTwo are stale.'],
       ['Survey notes: one more thing', 'one more thing'],
     ]);

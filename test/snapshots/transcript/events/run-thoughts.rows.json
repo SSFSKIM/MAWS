@@ -254,6 +254,9 @@
         "expanded": true,
         "id": "cell:toolu_rt_grep",
         "label": "Searched for `\\.field\\b` in /tmp/maws-synth-run-thoughts/src",
+        "outcome": {
+          "none": "no matches"
+        },
         "paths": [],
         "startedAt": "2026-10-02T09:00:33.110Z",
         "status": "done",
@@ -295,11 +298,38 @@
       "removed": 1
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "4 steps"
+      }
+    ],
     "icon": "files",
     "id": "group:cell:toolu_rt_read",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "verb",
+        "text": "Edited"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "target",
+        "text": "parser.ts"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "ran the parser tests"
+      }
+    ],
     "state": "completed",
-    "summary": "Read and edited parser.ts, ran a command, searched code",
+    "summary": "Edited parser.ts, ran the parser tests · 4 steps",
     "turnId": "turn:u-rt-1"
   },
   {
@@ -317,7 +347,6 @@
   {
     "at": "2026-10-02T09:00:00.010Z",
     "autoDenied": 0,
-    "caption": "Read and edited parser.ts, ran a command, searched code",
     "counts": {
       "added": 2,
       "removed": 1
@@ -338,6 +367,10 @@
     "id": "divider:turn:u-rt-1",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "read and edited parser.ts",
       "ran a command",

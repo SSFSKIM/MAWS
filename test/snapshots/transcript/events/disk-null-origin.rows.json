@@ -46,9 +46,17 @@
     "at": "2026-09-27T09:00:03.000Z",
     "id": "subagent:toolu_disk_agent",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Read and report one.txt content",
-    "status": "started",
+    "status": "finished",
+    "statuses": {
+      "toolu_disk_agent": "finished"
+    },
+    "told": {
+      "toolu_disk_agent": {
+        "ms": null,
+        "said": "ONE"
+      }
+    },
     "turnId": "turn:u-disk-1"
   },
   {
@@ -66,7 +74,6 @@
   {
     "at": "2026-09-27T09:00:00.000Z",
     "autoDenied": 0,
-    "caption": "Ran an agent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -79,6 +86,10 @@
     "id": "divider:turn:u-disk-1",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent"
     ],

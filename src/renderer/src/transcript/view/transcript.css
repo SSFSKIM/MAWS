@@ -402,6 +402,10 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-divider[data-state="working"] .transcript-turn-caption { color: var(--fg); }
 .transcript-divider[data-state="failed"] .transcript-turn-caption { color: var(--danger); }
 .transcript-divider[data-state="stopped"] .transcript-turn-caption { color: var(--warning); }
+.transcript-divider-pull { flex: none; border-radius: var(--radius-sm); color: inherit; }
+.transcript-divider-pull:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.transcript-divider-failure { max-width: 100%; border-radius: var(--radius-sm); color: var(--danger); text-align: left; overflow-wrap: anywhere; }
+.transcript-divider-failure:hover { text-decoration: underline; text-underline-offset: 2px; }
 .transcript-divider-count { flex: none; color: var(--danger); text-decoration: underline; text-underline-offset: 2px; }
 .transcript-review, .transcript-divider-summary {
   display: inline-flex;
@@ -592,6 +596,9 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-run-line:is(:hover, [aria-expanded="true"]) { color: var(--fg); }
 .transcript-run-line[aria-expanded="true"] { font-weight: 500; }
 .transcript-run-label { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* A standing failure's reason gives way after the words before it (spec 2026-12-23, binding 3): it is why the line is red */
+.transcript-run-label:has(+ .transcript-reason) { flex-shrink: 4; }
+.transcript-run-label.transcript-reason:hover { text-decoration: underline; text-underline-offset: 2px; }
 .transcript-run-line > .transcript-counts { flex: none; }
 .transcript-run-line > .transcript-chevron { opacity: 0.75; }
 .transcript-run-line:hover > .transcript-chevron, .transcript-run-line:focus-visible > .transcript-chevron, .transcript-run-line[aria-expanded="true"] > .transcript-chevron { opacity: 1; }
@@ -637,8 +644,21 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
   overflow-wrap: anywhere;
 }
 .transcript-blocked-line { margin: 0; color: var(--fg-muted); }
-/* UX wave U2 (decision 13): a failed call's reason, muted after its label and cut by the label's own ellipsis. */
-.transcript-cell-reason { margin-left: 3px; color: var(--fg-faint); }
+/* The parts of a line (Told.tsx): why it failed, a name, where a tool is from, and the facts after the words. */
+.transcript-reason { color: var(--danger); }
+.transcript-name { color: var(--fg); font-weight: 500; }
+.transcript-faint { color: var(--fg-faint); }
+.transcript-fact { flex: none; color: var(--fg-faint); font-size: var(--text-ui-sm); font-variant-numeric: tabular-nums; }
+.transcript-fact[data-tone="good"] { color: var(--success); }
+.transcript-fact[data-tone="bad"] { color: var(--danger); }
+/* A line's mark hangs in the glyph slot left of its text, as a status mark does (board ticket 852): in the 16 px that are
+   the column's whole padding where it is narrow */
+.transcript-gutter { display: inline-flex; flex: none; width: 12px; margin: 0 -2px 0 -16px; color: var(--fg-muted); }
+.transcript-cell-line:has(> .transcript-gutter)::before, .transcript-run-line:has(> .transcript-gutter)::before { content: none; }
+/* In an opened run the facts stand in one column at the line's end */
+.transcript-tool-block .transcript-cell-label { flex: 0 1 auto; }
+.transcript-tool-block .transcript-cell-label + :is(.transcript-counts, .transcript-fact) { margin-left: auto; }
+.transcript-tool-block .transcript-cell-line:has(> :is(.transcript-counts, .transcript-fact)) > .transcript-chevron { margin-left: 0; }
 .transcript-file-verb { color: var(--fg-muted); }
 .transcript-file-target { color: var(--fg); }
 /* The status mark is drawn here, so the line's text is its label alone. Board ticket 852: every tool line, a call's and a
@@ -664,7 +684,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-cell[data-status="running"] > .transcript-cell-line::before, .transcript-run-line[data-line="running"]::before { margin: 0 -2px 0 -13px; } /* the 9 px ring at the slot's right edge */
 /* a held call (decision 21) is not running: an empty slot where its ring would be */
 .transcript-cell[data-held] > .transcript-cell-line::before { content: ''; border: 0; border-radius: 0; animation: none; width: 12px; height: auto; margin: 0 -2px 0 -16px; }
-.transcript-cell[data-status="error"] > .transcript-cell-line::before { content: '✕'; color: var(--danger); }
+.transcript-tool-block .transcript-cell[data-failed] > .transcript-cell-line::before { content: '✕'; color: var(--danger); } /* a lone line's red words say it */
 .transcript-cell[data-status="denied"] > .transcript-cell-line::before { content: '⊘'; }
 .transcript-cell[data-status="stopped"] > .transcript-cell-line::before { content: '■'; font-size: 0.7em; }
 .transcript-cell[data-status="denied"] > .transcript-cell-line { color: var(--danger); }
@@ -686,14 +706,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-cell[data-standalone] > .transcript-cell-line > .transcript-chevron { margin-left: 0; }
 .transcript-cell-thumb { display: block; max-width: min(240px, calc(100% - 19px)); max-height: 96px; margin: 2px 0 2px 19px; border: 1px solid var(--border); border-radius: var(--radius-sm); object-fit: contain; }
 .transcript-cell-detail { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 8px 19px; font-size: var(--text-ui-sm); }
-.transcript-detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--fg-muted); }
-.transcript-mcp > .transcript-detail-heading { justify-content: flex-end; } /* the word cut (T31): Raw alone, where it stood */
 /* board ticket 852: under a lone line, with no box whose corner held it, Raw opens the result's first row, under the label */
-:is(.transcript-cell[data-standalone], .transcript-cell[data-run-of-one]) .transcript-mcp > .transcript-detail-heading { justify-content: flex-start; }
-:is(.transcript-cell[data-standalone], .transcript-cell[data-run-of-one]) .transcript-mcp > .transcript-detail-heading button { margin-left: -6px; }
-.transcript-detail-heading button { padding: 2px 6px; border-radius: var(--radius-sm); color: var(--fg-muted); }
-.transcript-detail-heading button[aria-pressed="true"] { background: var(--bg-active); color: var(--fg); }
-.transcript-detail-label { color: var(--fg-muted); }
 .transcript-detail-note { margin: 0; color: var(--fg-muted); }
 .transcript-detail-image { max-width: 100%; max-height: 240px; border-radius: var(--radius-sm); border: 1px solid var(--border); object-fit: contain; }
 .transcript-safeguard { color: var(--fg-muted); }
@@ -725,6 +738,10 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-shell button:hover { color: var(--fg); background: var(--bg-hover); }
 .transcript-shell-meta { padding: 6px 11px 0; color: var(--fg-muted); overflow-wrap: anywhere; }
 .transcript-shell .transcript-output { margin-top: 6px; padding: 5px 11px 18px; border: none; border-radius: 0; background: none; }
+.transcript-shell .transcript-output { max-height: min(60vh, 560px); }
+.transcript-shell .transcript-output[data-tail] { padding-bottom: 6px; }
+.transcript-shell-exit { flex: none; margin-left: auto; color: var(--danger); font-size: var(--text-ui-sm); line-height: 1.9; }
+.transcript-shell > .transcript-shell-lines { margin: 0 5px 4px; }
 .transcript-output-faded { mask-image: linear-gradient(to bottom, var(--fg) calc(100% - 18px), transparent); }
 .transcript-shell-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 11px; border-top: 1px solid var(--border); color: var(--fg-muted); }
 /* The word cut (T18): the copy glyph; beside the command and over the output's corner it shows while its part is
@@ -777,22 +794,14 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-receipt-state[data-error] { color: var(--danger); }
 
 /* Subagent and agent-message rows */
-.transcript-subagent { padding: 4px 0 8px; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.5; }
-.transcript-subagent-line { display: flex; align-items: baseline; gap: 8px; text-align: left; }
-/* The word cut (T86, T87): the running ring before the glyphs while an agent works; the words take the keyboard for
-   what waits on them where nothing opens an agent */
-.transcript-subagent-ring { flex: none; align-self: center; }
-.transcript-subagent-sentence[tabindex] { border-radius: var(--radius-sm); outline-color: var(--accent); }
-.transcript-subagent-sentence[tabindex]:focus-visible { outline-width: 2px; outline-style: solid; outline-offset: 2px; }
-button.transcript-subagent-line:hover { color: var(--fg); }
-.transcript-subagent[data-status="finished_with_errors"] .transcript-subagent-line { color: var(--danger); }
-.transcript-glyphs { display: inline-flex; align-items: center; gap: 5px; color: var(--fg); font-size: calc(var(--text-ui) * 1.2); }
-.transcript-glyphs-more { display: inline-flex; align-items: center; gap: 5px; } /* board ticket 850: the glyphs `+N` reveals, one box for their motion */
-.transcript-glyph { border-radius: var(--radius-sm); }
-.transcript-glyph:hover { background: var(--bg-hover); }
-.transcript-glyph-overflow { color: var(--fg-muted); font-size: var(--text-ui-sm); }
-button.transcript-glyph-overflow { padding: 0 3px; border-radius: var(--radius-sm); }
-button.transcript-glyph-overflow:hover { color: var(--fg); background: var(--bg-hover); }
+.transcript-subagent { padding: 1px 0 6px; color: var(--fg-muted); font-size: var(--text-ui); }
+.transcript-subagent-one { display: flex; align-items: center; min-width: 0; }
+.transcript-subagent-one > .transcript-list-line { flex: 1; min-width: 0; margin: 0 -8px; }
+.transcript-subagent-one > .transcript-gutter { z-index: 1; margin-right: 4px; } /* this line has no gap to give back */
+.transcript-agent-mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 12px; color: var(--fg-muted); font-size: var(--text-ui-sm); }
+.transcript-agent-mark[data-status="finished"] { color: var(--success); }
+.transcript-agent-mark[data-status="finished_with_errors"] { color: var(--danger); }
+.transcript-subagent-ring { flex: none; }
 .transcript-lifecycle { display: flex; align-items: baseline; gap: 8px; padding: 4px 0 8px; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.5; overflow-wrap: anywhere; }
 .transcript-lifecycle .transcript-icon { align-self: center; }
 .transcript-lifecycle-wait { display: inline-flex; align-items: center; justify-content: center; } /* the glyph's place, the quiet spinner in it (the word cut, Acceptance 5) */
@@ -996,6 +1005,7 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-notice[data-outcome="failed"] .transcript-line-mark { color: var(--danger); }
 .transcript-notice[data-outcome="stopped"] .transcript-line-mark { color: var(--warning); }
 .transcript-notice-duration { color: var(--fg-faint); }
+.transcript-notice-detail > .transcript-peer-body { margin: 0 0 6px 24px; padding: 6px 10px; border-left: 2px solid var(--border); color: var(--fg); font-size: var(--text-ui); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
 .transcript-notice-detail > .transcript-quiet-button { margin: 0 0 6px 24px; }
 .transcript-consent { display: flex; min-width: 0; padding: 4px 0 8px; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.5; }
 .transcript-consent-subject { color: var(--fg); font-family: var(--font-mono); font-size: var(--text-code); }
@@ -1003,17 +1013,79 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-consent[data-dropped] { gap: 8px; }
 .transcript-consent .transcript-not-sent { flex: none; font-size: var(--text-ui-sm); }
 /* UX wave U3 end */
-.transcript-peer { padding-bottom: 4px; }
+.transcript-peer { padding: 1px 0 7px; }
+.transcript-peer-line-of { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 24px; color: var(--fg-muted); font-size: var(--text-ui); }
 .transcript-peer > .transcript-lifecycle { flex-wrap: wrap; padding-bottom: 4px; } /* the desk's agent runs (desk-web StreamView) */
-.transcript-peer-text { min-width: 0; }
-.transcript-peer-who { color: var(--fg); font-weight: 500; }
-.transcript-peer-state { flex: none; color: var(--fg-muted); font-size: var(--text-ui-sm); }
-.transcript-peer-state[data-result="failed"] { color: var(--danger); }
+.transcript-peer-text { min-width: 0; } /* the desk's agent runs */
+.transcript-peer-who { min-width: 0; color: var(--fg); overflow-wrap: anywhere; }
+.transcript-name-link { border-radius: var(--radius-sm); color: var(--fg); font-weight: 500; text-align: left; outline-color: var(--accent); }
+.transcript-name-link:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fg-faint); }
+.transcript-name-link:focus-visible { outline-width: 2px; outline-style: solid; outline-offset: 1px; }
+.transcript-peer-more { flex: none; border-radius: var(--radius-sm); color: var(--fg-muted); outline-color: var(--accent); }
+.transcript-peer-more:hover { color: var(--fg); }
+.transcript-peer-more:focus-visible { outline-width: 2px; outline-style: solid; }
+/* How a session stands now: a mark, then a word or what it does. On an older row that names it, only while pointed at */
+.transcript-standing { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; color: var(--fg-faint); font-size: var(--text-ui-sm); }
+.transcript-standing-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transcript-standing[data-on-pointing] { opacity: 0; }
+.transcript-peer:hover .transcript-standing, .transcript-peer:focus-within .transcript-standing, .transcript-cell-line:hover .transcript-standing, .transcript-cell-line:focus-visible .transcript-standing { opacity: 1; }
+/* The name of what a line's call left (a pull request, a task) is a press of its own; its button shows only to the keyboard */
+.transcript-name[data-opens]:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fg-faint); cursor: pointer; }
+.transcript-landed-open:not(:focus-visible) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (hover: none) { .transcript-standing[data-on-pointing] { opacity: 1; } }
+.transcript-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-faint); }
+.transcript-dot[data-state="working"] { background: var(--accent); }
+.transcript-dot[data-state="on"] { background: var(--success); }
+.transcript-dot[data-state="needs"] { border: 1.5px solid var(--warning); background: linear-gradient(90deg, var(--warning) 50%, transparent 50%); width: 9px; height: 9px; }
+.transcript-dot[data-state="bad"] { background: var(--danger); }
+.transcript-dot[data-state="off"] { background: none; box-shadow: inset 0 0 0 1.5px var(--fg-faint); }
+.transcript-dot[data-state="unknown"] { background: none; }
 .transcript-peer-toggle { margin-top: 0; font-size: var(--text-ui-sm); }
 /* Reply at the line's end on hover or focus, and while its composer is open (U3, O-12) */
 .transcript-peer-reply { flex: none; margin-top: 0; font-size: var(--text-ui-sm); } /* on pointing or focus: the word cut's rules below */
-.transcript-peer-error { margin: 0 0 4px 24px; color: var(--danger); font-size: var(--text-ui-sm); overflow-wrap: anywhere; white-space: pre-wrap; }
-.transcript-peer-body { margin: 0 0 6px 24px; padding: 6px 10px; border-left: 2px solid var(--border); color: var(--fg); font-size: var(--text-ui); line-height: 1.5; overflow-wrap: anywhere; white-space: pre-wrap; }
+.transcript-peer-error { margin: 0 0 2px; color: var(--danger); font-size: var(--text-ui-sm); overflow-wrap: anywhere; white-space: pre-wrap; }
+/* The message: its first two lines, pressed for the whole of it */
+.transcript-peer > .transcript-peer-body { display: -webkit-box; max-width: 700px; margin: 1px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--fg-muted); font-size: var(--text-ui); line-height: 1.55; overflow-wrap: anywhere; white-space: pre-line; }
+.transcript-peer[data-open] > .transcript-peer-body { display: block; color: var(--fg); white-space: pre-wrap; }
+.transcript-peer-parties { margin: 6px 0 2px; padding: 0; list-style: none; color: var(--fg-muted); font-size: var(--text-ui-sm); }
+.transcript-peer-parties > li { display: flex; align-items: baseline; gap: 8px; min-height: 22px; }
+.transcript-peer-got { flex: none; width: 12px; text-align: center; }
+.transcript-peer-parties > li[data-delivery="sent"] > .transcript-peer-got { color: var(--success); }
+.transcript-peer-parties > li[data-delivery="failed"] > :is(.transcript-peer-got, .transcript-peer-why) { color: var(--danger); }
+.transcript-peer-why { min-width: 0; overflow-wrap: anywhere; }
+/* A list a line opens to: sessions, agents, machines, pages */
+.transcript-list { max-width: 784px; margin: 2px -8px 4px; padding: 0; list-style: none; }
+.transcript-list-line { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 30px; padding: 2px 8px; border-radius: var(--radius-sm); color: var(--fg-muted); font-size: var(--text-ui-sm); }
+.transcript-list-line:hover, .transcript-list-line:focus-within { background: var(--bg-hover); }
+.transcript-list-line > .transcript-dot { margin: 0 2.5px; }
+.transcript-list-line > .transcript-dot[data-state="needs"] { margin: 0 1.5px; }
+.transcript-list-name { flex: 0 1 auto; max-width: 60%; min-width: 0; overflow: hidden; color: var(--fg); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.transcript-list-name > .transcript-name-link { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.transcript-list-says { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transcript-list-fact { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; color: var(--fg-faint); font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+/* What a line can be asked stands in its fact's place while it is pointed at, and stays in the Tab order */
+.transcript-list-acts { display: flex; flex: none; gap: 6px; width: 0; overflow: hidden; opacity: 0; }
+.transcript-list-line:is(:hover, :focus-within) > .transcript-list-acts, li[data-messaging] .transcript-list-acts { width: auto; overflow: visible; opacity: 1; }
+.transcript-list-line:is(:hover, :focus-within):has(> .transcript-list-acts) > .transcript-list-fact { display: none; }
+@media (hover: none) { .transcript-list-acts { width: auto; overflow: visible; opacity: 1; } }
+.transcript-list-act { padding: 1px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-raised); color: var(--fg); font-size: var(--text-ui-sm); white-space: nowrap; outline-color: var(--accent); }
+.transcript-list-act:hover { background: var(--bg-active); }
+.transcript-list-act:focus-visible { outline-width: 2px; outline-style: solid; }
+.transcript-list-foot { margin: 0; padding: 2px 0; color: var(--fg-faint); font-size: var(--text-ui-sm); overflow-wrap: anywhere; white-space: pre-line; }
+button.transcript-list-foot { border-radius: var(--radius-sm); outline-color: var(--accent); }
+button.transcript-list-foot:hover { color: var(--fg); }
+button.transcript-list-foot:focus-visible { outline-width: 2px; outline-style: solid; }
+/* Pictures side by side */
+.transcript-film { display: flex; gap: 8px; margin: 3px 0 6px; overflow: hidden; }
+.transcript-film[data-large] { overflow-x: auto; }
+.transcript-film > img { flex: none; max-width: 150px; height: 92px; border: 1px solid var(--border); border-radius: var(--radius-sm); object-fit: cover; object-position: top; }
+.transcript-film[data-large] > img { max-width: 480px; height: 260px; object-fit: contain; }
+/* A tool's own fields */
+.transcript-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1px 16px; margin: 0 0 6px; font-size: var(--text-ui-sm); line-height: 1.6; }
+.transcript-field { display: contents; }
+.transcript-field > dt { max-width: 14em; overflow: hidden; color: var(--fg-faint); text-overflow: ellipsis; white-space: nowrap; }
+.transcript-field > dd { max-height: 144px; margin: 0; overflow: auto; color: var(--fg); overflow-wrap: anywhere; }
+.transcript-field > dd[data-lines] { white-space: pre-wrap; }
 .transcript-peer-composer { display: flex; flex-direction: column; gap: 6px; max-width: min(560px, 100%); margin: 2px 0 10px 24px; padding: 10px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--bg-raised); }
 .transcript-peer-line { margin: 0; color: var(--fg-muted); font-size: var(--text-ui-sm); overflow-wrap: anywhere; }
 .transcript-peer-line[data-failed] { color: var(--danger); }

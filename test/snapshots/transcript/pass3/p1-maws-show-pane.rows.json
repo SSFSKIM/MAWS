@@ -217,7 +217,6 @@
   {
     "at": "2026-10-06T06:35:48.334Z",
     "autoDenied": 0,
-    "caption": "Loaded 1 tool, opened Terminal, +2 (2 failed)",
     "counts": {
       "added": 0,
       "removed": 0
@@ -227,10 +226,24 @@
     "expanded": true,
     "files": [],
     "firstDeniedCell": null,
-    "fold": 2,
     "id": "divider:turn:2c7ef609-c2de-423f-a626-bc9ab37d3f8d",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [
+        {
+          "cell": "cell:toolu_011tjVkjRYe5y6qM6vAeY94r",
+          "reason": null,
+          "words": "could not open pane: the deliverable pane is no…"
+        },
+        {
+          "cell": "cell:toolu_016gNabPoB6kAGY4a5JKfoT7",
+          "reason": null,
+          "words": "could not open pane: unknown pane \"nope\"; known…"
+        }
+      ],
+      "pulls": []
+    },
     "parts": [
       "loaded 1 tool",
       "opened Terminal",

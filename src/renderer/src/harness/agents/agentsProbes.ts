@@ -281,9 +281,9 @@ function peerRowOf(el: HTMLElement): PeerRowView | null {
       who: text(who),
       owners: owners ? text(owners) : null,
       address: message.dataset.address ?? null, // board ticket 815: the address is the line's tip, no longer a title
-      preview: text(message.querySelector('[data-part="preview"]')), // UX wave U3: the preview on the message line
-      result: state?.dataset.result ?? null,
-      resultText: error ? text(error) : (state?.getAttribute('title') ?? null),
+      preview: text(message.querySelector('.transcript-peer-body')), // its words, cut to two lines by the styles alone
+      result: state?.dataset.result ?? null, // null for a message that was sent: the line says only what went otherwise
+      resultText: error ? text(error) : state ? describedBy(state) : null, // a lone failure's reason stands under the line
       reply: buttonNamed(message, peerMessageCopy.reply) !== null,
       line: line ? text(line) : null,
       why: line ? describedBy(line) : null, // the word cut (T79): the line's tooltip, its description at all times
@@ -508,8 +508,12 @@ async function clickTranscriptSubagent(n: number): Promise<void> {
   // areas: expanded, then waited for.
   await until(() => columnHandle.current !== null, 'the column’s transcript to mount');
   useTranscriptStore.getState().expandAll(columnSource(session).key!);
-  const controls = () => [...(column()?.querySelectorAll('button.transcript-subagent-line, button.transcript-glyph') ?? [])];
-  await until(() => controls().length >= n, `transcript agent control ${n}`);
+  // an agent opens by its name; several that have all ended are a closed list, opened first (it is its own disclosure)
+  const controls = () => [...(column()?.querySelectorAll('.transcript-subagent button.transcript-name-link') ?? [])];
+  await until(() => {
+    for (const list of column()?.querySelectorAll<HTMLElement>('.transcript-subagent > .transcript-run-line[aria-expanded="false"]') ?? []) list.click();
+    return controls().length >= n;
+  }, `transcript agent control ${n}`);
   click(controls()[n - 1], `transcript agent control ${n}`);
 }
 
