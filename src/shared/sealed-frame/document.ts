@@ -19,6 +19,8 @@
 // it when that has passed; out of view Chromium runs no ResizeObserver, and the frame's place kept that first measure
 // (16 px for the 0) for as long as it stayed there. So a frame not laid out posts a height of 0, which says only that
 // it runs, and measures again by itself until it is; once the observer has run (`seen`) a 0 is its height, posted as 1.
+// The width is read from the element: a block's own scripts share the page's names, and a chart's top-level
+// `const innerWidth` would stand in for the window's.
 
 export const FRAME_VARS = ['--fg', '--fg-muted', '--bg', '--bg-raised', '--border', '--accent'] as const;
 export type FrameVar = (typeof FRAME_VARS)[number];
@@ -46,14 +48,14 @@ const script = (n: number) => `(() => {
   let again;
   const report = () => {
     clearTimeout(again);
-    const height = innerWidth === 0 ? 0 : Math.max(seen ? 1 : 0, Math.ceil(document.documentElement.getBoundingClientRect().height));
+    const height = document.documentElement.clientWidth === 0 ? 0 : Math.max(seen ? 1 : 0, Math.ceil(document.documentElement.getBoundingClientRect().height));
     if (height === 0) again = setTimeout(report, (wait = Math.min(wait * 2, 1000)));
     if (height === last) return;
     last = height;
     post({ height });
   };
   new ResizeObserver(() => {
-    seen = innerWidth > 0;
+    seen = document.documentElement.clientWidth > 0;
     report();
   }).observe(document.documentElement);
   addEventListener('load', report);

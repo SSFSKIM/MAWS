@@ -74,7 +74,6 @@ describe('the frame’s own script (Y30)', () => {
     const document = sealedDocument('', THEME, 3);
     const script = document.slice(document.indexOf('<script>') + '<script>'.length, document.indexOf('</script>'));
     const frame = { width: 0, height: 0, posts: [] as unknown[], load: () => {}, observed: () => {} };
-    const window = { get innerWidth() { return frame.width; } };
     const parent = { postMessage: (data: unknown) => void frame.posts.push(data) };
     const observer = class {
       constructor(callback: () => void) {
@@ -83,8 +82,8 @@ describe('the frame’s own script (Y30)', () => {
       observe() {}
     };
     const listen = (name: string, heard: () => void) => void (name === 'load' && (frame.load = heard));
-    const element = { documentElement: { getBoundingClientRect: () => ({ height: frame.height }) } };
-    new Function('scope', 'parent', 'document', 'ResizeObserver', 'addEventListener', `with (scope) { ${script} }`)(window, parent, element, observer, listen);
+    const element = { documentElement: { get clientWidth() { return frame.width; }, getBoundingClientRect: () => ({ height: frame.height }) } };
+    new Function('parent', 'document', 'ResizeObserver', 'addEventListener', script)(parent, element, observer, listen);
     return frame;
   }
   const heights = (frame: { posts: unknown[] }) => frame.posts.map((data) => readHeight(data, 3));
