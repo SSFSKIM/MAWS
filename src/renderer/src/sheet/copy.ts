@@ -111,6 +111,7 @@ export const SHEET_WORDS = {
     thisMac: 'this Mac', // own (S15): the Mac's name where a store's sheet is given no machine
     copyFrom: (mac: string, age: string) => `${mac} · copy from ${age} ago`, // KS3, ux-wave's answer 5 to Fleet Web
     copyJustNow: (mac: string) => `${mac} · copy from just now`, // own (KS3): a copy listed within the minute
+    offline: (mac: string, age: string | null | undefined) => `${mac} is offline${age === undefined ? '' : ` · as of ${age === null ? 'just now' : `${age} ago`}`}`, // H8, the board's words: where the surface knows it; undefined: since when is not known
     noCopy: (mac: string) => `${mac} · no copy yet`, // own (KS3): the hub holds no list of the Mac's sheets
     waitingFor: (mac: string) => `Sent · waiting for ${mac}`, // KS11: the owner's F4
     handedTo: (mac: string) => `Sent · ${mac} has it`, // own (KS11; ux-wave): an answer its Mac has taken and not answered; proposed to the owner in place of F4's words there

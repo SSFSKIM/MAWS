@@ -38,9 +38,9 @@ async function until<T>(read: () => T | null | undefined | false, what: string):
 }
 
 function standInHub() {
-  const hub = { read: questionRead(S, { open: ['q1', 'q2'] }) as StoreRead | null, press: null as { key: string; fate: PressFate } | null, uploads: [] as string[], down: false, loses: false, hint: () => {} };
+  const hub = { read: questionRead(S, { open: ['q1', 'q2'] }) as StoreRead | null, press: null as { key: string; fate: PressFate; lines?: unknown[] } | null, uploads: [] as string[], down: false, loses: false, hint: () => {} };
   const answer = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'x-desk-build': 't', 'content-type': 'application/json' } });
-  const view = () => ({ fate: hub.press!.fate, kind: 'question', record: S, recorded: AT });
+  const view = () => ({ fate: hub.press!.fate, kind: 'question', record: S, recorded: AT, ...(hub.press!.lines !== undefined && hub.press!.fate.state !== 'answered' && { lines: hub.press!.lines }) });
   const fetch = (async (url: string, init?: RequestInit) => {
     if (hub.down) throw new Error('no route to the hub');
     const path = new URL(url).pathname.replace('/api/store/machines', '').replace(`/${STUDIO}/`, '');
@@ -165,6 +165,23 @@ describe('a Send to another Mac’s sheet', () => {
     answers(appended(verdict('q1', 'stale', { revision: 1, current: 2 })));
     await until(() => store.acts().length === 0, 'the Send settled');
     expect(store.held().untold).toEqual([]);
+  });
+
+  it('taken back on another device goes silently; one made on another device and taken back here gives its words here, and is not this device’s to follow', async () => {
+    const { store, hub, answers } = await start();
+    await store.press(send(line('q1')));
+    answers({ end: 'cancelled' });
+    await until(() => store.acts().length === 0, 'the Send forgotten');
+    expect(store.held().untold).toEqual([]);
+
+    hub.press = { key: 'press-of-the-phone', fate: { key: 'press-of-the-phone', state: 'waiting' }, lines: [line('q2')] };
+    hub.hint();
+    await until(() => store.held().machines[0]!.kinds[0]!.presses.some((p) => p.key === 'press-of-the-phone' && p.lines !== null), 'the phone’s Send');
+    const cancelling = store.cancel(STUDIO, 'press-of-the-phone');
+    expect(store.acts()).toEqual([]);
+    expect(store.held().machines[0]!.kinds[0]!.presses.find((p) => p.key === 'press-of-the-phone')).not.toHaveProperty('mine');
+    await cancelling;
+    expect(await until(() => store.held().untold.length > 0 && store.held().untold, 'the words')).toMatchObject([{ title: 'Header q2', lines: [{ id: 'q2', text: 'my words' }], fate: { end: 'cancelled' } }]);
   });
 
   it('taken back, gives its words to a window that may not hold them; a take back or a dismissal taken back is forgotten', async () => {

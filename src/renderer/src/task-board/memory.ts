@@ -433,11 +433,14 @@ export function fold(memory: BoardMemory, mark: string, at: string, press: Store
   const text = line !== null && 'text' in line ? line.text : '';
   const back = text !== '' && kept.note === '' && kept.pending === null && kept.queued === null;
   const cancelled = 'end' in standing && standing.end === 'cancelled';
-  const day = (cancelled || standing.state === 'lost') && line?.act === 'defer' && line.until !== null ? line.until : null;
-  const given = back || day !== null ? withTask(memory, at, { ...(back && { note: text }), ...(day !== null && { day }) }) : memory;
+  const noted = back ? withTask(memory, at, { note: text }) : memory;
+  const given = line !== null && (cancelled || standing.state === 'lost') ? dayBack(noted, at, line) : noted;
   const next = verdict === null ? given : seconded(given, at, verdict);
   return marked(cancelled && (back || text === '') ? 'closed' : 'folded', next);
 }
+
+/** The day of a deferral that was not made, back in the menu's date field; of any other line, nothing. */
+export const dayBack = (memory: BoardMemory, at: string, line: BoardActLine): BoardMemory => (line.act === 'defer' && line.until !== null ? withTask(memory, at, { day: line.until }) : memory);
 
 /** Takes out again what a `fold` gave the task `at` (`before` and `after`: the memory around it), where another window of
  *  the surface had given it first; what the person has changed since stays. */

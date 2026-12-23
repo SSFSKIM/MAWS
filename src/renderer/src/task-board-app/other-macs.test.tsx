@@ -323,6 +323,24 @@ describe('6: how a press reads, and what it counts (section 4)', () => {
     expect((screen.getByLabelText('The day it comes back') as HTMLInputElement).value).toBe('2099-12-07');
   });
 
+  it.each([['on its card', true], ['its card left meanwhile', false]])('a Defer main refuses at once, %s, keeps its note and gives its day back', async (_where, stays) => {
+    await opened(heldOf([mini({ set: 12 })], { [MINI]: [readOf(APPROVE, 12), readOf(RENEW, 12)] }), { at: { task: 't7', machine: MINI } });
+    act(() => void fireEvent.change(field(), { target: { value: 'after the release' } }));
+    fireEvent.keyDown(press('Defer'), { key: 'Enter' });
+    act(() => fireEvent.click(screen.getByRole('menuitem', { name: 'Pick a date…' })));
+    const date = screen.getByLabelText('The day it comes back');
+    act(() => void fireEvent.change(date, { target: { value: '2099-12-07' } }));
+    act(() => fireEvent.click(within(date.closest<HTMLElement>('[role="menu"]')!).getByRole('button', { name: 'Defer' })));
+    expect(fake.invoked('org.store.press')).toMatchObject([{ lines: [{ act: 'defer', until: '2099-12-07' }] }]);
+    if (!stays) chooseMini('t5');
+    await answer('org.store.press', { sent: 'no', message: 'too many waiting', press: PRESS });
+    if (!stays) chooseMini();
+    expect(field().value).toBe('after the release');
+    fireEvent.keyDown(press('Defer'), { key: 'Enter' });
+    act(() => fireEvent.click(screen.getByRole('menuitem', { name: 'Pick a date…' })));
+    expect((screen.getByLabelText('The day it comes back') as HTMLInputElement).value).toBe('2099-12-07');
+  });
+
   it('an act main refuses at once keeps the note, says main’s words, and is told where it names a press', async () => {
     await opened(both(), { at: { task: 't7', machine: MINI } });
     act(() => void fireEvent.change(field(), { target: { value: 'Reads well.' } }));
