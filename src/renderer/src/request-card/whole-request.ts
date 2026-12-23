@@ -17,9 +17,8 @@ export const WHOLE_LINES = 8;
 const WHY_LENGTH = 240;
 const COLUMNS = 36; // the characters of a line in the narrowest sidebar, so the count is never too low
 
-// Characters that draw nothing, change the direction of the text or break its line without saying so
-// eslint-disable-next-line no-control-regex -- the control characters are what it looks for
-const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\uffff\u{e0000}-\u{e0fff}]/u;
+// Characters that draw nothing, turn the text or break its line without saying so; a tab and a line break are drawn
+const UNSEEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 
 const PRIMARY = ['command', 'file_path', 'notebook_path', 'pattern', 'url', 'query', 'uri', 'path'];
 // what a command's call may carry that changes nothing of what runs: its own account, and how long it may take

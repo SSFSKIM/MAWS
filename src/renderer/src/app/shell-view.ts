@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { pageOpen, useLayout, type LayoutState } from '../stores/layout';
+import { currentSet, floatingPane } from '../stores/layout-model';
 import { chatId } from '../stores/spaces';
 import { useSessions, type SessionsState } from '../stores/sessions';
 import { surfaceSession, surfaceTabs } from '../panel/surface-model';
@@ -65,7 +66,8 @@ export function cardColumnNow(state: LayoutState, width: number, facts: CardFact
   const sessionTab = session !== null && facts.known;
   const geometry = shellGeometryOf(state, width);
   const room = width - geometry.sidebar;
-  const beside = { room, panel: geometry.panel, mainOnScreen: !geometry.mainHidden && !geometry.sheet };
+  const set = currentSet(state.main);
+  const beside = { room, panel: geometry.panel, panes: set.panes.length - (floatingPane(set) === null ? 0 : 1), mainOnScreen: !geometry.mainHidden && !geometry.sheet };
   const tabsInView = surfaceTabs(state, surfaceSession(state)).length;
   const place = cardsPlace({ speaks: sessionTab, tabsInView, collapsed: state.regions.panel.collapsed, ...beside, opened: facts.opened, folded: facts.folded });
   const placed = place === 'column' || place === 'over';

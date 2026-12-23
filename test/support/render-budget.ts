@@ -59,9 +59,10 @@ const OWN_ROW = "the appended session's own row only";
 // stays the count, and render-count.test.tsx counts each row apart and holds case C to that row alone.
 
 // The right sidebar (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md): its Now card counts the seconds of the
-// session in front while it works, whichever session a case streams; a leaf of its own, the one commit the cards add.
+// session in front while it works, whichever session a case streams; a leaf of its own, the one commit the cards add. Two
+// or three whole seconds pass in a case's window, by where it starts; the test holds each commit to one of them.
 const CLOCK = "the working session's clock only, once a second";
-const clock = (): Ceiling => ({ target: CLOCK, max: 2, since: 'b40b426fd' });
+const clock = (): Ceiling => ({ target: CLOCK, max: 3, since: 'b40b426fd' });
 
 export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>> = {
   A: { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7(132, STREAMING_ROW), composer: at(100, 0), channel: at(0, 0), cards: clock(), panel: m7(0, 0) },

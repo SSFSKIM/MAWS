@@ -40,7 +40,7 @@ export function shellGeometry(regions: LayoutRegions, width: number, hasSurface:
 // session is in view, or nothing asked for them in too little room.
 export const CARD_COLUMN_WIDTH = 296; // the cards' column, its padding and its edge
 export const CARD_COLUMN_ROOM = 960; // with no tab in view: the room right of the sidebar a chat and the column take
-export const CHAT_BESIDE_CARDS = 540; // with a tab in view: what the chat keeps when both stand beside it
+export const CHAT_BESIDE_CARDS = 540; // with a tab in view: what the chat keeps when both stand beside it, each pane of a split its own
 export type CardsPlace = 'column' | 'over' | 'line';
 export interface CardsFacts {
   speaks: boolean; // a session in view the cards can speak of
@@ -48,15 +48,16 @@ export interface CardsFacts {
   collapsed: boolean; // the person closed the right side
   room: number; // right of the sidebar
   panel: number; // the side column's own width
+  panes: number; // side by side in the main area
   mainOnScreen: boolean; // no sheet, maximized or floating side column over the chat
   opened: boolean; // the person opened the cards in too little room, with no tab in view
   folded: boolean; // the person put the cards away beside a tab: the line stands for them
 }
-export function cardsPlace({ speaks, tabsInView, collapsed, room, panel, mainOnScreen, opened, folded }: CardsFacts): CardsPlace | null {
+export function cardsPlace({ speaks, tabsInView, collapsed, room, panel, panes, mainOnScreen, opened, folded }: CardsFacts): CardsPlace | null {
   if (!speaks || collapsed) return null;
   if (tabsInView === 0) return room >= CARD_COLUMN_ROOM ? 'column' : opened ? 'over' : null;
-  return cardsFitBeside({ room, panel, mainOnScreen }) && !folded ? 'column' : 'line';
+  return cardsFitBeside({ room, panel, panes, mainOnScreen }) && !folded ? 'column' : 'line';
 }
 /** Whether a chat of its own width stands beside both an open tab and the cards. */
-export const cardsFitBeside = ({ room, panel, mainOnScreen }: Pick<CardsFacts, 'room' | 'panel' | 'mainOnScreen'>): boolean =>
-  mainOnScreen && room - panel - CARD_COLUMN_WIDTH >= CHAT_BESIDE_CARDS;
+export const cardsFitBeside = ({ room, panel, panes, mainOnScreen }: Pick<CardsFacts, 'room' | 'panel' | 'panes' | 'mainOnScreen'>): boolean =>
+  mainOnScreen && room - panel - CARD_COLUMN_WIDTH >= CHAT_BESIDE_CARDS * Math.max(1, panes);

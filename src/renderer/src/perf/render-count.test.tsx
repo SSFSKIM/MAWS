@@ -99,6 +99,12 @@ vi.mock('../panel/summary/Summary', async (original) => {
   const module = await original<typeof import('../panel/summary/Summary')>();
   return { ...module, FloatingSummary: profiled('cards', module.FloatingSummary) };
 });
+// each card's commits by its name, so the column's few can be held to the one leaf that may draw (the working clock)
+vi.mock('../panel/summary/CardBoundary', async (original) => {
+  const { profiledBy } = await import('../../../../test/support/render-count');
+  const module = await original<typeof import('../panel/summary/CardBoundary')>();
+  return { ...module, CardBoundary: profiledBy(module.CardBoundary, ({ name }) => `card ${name}`) };
+});
 vi.mock('../panel/PanelRegion', async (original) => {
   const { profiled } = await import('../../../../test/support/render-count');
   const module = await original<typeof import('../panel/PanelRegion')>();
@@ -156,6 +162,7 @@ interface CaseRun {
   attributed: AttributedCommit[]; // the window's commits, each with its step and the rows it drew
   ticks: string[]; // the window's steps in which the clock crossed a whole second, in order
   returned: ReturnPhases | null; // the commits of the return from covered or hidden, by phase
+  drew: string[]; // on that return, each commit that drew a card: its phase and the cards
   caughtUp: string[]; // what the return left behind, for covered or hidden
   invalid: string[];
 }
@@ -175,9 +182,11 @@ async function advance(ms: number): Promise<void> {
       await realTurn();
     });
 }
-async function returnPhases(undo: () => void, current: () => string[]): Promise<{ phases: ReturnPhases; stale: string[] }> {
+async function returnPhases(undo: () => void, current: () => string[]): Promise<{ phases: ReturnPhases; stale: string[]; drew: string[] }> {
   takeCommits();
   takeCommitLog();
+  takeAttributed();
+  markStep('shown again');
   act(undo);
   takeCommits();
   // the first commit of the return is the catch-up; any after it in the same task are layout's (a list measuring the
@@ -186,18 +195,28 @@ async function returnPhases(undo: () => void, current: () => string[]): Promise<
   const measure: Commits = {};
   for (const commit of measured) for (const [surface, n] of Object.entries(commit)) measure[surface as Surface] = (measure[surface as Surface] ?? 0) + n!;
   const stale = current(); // read once the return's task is done, nothing run since
+  markStep('answers');
   await act(async () => {
     for (let i = 0; i < 5; i += 1) await realTurn();
   });
   const answers = takeCommits();
+  markStep('later');
   const toSecond = 1_000 - (Date.now() % 1_000);
   await advance(toSecond - 2);
   const settle = takeCommits();
   await advance(4);
   const tick = takeCommits();
   await advance(TAIL_MS - toSecond - 2);
-  return { phases: { catchUp, measure, answers, settle, tick, rest: takeCommits() }, stale };
+  const rest = takeCommits();
+  markStep('');
+  return { phases: { catchUp, measure, answers, settle, tick, rest }, stale, drew: takeAttributed().flatMap(cardsOf) };
 }
+
+// a commit of the cards, in words: its step and the cards it drew
+const cardsOf = ({ step, surfaces, names }: AttributedCommit): string[] => {
+  const cards = names.filter((n) => n.startsWith('card '));
+  return (surfaces.cards ?? 0) === 0 && cards.length === 0 ? [] : [`${step}: ${cards.join(', ') || 'the column itself'}`];
+};
 
 const A_KEY = () => ipcSource(at(SESSIONS.a) as AppSessionId).key!;
 const alnum = (text: string) => text.replace(/[^A-Za-z0-9]/g, '');
@@ -285,6 +304,7 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
   if (name !== 'B' && name !== 'C' && storeAt() !== lastAt) invalid.push(`A's store holds events to ${storeAt()}, not its last delta's ${lastAt}`);
   if (name === 'A' && !paneShows()) invalid.push("A's pane does not draw the end of its answer");
   let returned: CaseRun['returned'] = null;
+  let drew: string[] = [];
   const caughtUp: string[] = [];
   if (name === 'A, covered' || name === 'A, hidden') {
     const undo = name === 'A, covered' ? () => useLayout.getState().closeDestination() : () => setHidden(false);
@@ -301,10 +321,11 @@ async function runCase(main: SceneMain, name: RenderCase, passOf: Pass): Promise
       return stale;
     });
     returned = back.phases;
+    drew = back.drew;
     caughtUp.push(...back.stale);
   }
   await pass(1_000);
-  return { readings: { ...commits, ...client }, rows, attributed, ticks, returned, caughtUp, invalid };
+  return { readings: { ...commits, ...client }, rows, attributed, ticks, returned, drew, caughtUp, invalid };
 }
 
 // What each pass has on screen, so a pass that counted an unmounted surface cannot read as quiet.
@@ -339,6 +360,7 @@ const sidebarRows = (rows: Record<string, number>) => Object.fromEntries(Object.
 const STREAMING_ROW_ID = streamingRowId(SESSIONS.a);
 
 const runs = new Map<RenderCase, CaseRun>();
+const cardRuns = new Map<RenderCase, CaseRun>(); // the second pass, the cards' own
 let main: SceneMain;
 const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
 
@@ -384,12 +406,14 @@ beforeAll(async () => {
   facts.cards = sceneFacts();
   for (const name of RENDER_CASES) {
     const run = await runCase(main, name, 'cards');
+    cardRuns.set(name, run);
     const first = runs.get(name)!;
     runs.set(name, {
       readings: { ...first.readings, cards: run.readings.cards },
       rows: first.rows,
       attributed: first.attributed,
       ticks: first.ticks,
+      drew: run.drew,
       returned: first.returned && (Object.fromEntries(Object.entries(first.returned).map(([phase, commits]) => [phase, { ...commits, cards: run.returned![phase as keyof ReturnPhases].cards }])) as unknown as ReturnPhases),
       caughtUp: [...first.caughtUp, ...run.caughtUp.map((why) => `(cards pass) ${why}`)],
       invalid: [...first.invalid, ...run.invalid.map((why) => `(cards pass) ${why}`)],
@@ -472,6 +496,14 @@ describe('the render budget (perf-under-load M2)', () => {
     expect(transcript.filter((commit) => commit.names.includes(streaming)).length).toBeGreaterThanOrEqual(BATCHES);
   });
 
+  // The right sidebar (2026-12-23): while the session in front works, the cards draw its clock and nothing else. The clock
+  // is one leaf of the Now card; it draws once in each step where the clock crossed a whole second, and in no other.
+  for (const name of ['A', 'B', 'C'] as const)
+    it(`case ${name}: the cards draw the working session’s clock, once at each whole second, and nothing else`, () => {
+      const { attributed, ticks } = cardRuns.get(name)!;
+      expect(attributed.flatMap(cardsOf)).toEqual(ticks.map((step) => `${step}: card Now`));
+    });
+
   for (const name of RETURN_CASES)
     it(`return from ${name}: one catch-up commit draws A current; then only layout's measure, the highlighter's answer and one clock tick`, () => {
       const run = runs.get(name)!;
@@ -487,6 +519,6 @@ describe('the render budget (perf-under-load M2)', () => {
         ...over(settle, {}, 'before the second'),
         ...over(tick, RETURN_BUDGET.clockTick, 'clock tick'),
         ...over(rest, {}, 'after the tick'),
-      ]).toEqual([]);
+      ], `the cards drew at: ${run.drew.join('; ')}`).toEqual([]);
     });
 });

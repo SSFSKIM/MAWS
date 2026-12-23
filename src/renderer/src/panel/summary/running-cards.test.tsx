@@ -37,9 +37,8 @@ import { fakeAgentWorkClient, type FakeAgentWorkClient } from '../../tools/agent
 import { applyTaskEvents, emptyGraph } from '../../tools/agents/model/task-graph';
 import { useOpenAgents } from '../../tools/agents/open-agents';
 import { registerRemoteTaskFeed, useTaskGraph } from '../../tools/agents/store';
-import { subagentsTool, type SubagentsHandle, type SubagentsParams } from '../../tools/agents/subagents/SubagentsTool';
+import { subagentsTool } from '../../tools/agents/subagents/SubagentsTool';
 import { backgroundTool } from '../../tools/agents/background/BackgroundTool';
-import type { PanelToolContext } from '../tool';
 import { panelHost } from '../host';
 import { RunningMarkers } from '../../composer/frame/RunningMarkers';
 import { useBackgroundFailures } from './BackgroundWork';
