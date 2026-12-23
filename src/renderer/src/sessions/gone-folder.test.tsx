@@ -16,7 +16,7 @@ import { panelHost } from '../panel/host';
 import { useGit } from '../stores/git';
 import { useMachines } from '../stores/machines';
 import { useSessions } from '../stores/sessions';
-import { ok } from '../test-support/code';
+import { fail, ok } from '../test-support/code';
 import { resetPanelStores, TestHost } from '../test-support/panel';
 import { A, DIR, prOf, prStateOf, scmMain, scmStatusOf, statusOf } from '../test-support/scm';
 import { useBranchReads } from '../tools/code/review/branch-read';
@@ -42,7 +42,7 @@ beforeEach(() => {
   useGoneFolders.setState({ found: new Set(), taken: new Set() });
   useBranchReads.getState().reset();
   main = scmMain({ status: statusOf({ branch: 'main' }), scm: scmStatusOf({ gh: { state: 'ready', path: '/usr/local/bin/gh', version: '2.97.0' } }) });
-  main.state.answers['git.watch'] = (input) => (input.directory === W ? { ok: false, error: { code: 'internal', message: MISSING } } : ok(main.state.status));
+  main.state.answers['git.watch'] = (input) => (input.directory === DIR ? ok(main.state.status) : fail(MISSING.replace(W, `${input.directory}`)));
   main.state.answers['scm.pr.state'] = () => ok(prStateOf({ branch: 'feat/x', pr: prOf() }));
   useMachines.getState().applyRoster([{ ref: TEST_MACHINE, name: 'This Mac', local: true, state: 'up', since: '2026-12-23T10:00:00.000Z', generation: 0, capabilities: ['rl2.git-reads'] }]);
   offs.push(connectPanelEvents(), registerScmTool());
