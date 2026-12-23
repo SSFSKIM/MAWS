@@ -280,8 +280,8 @@ export function SessionSheet(props: SessionSheetProps) {
       return (
         <>
           <p className="m-0 min-w-0 flex-1 text-ui-sm text-fg-muted">
-            {SHEET_WORDS.notSent}
-            {held.note && <span className="block truncate">{held.note}</span>}
+            {held.unsure === true && held.note ? SHEET_WORDS.unsure(held.note) : SHEET_WORDS.notSent}
+            {held.unsure !== true && held.note && <span className="block truncate">{held.note}</span>}
           </p>
           <CardButton tone="primary" onClick={sendAgain}>
             {SHEET_WORDS.sendAgain}
@@ -293,7 +293,7 @@ export function SessionSheet(props: SessionSheetProps) {
       <>
         {waits !== null && (
           <p className="m-0 min-w-0 flex-1 text-ui-sm text-fg-muted" data-sheet-parked="">
-            {SHEET_WORDS.notSent}
+            {waits.unsure === true && waits.note ? S.unsureWaits(waits.note) : SHEET_WORDS.notSent}
             <span className="block">{S.againWaits(mac)}</span>
           </p>
         )}

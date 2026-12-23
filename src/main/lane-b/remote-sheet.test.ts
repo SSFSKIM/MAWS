@@ -250,14 +250,14 @@ describe('the put (Z5)', () => {
     expect(putActOf({ session: S1, lines }, 5)).toEqual({ ...request, sendBy: 5 });
   });
 
-  it('answers `failed` at the pending bound, the act still the link’s to settle, and its late outcome changes no answer', async () => {
+  it('answers a timeout at the pending bound, never that it failed, the act still the link’s to settle, and its late outcome changes no answer', async () => {
     const l = await opened();
     const answers: unknown[] = [];
     void l.cmd('sheet.put', { session: S1, lines: [line('maws-00000001')] }).then((answer) => answers.push(answer));
     await vi.advanceTimersByTimeAsync(59_999);
     expect(answers).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(answers).toEqual([{ ok: true, value: { ok: false, why: 'failed', message: 'mini took the request but hasn’t confirmed it' } }]);
+    expect(answers).toEqual([{ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } }]);
     const act: FakeAct = l.link.acts[0]!;
     expect(act.settled).toBeNull(); // not abandoned: the link goes on querying it
     act.settle({ state: 'done', result: SENT });
@@ -266,13 +266,13 @@ describe('the put (Z5)', () => {
     expect(l.logs.some((logged) => logged.includes(`sheet.put on mini/${S1} (${act.opId}) settled late: done`))).toBe(true);
   });
 
-  it('sends the same lines again, after a `failed` answer, as a second act under another operation id with the same keys', async () => {
+  it('sends the same lines again, after an answer that never came, as a second act under another operation id with the same keys', async () => {
     const l = await opened();
     const lines = [line('maws-00000001')];
     const first = l.cmd('sheet.put', { session: S1, lines });
     await vi.advanceTimersByTimeAsync(0);
     l.link.acts[0]!.settle({ state: 'unknown', reason: 'expired' });
-    expect(await first).toMatchObject({ ok: true, value: { ok: false, why: 'failed' } });
+    expect(await first).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini took the request but its answer was lost' } });
     const second = l.cmd('sheet.put', { session: S1, lines });
     await vi.advanceTimersByTimeAsync(0);
     l.link.acts[1]!.settle({ state: 'done', result: SENT });
@@ -304,17 +304,12 @@ describe('putResultOf (§Q3)', () => {
     expect(putResultOf('mini', { state: 'refused', reason: 'stale' })).toEqual(failedWith('mini refused it (stale)'));
     expect(putResultOf('mini', { state: 'refused', reason: 'step-up-cancelled' })).toEqual(failedWith('mini refused it (step-up-cancelled)'));
     expect(putResultOf('mini', { state: 'not-sent' })).toEqual(failedWith('mini never received it'));
-    expect(putResultOf('mini', { state: 'unknown', reason: 'expired' })).toEqual(failedWith('mini took the request but its answer was lost'));
     expect(putResultOf('mini', { state: 'failed', error: { code: 'internal', message: 'the door went away' } })).toEqual(failedWith('the door went away'));
-    expect(putResultOf('mini', null)).toEqual(failedWith('mini took the request but hasn’t confirmed it'));
     // the window draws a failed Send's message under its own "Not sent." (memory.ts `settle`), so none may say it again
     const outcomes = [
       ...['offline', 'unavailable', 'stale', 'step-up-cancelled', 'busy', 'restart', 'expired'].map((reason) => ({ state: 'refused' as const, reason })),
       { state: 'not-sent' as const },
-      { state: 'unknown' as const, reason: 'expired' },
-      { state: 'unknown' as const, reason: 'channel-lost' },
       { state: 'failed' as const, error: { code: 'busy' } },
-      null,
     ];
     for (const outcome of outcomes) {
       const result = putResultOf('mini', outcome);

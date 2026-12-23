@@ -10,6 +10,7 @@ import { questionBody, sheetOfRecord } from '@shared/sheet/store';
 import type { QuestionDraft } from '@shared/sheet/words';
 import type { PartCopy, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
+import type { SheetSendResult } from './host';
 import { EMPTY_MEMORY, type SheetMemory } from './memory';
 import { SessionSheet } from './SessionSheet';
 import { fixtureHost, queuedResult, type RecordingHost } from './test-support/fixture-host';
@@ -47,7 +48,7 @@ function Window({ scene, door, host, presses, memory: first }: { scene: Scene; d
 const pick = (question: SheetQuestion): QuestionDraft => ({ revision: question.revision, picks: [question.options[0]!.label], text: '', images: [] });
 const drafted = (...questions: SheetQuestion[]): SheetMemory => ({ ...EMPTY_MEMORY, drafts: new Map(questions.map((question) => [question.id, pick(question)])) });
 
-function mount(scene: Scene, options: { memory: SheetMemory; send?: (session: string, lines: SheetLine[]) => Promise<SheetPutResult>; host?: FixtureStoreSheetHost; tried?: true }) {
+function mount(scene: Scene, options: { memory: SheetMemory; send?: (session: string, lines: SheetLine[]) => Promise<SheetSendResult>; host?: FixtureStoreSheetHost; tried?: true }) {
   let at = scene;
   let erased = false;
   const door = fixtureHost({ send: options.send });
@@ -79,6 +80,8 @@ const has = (root: HTMLElement, name: string | RegExp) => within(root).queryByRo
 
 const TWO = sheetOf([CLASH, NOTICES]);
 const LOST = (): Promise<SheetPutResult> => Promise.resolve({ ok: false, why: 'failed', message: 'The link to studio dropped.' });
+const UNSURE = (): Promise<SheetSendResult> => Promise.resolve({ ok: false, why: 'failed', message: 'studio took the request but hasn’t confirmed it', unsure: true });
+const foot = () => document.querySelector<HTMLElement>('[data-sheet-foot]')!.textContent!;
 const both: Scene = { road: 'link', link: TWO, copy: TWO };
 const queuedOn = (model: SheetModel, line: SheetLine): SheetModel => ({
   ...model,
@@ -181,6 +184,37 @@ describe('a Send the link never confirmed, met by the store', () => {
     expect(at.host.fixture.cancelled).toHaveLength(1);
     expect(at.host.pressed).toHaveLength(1);
     expect(kept.memory.drafts.get('q4')).toEqual(pick(CLASH));
+  });
+});
+
+describe('a Send its Mac may have taken', () => {
+  const said = 'studio took the request but hasn’t confirmed it.';
+
+  it('is said in one sentence and never as not sent, on either road; and stays so where the next try fails too', async () => {
+    let answer = UNSURE;
+    const at = mount(both, { memory: drafted(CLASH), send: () => answer() });
+    await at.press(document.body, 'Send 1 answer');
+    expect(foot()).toBe(`${said} Sending again is safe.${SHEET_WORDS.sendAgain}`);
+    await at.to({ road: 'store' });
+    expect(foot()).toBe(`${said} Sending again is safe.${SHEET_WORDS.sendAgain}`);
+    await at.to({ copy: sheetOf([CLASH_REVISED, NOTICES]) }); // the copy cannot carry it as it was answered
+    expect(document.querySelector('[data-sheet-parked]')!.textContent).toBe(`${said}Send again once studio is back.`);
+    await at.to({ road: 'link' });
+    answer = LOST;
+    await at.press(document.body, SHEET_WORDS.sendAgain);
+    expect(foot()).toBe(`The link to studio dropped. Sending again is safe.${SHEET_WORDS.sendAgain}`);
+    expect(screen.queryByText(SHEET_WORDS.notSent)).toBeNull();
+  });
+
+  it.each([['whose end is not known', UNSURE], ['that failed', LOST]])('and one %s is let go once the link shows its answer queued: the card alone says how it stands', async (_what, send) => {
+    const at = mount(both, { memory: drafted(CLASH), send });
+    await at.press(document.body, 'Send 1 answer');
+    await at.to({ link: queuedOn(TWO, at.door.sent[0]!.lines[0]!) });
+    expect(kept.memory.sending).toBeNull();
+    expect(kept.memory.drafts.has('q4')).toBe(false);
+    expect(screen.queryByText(SHEET_WORDS.notSent)).toBeNull();
+    expect(has(document.body, SHEET_WORDS.sendAgain)).toBe(false);
+    expect(within(cardOf('q4')).getByText(SHEET_WORDS.queued)).toBeTruthy();
   });
 });
 

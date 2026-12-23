@@ -100,15 +100,12 @@ const failed = (message: string): SheetPutResult => ({ ok: false, why: 'failed',
 
 /**
  * A put's outcome in the sheet's own terms (§Q3's table): the door's answer where it ran; a refusal the same lines would
- * meet again as `refused`; anything else, and the pending bound (`null`), as `failed`, so the lines are held to be sent
- * again under the same keys. Every message is the reason alone (Z17), never beginning "Not sent": the window draws a
- * refused Send's note as "Not sent: <message>" and a failed one's message under its own "Not sent." (memory.ts `settle`).
+ * meet again as `refused`; anything else as `failed`, so the lines are held to be sent again under the same keys. Every
+ * message is the reason alone (Z17), never beginning "Not sent": the window draws a refused Send's note as "Not sent:
+ * <message>" and a failed one's message under its own "Not sent." (memory.ts `settle`). A put nobody knows the end of is
+ * neither (H8): it is answered as a command that timed out (`put` below), since the window must not say "Not sent" of it.
  */
-export function putResultOf(machine: string, outcome: ActOutcome | null): SheetPutResult {
-  if (outcome === null) {
-    const pending = pendingResult('sheet.put', machine);
-    return failed(pending.ok ? '' : pending.error.message);
-  }
+export function putResultOf(machine: string, outcome: Exclude<ActOutcome, { state: 'unknown' }>): SheetPutResult {
   if (outcome.state === 'refused') {
     const message = refusalReason('sheet.put', machine, outcome.reason);
     return FINAL_REFUSALS.has(outcome.reason) ? { ok: false, why: 'refused', message } : failed(message);
@@ -333,17 +330,18 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     return bodyResultOf(link.name, result.output) as CommandResult<CommandName>;
   }
 
-  async function put(link: RemoteLink, input: CommandInput<'sheet.put'>): Promise<SheetPutResult> {
+  async function put(link: RemoteLink, input: CommandInput<'sheet.put'>): Promise<CommandResult<CommandName>> {
+    const answered = (value: SheetPutResult) => ({ ok: true, value }) as CommandResult<CommandName>;
     const peers = link.peerCapabilities();
     // a channel whose endpoint does not serve the sheet is sent no act; with none current the act waits for the one that judges it
-    if (peers !== null && !sheetOffered(peers)) return { ok: false, why: 'refused', message: refusalReason('sheet.put', link.name, 'not-offered') };
+    if (peers !== null && !sheetOffered(peers)) return answered({ ok: false, why: 'refused', message: refusalReason('sheet.put', link.name, 'not-offered') });
     const deadline = now() + deps.timing.sendPendingMs;
     const handle = link.act(putActOf(input, deadline));
     const outcome = await deps.bounded(handle, deadline);
-    if (outcome !== 'pending') return putResultOf(link.name, outcome);
+    if (outcome !== 'pending') return outcome.state === 'unknown' ? outcomeAsResult('sheet.put', link.name, outcome) : answered(putResultOf(link.name, outcome));
     deps.log(`lane B: sheet.put on ${link.name}/${input.session} (${handle.opId}) unconfirmed at the pending bound; still querying`);
     void handle.outcome.then((late) => deps.log(`lane B: sheet.put on ${link.name}/${input.session} (${handle.opId}) settled late: ${late.state}${'reason' in late ? ` ${late.reason}` : ''}`));
-    return putResultOf(link.name, null);
+    return pendingResult('sheet.put', link.name);
   }
 
   return {
@@ -359,7 +357,7 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
           return { ok: true, value: { sessions, door: NEUTRAL_DOOR } } as CommandResult<CommandName>;
         }
         case 'sheet.put':
-          return { ok: true, value: await put(link, input as CommandInput<'sheet.put'>) } as CommandResult<CommandName>;
+          return put(link, input as CommandInput<'sheet.put'>);
         case 'sheet.body':
           return unsent(link, name) ?? body(link, input);
         case 'sheet.view':

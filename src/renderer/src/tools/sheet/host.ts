@@ -206,10 +206,12 @@ function remoteSheetHost(appSessionId: AppSessionId, machine: MachineRef, client
   return {
     by: 'maws',
     newKey: () => `maws-${crypto.randomUUID()}`,
-    // main answers a put it could make in the sheet's own terms; an invoke that failed is `failed`, held to be sent again
+    // main answers a put it could make in the sheet's own terms; an invoke that failed is `failed`, held to be sent again,
+    // and one whose answer did not come (`timeout`) is not said to be unsent
     send: async (session, lines) => {
-      const result = await client.invoke('sheet.put', { session, lines }, { machine }).catch((error: unknown) => ({ ok: false as const, error: { message: error instanceof Error ? error.message : String(error) } }));
-      return result.ok ? result.value : failed(result.error.message);
+      const result = await client.invoke('sheet.put', { session, lines }, { machine }).catch((error: unknown) => ({ ok: false as const, error: { code: 'internal' as const, message: error instanceof Error ? error.message : String(error) } }));
+      if (result.ok) return result.value;
+      return { ...failed(result.error.message), ...(result.error.code === 'timeout' && { unsure: true as const }) };
     },
     openLink: (url, options) => registeredActions().openExternal(url, appSessionId, options),
     // Z6: the refusal `too-large` is the one failure that is not `gone`, as the local host answers a failed read

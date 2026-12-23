@@ -2,6 +2,8 @@
 // strings). The strings the composite fixes and the ones the drawn example or the composite's writer settled are marked
 // by where they come from; the rest are this child's own until the owner sees the built look (M6).
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** A reason as a sentence of its own: a machine's or the hub's may come with its full stop or without. */
+const sentence = (why: string) => (/[.!?]$/.test(why) ? why : `${why}.`);
 
 export const SHEET_WORDS = {
   tab: 'Sheet', // the side column's tool (the writer's settlement)
@@ -15,6 +17,7 @@ export const SHEET_WORDS = {
   rest: (n: number) => `${n} more after this`, // Send's rest: confirmed drafts past one Send's fifty inbox lines
   sendAgain: 'Send again', // a Send that failed, or whose answer never came: the same inbox lines again
   notSent: 'Not sent.', // beside Send again, the door's reason under it
+  unsure: (why: string) => `${sentence(why)} Sending again is safe.`, // own (H8), in place of the two above: a Send its Mac may have taken, `why` being "‹Mac› took the request but hasn’t confirmed it"
   notSentNote: (reason: string) => `Not sent: ${reason}`, // a Send the door refused: its hold released, its drafts kept
   placeholder: 'Type your own answer',
   answerName: (id: string) => `Your answer to ${id}`, // the text field's accessible name
@@ -125,6 +128,7 @@ export const SHEET_WORDS = {
     // the card says before it does
     takeBackAll: (n: number) => `This was sent with ${plural(n - 1, 'other answer', 'other answers')}, which ${n === 2 ? 'goes' : 'go'} back with it.`,
     takeBackAllConfirm: 'Take back all', // own
+    unsureWaits: (why: string) => sentence(why), // H8: over `againWaits`, in place of "Not sent.", for a Send its Mac may have taken
     againWaits: (mac: string) => `Send again once ${mac} is back.`, // own (H8): a Send over the link that its copy cannot carry as it was answered
     unreadReply: (mac: string, when: string | null, title: string) => `${mac} replied to your answer${when === null ? '' : ` from ${when}`} on “${title}”, and this version cannot read the reply.`, // own, as the board's (H8): a notice; it may have been applied
     beside: (mac: string) => `Only ${mac} can take an answer to this one. It can be answered once ${mac} is back.`, // own (H8): a question asked too late to reach the hub

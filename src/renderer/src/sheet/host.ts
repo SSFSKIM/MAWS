@@ -16,8 +16,9 @@ import type { SheetShown } from '@shared/sheet/store-host';
 import type { PartCopy, PressHost, Pressed, StoreMachine } from '@shared/store-host/host';
 import type { RemoteSheetBody } from '@shared/sheet/view';
 
-/** The door's answer to a Send. `press` (H8): the press at the hub that carries the lines, where the host sent them there. */
-export type SheetSendResult = SheetPutResult & { press?: string };
+/** The door's answer to a Send. `press` (H8): the press at the hub that carries the lines, where the host sent them there.
+ *  `unsure` (H8), beside a `failed`: the machine may have taken the lines, and its answer is what did not come. */
+export type SheetSendResult = SheetPutResult & { press?: string; unsure?: true };
 
 export interface SheetHost {
   by: 'maws' | 'page' | 'desk';

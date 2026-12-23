@@ -179,4 +179,15 @@ describe('another machine’s session’s host', () => {
   it('reads no file: the card draws a picture as its chip and a video as its name (E8)', () => {
     expect(appSheetHost(addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId, fakeClient().client).file).toBeUndefined();
   });
+
+  it('says that a Send may have been taken where its machine’s answer did not come, and only there (H8)', async () => {
+    const sent = async (code: 'timeout' | 'host_unavailable') => {
+      const fake = fakeClient();
+      const answer = appSheetHost(addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId, fake.client).send(SESSION, []);
+      await fake.fail('sheet.put', 'why', code);
+      return answer;
+    };
+    expect(await sent('timeout')).toEqual({ ok: false, why: 'failed', message: 'why', unsure: true });
+    expect(await sent('host_unavailable')).toEqual({ ok: false, why: 'failed', message: 'why' });
+  });
 });
