@@ -18,11 +18,11 @@ export interface DiscoverChoices {
 export const NO_CHOICES: DiscoverChoices = { text: '', chips: [], category: null, source: null, notInstalled: false, sort: 'installs', reverse: false };
 
 type DiscoverTab = CatalogTab;
-export const useDiscoverStore = pageState<Record<DiscoverTab, DiscoverChoices>>('customize', 'discover', { plugins: NO_CHOICES, skills: NO_CHOICES, connectors: NO_CHOICES, all: NO_CHOICES });
+export const [useDiscoverStore, useDiscoverStoreHere] = pageState<Record<DiscoverTab, DiscoverChoices>>('customize', 'discover', { plugins: NO_CHOICES, skills: NO_CHOICES, connectors: NO_CHOICES, all: NO_CHOICES });
 
 /** Changes the choices in the place the caller is drawn in. */
 export function useSetChoices(): (tab: DiscoverTab, patch: Partial<DiscoverChoices>) => void {
-  const here = useDiscoverStore.useHere();
+  const here = useDiscoverStoreHere();
   return (tab, patch) => here.setState((s) => ({ [tab]: { ...s[tab], ...patch } }));
 }
 

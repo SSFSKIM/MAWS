@@ -9,9 +9,9 @@ import { pageState } from '../pages/place';
 
 export type CustomizeShow = Extract<Destination, { kind: 'customize' }>['show'];
 
-export const useCustomizePage = pageState<{ search: string }>('customize', 'search', { search: '' });
+export const [useCustomizePage, useCustomizePageHere] = pageState<{ search: string }>('customize', 'search', { search: '' });
 export function useClearSearch(): () => void {
-  const here = useCustomizePage.useHere();
+  const here = useCustomizePageHere();
   return () => here.setState({ search: '' });
 }
 
@@ -24,7 +24,7 @@ export interface OpenRequest {
 }
 
 type Requests = { request: OpenRequest | null };
-export const useOpenRequest = pageState<Requests>('customize', 'request', { request: null });
+export const [useOpenRequest, useOpenRequestHere] = pageState<Requests>('customize', 'request', { request: null });
 
 export const dropOpenRequest = (of: Pick<StoreApi<Requests>, 'getState' | 'setState'>): void => {
   if (of.getState().request !== null) of.setState({ request: null });

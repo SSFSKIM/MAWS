@@ -15,7 +15,7 @@ import { cardOf, chosenOf, takesDeferOf, takesDismissOf, takesFilesOf, takesReop
 import { TaskBoard, type TaskBoardHost } from '../task-board';
 import { TASKS } from './copy';
 import { sessionOfEngine, windowTaskBoardHost } from './host';
-import { useListLeft, useTabView } from './tab-view';
+import { useListLeftHere, useTabView, useTabViewHere } from './tab-view';
 
 // The window's host, answering what the board draws from the store with what the page read and subscribed to: whether
 // the chosen card's read is current, whether MAWS wakes its sessions, and whether the door takes a reopen, files, a
@@ -69,8 +69,8 @@ export function TaskBoardPage({ task }: { task: string | null }) {
   // as a tab of a session, the board goes and is left by itself (`tab-view.ts`)
   const place = usePagePlace();
   const tabView = useTabView();
-  const ownView = useTabView.useHere();
-  const left = useListLeft.useHere();
+  const ownView = useTabViewHere();
+  const left = useListLeftHere();
   // B7c: whether a card's writer is a session of this machine, from the window's sessions; a new host when they move, so
   // a relative path link is drawn open once its writer's session is here
   const records = useSessions((s) => s.records);

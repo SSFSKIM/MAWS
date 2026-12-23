@@ -27,7 +27,7 @@ import { Row } from './Row';
 import { authorIn, repositoriesElsewhere, useAuthors } from './sessions';
 import { AskSheet, SeveralSheet } from './sheets';
 import { standingOf, type Group } from './standing';
-import { usePage } from './store';
+import { usePage, usePageHere } from './store';
 
 const GROUPS: readonly Group[] = ['ready', 'settle', 'waiting'];
 const NO_PROJECTS: PullList['projects'] = [];
@@ -35,7 +35,7 @@ const rowsIn = (list: HTMLElement): HTMLElement[] => [...list.querySelectorAll<H
 
 export function PullsPage() {
   const { finished, search, open: beside } = usePage();
-  const { setState: setPage } = usePage.useHere();
+  const { setState: setPage } = usePageHere();
   const { tab } = usePagePlace();
   const open = tab === null ? beside : null;
   // in a tab, one is a tab of its own of the same session, as from a link

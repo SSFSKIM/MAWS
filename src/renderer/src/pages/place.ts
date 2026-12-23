@@ -21,10 +21,11 @@ export const usePagePlace = (): PagePlace => useContext(PagePlaceContext);
 interface Kept<T> { keep(state: T): unknown; read(stored: unknown): Partial<T> }
 
 /**
- * A page's state, one for each place it is drawn in. In a component it is that place's; `getState` and `setState` are the
- * page's beside the sidebar, for what opens it there; `useHere` is the place's own store, for a component's writes.
+ * A page's state, one for each place it is drawn in: `[useIt, useItHere]`. In a component `useIt` reads that place's, and
+ * `useItHere` is its store, for a component's writes. `useIt.getState` and `setState` are the page's beside the sidebar,
+ * for what opens it there. (Two names, and no hook on a hook, which the React Compiler refuses.)
  */
-export type PageState<T> = UseBoundStore<StoreApi<T>> & { useHere(): StoreApi<T> };
+export type PageState<T> = readonly [UseBoundStore<StoreApi<T>>, () => StoreApi<T>];
 
 interface Tab { kind: PageKind; left: Map<string, unknown>; stores: Map<string, StoreApi<unknown>>; stored: Record<string, unknown>; write(stored: Record<string, unknown>): void }
 const tabs = new Map<string, Tab>();
@@ -49,7 +50,8 @@ export function pageState<T extends object>(kind: PageKind, name: string, initia
   copies.push({ kind, copy: (id) => of(id).setState(beside?.() ?? page.getState(), true) });
   const usePageState = <U,>(selector: (state: T) => U): U => useStore(of(usePagePlace().tab), selector);
   const useWhole = ((selector?: (state: T) => unknown) => usePageState(selector ?? ((state) => state))) as UseBoundStore<StoreApi<T>>;
-  return Object.assign(useWhole, page, { useHere: () => of(usePagePlace().tab) });
+  const usePlaceStore = (): StoreApi<T> => of(usePagePlace().tab);
+  return [Object.assign(useWhole, page), usePlaceStore];
 }
 
 /** A tab begins to hold a page, as `stored` left it; `write` is told what to store as it changes. */

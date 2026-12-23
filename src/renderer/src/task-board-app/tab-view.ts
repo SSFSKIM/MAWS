@@ -6,8 +6,8 @@ import { pageState } from '../pages/place';
 import { useTaskBoard } from '../stores/task-board';
 import type { ListLeft } from '../task-board';
 
-export const useTabView = pageState<BoardView>('taskBoard', 'view', DEFAULT_BOARD_VIEW, {
+export const [useTabView, useTabViewHere] = pageState<BoardView>('taskBoard', 'view', DEFAULT_BOARD_VIEW, {
   kept: { keep: (view) => ({ version: 1, ...view }), read: readBoardView },
   beside: () => useTaskBoard.getState().view,
 });
-export const useListLeft = pageState<ListLeft>('taskBoard', 'list', { picked: null, search: '' });
+export const [useListLeft, useListLeftHere] = pageState<ListLeft>('taskBoard', 'list', { picked: null, search: '' });

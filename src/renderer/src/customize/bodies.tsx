@@ -27,7 +27,7 @@ import { SkillsDiscover } from './discover/SkillsDiscover';
 import type { Inventory } from './inventory';
 import { InventoryState } from './InventoryState';
 import { useOpenMine } from './open';
-import { dropOpenRequest, useClearSearch, useCustomizePage, useOpenRequest, type CustomizeShow } from './page';
+import { dropOpenRequest, useClearSearch, useCustomizePage, useOpenRequest, useOpenRequestHere, type CustomizeShow } from './page';
 import { usePlace, WithoutReload } from './place';
 import type { PageView } from './CustomizeHead';
 import { MineAll } from './MineAll';
@@ -113,7 +113,7 @@ function PluginsAt({ directory, show, onDetail, toList }: { directory: string; s
   useLayoutEffect(() => () => onDetail(false), [onDetail]);
   // `openMine`'s plugin, once this list holds it; another row opened first ends the request
   const request = useOpenRequest((s) => s.request);
-  const requests = useOpenRequest.useHere();
+  const requests = useOpenRequestHere();
   const { identities } = library;
   useEffect(() => {
     if (request === null || request.place !== cwd || request.show !== show || !identities.some((identity) => identity.id === request.pluginId)) return;

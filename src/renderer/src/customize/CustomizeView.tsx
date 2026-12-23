@@ -15,12 +15,12 @@ import { projectLabels } from '../sidebar/project-labels';
 import { displayTitle } from '../sessions/title';
 import { homeAbbreviated } from '../tools/session-info/model';
 import { focusSearch } from '../widgets/WidgetFrame';
-import { useCustomizeProject } from './open';
+import { useCustomizeProject, useCustomizeProjectHere } from './open';
 import { machineOf } from '@shared/machine/address';
 import { customizePlace } from '../destination/discover'; // UX wave U7b
 import { CustomizeBody } from './bodies';
 import { CustomizeHead, type PageView } from './CustomizeHead';
-import { dropOpenRequest, useOpenRequest, type CustomizeShow } from './page';
+import { dropOpenRequest, useOpenRequestHere, type CustomizeShow } from './page';
 import { CustomizePlace } from './place';
 
 const DIRECTORY_PAGE = '\0directory'; // the selector's value for a directory page: no project id or '' can equal it
@@ -36,8 +36,8 @@ export function CustomizeView({ view, show }: { view: PageView; show: CustomizeS
   const engine = useSessions((s) => s.engine);
   const current = useCurrentRow(); // U13a: the current project
   const { go: goTo } = usePagePlace();
-  const about = useCustomizeProject.useHere();
-  const requests = useOpenRequest.useHere();
+  const about = useCustomizeProjectHere();
+  const requests = useOpenRequestHere();
   const chosen = useCustomizeProject((s) => s.projectId);
   // a directory no project has as its own (Discover plugins from a session there, Decision Log 10): the page is that directory
   const directory = useCustomizeProject((s) => s.directory);

@@ -89,7 +89,7 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
   const covered = useLayout((s) => s.destination?.kind === kind);
   const box = useRef<HTMLDivElement>(null);
   const address = JSON.stringify(to);
-  const held = useKeyboard(box, to, address);
+  const held = useKeyboard(box, to);
   const onScroll = useScrolled(box, state, address, covered);
   useEffect(() => {
     if (covered || ctx.focusRequest <= (focusSeen.get(state) ?? 0)) return;
@@ -133,7 +133,7 @@ function PageTab({ state, ctx }: { state: PageTabState; ctx: PanelToolContext })
 
 // A press that shows something else takes what was pressed away, and the keyboard with it. It stays in the tab: on the row
 // of the card just left, else on the tab's body, from where Tab goes on and Esc goes back.
-function useKeyboard(box: RefObject<HTMLDivElement | null>, to: Destination, address: string) {
+function useKeyboard(box: RefObject<HTMLDivElement | null>, to: Destination) {
   const within = useRef(false);
   const last = useRef(to);
   useLayoutEffect(() => {
@@ -142,8 +142,7 @@ function useKeyboard(box: RefObject<HTMLDivElement | null>, to: Destination, add
     if (!within.current || (document.activeElement !== null && document.activeElement !== document.body)) return;
     const row = from.kind === 'taskBoard' && from.task !== null ? box.current?.querySelector<HTMLElement>(`[data-task-row="${CSS.escape(from.task)}"] :is(a, button)`) : null;
     (row ?? box.current)?.focus({ preventScroll: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `address` is `to`, by its value
-  }, [address]);
+  }, [box, to]);
   return {
     onFocusCapture: () => void (within.current = true),
     onBlurCapture: (event: FocusEvent<HTMLElement>) => {

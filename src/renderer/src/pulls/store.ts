@@ -15,7 +15,7 @@ export const usePulls = create<PullsState>()(() => ({ parts: new Map(), drafts: 
 
 /** The page as it was left, in each place it is drawn. `open`: the one beside the list, which in a tab is a tab of its own. */
 export interface PageLeft { finished: boolean; search: string; open: PullRef | null }
-export const usePage = pageState<PageLeft>('pulls', 'page', { finished: false, search: '', open: null }, {
+export const [usePage, usePageHere] = pageState<PageLeft>('pulls', 'page', { finished: false, search: '', open: null }, {
   kept: { keep: ({ finished }) => ({ finished }), read: (stored) => ({ finished: (stored as { finished?: unknown } | null)?.finished === true }) },
 });
 

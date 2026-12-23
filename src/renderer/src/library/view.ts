@@ -23,14 +23,14 @@ const INITIAL: LibraryViewState = { view: 'all', query: '', kind: null, spaceId:
 
 // What a tab of it keeps across a restart: all but the search
 const KeptSchema = z.object({ view: z.enum(VIEW_NAMES), kind: ArtifactKindSchema.nullable(), spaceId: z.string().nullable(), machine: MachineRefSchema.nullable() });
-export const useLibraryView = pageState<LibraryViewState>('library', 'view', INITIAL, {
+export const [useLibraryView, useLibraryViewHere] = pageState<LibraryViewState>('library', 'view', INITIAL, {
   kept: { keep: ({ view, kind, spaceId, machine }) => ({ view, kind, spaceId, machine }), read: (stored) => KeptSchema.safeParse(stored).data ?? {} },
 });
 
 /** The page's beside the sidebar, for what opens it there. */
 export const setLibraryView = (patch: Partial<LibraryViewState>): void => useLibraryView.setState(patch);
 /** The view's in the place the caller is drawn in. */
-export const useSetLibraryView = (): typeof setLibraryView => useLibraryView.useHere().setState;
+export const useSetLibraryView = (): typeof setLibraryView => useLibraryViewHere().setState;
 
 // The By Space view narrowed to one Space (a row's Space chip, a Space's heading).
 export function useShowSpace(): (spaceId: string) => void {

@@ -68,7 +68,7 @@ describe('Projects', () => {
     const first = tab('projects');
     await user.type(screen.getByRole('searchbox'), 'orch');
     await user.click(await screen.findByRole('button', { name: /^orchard,/ }));
-    expect(await screen.findByRole('row', { name: /New layout/ })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'orchard' })).toBeTruthy();
     expect(stored('projects')).toEqual({ at: { kind: 'projects', project: expect.stringContaining('orchard') } });
     expect(layout().destination, 'the page was not opened').toBeNull();
     await user.click(screen.getByRole('button', { name: 'All projects' }));

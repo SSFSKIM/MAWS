@@ -6,7 +6,7 @@ import { useSessions } from '../stores/sessions';
 import { machineOf } from '@shared/machine/address';
 import { ipc } from '../ipc/client';
 import { customizePlace } from '../destination/discover';
-import { useCustomizePage, useOpenRequest, type CustomizeShow } from './page';
+import { useCustomizePageHere, useOpenRequestHere, type CustomizeShow } from './page';
 
 // The ways into Customize's page (UX wave U11c, docs/doperpowers/plans/2026-11-14-ux-wave-U11c-customize.md, §D "Ways
 // in"; U7b's page beside the sidebar, which covers the side column whatever its state and which Back finds as it was, so
@@ -17,7 +17,7 @@ const SHOW: Readonly<Record<CustomizeSection, CustomizeShow>> = { plugins: 'plug
 // Undefined is a restored page's current project; null is an explicit choice of user scope. `directory` is a page no
 // project has as its directory (a session's worktree, a folder no project owns), shown as itself (Decision Log 10).
 export type CustomizePage = { projectId: ProjectId | null | undefined; directory?: string };
-export const useCustomizeProject = pageState<CustomizePage>('customize', 'place', { projectId: undefined }, {
+export const [useCustomizeProject, useCustomizeProjectHere] = pageState<CustomizePage>('customize', 'place', { projectId: undefined }, {
   kept: {
     keep: (page) => page,
     read(stored) {
@@ -48,9 +48,9 @@ export function openDiscover(cwd: string | null): void {
  * that plugin's detail once My items lists it; `search` sets the page's text (a Skills card names its plugin). */
 export function useOpenMine(): (show: Exclude<CustomizeShow, 'all'>, item?: { pluginId?: string; search?: string }) => void {
   const { go } = usePagePlace();
-  const page = useCustomizePage.useHere();
-  const about = useCustomizeProject.useHere();
-  const requests = useOpenRequest.useHere();
+  const page = useCustomizePageHere();
+  const about = useCustomizeProjectHere();
+  const requests = useOpenRequestHere();
   return (show, item = {}) => {
     go({ kind: 'customize', view: 'mine', show });
     if (item.search !== undefined) page.setState({ search: item.search });
