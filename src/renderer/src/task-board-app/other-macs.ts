@@ -153,7 +153,8 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
   const refused = new Map<string, StoreUntold>();
   /** Refused as they came in: their card's memory holds the hub's words and the note already. */
   const atOnce = new Set<string>();
-  const notices = new Set<string>();
+  /** The acts told by a notice, by its id. */
+  const notices = new Map<string, StoreUntold>();
   let parts = new Map<string, { of: readonly unknown[]; mac: OtherMac }>();
 
   const copy = new WindowCopy({
@@ -217,10 +218,19 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
       refused.set(act.press, act);
       if (!shown) {
         const id = `not-applied-${act.press}`;
-        notices.add(id);
+        notices.set(id, act);
         useNotices.getState().toast({ id, level: 'warning', text: notAppliedNotice(act, opened, now()), actions: [{ label: 'Open', run: () => open(act) }], dismissible: true, durationMs: Infinity });
       }
       void told(act.press);
+    }
+  }
+
+  /** A notice goes once its task's card is on screen: the card says the same, and stands until the person closes it. */
+  function retire(): void {
+    for (const [id, act] of [...notices]) {
+      if (!onScreen(act.machine, act.record)) continue;
+      notices.delete(id);
+      useNotices.getState().dismiss(id);
     }
   }
 
@@ -254,6 +264,7 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
 
   const moved = () => {
     tell();
+    retire();
     draw();
     tellListeners();
   };
@@ -264,7 +275,7 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
     draw(); // the parts first, so no board folds a press of theirs into the memory again
     refused.clear();
     atOnce.clear();
-    for (const id of notices) useNotices.getState().dismiss(id);
+    for (const id of notices.keys()) useNotices.getState().dismiss(id);
     notices.clear();
     // this Mac's tasks are kept by their ids alone (`BoardPart.home`), and no press is of this Mac's
     const theirs = (key: string) => refOfKey(key).machine !== null;

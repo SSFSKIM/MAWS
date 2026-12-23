@@ -167,6 +167,7 @@ export function TaskBoardPage({ task: named, machine: ref }: { task: string | nu
     <TaskBoard
       parts={parts}
       hub={hub}
+      tellsRefusals
       {...kept}
       chosen={at !== null && parts.some((part) => part.machine.ref === at.machine) ? at : null}
       onChoose={(chosen) => openTaskBoard(chosen?.task ?? null, chosen?.machine ?? null)}

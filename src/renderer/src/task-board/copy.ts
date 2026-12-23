@@ -3,6 +3,8 @@
 // look" give are marked by the settlement that gives them; the rest are this child's own, marked "own", for the owner to
 // see on the built board (M5). Text an agent wrote (a title, an alias, an agent's name, a tag, sminos's reason) is
 // passed in and drawn as text.
+const onMac = (mac: string | null) => (mac === null ? '' : ` on ${mac}`);
+
 export const BOARD_WORDS = {
   open: 'Open', // K2: the list's first tab, with the count of open tasks
   closed: 'Closed', // K2
@@ -25,12 +27,13 @@ export const BOARD_WORDS = {
   // K16: nothing open, two lines in the list's place
   empty: 'No open tasks on this Mac',
   emptyNote: 'A session’s tasks for you appear here when it assigns one.',
-  // K15: an act that came second, a note at the list's head until the person closes it
+  // K15: an act that came second, a note at the list's head until the person closes it; `mac` (H8), where the board draws
+  // more than one Mac's tasks, whose ids can be the same
   second: {
-    done: (id: string) => `${id} was already completed`,
-    declined: (id: string) => `${id} was already declined`,
-    withdrawn: (id: string) => `${id} was withdrawn by its session`,
-    open: (id: string) => `${id} was already reopened`, // B6's K28: a Reopen of a task already open
+    done: (id: string, mac: string | null) => `${id} was already completed${onMac(mac)}`,
+    declined: (id: string, mac: string | null) => `${id} was already declined${onMac(mac)}`,
+    withdrawn: (id: string, mac: string | null) => `${id}${onMac(mac)} was withdrawn by its session`,
+    open: (id: string, mac: string | null) => `${id} was already reopened${onMac(mac)}`, // B6's K28: a Reopen of a task already open
   },
   closeNote: 'Close', // own: the note's close button, its accessible name
   // K8: one field for the three acts

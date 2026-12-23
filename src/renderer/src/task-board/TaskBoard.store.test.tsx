@@ -381,7 +381,7 @@ describe('a press answered (S5; clause 5)', () => {
     act(() => host.fixture.fate(receipt(host, 0, { verdict: 'open', task: 't9', revision: 4, state: 'open' })));
     await redraw();
     expect(notes().map((note) => note.textContent)).toEqual([expect.stringContaining('Not applied: t9 was already reopened.')]);
-    expect(document.querySelector(`[data-task-second="${taskKey(STUDIO.ref, 't9')}"]`)!.textContent).toBe('t9 was already reopened');
+    expect(document.querySelector(`[data-task-second="${taskKey(STUDIO.ref, 't9')}"]`)!.textContent).toBe('t9 was already reopened on studio');
     await showOpen();
     pressRow('t7', STUDIO);
     await userEvent.click(button('Defer')!);

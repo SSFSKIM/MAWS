@@ -537,6 +537,10 @@ export function TaskList(props: TaskListProps) {
   const narrowed = (filters: BoardFilters) => Object.values(filters).some((value) => value !== null) || search.trim() !== '' || machine !== null;
 
   // H8: with one Mac chosen no row needs its name
+  const macOfNote = (key: string) => {
+    const { machine: ref } = refOfKey(key);
+    return (many ? parts.find((part) => (ref === null ? part.home === true : part.machine?.ref === ref))?.machine?.name : null) ?? null;
+  };
   const macOf = (row: { part: number }) => (many && machine === null ? (parts[row.part]!.machine?.name ?? null) : null);
   const rowOf = (row: TaskRow, second: ReactNode) => {
     const part = parts[row.part]!;
@@ -715,7 +719,7 @@ export function TaskList(props: TaskListProps) {
           ))}
           {second.map((note) => (
             <div key={note.task} role="status" data-task-second={note.task} className="flex items-center gap-2 rounded-sm border border-border-strong bg-bg-raised py-1.5 pr-1.5 pl-2.5 text-fg">
-              <span className="min-w-0 flex-1">{W.second[note.state](refOfKey(note.task).task)}</span>
+              <span className="min-w-0 flex-1">{W.second[note.state](refOfKey(note.task).task, macOfNote(note.task))}</span>
               <NamedGlyph label={W.closeNote} onClick={() => onCloseNote(note.task)} className={CLOSE}>
                 <CloseIcon />
               </NamedGlyph>

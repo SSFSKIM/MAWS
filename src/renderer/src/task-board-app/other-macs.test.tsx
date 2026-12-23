@@ -391,6 +391,25 @@ describe('a refusal is told once (section 4)', () => {
     expect(field().value).toBe('Reads well.');
   });
 
+  it('of an act that came second, by the notice alone, which goes once its card is on screen: the card says it, and the list’s head never does', async () => {
+    const closed = receipt({ act: 'done', verdict: 'closed', revision: 2, state: 'done' });
+    const seconds = () => [...document.querySelectorAll('[data-task-second]')].map((note) => note.textContent);
+    await opened(both({ presses: [pressAt(closed)] }));
+    await changed({ untold: [untoldOf({ fate: closed })] });
+    expect(toasts()).toEqual(['Not applied on mini: “Approve version 2.4” was already answered there.']);
+    expect(seconds()).toEqual([]);
+    chooseMini();
+    expect(toasts()).toEqual([]);
+    expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied: already answered at mini');
+    expect(seconds()).toEqual([]);
+  });
+
+  it('this Mac’s own act that came second is still said at the list’s head, naming this Mac beside others', async () => {
+    await opened(both());
+    act(() => useTaskBoard.setState(({ memory }) => ({ memory: { ...memory, second: [{ task: 't7', state: 'done' }] } })));
+    expect([...document.querySelectorAll('[data-task-second]')].map((note) => note.textContent)).toEqual(['t7 was already completed on macbook']);
+  });
+
   it.each<[string, () => void]>([
     ['a session’s space', () => useLayout.getState().goTo('s-elsewhere' as AppSessionId)],
     ['the home space', () => useLayout.getState().goTo(null)],
@@ -498,9 +517,12 @@ describe('a refusal is told once (section 4)', () => {
 
   it('only the hub’s sign-in ended: what is told and typed stays', async () => {
     await opened(both({ presses: [pressAt(STALE)] }, { untold: [untoldOf()] }));
-    chooseMini();
+    chooseMini('t5');
+    act(() => void fireEvent.change(field(), { target: { value: 'soon' } }));
     await act(async () => fake.event('org.changed', registered({ hubAccess: 'expired' })));
     expect(toasts()).toHaveLength(1);
+    expect(field().value).toBe('soon');
+    chooseMini();
     expect(field().value).toBe('Reads well.');
   });
 
