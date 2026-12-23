@@ -14,8 +14,8 @@ import { refIn, sheetStamps } from '../../src/mawsd/question-seam';
 import { createSheetPresses, storedKeys, type SheetPresses } from '../../src/services/sheet/press';
 import { readRecord, sheetRoot } from '../../src/services/sheet/reader';
 import type { StoredRead } from '../../src/services/sheet/service';
-import type { SheetModel } from '@shared/sheet/model';
-import { sheetCalm, type QuestionKeys, type QuestionPutRun, type QuestionSheetRead, type QuestionSource, type QuestionStaged } from '@shared/sheet/store-source';
+import { keeperOf, type SheetModel } from '@shared/sheet/model';
+import { sheetCalm, type QuestionKeys, type QuestionIndexed, type QuestionPutRun, type QuestionSheetRead, type QuestionSource, type QuestionStaged } from '@shared/sheet/store-source';
 import { FAKE_SMINOS } from '../support/sheet-records';
 import { FakeRecords } from './fleet-support';
 
@@ -57,6 +57,8 @@ export class SheetSourceFake implements QuestionSource {
   /** Where set, each model `read` answers is passed through it: what another build's projection would have made of the record. */
   project: ((model: SheetModel) => SheetModel) | null = null;
 
+  /** H8: MAWS's index, as a read finds it, by engine session; null: it cannot be read. */
+  index: Map<string, QuestionIndexed> | null = new Map();
   /** Each press's call made, by name, in order. */
   readonly calls: string[] = [];
   /** Where set, `keys` answers it in place of a read (a record that is busy or cannot be read). */
@@ -119,7 +121,7 @@ export class SheetSourceFake implements QuestionSource {
     this.calls.push('keys');
     if (this.keysAs !== null) return this.keysAs;
     const read = await readRecord(this.home, storage);
-    const stored: StoredRead = read === null ? { fresh: true, is: 'none' } : 'busy' in read ? { fresh: false } : 'unreadable' in read ? { fresh: true, is: 'unreadable', kept: null } : { fresh: true, is: 'model', model: read.model };
+    const stored: StoredRead = read === null ? { fresh: true, is: 'none' } : 'busy' in read ? { fresh: false } : 'unreadable' in read ? { fresh: true, is: 'unreadable', kept: null } : { fresh: true, is: 'model', model: read.model, mark: read.mark };
     return storedKeys(join(sheetRoot(this.home), storage), stored, keys);
   }
   async stage(storage: string, name: string, from: string, judged: { keeper: string; keeperGen: number }): Promise<QuestionStaged> {
@@ -169,7 +171,7 @@ export class SheetSourceFake implements QuestionSource {
       if (read === null) continue;
       if ('busy' in read) return null;
       if ('unreadable' in read) out.push({ storage, is: 'unreadable', keeper: read.kept?.keeper ?? null, keeperGen: read.kept?.keeperGen ?? 0 });
-      else if (!sheetCalm(read.model)) out.push({ storage, is: 'model', model: this.project?.(read.model) ?? read.model });
+      else if (!sheetCalm(read.model)) out.push({ storage, is: 'model', model: this.project?.(read.model) ?? read.model, mark: read.mark, indexed: this.index === null ? null : (this.index.get(keeperOf(read.model)) ?? this.index.get(storage) ?? { session: null, archived: false }) });
     }
     if (this.gate !== null) {
       this.onGated?.();

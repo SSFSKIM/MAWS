@@ -38,6 +38,7 @@ function world(options: WorldOptions = {}) {
   const records: TaskKindDeps['records'] = {
     sessions: () => fake.sessions(),
     get: (session) => fake.get(session),
+    appSessionId: (session) => fake.appSessionId(session),
     recordOf: (session) => fake.recordOf(session),
     onSeen: (listener) => {
       live.seen += 1;

@@ -20,7 +20,8 @@
 // H5's M6 (its acceptance 14): the hub reads a status's `waits`, so each push to the owner carries `waiting`, the open
 // blocking tasks under no deferral that the `task` lists of the machines they own say; each case's machines leave the
 // org at its end, as an admin retires a machine, so a later case's count is its own machines' alone. One case keeps a hub
-// whose welcome lists no `store-waits`, and its push is the payload of before, byte for byte.
+// whose welcome lists no `store-waits`, and its push is the payload of before, byte for byte. H8's T1 has a case of a
+// delivery, which changes nothing of the board.
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -646,6 +647,24 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H3 on the hub’s loca
     await copyWhen(t, (c) => c.tasks.has('t3'), 'the second blocking task read');
     await delivered(t, mark, 1, 'the second blocking task’s push');
     expect(await texts(mark)).toEqual([JSON.stringify({ v: 1, machine: t.ref, name: t.name, store: 'notice', kind: TASK_KIND, record: 't3', notice: taskNoticeId('t3', 1), line: 'Approve the release notes', session: null, waiting: 2 })]);
+  });
+
+  // The hosted store's H8 (T1): the engine's slow pass meets it, a minute at most after the receipt
+  it('H8’s T1: a delivery with no other change of its task reaches the hub, by one read of the board', async () => {
+    const t = await machine('tasks-delivered', [owner.id], [asker()], pinStore('done-current', 'after'));
+    const deliveryOf = (copy: Copy) => taskOf(copy, 't1')?.outcomes[0]?.delivery ?? null;
+    const before = await copyWhen(t, (c) => c.tasks.has('t1'), 'the closed task read');
+    expect(deliveryOf(before)).toBeNull();
+    await settled(t);
+    const store = t.storeText();
+    const reads = t.wholeReads();
+    const at = new Date().toISOString();
+    t.receipt('project-one', PIN_ASKER, 't1.1', at);
+    const after = await copyWhen(t, (c) => deliveryOf(c) !== null, 'the delivery read', { ms: 120_000 });
+    expect(deliveryOf(after)).toEqual({ state: 'delivered', at, answer: 'sent' });
+    await settled(t);
+    expect(t.wholeReads()).toBe(reads + 1);
+    expect(t.storeText()).toBe(store);
   });
 
   it('12: the switch: unset and never on, today’s hello and no store call; 0, unset after 1, and the board itself off each take the tasks away and say off', async () => {

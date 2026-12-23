@@ -358,7 +358,11 @@ export class Rl10 {
         // One frame at a time, across a replacement too: the server hands one connection's lines on one at a time, and
         // every connection's hello and frames take their turn here, so nothing of a replacement (its welcome, the
         // restatement it opens, its frames) is taken while the replaced connection's handler is in flight.
-        hello: (c, f) => this.#inTurn(() => this.#hello(c, f)),
+        // The records are a replaced connection's from this moment, before the replacement's turn comes: not linked (MAWS #1098).
+        hello: (c, f) => {
+          this.members.stop();
+          return this.#inTurn(() => this.#hello(c, f));
+        },
         frame: (c, f) => this.#inTurn(() => this.#frame(c, f)),
         // A connection a newer one replaced closes after the newer one's hello: it ends nothing of the newer one's.
         closed: (c) => {

@@ -64,8 +64,9 @@ describe('decideFlags: the decision table (Design §2; P2-C2 adds the supplement
   });
 });
 
-// Board ticket 421 (D12): a session whose question tool is the engine's appends supplement 4 in place of 3 and records it;
-// its question tool never changes, so what its prompt recorded is what the decision wants, and the table has no new row
+// Board ticket 421 (D12): a session whose question tool is the engine's appends supplement 4 in place of 3 and records it.
+// The question sheet's C7: a session served `ask` before the flip is launched with the engine's tool, so a prompt it
+// recorded under 3 renders anew (the `supplement:3` rows here and in C5's table)
 describe('decideFlags for the engine’s question tool (board ticket 421, D12)', () => {
   it.each([
     ['unrecorded', { append: 'supplement-engine', off: false, applied: 'external-style-plus-supplement' }],

@@ -445,19 +445,19 @@ describe('acceptance 13: between the judgment and the frame’s writing', () => 
     const steps = { judged: 0, called: 0 };
     const w = await served({
       decide: async (frame, check) => {
-        await gate;
         const step = await decidePress(frame, check);
         if (step === null) return null;
         steps.judged += 1;
+        await gate; // after the judgment, which a replacement would leave no whole link to rest on (MAWS #1098)
         return () => ((steps.called += 1), step());
       },
     });
     await w.member();
     await w.restated();
     w.sminos.send(ask(await reply(w)));
-    await expect.poll(() => w.decided.length).toBe(1);
-    // a replacement says its hello while the ask is judged: the server's current connection from then, so the asking
-    // one is no longer live, though the replacement's welcome waits for the ask's turn to end
+    await expect.poll(() => steps.judged).toBe(1);
+    // a replacement says its hello while the ask's turn is still held: the server's current connection from then, so the
+    // asking one is no longer live, though the replacement's welcome waits for the ask's turn to end
     const opened = w.open();
     await expect.poll(() => w.rl10.connected).toBe(false);
     release();

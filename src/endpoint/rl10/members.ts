@@ -116,6 +116,9 @@ import { HiddenPins } from './hidden-pins';
  */
 export const EARLY_HOLD_MS = 10_000;
 
+/** MAWS #1098: how long until a listing a restatement left out, whose withdrawal threw, is judged again. */
+export const DEFERRED_RETRY_MS = 5_000;
+
 /** C6.3 (the branch review): `startMarks`' backoff while the mark cannot be read or the spine cannot list its records, and the index's bindings' while they cannot be read. */
 const MARKS_RETRY_MS = 1_000;
 /** MAWS #974: a released lane B session's member state (doperpowers `sminos/types/released/README.md`). */
@@ -275,7 +278,7 @@ const recordSaysOf = (record: Record<string, unknown>): RecordSays => {
  * Fleet View FV2 (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md, M2's `watch`): what `onSeen` tells.
  * `frame`, a member frame taken that differs from the one held; `gone`, a session no longer held; `joined`, a lane B
  * session joined to its app session; `ended`, sminos's link ended; `opened`, a restatement opened; `done`, that
- * restatement closed, the last member it left out withdrawn, on the link it opened on.
+ * restatement closed, the last member it left out withdrawn (one it deferred included, MAWS #1098), on the link it opened on.
  */
 export type SeenWhat = 'frame' | 'gone' | 'joined' | 'ended' | 'opened' | 'done';
 
@@ -290,7 +293,10 @@ export class Members implements RecordSource, CheckoutSource {
   readonly #apps = new Map<string, string>();
   /** MAWS #974: the lane B joins as on disk, read on first use; null until then. */
   #joins: Map<string, string> | null = null;
-  /** MAWS #974: listings a `restated` left to be judged once no first member is held early. */
+  /**
+   * MAWS #974: listings a `restated` left to be judged once no first member is held early; MAWS #1098: each kept until its
+   * judgment is done, one whose withdrawal threw among them, tried again.
+   */
   readonly #deferred = new Set<string>();
   /**
    * P5 Decision Log 190 (b): the engine sessions joined by their spawn while the spine named another engine session for
@@ -345,8 +351,13 @@ export class Members implements RecordSource, CheckoutSource {
   #hostLinks = 0;
   /** C6.3 (V21): the listings held across a restart for a sheet that still waits, each with its engine session. */
   readonly #kept = new Map<string, string>();
-  /** The hosted store's H4 (QS9): a restatement opened on the link still held is done (`linked()`). */
+  /** The hosted store's H4 (QS9): a restatement opened on the link still held is done, and what it deferred judged (`linked()`). */
   #linked = false;
+  /** MAWS #1098: the restatement of the link still held has closed, whatever it deferred. */
+  #restated = false;
+  /** MAWS #1098: the frames and prestart words being taken, a replay waiting its turn included: a member they place may not be held yet. */
+  #placing = 0;
+  #deferredTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(ctx: MembersContext) {
     this.#ctx = ctx;
@@ -359,8 +370,7 @@ export class Members implements RecordSource, CheckoutSource {
     this.#unrestated = new Set([...this.#members.keys(), ...this.#pins.held()]);
     this.#unreported = new Set(this.#ctx.listed());
     this.#deferred.clear(); // MAWS #974: the new restatement judges them again
-    this.#links += 1;
-    this.#linked = false;
+    this.#unlink();
     this.#see('opened');
   }
 
@@ -378,27 +388,77 @@ export class Members implements RecordSource, CheckoutSource {
     for (const session of held) {
       const listing = this.listingId(session);
       if (listing !== null) listed.delete(listing); // `gone` settles it
-      await this.gone(session);
+      try {
+        await this.gone(session);
+      } catch (error) {
+        if (listing !== null) this.#owe(listing, link, error); // its record is gone already
+      }
     }
     this.#forgetUnrestatedJoins(); // MAWS #974
     for (const listing of listed) {
       if (await this.#holdsKept(listing)) continue; // C6.3 (V21)
-      if (this.#pins.anyEarly) {
+      if (this.#pins.anyEarly || this.#placing > 0) {
         this.#deferred.add(listing); // MAWS #974: a member held early may report it once its hold ends
         continue;
       }
-      await this.#withdraw(listing);
+      try {
+        await this.#withdraw(listing);
+      } catch (error) {
+        this.#owe(listing, link, error);
+      }
     }
-    if (link !== null && link === this.#links) {
-      this.#linked = true;
-      this.#see('done');
+    if (link === null || link !== this.#links) return;
+    this.#restated = true;
+    this.#whole();
+  }
+
+  /** MAWS #1098: linked, and `done` told, once the link's restatement closed and no listing it deferred is still to be judged or withdrawn. */
+  #whole(): void {
+    if (this.#linked || !this.#restated || this.#deferred.size > 0 || this.#placing > 0) return;
+    this.#linked = true;
+    this.#see('done');
+  }
+
+  /** MAWS #1098: `listing`, whose withdrawal threw on `link`, judged again after DEFERRED_RETRY_MS while that link is held. */
+  #owe(listing: string, link: number | null, error: unknown): void {
+    this.#ctx.log(`endpoint: listing ${listing.slice(0, 8)} could not be withdrawn, to be tried again: ${(error as Error).message}`);
+    if (link !== this.#links) return; // the next restatement judges it
+    this.#deferred.add(listing);
+    if (this.#deferredTimer !== null) return;
+    this.#deferredTimer = setTimeout(() => {
+      this.#deferredTimer = null;
+      void this.#judgeDeferred();
+    }, DEFERRED_RETRY_MS);
+    this.#deferredTimer.unref?.();
+  }
+
+  /** MAWS #1098: `take`, which may place a member, run with nothing judged gone meanwhile; then what waited is judged, though `take` threw. */
+  async #place(take: () => Promise<void>): Promise<void> {
+    this.#placing += 1;
+    try {
+      await take();
+    } finally {
+      this.#placing -= 1;
+      await this.#judgeDeferred();
     }
+  }
+
+  /** The link opened or ended: nothing begun on the last one makes this one linked. */
+  #unlink(): void {
+    this.#links += 1;
+    this.#linked = false;
+    this.#restated = false;
+    if (this.#deferredTimer !== null) clearTimeout(this.#deferredTimer);
+    this.#deferredTimer = null;
   }
 
   /**
    * The hosted store's H4 (docs/doperpowers/plans/2026-12-06-hosted-store-h4-questions.md, QS9): true from the end of a
    * restatement opened on the link still held, false from a link's end or a restatement's opening, the moments `onSeen`
    * tells. While it is false the records held are what a link left behind, and prove nothing of whose a session is now.
+   * MAWS #1098: a link ends as a newer connection replaces it (link.ts), not at the newer one's welcome; and a
+   * restatement that deferred a listing ends once that listing is judged, and withdrawn where nothing reports it. It
+   * speaks of the records held here, not of the hub: a withdrawal `Listings` could not sign or send is `Listings`' to retry.
    */
   linked(): boolean {
     return this.#linked;
@@ -406,13 +466,19 @@ export class Members implements RecordSource, CheckoutSource {
 
   /** MAWS #974: the listings a `restated` deferred, judged as it would have once no first member is held early. */
   async #judgeDeferred(): Promise<void> {
-    if (this.#deferred.size === 0 || this.#pins.anyEarly) return;
-    const listings = [...this.#deferred];
-    this.#deferred.clear();
-    for (const listing of listings) {
-      if (this.#listedBy(listing) || (await this.#holdsKept(listing))) continue;
-      await this.#withdraw(listing);
+    const link = this.#links;
+    for (const listing of [...this.#deferred]) {
+      if (link !== this.#links || this.#pins.anyEarly || this.#placing > 0) return; // judged by the next restatement, or as the last of them ends
+      try {
+        if (!this.#listedBy(listing) && !(await this.#holdsKept(listing))) await this.#withdraw(listing);
+      } catch (error) {
+        this.#owe(listing, link, error);
+        continue;
+      }
+      if (link !== this.#links) return;
+      this.#deferred.delete(listing);
     }
+    this.#whole();
   }
 
   /**
@@ -451,8 +517,7 @@ export class Members implements RecordSource, CheckoutSource {
 
   /** A `member` frame: the session's record as it stands. */
   async member(frame: Record<string, unknown>): Promise<void> {
-    await this.#take(frame, { restates: true });
-    await this.#judgeDeferred(); // MAWS #974: an early hold this frame ended (a word of it, `gone`)
+    await this.#place(() => this.#take(frame, { restates: true })); // MAWS #974: it may end an early hold (a word of it, `gone`)
   }
 
   /**
@@ -574,8 +639,7 @@ export class Members implements RecordSource, CheckoutSource {
    * sminos's frames; `ended` drops it with no trace. Settles once what it set going is done.
    */
   async prestart(payload: unknown): Promise<void> {
-    await this.#prestartWord(payload);
-    await this.#judgeDeferred(); // MAWS #974: a word ends an early hold
+    await this.#place(() => this.#prestartWord(payload)); // MAWS #974: a word ends an early hold, its replay's turn waited for
   }
 
   async #prestartWord(payload: unknown): Promise<void> {
@@ -1039,13 +1103,12 @@ export class Members implements RecordSource, CheckoutSource {
     return this.projectOfCheckout(path) !== null;
   }
 
-  /** The connection ended (or the endpoint stops): a restatement it left unfinished withdraws nothing. */
+  /** The connection ended or was replaced (or the endpoint stops): a restatement it left unfinished withdraws nothing. */
   stop(): void {
     this.#unrestated = null;
     this.#unreported = null;
     this.#deferred.clear(); // MAWS #974: what it deferred is the unfinished restatement's
-    this.#links += 1;
-    this.#linked = false;
+    this.#unlink();
     this.#see('ended');
   }
 
@@ -1175,12 +1238,13 @@ export class Members implements RecordSource, CheckoutSource {
   #releaseEarly(session: string): Promise<void> {
     clearTimeout(this.#earlyTimers.get(session));
     this.#earlyTimers.delete(session);
-    return this.#turn(async () => {
-      if (!this.#pins.isEarly(session)) return;
-      const frame = this.#pins.take(session);
-      if (frame !== null) await this.#arrived(session, frame);
-      await this.#judgeDeferred(); // MAWS #974
-    });
+    return this.#turn(() =>
+      this.#place(async () => {
+        if (!this.#pins.isEarly(session)) return;
+        const frame = this.#pins.take(session);
+        if (frame !== null) await this.#arrived(session, frame);
+      }),
+    );
   }
 
   /**
@@ -1197,7 +1261,7 @@ export class Members implements RecordSource, CheckoutSource {
         return;
       }
     }
-    await Promise.all([...this.#awaiting].map(([session, stamp]) => this.#turn(() => this.#settlePin(session, stamp, link))));
+    await Promise.all([...this.#awaiting].map(([session, stamp]) => this.#turn(() => this.#place(() => this.#settlePin(session, stamp, link)))));
   }
 
   /** Whether the engine host's start-up adoptions are under way (`holder.adopting`; absent, an older host's: none); null while it cannot answer. */

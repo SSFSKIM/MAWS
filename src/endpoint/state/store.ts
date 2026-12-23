@@ -175,6 +175,12 @@ const HostsSchema = z.record(z.string().min(1), z.record(z.string().min(1), z.nu
  * fact, not the enrollment's. A file of its own; absent, or not holding its shape, it is nothing kept (it refuses nothing).
  */
 const LaneBJoinsSchema = z.strictObject({ version: z.literal(1), joins: z.record(z.string().min(1), z.string().min(1)) });
+/**
+ * The hosted store's H8 (question/archived.ts): what the last read of the question kind found MAWS's index to hold of each
+ * sheet's session, by storage session, kept current by the index's word while the spine is loaded. A machine's own fact,
+ * as the joins above. A file of its own; absent, or not holding its shape, it is nothing kept: losing it costs one read.
+ */
+const SheetSessionsSchema = z.strictObject({ version: z.literal(1), sheets: z.record(z.string().min(1), z.strictObject({ keeper: z.string().min(1), session: z.string().min(1).nullable(), archived: z.boolean() })) });
 const HandedOffSchema = z.strictObject({ version: z.literal(1), appSessionIds: z.array(z.string().min(1)), engineSessionIds: z.array(z.string().min(1)) });
 
 /**
@@ -354,6 +360,7 @@ export type FleetKeptFile = z.infer<typeof FleetKeptSchema>;
 export type WebAuthnFile = z.infer<typeof WebAuthnSchema>;
 export type LegacyFile = z.infer<typeof LegacySchema>;
 export type HostsFile = z.infer<typeof HostsSchema>;
+export type SheetSessions = z.infer<typeof SheetSessionsSchema>['sheets'];
 export type HandedOffFile = z.infer<typeof HandedOffSchema>;
 export type DelegationFile = z.infer<typeof DelegationSchema>;
 export type ProvisioningFile = z.infer<typeof ProvisioningSchema>;
@@ -387,6 +394,7 @@ export const FILES = {
   authority: 'records-authority.json',
   handedOff: 'handed-off.json', // P5 O12 M11
   laneBJoins: 'lane-b-joins.json', // MAWS #974
+  sheetSessions: 'sheet-sessions.json', // the hosted store's H8
   projects: 'projects.json', // the project registry: the machine's own record and its statements
   projectsHeld: 'projects-held.json', // the project registry: the other machines' records
 } as const;
@@ -420,6 +428,8 @@ export class EndpointState {
   #hosts: HostsFile = {};
   #handedOff: Omit<HandedOffFile, 'version'> = { appSessionIds: [], engineSessionIds: [] }; // P5 O12 M11
   #laneBJoins: Record<string, string> = {}; // MAWS #974
+  /** Read at its first use, as the store's files are (by the question kind, where it is on). */
+  #sheetSessions: SheetSessions | null | undefined = undefined;
   #delegation: DelegationFile | null = null;
   #provisioning: ProvisioningFile | null = null;
   #retirement: RetirementFile | null = null;
@@ -753,6 +763,23 @@ export class EndpointState {
     const file = LaneBJoinsSchema.parse({ version: 1, joins: { ...value } });
     this.#write(FILES.laneBJoins, file);
     this.#laneBJoins = file.joins;
+  }
+  /** H8: what the question kind keeps of each sheet's session; null when none was kept, or it cannot be read safely or does not hold its shape. */
+  sheetSessions(): SheetSessions | null {
+    if (this.#sheetSessions === undefined) {
+      const path = join(this.dir, FILES.sheetSessions);
+      try {
+        this.#sheetSessions = checkPrivateFile(path, this.#uid) ? (SheetSessionsSchema.safeParse(parseJson(fs.readFileSync(path, 'utf8'))).data?.sheets ?? null) : null;
+      } catch {
+        this.#sheetSessions = null;
+      }
+    }
+    return this.#sheetSessions;
+  }
+  setSheetSessions(value: SheetSessions): void {
+    const file = SheetSessionsSchema.parse({ version: 1, sheets: value });
+    this.#write(FILES.sheetSessions, file);
+    this.#sheetSessions = file.sheets;
   }
   setHandedOff(value: { appSessionIds: readonly string[]; engineSessionIds: readonly string[] }): void {
     const file = HandedOffSchema.parse({ version: 1, appSessionIds: [...value.appSessionIds], engineSessionIds: [...value.engineSessionIds] });
