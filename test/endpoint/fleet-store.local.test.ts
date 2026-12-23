@@ -442,13 +442,13 @@ describe.skipIf(!existsSync(MAWSD))('Fleet View FV2 on the hub’s local runtime
     expect(refusal(await answered(owner, m, await press(owner, m, line('retire', 5))))).toEqual(notTheirs);
     noActStarted(m);
 
-    // an owner's add judged while sminos's link is down, after sminos changed the session's owner and before it restated
+    // an owner's add pressed while sminos's link is down, after sminos changed the session's owner and before it restated
     m.unlink();
     m.listing(m.rows().map((r) => (r.session === sid(1) ? { ...r, owners: [other.id] } : r)));
     m.members.set(sid(1), held(1, { owners: [other.id] }));
     const waiting = await press(owner, m, line('add', 1));
-    await until(() => m.log().includes(`the store's press ${waiting} waits (channel-unavailable)`), () => `the press judged while the link is down:\n${m.log()}`);
-    expect((await fate(owner, m, waiting)).state).toBe('handed');
+    await sleep(500);
+    expect((await fate(owner, m, waiting)).state, 'not asked for while sminos is away (H8)').toBe('waiting');
     noActStarted(m);
     await m.link(); // the restatement: the new owner
     expect(refusal(await answered(owner, m, waiting))).toEqual(notTheirs);

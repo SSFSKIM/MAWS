@@ -979,3 +979,55 @@ describe('MAWS #1074: a kind’s launch look asks the engine’s judgment last (
     expect(receipt(w.fate(press.key))).toEqual({ verdict: 'applied', revision: 2 });
   });
 });
+
+describe('while sminos is not linked, and as it links again (H8, the rehearsal of 2026-12-23)', () => {
+  const NEVER = { pressRetry: { firstMs: 60_000, capMs: 60_000 }, answerRetry: { firstMs: 60_000, capMs: 60_000 } };
+
+  it('asks for no press, so its owner can still take it back, and applies it as soon as sminos links', async () => {
+    const w = await world();
+    let linked = false;
+    const d = w.start({ linked: () => linked, timing: NEVER });
+    const press = await w.press();
+    d.connect();
+    await until(() => w.hub.calls('list').length > 0, 'the kind’s list');
+    await sleep(60);
+    expect(w.hub.calls('presses')).toEqual([]);
+    expect(w.fate(press.key)?.state).toBe('waiting');
+    linked = true;
+    d.engine.sminosLinked();
+    await until(() => answered(w.fate(press.key)), 'the press answered without its backoff');
+    expect(receipt(w.fate(press.key))).toBeDefined();
+    expect(w.kind.count('door')).toBe(1);
+  });
+
+  it('sends an answer already owed while sminos is away', async () => {
+    const w = await world();
+    let linked = true;
+    const first = w.start({ linked: () => linked, timing: NEVER });
+    first.connect();
+    w.hub.fault('answers', 'fail');
+    const press = await w.press();
+    first.engine.asked(w.hub.ask({ presses: true }));
+    await until(() => w.kind.count('door') === 1 && w.hub.calls('answers').length === 1, 'the door run, its answer lost');
+    await first.stop();
+    linked = false;
+    w.start({ linked: () => linked, timing: NEVER }).connect();
+    await until(() => answered(w.fate(press.key)), 'the owed answer sent');
+    expect(w.kind.count('door')).toBe(1);
+  });
+
+  it('asks again as soon as a kind that could not judge a press reads', async () => {
+    const w = await world();
+    w.kind.admitWait = 'board-unread';
+    w.kind.failing.as = 'null';
+    w.kind.failing.times = 1_000;
+    const press = await w.press();
+    w.start({ timing: NEVER }).connect();
+    await until(() => w.kind.count('admit') > 0, 'the press judged');
+    await sleep(40);
+    expect(answered(w.fate(press.key))).toBe(false);
+    w.kind.admitWait = null;
+    w.kind.failing.times = 0; // its next pass reads
+    await until(() => answered(w.fate(press.key)), 'the press answered without its backoff');
+  });
+});

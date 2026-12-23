@@ -567,6 +567,7 @@ export class Endpoint implements EndpointModule {
             send: (frame) => this.hub.send(frame),
             readOrg: () => this.#syncAfter().then((read) => read?.caughtUp === true),
             readOnly: () => this.policy.current().read_only,
+            linked: () => this.rl10.members.linked(),
             synced: syncedIn(() => this.#state),
             check,
             answered: answeredIn(() => this.#state),
@@ -1234,6 +1235,7 @@ export class Endpoint implements EndpointModule {
     this.#fleet?.start();
     this.#tasks?.start(); // H3: the board's kind hears sminos's link from its first telling too
     this.#message?.start(); // H5 (MS2): a kind that is off empties its journal, on a state that opened unrefused
+    if (this.store !== null) this.#unseam.push(this.rl10.members.onSeen((what) => what === 'done' && this.store?.sminosLinked())); // H8: after the kinds have heard it
     // C6.3 (the branch review): the hand-off mark read and placed against the index now, a trusted transition, so no
     // decision's read of a record starts a read of the spine or a write of the mark
     this.rl10.members.startMarks();

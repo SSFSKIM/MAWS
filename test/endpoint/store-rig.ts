@@ -75,6 +75,8 @@ export type DaemonOptions = {
   check?: (link: PressCheckContext['link']) => PressCheckContext;
   /** The engine's clock (the record of answers' among it); Date.now otherwise. */
   now?: () => number;
+  /** Whether sminos's link to the endpoint is whole; always, where not given. */
+  linked?: () => boolean;
   /** Writes of `store-answered.json` to refuse, counted down. */
   answeredFaults?: { writes: number };
 };
@@ -103,6 +105,7 @@ export function daemon(dir: string, hub: StoreHub, kinds: StoreKind[], options: 
     send: (frame) => (frames.push(frame), true),
     readOrg: options.readOrg ?? (async () => true),
     readOnly: () => readOnly.value,
+    ...(options.linked === undefined ? {} : { linked: options.linked }),
     synced: syncedIn(() => state.current),
     check: options.check?.(link) ?? noPresses(link, () => readOnly.value, now),
     answered: {

@@ -822,8 +822,8 @@ describe.skipIf(!existsSync(MAWSD))('the hosted store’s H4 on the hub’s loca
     q.fleet.unlink();
     q.fleet.members.set(R, held(R, { owners: [other.id] }));
     const unlinked = await press(owner, q, R, [await answer(q, R, 1)]);
-    await until(() => q.log().includes(`the store's press ${unlinked} waits (kind-wait)`), () => `the press waiting on sminos's link:\n${q.log()}`);
-    expect((await fate(owner, q, unlinked)).state).toBe('handed');
+    await sleep(500);
+    expect((await fate(owner, q, unlinked)).state, 'not asked for, so it can still be taken back (H8)').toBe('waiting');
     await q.fleet.link();
     expect(refusal(await answered(owner, q, unlinked))).toEqual({ refusal: 'not-theirs', detail: 'sheet' });
     expect(q.puts()).toEqual([]);
