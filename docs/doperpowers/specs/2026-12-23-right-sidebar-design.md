@@ -1,6 +1,6 @@
 # A right sidebar that says how the session stands
 
-Status: proposed, waiting for the owner. Picture: [mockups/right-panel.html](../../../mockups/right-panel.html).
+Status: approved by the owner on 2026-12-23 ("Build it", with the agents' tree as a card of its own; "What changes" when pressed). Picture: [mockups/right-panel.html](../../../mockups/right-panel.html).
 
 ## Purpose
 
@@ -23,9 +23,11 @@ The owner directs many sessions and reads outcomes, not code. Beside a conversat
 
 Nothing in the cards is written by a model. Now reads the session's own events, as the sidebar does: the running tool call and its description, the turn's start and end, the steps the session keeps itself, the last message it sent to the person or its last line of text, and failed calls by the tool rows' rule. Agents, commands and scheduled prompts come from the engine's task list, or for a session held by a terminal from its transcript and its bridge. Made comes from the artifact library and the files the session wrote. Pull requests come from the record of what the session opened and from GitHub. A fact the source does not hold is left out.
 
-## Asked separately
+## What changes, on a pull request
 
-"What changes" on a pull request: when, before, now, in plain words, written by a model on press, kept by commit, marked when out of date or not fully read. The pull request design left the AI-written tour out; the owner decides.
+The owner's answer, 2026-12-23: written when the person presses, never by itself. This adds to the pull request design, which had left an AI-written tour out.
+
+A button on the pull request's view writes a short account for someone who does not read code: one sentence, then at most a few entries of *when*, *before*, *now*. It is kept by the head commit. When the pull request has moved on it says so and offers to write it again. It names what it did not read in full, says it was written by a model, and shows an honest error with Try again. The pull request's text and code are a stranger's: they are data to the model, which has no tools, no session's context and no network of its own, and what it answers is drawn as text only.
 
 ## Provisional
 
@@ -39,3 +41,12 @@ Nothing in the cards is written by a model. Now reads the session's own events, 
 - With a wide tab open at 1440 px, the state line is there and a new request appears on it without a press.
 - After a finished turn with a failed command, the failure is named in Now and in Background without scrolling the conversation.
 - With the sidebar closed, no read or watch of its cards is running.
+- A pull request whose text tells the model to do something else yields an account or a refusal, never an action.
+
+## Progress
+
+- 2026-12-23: approved. Built on `ux-right-panel` (the cards, the line, the five states) and `ux-pr-changes` (What changes).
+
+## Outcomes & Retrospective
+
+To be written when it is built.
