@@ -203,6 +203,9 @@ describe('overview card lines', () => {
     expect(cardActivity(record('w'), digest('w', { phase: 'working' }), [])).toBe('Working');
     expect(cardActivity(record('f'), digest('f', { phase: 'failed' }), [])).toBe('Failed');
     expect(cardActivity(record('n'), null, [])).toBeNull();
+    const left = digest('b', { phase: 'idle', background: { waiting: 1 }, childAgents: { active: 1, done: 0 } });
+    expect(cardActivity(record('b'), left, [])).toBe('Working in the background');
+    expect(cardFacts(left)).toContain('2 agents'); // the one that waits among them
   });
 
   // P5 O7 M10: another machine's lane B record, with no digest, says its listing's word as its glyph does

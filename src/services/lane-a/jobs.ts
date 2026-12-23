@@ -10,10 +10,19 @@
 // the `output` answer. Beside the rules stand `callAt`, `calledInBackground`, `launched` and `facts`, which change
 // nothing derived on their own. Three rules are ahead of sminos's, by ruling (doperpowers issue 504 asks sminos to
 // follow): every <task-id> of a notification block is read (R9), the parent rule spares a background agent (N1), and a
-// nested agent's end is also read from the main transcript (N7). Keep it in step with sminos otherwise (the PROVENANCE
-// note).
+// nested agent's end is also read from the main transcript (N7). A fourth is MAWS's own, an agent that waits (below).
+// Keep it in step with sminos otherwise (the PROVENANCE note).
+//
+// An agent that waits. A background agent whose turn is over while a command, a monitor or an agent it started goes on
+// has not ended: the engine starts it again when that work ends. The engine tells its parent of the pause with the word
+// of an end, `completed`, and says which it is only in the notice's note and summary; or it tells nobody. An ended agent
+// also works again when it is sent a message, and what ended it before then says nothing any more. So a word is `alive`
+// where it says that the agent waits or was started again, and it replaces an end said before it; and an agent whose own
+// transcript stands at a turn's end with work of its own still running waits, though no word says so. It reads
+// `running` with `waiting` beside it, which DX4 does not have.
+import { createHash } from 'node:crypto';
 import type { Job, JobStatus, SubagentOutcome, SubagentSpawn, SubagentStatus } from 'desk-hub/protocol';
-import type { AgentMeta, BridgeAgent, DerivedAgent } from '@shared/lane-a/agents';
+import type { AgentJob, AgentMeta, AgentWaits, BridgeAgent, DerivedAgent } from '@shared/lane-a/agents';
 
 type Row = Record<string, unknown>;
 
@@ -35,6 +44,14 @@ const LAUNCHED = 'async_launched'; // a background agent's launch: running evide
 const LAUNCH_TEXT = /^Async agent launched successfully\.(?: \([^\n]*\))?\nagentId: /;
 const FORK_STARTED = 'Fork started — processing in background';
 // A monitor's expiry notice: a notification with no <status> whose <event> is the engine's expiry line ends it.
+// The engine's notices of an agent that is not over (2.1.296 on; the wording is all there is in a transcript): it stopped
+// with work of its own running, by the note (an older engine's summary says `finished` beside it) or by the summary; and
+// one that works again after its end, which has no <status>.
+const WAITS_NOTE = 'This agent stopped with background work of its own still running.';
+const WAITS_SUMMARY = /^Agent "[\s\S]*" is waiting on its own background work$/;
+const RESUMED_SUMMARY = /^Agent "[\s\S]*" (?:is working again\b|was resumed by )/;
+const WAITS_RESULT = /^This agent has not reported yet: it is waiting on its own background work\b/m; // a waited-for agent's
+const HANDBACK = 'SubagentHandback'; // an agent's last call: its turn ends at the call's result, with no text after it
 const EXPIRED = 'expired';
 const EXPIRY_EVENTS = ['[Monitor expired after ', '[Monitor timed out'];
 const NOTIFICATION_PREAMBLE = '[SYSTEM NOTIFICATION - NOT USER INPUT]\n';
@@ -61,12 +78,16 @@ export interface Evidence {
   summary?: string;
   outputFile?: string;
   expiry?: true;
+  alive?: 'waiting' | 'resumed'; // the agent is not over: it waits on work of its own, or was started again
+  listed?: true; // the engine's list of tasks after a compaction, where an agent that waits is `completed`
 }
 // A word as the ledger keeps it: an Agent or Task call's result row is marked `result`, and `background` when its call
 // asked for the background (agentOutcome reads both; fold reads neither).
 interface Said extends Evidence {
   result?: true;
   background?: true;
+  n?: number; // its place among all the words
+  repeats?: number; // the place of the word this one is a second copy of
 }
 export interface Outcome {
   status: JobStatus;
@@ -74,6 +95,7 @@ export interface Outcome {
   at: unknown;
   summary?: string;
   outputFile?: string;
+  alive?: Evidence['alive']; // the word it rests on, of an agent that is not over
 }
 
 const record = (value: unknown): Row | null => (value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Row) : null);
@@ -147,9 +169,20 @@ function stopRecords(row: Row, content: unknown): [string, string][] {
 // word only for a task the folding loop holds as a monitor (`monitor`): judged here, not where it was said.
 export function fold(evidence: readonly Evidence[], outcome: Outcome, monitor?: boolean): Outcome;
 export function fold(evidence: readonly Evidence[], outcome?: Outcome | null, monitor?: boolean): Outcome | null;
+//
+// The queue's record of a notice and the row that delivers it are one word said twice, and the second can come after the
+// agent was started again: a copy changes nothing once a later word stands.
 export function fold(evidence: readonly Evidence[], outcome: Outcome | null = null, monitor = false): Outcome | null {
-  for (const ev of evidence) {
+  let last = -1; // the place of the word the outcome rests on
+  for (const ev of evidence as readonly Said[]) {
     if (ev.expiry && !monitor) continue;
+    if (ev.repeats !== undefined && last > ev.repeats) continue;
+    if (ev.alive !== undefined) {
+      outcome = { status: 'running', raw: ev.raw, at: ev.at, alive: ev.alive };
+      last = ev.n ?? last;
+      continue;
+    }
+    if (ev.listed && outcome?.alive === 'waiting') continue;
     const said = ev.expiry ? (['completed', true] as [JobStatus, boolean]) : word(ev.raw);
     if (said === null) {
       if (outcome !== null) outcome = { ...outcome, raw: ev.raw };
@@ -157,7 +190,9 @@ export function fold(evidence: readonly Evidence[], outcome: Outcome | null = nu
     }
     const [status, terminal] = said;
     if (outcome !== null && outcome.status !== 'running' && !terminal) continue;
+    if (!terminal && outcome?.alive !== undefined) continue; // `running` says less than what stands
     outcome = { status, raw: ev.raw, at: ev.at };
+    last = ev.n ?? last;
     if (ev.summary !== undefined) outcome.summary = ev.summary;
     if (ev.outputFile !== undefined) outcome.outputFile = ev.outputFile;
   }
@@ -191,6 +226,9 @@ export class Ledger {
   private readonly byTool = new Map<string, number[]>(); // toolUseId → indexes into evidence
   private readonly jobs = new Map<string, Started>(); // task id → its start, in start order
   private readonly outputs = new Map<string, string>(); // task id → the latest output path a row named
+  private readonly notices = new Map<string, number>(); // a notice's digest → the place of the word it first said
+  private readonly handbacks = new Set<string>(); // the hand-back calls whose result is to come
+  private rested = false;
   private rowFacts = 0; // the facts the row being read added
   private count = 0;
 
@@ -199,6 +237,12 @@ export class Ledger {
   // of an agent or a job, nearly every row of a transcript that streams, leave it where it was.
   get facts(): number {
     return this.count;
+  }
+
+  // Whether the loop these rows are of stands at a turn's end: nothing was asked of it since. No fact of `facts`: it moves
+  // twice a turn, and only an agent's own transcript is read for it.
+  get atRest(): boolean {
+    return this.rested;
   }
 
   feed(rows: Iterable<unknown>): void {
@@ -230,6 +274,12 @@ export class Ledger {
         ...(o.summary !== undefined && { summary: o.summary }),
       };
     });
+  }
+
+  // The loop's jobs that still run, as far as its own rows and `main`'s say: a job's end is queued in the main transcript
+  // for whichever loop it is, and an agent that does not wake never writes it in its own.
+  live(main: Ledger): Job[] {
+    return this.jobsBody(true).filter((job) => job.status === 'running' && !terminal(fold(main.saidOf(main.byTask.get(job.taskId)), null, job.kind === 'monitor')));
   }
 
   // The outcome the rows give an agent: what names its task id (its agent id) or its call's toolUseId, in row order. A
@@ -267,6 +317,7 @@ export class Ledger {
     const queued = queuedNotice(row);
     for (const block of queued === null ? [] : notifications(queued)) this.notification(block, at);
     const content = record(row.message)?.content;
+    this.turn(row, attachment, content);
     const plain = plainNotification(row, content);
     for (const block of plain === null ? [] : notifications(plain)) this.notification(block, at);
     for (const [task, line] of stopRecords(row, content)) this.say({ raw: 'stopped', at, summary: line }, [task]);
@@ -278,8 +329,23 @@ export class Ledger {
     }
   }
 
+  // Where the row leaves the loop's turn: a reply that ends it, or a hand-back's result, rests it; a prompt, a tool's
+  // result or a notice handed to it opens it.
+  private turn(row: Row, attachment: Row | null, content: unknown): void {
+    if (attachment !== null) {
+      if (attachment.type === 'queued_command') this.rested = false;
+    } else if (row.type === 'assistant') {
+      const stop = record(row.message)?.stop_reason;
+      this.rested = typeof stop === 'string' && stop !== 'tool_use' && stop !== 'pause_turn';
+    } else if (row.type === 'user') {
+      const results = Array.isArray(content) ? content.map(record).filter((b) => b?.type === 'tool_result') : [];
+      this.rested = results.some((b) => typeof b!.tool_use_id === 'string' && this.handbacks.delete(b!.tool_use_id) && b!.is_error !== true);
+    }
+  }
+
   private call(block: Row, at: unknown): void {
     const { name, id } = block;
+    if (name === HANDBACK && typeof id === 'string') this.handbacks.add(id);
     if (typeof name !== 'string' || !CALLS.includes(name) || typeof id !== 'string') return;
     const input = record(block.input) ?? {};
     const call: Call = { name, at };
@@ -299,6 +365,7 @@ export class Ledger {
 
   private result(block: Row, toolUseResult: unknown, at: unknown): void {
     const id = block.tool_use_id;
+    this.resumed(toolUseResult, at);
     const call = typeof id === 'string' ? this.calls.get(id) : undefined;
     if (call === undefined) return;
     this.calls.delete(id as string);
@@ -316,6 +383,7 @@ export class Ledger {
       const path = str(tur.outputFile);
       if (raw === LAUNCHED && path !== null) ev.outputFile = path;
       if (call.background) ev.background = true;
+      if (raw === 'completed' && WAITS_RESULT.test(text(block.content))) ev.alive = 'waiting';
       this.say(ev, [], id as string);
     } else if (call.name === 'Bash' && shell !== null) {
       this.start(shell, 'shell', id as string, call);
@@ -329,6 +397,21 @@ export class Ledger {
     }
   }
 
+  // A message that started an ended or a waiting agent again, by the engine's own field on the call's result (`resumedAgentId`,
+  // `revivedAgentId`; 2.1.296 on), whichever tool sent it: one a plugin gives answers the same record as JSON text.
+  private resumed(toolUseResult: unknown, at: unknown): void {
+    let said = record(toolUseResult);
+    if (typeof toolUseResult === 'string' && toolUseResult.startsWith('{') && toolUseResult.includes('dAgentId"')) {
+      try {
+        said = record(JSON.parse(toolUseResult));
+      } catch {
+        return; // no record: some tool's text
+      }
+    }
+    const id = str(said?.resumedAgentId) ?? str(said?.revivedAgentId);
+    if (id !== null && said?.success === true) this.say({ raw: 'running', at, alive: 'resumed' }, [id]);
+  }
+
   private attachment(att: Row, at: unknown): void {
     if (att.type === 'task_status') {
       const task = str(att.taskId);
@@ -337,7 +420,7 @@ export class Ledger {
       if (path !== null) this.output(task, path);
       if (typeof att.status !== 'string') return;
       const summary = str(att.deltaSummary);
-      this.say({ raw: att.status, at, ...(summary !== null && { summary }), ...(path !== null && { outputFile: path }) }, [task]);
+      this.say({ raw: att.status, at, listed: true, ...(summary !== null && { summary }), ...(path !== null && { outputFile: path }) }, [task]);
     } else if (att.type === 'queued_command' && att.commandMode === 'task-notification' && typeof att.prompt === 'string') {
       for (const block of notifications(att.prompt)) this.notification(block, at);
     }
@@ -353,13 +436,23 @@ export class Ledger {
     const path = element(prompt, 'output-file') || null;
     const raw = element(prompt, 'status');
     if (path !== null) for (const task of tasks) this.output(task, path);
-    if (raw !== null && (tasks.length > 0 || tool !== null)) {
-      const summary = element(prompt, 'summary') || null;
-      this.say({ raw, at, ...(summary !== null && { summary }), ...(path !== null && { outputFile: path }) }, tasks, tool);
+    // An agent's result is its own words, which may quote a notice: what the engine says of it stands before them.
+    const own = prompt.includes('<result>') ? prompt.slice(0, prompt.indexOf('<result>')) : prompt;
+    const summary = element(own, 'summary') || null;
+    const digest = createHash('sha1').update(prompt).digest('base64');
+    const first = this.notices.get(digest);
+    const word = { at, n: this.evidence.length, ...(first !== undefined && { repeats: first }) };
+    if (raw === 'completed' && tasks.length > 0 && ((element(own, 'note') ?? '').startsWith(WAITS_NOTE) || WAITS_SUMMARY.test(summary ?? ''))) {
+      this.say({ ...word, raw, alive: 'waiting' }, tasks, tool);
+    } else if (raw === null && tasks.length > 0 && RESUMED_SUMMARY.test(summary ?? '')) {
+      this.say({ ...word, raw: 'running', alive: 'resumed' }, tasks);
+    } else if (raw !== null && (tasks.length > 0 || tool !== null)) {
+      this.say({ ...word, raw, ...(summary !== null && { summary }), ...(path !== null && { outputFile: path }) }, tasks, tool);
     } else if (raw === null && tasks.length > 0) {
       const event = element(prompt, 'event');
       if (event && EXPIRY_EVENTS.some((line) => event.startsWith(line))) this.say({ raw: EXPIRED, at, expiry: true, summary: event }, tasks);
     }
+    if (first === undefined && this.evidence.length > word.n) this.notices.set(digest, word.n);
   }
 
   private start(task: string, kind: Job['kind'], toolUseId: string, call: Call): void {
@@ -376,7 +469,8 @@ export class Ledger {
 
   // One word, said of each task named and of the call named.
   private say(ev: Said, tasks: readonly string[], tool: string | null = null): void {
-    const i = this.evidence.push(ev) - 1;
+    const i = this.evidence.length;
+    this.evidence.push({ ...ev, n: i });
     for (const task of tasks) index(this.byTask, task, i);
     if (tool !== null) index(this.byTool, tool, i);
     this.rowFacts++;
@@ -393,19 +487,25 @@ function index(by: Map<string, number[]>, key: string, i: number): void {
   else if (held.at(-1) !== i) held.push(i); // a block that names one task twice says one word of it
 }
 
-const terminal = (outcome: Outcome | null): outcome is Outcome => outcome !== null && outcome.status !== 'running';
+const terminal = (outcome: Outcome | null): outcome is Outcome & { alive?: undefined } => outcome !== null && outcome.status !== 'running';
 
 // N7: a nested agent's rows' outcome is its loop's (the parent's ledger's) word when that is terminal, else the main
-// ledger's terminal word for its id, else its loop's (its launch). For an agent of the main loop, `main` is null.
+// ledger's terminal word for its id, else its loop's (its launch). For an agent of the main loop, `main` is null. The two
+// files share no order, so a word that the agent goes on stands against the other file's end where it was said later.
 function nestedOutcome(own: Outcome | null, main: Outcome | null): Outcome | null {
-  return terminal(own) ? own : terminal(main) ? main : own;
+  const after = (a: Outcome, b: Outcome) => typeof a.at === 'string' && typeof b.at === 'string' && Date.parse(a.at) > Date.parse(b.at);
+  if (main?.alive !== undefined && (own === null || after(main, own))) return main;
+  if (terminal(own)) return own;
+  return terminal(main) && !(own?.alive !== undefined && after(own, main)) ? main : own;
 }
 
 export interface DeriveInput {
   metas: readonly AgentMeta[]; // one entry out per meta, in this order
   bridge: readonly BridgeAgent[] | null; // null: no bridge state is held
-  parents: ReadonlyMap<string, Ledger | null>; // by parent agent id; null or absent: its transcript is not readable
+  parents: ReadonlyMap<string, Ledger | null>; // agents' own transcripts, by agent id; null or absent: not readable, or nobody asked
   sessionRunning: boolean;
+  unread?: ReadonlySet<string>; // agents whose own transcript is about to be read for the first time
+  idle?: boolean; // the engine's record of the session says that nothing runs in it
 }
 
 // DX4's `subagents` body as derived here: each meta's agent with its status and what that rests on, the loop's jobs.
@@ -418,12 +518,37 @@ export interface DeriveInput {
 // (`requestShape`), the bridge's spawn or its call's input says runs in the background, and, for this rule alone, one
 // its loop's rows launched (Decision Log 8). And a nested agent's end is read from the main transcript too (N7): when
 // its parent was stopped, its end is written there and not in the parent's file.
-export function derive(ledger: Ledger, { metas, bridge, parents, sessionRunning }: DeriveInput): { subagents: DerivedAgent[]; jobs: Job[]; mcp: [] } {
+//
+// An agent that waits (the header) is decided after the ends: no notice says it ended, its loop is at rest (its own
+// transcript's word, else the bridge's), and either the engine said that it waits or work of its own still runs. The
+// bridge says `not running` of it, and goes on saying it of one that woke, since it hears of a start only at the spawn:
+// that does not count against a turn open in the agent's own transcript, or a later word of the rows. Where nothing an
+// agent could wait on is left while the engine's own record has the session idle, it is over: a wake that the engine gave
+// up is written nowhere. `jobs` holds, after the loop's own, the ones each waiting agent waits on.
+export function derive(ledger: Ledger, { metas, bridge, parents, sessionRunning, unread, idle }: DeriveInput): { subagents: DerivedAgent[]; jobs: AgentJob[]; mcp: [] } {
   const held = new Map<string, BridgeAgent>();
   for (const agent of bridge ?? []) if (record(agent) !== null) held.set(agent.agentId, agent);
   const metaOf = new Map(metas.map((m) => [m.agentId, m.meta]));
   const done = new Map<string, DerivedAgent>();
   const busy = new Set<string>(); // the agents whose entry is being decided: a parent cycle stops at them
+  const waitedOn: AgentJob[] = [];
+  const under = new Map<string, string[]>();
+  for (const { agentId, meta } of metas) {
+    const parent = str(meta.parentAgentId) ?? str(held.get(agentId)?.parentAgentId);
+    if (parent !== null) under.set(parent, [...(under.get(parent) ?? []), agentId]);
+  }
+
+  // What an agent whose loop is at rest waits on, or null: the background work of its own that still runs, its commands
+  // and its agents. An agent it waits for in its turn is none of it.
+  const waits = (agentId: string, outcome: Outcome | null, live: BridgeAgent | null): AgentWaits | null => {
+    const own = parents.get(agentId) ?? null;
+    if (own !== null ? !own.atRest : live?.running === true) return null;
+    const jobs = own?.live(ledger) ?? [];
+    const agents = (under.get(agentId) ?? []).filter((id) => !busy.has(id) && entry(id).status === 'running');
+    if (jobs.length + agents.length === 0 && (outcome?.alive !== 'waiting' || (own !== null && idle === true))) return null;
+    waitedOn.push(...jobs.map((job) => ({ ...job, agentId })));
+    return { on: [...jobs.map((job) => job.description || job.command || job.taskId), ...agents.map((id) => str(metaOf.get(id)?.description) ?? id)] };
+  };
 
   const entry = (agentId: string): DerivedAgent => {
     const known = done.get(agentId);
@@ -439,11 +564,16 @@ export function derive(ledger: Ledger, { metas, bridge, parents, sessionRunning 
     const outcome = nestedOutcome(loop?.agentOutcome(agentId, tool, background) ?? null, parent !== null ? ledger.agentOutcome(agentId, null, background) : null);
     const backgroundAgent = background || (tool !== null && loop !== null && (loop.calledInBackground(tool) || loop.launched(tool)));
     const running = live !== null && typeof live.running === 'boolean' ? live.running : null;
-    const decided = ((): Pick<DerivedAgent, 'status' | 'evidence'> => {
+    const decided = ((): Pick<DerivedAgent, 'status' | 'evidence' | 'waiting'> => {
       if (terminal(outcome)) return { status: outcome.status, evidence: 'rows' };
       if (!sessionRunning) return { status: 'exited', evidence: 'session' };
       if (!backgroundAgent && parent !== null && metaOf.has(parent) && !busy.has(parent) && ENDED.includes(entry(parent).status)) return { status: 'exited', evidence: 'parent' };
-      if (running === false) return { status: 'exited', evidence: 'bridge' };
+      const waiting = waits(agentId, outcome, live);
+      if (waiting !== null) return { status: 'running', evidence: 'rows', waiting };
+      // The bridge's `not running` is of an earlier run where the agent's loop has a turn open, or a message started it again.
+      const own = parents.get(agentId) ?? null;
+      const stale = unread?.has(agentId) === true || (idle !== true && (own !== null ? !own.atRest : outcome?.alive !== undefined));
+      if (running === false && !stale) return { status: 'exited', evidence: 'bridge' };
       if (running === true) return { status: 'running', evidence: 'bridge' };
       if (outcome !== null) return { status: 'running', evidence: 'rows' };
       return { status: 'unknown', evidence: 'none' };
@@ -451,13 +581,18 @@ export function derive(ledger: Ledger, { metas, bridge, parents, sessionRunning 
     const e: DerivedAgent = { agentId, meta, ...decided };
     if (running !== null) e.running = running;
     if (spawn !== null) e.spawn = Object.fromEntries(SPAWN_FIELDS.filter((k) => Object.hasOwn(spawn, k)).map((k) => [k, spawn[k]])) as SubagentSpawn;
-    if (outcome !== null) e.outcome = { ...outcome, at: outcome.at as SubagentOutcome['at'] };
+    if (outcome !== null) {
+      const { alive: _alive, ...said } = outcome;
+      void _alive;
+      e.outcome = { ...said, at: outcome.at as SubagentOutcome['at'] };
+    }
     busy.delete(agentId);
     done.set(agentId, e);
     return e;
   };
 
-  return { subagents: metas.map((m) => entry(m.agentId)), jobs: ledger.jobsBody(sessionRunning), mcp: [] };
+  const subagents = metas.map((m) => entry(m.agentId));
+  return { subagents, jobs: [...ledger.jobsBody(sessionRunning), ...waitedOn], mcp: [] };
 }
 
 // F1: whether an entry's status is an ended one no later row can change: ended on the rows' word or on the process

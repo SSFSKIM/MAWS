@@ -134,11 +134,13 @@ export const SystemTaskNotificationFrameSchema = systemFrame('task_notification'
   output_file: z.string().nullable().optional(),
   summary: z.string(),
   usage: z.unknown().optional(),
+  waiting_on_agents: z.boolean().optional(), // `completed`, but it waits for agents it started, and goes on when they end
 });
 export type SystemTaskNotificationFrame = z.infer<typeof SystemTaskNotificationFrameSchema>;
 
 export const SystemBackgroundTasksChangedFrameSchema = systemFrame('background_tasks_changed', {
   tasks: z.array(z.looseObject({ task_id: z.string(), task_type: z.string(), description: z.string(), ambient: z.boolean().optional(), parent_task_id: z.string().optional() /* the UX wave's U8b (M5) */ })),
+  waiting_task_ids: z.array(z.string()).optional(), // 2.1.346 on: the agents not among `tasks` that wait on work of their own; absent for none
 });
 export type SystemBackgroundTasksChangedFrame = z.infer<typeof SystemBackgroundTasksChangedFrameSchema>;
 

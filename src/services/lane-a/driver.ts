@@ -135,6 +135,7 @@ export interface SessionHold {
   engineSessionId: string | null;
   holder: SessionRecord['holder'];
   continuedFrom?: readonly string[]; // board 940: the record's superseded engine ids, oldest first (X1)
+  held?: SessionRecord['held']; // what the engine's own record of the process says of it
 }
 
 // What main's own consumers of a bridged session read (P5 O9 M6: its attention items and its digest): its state, whether
@@ -187,6 +188,7 @@ interface Watch {
 interface Session {
   appId: AppSessionId;
   engine: string;
+  idle: boolean; // the engine's record of the holder says that nothing runs in the session
   holder: string; // the holder, as an origin (`holderOrigin`): a new process holding the same session is probed again
   child: { holder: string; launch: string | null } | null; // U8d: whose agents are held: their stream's probe (the header)
   launches: Map<string, string>; // U8d: the holder each launch of the session is, tied one to one (the header)
@@ -733,6 +735,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       locate: locate(s),
       bridge: s.agents,
       origin: () => originOf(s),
+      idle: () => s.idle,
       ...(listing !== undefined && { listing: () => listing(s.appId) }),
       pollMs: timing.jobsPollMs,
       backoff: () => new Backoff(timing.backoff),
@@ -832,6 +835,7 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
     const s: Session = {
       appId: hold.appId,
       engine: hold.engineSessionId,
+      idle: hold.held?.state === 'idle',
       holder,
       child: null,
       launches: new Map(),
@@ -1091,6 +1095,11 @@ export function createLaneADriver(deps: LaneADeps): LaneADriver {
       if (holder === null) {
         if (s) drop(s);
         return;
+      }
+      const idle = hold.held?.state === 'idle';
+      if (s && s.idle !== idle) {
+        s.idle = idle;
+        s.follow?.heldChanged();
       }
       if (s && s.engine === hold.engineSessionId) {
         if (holder !== s.holder) {

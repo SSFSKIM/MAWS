@@ -31,6 +31,7 @@
 import type { AppSessionId, ProjectId, SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandInput, CommandName, CommandOutput, EventName, EventPayload } from '@shared/ipc/schema';
+import { SESSION_FACTS_CAPABILITY } from '@shared/host/socket-protocol';
 import { isTranscriptMissing, TRIAGE_MINOR, UNFOLLOW_KEEP_MINOR } from '@shared/ipc/schema/fs';
 import type { HeldState } from '@shared/triage/facts';
 import type { Holder, TranscriptAttention, TranscriptSummary } from '@shared/wire/store';
@@ -357,7 +358,7 @@ export class IndexSessionSource implements SessionSource {
 
   // A scan answered by an earlier engine host does not carry the facts needed to put a session away.
   triageCapable(): boolean {
-    return this.reads(TRIAGE_MINOR) && (!this.scanned || this.scannedWithFacts);
+    return this.readsFacts() && (!this.scanned || this.scannedWithFacts);
   }
 
   // Whether a client shows the session, so what reaches it now is seen (the attention service's unseen rule, the owner's
@@ -1249,7 +1250,7 @@ export class IndexSessionSource implements SessionSource {
       // stamp forces a summary without losing the app/engine binding.
       // So does a row without the current rule's facts of the person (one an earlier build wrote, or the rule moved),
       // where the engine host reads them.
-      const reads = this.reads(TRIAGE_MINOR);
+      const reads = this.readsFacts();
       const scan = await this.command('fs.scan', {
         known: known.map(({ facts, ...entry }) => (facts || !reads) && this.index.sessionSearch.current(entry.appSessionId, entry.sessionId, entry.size, entry.mtimeMs) ? entry : { ...entry, size: -1, mtimeMs: -1 }),
       });
@@ -1371,7 +1372,7 @@ export class IndexSessionSource implements SessionSource {
       cost: null,
       childAgents: { active: 0, done: 0 },
       pendingRequests: 0,
-      ...(bridged && bridgedDigest(bridged)), // P5 O9 M6
+      ...(bridged && bridgedDigest(bridged, record.held)), // P5 O9 M6
     });
   }
 
@@ -1438,6 +1439,10 @@ export class IndexSessionSource implements SessionSource {
   private reads(minor: number): boolean {
     const peer = this.host.peer?.('engine-host') ?? null; // null: none served, or a utility host of this build
     return peer === null || peer.minor >= minor;
+  }
+
+  private readsFacts(): boolean {
+    return this.reads(TRIAGE_MINOR) || this.host.peer?.('engine-host')?.capabilities.includes(SESSION_FACTS_CAPABILITY) === true;
   }
 
   private async command<N extends CommandName>(name: N, input: CommandInput<N>): Promise<CommandOutput<N> | null> {

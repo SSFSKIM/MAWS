@@ -51,6 +51,28 @@ describe('the places', () => {
     expect(placeOf('peer')).toBe('working');
   });
 
+  it('keeps a session whose turn is over, with an agent that waits on its own work, under Working and running', () => {
+    const idle = { lastTurnEndedAt: iso(NOW - 30 * MIN) };
+    hold([{ name: 'agents' }, { name: 'rests' }, { name: 'wrote', person: facts({ addressed: said(NOW - 5 * MIN) }) }], {
+      digests: new Map([[id('agents'), digest(id('agents'), { ...idle, background: { waiting: 1 } })], [id('rests'), digest(id('rests'), idle)], [id('wrote'), digest(id('wrote'), { ...idle, background: { waiting: 1 } })]]),
+    });
+    expect(listing('agents')).toMatchObject({ running: true, placed: { place: 'working' } });
+    expect(listing('rests').running).toBe(false);
+    expect(listing('wrote')).toMatchObject({ running: true, placed: { place: 'attention', why: 'addressed' } });
+  });
+
+  // The terminal's own status says `busy` for a turn and for the agents it left alike; its bridge knows which
+  it('lets the last answer of a terminal’s session need the person while the agents it left run', () => {
+    const holder = { kind: 'terminal', pid: 7 } as const;
+    const answered = facts({ answer: { uuid: 'u' as never, at: iso(NOW - 5 * MIN) } });
+    hold([{ name: 'bridged', holder, held: { state: 'busy', since: null, what: null }, person: answered }], {
+      digests: new Map([[id('bridged'), digest(id('bridged'), { phase: 'idle', background: { waiting: 0 } })]]),
+    });
+    expect(listing('bridged')).toMatchObject({ running: true, placed: { place: 'attention', why: 'addressed' } });
+    useSessions.setState({ digests: new Map([[id('bridged'), digest(id('bridged'), { phase: 'working', revision: 2 })]]) });
+    expect(listing('bridged')).toMatchObject({ running: true, placed: { place: 'working' } }); // its turn may still go on
+  });
+
   it('keeps a place that comes out the same as the same object, and another session’s with it', () => {
     hold([{ name: 'one' }, { name: 'two' }]);
     const before = placesStore.getState();

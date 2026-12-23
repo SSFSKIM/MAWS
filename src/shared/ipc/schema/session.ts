@@ -498,6 +498,11 @@ export const SessionDigestSchema = z.strictObject({
   // null: the renderer words the two apart.
   released: z.strictObject({ at: z.string(), reason: z.enum(['budget', 'idle']), limitKiB: z.number().int().nullable() }).optional(),
   // C12 end
+  // Work that goes on in the background, whether or not a turn runs: commands, monitors and agents, the agents that wait
+  // on such work of their own (`waiting`, how many are known) among them. Of a session MAWS runs, the engine's own task
+  // list; of one a terminal holds, driven through its bridge, the engine's record of the process, which says no number.
+  // Absent for none, and from a service before wire minor 95.
+  background: z.strictObject({ waiting: z.number().int() }).optional(),
   availability: z.enum(AVAILABILITY), // P2-A (2026-10-09; X16): main's read model derives it at every commit
 });
 export type SessionDigest = z.infer<typeof SessionDigestSchema>;

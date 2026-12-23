@@ -24,8 +24,9 @@ import type { CommandSpec } from './common';
 
 // Ticket 1176: the wire minor from which an engine host reads `fs.unfollow`'s keep
 export const UNFOLLOW_KEEP_MINOR = 86;
-// The attention sidebar: the summary's `person`, and `triage.*`. 90, not the 87 it was built at: master took 87 to 89 for
-// other changes, so a host of a master build with those numbers knows none of this. Every build that has it says 92 or more.
+// The attention sidebar: the summary's `person`, and `triage.*`. A host lists `host.sessionFacts` for them
+// (SESSION_FACTS_CAPABILITY). The builds made before that name have only the minor, 92 to 94; master took 87 to 89 for other
+// changes, hence 90. No build of master is among them, so this goes when master is merged and its next numbers mean other things.
 export const TRIAGE_MINOR = 90;
 
 export const FsScanResultSchema = z.strictObject({
