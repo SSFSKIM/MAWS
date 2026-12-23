@@ -50,7 +50,7 @@ const SCENES: { name: string; width?: number; draw(page: Page, scene: CardsScene
     name: 'states-could-not-read',
     draw: async (page, scene) => {
       await show(page, QUIET);
-      await expect(card(page, 'Pull requests')).toContainText('GitHub could not be read', { timeout: 60_000 });
+      await expect(card(page, 'Pull requests')).toContainText('They could not be read', { timeout: 60_000 });
       scene.offline(false);
     },
   },
@@ -90,6 +90,7 @@ const SCENES: { name: string; width?: number; draw(page: Page, scene: CardsScene
     name: 'finished-failed',
     draw: async (page) => {
       await show(page, FINISHED);
+      await expect(card(page, 'Now').locator('[data-part="failures"]')).toBeVisible({ timeout: 30_000 });
       await expect(card(page, 'Background')).toContainText('npm run bundle-size');
       await expect(cards(page)).toContainText('Renew the signing certificate');
       await expect(card(page, 'Pull requests')).toContainText('#221');
