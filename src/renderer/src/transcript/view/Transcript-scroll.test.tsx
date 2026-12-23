@@ -3,7 +3,8 @@ import { createRef } from 'react';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Row, RowId } from '../model/rows';
-import { TranscriptList, type TranscriptListHandle } from './Transcript';
+import { TranscriptList, type TranscriptListHandle, type TranscriptListProps } from './Transcript';
+import { scrollSignature, type TranscriptScroll } from './scroll-carry';
 import { compactingRow } from './compacting'; // UX wave U3b (M4)
 import { LIST_COMMANDED } from '../../lane-a/view/reader-intent';
 
@@ -1135,5 +1136,81 @@ describe('closing the bar near the end', () => {
     expect(s.scroller.scrollTop).toBe(at + 52);
     act(() => s.handle.current!.setTopInset(0));
     expect(s.scroller.scrollTop).toBe(at);
+  });
+});
+
+// Ticket 1046: a list opens at its end or at a carried place, so the rows drawn on the way there are the ones it stays
+// at: none of the list's first rows is mounted only to be taken away once the browser reports the scroll.
+describe('the rows a list mounts as it opens', () => {
+  const ROW = 120; // taller than a `time` row's guess
+  // Layout alone is supplied, and no scroll event: what is mounted before the browser reports one is what is asked
+  function layout() {
+    let top = 0;
+    const size = (el: HTMLElement) => Number.parseFloat((el.firstElementChild as HTMLElement | null)?.style.height ?? '0') || 0;
+    const scroller = (el: HTMLElement) => el.hasAttribute('data-transcript-scroller');
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return scroller(this) ? 600 : this.hasAttribute('data-index') ? ROW : 0; });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) { return size(this); });
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) { return scroller(this) ? (top = Math.max(0, Math.min(top, size(this) - 600))) : 0; });
+    vi.spyOn(HTMLElement.prototype, 'scrollTo').mockImplementation(function (this: HTMLElement, options?: ScrollToOptions | number) {
+      if (scroller(this) && typeof options === 'object' && options.top !== undefined) top = Math.max(0, Math.min(options.top, size(this) - 600));
+    });
+  }
+  const rows: Row[] = Array.from({ length: 200 }, (_, i) => ({ id: `row-${i}` as RowId, turnId: null, at: '', kind: 'time', label: `Line ${i}` }));
+  const at = (id: string) => Number(id.slice('row-'.length));
+  function open(first: Row[], props: Partial<TranscriptListProps> = {}) {
+    const drawn: number[] = [];
+    const list = (next: Row[]) => <TranscriptList rows={next} renderRow={(row) => { drawn.push(at(row.id)); return <div>{row.id}</div>; }} {...props} />;
+    const view = render(list(first));
+    return { drawn, draw: (next: Row[]) => view.rerender(list(next)), unmount: view.unmount };
+  }
+  const mounted = () => [...document.querySelectorAll('[data-row-id]')].map((row) => at(row.getAttribute('data-row-id')!));
+
+  it('at the end: the last rows alone', () => {
+    layout();
+    const { drawn } = open(rows);
+    expect(mounted()).toContain(199);
+    expect(Math.min(...drawn)).toBeGreaterThan(170);
+  });
+
+  it('empty first, then with its history: the last rows alone', () => {
+    layout();
+    const { drawn, draw } = open([]);
+    draw(rows);
+    expect(mounted()).toContain(199);
+    expect(Math.min(...drawn)).toBeGreaterThan(170);
+  });
+
+  it('at a carried place: the rows there alone, the place kept', () => {
+    layout();
+    const changed = vi.fn();
+    const { drawn } = open(rows, { onFollowChange: changed, takeCarried: () => ({ following: false, offset: 0, signature: scrollSignature(rows), anchor: 'row-100' }) });
+    expect(mounted()).toContain(100);
+    expect(Math.min(...drawn)).toBeGreaterThan(85);
+    expect(Math.max(...drawn)).toBeLessThan(130);
+    expect(changed.mock.calls).toEqual([[false]]);
+  });
+
+  it('a list that lost its rows while the reader had left the end does not open at the end', () => {
+    layout();
+    const { draw } = open(rows);
+    fireEvent.wheel(document.querySelector('[data-transcript-scroller]')!, { deltaY: -1 });
+    draw([]);
+    fireEvent.scroll(document.querySelector('[data-transcript-scroller]')!); // the browser's clamp to the empty list
+    draw(rows);
+    expect(mounted()).toContain(0);
+  });
+
+  it('with the heights an earlier mount measured, it guesses no row it has seen', () => {
+    layout();
+    const leave = vi.fn<(scroll: TranscriptScroll, sizes: ReadonlyMap<string, number>) => void>();
+    const first = open(rows, { onLeave: leave });
+    const seen = mounted();
+    first.unmount();
+    const sizes = leave.mock.calls[0]![1];
+    expect(seen.every((index) => sizes.get(`row-${index}`) === ROW)).toBe(true);
+    const guess = vi.fn((_row: Row) => 40);
+    open(rows, { sizes, estimate: guess });
+    expect(guess.mock.calls.map(([row]) => at(row.id)).filter((index) => seen.includes(index))).toEqual([]);
   });
 });
