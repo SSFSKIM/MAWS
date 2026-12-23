@@ -30,7 +30,7 @@ import { resetPanelStores } from '../../test-support/panel';
 import { preloadOf } from '../../test-support/preload-of';
 import { connectSheetRefusals } from './not-applied';
 import { SheetInPlace } from './SheetInPlace';
-import { openSheet, SHEET_TOOL_ID, sheetTool } from './SheetTool';
+import { openSheet, sheetTool } from './SheetTool';
 
 vi.mock('../../transcript/view/markdown/Markdown', () => ({ Markdown: ({ markdown }: { markdown: string }) => <div data-markdown="">{markdown}</div> }));
 
@@ -112,12 +112,13 @@ describe('a question of a Mac that is offline', () => {
     expect(fake.invoked('org.store.cancel')).toEqual([{ machine: OTHER_MACHINE, press: 'press-0001' }]);
   });
 
-  it('of a session MAWS runs, never seen over a link, is found by the row main names, and opens there though the roster lists no sheet for its Mac', async () => {
+  it('of a session MAWS runs, never seen over a link, is found by the row main names, and opens in its main area though the roster lists no sheet for its Mac', async () => {
     await held([questionRead(S, { open: ['q1'], appSessionId: 'app-studio-1' })]);
     await main([asked('q1', APP)], [{ session: S, row: APP }]);
     act(() => useMachines.getState().applyRoster([studio({ generation: 0, capabilities: [] })]));
     act(() => openSheet(APP, 'q1', S));
-    expect(useLayout.getState().panelBySession.get(APP)?.tabs.map((tab) => tab.toolId)).toEqual([SHEET_TOOL_ID]);
+    expect(useLayout.getState().shown).toBe(APP); // ../../session/offline draws it there
+    expect(useLayout.getState().panelBySession.get(APP)?.tabs ?? []).toEqual([]);
     render(<SheetInPlace appSessionId={APP} chosen={KEY} fallback={<p>nothing here</p>} />);
     expect(screen.queryByText('nothing here')).toBeNull();
     expect(cards()).toEqual(['q1']);
