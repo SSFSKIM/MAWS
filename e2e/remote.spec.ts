@@ -3765,11 +3765,11 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
 
 // UX wave U8b (docs/doperpowers/plans/2026-11-12-ux-wave-U8b-column-and-tabs.md; A2 and A7, M6 and M8; X-168 and the
 // architect's ruling of 2026-11-13, Decision Log 13): a terminal session on B whose turn ended while an agent it started
-// in the background still works, beside a shell it runs in the background. A's card column for it draws the Subagents
-// card from B's plane (the subagent tree its plane transcript keeps) and the Background tasks card from the jobs its
+// in the background still works, beside a shell it runs in the background. A's card column for it draws the Agents
+// card from B's plane (the subagent tree its plane transcript keeps) and the Background card from the jobs its
 // lane A watch carries. A pause of A's link to B changes nothing. Then B's sminos says the session has no live process
 // (its presence, `record: null`) while B is up: the agent ended with the session, whatever B last reported of it, so the
-// row of its Agent call in the transcript folds with the ended turn, the Subagents card leaves, and the Subagents panel
+// row of its Agent call in the transcript folds with the ended turn, the Agents card folds to its count, and the Agents panel
 // lists it under Done, ended with the session. The scene sends the presence alone, not the tree a current sminos derives
 // again beside it once the process is gone, so the exit holds against a tree that still says running (M6 decision 5).
 // What becomes of the shell is not asserted: on this route its end is the jobs B's plane derives, which the scene leaves.
@@ -3777,7 +3777,7 @@ const GONE = { engine: 'b0c0d0e0-0000-4000-8000-0000000000c2', title: 'B’s ter
 const GONE_AGENT = { agentId: 'ab5e2e000000000c2', description: 'Count the files on B', prompt: 'Count every file of the checkout.', at: '2026-11-06T10:00:02.000Z' };
 const GONE_SHELL = { taskId: 'bwatch0c2', command: 'sleep 600', description: 'Watch the build on B', at: '2026-11-06T10:00:01.000Z' };
 
-test('X-168 on B’s terminal session: the Subagents and Background tasks cards from B’s plane; a pause of the link changes nothing; its presence with no live record ends its agent: the transcript’s row folds, the Subagents card leaves, the panel reads ended with the session', async () => {
+test('X-168 on B’s terminal session: the Agents and Background cards from B’s plane; a pause of the link changes nothing; its presence with no live record ends its agent: the transcript’s row folds, the Agents card folds to its count, the panel reads ended with the session', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-la-gone-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-la-gone-'));
   const held: TerminalHeld = { scene: null, a: null };
@@ -3822,16 +3822,16 @@ test('X-168 on B’s terminal session: the Subagents and Background tasks cards 
     await row.click();
     await quoting(expect(main(page).getByText('It is working in the background.').first(), 'the terminal session’s transcript in A’s pane').toBeVisible({ timeout: 60_000 }), said);
     const agentRow = main(page).locator('.transcript-subagent', { hasText: GONE_AGENT.description });
-    const subagentsCard = sessionCard(page, 'Agents');
+    const agentsCard = sessionCard(page, 'Agents');
     const backgroundCard = sessionCard(page, 'Background');
-    const onCard = subagentsCard.locator(`[data-agent-row="${GONE_AGENT.agentId}"]`);
+    const onCard = agentsCard.locator(`[data-agent-row="${GONE_AGENT.agentId}"]`);
 
     await test.step('the turn ended while its agent works: its row stays in view, and the column has a card for each kind of running work', async () => {
       await quoting(expect(agentRow, 'the agent’s call stays in view under the ended turn').toBeVisible({ timeout: 60_000 }), said);
       await showSessionCards(page);
-      await quoting(expect(onCard, 'the agent on the Subagents card, from B’s subagent tree').toContainText(GONE_AGENT.description, { timeout: 60_000 }), said);
-      await expect(subagentsCard.getByRole('button', { name: 'Agents 1 running', exact: true })).toBeVisible();
-      await quoting(expect(backgroundCard.locator(`[data-task-id="${GONE_SHELL.taskId}"]`), 'the shell on the Background tasks card, from the session’s lane A watch').toContainText(GONE_SHELL.description, { timeout: 60_000 }), said);
+      await quoting(expect(onCard, 'the agent on the Agents card, from B’s subagent tree').toContainText(GONE_AGENT.description, { timeout: 60_000 }), said);
+      await expect(agentsCard.getByRole('button', { name: 'Agents 1 running', exact: true })).toBeVisible();
+      await quoting(expect(backgroundCard.locator(`[data-background-row="${GONE_SHELL.taskId}"]`), 'the shell on the Background card, from the session’s lane A watch').toContainText(GONE_SHELL.description, { timeout: 60_000 }), said);
       await expect(backgroundCard.getByRole('button', { name: 'Background 1 running', exact: true })).toBeVisible();
     });
 
@@ -3842,8 +3842,8 @@ test('X-168 on B’s terminal session: the Subagents and Background tasks cards 
       // mounted under one status line, so the agent's row stays in view beside its card.
       await quoting(expect(linkLine(page), 'the status line above the kept pane').toHaveText(RECONNECTING, { timeout: 60_000 }), () => mainSaid(page));
       await expect(agentRow, 'the agent’s row stays in the kept pane while the link is down').toBeVisible();
-      await expect(onCard, 'the agent stays on the Subagents card while the link is down').toBeVisible();
-      await expect(onCard, 'the link down says nothing of the process: the agent still works').toContainText('Working');
+      await expect(onCard, 'the agent stays on the Agents card while the link is down').toBeVisible();
+      await expect(onCard, 'the link down says nothing of the process: the agent still works').toHaveAttribute('data-state', 'running');
       scene.aHub.restore();
       await expect.poll(linkState, { timeout: 120_000, message: `A's link to B comes up again\n${mainSaid(page)}` }).toBe('up');
       await expect(agentRow).toBeVisible();
@@ -3854,7 +3854,8 @@ test('X-168 on B’s terminal session: the Subagents and Background tasks cards 
       expect(await linkState(), 'B is up').toBe('up');
       plane.presence(null);
       await quoting(expect(agentRow, 'the agent’s row folds with the ended turn').toHaveCount(0, { timeout: 60_000 }), said);
-      await expect(subagentsCard, 'nothing of the session’s runs as an agent: the Subagents card leaves').toHaveCount(0, { timeout: 30_000 });
+      await expect(agentsCard.getByRole('button', { name: 'Agents 1 done', exact: true }), 'nothing of the session’s runs as an agent: the Agents card folds to its count').toHaveAttribute('aria-expanded', 'false', { timeout: 30_000 });
+      await expect(onCard).toHaveCount(0);
       await openSurface(page, 'Agents');
       const tool = surface(page, 'subagents');
       const done = tool.locator('section[data-section="done"]');

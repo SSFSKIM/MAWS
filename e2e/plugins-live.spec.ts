@@ -468,9 +468,9 @@ test('E8 live: marketplaces and plugins managed from /plugins and the panel thro
       expect(s.plugins.map((p) => p.name)).toContain('e8-probe');
     });
 
-    await step('panel-reload', 'the Connectors card: N plugins (the built-in ones and e8-probe), Reload plugins, Reload skills', async () => {
+    await step('panel-reload', 'the Environment card: N plugins (the built-in ones and e8-probe), Reload plugins, Reload skills', async () => {
       await closeWidgets(page);
-      const panel = await unfoldSessionCard(page, 'Connectors');
+      const panel = await unfoldSessionCard(page, 'Environment');
       await expect(panel.getByText(pluginCount(builtin + 1), { exact: true })).toBeVisible(); // the word cut (P65): the count alone
       const mods = panel.getByRole('button', { name: 'Reload plugins' });
       const line = mods.locator('xpath=following-sibling::*[@role="status"]');
