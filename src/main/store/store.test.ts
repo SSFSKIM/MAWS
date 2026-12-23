@@ -188,7 +188,7 @@ const onDisk = () => {
 const line = (text = 'the note') => ({ v: 1, key: crypto.randomUUID(), act: 'done', task: 't1', revision: 1, text, wake: null });
 const act = (of: ReturnType<typeof line>): StoreActInput => ({ machine: STUDIO, kind: 'task', record: 't1', bound: null, lines: [of], bytes: [] });
 const stale = { verdict: 'stale', state: 'open' };
-const applied = { verdict: 'applied', state: 'done', outcome: 'o1', told: 'now' };
+const applied = { verdict: 'applied', state: 'done', outcome: 't1.1', told: 'now' };
 
 /** Presses a Done on t1 with a note, and answers the line. */
 async function done(rig: Rig) {
@@ -628,35 +628,66 @@ describe('an act', () => {
     expect(rig.hub.asked.filter((a) => a.endsWith('/presses'))).toEqual([]);
   });
 
-  it('taken back leaves nothing to tell', async () => {
+  const presses = (rig: Rig) => rig.store.held().machines[0]!.kinds[0]!.presses;
+  const told = (rig: Rig) => until(() => rig.store.held().untold[0], 'the act told');
+
+  describe.each<[string, (rig: Rig, pressed: ReturnType<typeof line>) => unknown, Record<string, unknown>]>([
+    ['refused', (rig, pressed) => rig.verdict('t1', stale, pressed), { receipt: { verdict: 'stale' } }],
+    ['taken back', (rig) => rig.store.cancel(STUDIO, [...rig.hub.presses.keys()][0]!), { end: 'cancelled' }],
+    ['answered in words this build does not read', (rig, pressed) => rig.verdict('t1', { verdict: 'halfway' }, pressed), { receipt: { verdict: 'halfway' } }],
+  ])('%s', (_what, end, fate) => {
+    it('is given with its words, a window that reloads among those that ask, until one says it gave them; then to none', async () => {
+      const rig = start();
+      await ready(rig);
+      await end(rig, await done(rig));
+      const kept = await told(rig);
+      expect(kept).toMatchObject({ machine: STUDIO, record: 't1', title: 'Title of t1', lines: [{ text: 'the note' }], fate });
+      expect(presses(rig)).toMatchObject([{ standing: { state: 'answered' }, lines: [{ text: 'the note' }] }]);
+      expect(rig.store.told(kept.press)).toBe(true);
+      expect(rig.store.told(kept.press), 'a second window’s word comes after').toBe(false);
+      expect(rig.store.held().untold).toEqual([]);
+      expect(presses(rig)).toEqual([]);
+      await until(() => rig.changes.at(-1)?.machines?.[0]?.kinds[0]?.presses.length === 0, 'the windows open already told');
+    });
+
+    it('stays in the file over a restart until then, and is never told again', async () => {
+      const rig = start();
+      await ready(rig);
+      await end(rig, await done(rig));
+      await told(rig);
+      await rig.store.close();
+      const next = start(rig);
+      await ready(next);
+      const kept = await told(next);
+      expect(kept).toMatchObject({ lines: [{ text: 'the note' }], fate });
+      next.store.told(kept.press);
+      await until(() => file()!.acts.length === 0, 'the act forgotten');
+      await next.store.close();
+      const last = start(rig);
+      await ready(last);
+      await beat();
+      expect(last.store.held().untold).toEqual([]);
+    });
+  });
+
+  it.each([
+    ['a Move to Open', { act: 'undefer', deferral: 't1.1' }],
+    ['a Done with no note', { act: 'done', revision: 1, text: '', wake: null }],
+  ])('%s taken back leaves nothing to tell', async (_what, of) => {
     const rig = start();
     await ready(rig);
-    await done(rig);
+    expect(await rig.store.press({ ...act(line()), lines: [{ v: 1, key: crypto.randomUUID(), task: 't1', ...of }] })).toMatchObject({ sent: 'recorded' });
     await rig.store.cancel(STUDIO, [...rig.hub.presses.keys()][0]!);
     await until(() => file()!.acts.length === 0, 'the act forgotten');
     expect(rig.store.held().untold).toEqual([]);
-    await until(() => shown(rig).standing.state === 'answered', 'the take-back read');
-    expect(shown(rig), 'its note went back in the window it was taken back in, and in no window opened since').toMatchObject({ standing: { end: 'cancelled' }, lines: null });
-  });
-
-  it('refused has its lines for a window only until it is told: not after a reload, nor for a second window', async () => {
-    const rig = start();
-    await ready(rig);
-    const pressed = await done(rig);
-    rig.verdict('t1', stale, pressed);
-    const [told] = await until(() => rig.store.held().untold.length > 0 && rig.store.held().untold, 'the refusal');
-    expect(shown(rig)).toMatchObject({ standing: { state: 'answered' }, lines: [{ text: 'the note' }] });
-    rig.store.told(told!.press);
-    expect(rig.store.held().untold).toEqual([]);
-    expect(shown(rig)).toMatchObject({ standing: { state: 'answered' }, lines: null });
-    await until(() => rig.changes.at(-1)?.machines?.[0]?.kinds[0]?.presses[0]?.lines === null, 'the windows open already told');
+    expect(presses(rig)).toEqual([]);
   });
 
   it('applied keeps its lines, which its card says until the copy shows it', async () => {
     const rig = start();
     await ready(rig);
     const pressed = await done(rig);
-    rig.verdict('t1', { ...applied, outcome: 't1.1' }, pressed);
+    rig.verdict('t1', applied, pressed);
     await until(() => shown(rig).standing.state === 'answered', 'the verdict');
     expect(shown(rig).lines).toMatchObject([{ text: 'the note' }]);
   });
@@ -670,22 +701,6 @@ describe('an act', () => {
     await until(() => file()!.acts.length === 0 && shown(rig).standing.state === 'answered', 'the act forgotten');
     expect(rig.store.held().untold).toEqual([]);
     expect(shown(rig).lines).toMatchObject([{ act: 'undefer' }]);
-  });
-
-  it('refused is told with its words until a window says it told it, and then never again', async () => {
-    const rig = start();
-    await ready(rig);
-    const pressed = await done(rig);
-    rig.verdict('t1', stale, pressed);
-    const [told] = await until(() => rig.store.held().untold.length > 0 && rig.store.held().untold, 'the refusal');
-    expect(told).toMatchObject({ machine: STUDIO, record: 't1', title: 'Title of t1', lines: [{ text: 'the note' }], fate: { receipt: { verdict: 'stale' } } });
-    rig.store.told(told!.press);
-    await until(() => file()!.acts.length === 0, 'the act forgotten');
-    await rig.store.close();
-    const next = start(rig);
-    await ready(next);
-    await beat();
-    expect(next.store.held().untold).toEqual([]);
   });
 
   it('is not taken for this Mac, for a kind not read, or for a record its copy does not hold', async () => {

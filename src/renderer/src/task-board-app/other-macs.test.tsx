@@ -70,6 +70,7 @@ const roster = (state: Partial<MachineState> = {}): MachineState[] => [
 let fake: FakeClient;
 let offs: Array<() => void>;
 let hidden: boolean;
+let first: boolean; // whether main hears this window's word of an act before any other's
 let visibility: Array<() => void>;
 const DOWN = (since: string | null, kinds?: string[], cause: 'unreachable' | 'clock' | 'refused' = 'unreachable'): StoreConnection => ({ state: 'down', cause, since, ...(kinds && { kinds }) });
 
@@ -77,7 +78,8 @@ beforeEach(() => {
   resetShellStores();
   resetTaskBoardStore();
   useNotices.setState({ notices: [] });
-  fake = fakeClient({ 'org.store.told': undefined, 'org.store.cancel': undefined, 'org.store.again': undefined });
+  first = true;
+  fake = fakeClient({ 'org.store.told': () => first, 'org.store.cancel': undefined, 'org.store.again': undefined });
   hidden = false;
   visibility = [];
   hosted.host = appTaskBoardHost(fake.client);
@@ -145,6 +147,8 @@ const receipt = (verdict: Record<string, unknown>): Extract<PressFate, { state: 
   return fate;
 };
 const STALE = receipt({ verdict: 'stale', revision: 3, state: 'open' });
+const UNREAD = receipt({ verdict: 'halfway' });
+const CANCELLED = { state: 'answered' as const, key: PRESS, at: ago(1_000), end: 'cancelled' as const };
 const APPLIED = receipt({ verdict: 'applied', revision: 2, state: 'done', outcome: 't7.1', told: 'now' });
 const untoldOf = (more: Partial<StoreUntold> = {}): StoreUntold => ({ press: PRESS, machine: MINI, name: 'mini', kind: 'task', record: 't7', title: 'Approve version 2.4', lines: [doneLine], at: new Date().toISOString(), fate: STALE, ...more });
 const both = (kind: Kind = {}, more: Partial<StoreHeld> = {}) => heldOf([mini(kind)], { [MINI]: [readOf(APPROVE), readOf(RENEW)] }, more);
@@ -442,34 +446,36 @@ describe('a refusal is told once (section 4)', () => {
     expect(told()).toHaveLength(2);
   });
 
-  it('stays on the card that shows it, its note once closed not given back, when main then gives its lines to no window', async () => {
+  it.each([
+    ['refused', STALE, 'Not applied:'],
+    ['answered in words not read', UNREAD, 'mini answered, and this version cannot read the answer.'],
+  ])('one %s stays on the card that shows it, its note not given back twice, when main then gives it to no window', async (_what, standing, words) => {
     await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
-    await changed({ machines: [mini({ presses: [pressAt(STALE)] })], untold: [untoldOf()] });
+    await changed({ machines: [mini({ presses: [pressAt(standing)] })], untold: [untoldOf({ fate: standing })] });
     expect(field().value).toBe('Reads well.');
+    expect(told()).toEqual([{ press: PRESS }]);
     act(() => void fireEvent.change(field(), { target: { value: '' } }));
-    await changed({ machines: [mini({ presses: [pressAt(STALE, null)] })], untold: [] });
-    expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
+    await changed({ machines: [mini()], untold: [] });
+    expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain(words);
     expect(field().value).toBe('');
   });
 
-  it.each([
-    ['refused and told by another window', () => STALE],
-    ['taken back in another window', () => ({ state: 'answered' as const, key: PRESS, at: ago(1_000), end: 'cancelled' as const })],
-  ])('a window opened after an act was %s draws nothing of it and gives no note', async (_what, standing) => {
-    await opened(both({ presses: [pressAt(standing(), null)] }), { at: { task: 't7', machine: MINI } });
+  it('one answered in words not read is told after a reload too: its words, the note back, and still in the counts', async () => {
+    await opened(both({ presses: [pressAt(UNREAD)] }, { untold: [untoldOf({ fate: UNREAD, at: ago(26 * 60 * MIN) })] }));
+    expect(toasts()[0]).toMatch(/^mini answered your Done from (yesterday|\w{3} \d+) on “Approve version 2\.4”, and this version cannot read the answer\.$/);
+    expect(told()).toEqual([{ press: PRESS }]);
+    chooseMini();
+    expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('mini answered, and this version cannot read the answer.');
+    expect(field().value).toBe('Reads well.');
+    expect(count()).toBe('2');
+  });
+
+  it('an act told by another window before this one opened leaves nothing here, whatever its receipt reads as', async () => {
+    await opened(both({ presses: [pressAt(CANCELLED, null), { ...pressAt(STALE, null), key: 'press-0000000000000002' }] }), { at: { task: 't7', machine: MINI } });
     expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
     expect(row('t7').querySelector('[data-task-flag]')).toBeNull();
     expect(field().value).toBe('');
     expect(toasts()).toEqual([]);
-  });
-
-  it('an act taken back here gives its note back here, though main gives its lines to no window any more', async () => {
-    await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
-    act(() => fireEvent.click(press('Take back')));
-    await changed({ machines: [mini({ presses: [pressAt({ state: 'answered', key: PRESS, at: ago(1_000), end: 'cancelled' }, null)] })] });
-    expect(field().value).toBe('Reads well.');
-    expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
-    expect(count()).toBe('2');
   });
 
   it('only the hub’s sign-in ended: what is told and typed stays', async () => {
@@ -500,6 +506,90 @@ describe('a refusal is told once (section 4)', () => {
     chooseMini();
     expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
     expect(field().value).toBe('');
+  });
+});
+
+describe('an act taken back (section 4)', () => {
+  const back = (more: Partial<StoreUntold> = {}) => untoldOf({ fate: CANCELLED, ...more });
+
+  it('gives its note back into its field, raises no notice, and only then tells main', async () => {
+    await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
+    act(() => fireEvent.click(press('Take back')));
+    expect(field().value).toBe('');
+    await changed({ machines: [mini({ presses: [pressAt(CANCELLED)] })], untold: [back()] });
+    expect(field().value).toBe('Reads well.');
+    expect(told()).toEqual([{ press: PRESS }]);
+    expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
+    expect(count()).toBe('2');
+    act(() => void fireEvent.change(field(), { target: { value: '' } }));
+    await changed({ machines: [mini()], untold: [] });
+    expect(field().value, 'once').toBe('');
+    expect(toasts()).toEqual([]);
+  });
+
+  it('and answered after a reload: the note is there though the window never pressed Take back, nor had the page open', async () => {
+    await opened(both({ presses: [pressAt({ state: 'waiting' })] }));
+    act(() => useLayout.getState().goTo(null));
+    await changed({ machines: [mini({ presses: [pressAt(CANCELLED)] })], untold: [back()] });
+    expect(told()).toEqual([{ press: PRESS }]);
+    await changed({ machines: [mini()], untold: [] });
+    chooseMini();
+    expect(field().value).toBe('Reads well.');
+    expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
+    expect(toasts()).toEqual([]);
+  });
+
+  it('with two windows open is given back in one: this one, heard second, lets it go again, but nothing typed since', async () => {
+    first = false;
+    await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
+    await changed({ machines: [mini({ presses: [pressAt(CANCELLED)] })], untold: [back()] });
+    expect(told()).toEqual([{ press: PRESS }]);
+    expect(field().value).toBe('');
+    await changed({ machines: [mini()], untold: [] });
+    expect(field().value).toBe('');
+    expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
+    act(() => void fireEvent.change(field(), { target: { value: 'typed since' } }));
+    await changed({ untold: [back({ press: 'press-0000000000000002' })] });
+    expect(field().value).toBe('typed since');
+  });
+
+  it('into a field that holds something else is not put: its card says what was sent, and until that card is open main keeps it', async () => {
+    await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
+    act(() => void fireEvent.change(field(), { target: { value: 'typed since' } }));
+    act(() => openTaskBoard(null));
+    await changed({ machines: [mini({ presses: [pressAt(CANCELLED)] })], untold: [back()] });
+    expect(told()).toEqual([]);
+    chooseMini();
+    expect(told()).toEqual([{ press: PRESS }]);
+    expect(field().value).toBe('typed since');
+    expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Reads well.');
+    expect(toasts()).toEqual([]);
+  });
+
+  it('before the call that pressed it has ended goes back once that call has taken the note out of the field', async () => {
+    await opened(both(), { at: { task: 't7', machine: MINI } });
+    act(() => void fireEvent.change(field(), { target: { value: 'Reads well.' } }));
+    act(() => fireEvent.click(press('Done')));
+    const [{ lines }] = fake.invoked('org.store.press') as [{ lines: [Record<string, unknown> & { key: string }] }];
+    await changed({ machines: [mini({ presses: [pressAt(CANCELLED, lines)] })], untold: [back({ lines })] });
+    expect(told()).toEqual([]);
+    await answer('org.store.press', { sent: 'recorded', press: PRESS });
+    expect(told()).toEqual([{ press: PRESS }]);
+    expect(field().value).toBe('Reads well.');
+  });
+});
+
+describe('a sign-out while a press is on its way', () => {
+  it.each([
+    ['taken', { sent: 'recorded', press: PRESS }],
+    ['refused', { sent: 'no', message: 'too many waiting', press: PRESS }],
+  ])('%s: its answer writes nothing into the emptied window', async (_what, sent) => {
+    await opened(both(), { at: { task: 't7', machine: MINI } });
+    act(() => void fireEvent.change(field(), { target: { value: 'Reads well.' } }));
+    act(() => fireEvent.click(press('Done')));
+    await act(async () => fake.event('org.changed', registered({ session: 'signed-out' })));
+    await answer('org.store.press', sent);
+    expect(Object.keys(useTaskBoard.getState().memory.tasks).filter((key) => key.includes('/'))).toEqual([]);
   });
 });
 

@@ -12,8 +12,11 @@
 //   minutes, at each opening of the feed and at a wake, and a failed read made again.
 // - A window asks once for the whole and is then sent what changed, numbered; nothing is sent where nothing moved, and
 //   nothing at all before the first ask.
-// - An act is written to the file (./acts-file.ts) before it is sent, and leaves it when it is applied or taken back, or
-//   when a window has told that it was not (`told`). The retries of an act of unknown arrival live here, with the run.
+// - An act is written to the file (./acts-file.ts) before it is sent, and this is the one keeper of its words. It leaves
+//   the file when it is applied. One that ended any other way and still has something for the person (refused, answered in
+//   words this build does not read, or taken back with a note) is `untold`: a window is given it with its lines, after a
+//   reload too, until one says that it showed it or put the note back (`told`), and none is given it from then on. The
+//   retries of an act of unknown arrival live here, with the run.
 //
 // A kind a Mac does not say, over its link, that it sends reads as switched off there, whatever its copy says (section
 // 5): a Mac put back to a build that sends nothing leaves its last copy at the hub. Its last word stands while the link
@@ -87,8 +90,9 @@ export interface Store {
   cancel(machine: string, press: string): Promise<void>;
   /** One page of a file a record names, from `offset`, at most `ATTACHED_PAGE_BYTES`. */
   file(input: { machine: string; kind: string; record: string; sha256: string; offset: number }): Promise<StorePage>;
-  /** A window has told that this act was not applied. */
-  told(press: string): void;
+  /** A window has shown that this act was not applied, or put its note back; false where it was not this word that let the
+   * act go, as another window's had. */
+  told(press: string): boolean;
   close(): Promise<void>;
 }
 
@@ -106,6 +110,9 @@ function endOf(kind: string, act: Pick<KeptAct, 'press' | 'record' | 'lines'>, f
   // a Move to Open of a task that came back by itself meanwhile did all it was for, as its card reads it
   return verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open') ? 'applied' : 'refused';
 }
+
+/** Whether a line of an act taken back holds what the person wrote or chose, which goes back to them: a note, a day. */
+const carriesWords = ({ lines }: Pick<KeptAct, 'lines'>): boolean => lines.some((line) => [line.text, line.until].some((words) => typeof words === 'string' && words !== ''));
 
 const taskOf = (read: StoreRead | undefined): { title: string; state: string } => {
   const body: unknown = read === undefined ? undefined : isStoreStub(read.body) ? read.body : (read.body as { task?: unknown }).task;
@@ -303,9 +310,9 @@ class Run {
   // ---- What became of each act ---------------------------------------------------------------------------------------
 
   /**
-   * Settles each kept act whose end is known: one applied, taken back, or answered in words this build does not read
-   * (which its card draws) is forgotten; one refused is told. One the copy knows nothing of is asked for by its key,
-   * whatever else reads, and a miss there is an act not applied, told unless its record is closed already.
+   * Settles each kept act whose end is known: one applied, or taken back with nothing written in it, is forgotten; any
+   * other is told. One the copy knows nothing of is asked for by its key, whatever else reads, and a miss there is an act
+   * not applied, told unless its record is closed already.
    */
   judge(): void {
     if (this.#over || !this.copy.rostered()) return;
@@ -319,7 +326,8 @@ class Run {
   }
 
   #end(act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): void {
-    if (('end' in fate && fate.end === 'cancelled') || endOf(act.kind, act, fate) !== 'refused') return this.file.drop(act.press);
+    const over = 'end' in fate && fate.end === 'cancelled' ? !carriesWords(act) : endOf(act.kind, act, fate) === 'applied';
+    if (over) return this.file.drop(act.press);
     this.#tell(act, fate);
   }
 
@@ -417,19 +425,17 @@ class Run {
       const { ref, name, store, heard, silent, indexed } = machine;
       const kinds = machine.kinds.map((entry) => {
         const { kind } = entry;
-        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: this.copy.presses(ref, kind).map((press) => this.#given(kind, press)) };
+        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: this.copy.presses(ref, kind).filter((press) => this.#gives(kind, press)) };
       });
       return [{ ref, name, store, heard, silent, indexed, kinds }];
     });
   }
 
-  /** A press as a window is given it. An answered act that was not applied has its lines only while it waits to be told:
-   * a window opened after that, or after a take-back, would give its note back again. The window it was told or taken back
-   * in keeps them itself. One applied keeps them, for its card says which act the copy does not show yet. */
-  #given(kind: string, press: CopiedPress): CopiedPress {
-    const { key, record, lines, standing } = press;
-    if (standing.state !== 'answered' || lines === null || this.untold.has(key) || endOf(kind, { press: key, record: record ?? '', lines }, standing) === 'applied') return press;
-    return { ...press, lines: null };
+  /** Whether a window is given `press`. One answered and not applied only while it waits to be told: a window opened after
+   * that would tell it, and give its note back, again. One applied always, for its card says which act the copy does not
+   * show yet; and one whose lines the hub does not give, whoever pressed it. */
+  #gives(kind: string, { key, record, lines, standing }: CopiedPress): boolean {
+    return standing.state !== 'answered' || lines === null || this.untold.has(key) || endOf(kind, { press: key, record: record ?? '', lines }, standing) === 'applied';
   }
 
   /** The records a window is shown of `kind`: none of a kind the Mac does not send now. */
@@ -706,9 +712,10 @@ export function createStore(deps: StoreDeps): Store {
       }
     },
     told(press) {
-      if (!keeping?.offered.delete(press)) return;
+      if (!keeping?.offered.delete(press)) return false;
       run?.told(press);
       keeping.file?.drop(press);
+      return true;
     },
     async close() {
       if (closed) return;

@@ -438,3 +438,10 @@ export function fold(memory: BoardMemory, mark: string, at: string, press: Store
   const next = verdict === null ? given : seconded(given, at, verdict);
   return marked(cancelled && (back || text === '') ? 'closed' : 'folded', next);
 }
+
+/** Takes out again what a `fold` gave the task `at` (`before` and `after`: the memory around it), where another window of
+ *  the surface had given it first; what the person has changed since stays. */
+export function unfold(memory: BoardMemory, mark: string, at: string, before: BoardMemory, after: BoardMemory): BoardMemory {
+  const [now, gave, had] = [memory, after, before].map((of) => taskMemory(of, at)) as [TaskMemory, TaskMemory, TaskMemory];
+  return closePress(withTask(memory, at, { ...(now.note === gave.note && { note: had.note }), ...(now.day === gave.day && { day: had.day }) }), mark);
+}

@@ -6,11 +6,12 @@
 // - A Mac is here where its index at the hub names the task kind, whether it is on, off now or gone; a Mac that never sent
 //   tasks is not, so with none the page and the row are as before there were others.
 // - A Mac whose records are not all read yet has no board and adds nothing to the count (`loading`).
-// - An act that was not applied is told once (section 4): on its task's card where that is on screen, else by a notice
-//   that stays until the person dismisses it; and main is told that it was (`org.store.told`). While nothing can be shown,
-//   the window hidden or its notices held, it is left for later. Main gives an act that was not applied with its line only
-//   until it has been told, so that a window opened later does not draw it or give its note back again; the window that
-//   told it keeps it with its line for its own life, as it keeps the line of an act it took back, whose note it gives back.
+// - Main is the one keeper of an act's words (section 4). One that ended and left something for the person is `untold`:
+//   given with its line, after a reload too, until a window says it gave them it (`org.store.told`). One refused, or
+//   answered in words this build does not read, is shown on its task's card where that is on screen, else by a notice that
+//   stays until the person dismisses it. One taken back raises no notice: its note goes back into its field, or stands on
+//   the card where the field holds another. While nothing can be shown, the window hidden or its notices held, it is left
+//   for later. What was told here is drawn from here, for the window's life, since main gives it to none from then on.
 import { create } from 'zustand';
 import type { PressLine, StoreRead } from 'org-protocol';
 import type { MawsBridge } from '@shared/ipc/schema';
@@ -22,11 +23,11 @@ import type { CopiedBoard } from '@shared/task-board/copied';
 import { orgStanding } from '@shared/org/standing';
 import { boardCounts } from '@shared/task-board/counts';
 import type { BoardActLine } from '@shared/task-board/model';
-import { awaited, receiptOf, refOfKey } from '@shared/task-board/presses';
-import type { PartCopy, TaskRef } from '../task-board';
+import { awaited, refOfKey, taskKey } from '@shared/task-board/presses';
+import { fold, notAppliedWhy, pressMark, unfold, type PartCopy, type TaskRef } from '../task-board';
 import { useLayout } from '../stores/layout';
 import { useNotices } from '../stores/notices';
-import { taskBoard } from '../stores/task-board';
+import { taskBoard, useTaskBoard } from '../stores/task-board';
 import { openTaskBoard } from '../main/task-board';
 import { notAppliedNotice, untoldLine, untoldPress } from './not-applied';
 
@@ -61,24 +62,12 @@ function countsOf({ read, presses }: OtherMac): Counts {
   return { open: open + stubs.length, blocking: blocking + stubs.filter((stub) => stub.blocking).length };
 }
 
-type Lines = StorePress<BoardActLine>['lines'];
-
-/** A part's presses as its cards draw them: the copy's, one that was refused with the line kept here, and one the hub never
- *  had. `own`: the lines of an act this window took back, or pressed and had answered in words this build does not read,
- *  neither of which is told. An act not applied whose line is not held here was another window's or an earlier run's to
- *  show, or is another device's: it is left out. */
-function pressesOf(presses: readonly StorePress<BoardActLine>[], refused: readonly StoreUntold[], own: (press: StorePress<BoardActLine>) => Lines): readonly StorePress<BoardActLine>[] {
-  const kept = new Map(refused.map((act) => [act.press, act]));
-  const drawn = presses.flatMap((press) => {
-    if (press.lines !== null || press.standing.state !== 'answered') return [press];
-    const act = kept.get(press.key);
-    if (act !== undefined) return [{ ...press, lines: untoldPress(act).lines }];
-    const lines = own(press);
-    if (lines !== null) return [{ ...press, lines }];
-    return receiptOf(press)?.verdict === 'applied' ? [press] : []; // it keeps its task out of the counts until the copy shows it
-  });
-  const held = new Set(presses.map((press) => press.key));
-  return [...drawn, ...refused.filter((act) => !held.has(act.press)).map((act) => untoldPress(act))];
+/** A part's presses as its cards draw them: what is under way and what was applied as the copy has it, and one that was not
+ *  applied only from what this window told of it (`kept`), with its line, one the hub never had among them. Any other was
+ *  another window's or an earlier run's to show, is another device's, or is not told yet. */
+function pressesOf(presses: readonly StorePress<BoardActLine>[], kept: readonly StoreUntold[]): readonly StorePress<BoardActLine>[] {
+  const own = new Set(kept.map((act) => act.press));
+  return [...presses.filter((press) => !own.has(press.key) && (press.standing.state !== 'answered' || notAppliedWhy(press, '') === 'applied')), ...kept.map((act) => untoldPress(act))];
 }
 
 export interface OtherMacsDeps {
@@ -97,10 +86,10 @@ interface Controller {
   client: MawsBridge;
   shown(card: TaskRef | null): void;
   press(act: OtherAct): Promise<Pressed>;
-  cancel(machine: string, press: string): Promise<void>;
 }
 export type OtherAct = { machine: string; kind: string; record: string | null; bound: Record<string, unknown> | null; lines: PressLine[]; bytes: string[] };
 let controller: Controller | null = null;
+let generation = 0;
 
 const GONE: Pressed = { sent: 'no', message: 'Signed out: nothing was sent.' };
 const failed = (what: string) => (error: unknown) => console.warn(`[other-macs] ${what}`, error);
@@ -114,9 +103,12 @@ export const otherMacs = {
   /** The card on screen, or null: a refusal of its task needs no notice. */
   shown: (card: TaskRef | null): void => controller?.shown(card),
   press: (act: OtherAct): Promise<Pressed> => controller?.press(act) ?? Promise.resolve(GONE),
+  /** Raised as the window is emptied: an act still out then writes nothing into the memory of what follows (`BoardPart.pairing`). */
+  generation: (): number => generation,
   again: (press: string): void => void controller?.client.invoke('org.store.again', { press }).then((result) => result.ok || failed('sending again')(result.error), failed('sending again')),
   async cancel(machine: string, press: string): Promise<void> {
-    await controller?.cancel(machine, press);
+    const result = await controller?.client.invoke('org.store.cancel', { machine, press });
+    if (result?.ok === false) throw new Error(result.error.message);
   },
 };
 
@@ -126,20 +118,11 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
   const opened = now();
   let card: TaskRef | null = null;
   let out = false; // signed out, as the org's own word has it: nothing main still holds of another Mac is drawn
-  /** The refusals this window has told, or is about to, by their press's key. */
+  /** The acts not applied that this window has told, or is about to, by their press's key; each once, whatever main says. */
   const refused = new Map<string, StoreUntold>();
   /** Refused as they came in: their card's memory holds the hub's words and the note already. */
   const atOnce = new Set<string>();
   const notices = new Set<string>();
-  /** The lines of what was pressed in this window, and of what was taken back in it, by the press's key. */
-  const pressedHere = new Map<string, Lines>();
-  const takenBack = new Map<string, Lines>();
-  const ownLines = (press: StorePress<BoardActLine>): Lines => {
-    const { key, standing } = press;
-    if (standing.state !== 'answered') return null;
-    if ('end' in standing) return (standing.end === 'cancelled' ? takenBack.get(key) : null) ?? null;
-    return ('receipt' in standing && receiptOf(press) === null ? pressedHere.get(key) : null) ?? null;
-  };
   let parts = new Map<string, { of: readonly unknown[]; mac: OtherMac }>();
 
   const copy = new WindowCopy({
@@ -152,21 +135,51 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
     log: (line, error) => console.warn(`[other-macs] ${line}`, error),
   });
 
-  const told = (press: string) => void client.invoke('org.store.told', { press }).then((result) => result.ok || failed('telling main')(result.error), failed('telling main'));
+  /** Tells main that this window gave the person what `press` left them; false where main had let it go already, at another
+   * window's word. */
+  const told = async (press: string): Promise<boolean> => {
+    const result = await client.invoke('org.store.told', { press }).catch((error: unknown) => ({ ok: false as const, error }));
+    if (!result.ok) failed('telling main')(result.error);
+    return !result.ok || result.value;
+  };
+  const chosen = (machine: string, task: string) => card?.machine === machine && card.task === task;
   /** Drawn, with neither Settings nor the Overview's window over it. */
-  const onScreen = (machine: string, task: string) => visible() && card?.machine === machine && card.task === task && useLayout.getState().settings === null && !useLayout.getState().overviewOpen;
+  const onScreen = (machine: string, task: string) => visible() && chosen(machine, task) && useLayout.getState().settings === null && !useLayout.getState().overviewOpen;
   /** A notice's Open: the task's card, from whatever the window shows; the Overview, which stays over a page, closes. */
   const open = (act: StoreUntold) => {
     useLayout.getState().setOverviewOpen(false);
     openTaskBoard(act.record, act.machine);
   };
 
-  /** Tells each refusal main has, once it can be seen: a hidden window has shown nobody anything, and neither has a notice
-   * while notices are held (a mod's dialog), so one with no card on screen waits for the hold's end. */
+  /** Gives back the note of an act taken back, and only then tells main: a window that goes between leaves it to the next.
+   * Where the field holds something else its card says what was sent, so it waits for that card or for the field; and while
+   * the call that pressed it is out, for that call's end (`fold`). The memory's next change asks again. Two windows may
+   * both have put it back; the one main hears second takes it out again. */
+  function putBack(act: StoreUntold): void {
+    const mark = pressMark(act.machine, act.press);
+    const at = taskKey(act.machine, act.record);
+    const before = useTaskBoard.getState().memory;
+    const after = fold(before, mark, at, untoldPress(act));
+    const kept = after.presses?.[mark];
+    if (kept === undefined || (kept === 'folded' && !chosen(act.machine, act.record))) return;
+    const during = generation;
+    refused.set(act.press, act);
+    taskBoard.remember(() => after);
+    void told(act.press).then((first) => {
+      if (!first && generation === during) taskBoard.remember((memory) => unfold(memory, mark, at, before, after));
+    });
+  }
+
+  /** Tells each act main has to tell, once it can be seen: a hidden window has shown nobody anything, and neither has a
+   * notice while notices are held (a mod's dialog), so one with no card on screen waits for the hold's end. */
   function tell(): void {
     if (out || !visible()) return;
     for (const act of copy.untold()) {
       if (act.kind !== TASK || refused.has(act.press)) continue;
+      if (act.fate !== null && 'end' in act.fate && act.fate.end === 'cancelled') {
+        putBack(act);
+        continue;
+      }
       // A `seen` is no act of the person's to hear of (H7's S11).
       const shown = untoldLine(act)?.act === 'seen' || onScreen(act.machine, act.record);
       if (!shown && useNotices.getState().toastHolds > 0) continue;
@@ -176,7 +189,7 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
         notices.add(id);
         useNotices.getState().toast({ id, level: 'warning', text: notAppliedNotice(act, opened, now()), actions: [{ label: 'Open', run: () => open(act) }], dismissible: true, durationMs: Infinity });
       }
-      told(act.press);
+      void told(act.press);
     }
   }
 
@@ -195,7 +208,7 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
         continue;
       }
       const status = partCopyOf(machine, TASK);
-      next.set(machine.ref, { of, mac: { ref: machine.ref, name: machine.name, copy: status, loading: kind.loading, read: copiedBoard(records, status), presses: pressesOf(boardPresses(copy, machine.ref), kept, ownLines) } });
+      next.set(machine.ref, { of, mac: { ref: machine.ref, name: machine.name, copy: status, loading: kind.loading, read: copiedBoard(records, status), presses: pressesOf(boardPresses(copy, machine.ref), kept) } });
     }
     parts = next;
     const macs = [...next.values()].map(({ mac }) => mac);
@@ -215,11 +228,10 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
 
   /** Signed out, or out of the org: nothing of another Mac's stays in the window. */
   function empty(): void {
+    generation += 1;
     draw(); // the parts first, so no board folds a press of theirs into the memory again
     refused.clear();
     atOnce.clear();
-    pressedHere.clear();
-    takenBack.clear();
     for (const id of notices) useNotices.getState().dismiss(id);
     notices.clear();
     // this Mac's tasks are kept by their ids alone (`BoardPart.home`), and no press is of this Mac's
@@ -236,28 +248,19 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
     client,
     shown(next) {
       card = next;
-      if (next !== null) tell(); // one that waited for a hold's end is on screen now
-    },
-    async cancel(machine, press) {
-      // held before the hub's answer can come by way of main, which gives a taken-back act's lines to no window
-      const lines = boardPresses(copy, machine).find((entry) => entry.key === press)?.lines ?? null;
-      if (lines !== null) takenBack.set(press, lines);
-      const result = await client.invoke('org.store.cancel', { machine, press });
-      if (!result.ok) throw new Error(result.error.message);
+      if (next !== null) moved(); // one that waited for its card, or for a hold's end, is on screen now
     },
     async press(act) {
       if (act.record === null) return { sent: 'no', message: 'An act names its task: nothing was sent.' };
+      const during = generation;
       const result = await client.invoke('org.store.press', { ...act, record: act.record }).catch((error: unknown) => ({ ok: false as const, error: { message: error instanceof Error ? error.message : String(error) } }));
       if (!result.ok) return { sent: 'no', message: result.error.message };
       const pressed = result.value;
-      if (pressed.sent !== 'no') {
-        pressedHere.set(pressed.press, act.lines as unknown as Lines);
-        return pressed;
-      }
-      if (pressed.press !== undefined) {
+      if (pressed.sent !== 'no') return pressed;
+      if (pressed.press !== undefined && generation === during) {
         // The card draws the hub's words. Where it is not on screen main tells of it as of any other, and nothing is lost.
         atOnce.add(pressed.press);
-        if (onScreen(act.machine, act.record) || act.lines[0]?.act === 'seen') told(pressed.press);
+        if (onScreen(act.machine, act.record) || act.lines[0]?.act === 'seen') void told(pressed.press);
       }
       return { sent: 'no', message: pressed.message };
     },
@@ -272,6 +275,9 @@ export function connectOtherMacs(client: MawsBridge, deps: OtherMacsDeps = {}): 
       else if (was && !out) moved();
     }),
     (deps.watchVisibility ?? documentVisibility)(moved),
+    useTaskBoard.subscribe((state, before) => {
+      if (state.memory !== before.memory && copy.untold().some((act) => !refused.has(act.press))) moved();
+    }),
     useNotices.subscribe((state, before) => {
       if (before.toastHolds > 0 && state.toastHolds === 0) moved();
     }),
