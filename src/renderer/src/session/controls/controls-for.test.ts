@@ -289,9 +289,9 @@ describe('useSessionControls', () => {
     applyLaneAState(APP, laneAState(APP));
     const { client } = fakeClient({ 'laneA.catalog': null });
     const { result } = renderHook(() => useSessionControls(APP, { client })?.bindings().model.options.map((o) => o.value));
-    expect(result.current).toEqual(['fable']); // no catalog yet
+    expect(result.current).toEqual(['claude-opus-4-5']); // no catalog yet: the model it runs
     act(() => useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(APP, laneACatalog()) })));
-    expect(result.current).toEqual(['opus', 'sonnet', 'haiku', 'fable']);
+    expect(result.current).toEqual(['opus', 'sonnet', 'haiku']);
   });
 
   // As a component reads it (the composer's chips), which the React Compiler memoizes on the port it was handed.
@@ -303,9 +303,9 @@ describe('useSessionControls', () => {
       return createElement('p', null, controls?.bindings().model.options.map((o) => o.value).join(' '));
     }
     const view = render(createElement(Models));
-    expect(view.container.textContent).toBe('fable');
+    expect(view.container.textContent).toBe('claude-opus-4-5');
     act(() => useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(APP, laneACatalog()) })));
-    expect(view.container.textContent).toBe('opus sonnet haiku fable');
+    expect(view.container.textContent).toBe('opus sonnet haiku');
     view.unmount();
   });
 });

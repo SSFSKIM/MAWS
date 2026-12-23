@@ -379,7 +379,7 @@ describe('session info of a session with no live process', () => {
     applyLaneAState(READY, laneAState(READY, { model: 'claude-opus-5-5', effort: 'low' }));
     mount(ctxOf(READY));
     unfold();
-    await waitFor(() => expect([valueOf('Main'), valueOf('Effort')]).toEqual([expect.stringMatching(/^opus$/i), 'Low']));
+    await waitFor(() => expect([valueOf('Main'), valueOf('Effort')]).toEqual(['Opus 5.5', 'Low']));
     resetLaneAStore();
   });
 
