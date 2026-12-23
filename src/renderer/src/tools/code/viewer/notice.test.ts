@@ -28,7 +28,9 @@ const notKept = failureOf({ code: 'internal', message: 'the answer was not kept:
 const mac = { machine: null, mine: null } as const;
 const studio = (mine: boolean | null) => ({ machine: 'studio', mine });
 
-type Row = [string, FileFailure, { machine: string | null; mine: boolean | null }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
+const held = { machine: 'studio', mine: true, terminal: true } as const; // a session a terminal runs there
+
+type Row = [string, FileFailure, { machine: string | null; mine: boolean | null; terminal?: boolean }, 'file' | 'folder', NoticeCause, readonly string[], boolean];
 
 // [what, failure, where, subject, cause, lines, retry]
 const ROWS: Row[] = [
@@ -56,6 +58,7 @@ const ROWS: Row[] = [
   ['a timeout there', { code: 'timeout', message: 'files.read: machine studio did not answer in time', refusal: null }, studio(null), 'file', 'unreachable', ['studio is not reachable.'], true],
   ['an IPC code passed through', { code: 'invalid_input', message: 'files.read: bad input', refusal: null }, studio(true), 'file', 'other', [OTHER_FILE], false],
   ['grade, the person’s own session', refusedBy('grade'), studio(true), 'file', 'not-on-record', ['studio does not have this session on record right now.'], true],
+  ['grade, a session a terminal runs there: no Retry, which could not help', refusedBy('grade'), held, 'file', 'not-offered', ['A terminal on studio runs this session, and MAWS there sends no files for it.', 'Open it in MAWS on studio.'], false],
   ['grade, someone else’s session', refusedBy('grade'), studio(false), 'file', 'no-access', ['Your access to this session on studio does not include its files.'], false],
   ['grade, no listing', refusedBy('grade'), studio(null), 'file', 'other', [OTHER_FILE], true],
   ['grade, no listing, a folder', refusedBy('grade'), studio(null), 'folder', 'other', [OTHER_FOLDER], true],

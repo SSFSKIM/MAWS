@@ -21,6 +21,7 @@ import { registerSlot, resetSlots } from '../../app/slots';
 import { queryClient } from '../../ipc/query';
 import { PanelHost } from '../../panel/PanelHost';
 import type { TerminalInfo } from '../../terminal/registry';
+import { TERMINAL } from './copy';
 import type { TerminalTabState } from './index';
 
 const registry = vi.hoisted(() => {
@@ -156,6 +157,7 @@ function restoredState(instanceId: string, stored?: unknown) {
 }
 
 const View = terminalTool.render;
+const pending = () => document.querySelector('[data-terminal-pending]'); // what fills a tab that has no terminal
 
 beforeEach(() => {
   registry.reset();
@@ -734,7 +736,7 @@ describe('a restored tab of another machine’s session', () => {
     const remote = remoteAdoption();
     const state = restoredRemote('terminal:r');
     render(<View state={state} ctx={context({ appSessionId: R, session: SESSION_R })} />);
-    expect(screen.getByRole('status', { name: 'terminal pending' }).textContent).toBe('Reconnecting…'); // the word cut (T268)
+    expect(pending()!.textContent).toBe(TERMINAL.reconnecting);
     await act(async () => remote.list([]));
     await vi.waitFor(() => expect(screen.getByRole('status', { name: 'previous shell' }).textContent).toContain('Previous shell no longer runs on mini')); // T269
     useMachines.setState({ machines: new Map() });
@@ -871,12 +873,13 @@ describe('terminal view', () => {
   it('asks for a session while it has none, and opens its terminal in the first session shown', () => {
     const state = terminalTool.createState({ appSessionId: null, session: null, instanceId: 'terminal:5', params: {} });
     const { rerender } = render(<View state={state} ctx={context({ appSessionId: null, session: null })} />);
-    expect(screen.getByRole('status', { name: 'terminal pending' }).textContent).toBe('Open a session to start a terminal');
+    expect(pending()!.textContent).toBe('Open a session to start a terminal');
+    expect(screen.queryByTestId('terminal-surface'), 'no empty surface under it').toBeNull();
     expect(registry.terminals.mount).not.toHaveBeenCalled();
     rerender(<View state={state} ctx={context({ appSessionId: B, session: SESSION_B })} />);
     expect(registry.terminals.open).toHaveBeenCalledWith({ appSessionId: B, label: 'terminal:5', cwd: '/tmp/maws-harness/b' });
     expect(state.terminalId).toBe('t1');
-    expect(screen.queryByRole('status', { name: 'terminal pending' })).toBeNull();
+    expect(pending()).toBeNull();
     expect(registry.terminals.mount).toHaveBeenCalledWith('t1', expect.any(HTMLElement), { focus: false });
     rerender(<View state={state} ctx={context({ appSessionId: A, session: SESSION_A })} />);
     expect(registry.terminals.open).toHaveBeenCalledTimes(1);
@@ -936,11 +939,34 @@ describe('terminal view', () => {
     expect(screen.queryByText('Starting shell…')).toBeNull();
   });
 
-  it('says why a terminal could not start', () => {
+  it('says why a terminal could not be opened, and Try again starts it in the same tab', () => {
     const state = newState();
     render(<View state={state} ctx={context()} />);
     act(() => registry.patch(state.terminalId!, { status: 'exited', exit: null, error: 'the shell could not start: posix_spawnp failed' }));
-    expect(screen.getByRole('status', { name: 'terminal status' }).textContent).toContain('The shell could not start: posix_spawnp failed');
+    const failed = screen.getByRole('alert');
+    expect(failed.textContent).toContain(TERMINAL.failed);
+    expect(failed.textContent).toContain('The shell could not start: posix_spawnp failed');
+    expect(screen.queryByRole('status', { name: 'terminal status' }), 'one place says it').toBeNull();
+    fireEvent.click(within(failed).getByRole('button', { name: 'Try again' }));
+    expect(registry.terminals.respawn).toHaveBeenCalledWith(state.terminalId);
+  });
+
+  // the right sidebar's five states (2026-12-23): why a session's tab has no terminal, each its own state, and the
+  // terminal opens by itself once a folder is known
+  it('tells a session with no folder, one a terminal runs elsewhere and one whose details are on their way apart', () => {
+    const state = terminalTool.createState({ appSessionId: null, session: null, instanceId: 'terminal:why', params: {} });
+    const standing = () => pending()!.querySelector('[data-standing]')!.getAttribute('data-standing');
+    const { rerender } = render(<View state={state} ctx={context({ appSessionId: B, session: { ...SESSION_B, directory: '', worktree: null } })} />);
+    expect(pending()!.textContent).toBe(`This session has no folder${TERMINAL.standing.none}`);
+    useSessions.setState({ listed: new Map([[R, { lane: 'A' } as never]]) });
+    rerender(<View state={state} ctx={context({ appSessionId: R, session: null })} />);
+    expect(standing()).toBe('not-offered');
+    act(() => useSessions.setState({ listed: new Map() }));
+    expect(standing()).toBe('reading');
+    expect(registry.terminals.open).not.toHaveBeenCalled();
+    rerender(<View state={state} ctx={context({ appSessionId: R, session: SESSION_R })} />);
+    expect(registry.terminals.open).toHaveBeenCalledOnce();
+    expect(pending()).toBeNull();
   });
 
   it('shows a lost terminal with New terminal disabled until the terminal service is ready', () => {

@@ -42,7 +42,7 @@ export const FRESHNESS = {
 // `updatedAt` follows: that reads again too, the last answer standing meanwhile. One whose record this store does not
 // hold (a terminal's on another machine) has nothing to follow: it is read again at each open, and as it stays shown.
 const UNFOLLOWED_MS = 30_000;
-export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: boolean } = {}): { facts: ObservedFactsAnswer | null; loading: boolean } {
+export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: boolean } = {}): { facts: ObservedFactsAnswer | null; loading: boolean; failed: boolean } {
   const launch = useSessions((s) => {
     const status = s.engine.get(appSessionId);
     return status ? `${status.launchId}|${status.process}` : `none|${s.records.get(appSessionId)?.updatedAt ?? ''}`;
@@ -60,7 +60,7 @@ export function useObservedFacts(appSessionId: AppSessionId, opts: { enabled?: b
     refetchInterval: unfollowed ? UNFOLLOWED_MS : false,
     placeholderData: (last, was) => ((was?.queryKey[2] as { appSessionId?: AppSessionId } | undefined)?.appSessionId === appSessionId ? last : undefined),
   });
-  return { facts: query.data ?? null, loading: query.isLoading };
+  return { facts: query.data ?? null, loading: query.isLoading, failed: query.isError };
 }
 
 // How full the context of a session no process of MAWS's runs was: the last reading kept of it, with when; else the

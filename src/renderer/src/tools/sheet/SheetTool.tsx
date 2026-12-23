@@ -27,6 +27,8 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
 import { Mark } from '../../ui/Mark';
+import { Standing, type StandingState } from '../../ui/standing';
+import { useMachineMark } from '../../app/machine-mark';
 import { useShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { panelHost, setTitle, usePanelHost } from '../../panel/host';
@@ -100,8 +102,29 @@ function followCount(appSessionId: AppSessionId | null, instanceId: string, shee
 
 const SCROLL = 'flex h-full min-h-0 flex-col bg-bg text-ui text-fg';
 
-function Centered({ words }: { words: string }) {
-  return <p className="m-0 flex flex-1 items-center justify-center p-6 text-center text-fg-muted">{words}</p>;
+// Why the tab has no sheet to draw (the right sidebar's design, Binding 8): another machine's session has its sheet from
+// that machine alone, which may be away, may not send sheets, or may not have answered yet.
+const STANDING = {
+  open: 'Open a session to see its questions',
+  reading: 'Reading the questions of this session',
+  returns: 'Questions open again when it is back.',
+  unreadable: 'This session’s questions can’t be shown here',
+  notServed: (machine: string) => `Questions of sessions on ${machine} can’t be shown here`,
+  update: (machine: string) => `MAWS on ${machine} does not send them. Update MAWS there, or open the session on ${machine}.`,
+} as const;
+
+function useNoSheet(appSessionId: AppSessionId, shown: 'none' | 'unreadable' | 'reading' | 'sheet'): StandingState {
+  const mark = useMachineMark(isAddress(appSessionId) ? appSessionId : addressOf(ipc.localMachine, appSessionId));
+  const capabilities = useMachines((s) => s.machines.get(mark.machine)?.capabilities);
+  const heard = useSheets((s) => s.remote.has(mark.machine));
+  if (shown === 'unreadable') return { kind: 'not-offered', title: STANDING.unreadable, why: SHEET_WORDS.unreadable };
+  if (!mark.local && mark.offline) return { kind: 'away', machine: mark.name, since: mark.since, returns: STANDING.returns };
+  if (shown === 'reading') return { kind: 'reading', what: STANDING.reading };
+  if (!mark.local && capabilities !== undefined) {
+    if (!capabilities.includes(SHEET_CAPABILITY)) return { kind: 'not-offered', title: STANDING.notServed(mark.name), why: STANDING.update(mark.name) };
+    if (!heard) return { kind: 'reading', what: STANDING.reading };
+  }
+  return { kind: 'nothing', title: SHEET_WORDS.empty };
 }
 
 // Whether the tab is in view now: its session's space is shown, and the tab is in front where it stands there, in the main
@@ -179,6 +202,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
     spend();
     state.sheet.setState(session, true);
   };
+  const noSheet = useNoSheet(appSessionId, sheet.shown);
   const others = <OtherSheets appSessionId={appSessionId} shown={'session' in sheet ? sheet.session : null} onShow={show} />;
   if (sheet.shown === 'sheet') {
     return (
@@ -190,11 +214,10 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
       </>
     );
   }
-  if (sheet.shown === 'reading') return null;
   return (
     <>
       {others}
-      <Centered words={sheet.shown === 'unreadable' ? SHEET_WORDS.unreadable : SHEET_WORDS.empty} />
+      <Standing state={noSheet} className="flex-1" />
     </>
   );
 }
@@ -202,7 +225,7 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
 function SheetToolBody({ state, ctx }: { state: SheetToolState; ctx: PanelToolContext }) {
   return (
     <div className={SCROLL} data-sheet-tool="">
-      {ctx.appSessionId === null ? <Centered words={SHEET_WORDS.empty} /> : <SheetBody appSessionId={ctx.appSessionId} tabId={ctx.editorHost.tabId} state={state} visible={ctx.visible} />}
+      {ctx.appSessionId === null ? <Standing state={{ kind: 'nothing', title: STANDING.open }} /> : <SheetBody appSessionId={ctx.appSessionId} tabId={ctx.editorHost.tabId} state={state} visible={ctx.visible} />}
     </div>
   );
 }

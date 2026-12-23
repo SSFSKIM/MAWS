@@ -274,14 +274,14 @@ describe('skills widget: states', () => {
       return { status: 'ready', appSessionId: BARE, launched: true, joined: false };
     });
     mount();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Load now' })).toBeTruthy()); // the word cut (P519): Load now alone
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start the session to read this' })).toBeTruthy()); // the word cut (P519): Load now alone
     expect(backend.calls.filter((c) => c.command === 'session.getSkillsDialog')).toEqual([]);
     expect(backend.calls.filter((c) => /^session\.(acquire|start|resume|launch|reloadSkills)/.test(c.command))).toEqual([]);
     expect(screen.getByRole('button', { name: 'Reload skills' })).toHaveProperty('disabled', true);
-    fireEvent.click(screen.getByRole('button', { name: 'Load now' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the session to read this' }));
     await waitFor(() => expect(screen.getByRole('region', { name: 'In this project' })).toBeTruthy());
     expect(backend.calls.filter((c) => c.command === 'session.acquire').map((c) => c.input)).toEqual([{ appSessionId: BARE, reason: 'read' }]);
-    expect(screen.queryByRole('button', { name: 'Load now' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start the session to read this' })).toBeNull();
   });
 
 });

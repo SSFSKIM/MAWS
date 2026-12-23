@@ -1,20 +1,23 @@
 // The Terminal tool's render (C9 Residue *Persistence*, *Lifecycle and close*, *Copy, paste and links*): it lends the
 // registry a box to mount the terminal's container into while the tab is shown and gives it back when it is not, so
-// the emulator is never re-created; above the terminal it shows the bars of the lifecycle (exited, lost, could not
-// start), the lossy-reconnect notice, the worktree warning and the busy-close confirmation, and over it a note while
-// the shell starts. Tokens only. P5 O7 M3: a terminal of another machine's session reads its readiness from that machine
+// the emulator is never re-created; above the terminal it shows the bars of the lifecycle (exited, lost), the
+// lossy-reconnect notice, the worktree warning and the busy-close confirmation, and over it a note while the shell
+// starts. With no terminal yet, or one that could not be opened, the tab is filled by the state that says why (the right
+// sidebar's five states), never a bar over an empty surface. Tokens only. P5 O7 M3: a terminal of another machine's session reads its readiness from that machine
 // and names it where its shell was lost.
 import { Fragment, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { workingFolder } from '@shared/sessions/working-folder';
 import { ipc } from '../../ipc/client';
+import { useSessionStanding } from '../../panel/session-standing';
 import type { PanelToolContext } from '../../panel/tool';
 import { useMachines } from '../../stores/machines';
 import { machineName } from '../../stores/org-projects';
 import { useTerminals } from '../../stores/terminals';
 import { terminalMachine } from '../../terminal/machine';
 import { terminals, type TerminalInfo } from '../../terminal/registry';
+import { Standing, type StandingState } from '../../ui/standing';
 import { ATTACH, TERMINAL } from './copy';
 import { ensureTerminal, hostReadyOf, takeFocusRequest, type TerminalTabState } from './index';
 
@@ -28,6 +31,12 @@ function useRemoteMachineName(appSessionId: AppSessionId | null): string | null 
   return useMachines((s) => (machine === local ? null : machineName(s.machines, machine, local)));
 }
 
+// A terminal that never ran: its shell or its renderer could not start. An ended shell keeps its exit, a running one whose
+// renderer failed keeps its pty.
+const neverRan = (info: TerminalInfo | null): info is TerminalInfo & { error: string } => info !== null && info.status === 'exited' && info.error !== null && info.ptyId === null;
+
+const respawn = (id: TerminalInfo['id']) => void terminals.respawn(id).catch(() => {} /* the reason is in info.error, which the tab shows */);
+
 export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: PanelToolContext }) {
   const confirm = useStore(state.ui);
   const id = confirm.terminalId;
@@ -38,6 +47,16 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const { setTitle, visible, focusRequest, appSessionId, session } = ctx;
   const title = info?.title ?? null;
+  const standing = useSessionStanding(appSessionId, session, TERMINAL.standing);
+  // What fills the tab while it has no terminal: why none can start, else that it is on its way. A tab told which folder
+  // to start in needs no record of its session.
+  const { cwd } = state.params;
+  const placed = cwd !== undefined && cwd !== '' && (state.owner ?? appSessionId) !== null;
+  const pending: StandingState | null = id
+    ? null
+    : confirm.adopting
+      ? { kind: 'reading', what: TERMINAL.reconnecting }
+      : ((placed ? null : standing) ?? { kind: 'reading', what: TERMINAL.opening });
 
   // A tab restored with no session starts its terminal in the first session shown.
   useEffect(() => {
@@ -114,11 +133,6 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
           </button>
         </div>
       ) : null}
-      {id ? null : (
-        <div role="status" aria-label="terminal pending" className={`${bar} text-fg-muted`}>
-          {confirm.adopting ? TERMINAL.reconnecting : TERMINAL.pending}
-        </div>
-      )}
       {confirm.lostAtQuit ? (
         // E10: the shell already respawned; the line only says what happened to the one before it
         <div role="status" aria-label={TERMINAL.lostAtQuitLabel} className={`${bar} text-fg-muted`}>
@@ -133,7 +147,7 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
           </button>
         </div>
       ) : null}
-      {info ? <StatusBar info={info} hostReady={hostReady} remoteName={remoteName} close={ctx.close} /> : null}
+      {info && !neverRan(info) ? <StatusBar info={info} hostReady={hostReady} remoteName={remoteName} close={ctx.close} /> : null}
       {info?.reconnect === 'lossy' ? (
         <div role="status" aria-label="reconnect notice" className={`${bar} text-fg-muted`}>
           Reconnected; earlier output was not kept
@@ -150,7 +164,19 @@ export function TerminalView({ state, ctx }: { state: TerminalTabState; ctx: Pan
         </div>
       ) : null}
       <div className="relative min-h-0 flex-1">
-        <div ref={surfaceRef} data-testid="terminal-surface" onContextMenu={openContextMenu} className="absolute inset-0 overflow-hidden bg-[var(--term-bg)] p-1" />
+        {pending === null ? (
+          <div ref={surfaceRef} data-testid="terminal-surface" onContextMenu={openContextMenu} className="absolute inset-0 overflow-hidden bg-[var(--term-bg)] p-1" />
+        ) : (
+          <div data-terminal-pending="" className="h-full">
+            <Standing state={pending} />
+          </div>
+        )}
+        {neverRan(info) ? (
+          // over the surface, which stays: the terminal mounts into it and Try again starts it there
+          <div data-terminal-failed="" className="absolute inset-0 bg-bg">
+            <Standing state={{ kind: 'failed', title: TERMINAL.failed, reason: `${info.error.charAt(0).toUpperCase()}${info.error.slice(1)}`, retry: () => respawn(info.id) }} />
+          </div>
+        ) : null}
         {info?.status === 'starting' ? (
           // Over the blank surface rather than a bar above it, so the terminal's size does not change when it goes. The
           // first terminal after launch spends about half a second here while the host captures the login-shell environment.
@@ -182,7 +208,7 @@ function StatusBar({ info, hostReady, remoteName, close }: { info: TerminalInfo;
           type="button"
           className={barButton}
           disabled={!hostReady}
-          onClick={() => terminals.respawn(info.id).catch(() => {} /* the reason is in info.error, shown above */)}
+          onClick={() => respawn(info.id)}
         >
           New terminal
         </button>

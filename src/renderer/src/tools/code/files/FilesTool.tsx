@@ -45,6 +45,7 @@ import { Resizer } from '../../../app/Resizer';
 import { panelHost } from '../../../panel/host';
 import { followKeyShow } from '../../../panel/SurfaceRow'; // UX wave U6b-5a
 import { available } from '../../../keymap/shell-navigation'; // UX wave U6b-5a
+import { SESSION_STANDING, useSessionStanding } from '../../../panel/session-standing';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
 import { ipc } from '../../../ipc/client';
 import { checkoutKey, machineFor } from '../../../ipc/machine';
@@ -79,6 +80,7 @@ import { useSetup } from '../../../sessions/store'; // E11
 import type { SetupIntent } from '@shared/sessions/intent'; // E11
 import { RefusedMenuItem } from '../../../ui/refused-menu-item'; // the word cut (N29)
 import { NamedGlyph } from '../../../ui/glyph'; // board ticket 815: the glyphs' words, tips the keyboard reaches
+import { Standing, type StandingState } from '../../../ui/standing';
 import { Tip } from '../../../ui/tip';
 
 export { FILES_TOOL_ID };
@@ -143,7 +145,7 @@ const unstartedRootsKey = (intent: SetupIntent | undefined): string =>
 
 function FilesBody({ state, ctx }: { state: FilesState; ctx: PanelToolContext }) {
   const held = fileOfTab(useLayout((s) => s.panelParams[state.tabId]));
-  if (ctx.appSessionId === null) return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{FILES_COPY.noSession}</p>;
+  if (ctx.appSessionId === null) return <Standing state={{ kind: 'nothing', title: FILES_COPY.standing.open }} />;
   return <FilesTab tabId={state.tabId} appSessionId={ctx.appSessionId} session={ctx.session} held={held} visible={ctx.visible} focus={{ request: ctx.focusRequest, of: state }} />;
 }
 
@@ -154,6 +156,17 @@ const focusSeen = new WeakMap<FilesState, number>();
 const keyboardAsked = new WeakMap<FilesState, number>();
 
 const treeBar = 'flex min-h-8 shrink-0 items-center gap-x-2 border-b border-border bg-bg px-3 py-1 text-ui-sm';
+
+// The right sidebar's five states (2026-12-23): the sessions whose folders are not asked for, since no answer could list
+// them: one whose record names no folder, one a terminal runs on another machine, and one whose machine is away before
+// its record came. The state goes with what caused it, and the tree lists then. Every other session is asked with or
+// without a record here: main and the other machine know the folders by their own, and a new chat's by its setup.
+function useUnlisted(appSessionId: AppSessionId, session: SessionRecord | null): StandingState | null {
+  const standing = useSessionStanding(appSessionId, session, FILES_COPY.standing);
+  if (standing === null) return null;
+  if (session !== null) return rootsFor(session).some((root) => root.path !== '') ? null : standing;
+  return standing.kind === 'away' || standing.kind === 'not-offered' ? standing : null;
+}
 
 // A Files tab: the tree alone when it holds no file; with a file, the tree in a column at the file's right, folded away,
 // or in the file's place (`treePlace`). The file is drawn as a main file tab draws it (law 3): the same viewer and its bar,
@@ -226,8 +239,11 @@ function FilesTab({ tabId, appSessionId, session, held, visible, focus }: { tabI
       if (asked !== undefined) withdrawKeyboard(asked);
     };
   }, [visible, focus.of]);
+  const unlisted = useUnlisted(appSessionId, session);
   // U6b-3b: the field above the tree, outside its menu, and while it holds text the list in the tree's place
-  const column = (
+  const column = unlisted !== null ? (
+    <Standing state={unlisted} />
+  ) : (
     <FinderColumn
       appSessionId={appSessionId}
       tabId={tabId}
@@ -522,12 +538,35 @@ function SessionTree({ tabId, appSessionId, session, marked, chosen, searching }
     for (const path of view.expanded) useFiles.getState().list(appSessionId, path);
   };
 
+  // With nothing to list, why: the roots on their way, a new chat with no project yet, a session main has not taken in
+  // yet (its record lists the roots again), or roots that hold nothing.
+  const settingUp = useSetup((s) => s.intents.has(appSessionId));
+  const unplaced = roots?.status === 'error' && roots.message.startsWith(UNKNOWN_SESSION);
+  const quiet: StandingState | null =
+    listRows.length > 0 || (roots?.status === 'error' && !unplaced)
+      ? null
+      : unplaced
+        ? settingUp
+          ? { kind: 'nothing', title: FILES_COPY.noFolderYet, detail: FILES_COPY.noFolderYetDetail }
+          : { kind: 'reading', what: SESSION_STANDING.reading, retry: refresh }
+        : roots?.status === 'ok'
+          ? { kind: 'nothing', title: FILES_COPY.noFiles }
+          : { kind: 'reading', what: FILES_COPY.reading, retry: refresh };
+
   if (searching) return null;
   return (
     <FilesMenu appSessionId={appSessionId}>
       <div data-tool="files" className="flex h-full min-h-0 flex-col">
-        {roots?.status === 'error' ? <RootsFailure message={roots.message} failure={roots.failure} appSessionId={appSessionId} refresh={refresh} /> : null}
-        <TreeList rows={listRows} selected={marked ?? view.selected} activate={activate} keepRow={keepRow} appSessionId={appSessionId} refresh={refresh} changed={changed} tabId={tabId} settled={roots !== undefined && roots.status !== 'loading'} />
+        {roots?.status === 'error' && !unplaced ? <RootsFailure failure={roots.failure} appSessionId={appSessionId} refresh={refresh} /> : null}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {quiet !== null && (
+            // over the empty list, which stays mounted: a surface's key gives it the keyboard
+            <div className="absolute inset-0">
+              <Standing state={quiet} />
+            </div>
+          )}
+          <TreeList rows={listRows} selected={marked ?? view.selected} activate={activate} keepRow={keepRow} appSessionId={appSessionId} refresh={refresh} changed={changed} tabId={tabId} settled={roots !== undefined && roots.status !== 'loading'} />
+        </div>
       </div>
     </FilesMenu>
   );
@@ -856,8 +895,8 @@ function keyboardRow(rows: readonly TreeRow[], selected: string | null): number 
   return chosen >= 0 ? chosen : rows.findIndex((row) => row.kind !== 'notice');
 }
 
-// E11: what main says of a session it cannot place (a New chat with no project yet): the pane's no-session sentence,
-// not an error.
+// E11: what main says of a session it cannot place (a New chat with no project yet): why there is nothing to list, not
+// an error.
 const UNKNOWN_SESSION = 'unknown app session';
 
 function RefreshButton({ refresh }: { refresh(): void }) {
@@ -870,33 +909,29 @@ function RefreshButton({ refresh }: { refresh(): void }) {
 
 // UX wave U6b-4b: the notice's sentences for a folder, the command's own words under them, and Retry (the list's refresh).
 // Fix wave 1 (review, Minor a): one control lists the roots again: Retry where the notice offers it, else Refresh beside.
-function RootsFailure({ message, failure, appSessionId, refresh }: { message: string; failure: FileFailure; appSessionId: AppSessionId; refresh(): void }) {
+function RootsFailure({ failure, appSessionId, refresh }: { failure: FileFailure; appSessionId: AppSessionId; refresh(): void }) {
   const place = useNoticePlace(appSessionId);
-  const notice = message.startsWith(UNKNOWN_SESSION) ? null : classifyFailure(failure, { ...place, subject: 'folder' });
+  const notice = classifyFailure(failure, { ...place, subject: 'folder' });
   return (
     <div className="flex items-center justify-between pr-1">
-      {notice === null ? (
-        <p className="px-3 py-2 text-ui-sm text-fg-muted">{FILES_COPY.noSession}</p>
-      ) : (
-        <div role="alert" data-notice-cause={notice.cause} className="flex min-w-0 flex-col items-start gap-1 px-3 py-2 text-ui-sm">
-          {notice.lines.map((line) => (
-            <p key={line} className="text-danger">
-              {line}
-            </p>
-          ))}
-          {notice.retry ? (
-            <button type="button" data-notice-retry="" className="rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg hover:bg-bg-hover" onClick={refresh}>
-              {NOTICE_COPY.retry}
-            </button>
-          ) : null}
-          {notice.detail !== '' ? (
-            <p data-notice-detail="" className="text-fg-muted break-all">
-              {notice.detail}
-            </p>
-          ) : null}
-        </div>
-      )}
-      {notice?.retry === true ? null : <RefreshButton refresh={refresh} />}
+      <div role="alert" data-notice-cause={notice.cause} className="flex min-w-0 flex-col items-start gap-1 px-3 py-2 text-ui-sm">
+        {notice.lines.map((line) => (
+          <p key={line} className="text-danger">
+            {line}
+          </p>
+        ))}
+        {notice.retry ? (
+          <button type="button" data-notice-retry="" className="rounded-sm border border-border px-2 py-0.5 text-ui-sm text-fg hover:bg-bg-hover" onClick={refresh}>
+            {NOTICE_COPY.retry}
+          </button>
+        ) : null}
+        {notice.detail !== '' ? (
+          <p data-notice-detail="" className="text-fg-muted break-all">
+            {notice.detail}
+          </p>
+        ) : null}
+      </div>
+      {notice.retry ? null : <RefreshButton refresh={refresh} />}
     </div>
   );
 }

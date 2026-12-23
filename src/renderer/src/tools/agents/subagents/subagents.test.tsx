@@ -376,7 +376,7 @@ describe('subagents lists', () => {
       ['Outer agent dispatching inner', 0, undefined, null], // the word cut (T167): a missing value is a blank
       ['Inner reads one.txt', 1, undefined, null],
     ]);
-    expect(screen.getByText('Status is known only while the session runs here')).toBeTruthy();
+    expect(screen.getByText('What each agent is doing is known only while this session runs')).toBeTruthy();
     expect(section('running')).toBeNull();
     expect(screen.queryByText(/Live activity/)).toBeNull();
   });
@@ -457,7 +457,7 @@ describe('subagents lists', () => {
     const runs = workflowRunsOf();
     await mount({ status: null, sidecars: sidecarsOf('pass2/workflow-disk', runs[0].runId), runs });
     expect(section('running') ?? section('done') ?? section('disk')).toBeNull();
-    expect(screen.getByText('No agents yet')).toBeTruthy(); // the word cut (N158): the tool is Agents
+    expect(screen.getByText('No agents to show')).toBeTruthy();
     const nodes = [...useTaskGraph.getState().entries.get(A)!.graph.tasks.values()].filter((n) => n.kind === 'agent');
     expect(nodes.map((n) => n.agent?.runId)).toEqual([runs[0].runId, runs[0].runId]);
   });
@@ -828,12 +828,12 @@ describe('drill-in', () => {
 
     it('reads the lists as not live here once a terminal drives the session, whatever engine status was kept', async () => {
       await mount({ events: [started('a1', 1, { description: 'Long survey' })] });
-      expect(screen.queryByText('Status is known only while the session runs here')).toBeNull();
+      expect(screen.queryByText('What each agent is doing is known only while this session runs')).toBeNull();
       act(() => {
         useSessions.setState((s) => ({ records: new Map(s.records).set(A, { ...s.records.get(A)!, holder: { kind: 'terminal', pid: 4242 } }) }));
         applyLaneAState(A, laneAState(A));
       });
-      expect(screen.getByText('Status is known only while the session runs here')).toBeTruthy();
+      expect(screen.getByText('What each agent is doing is known only while this session runs')).toBeTruthy();
     });
 
     // The word cut (T191, T203): the box's label is for screen readers only, and a told agent's line reads Sent.
@@ -926,7 +926,7 @@ describe('a terminal session this Mac drives, its statuses from its watch', () =
   const unknown = (agentId: string) => ({ agentId, meta: meta(agentId), status: 'unknown', evidence: 'none' });
   const body = (kind: 'snapshot' | 'subagents', subagents: unknown[]) =>
     act(() => bridge.event('laneA.plane', { appSessionId: bareOf(A), watch: 'w1', messages: [{ project: '', machine: 'm', session: 'eng-1', kind, sub: 'w1', n: kind === 'snapshot' ? 0 : 1, body: kind === 'snapshot' ? { streaming: [], usage: null, jobs: [], subagents } : { subagents, jobs: [], mcp: [] } }] }));
-  const SENTENCE = 'Status is known only while the session runs here';
+  const SENTENCE = 'What each agent is doing is known only while this session runs';
 
   beforeEach(() => {
     bridge = fakeClient({ 'laneA.watch': { watch: 'w1' }, 'laneA.unwatch': null });

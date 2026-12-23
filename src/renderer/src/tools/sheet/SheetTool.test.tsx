@@ -550,6 +550,23 @@ describe('the side sheet', () => {
     expect(screen.getByText('This sheet was written by a newer sminos.')).toBeTruthy();
   });
 
+  // The right sidebar's design (Binding 8): "No open questions" is said only of a sheet this window could have heard of
+  it('says why another machine’s session has no sheet here: the machine is away, sends none, or has not answered', () => {
+    const elsewhere = addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId;
+    const standing = () => document.querySelector('[data-standing]')?.getAttribute('data-standing');
+    const shownWith = (state: MachineState) => {
+      useMachines.getState().applyRoster([state]);
+      const { view } = mount(undefined, `sheet:${state.state}${state.capabilities?.length}`, elsewhere);
+      const kind = standing();
+      expect(screen.queryByText('No open questions')).toBeNull();
+      view.unmount();
+      return kind;
+    };
+    expect(shownWith({ ...studio([]), state: 'down' })).toBe('away');
+    expect(shownWith(studio(['rl2.feeds']))).toBe('not-offered');
+    expect(shownWith(studio(['rl2.sheet']))).toBe('reading');
+  });
+
   it('replaces Send with the reason when the door is known not to run', async () => {
     await listed(summary());
     mount();
@@ -715,13 +732,15 @@ describe('the side sheet of a session on another machine', () => {
     // up without the name, main's null for its session: no sheet, no Send, and a view answer after lands nowhere
     act(() => fake.event('sheet.changed', { session: ENGINE, summary: remoteSummary({ seq: 3 }) }, OTHER_MACHINE));
     act(() => forgetSheets(OTHER_MACHINE));
+    act(() => useMachines.getState().applyRoster([studio([])]));
     act(() => fake.event('sheet.changed', { session: ENGINE, summary: null }, OTHER_MACHINE));
     expect(cards()).toEqual([]);
     expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
-    expect(screen.getByText('No open questions')).toBeTruthy();
+    expect(document.querySelector('[data-standing="not-offered"]')?.textContent).toContain('MAWS on Studio does not send them');
     await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)], { cut: '0'.repeat(31) + '3' })));
     expect(cards()).toEqual([]);
     // serving again: listed and read afresh
+    act(() => useMachines.getState().applyRoster([studio(['rl2.sheet'])]));
     act(() => listSheets(OTHER_MACHINE));
     await act(() => fake.reply('sheet.list', { sessions: [remoteSummary({ seq: 4 })], door: NEUTRAL_DOOR }));
     await act(() => fake.reply('sheet.view', page(ENGINE, [openItem(NOTICES)], { cut: '0'.repeat(31) + '4' })));

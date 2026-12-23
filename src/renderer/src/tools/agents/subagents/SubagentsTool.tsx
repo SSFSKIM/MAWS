@@ -6,6 +6,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { AgentId, AppSessionId, TaskId, ToolUseId } from '@shared/graph/ids';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
+import { Standing } from '../../../ui/standing';
 import { AGENT_TOOL_IDS } from '../tool-ids';
 import { SUBAGENTS_COPY } from '../copy';
 import { SubagentsIcon } from '../marks';
@@ -152,7 +153,7 @@ function SubagentsBody({ state, ctx }: { state: SubagentsHandle; ctx: PanelToolC
   useEffect(() => state.follow(ctx.appSessionId), [state, ctx.appSessionId]);
   const { appSessionId } = ctx;
   if (appSessionId === null) {
-    return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{SUBAGENTS_COPY.noSession}</p>;
+    return <Standing state={{ kind: 'nothing', title: SUBAGENTS_COPY.noSession }} />;
   }
   const own = snapshot.appSessionId === appSessionId; // until the follow lands, another session's view state is not shown
   const view = own ? snapshot.view : LISTS;

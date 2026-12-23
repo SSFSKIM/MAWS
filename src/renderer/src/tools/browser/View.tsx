@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import { ipc } from '../../ipc/client';
+import { useRemoteLaneA } from '../../lane-a/remote-session';
 import { AgentBrowserNotice } from './agent/capability'; // P5 O5 M5
 import { Chrome } from './chrome/Chrome';
 import { useForwards } from './forward';
@@ -52,7 +53,9 @@ export function BrowserView({ appSessionId, surface, browserTabId, visible = tru
   const failure = refused !== null && refused.selected === selected ? refused : null;
   // P5 O17 M10: the agent's tabs on the session's machine
   const elsewhere = surface === 'panel' && isAddressElsewhere(appSessionId);
-  const remote = useRemoteBrowser(appSessionId, elsewhere && visible);
+  // MAWS gives a session a terminal runs no browser, so there is no view of one to ask for: the person's own tabs alone
+  const terminal = useRemoteLaneA(appSessionId);
+  const remote = useRemoteBrowser(appSessionId, elsewhere && visible && !terminal);
   const client = remote?.client ?? null;
   const machine = useMachineName(appSessionId);
   const [choice, setChoice] = useState<boolean | null>(null); // the person's: the agent's browser, their own tabs, or not chosen yet

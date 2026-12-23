@@ -110,7 +110,7 @@ test('a release reads idle and marked, offers resume on Send; over budget with n
     await openSurface(page, 'Session info');
     const info = page.locator(`[data-session-info="${await addressed(page, RELEASED)}"]`);
     await unfoldInfoGroup(info, 'Engine'); // the word cut: the Engine group starts folded
-    await expect(dd(info, 'Memory budget')).toHaveText('2.6 GB of 2 GB · 3 sessions');
+    await expect(dd(info, 'Memory budget')).toHaveText('2.6 GB of 2 GB · 3 sessions · counts the sessions MAWS runs on this Mac');
     await expect(dd(info, 'Process')).toHaveText(new RegExp(`^Released at ${CLOCK} to stay under 2 GB$`));
     await expect(page.getByText(/no session record/)).toHaveCount(0); // board 951: the keystroke's refusal, long answered by now, is not shown
     await shoot(page, testInfo, 'session-info');

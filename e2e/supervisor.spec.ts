@@ -432,7 +432,7 @@ test('(b) G2: a kept session streams on while the app is closed; the relaunch re
     expect(budget.blocked.length + budget.settling + budget.candidates, 'engine.budget counts the kept session').toBe(1);
     await openSurface(second.page, 'Session info');
     const budgetRow = dd(await unfoldInfoGroup(second.page.locator(`[data-session-info="${await addressed(second.page, id)}"]`), 'Engine'), 'Memory budget'); // the word cut: Engine starts folded
-    await expect(budgetRow, 'Session info reads the budget the renderer holds').toHaveText(/ · 1 session$/);
+    await expect(budgetRow, 'Session info reads the budget the renderer holds').toHaveText(/ · 1 session · /);
     log.push(`engine.budget after the relaunch: ${JSON.stringify(budget)}; Session info's Memory budget "${await budgetRow.textContent()}"`);
 
     // answered, rows keep arriving

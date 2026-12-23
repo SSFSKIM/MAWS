@@ -51,8 +51,10 @@ export const FRAME = {
   lastValue: 'last reading shown',
   close: (title: string) => `Close ${title}`,
   // P2-A start (2026-10-09; the execution document §5.6, §10 Q5): a session with a record and no ready process
-  loadNow: 'Load now',
-  refresh: 'Refresh',
+  // the press starts the session's engine, and says so (the right sidebar's design, 2026-12-23)
+  loadNow: 'Start the session to read this',
+  refresh: 'Start the session to refresh this',
+  startNote: 'Claude starts for this session. No message is sent.',
   starting: STARTING_SESSION,
   // P2-A end
 };
@@ -531,7 +533,6 @@ export const LIBRARY = {
   // the loaded line
   loadedCount: (n: number) => `${n} plugin${n === 1 ? '' : 's'} loaded in this session`,
   problems: (n: number) => `${n} problem${n === 1 ? '' : 's'}`,
-  refresh: 'Refresh',
   missingDirectory: (directory: string) => `Directory not found: ${directory}`, // A's words for the state
   builtIntoClaudeCode: 'Built into Claude Code',
   loadedFromFolder: 'Loaded from a folder',

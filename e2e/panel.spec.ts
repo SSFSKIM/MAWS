@@ -810,7 +810,7 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
     await expect(running).toContainText('pnpm dev');
     await panel.call('switchSession', 'B');
     await openSurface(panel.page, 'Background');
-    await expect(surface(panel.page, 'background')).toContainText('Shells and monitors are known only while the session runs here');
+    await expect(surface(panel.page, 'background')).toContainText('Commands and monitors are known only while this session runs');
     // Unknown while offline is not zero: nothing is claimed running for this disk-only session.
     await expect(surface(panel.page, 'background').locator('[data-section="running"]')).toHaveCount(0);
     await expect(surface(panel.page, 'background')).not.toContainText('pnpm dev');
@@ -1001,7 +1001,7 @@ test.describe('the #panel harness: strip, summary, R7 and themes', () => {
             async () => {
               await panel.call('switchSession', 'B');
               await panel.call('selectTab', 'topology:placeholder'); // Restored unavailable tools have no registered icon.
-              await expect(panel.region.getByRole('tabpanel')).toHaveText('topology is not available'); // C8b
+              await expect(panel.region.getByRole('tabpanel')).toContainText('topology is not available'); // C8b
             },
           ],
         ];

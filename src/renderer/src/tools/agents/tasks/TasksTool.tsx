@@ -8,10 +8,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { Mark } from '../../../ui/Mark';
+import { useSessionStanding } from '../../../panel/session-standing';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
-import { ChecklistBody, useChecklist } from '../checklist/TaskChecklist';
+import { Standing, type StandingState } from '../../../ui/standing';
+import { ChecklistBody, useChecklist, type Checklist } from '../checklist/TaskChecklist';
 import { BareCount } from '../../../ui/count';
-import { TASKS_COPY } from '../copy';
+import { BACKGROUND_COPY, TASKS_COPY } from '../copy';
 import { AGENT_TOOL_IDS } from '../tool-ids';
 
 // `appSessionId`: the session the target belongs to, so a pinned tab still on another session follows it before
@@ -96,20 +98,35 @@ function TasksBody({ state, ctx }: { state: TasksHandle; ctx: PanelToolContext }
   useEffect(() => state.follow(ctx.appSessionId)); // every render: it also settles a carried target (see `carry`)
   const { appSessionId } = ctx;
   if (appSessionId === null) {
-    return (
-      <p data-tool="tasks" className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">
-        {TASKS_COPY.noSession}
-      </p>
-    );
+    return <Why state={{ kind: 'nothing', title: TASKS_COPY.standing.open }} />;
   }
   // Until the follow lands, another session's selection, fold and scroll are not shown over this one.
   const own = snapshot.appSessionId === appSessionId;
   return <TaskList key={appSessionId} handle={state} snapshot={snapshot} own={own} ctx={ctx} />;
 }
 
+const Why = ({ state }: { state: StandingState }) => (
+  <div data-tool="tasks" className="h-full">
+    <Standing state={state} />
+  </div>
+);
+
+// Why there is no list to draw; null while there is one. A list is named by the live engine or by the session's record:
+// with neither, the session's own standing says which it is, so a list that may exist on another machine is never said to
+// be none.
+function useNoTasks(checklist: Checklist, ctx: PanelToolContext): StandingState | null {
+  const standing = useSessionStanding(ctx.appSessionId, ctx.session, TASKS_COPY.standing);
+  const { answer, list, error, retry } = checklist;
+  if (answer.listId === null) return (ctx.status === null && ctx.session === null ? standing : null) ?? { kind: 'nothing', title: BACKGROUND_COPY.tasksNoListId };
+  if (error !== null) return { kind: 'failed', title: TASKS_COPY.failed, reason: error.message, retry };
+  if (list === null) return { kind: 'reading', what: TASKS_COPY.reading, retry };
+  return list.total === 0 ? { kind: 'nothing', title: BACKGROUND_COPY.noTaskLists } : null;
+}
+
 function TaskList({ handle, snapshot, own, ctx }: { handle: TasksHandle; snapshot: TasksState; own: boolean; ctx: PanelToolContext }) {
   const checklist = useChecklist(ctx.status, ctx.session);
   const { list } = checklist;
+  const none = useNoTasks(checklist, ctx);
   const selected = own ? snapshot.selected : null;
   const showCompleted = own && snapshot.showCompleted;
 
@@ -132,6 +149,7 @@ function TaskList({ handle, snapshot, own, ctx }: { handle: TasksHandle; snapsho
 
   // the word cut (T232): `3/7`, its meaning its accessible name and tooltip; the word cut (T230): no session list label
   const progress = list !== null && list.total > 0 ? list : null;
+  if (none !== null) return <Why state={none} />;
   return (
     <div ref={scroller} data-tool="tasks" onScroll={(e) => handle.setScrollTop(e.currentTarget.scrollTop)} className="flex h-full min-h-0 flex-col overflow-auto py-2">
       {progress !== null && (
