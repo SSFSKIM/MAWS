@@ -8,7 +8,8 @@
 // - `waiting_task_ids` beside the tasks of a `background_tasks_changed` (2.1.346 on), which replaces what the last one
 //   said: a listing with none has no agent waiting.
 // - `waiting_on_agents` on the `task_notification` of an agent that waits for ones it started. Nothing says that this is
-//   over but the agent's next start or end, so it counts only while another agent is alive.
+//   over but the agent's next start or end, so it counts only while another agent is alive: one that runs, or one that
+//   waits by one of the other two. Agents that wait only on agents hold nobody, so two of them cannot hold each other.
 // - For an engine that never sent the first: a command or a monitor is still listed as started by an agent that
 //   completed. An agent still listed so says nothing: its starter may be over, and is told nothing of it.
 // An agent that failed or was stopped waits on nothing, whatever a listing said before.
@@ -71,7 +72,7 @@ export class WaitingAgents {
     if (!this.says) {
       for (const t of running) if (!agent(t) && !t.ambient && t.parentTaskId !== undefined && this.completed.has(t.parentTaskId)) waits.add(t.parentTaskId);
     }
-    if (this.onAgents.size > 0 && running.some(agent)) for (const id of this.onAgents) waits.add(id);
+    if (this.onAgents.size > 0 && (waits.size > 0 || running.some(agent))) for (const id of this.onAgents) waits.add(id);
     return [...waits].filter((id) => !listed.has(id)).map((id) => ({ taskId: id as TaskId, taskType: AGENT, description: '', ambient: false, ...this.known.get(id), waiting: true as const }));
   }
 }

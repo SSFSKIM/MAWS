@@ -22,11 +22,12 @@
 //   or none, for what its transcript alone says: whether a turn is open there, and which of its commands still run. That
 //   is each one the engine says waits, and each one not known to have ended which the bridge says does not run: open
 //   while it runs or waits, and, once its loop has stopped with nothing under it, read again when its listing entry
-//   changes. Until its first read lands the agent is not called over.
+//   changes. Until its first read lands the agent is not called over. Once the session was idle and works again, one
+//   that has stopped stays open too: a turn of its own is what brings it back, and nothing else may say so.
 import type { SubagentEntry } from '@shared/ipc/schema/fs';
 import type { AgentMeta, DerivedAgent, LaneAAgent } from '@shared/lane-a/agents';
 import type { BridgeAgents } from './agents';
-import { derive, settled, type Ledger } from './jobs';
+import { derive, later, settled, type Ledger } from './jobs';
 import { NO_SUBAGENTS, type SubagentsBody } from './reshape';
 import { TranscriptJobs } from './transcript-jobs';
 
@@ -36,6 +37,7 @@ export interface FollowDeps {
   bridge: BridgeAgents; // the state stream's, held by the driver
   origin(): string | null; // the holder whose bridge child those agents are, as the driver probed it
   idle?(): boolean; // the engine's own record of the session says that nothing runs in it
+  idleAt?(): string | null; // since when it says so, or last did
   listing?(): Promise<SubagentEntry[]>; // `fs.subagents`; a rejection is a failed read
   pollMs: number;
   backoff(): { next(): number }; // a fresh backoff for a run of failed listings
@@ -248,14 +250,16 @@ export class SessionFollow {
   // follower from the entries.
   private update(evaluate: boolean): void {
     if (this.stopped) return;
+    const idleAt = this.deps.idleAt?.() ?? null;
     const inputs = JSON.stringify([
       this.main.version,
-      [...this.parents.values()].map((p) => [p.id, p.readable, p.held ? p.jobs.version : null, p.held && p.jobs.ledger.atRest]),
+      [...this.parents.values()].map((p) => [p.id, p.readable, p.held ? p.jobs.version : null, p.held && p.jobs.ledger.atRest, p.held && later(p.jobs.ledger.turnedAt, idleAt)]),
       this.deps.bridge.version,
       this.deps.origin(),
       this.listingVersion,
       this.running,
       this.deps.idle?.() === true,
+      idleAt,
     ]);
     if (inputs !== this.inputs) {
       this.inputs = inputs;
@@ -269,7 +273,7 @@ export class SessionFollow {
     const parents = new Map<string, Ledger | null>();
     for (const p of this.parents.values()) parents.set(p.id, p.held ? p.jobs.ledger : null);
     const unread = new Set([...this.listed.keys()].filter((id) => (this.parents.get(id)?.readable ?? null) === null));
-    const { subagents, jobs } = derive(this.main.ledger, { metas: this.metas, bridge: this.deps.bridge.list(), parents, sessionRunning: this.running, unread, idle: this.deps.idle?.() === true });
+    const { subagents, jobs } = derive(this.main.ledger, { metas: this.metas, bridge: this.deps.bridge.list(), parents, sessionRunning: this.running, unread, idle: this.deps.idle?.() === true, idleAt: this.deps.idleAt?.() ?? null });
     this.entries = new Map(subagents.map((e) => [e.agentId, e]));
     const origin = this.deps.origin();
     this.current = { subagents: subagents.map((e) => this.withStart(e, parents)), jobs, ...(origin !== null && { origin }) };
@@ -299,6 +303,7 @@ export class SessionFollow {
     const own = [...this.entries.values()].filter((e) => this.listed.has(e.agentId) && mayWait(e, bridge.get(e.agentId)));
     for (const e of own) if (!under.has(e.agentId)) under.set(e.agentId, []);
     const followed = new Set(own.map((e) => e.agentId));
+    const since = this.deps.idle?.() !== true && (this.deps.idleAt?.() ?? null) !== null; // it works again after an idleness
     for (const p of this.parents.values()) {
       if (under.has(p.id)) continue;
       if (p.reading) {
@@ -323,7 +328,7 @@ export class SessionFollow {
       p.again = false;
       p.children = new Set(ids); // one that left and comes back is named again
       const self = followed.has(id) ? this.entries.get(id)! : null;
-      const open = self?.status === 'running' || nested.some((n) => n.status === 'running' || (ENDED.includes(n.status) && !settled(n, this.entries)));
+      const open = self?.status === 'running' || (self !== null && since) || nested.some((n) => n.status === 'running' || (ENDED.includes(n.status) && !settled(n, this.entries)));
       const entry = this.entries.get(id);
       const done = !open && entry !== undefined && settled(entry, this.entries);
       if (p.readable === null || named.length > 0) {

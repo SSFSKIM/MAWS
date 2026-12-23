@@ -275,6 +275,24 @@ describe('SessionStatusTracker: an agent that waits on work of its own', () => {
     expect(feed(...completes('a2'), listing([]))).toEqual([]); // nothing left that could start it again
   });
 
+  it('waits on an agent that waits in its turn, until that one is over', () => {
+    const own = { ...SHELL, parent_task_id: 'a2' }; // the command of the nested agent
+    const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]), ...completes('a1', { waiting_on_agents: true }), listing([NESTED]), started(own), listing([NESTED, own]));
+    expect(feed(...completes('a2'), listing([own], ['a2']))).toEqual(['b1', 'a2 waits', 'a1 waits']);
+    expect(feed(...completes('b1'), listing([], ['a2']))).toEqual(['a2 waits', 'a1 waits']);
+    expect(feed(started(NESTED), listing([NESTED]))).toEqual(['a2', 'a1 waits']);
+    expect(feed(...completes('a2'), listing([]))).toEqual([]);
+    expect(feed(started(AGENT), listing([AGENT]))).toEqual(['a1']);
+  });
+
+  it('does not hold two agents that wait only on each other, and lets go of one whose agent is killed', () => {
+    const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]), ...completes('a1', { waiting_on_agents: true }), listing([NESTED]));
+    expect(feed(...completes('a2', { waiting_on_agents: true }), listing([]))).toEqual([]);
+    const other = tracker(...launched, started(NESTED), listing([AGENT, NESTED]), ...completes('a1', { waiting_on_agents: true }), ...completes('a2'), listing([], ['a2']));
+    expect(other.feed()).toEqual(['a2 waits', 'a1 waits']);
+    expect(other.feed(updated('a2', 'killed'))).toEqual([]);
+  });
+
   it('takes a plain end for an end, whatever agent of its goes on', () => {
     const { feed } = tracker(...launched, started(NESTED), listing([AGENT, NESTED]));
     expect(feed(...completes('a1'), listing([NESTED]))).toEqual(['a2']);
