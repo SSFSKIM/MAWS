@@ -389,6 +389,8 @@ describe('session info of a session with no live process', () => {
     unfold();
     expect(['Version', 'Main', 'Effort', 'Cost'].map(valueOf)).toEqual(['2.1.357', 'Opus 5.6', 'High', '$4.50']);
     expect(tipOf('Version')).toBe(`Last observed ${REL.ago(3, 'hour')}`);
+    expect(notKnown()?.dataset.infoUnknown).toBe('neverRun'); // what a transcript can say and this one does not
+    expect(notKnown()?.textContent).toMatch(/: output style\.$/);
     expect(screen.queryAllByText('—')).toEqual([]);
     expect(screen.queryByText('Process tree', { selector: 'dt' })).toBeNull();
   });

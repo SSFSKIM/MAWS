@@ -110,7 +110,11 @@ test.describe('sessions available on demand (P2-A)', () => {
     const { maws, page, appId } = await launchWith(SKILLS_SESSION, (journal) => journal.read({ subtype: 'get_skills_dialog' }, { skills: [SKILL] }), pace);
     await open(page, appId);
     const info = await sessionInfo(page);
-    await expect(info.locator('[data-info-unknown="neverRun"]')).toContainText('model'); // a fact not observed yet: one line names them all
+    // the model is its transcript's, with when it was written; one line names what the transcript does not tell
+    await expect(valueOf(info, 'Main').locator('[tabindex="0"]')).toHaveAccessibleDescription(/ · Last observed /);
+    const unknown = info.locator('[data-info-unknown="neverRun"]');
+    await expect(unknown).toContainText('effort');
+    await expect(unknown).not.toContainText('model');
     await expect(info.getByRole('button', { name: 'Start the session to refresh this' })).toBeVisible();
     expect(existsSync(journalDir(maws, appId)), 'nothing launched on open').toBe(false);
 

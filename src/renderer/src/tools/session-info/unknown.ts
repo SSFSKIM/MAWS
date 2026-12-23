@@ -23,7 +23,7 @@ export function whyUnknown({ record, live, driven, observed }: Facts): UnknownWh
   if (record.holder.kind === 'background_job') return 'job';
   if (live) return 'waiting';
   if (observed.failed) return 'failed';
-  return observed.facts === null ? 'neverRun' : 'resting';
+  return observed.facts === null || observed.facts.launches.length === 0 ? 'neverRun' : 'resting'; // no launch: its transcript's facts alone
 }
 
 const nameOf = (row: InfoRow): string => INFO.unknownNames[row.label] ?? `${row.label.charAt(0).toLowerCase()}${row.label.slice(1)}`;
