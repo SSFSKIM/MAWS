@@ -3,7 +3,7 @@
 // reader that queues a board store's reads. The local page's
 // store (apps/sheet-page/src/board/store.ts; B2's §12, P21) and the app's (src/renderer/src/stores/task-board.ts; B3's
 // §18, Q5) each held a copy of both; each now calls these and keeps its own exports.
-import { readTakesFiles, readTakesLinks, setTakesDismiss, setTakesReopen, showsLater, type BoardRead, type BoardTask, type TaskRead } from './model';
+import { readNamesDeferral, readTakesFiles, readTakesLinks, setTakesDismiss, setTakesReopen, showsLater, type BoardRead, type BoardTask, type TaskRead } from './model';
 
 // What a store knows of an applied read: when it was started, in one order that only grows and that every kind of read
 // shares (never the order answers arrive in, which a held request can reverse), and the generation of the connection it
@@ -38,12 +38,12 @@ export interface CardReads {
  * Board's B9, N17): that same read's `set` is 11 or more and its service said it reads linked copies, and it is of the
  * open connection's generation, so a card kept across a reconnection to a daemon that knows no linked read offers none.
  */
-export function cardOf(reads: CardReads, id: string): { task: BoardTask; seq: number; current: boolean; set?: number; files?: true; links?: true } | null {
-  const drawn: { seq: number; task: BoardTask | undefined; mark: ReadMark | null; acts: boolean; set: number | undefined; files: boolean; links: boolean }[] = [];
-  if (reads.board?.ok) drawn.push({ seq: reads.board.board.seq, task: reads.board.board.tasks.find((task) => task.id === id), mark: reads.marks.board, acts: true, set: reads.board.board.set, files: readTakesFiles(reads.board.board.set, reads.board.files), links: readTakesLinks(reads.board.board.set, reads.board.links) });
+export function cardOf(reads: CardReads, id: string): { task: BoardTask; seq: number; current: boolean; set?: number; files?: true; links?: true; namesDeferral?: true } | null {
+  const drawn: { seq: number; task: BoardTask | undefined; mark: ReadMark | null; acts: boolean; set: number | undefined; files: boolean; links: boolean; names: boolean }[] = [];
+  if (reads.board?.ok) drawn.push({ seq: reads.board.board.seq, task: reads.board.board.tasks.find((task) => task.id === id), mark: reads.marks.board, acts: true, set: reads.board.board.set, files: readTakesFiles(reads.board.board.set, reads.board.files), links: readTakesLinks(reads.board.board.set, reads.board.links), names: readNamesDeferral(reads.board.board.set, reads.board.namesDeferral) });
   const own = reads.tasks[id];
-  if (own?.ok && own.task !== null) drawn.push({ seq: own.seq, task: own.task, mark: reads.marks.tasks[id] ?? null, acts: true, set: own.set, files: readTakesFiles(own.set, own.files), links: readTakesLinks(own.set, own.links) });
-  if (reads.closed?.ok) drawn.push({ seq: reads.closed.board.seq, task: reads.closed.board.tasks.find((task) => task.id === id), mark: reads.marks.closed, acts: false, set: reads.closed.board.set, files: readTakesFiles(reads.closed.board.set, reads.closed.files), links: readTakesLinks(reads.closed.board.set, reads.closed.links) });
+  if (own?.ok && own.task !== null) drawn.push({ seq: own.seq, task: own.task, mark: reads.marks.tasks[id] ?? null, acts: true, set: own.set, files: readTakesFiles(own.set, own.files), links: readTakesLinks(own.set, own.links), names: readNamesDeferral(own.set, own.namesDeferral) });
+  if (reads.closed?.ok) drawn.push({ seq: reads.closed.board.seq, task: reads.closed.board.tasks.find((task) => task.id === id), mark: reads.marks.closed, acts: false, set: reads.closed.board.set, files: readTakesFiles(reads.closed.board.set, reads.closed.files), links: readTakesLinks(reads.closed.board.set, reads.closed.links), names: false });
   let best: (typeof drawn)[number] | null = null;
   for (const read of drawn) {
     if (read.task === undefined) continue;
@@ -51,7 +51,7 @@ export function cardOf(reads: CardReads, id: string): { task: BoardTask; seq: nu
   }
   if (best === null) return null;
   const fresh = reads.live !== null && best.mark?.fresh === reads.live;
-  return { task: best.task!, seq: best.seq, current: best.acts && fresh, ...(best.set !== undefined && { set: best.set }), ...(best.files && fresh && { files: true as const }), ...(best.links && fresh && { links: true as const }) };
+  return { task: best.task!, seq: best.seq, current: best.acts && fresh, ...(best.set !== undefined && { set: best.set }), ...(best.files && fresh && { files: true as const }), ...(best.links && fresh && { links: true as const }), ...(best.names && fresh && { namesDeferral: true as const }) };
 }
 
 /**
@@ -103,9 +103,9 @@ export function takesDismissOf(reads: Pick<CardReads, 'live' | 'board' | 'marks'
 export function chosenOf(
   reads: CardReads & { taskTrouble: Readonly<Record<string, ReadTrouble>> },
   id: string,
-): { task: BoardTask; seq: number; set?: number; files?: true; links?: true } | 'none' | Extract<TaskRead, { ok: false }> | { trouble: ReadTrouble } | null {
+): { task: BoardTask; seq: number; set?: number; files?: true; links?: true; namesDeferral?: true } | 'none' | Extract<TaskRead, { ok: false }> | { trouble: ReadTrouble } | null {
   const card = cardOf(reads, id);
-  if (card !== null) return { task: card.task, seq: card.seq, ...(card.set !== undefined && { set: card.set }), ...(card.files && { files: true as const }), ...(card.links && { links: true as const }) };
+  if (card !== null) return { task: card.task, seq: card.seq, ...(card.set !== undefined && { set: card.set }), ...(card.files && { files: true as const }), ...(card.links && { links: true as const }), ...(card.namesDeferral && { namesDeferral: true as const }) };
   const trouble = reads.taskTrouble[id];
   if (trouble !== undefined) return { trouble };
   const own = reads.tasks[id];

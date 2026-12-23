@@ -15,13 +15,18 @@
 // a lost session at the lookup) leaves the outcome unknown too, never refused: a press told as not sent is one the owner
 // presses again, as another press.
 //
+// A task's press is read, before it is signed, as its machine will read it (`readPressLine`): one the machine would refuse
+// whatever became of the task, a deferral that does not name the one its card showed among them, is never sent (H8's
+// section 4).
+//
 // A file is uploaded before the press that names it (H1 as it landed, 1).
 //
 // A component's host is handed `press` and `again` (M7a; H7's Z7): `press` answers `Pressed`, the three ends of
 // `pressAct` (taken, unknown, refused) as the components read them, and never rejects; `again` sends a press of unknown
 // arrival again by its kept retry. Each press settled is told to the copy with its lines (`noteSent`).
 import type { Pressed } from '@shared/store-host/host';
-import { signPress, STORE_CLOCK_MS, type CertifiedKey, type Hex64, type MemberId, type PressFate, type PressLine, type SigningKey, type UnsignedPress } from 'org-protocol';
+import { signPress, STORE_CLOCK_MS, STORE_KINDS, type CertifiedKey, type Hex64, type MemberId, type PressFate, type PressLine, type SigningKey, type UnsignedPress } from 'org-protocol';
+import { readPressLine } from '@shared/task-store/acts';
 import { AccessEnded, StoreRefused, StoreUnreachable, type StoreClient } from './client';
 import type { LiveCopy } from './copy';
 
@@ -71,6 +76,8 @@ export type Pressing = {
 
 /** A press asked of a session that has ended: nothing was sent. */
 const SIGNED_OUT = 'Signed out: nothing was sent.';
+/** A task's line its machine would not read as a press: a fault of the surface that made it, told as not sent. */
+const NOT_A_PRESS = 'The act does not say what it was pressed on: nothing was sent.';
 
 /** What a refusal says, in the hub's words where it gave some. */
 export function refusalWords(error: unknown): string {
@@ -106,6 +113,7 @@ export function pressing(deps: PressDeps): Pressing {
 
   const acts: Pressing = {
     async pressAct(act) {
+      if (act.kind === STORE_KINDS.task && readPressLine(act) === null) throw new Error(NOT_A_PRESS);
       const unsigned: UnsignedPress = {
         v: 1,
         key: crypto.randomUUID(),

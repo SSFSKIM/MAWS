@@ -434,9 +434,9 @@ describe('the board’s service for the waker (B3’s §20)', { timeout: 30_000 
 
   it('carries `wakesMaws` on a board read where the spine gives the waker’s answer, and none where it gives none', async () => {
     const at = (wakes: TaskBoardServiceDeps['wakes']) => service(shellStandIn(`echo '${EMPTY_BOARD}'`), { wakes }).board.board();
-    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, links: true, wakesMaws: true });
-    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, links: true, wakesMaws: false });
-    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, links: true });
+    expect(await at(() => true)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, links: true, namesDeferral: true, wakesMaws: true });
+    expect(await at(() => false)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, links: true, namesDeferral: true, wakesMaws: false });
+    expect(await at(() => null)).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] }, files: true, defers: true, dismisses: true, links: true, namesDeferral: true });
   });
 });
 
@@ -874,6 +874,27 @@ describe('the board’s service and deferrals', { timeout: 30_000 }, () => {
     expect(await service(printing(past)).board.act([deferText.replace('2099-12-10', '2020-01-01')])).toEqual({ ok: true, verdicts: [], deferred: [past] });
   });
 
+  // The hosted store's H8 (T7; docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 4)
+  it('hands on a defer and an undefer that name the deferral shown, an undefer’s `stale` in `undeferStale` and a defer’s in `deferred`', async () => {
+    for (const [name, list] of [['defer-over-the-one-named', 'deferred'], ['defer-over-another-deferral', 'deferred'], ['undefer-named-twice', 'deferred'], ['undefer-none-shown', 'deferred'], ['undefer-another-deferral', 'undeferStale'], ['undefer-deferral-gone', 'undeferStale']] as const) {
+      const { home, board } = service(FAKE_SMINOS_BOARD);
+      seedStore(home, name);
+      stageStep(home, name);
+      expect(await board.act([lineOf(name)]), name).toEqual({ ok: true, verdicts: [], [list]: [JSON.parse(boardStep(name).stdout)] });
+      expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8'), name).toBe(storeOf(name, 'after'));
+    }
+    const stale = { v: 1, key: DEFER, act: 'undefer', verdict: 'stale', task: 't3', revision: 1, state: 'open' };
+    expect(await service(printing(stale)).board.act([deferText]), 'an undefer’s verdict on a defer’s line').toMatchObject({ ok: false, why: 'failed' });
+  });
+
+  it('refuses a line that says when it was pressed, which is no surface’s to say, and runs nothing', async () => {
+    const { home, board } = service(FAKE_SMINOS_BOARD);
+    seedStore(home, 'press-done');
+    stageStep(home, 'press-done');
+    expect(await board.act([lineOf('press-done')])).toMatchObject({ ok: false, why: 'refused' });
+    expect(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')).toBe(storeOf('press-done', 'before'));
+  });
+
   it('with the stand-in playing a sminos of version 7, a defer and an undefer are each refused whole and the store’s bytes do not move', async () => {
     for (const name of ['defer-to-a-day', 'undefer']) {
       const { home, board } = service(FAKE_SMINOS_BOARD, { shell: knob('set', '7') });
@@ -899,14 +920,14 @@ describe('the board’s service and deferrals', { timeout: 30_000 }, () => {
     seedStore(home, 'list-deferrals'); // t1's day has come, t2's stands, t3's an older door left on a task it closed and the human reopened
     const read = await board.board();
     if (!read.ok) throw new Error(JSON.stringify(read));
-    expect(read.board.set).toBe(11); // the stand-in plays the pin's version, which keeps version 8's deferrals
+    expect(read.board.set).toBe(12); // the stand-in plays the pin's version, which keeps version 8's deferrals
     expect(read.board.tasks.map((task) => [task.id, task.deferred?.until ?? null, task.outcomes.map((outcome) => outcome.deferred)])).toEqual([
       ['t1', null, [{ until: '2026-11-20' }]],
       ['t2', '2099-12-10', [{ until: '2099-12-10' }]],
       ['t3', null, [{ until: '2099-12-10' }, null]],
     ]);
     const one = await board.task('t2');
-    expect(one.ok && one.task !== null && [one.set, one.task.deferred?.text]).toEqual([11, 'after the release']);
+    expect(one.ok && one.task !== null && [one.set, one.task.deferred?.text]).toEqual([12, 'after the release']);
   });
 
   it('drops every `deferred` of a reader older than the set’s version 8, on each task and each outcome, which it hands on unjudged (L14)', async () => {
@@ -1049,7 +1070,7 @@ describe('the board’s service and dismissals', { timeout: 30_000 }, () => {
     seedStore(home, 'list-closings');
     const closed = await board.closed();
     if (!closed.ok) throw new Error(JSON.stringify(closed));
-    expect(closed.board.set).toBe(11); // the stand-in plays the pin's version, which keeps version 9's closers
+    expect(closed.board.set).toBe(12); // the stand-in plays the pin's version, which keeps version 9's closers
     expect(closed.board.tasks.map((task) => [task.id, task.closed?.by?.session ?? null, task.closed?.dismissed ?? false, task.outcomes.map((outcome) => outcome.by?.session ?? null), task.closings?.map((entry) => ('by' in entry ? entry.by.session : 'dismissed'))])).toEqual([
       ['t1', A2, false, [A2], []],
       ['t2', null, true, [], [A1, 'dismissed']],
@@ -1124,7 +1145,7 @@ describe('the board’s service and linked copies', { timeout: 30_000 }, () => {
     seedStore(home, 'show-links');
     const read = await board.board();
     if (!read.ok) throw new Error(JSON.stringify(read));
-    expect(read).toMatchObject({ links: true, board: { set: 11 } });
+    expect(read).toMatchObject({ links: true, board: { set: 12 } });
     const stored = JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, { links: unknown[]; comments: { links?: unknown[] }[] }> };
     expect([read.board.tasks[0]!.links, read.board.tasks[0]!.comments.map((comment) => comment.links)]).toEqual([stored.tasks.t1!.links, stored.tasks.t1!.comments.map((comment) => comment.links)]);
     for (const answer of [await board.closed(), await board.task('t1')]) expect(answer).toMatchObject({ ok: true, links: true });
