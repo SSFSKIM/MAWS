@@ -61,6 +61,8 @@ export class Story {
   private clock: number;
   private minted = 0;
   private begun = false;
+  private asked = 0; // when the turn began
+  private last = ''; // the last words said in it
   private readonly running = new Map<string, Frame>(); // the background tasks the engine lists
   private readonly waiting = new Set<string>();
 
@@ -113,6 +115,7 @@ export class Story {
     const uuid = this.id();
     this.host({ type: 'user', uuid, message: { role: 'user', content: '(sent by the scene)' }, parent_tool_use_id: null, origin: { kind: 'human' } });
     this.engine({ type: 'command_lifecycle', command_uuid: uuid, state: 'started' });
+    this.asked = this.clock;
     if (!this.begun) {
       this.begun = true;
       this.engine({ ...frameOf(`${FIXTURES}/pass2/auto-routed.jsonl`, 9), cwd: this.cwd, session_id: this.session, model: 'claude-opus-5-5', permissionMode: 'default', uuid: this.id(), memory_paths: {}, messaging_socket_path: '' });
@@ -120,7 +123,7 @@ export class Story {
     return uuid;
   }
   end(prompt: string, percent: number): void {
-    this.engine({ ...frameOf(`${FIXTURES}/pass2/bash-context-echoed.jsonl`, 30), session_id: this.session, uuid: this.id(), timestamp: new Date(this.clock).toISOString(), user_message_uuid: prompt, user_message_uuids: [prompt] });
+    this.engine({ ...frameOf(`${FIXTURES}/pass2/bash-context-echoed.jsonl`, 30), session_id: this.session, uuid: this.id(), timestamp: new Date(this.clock).toISOString(), user_message_uuid: prompt, user_message_uuids: [prompt], result: this.last, duration_ms: this.clock - this.asked });
     this.engine({ type: 'command_lifecycle', command_uuid: prompt, state: 'completed' });
     this.context(percent);
   }
@@ -132,6 +135,7 @@ export class Story {
     });
   }
   say(text: string): void {
+    this.last = text;
     this.assistant({ type: 'text', text }, null);
   }
   /** A call that has not answered; `parent`, the call of the agent that makes it. */
@@ -260,8 +264,7 @@ export function working(session: string, { cwd, output }: Places, now?: number):
   story.ago(24 * MIN);
   const second = story.prompt();
   story.published(212);
-  const watch = story.background('bimport01', 'npm test --watch', output('bimport01'));
-  void watch;
+  story.background('bimport01', 'npm test --watch', output('bimport01'));
   const dates = story.agent('a00000000000000f1', 'Research date handling');
   story.ago(21 * MIN);
   const lint = story.background('blint0001', 'npm run lint', output('blint0001'));
