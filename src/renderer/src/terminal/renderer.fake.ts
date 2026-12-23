@@ -11,6 +11,8 @@ export class FakeRenderer implements TerminalRenderer {
   acceleration: Acceleration = 'dom';
   /** Everything written, in order, as text. */
   readonly writes: string[] = [];
+  /** The writes of `writes` that were a replay: the renderer answers no query in them. */
+  readonly replayed: string[] = [];
   /** Parse callbacks not yet run when `autoParse` is off. */
   readonly unparsed: (() => void)[] = [];
   autoParse = true;
@@ -40,8 +42,10 @@ export class FakeRenderer implements TerminalRenderer {
     this.font = options.font;
   }
 
-  write(data: Uint8Array | string, onParsed: () => void): void {
-    this.writes.push(typeof data === 'string' ? data : decoder.decode(data));
+  write(data: Uint8Array | string, onParsed: () => void, replayed = false): void {
+    const text = typeof data === 'string' ? data : decoder.decode(data);
+    this.writes.push(text);
+    if (replayed) this.replayed.push(text);
     if (this.autoParse) onParsed();
     else this.unparsed.push(onParsed);
   }
