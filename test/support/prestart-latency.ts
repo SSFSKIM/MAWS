@@ -26,7 +26,7 @@ export interface PrestartRun {
   pair: number;
   keyToSendMs: number; // the page's first keydown to its Send press
   sendToPaintMs: number | null; // the Send press to the first assistant row's frame; null when none was painted
-  // the session engines the stub counted, on either side of the Send press by the wall clock; null where nothing counts them
+  // the session engines the stub counted, on either side of the Send press by the wall clock; null when the run failed first
   starts: { beforeSend: number; afterSend: number } | null;
   adopted: boolean; // the session's journal reads a prestart revealed: Send took the prestarted engine
   error: string | null; // why the run failed, at its scene or its teardown; a failed run is never counted
@@ -38,7 +38,7 @@ export interface PrestartJudgement {
   medians: Record<PrestartArm, number | null>;
   gainMs: number | null; // flag-off's median less flag-on's
   reasons: string[]; // why the measure is invalid, each one line; empty when it is valid
-  met: boolean | null; // the bound, or null where none is held or the measure is invalid
+  met: boolean | null; // the bound, or null where the measure is invalid
 }
 
 // The starts on either side of the Send press: each start's `at` and `sendAt` are wall-clock instants of the one machine
@@ -64,10 +64,9 @@ const label = (run: PrestartRun) => `flag-${run.arm} run of pair ${run.pair}`;
 const EXPECTED_STARTS: Record<PrestartArm, { beforeSend: number; afterSend: number }> = { off: { beforeSend: 0, afterSend: 1 }, on: { beforeSend: 1, afterSend: 0 } };
 const startsWord = (n: number) => (n === 1 ? '1 engine start' : `${n} engine starts`);
 
-// `counts`: the engine counts its starts (the stub), so each run must have started its arm's engines, on the right side
-// of its Send. `stopped`: why the series ended before its last pair, if it did. The bound is evaluated only on a valid
-// measure.
-export function judgePrestartRuns(runs: readonly PrestartRun[], opts: { boundMs: number | null; counts: boolean; stopped?: string | null }): PrestartJudgement {
+// Each run must have started its arm's engines (the stub counts its starts), on the right side of its Send. `stopped`: why
+// the series ended before its last pair, if it did. The bound is evaluated only on a valid measure.
+export function judgePrestartRuns(runs: readonly PrestartRun[], opts: { boundMs: number; stopped?: string | null }): PrestartJudgement {
   const counted: Record<PrestartArm, number[]> = { off: [], on: [] };
   const excluded: PrestartJudgement['excluded'] = [];
   const reasons: string[] = [];
@@ -80,12 +79,10 @@ export function judgePrestartRuns(runs: readonly PrestartRun[], opts: { boundMs:
     }
     if (run.sendToPaintMs === null) reasons.push(`${label(run)}: no assistant row painted`);
     if (run.arm === 'off' && run.adopted) reasons.push(`${label(run)}: adopted a prestart, which the flag-off path never makes`);
-    if (opts.counts) {
-      const want = EXPECTED_STARTS[run.arm];
-      if (run.starts === null) reasons.push(`${label(run)}: its engine starts were not read`);
-      else if (run.starts.beforeSend !== want.beforeSend || run.starts.afterSend !== want.afterSend) {
-        reasons.push(`${label(run)}: ${startsWord(run.starts.beforeSend)} before Send and ${run.starts.afterSend} after, not ${want.beforeSend} and ${want.afterSend}`);
-      }
+    const want = EXPECTED_STARTS[run.arm];
+    if (run.starts === null) reasons.push(`${label(run)}: its engine starts were not read`);
+    else if (run.starts.beforeSend !== want.beforeSend || run.starts.afterSend !== want.afterSend) {
+      reasons.push(`${label(run)}: ${startsWord(run.starts.beforeSend)} before Send and ${run.starts.afterSend} after, not ${want.beforeSend} and ${want.afterSend}`);
     }
     if (run.arm === 'on' && !run.adopted) reasons.push(`${label(run)}: Send launched fresh, the prestart not adopted`);
     if (Math.abs(run.keyToSendMs - typingMs) > typingToleranceMs) {
@@ -99,15 +96,15 @@ export function judgePrestartRuns(runs: readonly PrestartRun[], opts: { boundMs:
   }
   const medians = { off: counted.off.length > 0 ? median(counted.off) : null, on: counted.on.length > 0 ? median(counted.on) : null };
   const gainMs = medians.off !== null && medians.on !== null ? medians.off - medians.on : null;
-  const met = opts.boundMs === null || gainMs === null || reasons.length > 0 ? null : gainMs >= opts.boundMs;
+  const met = gainMs === null || reasons.length > 0 ? null : gainMs >= opts.boundMs;
   return { counted, excluded, medians, gainMs, reasons, met };
 }
 
 // The run's one line, which the job's log carries (ticket 851's A6: the before and after numbers on one Mac).
-export function prestartLine(group: string, judged: PrestartJudgement, opts: { boundMs: number | null; load: number }): string {
+export function prestartLine(group: string, judged: PrestartJudgement, opts: { boundMs: number; load: number }): string {
   const ms = (value: number | null) => (value === null ? 'none' : `${Math.round(value)} ms`);
   const verdict = judged.met === null ? 'not evaluated, the measure is invalid' : judged.met ? 'met' : 'missed';
-  const bound = opts.boundMs === null ? 'reported, no bound' : `bound ≥ ${opts.boundMs} ms: ${verdict}`;
+  const bound = `bound ≥ ${opts.boundMs} ms: ${verdict}`;
   const notCounted = judged.excluded.length === 1 ? '1 run not counted' : `${judged.excluded.length} runs not counted`;
   return `${group}: Send to first row, flag off median ${ms(judged.medians.off)} (n=${judged.counted.off.length}), flag on median ${ms(judged.medians.on)} (n=${judged.counted.on.length}), difference ${ms(judged.gainMs)} (${bound}); ${notCounted}; 1-minute load ${opts.load.toFixed(2)}`;
 }

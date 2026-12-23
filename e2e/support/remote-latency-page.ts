@@ -3,9 +3,8 @@
 // first row, the round trips, one case's turns, the local case on its own scratch profile, and the link's pings through
 // main's bench seam (src/main/machines/remote/bench-seam.ts).
 //
-// A marker's frame is read on one of two clocks: `performance`, this Mac's `performance.timeOrigin + performance.now()`,
-// which the stub on this Mac writes by (one machine, one clock); or `wall`, Date.now(), the clock the live bench's
-// machine stamps its writes and its pongs with (the live clock, test/support/remote-latency.ts).
+// A marker's frame is read on this Mac's `performance.timeOrigin + performance.now()`, which the stub on this Mac writes
+// by (one machine, one clock).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
@@ -22,10 +21,9 @@ import { sidebarRow } from './sidebar';
 export const now = () => performance.timeOrigin + performance.now();
 export const TURN_MS = 60_000;
 export const prompt = (turn: number) => `latency bench turn ${turn}`;
-export type FrameClock = 'performance' | 'wall';
 
-/** One delta the stub wrote: `writtenAt` on its process's performance clock, `wallAt` on the wall clock's millisecond. */
-export type Written = { turn: number; k: number; writtenAt: number; wallAt?: number };
+/** One delta the stub wrote: `writtenAt` on its process's performance clock. */
+export type Written = { turn: number; k: number; writtenAt: number };
 type Seen = { marker: string; at: number | null; present: boolean | null };
 export const writtenOf = (path: string): Written[] => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Written) : []);
 export const lastTurn = (written: readonly Written[]) => Math.max(0, ...written.map((w) => w.turn));
@@ -44,9 +42,9 @@ export async function clockBrackets(page: Page): Promise<ClockBracket[]> {
 }
 
 // The local bench's observer (e2e/local-latency.spec.ts): each new marker in the main region timed at the end of the
-// main-thread work of the frame that renders it, on `clock`; what is shown already is taken as found now.
-async function observeMarkers(page: Page, clock: FrameClock): Promise<void> {
-  await page.evaluate(([source, wall]) => {
+// main-thread work of the frame that renders it; what is shown already is taken as found now.
+async function observeMarkers(page: Page): Promise<void> {
+  await page.evaluate((source) => {
     const region = document.querySelector('[data-region="main"]');
     if (!region) throw new Error('no main region');
     const pattern = new RegExp(source, 'g');
@@ -54,7 +52,7 @@ async function observeMarkers(page: Page, clock: FrameClock): Promise<void> {
     const holders = new Map<string, Node>();
     const channel = new MessageChannel();
     channel.port1.onmessage = (event: MessageEvent<string>) => {
-      const at = wall ? Date.now() : performance.timeOrigin + performance.now();
+      const at = performance.timeOrigin + performance.now();
       const marker = event.data;
       const holder = holders.get(marker)!;
       const present = (holder.isConnected && (holder.textContent ?? '').includes(marker)) || (region.textContent ?? '').includes(marker);
@@ -79,7 +77,7 @@ async function observeMarkers(page: Page, clock: FrameClock): Promise<void> {
     }).observe(document.body, { childList: true, characterData: true, subtree: true });
     scan(region);
     (window as unknown as { __latencySeen: typeof seen }).__latencySeen = seen;
-  }, [MARKER_SOURCE, clock === 'wall'] as const);
+  }, MARKER_SOURCE);
 }
 const seenMarkers = (page: Page): Promise<Seen[]> =>
   page.evaluate(() => [...(window as unknown as { __latencySeen: Map<string, { at: number | null; present: boolean | null }> }).__latencySeen].map(([marker, v]) => ({ marker: marker.trim(), ...v })));
@@ -130,10 +128,9 @@ export interface Turns {
 }
 
 // One case's turns: 3 after the last the stub wrote, each written, closed, and its markers in the pane; the first a
-// warm-up. Answers the kept markers' delays (each frame on `clock` less its write on the same clock) and what a turn
-// lacked.
-export async function measureTurns(page: Page, written: () => Written[], turns: Turns, clock: FrameClock = 'performance'): Promise<{ run: CaseRun; delays: number[] }> {
-  await observeMarkers(page, clock);
+// warm-up. Answers the kept markers' delays (each frame less its write) and what a turn lacked.
+export async function measureTurns(page: Page, written: () => Written[], turns: Turns): Promise<{ run: CaseRun; delays: number[] }> {
+  await observeMarkers(page);
   const first = lastTurn(written()) + 1;
   const missing: { turn: number; markers: string[] }[] = [];
   for (let turn = first; turn < first + BENCH.turns; turn += 1) {
@@ -154,11 +151,11 @@ export async function measureTurns(page: Page, written: () => Written[], turns: 
   }
   const seen = new Map((await seenMarkers(page)).map((s) => [s.marker, s]));
   const kept = written().filter((w) => w.turn >= first + BENCH.warmupTurns && w.turn < first + BENCH.turns);
-  const delays = delaysOf(kept, seen, clock, markerOf);
+  const delays = delaysOf(kept, seen, markerOf);
   return { run: { samples: delays, expected: EXPECTED_MARKERS, missing, clock: clockCheck(await clockBrackets(page)) }, delays };
 }
 
-/** One clock's delays as stats; null with none, or with a negative one (a delay can't precede its write). */
+/** The delays as stats; null with none, or with a negative one (a delay can't precede its write). */
 export const statsOf = (delays: number[]) => (delays.length === 0 || delays.some((d) => d < 0) ? null : summarize(delays, 0));
 
 /** The trust a scratch engine store gives `dir`, so the stub's session starts without the trust question. */

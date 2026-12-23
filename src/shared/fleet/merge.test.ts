@@ -1,5 +1,5 @@
 // The merge of several machines' copies into one fleet (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md,
-// F6; Interfaces, "The merge"): each rule with a pair of records that differ in it, and acceptance 3's and 5's shapes.
+// F6; Interfaces, "The merge"): each rule with a pair of records that differ in it.
 import { describe, expect, it } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import { mergeFleet, type FleetCopy } from './merge';

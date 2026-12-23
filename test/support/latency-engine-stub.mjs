@@ -24,8 +24,7 @@
 // launch's `--session-id`, the recorded cwd the process's, and every other recorded identity (frame uuids, the message
 // id, the request id) a fresh one per turn, as the replay transport maps ids (src/engine-host/replay-transport.ts). Just
 // before each delta is written it reads `performance.timeOrigin + performance.now()`, and appends `{turn, k, writtenAt}`
-// to the samples file once the delta is on its way. P5 O7 M7: also `wallAt`, the wall clock's millisecond read with it
-// (Date.now), which a frame timed on that clock is read against (`delaysOf` in test/support/remote-latency.ts).
+// to the samples file once the delta is on its way.
 //
 // P5 O17 M7: `mcp_status` is answered only when MAWS_LATENCY_STUB_MCP_SERVERS names the servers (a JSON array of
 // mcp_status entries): the cua engine stub runs this engine in its own process and names its connector there, as the
@@ -214,9 +213,8 @@ async function playTurn(user) {
     await sleep(start + (k - 1) * PACE_MS - performance.now());
     const delta = finish({ ...deltaTemplate, uuid: randomUUID(), event: { ...deltaTemplate.event, delta: { type: 'text_delta', text: marker(turn, k) } } });
     const writtenAt = now();
-    const wallAt = Date.now();
     write(delta);
-    if (!NO_SAMPLES) appendFileSync(samplesPath, `${JSON.stringify({ turn, k, writtenAt, wallAt })}\n`);
+    if (!NO_SAMPLES) appendFileSync(samplesPath, `${JSON.stringify({ turn, k, writtenAt })}\n`);
   }
   for (const frame of after) {
     if (frame.type === 'result' && process.env.MAWS_LATENCY_STUB_STOP_HOOK === '1' && stopCallback !== null) {

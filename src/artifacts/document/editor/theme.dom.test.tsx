@@ -87,7 +87,7 @@ describe('the stylesheets', () => {
 });
 
 // P3-F (sitting candidate 11, F18, the architect's ruling: the bundled systems' law gives the accent to the reader's one
-// action, never to a link): a link keeps its text's colour in every state, its focus ring included (the e2e hovers one)
+// action, never to a link): a link keeps its text's colour in every state, its focus ring included
 describe('a link', () => {
   const states = declarations(themeCss).filter((d) => /^\.ds-doc a(?::[\w-]+)?$/.test(d.selector));
   const rule = (selector: string) => Object.fromEntries(states.filter((d) => d.selector === selector).map((d) => [d.property, d.value]));

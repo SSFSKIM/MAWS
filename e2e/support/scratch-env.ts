@@ -1,8 +1,7 @@
-// The environments the e2e runs start the app and a terminal engine with, as pure functions of the runner's environment
+// The environment the e2e runs start the app with, as a pure function of the runner's environment
 // (E11 W-E review m7; Decision Log 22): the scrub of every inherited CLAUDE* variable is pinned by
-// test/support/scratch-env.test.ts. launch.ts adds the side effects (the profile's directories) around them.
+// test/support/scratch-env.test.ts. launch.ts adds the side effects (the profile's directories) around it.
 import { join } from 'node:path';
-import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
 import { withoutClaudeVariables } from '../../test/support/claude-env';
 
 type Env = Record<string, string | undefined>;
@@ -54,23 +53,4 @@ export function launchEnvironment(runner: Env, userData: string, sminosHome?: st
     MAWS_TASK_BOARD: '1', // the Task Board's default, so its sidebar row is drawn on every runner; a spec's `env` may turn it off
     ...(sminosHome !== undefined && { SMINOS_HOME: sminosHome }),
   };
-}
-
-// What a parent Claude or Electron process injects into a shell, beside the CLAUDE* variables already dropped.
-const INJECTED = /^(CLAUDECODE|CLAUDE_CODE_(SESSION_ID|CHILD_SESSION|SESSION_ATTENDED|MESSAGING_SOCKET|MESSAGING_TOKEN|EXECPATH|ENTRYPOINT|SSE_PORT)|CLAUDE_PID|CLAUDE_EFFORT|ELECTRON_.*|NODE_OPTIONS|GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE)$/;
-
-// The terminal's environment for the pinned engine under the scratch home `config`: the base variables from the runner,
-// the owner's login shell `loginShell` without anything a parent Claude or Electron process injects and without any
-// CLAUDE* variable (the capture inherits the runner's, a parent Claude session's plugin dirs among them), then the
-// scratch home, the relay and its marker token, and Haiku for subagents (spend); `extra` last.
-export function terminalEnvironment(config: string, loginShell: Env, runner: Env, extra: Record<string, string> = {}): Record<string, string> {
-  const env: Record<string, string> = { TERM: 'xterm-256color', LANG: runner.LANG ?? 'en_US.UTF-8' };
-  for (const key of ['PATH', 'HOME', 'USER', 'SHELL', 'TMPDIR']) {
-    const value = runner[key];
-    if (value) env[key] = value;
-  }
-  for (const [key, v] of Object.entries(runner)) if (key.startsWith('ANTHROPIC_DEFAULT_') && v) env[key] = v;
-  for (const [key, v] of Object.entries(withoutClaudeVariables(loginShell))) if (!INJECTED.test(key)) env[key] = v;
-  env.TERM = 'xterm-256color';
-  return { ...env, CLAUDE_CONFIG_DIR: config, ANTHROPIC_BASE_URL: RELAY_URL, ANTHROPIC_AUTH_TOKEN: GATEWAY_AUTH_TOKEN, CLAUDE_CODE_SUBAGENT_MODEL: 'haiku', ...extra };
 }

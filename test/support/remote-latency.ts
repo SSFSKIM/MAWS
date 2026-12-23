@@ -145,14 +145,12 @@ export function remoteLine(name: 'local' | Carrier, m: Measures & { rtt?: Stats 
 
 /**
  * One case's delays, as the page collects them (e2e/support/remote-latency-page.ts's measureTurns): each kept write's
- * marker's frame, on `clock`, less its write on the same clock; a marker not shown, gone again, or without that clock's
- * stamp left out.
+ * marker's frame less its write; a marker not shown, or gone again, left out.
  * `markerOf` is test/support/latency-engine's (passed in: that module imports engine-pin, which runs the engine).
  */
-export function delaysOf(kept: readonly { turn: number; k: number; writtenAt: number; wallAt?: number }[], seen: ReadonlyMap<string, { at: number | null; present: boolean | null }>, clock: 'performance' | 'wall', markerOf: (turn: number, k: number) => string): number[] {
+export function delaysOf(kept: readonly { turn: number; k: number; writtenAt: number }[], seen: ReadonlyMap<string, { at: number | null; present: boolean | null }>, markerOf: (turn: number, k: number) => string): number[] {
   return kept.flatMap((w) => {
     const s = seen.get(markerOf(w.turn, w.k).trim());
-    const writtenAt = clock === 'wall' ? w.wallAt : w.writtenAt;
-    return s?.at != null && s.present === true && writtenAt !== undefined ? [s.at - writtenAt] : [];
+    return s?.at != null && s.present === true ? [s.at - w.writtenAt] : [];
   });
 }
