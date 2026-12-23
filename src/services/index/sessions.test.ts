@@ -569,16 +569,6 @@ describe('session records in the index', () => {
     index.sessions.upsertFromSummary(b);
     index.sessions.bindEngineId(plain.appId, sessionIdFor(86));
     expect(index.sessions.getByEngineId(b.sessionId)).not.toHaveProperty('mawsTools');
-    // the question sheet's C7: once a launch reported its route, its full set is written out there, so the old
-    // conversation reads as one MAWS launched and keeps its question tool
-    const ran = index.sessions.createForLaunch(LAUNCH).record;
-    index.sessions.setRoute(ran.appId, 'direct');
-    const c = summary({ sessionId: sessionIdFor(88) });
-    index.sessions.bindEngineId(ran.appId, c.sessionId);
-    index.sessions.upsertFromSummary(c);
-    index.sessions.bindEngineId(ran.appId, sessionIdFor(89));
-    expect(index.sessions.getByEngineId(c.sessionId)!.mawsTools).toEqual(FULL_MAWS_TOOL_SET);
-    expect(index.sessions.get(ran.appId)).not.toHaveProperty('mawsTools');
     // discovery's own records carry none, until the first launch MAWS makes of one fixes its set, once
     const found = index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(87) })).record;
     expect(found).not.toHaveProperty('mawsTools');

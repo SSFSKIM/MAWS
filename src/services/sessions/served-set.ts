@@ -12,6 +12,7 @@
 // another tool means another supplement, so the engine would render its prompt anew and nothing of its prompt cache would
 // be read (the owner, 2026-12-24: "be careful of current running session's cache breaking due to tool change"). Under an
 // e2e run alone (`MAWS_E2E=1` with `MAWS_E2E_SERVE_ASK=1`) a new one is served `ask`, as every one was before the flip.
+import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
 import { readRecordedRoute } from '@shared/engine/route';
 import type { SessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
@@ -29,9 +30,18 @@ export const MAWS_TOOLS_UNSUPPORTED = "This session's tools need a newer MAWS on
 // source record's), each read `?? FULL_MAWS_TOOL_SET`.
 export type WantedSet = { kind: 'new' | 'kept'; set: MawsToolSet };
 
-/** What a launch over a record's conversation wants. MAWS launched it before when its record holds a set, or the route a launch reported (owed.ts reads the same). */
-export const wantedOf = (record: Pick<SessionRecord, 'mawsTools' | 'gateway'>): WantedSet =>
-  record.mawsTools !== undefined || readRecordedRoute(record.gateway) !== null ? { kind: 'kept', set: record.mawsTools ?? FULL_MAWS_TOOL_SET } : { kind: 'new', set: FULL_MAWS_TOOL_SET };
+/**
+ * What a launch over a record's conversation wants. MAWS launched it before when its record holds a set, or the route a
+ * launch reported (owed.ts reads the same), or when its transcript was begun by MAWS's own engine: a record made for a
+ * conversation left behind (by a `/clear`, or a continuation set apart) holds neither.
+ */
+export function wantedOf(sessions: Pick<SessionStore, 'summaryOfTranscript'>, record: Pick<SessionRecord, 'mawsTools' | 'gateway' | 'engineSessionId'>): WantedSet {
+  const launched =
+    record.mawsTools !== undefined ||
+    readRecordedRoute(record.gateway) !== null ||
+    (record.engineSessionId !== null && sessions.summaryOfTranscript(record.engineSessionId)?.entrypoint === OWN_ENTRYPOINT);
+  return launched ? { kind: 'kept', set: record.mawsTools ?? FULL_MAWS_TOOL_SET } : { kind: 'new', set: FULL_MAWS_TOOL_SET };
+}
 
 export async function servedSet(s: Pick<Setup, 'hostLists' | 'env'>, wanted: WantedSet): Promise<{ set: MawsToolSet } | { refused: string }> {
   if (!(await s.hostLists(ENGINE_MAWS_TOOLS_CAPABILITY))) return isFullSet(wanted.set) || wanted.kind === 'new' ? { set: FULL_MAWS_TOOL_SET } : { refused: MAWS_TOOLS_UNSUPPORTED };

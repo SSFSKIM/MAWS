@@ -45,7 +45,7 @@ export async function runResume(
     // before the bootstrap and the handover. The question sheet's C5 (F5): a record whose sheet holds anything is served
     // with the engine's question tool for this launch, its stored set unchanged; F4: and its launch names the sminos home.
     // C8 (N22): a predecessor's launch names none, whatever its set
-    const wanted = wantedOf(record);
+    const wanted = wantedOf(s.sessions, record);
     const served = await resumeSheetLaunch(s, wanted, record.engineSessionId);
     if ('refused' in served) throw new SetupFailure('launching', served.refused);
     const { sminosHome } = served;

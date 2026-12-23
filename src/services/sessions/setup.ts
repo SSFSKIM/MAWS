@@ -325,7 +325,7 @@ export async function existingWorktreeOf(s: Pick<Setup, 'worktrees'>, location: 
 export function wantedSet(s: Pick<Setup, 'sessions'>, intent: SetupIntent): WantedSet {
   if (intent.kind === 'create') return { kind: 'new', set: intent.mawsTools ?? FULL_MAWS_TOOL_SET };
   const source = intent.source === null ? null : s.sessions.get(intent.source.appSessionId);
-  return source === null ? { kind: 'kept', set: FULL_MAWS_TOOL_SET } : wantedOf(source);
+  return source === null ? { kind: 'kept', set: FULL_MAWS_TOOL_SET } : wantedOf(s.sessions, source);
 }
 
 // P5 O12 M11 (Interfaces §H): the proof of a remote spawn (`launchedBy`, the session's own) written whole before each launch

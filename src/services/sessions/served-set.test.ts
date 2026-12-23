@@ -236,12 +236,18 @@ describe('the flip (C7)', () => {
     expect(await resumeSheetLaunch(s, { kind: 'new', set: FULL_MAWS_TOOL_SET }, ENGINE_ID)).toEqual({ set: FULL_MAWS_TOOL_SET, sminosHome: null });
   });
 
-  it('a record MAWS launched before is kept, by its set or its route; one it only found on disk is new, at the full set', () => {
+  it('a record MAWS launched before is kept, by its set, its route or who began its transcript; one it only found on disk is new, at the full set', () => {
     const gateway = { routed: null, baseUrl: null, autoModeServer: 'unknown' } as const;
-    expect(wantedOf({ gateway })).toEqual({ kind: 'new', set: FULL_MAWS_TOOL_SET });
-    expect(wantedOf({ gateway, mawsTools: PARTIAL })).toEqual({ kind: 'kept', set: PARTIAL });
-    expect(wantedOf({ gateway: { ...gateway, route: 'machine' } })).toEqual({ kind: 'kept', set: FULL_MAWS_TOOL_SET });
-    expect(wantedOf({ gateway: { ...gateway, routed: false } })).toEqual({ kind: 'kept', set: FULL_MAWS_TOOL_SET });
+    const begunBy = (entrypoint: string | null) => ({ summaryOfTranscript: () => ({ entrypoint }) as TranscriptSummary });
+    const terminals = begunBy('cli');
+    const found = { gateway, engineSessionId: ENGINE_ID };
+    expect(wantedOf(terminals, found)).toEqual({ kind: 'new', set: FULL_MAWS_TOOL_SET });
+    expect(wantedOf({ summaryOfTranscript: () => null }, found)).toEqual({ kind: 'new', set: FULL_MAWS_TOOL_SET });
+    expect(wantedOf(terminals, { ...found, mawsTools: PARTIAL })).toEqual({ kind: 'kept', set: PARTIAL });
+    expect(wantedOf(terminals, { ...found, gateway: { ...gateway, route: 'machine' } })).toEqual({ kind: 'kept', set: FULL_MAWS_TOOL_SET });
+    expect(wantedOf(terminals, { ...found, gateway: { ...gateway, routed: false } })).toEqual({ kind: 'kept', set: FULL_MAWS_TOOL_SET });
+    // the record a `/clear` made for the conversation left behind holds neither a set nor a route
+    expect(wantedOf(begunBy('sdk-ts'), found)).toEqual({ kind: 'kept', set: FULL_MAWS_TOOL_SET });
   });
 
   it('the first launch of a session found on disk: the engine’s tool and the sheet’s home, nothing said of a stored tool; a predecessor’s the built-in, with no proof', async () => {
