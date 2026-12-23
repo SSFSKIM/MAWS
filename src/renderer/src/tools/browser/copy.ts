@@ -179,6 +179,7 @@ export const BROWSER_COPY = {
     noTabs: 'No agent browser tabs',
     connecting: (machine: string) => `Connecting to ${machine}`, // the word cut (T491): the spinner's name beside the dimmed label
     lost: 'Connection lost',
+    terminal: (machine: string) => `A terminal on ${machine} runs this session, so its agent has no browser in MAWS`, // 2026-12-23
     unavailable: (reason: string | null) => (reason === null || reason === '' ? 'The agent has no browser' : `The agent has no browser: ${reason}`),
     unsupported: (machine: string) => `${machine} runs a version of MAWS that can’t show the agent’s browser here`,
     ended: {

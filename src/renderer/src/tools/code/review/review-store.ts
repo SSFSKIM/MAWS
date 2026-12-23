@@ -36,6 +36,7 @@ import { ipc } from '../../../ipc/client';
 import { checkoutKey, machineFor, pathTarget } from '../../../ipc/machine';
 import { useGit } from '../../../stores/git';
 import { useMachines } from '../../../stores/machines';
+import { heldRecord, useTerminalRecords } from '../../../lane-a/terminal-records';
 import { useSessions } from '../../../stores/sessions';
 import { useTranscriptStore, type TurnActivity, type TurnId } from '../../../transcript';
 import { REVIEW_COPY } from '../copy';
@@ -110,7 +111,7 @@ export function createReviewStore(
 ): UseBoundStore<StoreApi<ReviewStore>> {
   const { machines, sessions } = options;
   // Decision Log 54: a target's session is there while the sessions store holds its record (always, without that store)
-  const present = (t: DiffTarget): boolean => sessions === undefined || t.session === undefined || sessions.getState().records.has(t.session);
+  const present = (t: DiffTarget): boolean => sessions === undefined || t.session === undefined || sessions.getState().records.has(t.session) || heldRecord(t.session) !== null;
   // Decision Log 49: the three reads are asked only of a machine that serves them now (`git.diff` always); without the
   // machines store (a test's own store) every read may be asked
   const may = (t: DiffTarget): boolean => machines === undefined || t.read === 'git.diff' || servesReads(t.machine, machines.getState().machines) === true;
@@ -162,10 +163,11 @@ export function createReviewStore(
       kept.delete(tab);
       was.release();
     };
-    sessions?.subscribe((state, prev) => {
-      if (state.records === prev.records) return;
+    const sweep = () => {
       for (const [tab, entry] of [...kept]) if (!present(entry.target)) letGo(tab);
-    });
+    };
+    sessions?.subscribe((state, prev) => void (state.records !== prev.records && sweep()));
+    if (sessions) useTerminalRecords.subscribe(sweep); // a terminal session's of another machine
 
     return {
       diffs: new Map(),

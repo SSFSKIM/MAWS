@@ -2,13 +2,15 @@
 // there by hand (`claude`, `claude --bg`) reaches this window as a listed lane A row and no record, so the column draws,
 // where the record cards stand, what that row holds and no more: its machine, the project the sidebar files it under,
 // its state in the sidebar's word (`listedGlyph`, its machine's open items first, as its row reads them), and why there
-// is nothing else. It has no actions, and follows the row as the listing changes.
+// is nothing else: its machine's reason while it gave no record of the session (2026-12-23; with one, the record's cards
+// are drawn). It has no actions, and follows the row as the listing changes.
 import type { ReactNode } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineMark } from '../../app/machine-mark';
 import { GlyphMark } from '../../attention/GlyphMark';
 import { listedGlyph } from '../../attention/glyph';
 import { ipc } from '../../ipc/client';
+import { useTerminalStanding } from '../../lane-a/terminal-records';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { machineOfRow, rowOfListed, selectOrgIndex } from '../../stores/org-projects';
 import { useSessions, type ListedSession, type SessionsState } from '../../stores/sessions';
@@ -22,6 +24,7 @@ export function ListedSessionCard({ appSessionId }: { appSessionId: AppSessionId
   });
   const pending = useAttention((s) => selectPendingOf(s, appSessionId));
   const machine = useMachineMark(appSessionId);
+  const standing = useTerminalStanding(appSessionId);
   if (listing?.lane !== 'A') return null;
   const glyph = listedGlyph(listing.state, pending);
   return (
@@ -35,7 +38,7 @@ export function ListedSessionCard({ appSessionId }: { appSessionId: AppSessionId
             {glyph.label}
           </Fact>
         </dl>
-        <p className="m-0 text-ui-sm text-fg-muted">{SUMMARY_COPY.runsOutside(machine.name)}</p>
+        <p className="m-0 text-ui-sm text-fg-muted">{standing === null || standing === 'held' ? SUMMARY_COPY.runsOutside(machine.name) : SUMMARY_COPY.noRecord[standing](machine.name)}</p>
       </div>
     </section>
   );

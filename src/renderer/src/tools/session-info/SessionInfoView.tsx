@@ -40,6 +40,7 @@ import { drivenModeRow, drivenSection, sessionInfoSections, type InfoRow } from 
 import { RouteSwitch } from './RouteSwitch';
 import { useSessionControls } from '../../session/controls/controls-for'; // P5 O9 M5
 import { useRemoteLaneA } from '../../lane-a/remote-session'; // P5 O9 M9
+import { useHeldRecord } from '../../lane-a/terminal-records';
 import { useBudget } from '../../budget/store'; // C12
 import { loadedTabs, useBrowser } from '../browser/store'; // E4a
 
@@ -115,7 +116,7 @@ const serverRow = (sections: { title: string; rows: { label?: string | null; val
 };
 
 function SessionInfo({ appSessionId, visible, fallback }: { appSessionId: AppSessionId; visible: boolean; fallback: PanelToolContext['session'] }) {
-  const record = useSessions((s) => s.records.get(appSessionId)) ?? fallback;
+  const record = useHeldRecord(appSessionId) ?? fallback;
   const remote = useRemoteLaneA(appSessionId); // P5 O9 M9
   if (!record && remote) return <RemoteSessionInfo appSessionId={appSessionId} />;
   if (!record) return <p className="p-3 text-ui text-fg-muted">{INFO.noSession}</p>;
