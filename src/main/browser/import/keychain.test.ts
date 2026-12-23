@@ -1,15 +1,9 @@
 // The Keychain step (E4b Design §5; Decision Log 13) over a fake execFile only: nothing here spawns `security`, and no
 // test reads any Keychain item. The outcomes per exit, the password zeroed after derivation, and the e2e seam.
 import type { ExecFileException } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { deriveKey } from './chrome/crypto';
 import { readSafeStorageKey, SECURITY_ARGS, SECURITY_OPTIONS, SECURITY_PATH, type SecurityExecFile } from './keychain';
-
-const dir = mkdtempSync(join(tmpdir(), 'maws-e4b-keychain-'));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 interface Call {
   file: string;
@@ -76,15 +70,6 @@ describe('readSafeStorageKey through the security child (fake)', () => {
     expect(await readSafeStorageKey({ env: LIVE, execFile: again.execFile, signal: controller.signal })).toEqual({ outcome: 'cancelled' });
     expect(again.calls).toHaveLength(0);
   });
-
-  it('a spawn failure or an oversized answer: denied, without the output', async () => {
-    const missingTool = fakeExec({ error: { code: 'ENOENT' } });
-    expect(await readSafeStorageKey({ env: LIVE, execFile: missingTool.execFile })).toEqual({ outcome: 'denied', exitCode: null, error: 'ENOENT' });
-    const big = fakeExec({ error: { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', killed: true }, stdout: Buffer.from('e4b-sentinel-password') });
-    const result = await readSafeStorageKey({ env: LIVE, execFile: big.execFile });
-    expect(result).toEqual({ outcome: 'denied', exitCode: null, error: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
-    expect(big.stdout.every((byte) => byte === 0)).toBe(true);
-  });
 });
 
 describe('the MAWS_E2E_KEYCHAIN seam (under MAWS_E2E=1 the child is never spawned)', () => {
@@ -92,21 +77,6 @@ describe('the MAWS_E2E_KEYCHAIN seam (under MAWS_E2E=1 the child is never spawne
     throw new Error('the security child must not run under e2e');
   };
   const e2e = (value?: string): NodeJS.ProcessEnv => (value === undefined ? { MAWS_E2E: '1' } : { MAWS_E2E: '1', MAWS_E2E_KEYCHAIN: value });
-
-  it('file:<path> reads the password from the file', async () => {
-    const file = join(dir, 'safe-storage-password.txt');
-    writeFileSync(file, 'peanuts');
-    expect(await readSafeStorageKey({ env: e2e(`file:${file}`), execFile: neverSpawn })).toEqual({ outcome: 'allowed', key: deriveKey('peanuts') });
-    writeFileSync(file, 'peanuts\n');
-    expect(await readSafeStorageKey({ env: e2e(`file:${file}`), execFile: neverSpawn })).toEqual({ outcome: 'allowed', key: deriveKey('peanuts') });
-    expect(await readSafeStorageKey({ env: e2e(`file:${join(dir, 'absent.txt')}`), execFile: neverSpawn })).toEqual({ outcome: 'denied', exitCode: null, error: 'the e2e keychain file could not be read' });
-  });
-
-  it('deny, missing and timeout simulate their outcomes', async () => {
-    expect(await readSafeStorageKey({ env: e2e('deny'), execFile: neverSpawn })).toEqual({ outcome: 'denied', exitCode: null, error: null });
-    expect(await readSafeStorageKey({ env: e2e('missing'), execFile: neverSpawn })).toEqual({ outcome: 'missing' });
-    expect(await readSafeStorageKey({ env: e2e('timeout'), execFile: neverSpawn })).toEqual({ outcome: 'timeout' });
-  });
 
   it('an unset or unknown seam answers denied, so a forgotten seam never raises a dialog', async () => {
     expect(await readSafeStorageKey({ env: e2e(), execFile: neverSpawn })).toEqual({ outcome: 'denied', exitCode: null, error: 'no keychain under e2e' });

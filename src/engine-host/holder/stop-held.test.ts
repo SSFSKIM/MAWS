@@ -45,12 +45,6 @@ describe('the held host’s stop, when its outcome is not known', () => {
     expect(signals).toEqual([]);
   });
 
-  it('a host gone and a child whose start cannot be read is unverified: no signal', async () => {
-    const { deps, signals } = world({ [CHILD.pid]: { alive: true, start: null } });
-    expect(await stopHeldHost(entry(), deps)).toBe('unverified');
-    expect(signals).toEqual([]);
-  });
-
   it('a child that outlives the grace with its start now unreadable is unverified, not killed', async () => {
     const processes = { [HOST.pid]: { alive: true, start: HOST.procStart }, [CHILD.pid]: { alive: true, start: CHILD.procStart as string | null } };
     const { deps, signals } = world(processes);

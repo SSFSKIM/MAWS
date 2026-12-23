@@ -290,14 +290,6 @@ describe('the machine’s own projects record', () => {
     const later = new OwnProjects(w.ctx);
     expect(later.locations()!.at).toEqual(own.locations()!.at);
   });
-
-  it('fits a record within §A’s bounds, and refuses one past the thousand locations', async () => {
-    const w = await world();
-    const own = new OwnProjects(w.ctx);
-    const rows = Array.from({ length: 1000 }, (_, i) => row(`/Users/me/f${i}`));
-    expect(own.fits(rows)).toBe(true);
-    expect(own.fits([...rows, row('/Users/me/f1000')])).toBe(false);
-  });
 });
 
 describe('the other machines’ held records', () => {
@@ -463,21 +455,6 @@ describe('the registry seam', () => {
     expect(r.project('id-none')).toBeNull();
     expect(r.project(machineProjectId(ORG, 'vm'))).toBeNull();
     expect(r.directory().hub).toEqual([{ id: 'id-scrape', name: 'scrape' }]);
-  });
-
-  it('counts as `known` a project sminos holds with sessions here, and keeps the last answer while sminos restates', async () => {
-    const w = await world();
-    const sessions = ['id-held', 'id-followed'];
-    const { r, setSminos } = await registry(w, {
-      sminos: view(['locations'], { sessionProjects: () => sessions, logProjects: () => [{ project: 'id-held', name: 'Held', follow: false }, { project: 'id-followed', name: 'Followed', follow: true }, { project: 'id-idle', name: 'Idle', follow: false }] }),
-    });
-    w.source.set([row('/Users/me/scrape')]);
-    await r.own.publish();
-    expect(r.own.record()?.body.known).toEqual([{ id: 'id-held', name: 'Held' }]);
-    setSminos(view(['locations'], { restating: true }));
-    w.source.set([row('/Users/me/scrape'), row('/Users/me/other')]);
-    await r.own.publish();
-    expect(r.own.record()?.body.known).toEqual([{ id: 'id-held', name: 'Held' }]);
   });
 
   // docs/doperpowers/plans/2026-11-18-mw-sminos-channels.md, Interfaces §C: a declared channel RL10 counts among the

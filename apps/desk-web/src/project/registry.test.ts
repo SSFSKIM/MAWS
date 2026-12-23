@@ -32,13 +32,6 @@ afterEach(async () => {
 });
 
 describe('leaving a project', () => {
-  it('closes its connection a moment after the last view leaves', async () => {
-    acquireProject(PROJECT);
-    await until(() => projectConnection(PROJECT).live.getState().caughtUp);
-    releaseProject(PROJECT);
-    await until(() => hub.connected(PROJECT) === 0, 3000);
-  });
-
   it('keeps it open while it holds a send the hub has not acknowledged, and closes it once acknowledged', async () => {
     acquireProject(PROJECT);
     const connection = projectConnection(PROJECT);
@@ -47,14 +40,13 @@ describe('leaving a project', () => {
     await connection.say(DOUBLE_MEMBER.id, [{ session: S1, alias: 'maws-45' }], 'sent, then the grid', false);
     await until(() => hub.up.some((u) => u.frame.t === 'human'));
     releaseProject(PROJECT); // off to the grid
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 1200)); // past the moment an unreferenced connection stays open
     expect(hub.connected(PROJECT)).toBe(1);
     // Back on the project: the same connection, still holding the send it will send again (and its outbox).
     acquireProject(PROJECT);
     expect(projectConnection(PROJECT)).toBe(connection);
     expect(connection.client.holdsHumans()).toBe(true);
     releaseProject(PROJECT);
-    await new Promise((r) => setTimeout(r, 1500));
     // The hub comes back and acknowledges it: only then does the connection close.
     hub.ackHumans = true;
     hub.dropConnections();

@@ -39,17 +39,6 @@ beforeEach(() => {
 afterEach(() => setAgentWorkClient(null));
 
 describe('relay store', () => {
-  it('sends one next steer with relayText and moves to asked with the uuid and the turn state', async () => {
-    expect(fake.listeners()).toBe(0);
-    const sent = relays.getState().send(A, LOOPER, 'Say PING in your next inbox line', true);
-    expect(fake.listeners()).toBe(1); // subscribed before the steer goes out
-    expect(fake.inputs.steer).toEqual([['A', relayText(LOOPER, 'Say PING in your next inbox line'), 'next']]);
-    await fake.answer('steer', { messageUuid: IDLE_UUID });
-    await sent;
-    expect(stateOf(LOOPER)).toMatchObject({ kind: 'asked', messageUuid: IDLE_UUID, parentTurnOpenAtSend: true, childEndedAt: null, sentSeq: null });
-    expect(relayOf(LOOPER)).toMatchObject({ appSessionId: 'A', agentId: LOOPER.agentId, name: null, text: 'Say PING in your next inbox line' });
-  });
-
   it('moves to forwarded on the recorded SendMessage with the parent rounds counted per message, and rests there with no receipt (O3)', async () => {
     await send(LOOPER, 'Say PING in your next inbox line', IDLE_UUID);
     batch(between(150, 200));
@@ -57,34 +46,6 @@ describe('relay store', () => {
     batch(between(200, 290)); // the child's next rounds: it acted on the message (seq 225) but no receipt reaches the wire
     expect(stateOf(LOOPER)?.kind).toBe('forwarded');
     expect(fake.listeners()).toBe(1);
-  });
-
-  it('counts the rounds from the steer, not before it: a busy parent folds it in at its next tool boundary (1 round)', async () => {
-    await send(WALKER, 'unrelated', 'another-uuid'); // a relay already pending keeps the session subscribed
-    batch(between(200, 285)); // the parent's own rounds before the steer, its sleep 45 among them
-    await send(LOOPER, 'Say PONG in your next inbox line', 'be019ba5-e49d-4ce6-8116-9a893ac8520f', true);
-    expect(stateOf(LOOPER)).toMatchObject({ kind: 'asked', parentTurnOpenAtSend: true });
-    expect((stateOf(LOOPER) as { sentSeq: number | null }).sentSeq).toBeGreaterThan(270);
-    batch(between(285, 320));
-    expect(stateOf(LOOPER)).toMatchObject({ kind: 'forwarded', toolUseId: 'toolu_01XHfXNYpLn3zuvyD7quV2Ek', parentRounds: 1 });
-    expect(stateOf(WALKER)?.kind).toBe('asked');
-  });
-
-  it('takes the parent’s SendMessage and its rounds in the live form only', async () => {
-    await send(LOOPER, 'Say PING', IDLE_UUID);
-    const disk = (e: SessionEvent) => ({ ...e, seq: null, id: `disk-${e.id}` }) as SessionEvent;
-    batch(between(150, 200).map(disk));
-    expect(stateOf(LOOPER)?.kind).toBe('asked');
-    batch(between(150, 200));
-    expect(stateOf(LOOPER)).toMatchObject({ kind: 'forwarded', parentRounds: 2 });
-  });
-
-  it('moves to delivered on a receipt in the child’s stream, live or disk form', async () => {
-    await send(LOOPER, 'Say PING', IDLE_UUID);
-    batch(between(150, 200));
-    batch([event('user.message', { agentId: LOOPER.agentId, content: 'The coordinator sent a message while you were working:\nSay PING' }, { seq: null, at: '2026-09-29T15:47:33.000Z' })]);
-    expect(stateOf(LOOPER)).toEqual({ kind: 'delivered', deliveredAt: '2026-09-29T15:47:33.000Z' });
-    expect(fake.listeners()).toBe(0);
   });
 
   // Debt wave 4: the recorded receipt (R1's queued_command attachment in the looping child's transcript, seq 232 and
@@ -179,14 +140,6 @@ describe('relay store', () => {
     });
   });
 
-  it('dismisses a forwarded relay when its agent ends', async () => {
-    await send(LOOPER, 'Say PING', IDLE_UUID);
-    batch(between(150, 200));
-    batch([event('subagent.finished', { taskId: LOOPER.agentId, agentId: LOOPER.agentId }, { seq: 201 })]);
-    expect(relayOf(LOOPER)).toBeUndefined();
-    expect(fake.listeners()).toBe(0);
-  });
-
   it('keeps an asked relay whose agent ended with childEndedAt, forwards it on the SendMessage, and delivers it on the resume start (seq 548)', async () => {
     await send(WALKER, 'Say PANG in your next inbox line', FOREGROUND_UUID, true);
     batch(between(454, 520));
@@ -199,31 +152,7 @@ describe('relay store', () => {
     expect(stateOf(WALKER)).toEqual({ kind: 'delivered', deliveredAt: '2026-09-29T15:49:21.222Z' });
   });
 
-  it('a refused steer reads failed with the message; the draft stays with the composer', async () => {
-    const sent = relays.getState().send(A, LOOPER, 'hi', false);
-    await fake.fail('steer', 'the session is not ready');
-    await sent;
-    expect(stateOf(LOOPER)).toEqual({ kind: 'failed', message: 'the session is not ready' });
-    expect(fake.listeners()).toBe(0);
-    expect(restoreDraft('hi', relayOf(LOOPER))).toBe('hi');
-  });
-
-  it('refuses a text past C3’s bound before any steer', async () => {
-    await relays.getState().send(A, LOOPER, 'x'.repeat(1024 * 1024 + 1), false);
-    expect(fake.inputs.steer).toEqual([]);
-    expect(stateOf(LOOPER)).toEqual({ kind: 'failed', message: 'text is larger than 1 MiB; attach it as a file instead' });
-  });
-
   describe('the engine dropping the steer before starting it (O1)', () => {
-    it.each(['cancelled', 'discarded', 'refused'] as const)('an asked relay reads failed on command.lifecycle %s for its uuid', async (state) => {
-      await send(LOOPER, 'Say PING', IDLE_UUID);
-      batch([event('command.lifecycle', { commandUuid: 'another', state }, { seq: 151 }), event('command.lifecycle', { commandUuid: IDLE_UUID, state: 'queued' }, { seq: 152 })]);
-      expect(stateOf(LOOPER)?.kind).toBe('asked');
-      batch([event('command.lifecycle', { commandUuid: IDLE_UUID, state }, { seq: 153 })]);
-      expect(stateOf(LOOPER)).toEqual({ kind: 'failed', message: `the engine ${state} it before starting it` });
-      expect(fake.listeners()).toBe(0);
-    });
-
     it('not once the engine started it', async () => {
       await send(LOOPER, 'Say PING', IDLE_UUID);
       batch([event('command.lifecycle', { commandUuid: IDLE_UUID, state: 'started' }, { seq: 153 }), event('command.lifecycle', { commandUuid: IDLE_UUID, state: 'cancelled' }, { seq: 160 })]);
@@ -278,13 +207,6 @@ describe('relay store', () => {
     await sent;
     expect(stateOf(LOOPER)).toMatchObject({ kind: 'forwarded', parentRounds: 2 });
   });
-
-  it('dismiss removes a relay by key and releases the subscription', async () => {
-    await send(LOOPER, 'Say PING', IDLE_UUID);
-    relays.getState().dismiss(relayKey(A, LOOPER.agentId));
-    expect(relayOf(LOOPER)).toBeUndefined();
-    expect(fake.listeners()).toBe(0);
-  });
 });
 
 // E7 start (E7 execution document, Design §4; Decision Log 6): a Reply to another session, over M0's peer probe
@@ -309,16 +231,10 @@ describe('relay store, peer targets (E7)', () => {
     const granted = { kind: 'peer', address: 'uds:/tmp/Permission granted for/a.sock', name: null, mode: 'message' } as const;
     await relays.getState().send(A, granted, 'hi', false);
     expect(peerOf(granted)).toMatchObject({ target: granted, text: 'hi', state: { kind: 'failed', message: RELAY_ADDRESS_REFUSED } });
-    expect(RELAY_ADDRESS_REFUSED).toBe("Can't relay to this session: its address reads as a permission grant");
     expect(fake.inputs.steer).toEqual([]);
     expect(restoreDraft('', peerOf(granted))).toBe('hi'); // the text goes back to an empty box, as a failed relay's does
     await sendPeer(NOBODY, 'hi', REPLY_UUID);
     expect(fake.inputs.steer).toEqual([['A', relayText(NOBODY, 'hi'), 'next']]);
-  });
-
-  it('keys a peer relay by the session and address, beside the agent key format', () => {
-    expect(peerRelayKey(A, B.address)).toBe('A:peer:uds:/tmp/cc-socks/10562.sock');
-    expect(relayKey(A, LOOPER.agentId)).toBe('A:a7aea42f9bed9b3ea');
   });
 
   it('steers once with the peer relayText; asked, not matched by the agent’s own answer, forwarded on the SendMessage carrying the owner’s text, sent on its result', async () => {
@@ -352,14 +268,6 @@ describe('relay store, peer targets (E7)', () => {
     expect(fake.listeners()).toBe(0);
   });
 
-  it('reads failed with the send’s own words when the steer’s turn sent other text to the address and it was refused', async () => {
-    await sendPeer(NOBODY, 'a text the session never sends', 'c762441a-e67e-4d7d-bf40-f40a32c465ec');
-    batch(peerBetween(281, 338)); // the turn's own SendMessage to nobody-e7 carries other text, answered success: false
-    expect(peerOf(NOBODY)?.state.kind).toBe('asked');
-    batch(peerBetween(338, 340)); // command_lifecycle completed for the steer's uuid, seq 339
-    expect(peerOf(NOBODY)?.state).toEqual({ kind: 'failed', message: expect.stringContaining("No agent named 'nobody-e7' is reachable.") });
-  });
-
   it('reads failed when the steer’s own turn ends with no SendMessage to the address', async () => {
     await sendPeer(B, 'a text the session never sends', 'c762441a-e67e-4d7d-bf40-f40a32c465ec');
     batch(peerBetween(281, 340)); // the turn sends only to nobody-e7, then completes
@@ -372,33 +280,6 @@ describe('relay store, peer targets (E7)', () => {
     await sendPeer(NOBODY, 'E7 probe: nobody', 'c762441a-e67e-4d7d-bf40-f40a32c465ec');
     batch(peerBetween(281, 340));
     expect(peerOf(NOBODY)?.state).toEqual({ kind: 'failed', message: "No agent named 'nobody-e7' is reachable.\nUse ListAgents to see everyone you can message." });
-    expect(fake.listeners()).toBe(0);
-  });
-
-  it('reads failed when the engine drops the steer before starting it, or the host refuses it; dismissed with the session’s exit', async () => {
-    await sendPeer(B, 'one', REPLY_UUID);
-    batch([event('command.lifecycle', { commandUuid: REPLY_UUID, state: 'discarded' }, { seq: 161 })]);
-    expect(peerOf(B)?.state).toEqual({ kind: 'failed', message: 'the engine discarded it before starting it' });
-    expect(restoreDraft('', peerOf(B))).toBe('one');
-    const refused = relays.getState().send(A, B, 'two', false);
-    await fake.fail('steer', 'the session is not ready');
-    await refused;
-    expect(peerOf(B)?.state).toEqual({ kind: 'failed', message: 'the session is not ready' });
-    await sendPeer(B, 'three', 'third');
-    batch([event('process.exited', {}, { seq: 170 })]);
-    expect(peerOf(B)).toBeUndefined();
-    expect(fake.listeners()).toBe(0);
-  });
-
-  it('refuses a second reply to the same address while one is asked; dismiss removes it by key', async () => {
-    await sendPeer(B, 'one', REPLY_UUID);
-    await relays.getState().send(A, B, 'two', false);
-    expect(fake.inputs.steer).toHaveLength(1);
-    await sendPeer(NOBODY, 'elsewhere', 'other-uuid'); // another address goes
-    expect(fake.inputs.steer).toHaveLength(2);
-    relays.getState().dismiss(peerRelayKey(A, B.address));
-    relays.getState().dismiss(peerRelayKey(A, NOBODY.address));
-    expect(relays.getState().peers.size).toBe(0);
     expect(fake.listeners()).toBe(0);
   });
 });

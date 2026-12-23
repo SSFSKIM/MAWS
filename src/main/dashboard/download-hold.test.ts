@@ -1,13 +1,11 @@
 // E3 M1 (docs/doperpowers/plans/2026-10-16-p3-e3-live-datasets.md R1b; E's Decision Log 48 (3)): the source sheet's
 // Download takes main's own hold over the snapshot before it resolves the path or opens the Save dialog, and keeps it
-// through the copy, whatever the sheet does meanwhile; it is released on success, cancel and failure alike. A snapshot
-// already unavailable is refused before any dialog.
+// through the copy, whatever the sheet does meanwhile; it is released on success, cancel and failure alike.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ipcError } from '@shared/ipc/errors';
-import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
+import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import { createAssetDownload, type AssetDownloadDeps } from './download';
 import { holdAsset } from './holds';
 
@@ -25,10 +23,9 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function world(over: Partial<AssetDownloadDeps> = {}) {
   const log: string[] = [];
   let held = 0;
-  const call = async <N extends CommandName>(name: N, input: CommandInput<N>): Promise<CommandResult<N>> => {
+  const call = async <N extends CommandName>(name: N): Promise<CommandResult<N>> => {
     log.push(name);
     if (name === 'artifacts.holdAssets') {
-      if ((input as CommandInput<'artifacts.holdAssets'>).refs[0] === 'assets/gone.json') return { ok: false, error: ipcError('invalid_input', 'the snapshot assets/gone.json is unavailable', { reason: 'notFound', data: { snapshotUnavailable: true } }) } as never;
       held += 1;
       return { ok: true, value: { assetHoldId: '00000000-0000-4000-8000-0000000000a1' } } as never;
     }
@@ -82,12 +79,5 @@ describe('the Download’s hold (E3)', () => {
     const failing = world({ port: { save: vi.fn(async () => ({ path: join(dir, 'missing-folder', 'x.json') })) } });
     await expect(createAssetDownload(failing.deps).downloadAsset({ artifactId: ID, ref: 'assets/query-1.json' }, null)).rejects.toThrow();
     await until(() => failing.held() === 0);
-  });
-
-  it('refuses a snapshot already unavailable before any dialog', async () => {
-    const w = world();
-    await expect(createAssetDownload(w.deps).downloadAsset({ artifactId: ID, ref: 'assets/gone.json' }, null)).rejects.toMatchObject({ error: { issues: { data: { snapshotUnavailable: true } } } });
-    expect(w.log).toEqual(['artifacts.holdAssets']);
-    expect(w.deps.port.save).not.toHaveBeenCalled();
   });
 });

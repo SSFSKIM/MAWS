@@ -11,20 +11,18 @@
 //   scene keeps every console message of the app window, so `expectNothingLogged` can assert that none of the fixture's
 //   sentinels (cookie values, history paths and titles, the passwords) reached any of them (Design §16);
 // - `openSettingsBrowser`, `importThrough` and `report` drive Settings › Browser and the import sheet as the owner does;
-//   Settings is a modal dialog over the window (UX wave U7b, O-40): `closeSheet` leaves it open, `closeSettings` closes it;
-// - `shootImport` writes `e4b-<state>-<theme>.png` under docs/doperpowers/evidence/p1-e4b/ when MAWS_E4B_SHOTS=1.
-import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+//   Settings is a modal dialog over the window (UX wave U7b, O-40): `closeSheet` leaves it open, `closeSettings` closes it.
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import type { ImportedProfile } from '@shared/browser/profiles';
 import type { AppSessionId } from '@shared/graph/ids';
-import { buildChromeUserData, chromeExtensionId, SENTINEL_PREFIX, type ChromeUserData, type ChromeUserDataOptions } from '../../test/support/chrome-profile';
+import { buildChromeUserData, SENTINEL_PREFIX, type ChromeUserData, type ChromeUserDataOptions } from '../../test/support/chrome-profile';
 import { launchBrowserScene, type BrowserScene } from './browser-scene';
 import type { BrowserServer } from './browser-server';
 import { invoke, value } from './c7-replay';
-import { clearToasts, scratchProject, type Scratch } from './maws-tools';
-import { onLaunched, REPO_ROOT } from './launch';
+import { scratchProject, type Scratch } from './maws-tools';
+import { onLaunched } from './launch';
 import { menu } from './menu';
 import { settingsDialog } from './shell';
 
@@ -74,7 +72,7 @@ export async function launchImportScene(scratch: Scratch, server: BrowserServer,
 
 // Main's stdout and stderr from now on: Playwright's Electron child has both piped, and a listener added to a stream
 // already flowing receives every later chunk.
-export function collectMainOutput(app: ElectronApplication): () => string {
+function collectMainOutput(app: ElectronApplication): () => string {
   const chunks: string[] = [];
   const child = app.process();
   child.stdout?.on('data', (data: Buffer) => chunks.push(data.toString('utf8')));
@@ -153,8 +151,6 @@ export interface ImportChoices {
   cookies?: boolean;
   extensions?: boolean;
   bookmarks?: boolean; // cua #90
-  cancelDuring?: 'extensions'; // press Cancel once main reports this phase
-  atConsent?: (sheet: Locator) => Promise<void>; // runs in the consent state before Import
 }
 
 // The picker → consent → Import, with the unverified-files acknowledgement checked whenever it is offered; then the
@@ -171,12 +167,7 @@ export async function importThrough(s: SettingsWindow, choices: ImportChoices = 
   }
   const acknowledgement = sheet.getByRole('checkbox', { name: /^MAWS can't verify these extensions/ });
   if (await acknowledgement.count()) await acknowledgement.check();
-  await choices.atConsent?.(sheet);
   await sheet.getByRole('button', { name: 'Import', exact: true }).click();
-  if (choices.cancelDuring) {
-    await expect(sheet.locator(`[data-import-phase="${choices.cancelDuring}"]`)).toBeVisible();
-    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
-  }
   return report(s);
 }
 
@@ -254,44 +245,4 @@ export async function echoedCookies(page: Page): Promise<Record<string, string>>
 // The probe extension's content-script marker on a page's document, polled (it runs at document_idle).
 export async function expectContentScript(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.probeContentScript ?? null), { message: "the probe's content script marked the page" }).toBe('1');
-}
-
-// ---- the fixture, extended for the consent's height ------------------------------------------------------------------
-
-const EXTRA_NAMES = ['Tab Organizer', 'Reading Mode', 'Grammar Helper', 'Page Ruler', 'Color Picker', 'JSON Formatter', 'Session Buddy', 'Screenshot Tool', 'Dark Theme', 'Link Checker', 'Cookie Banner Hider', 'Translate Selection', 'Font Finder', 'Quick Notes', 'Tab Suspender', 'Video Speed'];
-
-// `n` more installed extensions in a fixture profile, each keyed so its directory is its id, with no background (a
-// copied and loaded row each, quick to settle): the owner's profile has twenty, and the consent must stay usable.
-export function addExtensions(chrome: ChromeUserData, profileDir: 'Default' | 'Profile 1', n: number): string[] {
-  const ids: string[] = [];
-  for (let k = 0; k < n; k++) {
-    const der = generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'der' });
-    const id = chromeExtensionId(der);
-    const dir = join(chrome.dir, profileDir, 'Extensions', id, '1.0.0_0');
-    mkdirSync(dir, { recursive: true });
-    const manifest = { manifest_version: 3, name: EXTRA_NAMES[k % EXTRA_NAMES.length], version: '1.0.0', description: 'A fixture extension with no background', key: der.toString('base64') };
-    writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest));
-    ids.push(id);
-  }
-  return ids;
-}
-
-// ---- evidence -------------------------------------------------------------------------------------------------------
-
-export const SHOTS = process.env.MAWS_E4B_SHOTS === '1' ? join(REPO_ROOT, 'docs/doperpowers/evidence/p1-e4b') : null;
-const THEMES = ['light', 'dark'] as const;
-
-// `e4b-<state>-<theme>.png`, the window as it stands in each theme, then back to light.
-export async function shootImport(s: ImportScene, state: string): Promise<void> {
-  if (SHOTS === null) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await clearToasts(s.page);
-  for (const theme of THEMES) {
-    value(await invoke(s.page, 'settings.set', { theme }));
-    await expect(s.page.locator('html')).toHaveAttribute('data-theme', theme);
-    await s.page.waitForTimeout(250);
-    await s.page.screenshot({ path: join(SHOTS, `e4b-${state}-${theme}.png`) });
-  }
-  value(await invoke(s.page, 'settings.set', { theme: 'light' }));
-  await expect(s.page.locator('html')).toHaveAttribute('data-theme', 'light');
 }

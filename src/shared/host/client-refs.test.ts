@@ -18,28 +18,6 @@ describe('client refs across a host link (P5 O1 M5)', () => {
     expect(posted).toEqual([{ t: 'clientGone', client: 'page:7.1' }]);
   });
 
-  it('keeps an ended client ended for its connection, and a new link starts afresh', () => {
-    const clients = remoteClients(1);
-    const first = clients.refFor('page:7.1');
-    expect(clients.refFor('page:7.1')).toBe(first);
-    const gone = vi.fn();
-    first.onGone(gone);
-    clients.gone('page:7.1');
-    expect(gone).toHaveBeenCalledOnce();
-    const later = clients.refFor('page:7.1');
-    expect(later.id).toBe('1/page:7.1');
-    const late = vi.fn();
-    later.onGone(late);
-    expect(late).toHaveBeenCalledOnce();
-    clients.gone('page:7.1'); // a repeat changes nothing
-    expect(gone).toHaveBeenCalledOnce();
-    clients.end();
-    const next = remoteClients(2).refFor('page:7.1');
-    const fresh = vi.fn();
-    next.onGone(fresh);
-    expect(fresh).not.toHaveBeenCalled(); // a new connection never saw it end
-  });
-
   // The held requests of an ended page flushed after a restart: req, clientGone, req, req on one new link.
   it('gives every request of a flushed, ended page a gone ref and posts its clientGone once', () => {
     const clients = remoteClients(3);

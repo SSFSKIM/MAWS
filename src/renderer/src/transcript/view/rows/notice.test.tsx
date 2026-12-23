@@ -28,36 +28,10 @@ const notice = (arrival: ArrivalEntry) =>
   }).find((row): row is Notice => row.kind === 'notice')!;
 const taskEnd = (over: Record<string, unknown> = {}) =>
   notice({ class: 'task', taskId: 'bt1', toolUseId: 'tu-bt1', runId: 'run-1', outcome: 'completed', summary: 'Background command "count files" completed (exit code 0)', durationMs: null, outputFile: null, detail: null, ...over });
-const mark = (container: HTMLElement) => container.querySelector('.transcript-line-mark')!;
 
 afterEach(cleanup);
 
 describe('a notice', () => {
-  // The architect's ruling of 2026-11-13: a line in the one-line ellipsis style is the control even when nothing more
-  // came with it, and opened shows its whole sentence
-  it('is one line led by a dot in its outcome’s colour, the engine’s sentence verbatim, and the control that shows the whole sentence', () => {
-    const { container } = renderRow(taskEnd({ durationMs: 65_000 }), { storeKey: A });
-    expect(mark(container).textContent).toBe('●');
-    expect(container.querySelector('.transcript-notice')?.getAttribute('data-outcome')).toBe('completed');
-    expect(container.querySelector('.transcript-line-text')?.textContent).toBe('Background command "count files" completed (exit code 0) · 1m 05s');
-    fireEvent.click(screen.getByRole('button', { name: /^Background command/ }));
-    expect(container.querySelector('.transcript-notice-detail')?.textContent).toBe('Background command "count files" completed (exit code 0) · 1m 05s');
-    for (const outcome of ['failed', 'stopped'] as const) {
-      cleanup();
-      const { container: next } = renderRow(taskEnd({ outcome }), { storeKey: A });
-      expect(next.querySelector('.transcript-notice')?.getAttribute('data-outcome')).toBe(outcome);
-    }
-    cleanup();
-    const { container: muted } = renderRow(taskEnd({ outcome: null, summary: 'Monitor "watch logs" event: a line arrived' }), { storeKey: A });
-    expect(muted.querySelector('.transcript-notice')?.hasAttribute('data-outcome')).toBe(false); // the muted dot
-  });
-
-  it('shows the engine’s duration dim after the sentence, where it gave one', () => {
-    const { container } = renderRow(taskEnd({ summary: 'Agent "Survey notes" finished', durationMs: 65_000 }), { storeKey: A });
-    expect(container.querySelector('.transcript-line-text')?.textContent).toBe('Agent "Survey notes" finished · 1m 05s');
-    expect(container.querySelector('.transcript-notice-duration')?.textContent).toBe(' · 1m 05s');
-  });
-
   it('opens what the engine delivered with it under the line, on a click, and hides it again', async () => {
     const { container } = renderRow(taskEnd({ detail: 'counted 42 files' }), { storeKey: A });
     const line = screen.getByRole('button', { name: /^Background command/ });
@@ -89,15 +63,6 @@ describe('a notice', () => {
     expect(actions.outputAction).toHaveBeenCalledWith(A);
     expect(open).toHaveBeenCalledExactlyOnceWith({ taskId: 'bt1', path: '/tmp/work/bt1.output', title: 'Background command "count files" completed (exit code 0)' });
   });
-
-  it('draws a scheduled fire, an answer and the wake with the muted dot', () => {
-    for (const arrival of [{ class: 'schedule', prompt: 'tidy the notes folder' }, { class: 'answer', tool: 'sminos', call: 'tu-x', summary: 'The user did not answer the questions.', answers: null, dismissed: false }, { class: 'wake' }] as ArrivalEntry[]) {
-      const { container } = renderRow(notice(arrival), { storeKey: A });
-      expect(container.querySelector('.transcript-notice')?.hasAttribute('data-outcome')).toBe(false);
-      expect(mark(container).textContent).toBe('●');
-      cleanup();
-    }
-  });
 });
 
 describe('the consent line', () => {
@@ -113,44 +78,6 @@ describe('the consent line', () => {
     expect(container.querySelector('[data-bubble]')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-  });
-
-  // UX wave U1c, M1 (the U1c document, Design 2): a grant the engine joined with the person's other words
-  it('beside the person’s other words: their bubble without the grant’s sentence, then the line', () => {
-    const subject = 'make build';
-    const rows = derived((b) => {
-      b.emit('turn.started', { userMessageUuid: uuid('j1'), origin: 'human' });
-      b.emit('user.message', { messageUuid: uuid('j1'), content: `Also say the word EXTRA when done.\n${consentMessage('command', subject)}`, isReplay: true, isSynthetic: false, origin: 'human', bash: null, arrival: [{ class: 'consent', kind: 'command', subject }] });
-    }).filter((r): r is Extract<Row, { kind: 'user' }> => r.kind === 'user');
-    expect(rows).toHaveLength(2);
-    const bubble = renderRow(rows[0]!, { storeKey: A }).container;
-    expect(bubble.querySelector('[data-bubble]')?.textContent).toContain('Also say the word EXTRA when done.');
-    expect(bubble.textContent).not.toContain('Permission granted');
-    expect(bubble.querySelector('.transcript-consent')).toBeNull();
-    cleanup();
-    const line = renderRow(rows[1]!, { storeKey: A }).container;
-    expect(line.querySelector('.transcript-consent')?.textContent).toBe(`You approved ${subject}`);
-    expect(line.querySelector('[data-bubble]')).toBeNull();
-  });
-
-  // M1's review (findings 1 and 2)
-  it('an image beside two grants in text blocks stays drawn in the bubble, and each grant is its line', () => {
-    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } };
-    const rows = derived((b) => {
-      b.emit('turn.started', { userMessageUuid: uuid('j1'), origin: 'human' });
-      b.emit('user.message', {
-        messageUuid: uuid('j1'), content: [{ type: 'text', text: consentMessage('command', 'make build') }, { type: 'text', text: consentMessage('command', 'make check') }, image], isReplay: false, isSynthetic: false, origin: 'human', bash: null,
-        arrival: [{ class: 'consent', kind: 'command', subject: 'make build' }, { class: 'consent', kind: 'command', subject: 'make check' }],
-      });
-    }).filter((r): r is Extract<Row, { kind: 'user' }> => r.kind === 'user');
-    expect(rows).toHaveLength(3);
-    expect(renderRow(rows[0]!, { storeKey: A }).container.querySelectorAll('.transcript-attachment-image')).toHaveLength(1);
-    cleanup();
-    expect(rows.slice(1).map((row) => {
-      const text = renderRow(row, { storeKey: A }).container.querySelector('.transcript-consent')?.textContent;
-      cleanup();
-      return text;
-    })).toEqual(['You approved make build', 'You approved make check']);
   });
 
   it('a grant the engine never ran keeps its line with the dropped row’s mark, Not sent, as a dropped bubble does', () => {

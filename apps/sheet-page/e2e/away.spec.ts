@@ -1,7 +1,7 @@
 // A sheet that changed while the page was away (M4; T14, T15): changes made while a tab was not connected are never
 // replayed to it, so at every snapshot the page reads the model of the session it shows again, and Send cannot be
-// pressed until that read has been applied. Away is a daemon restarted on the same port, and a tab hidden past its five
-// minutes (an injected clock) and shown again.
+// pressed until that read has been applied. Away here is a tab hidden past its five minutes (an injected clock) and shown
+// again; a daemon restarted on the same port is reachable.spec.ts's, and the store's part src/store.test.ts's.
 import type { Page, Route } from '@playwright/test';
 import { expect, test } from './fixtures';
 import { question, questionRecord, stateOf, writeState } from './records';
@@ -90,16 +90,6 @@ async function sentOnlyAfterTheRead(page: Page, ready: ReadyHold, reads: { held:
   expect(await page.evaluate((key) => localStorage.getItem(key), draftKey)).toBeNull(); // its draft went with it
   expect(await page.evaluate(() => (globalThis as { __loaded?: number }).__loaded)).toBe(1);
 }
-
-test('after a restart on the same port, the tab reconnects by itself, and Send waits for the sheet to be read again', async ({ page, mawsd }) => {
-  const ready = await drafted(page, mawsd);
-  await mawsd.stop();
-  withdraw(mawsd);
-  ready.hold();
-  const reads = await holdReads(page);
-  await mawsd.restart();
-  await sentOnlyAfterTheRead(page, ready, reads);
-});
 
 test('a tab hidden past its five minutes lets its connection go, and when shown reads the sheet again before Send', async ({ page, mawsd }) => {
   await page.clock.install();

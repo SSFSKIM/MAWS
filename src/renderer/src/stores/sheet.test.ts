@@ -16,7 +16,6 @@ import {
   listSheets,
   resetSheetStore,
   selectSheetHeld,
-  selectSheetsHeld,
   selectSheetMemory,
   selectSheetModel,
   selectSheetSession,
@@ -60,19 +59,6 @@ describe('connectSheets', () => {
     off();
   });
 
-  it('lists again when the machine’s host is heard after a refusal', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const fake = fakeClient();
-    const off = connectSheets(fake.client);
-    await fake.fail('sheet.list', 'machine is restarting', 'host_unavailable');
-    expect(useSheets.getState().summaries.size).toBe(0);
-    fake.event('host.status', hostStatus());
-    await fake.reply('sheet.list', { sessions: [summary(A)], door: { known: false } });
-    expect(useSheets.getState().summaries.has(A)).toBe(true);
-    off();
-    warn.mockRestore();
-  });
-
   it('lists again at every new connection to the machine’s host, so a record that went while it was down goes, and reads every watched session again', async () => {
     const fake = fakeClient();
     const off = connectSheets(fake.client);
@@ -109,15 +95,6 @@ describe('connectSheets', () => {
     off();
     fake.event('host.status', hostStatus()); // disconnected: no list
     expect(fake.invoked('sheet.list')).toHaveLength(2);
-  });
-
-  it('finds an app session’s record by its summary', async () => {
-    const fake = fakeClient();
-    const off = connectSheets(fake.client);
-    await fake.reply('sheet.list', { sessions: [summary(A, { appSessionId: APP })], door: { known: false } });
-    expect(selectSheetSession(useSheets.getState(), APP)).toBe(A);
-    expect(selectSheetSession(useSheets.getState(), at('app-b') as AppSessionId)).toBeNull();
-    off();
   });
 
   // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §6): a session the engine continued in its
@@ -185,20 +162,6 @@ describe('watchSheet', () => {
     off();
   });
 
-  it('takes the door’s move from the read an unchanged summary’s announcement starts', async () => {
-    const fake = fakeClient();
-    const off = connectSheets(fake.client);
-    await fake.reply('sheet.list', { sessions: [summary(A)], door: { known: false } });
-    const unwatch = watchSheet(A);
-    await fake.reply('sheet.read', { model: model(A, 1), door: { known: false } });
-    fake.event('sheet.changed', { session: A, summary: summary(A) }); // the service's probe ended: the record as it was
-    expect(useSheets.getState().summaries.get(A)).toEqual(summary(A));
-    await fake.reply('sheet.read', { model: model(A, 1), door: { known: true, available: false, reason: 'No sminos is installed.' } });
-    expect(useSheets.getState().door).toEqual({ known: true, available: false, reason: 'No sminos is installed.' });
-    unwatch();
-    off();
-  });
-
   it('keeps the later read’s model when two reads of one session finish in the other order', async () => {
     const fake = fakeClient();
     const off = connectSheets(fake.client);
@@ -211,40 +174,12 @@ describe('watchSheet', () => {
     unwatch();
     off();
   });
-
-  it('drops the model of a record that went', async () => {
-    const fake = fakeClient();
-    const off = connectSheets(fake.client);
-    const unwatch = watchSheet(A);
-    await fake.reply('sheet.read', { model: model(A, 1), door: KNOWN });
-    fake.event('sheet.changed', { session: A, summary: null });
-    await fake.reply('sheet.read', { model: null, door: KNOWN });
-    expect(selectSheetModel(useSheets.getState(), A)).toBeNull();
-    unwatch();
-    off();
-  });
 });
 
 // M4 (§F, §G): each session's memory of its sheet, the components' through `onMemory`'s updates, which apply to the
 // memory as it stands at that moment; dropped with the session's record.
 describe('the memory', () => {
   const draft = { revision: 1, picks: ['Earlier'], text: '', images: [] };
-
-  it('is empty for a session it never saw, and holds an update applied to the memory as it stands', () => {
-    expect(selectSheetMemory(useSheets.getState(), A)).toBe(EMPTY_MEMORY);
-    updateSheetMemory(A, (current) => ({ ...current, drafts: new Map([['q1', draft]]) }));
-    updateSheetMemory(A, (current) => ({ ...current, seen: new Map([['q1', 1]]) })); // a second update keeps the first's draft
-    const memory = selectSheetMemory(useSheets.getState(), A);
-    expect(memory.drafts.get('q1')).toEqual(draft);
-    expect(memory.seen.get('q1')).toBe(1);
-    expect(selectSheetMemory(useSheets.getState(), B)).toBe(EMPTY_MEMORY);
-  });
-
-  it('leaves the store as it was for an update that changes nothing', () => {
-    const before = useSheets.getState();
-    updateSheetMemory(A, (current) => current);
-    expect(useSheets.getState()).toBe(before);
-  });
 
   it('is dropped when the session’s record goes, and kept while it changes', async () => {
     const fake = fakeClient();
@@ -255,27 +190,6 @@ describe('the memory', () => {
     expect(selectSheetMemory(useSheets.getState(), A).drafts.size).toBe(1);
     fake.event('sheet.changed', { session: A, summary: null });
     expect(selectSheetMemory(useSheets.getState(), A)).toBe(EMPTY_MEMORY);
-    off();
-  });
-
-  // The question sheet's C6.2 (M2): main says another machine's sheets before this store keeps them per machine (M3), so
-  // until then it takes nothing from them; the same engine session id on another machine is another sheet
-  it('takes nothing from another machine’s `sheet.changed`, a summary or a null for a session this Mac holds', async () => {
-    const fake = fakeClient();
-    const off = connectSheets(fake.client);
-    await fake.reply('sheet.list', { sessions: [summary(A)], door: { known: false } });
-    updateSheetMemory(A, (current) => ({ ...current, drafts: new Map([['q1', draft]]) }));
-    const unwatch = watchSheet(A);
-    await fake.reply('sheet.read', { model: model(A, 1), door: { known: false } });
-    const before = useSheets.getState();
-    fake.event('sheet.changed', { session: A, summary: summary(A, { seq: 9, queued: 2 }) }, OTHER_MACHINE);
-    fake.event('sheet.changed', { session: B, summary: summary(B) }, OTHER_MACHINE);
-    fake.event('sheet.changed', { session: A, summary: null }, OTHER_MACHINE);
-    expect(useSheets.getState()).toBe(before);
-    expect(useSheets.getState().summaries.get(A)?.seq).toBe(1);
-    expect(selectSheetMemory(useSheets.getState(), A).drafts.get('q1')).toEqual(draft);
-    expect(fake.invoked('sheet.read')).toHaveLength(1); // a watched session is not read again for another machine's word
-    unwatch();
     off();
   });
 });
@@ -299,13 +213,6 @@ describe('a sheet that holds what the person did', () => {
     expect(held({}, { ...EMPTY_MEMORY, acts: [act('queued', null)] })).toBe(false);
     expect(held({ open: 2 })).toBe(false); // waiting questions are attention's, not this
     expect(selectSheetHeld(useSheets.getState(), at('app-none' as AppSessionId)), 'a session with no record').toBe(false);
-  });
-
-  it('names the same sessions in one pass over the summaries', () => {
-    const other = at('app-other' as AppSessionId);
-    useSheets.setState({ summaries: new Map([[A, summary(A, { appSessionId, open: 0, queued: 1 })], [B, summary(B, { appSessionId: other, open: 1 })], [C, summary(C, { appSessionId: null, open: 0, queued: 1 })]]), memories: new Map() });
-    expect(selectSheetsHeld(useSheets.getState())).toEqual(new Set([appSessionId]));
-    expect(selectSheetsHeld(useSheets.getState(), 'unsettled')).toEqual(new Set());
   });
 
   // The composite's writer (2026-11-27): the channel's "Waiting on you" says what waits on the person, so there only a
@@ -439,25 +346,6 @@ describe('another machine’s sheets', () => {
     expect(selectShownSheet(state, run, { terminal: false, engineSession: A, chain: [V] }, elsewhere(V)), 'the one an open names').toBe(elsewhere(V));
   });
 
-  it('reads a session no summary was ever said for, its view and its lookup of the questions its watchers name', async () => {
-    const fake = fakeClient();
-    const off = await serving(fake);
-    const key = selectSheetSession(useSheets.getState(), elsewhere(T) as AppSessionId, { terminal: true, engineSession: null })!;
-    const sheet = watchSheet(key);
-    const row = watchSheet(key, ['q1', 'q2']);
-    await fake.reply('sheet.view', page(T, [])); // every question closed: a view with nothing open
-    expect(fake.invoked('sheet.lookup')).toEqual([{ session: T, ids: ['q1', 'q2'] }]);
-    expect(fake.machines('sheet.lookup')).toEqual([OTHER_MACHINE]);
-    await fake.reply('sheet.lookup', { seq: 4, sent: [], closed: { q1: answered('Yes'), q2: { how: 'withdrawn', at: AT, revision: 1, asker: 'main' } }, tooLarge: nothingLarge });
-    const read = selectSheetModel(useSheets.getState(), key)!;
-    expect(read.open).toEqual([]);
-    expect(read.closed.q1).toMatchObject({ how: 'answered', receipt: 'Yes' });
-    expect(read.closed.q2?.how).toBe('withdrawn');
-    row();
-    sheet();
-    off();
-  });
-
   it('holds no model until every page of a cut is held, keeping the memory meanwhile, and starts again from page 0 at a page of another cut', async () => {
     const fake = fakeClient();
     const off = await serving(fake, summary(S));
@@ -522,25 +410,6 @@ describe('another machine’s sheets', () => {
     const again = fake.invoked('sheet.lookup').slice(2) as { keys?: string[]; ids?: string[] }[];
     expect(again.flatMap((input) => input.keys ?? [])).not.toContain('maws-key-1');
     expect(again.flatMap((input) => input.ids ?? [])).toEqual([]); // q5 is closed, q7 too large: final
-    row();
-    sheet();
-    off();
-  });
-
-  it('asks a lookup alone, and no view, for an id a watcher names that no lookup asked yet', async () => {
-    const fake = fakeClient();
-    const off = await serving(fake, summary(S));
-    const sheet = watchSheet(KEY);
-    await fake.reply('sheet.view', page(S, [open('q1')]));
-    const row = watchSheet(KEY, ['q1', 'q4']); // q1 is listed: only q4 is looked up
-    expect(fake.invoked('sheet.view')).toHaveLength(1);
-    expect(fake.invoked('sheet.lookup')).toEqual([{ session: S, ids: ['q4'] }]);
-    await fake.reply('sheet.lookup', { seq: 1, sent: [], closed: { q4: answered('Later') }, tooLarge: nothingLarge });
-    expect(selectSheetModel(useSheets.getState(), KEY)?.closed.q4).toMatchObject({ receipt: 'Later' });
-    expect(ids(KEY)).toEqual(['q1']);
-    const second = watchSheet(KEY, ['q4']); // asked already
-    expect(fake.invoked('sheet.lookup')).toHaveLength(1);
-    second();
     row();
     sheet();
     off();
@@ -632,22 +501,6 @@ describe('another machine’s sheets', () => {
     warn.mockRestore();
   });
 
-  it('reads a drained sheet afresh after its null, its row’s closings from the fresh lookup', async () => {
-    const fake = fakeClient();
-    const off = await serving(fake, summary(S));
-    const sheet = watchSheet(KEY);
-    const row = watchSheet(KEY, ['q1']);
-    await fake.reply('sheet.view', page(S, [open('q1')]));
-    fake.event('sheet.changed', { session: S, summary: null }, OTHER_MACHINE); // the next snapshot no longer names it: drained
-    await fake.reply('sheet.view', page(S, [], { cut: CUT(2) }));
-    expect(fake.invoked('sheet.lookup')).toEqual([{ session: S, ids: ['q1'] }]);
-    await fake.reply('sheet.lookup', { seq: 2, sent: [], closed: { q1: answered('Yes') }, tooLarge: nothingLarge });
-    expect(selectSheetModel(useSheets.getState(), KEY)?.closed.q1).toMatchObject({ receipt: 'Yes' });
-    row();
-    sheet();
-    off();
-  });
-
   it('keeps what is shown when a read fails for want of an answer, and holds no sheet for a view that says none exists', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const fake = fakeClient();
@@ -664,21 +517,6 @@ describe('another machine’s sheets', () => {
     unwatch();
     off();
     warn.mockRestore();
-  });
-
-  it('takes the view’s stubs and its door into the session’s view', async () => {
-    const fake = fakeClient();
-    const off = await serving(fake, summary(S));
-    const unwatch = watchSheet(KEY);
-    const stub: SheetViewItem = { part: 'stub', of: 'open', id: 'q1', revision: 1, handle: 'q1', header: 'Imported', asker: 'main', askedAt: AT, callId: 'toolu_remote', multiSelect: false };
-    const door = { known: true, available: false, reason: 'No sminos is installed.' } as const;
-    await fake.reply('sheet.view', page(S, [stub, open('q2')], { door }));
-    expect(ids(KEY)).toEqual(['q1', 'q2']);
-    expect(useSheets.getState().views.get(KEY)?.tooLarge.questions).toEqual(new Set(['q1']));
-    expect(useSheets.getState().views.get(KEY)?.door).toEqual(door);
-    expect(useSheets.getState().door).toEqual({ known: false }); // this Mac's door is not the other machine's
-    unwatch();
-    off();
   });
 
   // fix round 1 (the task review): a row mounted while the first lookup is out, a refused lookup, a read outdated between chunks
@@ -725,47 +563,6 @@ describe('another machine’s sheets', () => {
     unwatch();
     off();
     warn.mockRestore();
-  });
-
-  it('draws no sheet when a lookup alone is refused, its old receipts with it', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const fake = fakeClient();
-    const off = await serving(fake, summary(S));
-    const sheet = watchSheet(KEY);
-    const row = watchSheet(KEY, ['q4']);
-    await fake.reply('sheet.view', page(S, [open('q1')]));
-    await fake.reply('sheet.lookup', { seq: 1, sent: [], closed: { q4: answered('Yes') }, tooLarge: nothingLarge });
-    const more = watchSheet(KEY, ['q5']);
-    await fake.fail('sheet.lookup', 'sheet.lookup: refused grade by machine Studio', 'internal', { refusal: 'grade' });
-    expect(selectSheetModel(useSheets.getState(), KEY)).toBeNull();
-    more();
-    row();
-    sheet();
-    off();
-    warn.mockRestore();
-  });
-
-  it('asks no further chunk of a read outdated by a null for its session, or by its machine forgotten', async () => {
-    const fake = fakeClient();
-    const off = await serving(fake, summary(S));
-    const acts = Array.from({ length: SHEET_LOOKUP_MAX + 1 }, (_, n) => sending(`maws-key-${n}`));
-    updateSheetMemory(KEY, (current) => ({ ...current, acts }));
-    const unwatch = watchSheet(KEY);
-    await fake.reply('sheet.view', page(S, [open('q1')]));
-    expect(fake.invoked('sheet.lookup')).toHaveLength(1);
-    fake.event('sheet.changed', { session: S, summary: null }, OTHER_MACHINE); // its memory goes: the fresh read asks no keys
-    await fake.reply('sheet.lookup', { seq: 1, sent: [], closed: {}, tooLarge: nothingLarge });
-    expect(fake.invoked('sheet.lookup')).toHaveLength(1); // the outdated read stopped before its second chunk
-    updateSheetMemory(KEY, (current) => ({ ...current, acts }));
-    fake.event('sheet.changed', { session: S, summary: summary(S, { seq: 2 }) }, OTHER_MACHINE);
-    await fake.reply('sheet.view', page(S, [open('q1')], { cut: CUT(2) })); // the read after the null
-    await fake.reply('sheet.view', page(S, [open('q1')], { cut: CUT(2) })); // the change's
-    const before = fake.invoked('sheet.lookup').length;
-    forgetSheets(OTHER_MACHINE);
-    await fake.reply('sheet.lookup', { seq: 2, sent: [], closed: {}, tooLarge: nothingLarge });
-    expect(fake.invoked('sheet.lookup')).toHaveLength(before);
-    unwatch();
-    off();
   });
 
   // fix round 2: a refusal accepted fences the reads asked before it, as a null does

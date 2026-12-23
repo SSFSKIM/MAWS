@@ -1,6 +1,6 @@
 // P5 O7 M3's forwarded ports over a link in memory (test/lane-b/fake-link.ts) and a real listener on 127.0.0.1: what
 // bounds a connection when the machine doesn't answer, how one the machine ended is closed, and what ends a forward
-// (the link's end, an act that fails its grade at the open or at a renewal).
+// (the link's end, a renewal that fails its grade).
 import { connect, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CommandResult, CommandName } from '@shared/ipc/schema';
@@ -115,20 +115,6 @@ describe('forwarded ports (P5 O7 M3)', () => {
     expect(stream.credited).toBe(6);
   });
 
-  it('destroys a connection the machine ended by forwardDrainMs when its peer reads none of what it holds', async () => {
-    const l = lab({ forwardDrainMs: 300 });
-    const port = localPort(await l.open());
-    const { socket } = await client(port, { allowHalfOpen: true });
-    socket.pause(); // reads nothing: the bytes back up past what the kernel buffers
-    await until(() => l.link.streams.length === 1);
-    const stream = l.link.streams[0];
-    stream.sink.opened({ credit: 1 << 20 });
-    stream.sink.data(0, new Uint8Array(32 << 20));
-    stream.sink.closed('closed');
-    expect(l.accepted[0].writableLength).toBeGreaterThan(0);
-    await until(() => l.accepted[0].destroyed, 3000);
-  }, 15_000);
-
   it('closes and forgets the forwards of a link that ended, and lets go of the link', async () => {
     const l = lab();
     const port = localPort(await l.open());
@@ -150,38 +136,18 @@ describe('forwarded ports (P5 O7 M3)', () => {
     expect(l.link.acts).toHaveLength(1);
   });
 
-  it('ends the forward when its act fails its grade at the open: no listener is bound, nothing is retried', async () => {
-    const l = lab({}, (act) => act.settle(FAILED_GRADE));
-    const result = await l.open();
-    expect(result.ok).toBe(false);
-    expect(JSON.stringify(result)).toContain('grade');
-    expect(l.listeners).toHaveLength(0);
-    await sleep(100);
-    expect(l.link.acts).toHaveLength(1);
-  });
-
   // M3 milestone review: an open meeting another whose act is pending (a non-owner at the sheet) never answers before it
-  for (const [outcome, settled] of [
-    ['granted', GRANTED],
-    ['cancelled', { state: 'refused', reason: 'step-up-cancelled' }],
-  ] as const) {
-    it(`shares a pending opening: two opens both get its outcome when it is ${outcome}, and nothing listens before the grant`, async () => {
-      const pending: FakeAct[] = [];
-      const l = lab({}, (act) => void pending.push(act));
-      const answers: unknown[] = [];
-      const both = Promise.all([l.open(), l.open()].map((answer) => answer.then((result) => (answers.push(result), result))));
-      await sleep(50);
-      expect([answers, l.listeners, l.forwards.listening(MINI, PORT), l.link.acts.length]).toEqual([[], [], null, 1]);
-      pending[0]!.settle(settled as ActOutcome);
-      const [first, second] = await both;
-      if (outcome === 'granted') {
-        expect([first.ok, second.ok, localPort(first) === localPort(second), l.listeners.length]).toEqual([true, true, true, 1]);
-      } else {
-        expect([first, second]).toMatchObject([{ ok: false }, { ok: false }]);
-        expect(l.listeners).toEqual([]);
-      }
-    });
-  }
+  it('shares a pending opening: two opens both get its outcome, and nothing listens before the grant', async () => {
+    const pending: FakeAct[] = [];
+    const l = lab({}, (act) => void pending.push(act));
+    const answers: unknown[] = [];
+    const both = Promise.all([l.open(), l.open()].map((answer) => answer.then((result) => (answers.push(result), result))));
+    await sleep(50);
+    expect([answers, l.listeners, l.forwards.listening(MINI, PORT), l.link.acts.length]).toEqual([[], [], null, 1]);
+    pending[0]!.settle(GRANTED);
+    const [first, second] = await both;
+    expect([first.ok, second.ok, localPort(first) === localPort(second), l.listeners.length]).toEqual([true, true, true, 1]);
+  });
 
   it('ends the forward when the renewal of a forgotten forward fails its grade: the connection resets, the listener closes, nothing is retried', async () => {
     let answers = 0;

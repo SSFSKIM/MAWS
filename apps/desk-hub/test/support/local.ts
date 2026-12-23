@@ -14,7 +14,6 @@ import { AccessStandin, IDENTITY_HEADER } from '../../local/standin.ts';
 import type { MachineView } from '../../src/protocol/identity';
 import { generateVapidKey } from '../../src/push/web-push';
 import {
-  ABORT_REASON,
   ALARM_PATH,
   BACKDATE_PATH,
   UNLISTED_PATH,
@@ -24,21 +23,12 @@ import {
   LEAVE_HOLD_PATH,
   LEAVE_RELEASE_PATH,
   OFFLINE_RETRY_PATH,
-  MACHINE_ABORT_PATH,
   MACHINE_PROBE_PATH,
   MEMBER_PATH,
   ORG_ROW_PATH,
-  PROJECT_ARCHIVE_HOLD_PATH,
   PROJECT_BACKLOG_PATH,
-  PROJECT_CALLS_PATH,
-  PROJECT_FORGET_FAULT_PATH,
-  PROJECT_HOLD_PATH,
   PROJECT_LEASE_PATH,
   PROJECT_LIFE_PATH,
-  PROJECT_QUEUES_PATH,
-  PROJECT_SEND_PATH,
-  PROJECT_VISIBLE_PATH,
-  PROJECT_RECEIPTS_PATH,
   PROJECTS_PATH,
   SEND_FAULT_PATH,
   REVOKE_FAULT_PATH,
@@ -49,14 +39,9 @@ import {
   REPORT_PATH,
   REPORT_RETRY_PATH,
   RETRY_BASE_PATH,
-  SUMMARIES_BEFORE_LIVE_PATH,
-  SUMMARY_AS_PREVIOUS_PATH,
   SUMMARY_FAULT_PATH,
   TIMING_PATH,
-  UNREGISTER_PATH,
-  PROJECT_MACHINES_PATH,
   PROJECT_FRAMES_PATH,
-  PROJECTION_PATH,
   PROJECT_STATE_FAULT_PATH,
   MISSING_METHOD_PATH,
   REGISTRY_RPC_PATH,
@@ -67,14 +52,10 @@ import {
   CLAIM_HOLD_PATH,
   CLAIM_HELD_PATH,
   CLAIM_RELEASE_PATH,
-  UPGRADE_HOLD_PATH,
-  UPGRADE_HELD_PATH,
-  UPGRADE_RELEASE_PATH,
   RELAY_FAULT_PATH,
   RELAY_PROJECTS_PATH,
   PROJECT_PAGE_FAULT_PATH,
   PROJECTS_PUSH_RESET_PATH,
-  RELAY_SNAPSHOT_PATH,
   RELAY_CONN_PATH,
   CLAIM_PATH,
   WRAPPED_KEY_SEED_PATH,
@@ -174,13 +155,12 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
   const faults: Fault[] = [];
   /** Pushes the Worker sent to a push service at `https://push.test/…`, which answers 201 unless told otherwise. */
   const pushes: Push[] = [];
-  const pushAnswers = new Map<string, number>();
   const outbound = async (request: Request): Promise<Response> => {
     if (new URL(request.url).hostname === 'push.test') {
       const headers: Record<string, string> = {};
       request.headers.forEach((value, name) => (headers[name] = value));
       pushes.push({ endpoint: request.url, headers, body: new Uint8Array(await request.arrayBuffer()) });
-      return new Response(null, { status: pushAnswers.get(request.url) ?? 201 });
+      return new Response(null, { status: 201 });
     }
     let effect: Effect = null;
     for (const fault of faults) if ((effect = await fault(request)) !== null) break;
@@ -298,8 +278,6 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
       await seam('MACHINE', machine, `${SEND_FAULT_PATH}?kind=${kind}`);
     },
     pushes,
-    /** A push service's answer per endpoint (201 when unset): 404 or 410 says the subscription is gone. */
-    pushAnswers,
     /**
      * A member's socket upgrade straight to a project's object (`/socket`) or the Registry (`/grid`), with the headers
      * the Worker sets once it resolved the member: how an upgrade the Worker admitted reaches the object late, after
@@ -353,14 +331,6 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async rewriteOrgRow(row: { id: string; name: string }) {
       await seam('REGISTRY', ORG, ORG_ROW_PATH, row);
     },
-    /** Consume an alarm as workerd does, optionally ageing receipts to model time passing; inspect SQL directly. */
-    async receiptAlarm(project: string, ageByMs = 0): Promise<{ before: number; rows: Array<{ rpc: string; updated: number }>; alarm: number | null }> {
-      return JSON.parse(await seam('PROJECT', project, PROJECT_RECEIPTS_PATH, { ageByMs }));
-    },
-    /** How many calls machines made to a project's object, and how many frames they carried. */
-    async projectCalls(project: string): Promise<{ calls: number; frames: number }> {
-      return JSON.parse(await seam('PROJECT', project, PROJECT_CALLS_PATH)) as { calls: number; frames: number };
-    },
     /**
      * Hands a project a machine's frames as DX2's stream handed them, under that machine's credential and a generation of
      * the suite's: how a suite seeds the history phase 1 left in a log (DX1 writers, mac-only events) now that no machine
@@ -375,9 +345,9 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
       };
       return stub.fromMachine({ org: ORG, project, machine, client, generation, leaseMs: 60_000 }, frames);
     },
-    /** Hands a project a lease's renewal or close for any generation, as a late one from an older stream would come. */
-    async lease(project: string, change: { op: 'renew' | 'closed' | 'forget'; machine: string; generation: number; leaseMs?: number }) {
-      await seam('PROJECT', project, PROJECT_LEASE_PATH, { org: ORG, project, client: '', leaseMs: 0, ...change });
+    /** Hands a project a revocation of a machine's connection (`forget`), as the Registry's reaches it. */
+    async lease(project: string, change: { op: 'forget'; machine: string; generation: number }) {
+      await seam('PROJECT', project, PROJECT_LEASE_PATH, { org: ORG, project, ...change });
     },
     /**
      * Evicts an object, as Cloudflare does to an idle one: its memory is gone and the next request constructs it again.
@@ -386,20 +356,6 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async evict(className: 'Project' | 'Machine' | 'Registry' | 'Store', name: string, webSockets: 'close' | 'hibernate' = 'close') {
       await mf.unsafeEvictDurableObject('desk-hub', className, { name, webSockets });
     },
-    /** Terminates a machine's object (`ctx.abort()`): its memory and its stream end, and nothing tells its projects.
-     * `evict` cannot do this to a `Machine` with an open stream, which workerd holds as an active reference. The seam's
-     * request fails with the abort's own reason, and only that failure is taken for a termination. */
-    async terminate(machine: string) {
-      let failure: unknown;
-      try {
-        await seam('MACHINE', machine, MACHINE_ABORT_PATH);
-      } catch (error) {
-        failure = error;
-      }
-      if (!(failure instanceof Error && failure.message.includes(ABORT_REASON))) {
-        throw new Error(`the Machine was not terminated: ${failure === undefined ? 'its seam answered' : String(failure)}`);
-      }
-    },
     /** Holds the machine's next send of a `kind` frame until `releaseSend` (the suites' Worker only). */
     async holdSend(machine: string, kind: string) {
       await seam('MACHINE', machine, `${SEND_HOLD_PATH}?kind=${kind}`);
@@ -407,10 +363,6 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     /** Hands `frames` to the project as the machine's object would, under `ctx` (a frame RL1 never carries, say). */
     async projectFrames(project: string, ctx: Record<string, unknown>, frames: unknown[]): Promise<unknown> {
       return JSON.parse(await seam('PROJECT', project, PROJECT_FRAMES_PATH, { ctx, frames }));
-    },
-    /** The machine streams a project fans out to: its `machines` rows. */
-    async projectMachines(project: string): Promise<Array<{ name: string; generation: number }>> {
-      return JSON.parse(await seam('PROJECT', project, PROJECT_MACHINES_PATH)) as Array<{ name: string; generation: number }>;
     },
     /** Releases the machine's held send, once it is held (waiting for it to be). */
     async releaseSend(machine: string) {
@@ -477,19 +429,6 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async passHold(change: { hold?: number; release?: boolean } = {}): Promise<{ held: boolean; records: Array<{ machine: string; revision: number }> }> {
       return JSON.parse(await seam('REGISTRY', ORG, PASS_HOLD_PATH, change)) as { held: boolean; records: Array<{ machine: string; revision: number }> };
     },
-    /** Resets the Registry (`ctx.abort()`) once what it stored is durable, as a code update would: a pass held and every
-     * call in flight end with it. The seam's request fails with the abort's own reason, and only that failure counts. */
-    async resetRegistry() {
-      let failure: unknown;
-      try {
-        await seam('REGISTRY', ORG, PASS_HOLD_PATH, { reset: true });
-      } catch (error) {
-        failure = error;
-      }
-      if (!(failure instanceof Error && failure.message.includes(ABORT_REASON))) {
-        throw new Error(`the Registry was not reset: ${failure === undefined ? 'its seam answered' : String(failure)}`);
-      }
-    },
     /** Sets how long an unfinished offline revocation waits before it is tried again (null: the deployed minute), and
      * wakes the Registry's alarm. */
     async offlineRetry(ms: number | null) {
@@ -512,18 +451,6 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     },
-    /** Holds, or releases, a project's lookups of its archive machine (an upload of a legacy/ feed makes one). */
-    async holdArchiveLookups(project: string, hold: boolean) {
-      await seam('PROJECT', project, PROJECT_ARCHIVE_HOLD_PATH, { hold });
-    },
-    /** A project's send queues, `<machine>#<generation>#<lane>`. */
-    async projectQueues(project: string): Promise<string[]> {
-      return JSON.parse(await seam('PROJECT', project, PROJECT_QUEUES_PATH)) as string[];
-    },
-    /** Has a project queue a frame for a machine's stream of `generation`, as a reply on a retired stream is queued. */
-    async projectSend(project: string, machine: string, generation: number, frame: unknown) {
-      await seam('PROJECT', project, PROJECT_SEND_PATH, { machine, generation, frame });
-    },
     /** Makes the Registry throw from the project's next `times` summary reports (0 disarms), as a report to a Registry a
      * code update reset fails; without `times`, arms nothing. Answers the throws still armed and the reports taken since
      * it was armed (the suites' Worker only). */
@@ -538,20 +465,15 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
       else if ('relay' in of) await seam('MACHINE', `ref:${of.relay}`, RETRY_BASE_PATH, { ms });
       else await seam('PROJECT', of.project, RETRY_BASE_PATH, { ms });
     },
-    /** Makes the Registry's next `times` reads of a projects page throw (none armed without `times`), each held until
-     * released when `hold` is set; `release` lets the held one throw. Answers the throws still armed, the reads taken
-     * since it was armed, and whether one is held. */
-    async projectPageFault(times?: number, options: { hold?: boolean; release?: boolean } = {}): Promise<{ remaining: number; calls: number; held: boolean }> {
-      return JSON.parse(await seam('REGISTRY', ORG, PROJECT_PAGE_FAULT_PATH, { times, ...options })) as { remaining: number; calls: number; held: boolean };
+    /** Makes the Registry's next `times` reads of a projects page throw (0 disarms; none armed without `times`). Answers
+     * the throws still armed and the reads taken since it was armed. */
+    async projectPageFault(times?: number): Promise<{ remaining: number; calls: number }> {
+      return JSON.parse(await seam('REGISTRY', ORG, PROJECT_PAGE_FAULT_PATH, { times })) as { remaining: number; calls: number };
     },
     /** Arms the Registry (`arm`) to be reset between the next projects record's store and its pushes, once the store is
      * durable, as a code update's reset under them would; answers whether it is armed and how many resets it made. */
     async projectsPushReset(arm = false): Promise<{ armed: boolean; resets: number }> {
       return JSON.parse(await seam('REGISTRY', ORG, PROJECTS_PUSH_RESET_PATH, { arm })) as { armed: boolean; resets: number };
-    },
-    /** How a machine's ref object's projects snapshot stands: null when none is being read. */
-    async relaySnapshot(ref: string): Promise<{ conn: number; held: number; waiting: boolean } | null> {
-      return JSON.parse(await seam('MACHINE', `ref:${ref}`, RELAY_SNAPSHOT_PATH)) as { conn: number; held: number; waiting: boolean } | null;
     },
     /** The number of a machine's current RL1 connection, as its ref object's relay counts it; null when none is held. */
     async relayConn(ref: string): Promise<number | null> {
@@ -561,51 +483,17 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async reportRetryWaits(project: string): Promise<boolean> {
       return (JSON.parse(await seam('PROJECT', project, REPORT_RETRY_PATH)) as { waiting: boolean }).waiting;
     },
-    /** Makes a project's next `forget` throw, as a failed RPC from the Registry would (the suites' Worker only). */
-    async failNextForget(project: string) {
-      await seam('PROJECT', project, PROJECT_FORGET_FAULT_PATH);
-    },
     /** How many pages of `hello` backlogs a project has read. */
     async backlogPages(project: string): Promise<number> {
       return JSON.parse(await seam('PROJECT', project, PROJECT_BACKLOG_PATH)) as number;
-    },
-    /** Holds, or releases, a project's `hello`s at their registration. */
-    async holdHellos(project: string, hold: boolean) {
-      await seam('PROJECT', project, PROJECT_HOLD_PATH, { hold });
-    },
-    /** Shortens how long a socket's `visibility` holds a project's pushes back (90 s deployed). */
-    async visibleWindow(project: string, ms: number) {
-      await seam('PROJECT', project, PROJECT_VISIBLE_PATH, { ms });
-    },
-    /** Drops a project's row from the Registry, as a hub from before machine projects never held one. */
-    async unregister(id: string) {
-      await seam('REGISTRY', ORG, UNREGISTER_PATH, { id });
     },
     /** Hands the Registry a project's summary report, as one delivered late would arrive; the org's machines after. */
     async report(project: string, report: unknown): Promise<{ machines: MachineView[] }> {
       return JSON.parse(await seam('REGISTRY', ORG, REPORT_PATH, { project, report })) as { machines: MachineView[] };
     },
-    /** Drops `live` from the Registry's `summaries`, as a registry stored before it; evict the Registry next, and its
-     * construction adds the column again. */
-    async summariesBeforeLive() {
-      await seam('REGISTRY', ORG, SUMMARIES_BEFORE_LIVE_PATH);
-    },
-    /** Has the Registry take `project`'s next summary report as the version before `live` did: stored without it,
-     * answered with nothing. */
-    async nextSummaryAsPrevious(project: string) {
-      await seam('REGISTRY', ORG, SUMMARY_AS_PREVIOUS_PATH, { project });
-    },
     /** Puts `count` projects straight into the Registry, with long names. */
     async addProjects(count: number, prefix: string) {
       await seam('REGISTRY', ORG, PROJECTS_PATH, { count, prefix });
-    },
-    /** The Registry's projection of the org state. */
-    async projection(): Promise<{
-      members: Array<{ id: string; email: string; role: string }>;
-      devices: Array<{ id: string; member: string; class: string; access_client_id: string | null }>;
-      machines: Array<{ ref: string; name: string; pub: string; owners: string[] | 'org' }>;
-    }> {
-      return JSON.parse(await seam('REGISTRY', ORG, PROJECTION_PATH));
     },
     /** Makes a project's next `times` state announcements throw (0 disarms), as a reset object's would, or with
      * `missing` as a project on the code before the announcement refuses the method; without `times`, arms nothing.
@@ -655,17 +543,6 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     async releaseClaim(machine: string) {
       if ((await seam('MACHINE', machine, CLAIM_RELEASE_PATH)) !== 'released') throw new Error(`no claim of ${machine} was held`);
     },
-    /** Holds the next endpoint upgrade a machine's ref object is handed, before its relay sees it, until `releaseUpgrade`. */
-    async holdUpgrade(ref: string) {
-      await seam('MACHINE', `ref:${ref}`, UPGRADE_HOLD_PATH);
-    },
-    /** Whether an upgrade is held at a ref's object. */
-    async upgradeHeld(ref: string): Promise<boolean> {
-      return (await seam('MACHINE', `ref:${ref}`, UPGRADE_HELD_PATH)) === 'held';
-    },
-    async releaseUpgrade(ref: string) {
-      if ((await seam('MACHINE', `ref:${ref}`, UPGRADE_RELEASE_PATH)) !== 'released') throw new Error(`no upgrade to ${ref} was held`);
-    },
     /** A generation claim of `machine`'s under another credential, granted by its name's object, that no socket follows. */
     async claimAs(machine: string, ref: string, client: string): Promise<unknown> {
       return JSON.parse(await seam('MACHINE', machine, CLAIM_PATH, { org: ORG, name: machine, ref, client }));
@@ -674,11 +551,6 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
      * `relayProjects`). */
     async relayFault(ref: string, method: 'relayRevoke' | 'relayState' | 'relayProjects' | 'relayPresence' | 'relayCerts', times: number) {
       await seam('MACHINE', `ref:${ref}`, RELAY_FAULT_PATH, { method, times });
-    },
-    /** Makes a machine's ref object refuse `relayProjects` as one of the build before projects records (`'projects'`),
-     * or take it as deployed (null). */
-    async relayLacks(ref: string, method: 'projects' | null) {
-      await seam('MACHINE', `ref:${ref}`, RELAY_PROJECTS_PATH, { method });
     },
     /** How many `relayProjects` calls a machine's ref object took. */
     async relayProjectsCalls(ref: string): Promise<number> {
@@ -713,14 +585,6 @@ export async function startLocalHub(options: { script?: string; store?: { sites:
     /** Holds a machine's Store at its next call at the gate `hold` (store-under-test.ts) until `storeRelease`. */
     async storeHold(ref: string, hold: StoreHold) {
       await seam('STORE', ref, STORE_HOLD_PATH, { hold });
-    },
-    /** Disarms a gate armed and not yet reached. */
-    async storeDisarm(ref: string, hold: StoreHold) {
-      await seam('STORE', ref, STORE_HOLD_PATH, { disarm: hold });
-    },
-    /** Whether the Store holds a call at `hold` now. */
-    async storeHolding(ref: string, hold: StoreHold): Promise<boolean> {
-      return (await seam('STORE', ref, STORE_HOLD_PATH, { held: hold })) === 'held';
     },
     /** Waits until the Store holds a call at `hold`. */
     async storeHeld(ref: string, hold: StoreHold) {

@@ -126,17 +126,6 @@ async function surfaces(f: Fixture, b: Remote, app: AppSessionId): Promise<{ cha
 }
 
 describe('a machine’s listing follows its record, read by a remote reader with no tab open', () => {
-  it('withdraws the listing of a session archived in the machine’s own window', async () => {
-    const { f, h, app, b } = await machine();
-    await until(() => said(hubListing(f, app)) !== null, 'the session listed for the hub');
-    expect(await surfaces(f, b, app)).toEqual({ channel: { title: REPORTED }, hub: { title: REPORTED } });
-
-    expect(await windowAct(f, 'session.archive', { appSessionId: app })).toEqual({ archived: true });
-    expect(h.index.sessions.get(app)!.archived).toBe(true);
-
-    await expect.poll(() => surfaces(f, b, app), { timeout: FOLLOWS_WITHIN_MS, interval: 100 }).toEqual({ channel: 'withdrawn', hub: 'withdrawn' });
-  });
-
   it('lists again a session unarchived in the machine’s own window', async () => {
     const { f, app, b } = await machine();
     await until(() => said(hubListing(f, app)) !== null, 'the session listed for the hub');

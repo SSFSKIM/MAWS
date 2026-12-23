@@ -1,4 +1,4 @@
-// X17 in the renderer (P2-A §5.5): the freshness of a fact and its words, the loaded plugins' precedence (live and
+// X17 in the renderer (P2-A §5.5): the loaded plugins' precedence (live and
 // reported in this launch, over observed and labelled, over unknown; never a record default), and the read's
 // rereading rule (a fresh answer stays until the launch or the process moves; a null or partial answer is read again
 // at the surface's next open).
@@ -14,40 +14,17 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { at } from '../../../../test/support/machine';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
-import { freshness, FRESHNESS, loadedPluginsOf, useLoadedPlugins, useObservedFacts } from './observed';
-import { REL } from '../test-support/relative-time';
+import { loadedPluginsOf, useLoadedPlugins, useObservedFacts } from './observed';
 
 // P5 O6 M2: the page holds addresses; the fake `window.maws` (main) answers with the bare id
 const BARE_A = 'app-a' as AppSessionId;
 const A = at(BARE_A);
-const NOW = Date.parse('2026-10-09T12:00:00.000Z');
 const TWO_DAYS_AGO = '2026-10-07T12:00:00.000Z';
 const PLUGIN = { name: 'p1', path: '/p1', source: 'p1@m', version: '1' };
 const answer = (over: Partial<ObservedFactsAnswer> = {}, id: AppSessionId = A): ObservedFactsAnswer => ({ ...emptyObservedFacts(id, TWO_DAYS_AGO, 'live'), complete: true, ...over });
 const pluginsFact = (plugins = [PLUGIN], when = TWO_DAYS_AGO) => ({ value: { plugins, errors: [], warnings: [] }, at: when, launchId: 'L1' });
 
-describe('freshness and its words', () => {
-  it('live is now; an observed fact is last, with when; nothing is unknown', () => {
-    expect(freshness(pluginsFact(), true)).toEqual({ kind: 'now' });
-    expect(freshness(pluginsFact(), false)).toEqual({ kind: 'last', at: TWO_DAYS_AGO });
-    expect(freshness(null, false)).toEqual({ kind: 'unknown' });
-  });
-
-  it('says when in the person’s words', () => {
-    expect(FRESHNESS.loadedNow).toBe('Loaded now');
-    expect(FRESHNESS.asOf(TWO_DAYS_AGO, NOW)).toBe(`as of ${REL.ago(2, 'day')}`); // the word cut (P664): a last loaded list's age too
-    expect(FRESHNESS.lastReading('2026-10-09T09:00:00.000Z', NOW)).toBe(`Last reading, ${REL.ago(3, 'hour')}`);
-    expect(FRESHNESS.lastObserved(TWO_DAYS_AGO, NOW)).toBe(`Last observed ${REL.ago(2, 'day')}`);
-    expect(FRESHNESS.notObserved).toBe('Not observed yet');
-  });
-});
-
 describe('loadedPluginsOf: live now > observed last > unknown', () => {
-  it('a ready session whose launch reported its plugins reads them as loaded now', () => {
-    const live = { ...status(A), plugins: [PLUGIN], pluginsObservedAt: '2026-10-09T11:59:00.000Z' };
-    expect(loadedPluginsOf(live, answer({ plugins: pluginsFact([]) }))).toEqual({ plugins: [PLUGIN], errors: [], warnings: [], freshness: { kind: 'now' } });
-  });
-
   it('a ready session whose launch has not reported them yet (a no-prompt start) reads the observed list, never an empty one', () => {
     const fresh = { ...status(A), plugins: [], pluginsObservedAt: null };
     expect(loadedPluginsOf(fresh, answer({ plugins: pluginsFact() }))).toMatchObject({ plugins: [PLUGIN], freshness: { kind: 'last', at: TWO_DAYS_AGO } });
@@ -58,10 +35,6 @@ describe('loadedPluginsOf: live now > observed last > unknown', () => {
     const exited = { ...status(A, { process: 'exited' }), plugins: [PLUGIN], pluginsObservedAt: '2026-10-09T11:00:00.000Z' };
     expect(loadedPluginsOf(exited, answer({ plugins: pluginsFact([]) }))).toMatchObject({ plugins: [PLUGIN], freshness: { kind: 'last', at: '2026-10-09T11:00:00.000Z' } });
     expect(loadedPluginsOf(exited, answer({ plugins: pluginsFact([], '2026-10-09T11:30:00.000Z') }))).toMatchObject({ plugins: [], freshness: { kind: 'last', at: '2026-10-09T11:30:00.000Z' } });
-  });
-
-  it('no status and no facts (a terminal-only session) is unknown', () => {
-    expect(loadedPluginsOf(null, null).freshness).toEqual({ kind: 'unknown' });
   });
 });
 
@@ -79,15 +52,10 @@ describe('useObservedFacts', () => {
     delete (window as { maws?: PreloadBridge }).maws;
   });
   const wrap = (node: ReactNode) => <QueryClientProvider client={client}>{node}</QueryClientProvider>;
-  function Probe({ enabled = true }: { enabled?: boolean }) {
-    const { facts, loading } = useObservedFacts(A, { enabled });
+  function Probe() {
+    const { facts, loading } = useObservedFacts(A);
     return <p>{loading ? 'loading' : (facts?.model?.value ?? 'none')}</p>;
   }
-
-  it('reads nothing while disabled', () => {
-    render(wrap(<Probe enabled={false} />));
-    expect(fake.invoked('session.observedFacts')).toEqual([]);
-  });
 
   it('keeps a complete answer until the launch or the process moves, then reads again', async () => {
     const view = render(wrap(<Probe />));

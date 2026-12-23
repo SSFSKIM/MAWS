@@ -1,5 +1,5 @@
-// The spine's profile-sized fixture (P5 O3-C, docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, D19): what
-// e2e:daemon-idle-spine composes the spine over, a profile the size of the owner's. Sessions discovered over project
+// The spine's profile-sized fixture (P5 O3-C, docs/doperpowers/plans/2026-10-28-p5-o3-c-spine-library.md, D19): a
+// profile the size of the owner's, which the load scene (e2e/support/load-scene.ts) opens the app on. Sessions discovered over project
 // folders (no repositories, so no git runs at the spine's start but the org refresh's one per project), attention items
 // some of them pending, library rows each linked to the session that made it, composer drafts and the prompt history's
 // lines, all from a seeded generator and written through the code that writes them in the app: the index's own stores

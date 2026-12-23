@@ -51,14 +51,13 @@ const MDM_PLIST = 'com.anthropic.claudecode.plist';
 // The engine's conversion of a managed preferences plist: plutil to JSON on stdout, no shell, bounded by the engine's
 // own 5 s and 2 MiB. Asynchronous, so the host's loop never waits on it.
 const run = promisify(execFile);
-export async function plutilJson(file: string): Promise<string> {
+async function plutilJson(file: string): Promise<string> {
   return (await run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '--', file], { encoding: 'utf8', timeout: 5_000, maxBuffer: 2 * 1024 * 1024 })).stdout;
 }
 
 export interface HookSources {
   managedDir?: string; // the managed-settings directory (the platform's by default)
   managedPreferencesDir?: string | null; // the MDM plists' directory (macOS's by default, none elsewhere)
-  convertPlist?: (file: string) => Promise<string>; // a plist as JSON text (plutil by default)
 }
 
 export async function sessionStartHookMs(plan: Pick<LaunchPlan, 'env' | 'cwd' | 'flagSettings'>, opts: HookSources = {}): Promise<number> {
@@ -66,7 +65,7 @@ export async function sessionStartHookMs(plan: Pick<LaunchPlan, 'env' | 'cwd' | 
   const cowork = envOn(plan.env.CLAUDE_CODE_USE_COWORK_PLUGINS);
   const root = await canonicalGitRoot(plan.cwd);
   const localFiles = [...new Set([join(plan.cwd, '.claude', 'settings.local.json'), ...(root === null ? [] : [join(root, '.claude', 'settings.local.json')])])];
-  const preferences = await managedPreferences(opts.managedPreferencesDir === undefined ? MANAGED_PREFERENCES_DIR : opts.managedPreferencesDir, opts.convertPlist ?? plutilJson);
+  const preferences = await managedPreferences(opts.managedPreferencesDir === undefined ? MANAGED_PREFERENCES_DIR : opts.managedPreferencesDir, plutilJson);
   // in the engine's precedence, user < project < local < flag < managed, which decides `enabledPlugins` per plugin (the
   // managed sources last, the one the engine prefers last of all: server-managed, then the MDM plists, then the file)
   const settings = [

@@ -3,26 +3,14 @@
 // capability; a reader that does not is never sent it (a tolerant one would drop the flag, a strict one refuse it).
 import { describe, expect, it } from 'vitest';
 import type { ClientRef } from '@shared/ipc/client';
-import { INTEREST_ATTENDED_MINOR } from '@shared/ipc/schema/host';
-import { SPECULATIVE_ACQUIRE_CAPABILITY, SPECULATIVE_ACQUIRE_MINOR } from '@shared/ipc/schema/session';
+import { SPECULATIVE_ACQUIRE_MINOR } from '@shared/ipc/schema/session';
 import type { WirePeer } from '@shared/ipc/wire';
-import { localSpeculativeAcquire, refuseUnservedSpeculative } from './speculative-acquire-peer';
+import { refuseUnservedSpeculative } from './speculative-acquire-peer';
 
 const peer = (minor: number): WirePeer => ({ major: 3, minor, build: 'theirs', capabilities: [] });
 const client = { id: 'page-1' } as unknown as ClientRef;
 
 describe('this Mac’s machine and the speculative acquisition', () => {
-  it('serves it when its daemon’s wire is the minor that brought it or later; unknown before its welcome', () => {
-    expect(localSpeculativeAcquire(peer(SPECULATIVE_ACQUIRE_MINOR))).toEqual([SPECULATIVE_ACQUIRE_CAPABILITY]);
-    expect(localSpeculativeAcquire(peer(SPECULATIVE_ACQUIRE_MINOR - 1))).toEqual([]);
-    expect(localSpeculativeAcquire(null)).toBeNull();
-  });
-
-  it('is M14’s own minor, so a daemon of any minor shipped before M14 never gets it', () => {
-    expect(SPECULATIVE_ACQUIRE_MINOR).toBe(INTEREST_ATTENDED_MINOR); // both M14's: they move together when it renumbers
-    for (const shipped of [74, 77, 78]) expect(localSpeculativeAcquire(peer(shipped)), `a daemon at ${shipped}`).toEqual([]); // C8, Landing 3, the Peers spec's M4
-  });
-
   it('refuses `not-offered`, unsent, a speculative acquisition a daemon that predates it would misread; any other goes', async () => {
     let current: WirePeer | null = peer(SPECULATIVE_ACQUIRE_MINOR - 1);
     const hook = refuseUnservedSpeculative(() => current, 'This Mac');

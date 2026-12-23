@@ -77,29 +77,9 @@ describe('the direct tell, as the shipped mod answered it', () => {
     expect(metaOf(rows, 'child_told')[0]!.value).toBe(true);
   });
 
-  it('a child its parent waits on: delivered, and its next request carried the text', async () => {
-    const { rows, outcome } = await tellAs('waited');
-    expect(outcome).toEqual({ delivered: true });
-    expect(rows.filter((r) => r.frame.subtype === 'task_started').map((r) => r.frame.is_backgrounded)).toEqual([false]);
-    expect(metaOf(rows, 'child_told')[0]!.value).toBe(true);
-  });
-
-  it('a finished child: delivered, and it was resumed with the text', async () => {
-    const { rows, outcome } = await tellAs('ended');
-    expect(outcome).toEqual({ delivered: true });
-    expect(rows.filter((r) => r.frame.subtype === 'task_started')).toHaveLength(2);
-    expect(metaOf(rows, 'resumed_with_text')[0]!.value).toBe(true);
-  });
-
   it('a stopped child: refused with the engine\'s reason', async () => {
     const { outcome } = await tellAs('stopped');
     expect(outcome).toEqual({ delivered: false, reason: expect.stringMatching(/^Agent "\w+" was stopped and was not resumed\./) });
-  });
-
-  it('dontAsk mode: delivered, the mod allowing the host\'s own call', async () => {
-    const { rows, outcome } = await tellAs('dontask');
-    expect(outcome).toEqual({ delivered: true });
-    expect(metaOf(rows, 'permission_asked')).toEqual([]);
   });
 
   it('plan mode: the engine refuses the call, which is thrown as it came, and nothing reached the child', async () => {

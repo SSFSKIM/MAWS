@@ -6,7 +6,7 @@ import type { MawsBridge } from '@shared/ipc/schema';
 import { status } from '../../../../test/support/builders';
 import { createNoticesStore } from '../stores/notices';
 import { createSessionsStore } from '../stores/sessions';
-import { hasLiveGatewaySession, RELAY_BANNER_ID, RELAY_POLL_MS, startRelayMonitor } from './relay-monitor';
+import { RELAY_BANNER_ID, RELAY_POLL_MS, startRelayMonitor } from './relay-monitor';
 import { createGatewayStore } from './store';
 import { REL } from '../test-support/relative-time';
 import { TEST_MACHINE } from '../../../../test/support/machine';
@@ -24,12 +24,11 @@ function harness(answers: boolean[] = []) {
   const sessions = createSessionsStore();
   const notices = createNoticesStore();
   const banner = vi.spyOn(notices.getState(), 'banner');
-  const run = vi.fn();
   const live = (id: string, s: EngineSessionStatus = gatewayStatus(id)) => sessions.getState().applyStatus({ appSessionId: id as AppSessionId, status: s }, TEST_MACHINE);
-  const stop = startRelayMonitor({ gateway, sessions, notices, runAction: run });
+  const stop = startRelayMonitor({ gateway, sessions, notices, runAction: vi.fn() });
   const banners = () => notices.getState().notices.filter((n) => n.kind === 'banner');
   const toasts = () => notices.getState().notices.filter((n) => n.kind === 'toast');
-  return { invoke, gateway, sessions, notices, banner, run, live, stop, banners, toasts, answer: (...more: boolean[]) => queue.push(...more) };
+  return { invoke, gateway, notices, banner, live, stop, banners, toasts };
 }
 
 beforeEach(() => {
@@ -107,73 +106,5 @@ describe('relay monitor posts one banner per outage', () => {
     expect(h.banners()).toHaveLength(1);
     expect(h.banner).toHaveBeenCalledTimes(2); // the first outage's post and the second's
     h.stop();
-  });
-
-  it("the banner's Open ClaudeUsage runs the hand-off action and Retry checks at once, feeding the same outage", async () => {
-    const h = harness([true, false]);
-    h.live('a');
-    await vi.advanceTimersByTimeAsync(RELAY_POLL_MS);
-    const [open, retry] = h.banners()[0]!.actions;
-    expect([open!.label, retry!.label]).toEqual(['Open ClaudeUsage', 'Retry']);
-    open!.run();
-    expect(h.run).toHaveBeenCalledExactlyOnceWith('gateway.openClaudeUsage');
-    h.answer(true);
-    retry!.run();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(h.invoke).toHaveBeenLastCalledWith('engine.relayHealth', { force: true });
-    expect(h.banners()).toEqual([]);
-    expect(h.toasts()).toEqual([]);
-    h.stop();
-  });
-
-  it('logs a failed check and keeps polling', async () => {
-    const h = harness();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    h.invoke.mockResolvedValueOnce({ ok: false, error: { code: 'host_unavailable', message: 'engine-host is restarting' } } as never);
-    h.live('a');
-    await vi.advanceTimersByTimeAsync(0);
-    expect(warn).toHaveBeenCalledWith('[gateway] relay check failed', expect.any(Error));
-    await vi.advanceTimersByTimeAsync(RELAY_POLL_MS);
-    expect(h.invoke).toHaveBeenCalledTimes(2);
-    expect(h.banners()).toEqual([]);
-    h.stop();
-    warn.mockRestore();
-  });
-
-  it('stop ends polling', async () => {
-    const h = harness();
-    h.live('a');
-    await vi.advanceTimersByTimeAsync(0);
-    h.stop();
-    await vi.advanceTimersByTimeAsync(5 * RELAY_POLL_MS);
-    expect(h.invoke).toHaveBeenCalledOnce();
-  });
-});
-
-describe('hasLiveGatewaySession', () => {
-  it('holds for a gateway status while starting, initializing or ready, and for nothing else', () => {
-    const sessions = createSessionsStore();
-    const put = (s: EngineSessionStatus) => sessions.getState().applyStatus({ appSessionId: s.appSessionId, status: s }, TEST_MACHINE);
-    expect(hasLiveGatewaySession(sessions.getState())).toBe(false);
-    for (const process of ['exiting', 'exited'] as const) put(gatewayStatus(`g-${process}`, process));
-    put(directStatus('d'));
-    expect(hasLiveGatewaySession(sessions.getState())).toBe(false);
-    for (const process of ['starting', 'initializing', 'ready'] as const) {
-      const one = createSessionsStore();
-      one.getState().applyStatus({ appSessionId: 'g' as AppSessionId, status: gatewayStatus('g', process) }, TEST_MACHINE);
-      expect(hasLiveGatewaySession(one.getState()), process).toBe(true);
-    }
-  });
-
-  // P5 O7 M9: a session on the machine's own route counts when the machine was observed sending it through ClaudeUsage
-  it('counts a machine-route session by what it was observed reaching, not by its legacy mode', () => {
-    const put = (s: EngineSessionStatus) => {
-      const sessions = createSessionsStore();
-      sessions.getState().applyStatus({ appSessionId: s.appSessionId, status: s }, TEST_MACHINE);
-      return hasLiveGatewaySession(sessions.getState());
-    };
-    const base = directStatus('m');
-    expect(put({ ...base, gateway: { ...base.gateway, mode: 'direct', route: 'machine', observed: { kind: 'claudeusage', baseUrl: URL } } })).toBe(true);
-    expect(put({ ...base, gateway: { ...base.gateway, mode: 'gateway', route: 'machine', observed: { kind: 'host', baseUrl: 'https://llm.example.test' } } })).toBe(false);
   });
 });

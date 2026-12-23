@@ -1,8 +1,8 @@
 // What the Task Board's MAWS-app live run (e2e/board-live.rig.ts; docs/doperpowers/plans/2026-11-29-task-board-b3-
 // maws-app.md, M5) decides without the app, an engine or a daemon: its variables, the engine MAWS launches inside the
 // run's scratch, what a process the app started must carry to count as the run's, what the door was handed, and what of
-// a log may go into evidence a public repository's gate uploads. Pure but for the wrapper's text, which its test runs;
-// held by board-app-live.test.ts. B2's run's equivalents, which this reuses, are board-live.ts's.
+// a log may go into evidence a public repository's gate uploads. Pure but for the wrapper's text;
+// board-app-live.test.ts holds the launch's scratch and what the evidence may name. B2's run's equivalents, which this reuses, are board-live.ts's.
 import { commandOf } from './board-live-lifecycle';
 import { DOPERPOWERS_SOURCE, engineOf, envHas, envValue, freshEvidence, partialOf, PINNED_MODEL, RELAY_TOKEN, type ConfigDeps, type Row } from './board-live';
 import { readNotice } from './task-notice';

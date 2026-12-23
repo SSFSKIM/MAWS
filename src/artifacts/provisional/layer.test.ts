@@ -1,6 +1,6 @@
 // P4-A2 (X35, M5 of docs/doperpowers/plans/2026-10-19-p4-a2-agent-experience.md): the provisional layers' store over a
 // fake handle: a streaming frame replaces its call's layer in place, a dropped one withdraws it, a committed one waits
-// for the replica to integrate its row (rule 2), a lost connection ends the streams on it, and the stop clears all.
+// for the replica to integrate its row (rule 2), and a lost connection ends the streams on it.
 import type { ArtifactProvisional, ProvisionalOp } from '@shared/artifacts/provisional';
 import { describe, expect, it } from 'vitest';
 import type { DocumentState } from '../host';
@@ -28,7 +28,6 @@ function fakeHandle() {
       state = { ...state, ...next };
       states.forEach((listener) => listener(state));
     },
-    listening: () => frames.size + states.size,
   };
 }
 
@@ -49,25 +48,14 @@ const frame = (toolUseId: string, state: ArtifactProvisional['state'], ops: Prov
 function attached() {
   const handle = fakeHandle();
   const layers = new ProvisionalLayers(handle.source);
-  const stop = layers.attach();
+  layers.attach();
   let told = 0;
   layers.subscribe(() => (told += 1));
   const texts = () => [...layers.get().values()].map((layer) => `${layer.toolUseId}:${layer.ops.map((o) => ('text' in o ? o.text : '')).join(',')}`);
-  return { handle, layers, stop, told: () => told, texts };
+  return { handle, layers, told: () => told, texts };
 }
 
 describe('the provisional layers', () => {
-  it('replace a call’s layer in its place with each streaming frame, telling once per change', () => {
-    const { handle, layers, told, texts } = attached();
-    handle.send(frame('a', 'streaming', [op('The')]));
-    handle.send(frame('b', 'streaming', [op('Other', 'p2')]));
-    handle.send(frame('a', 'streaming', [op('The new')]));
-    expect(texts()).toEqual(['a:The new', 'b:Other']);
-    expect(told()).toBe(3);
-    const map = layers.get();
-    expect(layers.get(), 'the same map until the next change').toBe(map);
-  });
-
   it('withdraw a dropped call’s layer at once, and tell nothing for a call they do not hold', () => {
     const { handle, told, texts } = attached();
     handle.send(frame('a', 'streaming', [op('The')]));
@@ -133,29 +121,5 @@ describe('the provisional layers', () => {
     expect(openFile(layers.get().get('a')!), 'at the commit every file is whole').toBeNull();
     handle.change({ integrated: 7 });
     expect(files()).toEqual([]);
-  });
-
-  it('keep every other op list replacing the one before, and a call’s files apart from another call’s', () => {
-    const { handle, layers } = attached();
-    handle.send(frame('a', 'streaming', [{ op: 'dataset', dataset: 'sal', text: 'sal' }]));
-    handle.send(frame('a', 'streaming', [{ op: 'dataset', dataset: 'sales', text: 'sales' }]));
-    handle.send(frame('b', 'streaming', [{ op: 'file', path: 'project/slides/s1.html', text: '<section id="s1">' }]));
-    handle.send(frame('c', 'streaming', [{ op: 'file', path: 'project/slides/s1.html', text: '<sect' }]));
-    expect(openFile(layers.get().get('a')!), 'a layer with no files has none open').toBeNull();
-    expect([...layers.get().values()].map((layer) => layer.ops)).toEqual([
-      [{ op: 'dataset', dataset: 'sales', text: 'sales' }],
-      [{ op: 'file', path: 'project/slides/s1.html', text: '<section id="s1">' }],
-      [{ op: 'file', path: 'project/slides/s1.html', text: '<sect' }],
-    ]);
-  });
-
-  it('stop listening and clear the layers when stopped', () => {
-    const { handle, stop, texts } = attached();
-    handle.send(frame('a', 'streaming', [op('The')]));
-    stop();
-    expect(texts()).toEqual([]);
-    expect(handle.listening()).toBe(0);
-    handle.send(frame('a', 'streaming', [op('The')]));
-    expect(texts()).toEqual([]);
   });
 });

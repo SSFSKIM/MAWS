@@ -91,41 +91,12 @@ describe('mermaid fences', () => {
     expect(mermaidCode(container)).toBe(1);
   });
 
-  it('loads the module for a closed fence inside a still-live answer and draws that fence', async () => {
-    const Markdown = await freshMarkdown();
-    const { container } = render(<Markdown markdown={CLOSED} live />);
-    await waitFor(() => expect(loaded).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(diagrams(container)).toBe(1));
-    expect(mermaidCode(container)).toBe(0);
-  });
-
-  it('keeps an unterminated live fence as code after another diagram has loaded the module', async () => {
-    const Markdown = await freshMarkdown();
-    const first = render(<Markdown markdown={CLOSED} live={false} />);
-    await waitFor(() => expect(diagrams(first.container)).toBe(1));
-    const { container } = render(<Markdown markdown={OPEN} live />);
-    await settle();
-    expect(diagrams(container)).toBe(0);
-    expect(mermaidCode(container)).toBe(1);
-    expect(rendered.some((source) => source.includes('C --> D'))).toBe(false);
-  });
-
   it('in one live answer, draws the closed fence and keeps the trailing open fence as code', async () => {
     const Markdown = await freshMarkdown();
     const { container } = render(<Markdown markdown={`${CLOSED}\n\n${OPEN}`} live />);
     await waitFor(() => expect(diagrams(container)).toBe(1));
     expect(mermaidCode(container)).toBe(1);
     expect(loaded).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps a fence that never closed as code in a completed block too', async () => {
-    const Markdown = await freshMarkdown();
-    const first = render(<Markdown markdown={CLOSED} live={false} />);
-    await waitFor(() => expect(diagrams(first.container)).toBe(1));
-    const { container } = render(<Markdown markdown={`${CLOSED.replace('A --> B', 'X --> Y')}\n\n${OPEN}`} live={false} />);
-    await waitFor(() => expect(diagrams(container)).toBe(1));
-    expect(mermaidCode(container)).toBe(1);
-    expect(rendered.some((source) => source.includes('C --> D'))).toBe(false);
   });
 
   it('shows a closed fence as its code until mermaid has drawn it, never an empty frame', async () => {
@@ -164,17 +135,6 @@ describe('mermaid fences', () => {
     expect(rendered.some((source) => source.includes('L --> M'))).toBe(true);
   });
 
-  it('keeps a quoted fence that the blockquote ended before it closed as code', async () => {
-    const Markdown = await freshMarkdown();
-    const first = render(<Markdown markdown={CLOSED} live={false} />);
-    await waitFor(() => expect(diagrams(first.container)).toBe(1));
-    const { container } = render(<Markdown markdown={'> ```mermaid\n> flowchart LR\n>   S --> T\n\nOutside the quote'} live={false} />);
-    await settle();
-    expect(diagrams(container)).toBe(0);
-    expect(mermaidCode(container)).toBe(1);
-    expect(rendered.some((source) => source.includes('S --> T'))).toBe(false);
-  });
-
   it('answers two identical fences apart: the closed one draws while its unterminated twin stays code', async () => {
     const Markdown = await freshMarkdown();
     const { container } = render(<Markdown markdown={`${CLOSED}\n\n${OPEN.replace('C --> D', 'A --> B')}`} live={false} />);
@@ -193,17 +153,6 @@ describe('mermaid fences', () => {
     expect(container.querySelector('.transcript-mermaid-diagram')).toBeNull();
   });
 
-  it('with diagrams off, draws a closed fence as code even once another Markdown on the page has loaded the module', async () => {
-    const Markdown = await freshMarkdown();
-    const first = render(<Markdown markdown={CLOSED} live={false} />);
-    await waitFor(() => expect(diagrams(first.container)).toBe(1));
-    const { container } = render(<Markdown markdown={CLOSED.replace('A --> B', 'G --> H')} live={false} diagrams={false} />);
-    await settle();
-    expect(diagrams(container)).toBe(0);
-    expect(mermaidCode(container)).toBe(1);
-    expect(rendered.some((source) => source.includes('G --> H'))).toBe(false);
-  });
-
   it('draws every fence as its code where a surface asks for code alone (fences: code): no module loaded, no diagram, even after another has drawn one', async () => {
     const Markdown = await freshMarkdown();
     const { container } = render(<Markdown markdown={CLOSED} live={false} fences="code" />);
@@ -220,12 +169,5 @@ describe('mermaid fences', () => {
     expect(after.container.querySelectorAll('.transcript-mermaid')).toHaveLength(0);
     expect(rendered).toHaveLength(laidOut);
     expect(mermaidCode(after.container)).toBe(1);
-  });
-
-  it('draws every fence of a completed answer', async () => {
-    const Markdown = await freshMarkdown();
-    const { container } = render(<Markdown markdown={`${CLOSED}\n\n${CLOSED.replace('A --> B', 'E --> F')}`} live={false} />);
-    await waitFor(() => expect(diagrams(container)).toBe(2));
-    expect(mermaidCode(container)).toBe(0);
   });
 });

@@ -584,22 +584,12 @@ export function storeSwitchedAfter(lines: readonly ReleaseLine[], enabled: boole
   return found === undefined ? null : { ...found.entry, pid: found.pid };
 }
 
-/** The first open of `session` whose CPU the hook listed at or after a moment, with its host's pid. */
-export function openCpuAfter(lines: readonly ReleaseLine[], session: string, since: number): (OpenCpuEntry & { pid: number }) | null {
-  const found = hostEntries(lines, 'openCpu').find(({ entry }) => entry.session === session && entry.at >= since);
-  return found === undefined ? null : { ...found.entry, pid: found.pid };
-}
-
 /**
  * How much the engine host's counter `name` moved from `from` to `to`: from its last line at or before `from` to its first
  * at or after `to`, both of one host and both carrying counters (a counter never moved is absent from them, so zero).
  * Null, never zero, when either side has no such line or the two are different hosts: what was counted is then unknown.
+ * With the pid of the one host both its lines came from.
  */
-export function counterBetween(lines: readonly ReleaseLine[], name: string, from: number, to: number): number | null {
-  return counterSpan(lines, name, from, to)?.moved ?? null;
-}
-
-/** counterBetween's move with the pid of the one host both its lines came from; null when unread. */
 export function counterSpan(lines: readonly ReleaseLine[], name: string, from: number, to: number): { moved: number; pid: number } | null {
   const host = lines.filter((l) => l.role === 'engine-host' && l.counters !== undefined).sort((a, b) => a.at - b.at);
   const before = host.filter((l) => l.at <= from).at(-1);
@@ -611,7 +601,7 @@ export function counterSpan(lines: readonly ReleaseLine[], name: string, from: n
 // What followRelease.json's `store` section holds (load-diag.ts, under `storeReadings`): each Acceptance 5 reading's
 // evidence, with no session id and no path, which scripts/index-reading.mjs judges and prints (a reading whose evidence
 // is absent or invalid is refused there). Built here from the engine host's lines, so the writer and the reader share one
-// shape (test/support/index-reading.test.ts builds its files through these).
+// shape.
 export const loadFigure = ({ at, ms, bytesRead, cause, usable, checkMs, checkBytes, suffixMs, suffixBytes, prefixRowBytes }: LoadEntry) => ({ at, ms, bytesRead, cause, usable, checkMs, checkBytes, suffixMs, suffixBytes, prefixRowBytes });
 export const writeFigure = ({ at, encodeMs, writeMs, bytes }: StoreWriteEntry) => ({ at, encodeMs, writeMs, bytes });
 export const cpuFigure = ({ at, ms, userMs, systemMs, load }: OpenCpuEntry) => ({ at, ms, userMs, systemMs, load });

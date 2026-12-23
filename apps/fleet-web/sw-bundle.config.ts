@@ -1,6 +1,6 @@
 // The service worker's own build (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md, M5; the composite's
 // V6): one classic script at `/sw.js`, bundled apart from the page, so it shares no chunk with it. vite.config.ts emits
-// it; src/sw/sw-bundle.test.ts pins it. The build itself refuses a bundle that is not exactly the worker's own modules
+// it. The build refuses (src/sw/sw-bundle.test.ts) a bundle that is not exactly the worker's own modules
 // in one closed output: another module, a second chunk or asset, an import left to load at run time, or a way to load
 // script at run time (`importScripts`, `import()`), any of which would let the worker run what the page's build did not
 // make.

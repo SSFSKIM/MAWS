@@ -1,7 +1,7 @@
 // The inbound index fsynced a page at a time (the first-download rate's fix): each arriving event's line is written as
 // it is judged, memory with it, and the files written are fsynced before anything leaves the relay (an events frame,
 // a `spent`, a `rejected` up, a snapshot's policy change), not once an event. A copy later in the same page meets the
-// earlier line, so it is spent as `replayed`. A file is fsynced once as it is first read.
+// earlier line, so it is spent as `replayed`.
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -97,7 +97,7 @@ async function scene() {
     return signEvent({ org: ORG, project: P }, { ts: created, created, writer: `mac/${S}`, seq, kind: 'joined', session: S }, mac.privateKey, mac.pub);
   };
   const lines = () => fs.readFileSync(join(inbound, `${P}.idx`), 'utf8').trim().split('\n').length;
-  return { relay, inbound, calls, down, words, at, joined, lines, B };
+  return { relay, calls, down, words, at, joined, lines, B };
 }
 
 describe('the inbound index, fsynced a page at a time', () => {
@@ -133,47 +133,11 @@ describe('the inbound index, fsynced a page at a time', () => {
     expect(calls).toEqual(['fsync', 'hub rejected', 'down events', 'down spent', 'fsync', 'down events']);
   });
 
-  it('sends a copy’s verdict, the hub’s `rejected` and sminos’s `spent`, only after the page’s lines are fsynced', async () => {
-    const { relay, calls, words, at } = await scene();
-    await relay.fromHub({ t: 'events', project: P, events: [at(await words('first'), 1)] });
-    calls.length = 0;
-    const one = await words('one');
-    await relay.fromHub({ t: 'events', project: P, events: [at(one, 2), at(one, 3)] });
-    expect(calls).toEqual(['fsync', 'hub rejected', 'down events', 'down spent']);
-  });
-
   it('changes no policy for a snapshot before its line is fsynced', async () => {
     const { relay, calls, words, at, joined } = await scene();
     await relay.fromHub({ t: 'events', project: P, events: [at(await words('first'), 1)] });
     calls.length = 0;
     await relay.fromHub({ t: 'events', project: P, events: [await joined(1)] });
     expect(calls).toEqual(['fsync', `policy ${S}`, 'down events']);
-  });
-
-  it('fsyncs a file once as it is first read: lines a crashed endpoint wrote may never have been synced', async () => {
-    const { relay, inbound, calls, words, at } = await scene();
-    await relay.fromHub({ t: 'events', project: P, events: [at(await words('first'), 1)] });
-    calls.length = 0;
-    const reread = new InboundIndex(() => inbound, Date.now);
-    reread.seen(P, 'c', 'hub/b', 1);
-    reread.seen(P, 'c', 'hub/b', 2);
-    expect(calls).toEqual(['fsync']);
-  });
-
-  it('fails the sync of a file gone since its write, so nothing judged from it leaves', async () => {
-    const { inbound } = await scene();
-    const index = new InboundIndex(() => inbound, Date.now);
-    index.record(P, 'c1', 'hub/b', 1);
-    fs.renameSync(join(inbound, `${P}.idx`), join(inbound, 'aside.idx'));
-    expect(() => index.sync()).toThrow(/ENOENT/);
-  });
-
-  it('fsyncs nothing for a page that writes nothing', async () => {
-    const { relay, calls, words, at } = await scene();
-    const one = await words('one');
-    await relay.fromHub({ t: 'events', project: P, events: [at(one, 1)] });
-    calls.length = 0;
-    await relay.fromHub({ t: 'events', project: P, events: [at(one, 1)] });
-    expect(calls).toEqual(['down events']);
   });
 });

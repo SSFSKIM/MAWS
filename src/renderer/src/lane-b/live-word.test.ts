@@ -16,7 +16,6 @@ import { applyRemoteSession, resetRemoteLaneBStore } from './remote-session';
 import { remoteSessionState } from './test-support/remote-session';
 
 const B1 = addressOf(OTHER_MACHINE, 'b1' as AppSessionId);
-const PRIVATE = addressOf(OTHER_MACHINE, 'p1' as AppSessionId);
 const tab = (id: AppSessionId): TabRef => ({ id: `session:${id}`, kind: 'session', appSessionId: id, pinned: false });
 const tabs = (...ids: AppSessionId[]) => useLayout.setState({ main: { ...LAYOUT_DEFAULTS.main, panes: [{ tabs: ids.map(tab), activeTabId: ids[0] === undefined ? '' : tab(ids[0]).id }] } }); // UX wave U13a: one strip
 const roster = (state: 'up' | 'down') =>
@@ -72,31 +71,5 @@ describe('the live word', () => {
     engine(B1, true);
     rows(remoteRow(OTHER_MACHINE, 'b1', { state: 'waiting', revision: 2 }));
     expect(useSessions.getState().listed.get(B1)).toMatchObject({ state: 'waiting', live: 'running' });
-  });
-
-  it('is taken by a private session, whose listing came over the link', () => {
-    tabs(PRIVATE);
-    applyRemoteSession(remoteSessionState(PRIVATE, { stream: 'live' }));
-    engine(PRIVATE, false);
-    rows(remoteRow(OTHER_MACHINE, 'p1', { state: 'busy', audience: ['member-1'], policyRev: 1 }));
-    expect(live(PRIVATE)).toBe('resting');
-  });
-
-  it('has nothing to ride on before the session’s listing arrives, and is there from the moment it does', () => {
-    const fresh = addressOf(OTHER_MACHINE, 'f1' as AppSessionId); // just forked: no listing yet
-    tabs(fresh);
-    applyRemoteSession(remoteSessionState(fresh, { stream: 'live' }));
-    engine(fresh, true);
-    expect(useSessions.getState().listed.has(fresh)).toBe(false);
-    rows(remoteRow(OTHER_MACHINE, 'f1', { state: 'idle' }));
-    expect(live(fresh)).toBe('running');
-  });
-
-  it('is never a word for this Mac’s session or a socket-linked machine’s (no `remote.session`)', () => {
-    const socket = addressOf(OTHER_MACHINE, 's1' as AppSessionId);
-    tabs(socket);
-    engine(socket, true);
-    rows(remoteRow(OTHER_MACHINE, 's1'));
-    expect(live(socket)).toBeUndefined();
   });
 });

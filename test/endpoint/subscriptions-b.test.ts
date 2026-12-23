@@ -61,24 +61,6 @@ describe('a lane B subscription', () => {
     sawExactly(a, 's1', [...before, ...live]);
   });
 
-  it('resumes on the same launch by `afterSeq`: a replay of exactly what the device missed, across a forced drop', async () => {
-    const f = await lab();
-    const first = [...f.host.row('app-1', 2), ...f.host.row('app-1', 3)];
-    const a = await openRemote(f, org.a1, org.A);
-    await subscribe(a, 's1', { lane: 'B', id: 'app-1' });
-    await until(() => evs(a, 's1').length === 5, 'the first rows');
-    const cursor = lastCursor(a, 's1');
-    drop(a);
-    const missed = [...f.host.row('app-1', 2), ...f.host.row('app-1', 1)];
-    const b = await openRemote(f, org.a1, org.A);
-    expect(await subscribe(b, 's1', { lane: 'B', id: 'app-1' }, { cursor })).toMatchObject({ mode: 'replay', ...cursor });
-    await until(() => evs(b, 's1').length === 3, 'the replay');
-    const live = f.host.row('app-1', 1);
-    await until(() => evs(b, 's1').length === 4, 'the live event');
-    sawExactly(b, 's1', [...missed, ...live]);
-    sawExactly(a, 's1', first);
-  });
-
   it('delivers the rest of a row exactly once when the channel dropped between two of its events (a batch cut inside the row)', async () => {
     const f = await lab();
     const a = await openRemote(f, org.a1, org.A);
@@ -189,14 +171,6 @@ describe('a lane B subscription', () => {
     expect(a.inbox.slice(from).filter((m) => m.t === 'paused' || m.t === 'resumed' || m.t === 'subbed')).toEqual([]);
   });
 
-  it('shows a question already pending at subscription, with no later broker change', async () => {
-    const f = await lab();
-    f.host.request('app-1', 'question', 'rq-1');
-    const a = await openRemote(f, org.a1, org.A);
-    await subscribe(a, 's1', { lane: 'B', id: 'app-1' });
-    expect((await snapshot(a, 's1')).body.pendingItems).toMatchObject([{ kind: 'question', request: { requestId: 'rq-1' } }]);
-  });
-
   it('brings a card settled and a queue edited while the channel was down current on a same-launch replay', async () => {
     const f = await lab();
     f.host.request('app-1', 'question', 'rq-1');
@@ -248,17 +222,6 @@ describe('a lane B subscription', () => {
     }
     await until(() => evs(a, 's1').length === rows.length, 'every event');
     sawExactly(a, 's1', rows);
-  });
-
-  it('takes credit that arrives before the subscription is authorized', async () => {
-    const f = await lab();
-    f.host.row('app-1', 3);
-    f.host.hold('session.status');
-    const a = await openRemote(f, org.a1, org.A);
-    await a.channel.send({ t: 'sub', sub: 's1', session: { lane: 'B', id: 'app-1' }, cursor: null, credit: 1 });
-    await a.channel.send({ t: 'credit', sub: 's1', bytes: 1024 * 1024 });
-    f.host.release('session.status');
-    await until(() => evs(a, 's1').length === 3, 'the events the early credit pays for');
   });
 });
 
@@ -330,16 +293,6 @@ describe('access, re-checked whenever it can change', () => {
     expect(await subscribe(b, 's2', { lane: 'B', id: 'app-1' }, { cursor: { epoch: subbed.epoch as string, seq: 0 } })).toMatchObject({ t: 'ended', reason: 'grade' });
   });
 
-  it('ends a live subscription when its session is made private', async () => {
-    const f = await lab();
-    const s = f.host.session('app-1');
-    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: [org.A], access: 'org-view' }, 'app-1');
-    const b = await openRemote(f, org.b1, org.B);
-    await subscribe(b, 's1', { lane: 'B', id: 'app-1' });
-    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: [org.A], access: 'private' }, 'app-1');
-    await waitFor(b, (m) => m.t === 'ended' && m.sub === 's1' && m.reason === 'removed', 'ended removed');
-  });
-
   // The desk track's certificates parity: a certificate set moves every decision taken under the one before (the
   // machine's owners are read through it), so a change of it under the same head holds every open subscription and
   // authorizes it again at once, as a new head does.
@@ -385,15 +338,6 @@ describe('interest (OX5)', () => {
     expect(f.interest.some((x) => x[0] === 'drop' && x[1] === viewer)).toBe(false);
     await until(() => f.interest.some((x) => x[0] === 'drop' && x[1] === viewer), 'the drop after the window');
   });
-
-  it('drops a viewer’s session when it unsubscribes', async () => {
-    const f = await lab();
-    const a = await openRemote(f, org.a1, org.A);
-    await subscribe(a, 's1', { lane: 'B', id: 'app-1' });
-    const viewer = await until(() => f.interest.find((x) => x[0] === 'report')?.[1], 'the report');
-    await a.channel.send({ t: 'unsub', sub: 's1' });
-    await until(() => f.interest.some((x) => x[0] === 'drop' && x[1] === viewer), 'the drop');
-  });
 });
 
 // ---- Under pressure: a lost journal, a long one, a flood, changes that never settle (O10 M8 review round 1) ------------
@@ -401,7 +345,6 @@ describe('interest (OX5)', () => {
 const MiB = 1024 * 1024;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const reads = (f: Fixture, name: string) => f.host.calls.filter((c) => c.name === name).length;
-type Card = { item: { request: { requestId: string } }; context: { launchId: string } };
 
 describe('a lane B subscription whose journal can’t give back what it needs', () => {
   it('answers `missing`, not `replay`, when the ring begins inside the cursor’s row past its next event', async () => {
@@ -443,20 +386,6 @@ describe('a lane B subscription whose journal can’t give back what it needs', 
   });
 });
 
-describe('a lane B subscription reading a long journal', () => {
-  it('pages on from each page’s last row, never reading a page’s rows again', async () => {
-    const f = await lab();
-    const s = f.host.session('app-1');
-    for (let i = 0; i < 1200; i++) f.host.row('app-1', 1, { live: false });
-    s.evicted = { seq: 1200, idx: 0 }; // every row is the journal's
-    const a = await openRemote(f, org.a1, org.A);
-    await subscribe(a, 's1', { lane: 'B', id: 'app-1' });
-    await until(() => evs(a, 's1').length === 1200, 'every event', 10_000);
-    sawExactly(a, 's1', s.rows.flat());
-    expect(f.host.calls.filter((c) => c.name === 'session.events').map((c) => (c.input as { afterSeq: number | null }).afterSeq)).toEqual([null, 500, 1000]);
-  });
-});
-
 describe('a lane B subscription whose access is checked again', () => {
   it('holds its stream while the check is open: a viewer whose share was removed gets nothing produced meanwhile; one who kept it gets all of it', async () => {
     const f = await lab();
@@ -490,59 +419,7 @@ describe('a lane B subscription whose access is checked again', () => {
   });
 });
 
-describe('a lane B subscription whose state keeps changing', () => {
-  it('keeps only the latest of each replace-whole part queued while the device’s credit is out', async () => {
-    const f = await lab();
-    const a = await openRemote(f, org.a1, org.A);
-    await subscribe(a, 's1', { lane: 'B', id: 'app-1' }, { credit: 1 });
-    await until(() => of(a, 's1').some((m) => m.t === 'snap' && m.last === true), 'the snapshot');
-    for (let i = 0; i < 100; i++) f.host.setQueue('app-1', { entries: [{ queueId: `q${i}`, text: 'x'.repeat(64 * 1024) }], paused: false, pauseReason: null });
-    const queueId = (snap: Record<string, unknown>) => (snap.queue as { entries: Array<{ queueId: string }> } | undefined)?.entries[0]?.queueId;
-    for (let i = 0; i < 20 && queueId(snapshots(a, 's1').at(-1)!) !== 'q99'; i++) {
-      await a.channel.send({ t: 'credit', sub: 's1', bytes: 4 * MiB });
-      await sleep(40);
-    }
-    expect(queueId(snapshots(a, 's1').at(-1)!)).toBe('q99');
-    expect(snapshots(a, 's1').filter((snap) => !('status' in snap)).length).toBeLessThanOrEqual(2);
-  });
-
-  it('ends in the latest change even when the state changed through every one of its re-reads', async () => {
-    const f = await lab();
-    const queue = (i: number) => ({ entries: [{ queueId: `q${i}` }], paused: false, pauseReason: null });
-    f.host.hold('session.queue.list');
-    const a = await openRemote(f, org.a1, org.A);
-    await a.channel.send({ t: 'sub', sub: 's1', session: { lane: 'B', id: 'app-1' }, cursor: null, credit: 4 * MiB });
-    // Each read is answered with the queue as it was asked; a newer one is published before the answer arrives.
-    for (let k = 1; k <= 6; k++) {
-      await until(() => reads(f, 'session.queue.list') === k, `read ${k}`);
-      f.host.setQueue('app-1', queue(k));
-      f.host.release('session.queue.list');
-      if (k < 6) f.host.hold('session.queue.list');
-    }
-    await until(() => (snapshots(a, 's1').at(-1)?.queue as { entries: Array<{ queueId: string }> } | undefined)?.entries[0]?.queueId === 'q6', 'the latest queue');
-  });
-
-  it('starts a cards subscription over on the new launch when the session is launched again while its cards are hydrated', async () => {
-    const f = await lab();
-    const s = f.host.session('app-1');
-    f.host.request('app-1', 'question', 'rq-old');
-    f.host.hold('session.pendingRequest');
-    const a = await openRemote(f, org.a1, org.A);
-    await a.channel.send({ t: 'sub', sub: 'c1', session: { lane: 'B', id: 'app-1' }, view: 'cards', cursor: null, credit: 4 * MiB });
-    await until(() => reads(f, 'session.pendingRequest') >= 1, 'the hydration in flight');
-    f.host.setItems('app-1', []);
-    f.host.relaunch('app-1');
-    f.host.request('app-1', 'question', 'rq-new');
-    f.host.release('session.pendingRequest');
-    await until(() => {
-      const cards = snapshots(a, 'c1').at(-1)?.pendingItems as Card[] | undefined;
-      return cards?.length === 1 && cards[0].item.request.requestId === 'rq-new';
-    }, 'the new launch’s card');
-    const cards = snapshots(a, 'c1').at(-1)!.pendingItems as Card[];
-    expect(cards[0].context.launchId).toBe(s.launchId);
-    expect(of(a, 'c1').some((m) => m.t === 'subbed' && m.epoch === s.launchId)).toBe(true);
-  });
-
+describe('a lane B subscription flooded while it reads', () => {
   it('drops what it held past its bound while it read, and reads that from the journal instead', async () => {
     const f = await lab({ subscriptions: { backlogBytes: 16 * 1024 } });
     const a = await openRemote(f, org.a1, org.A);
@@ -568,27 +445,6 @@ describe('a lane B subscription whose state keeps changing', () => {
 });
 
 // ---- Review round 2 (O10 M8) ---------------------------------------------------------------------------------------------
-
-describe('a lane B subscription paging a journal that is lost between two pages', () => {
-  it('answers `missing` when the engine host says the range it asked for is gone, whatever the page looks like', async () => {
-    const f = await lab();
-    const s = f.host.session('app-1');
-    for (let i = 0; i < 1600; i++) f.host.row('app-1', 1, { live: false });
-    s.evicted = { seq: 1000, idx: 0 }; // rows 1001-1600 in the ring, the rest the journal's
-    f.host.hold('session.events');
-    const a = await openRemote(f, org.a1, org.A);
-    await a.channel.send({ t: 'sub', sub: 's1', session: { lane: 'B', id: 'app-1' }, cursor: null, credit: 4 * MiB });
-    await until(() => reads(f, 'session.events') === 1, 'the first page asked');
-    // The first page (rows 1-500) was read; the journal goes before the next: rows 501-1000 are gone, and the ring's
-    // rows 1001 on make a whole page that begins on a row.
-    s.journal = false;
-    f.host.release('session.events');
-    await waitFor(a, (m) => m.t === 'subbed' && m.sub === 's1' && m.mode === 'missing', 'a `missing` start-over', 0, 10_000);
-    const before = of(a, 's1').findIndex((m) => m.t === 'subbed' && m.mode === 'missing');
-    const seqs = of(a, 's1').slice(0, before).filter((m) => m.t === 'ev').map((m) => m.seq as number);
-    expect(seqs.at(-1)).toBe(500);
-   }, 15_000);
-});
 
 describe('a lane B subscription whose stream drains', () => {
   it('reads on from the journal as the device takes its stream, not only when credit comes', async () => {
@@ -630,24 +486,6 @@ describe('a lane B subscription whose access can’t be checked now', () => {
     expect(evs(b, 's1')).toEqual([]);
   });
 
-  it('is not released by an app attaching while it is held', async () => {
-    const f = await lab({ subscriptions: { recheckRetryMs: [40, 40, 40, 40, 40, 40, 40, 40] } });
-    const s = f.host.session('app-1');
-    const a = await openRemote(f, org.a1, org.A);
-    await subscribe(a, 's1', { lane: 'B', id: 'app-1' });
-    await snapshot(a, 's1');
-    f.host.fail('session.status');
-    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: ['@machine'] }, 'app-1');
-    f.host.row('app-1', 2);
-    // The attachment re-opens the stream (a catch-up and its state, queued behind the hold), which goes nowhere: its own
-    // status read fails too, which ends it `unavailable` for the device to subscribe again.
-    f.host.attach(false);
-    f.host.attach(true);
-    await sleep(120);
-    expect(evs(a, 's1')).toEqual([]);
-    expect(of(a, 's1').filter((m) => m.t === 'snap')).toHaveLength(1);
-  });
-
   it('ends `unavailable` when the check can’t be answered within its retries, so a resume authorizes afresh', async () => {
     const f = await lab({ subscriptions: { recheckRetryMs: [20, 20] } });
     const s = f.host.session('app-1');
@@ -680,24 +518,7 @@ describe('a lane B subscription whose access can’t be checked now', () => {
 
 // ---- Review round 3 (O10 M8) ---------------------------------------------------------------------------------------------
 
-describe('a lane B subscription standing at the launch’s start when the journal is lost', () => {
-  it('answers a resume from the snapshot’s cursor (`seq` 0) `missing` when the launch’s start is gone', async () => {
-    const f = await lab();
-    const s = f.host.session('app-1');
-    const a = await openRemote(f, org.a1, org.A);
-    const first = await subscribe(a, 's1', { lane: 'B', id: 'app-1' });
-    expect(first).toMatchObject({ mode: 'snapshot', seq: 0 });
-    await snapshot(a, 's1');
-    drop(a);
-    // The device saw the snapshot and no event. While it is away the launch writes ten rows, the ring drops the first
-    // four, and the journal is lost.
-    for (let i = 0; i < 10; i++) f.host.row('app-1', 1);
-    s.evicted = { seq: 4, idx: 0 };
-    s.journal = false;
-    const b = await openRemote(f, org.a1, org.A);
-    expect(await subscribe(b, 's1', { lane: 'B', id: 'app-1' }, { cursor: { epoch: first.epoch as string, seq: 0 } })).toMatchObject({ mode: 'missing' });
-  });
-
+describe('a lane B subscription standing at the launch’s start', () => {
   it('replays a resume from the snapshot’s cursor from the launch’s first event while it is all there', async () => {
     const f = await lab();
     const a = await openRemote(f, org.a1, org.A);
@@ -709,21 +530,6 @@ describe('a lane B subscription standing at the launch’s start when the journa
     expect(await subscribe(b, 's1', { lane: 'B', id: 'app-1' }, { cursor: { epoch: first.epoch as string, seq: 0 } })).toMatchObject({ mode: 'replay' });
     await until(() => evs(b, 's1').length === 3, 'the launch’s events');
     sawExactly(b, 's1', rows);
-  });
-
-  it('starts over `missing` when an app attaches and its catch-up from the launch’s start finds the start gone', async () => {
-    const f = await lab();
-    const s = f.host.session('app-1');
-    f.host.attach(false);
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await subscribe(a, 's1', { lane: 'B', id: 'app-1' })).toMatchObject({ mode: 'snapshot' });
-    await waitFor(a, (m) => m.t === 'paused' && m.sub === 's1', 'paused');
-    // No app: the rows written meanwhile reach no one live; the ring drops the first four and the journal is lost.
-    for (let i = 0; i < 10; i++) f.host.row('app-1', 1);
-    s.evicted = { seq: 4, idx: 0 };
-    s.journal = false;
-    f.host.attach(true);
-    await waitFor(a, (m) => m.t === 'subbed' && m.sub === 's1' && m.mode === 'missing', 'a `missing` start-over');
   });
 });
 

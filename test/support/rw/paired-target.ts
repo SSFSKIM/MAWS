@@ -106,7 +106,7 @@ async function start(payload:unknown,add:Add) {
     const timer = setTimeout(() => daemon.kill('SIGKILL'),9000);
     try { await stopped; } finally { clearTimeout(timer); }
     if (owned) {
-      const left = await stopHosts({name:actor.name,profile:userData,bench:scratch,head:m.roots.product,engineVersion:'replay'},hostDeps());
+      const left = await stopHosts(userData,hostDeps());
       check(!left.length);
     }
   });

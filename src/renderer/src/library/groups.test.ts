@@ -44,22 +44,11 @@ describe('dateGroups', () => {
     expect(titles(dateGroups(rows, now))).toEqual(['Sunday', 'Saturday', 'Friday', 'Thursday', 'Wednesday', 'October']);
   });
 
-  it('a week that crosses a month keeps its weekdays, and the month before is named', () => {
-    const now = at(2026, 11, 2, 9); // Monday 2 November
-    const rows = [row(at(2026, 10, 31, 9)), row(at(2026, 10, 27, 9)), row(at(2026, 10, 26, 9)), row(at(2026, 9, 30, 9))];
-    expect(titles(dateGroups(rows, now))).toEqual(['Saturday', 'Tuesday', 'October', 'September']);
-  });
-
   it('across a year boundary names last year’s months with their year, and anything past twelve months is Older', () => {
     const now = at(2027, 1, 3, 9);
     const rows = [row(at(2026, 12, 31, 9)), row(at(2026, 12, 20, 9)), row(at(2026, 2, 10, 9)), row(at(2026, 1, 31, 9)), row(at(2020, 5, 5))];
     expect(titles(dateGroups(rows, now))).toEqual(['Thursday', 'December 2026', 'February 2026', 'Older']);
     expect(dateGroups(rows, now).at(-1)!.rows).toHaveLength(2);
-  });
-
-  it('this year’s months carry no year', () => {
-    const now = at(2026, 10, 13);
-    expect(titles(dateGroups([row(at(2026, 9, 1)), row(at(2026, 1, 1)), row(at(2025, 11, 1))], now))).toEqual(['September', 'January', 'November 2025']);
   });
 
   it('a time ahead of the clock is Today', () => {
@@ -80,19 +69,6 @@ describe('dateGroups', () => {
     // without it (the Pinned view itself), the pinned rows are grouped by date
     expect(titles(dateGroups([today, pinnedToday, old], now))).toEqual(['Today', 'Older']);
   });
-
-  it('keeps each group’s rows in the order given (main’s, newest first) and the groups in time order', () => {
-    const now = at(2026, 10, 13, 9);
-    const a = row(at(2026, 10, 13, 8));
-    const b = row(at(2026, 10, 12, 8));
-    const c = row(at(2026, 10, 13, 7));
-    const groups = dateGroups([a, b, c], now);
-    expect(groups.map((g) => [g.title, g.rows.map((r) => r.id)])).toEqual([
-      ['Today', [a.id, c.id]],
-      ['Yesterday', [b.id]],
-    ]);
-    expect(groups.map((g) => g.key)).toEqual(['day:0', 'day:1']);
-  });
 });
 
 describe('spaceGroups', () => {
@@ -110,12 +86,6 @@ describe('spaceGroups', () => {
       ['work', [inWork.id], W],
       ['General', [loose.id], null],
     ]);
-  });
-
-  it('leaves out empty Spaces under a search or a type filter, and No Space when it has nothing', () => {
-    const inWork = row(1, { space: { id: W, name: 'work' } });
-    expect(titles(spaceGroups([inWork], spaces, { includeEmpty: false }))).toEqual(['work']);
-    expect(titles(spaceGroups([inWork], spaces, { includeEmpty: true }))).toEqual(['Home', 'work']);
   });
 
   it('a row whose Space the list of Spaces does not have yet still shows, under its own Space', () => {

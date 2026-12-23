@@ -56,7 +56,7 @@ const bases = new Map<AppSessionId, string | null>();
 const STALE_RETRIES = 3;
 /** After a `timeout` with nothing newer to send, the newest goes again this long after, at most this many times. */
 export const REMOTE_DRAFT_RETRY_MS = 15_000;
-export const REMOTE_DRAFT_RETRIES = 3;
+const REMOTE_DRAFT_RETRIES = 3;
 /** The whole draft of a session whose last save left attachments out there, for this run's loads. */
 const wholeHere = new Map<AppSessionId, Draft>();
 /** The attachments the machine's last read of a session left there, which its saves name. */

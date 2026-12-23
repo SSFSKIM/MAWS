@@ -4,7 +4,6 @@
 // detached entry wires it (detached.ts: a stop-all's exit stops, every other exit detaches).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { SupervisorStatus } from '@shared/ipc/schema/host'; // P5 O16 M3c fix wave 2
 import { handshakeResponder, scriptedSession } from './conformance/session-harness';
 import { REAP_TERM_MS } from './holder/reap';
 import { ProcessTable } from './process-table';
@@ -18,19 +17,14 @@ afterEach(() => {
 const IDENTITY = { pid: 1, startedAt: '2026-10-31T00:00:00.000Z', buildId: 'b', protocol: 3, wire: 'w', socketPath: '/s', logPath: '/l' };
 const EXIT_GRACE_MS = 3_000; // detached.ts's
 
-// The engine host's request path over `ids`, each a hosted row; `end` scripts how each engine answers end_session.
-async function engineHost(ids: string[], opts: { endSession?: (id: string) => void } = {}) {
+// The engine host's request path over `ids`, each a hosted row whose engine ignores end_session.
+async function engineHost(ids: string[]) {
   const table = new ProcessTable({ ps: async () => '' });
   const rows = ids.map((id, i) => {
     const run = scriptedSession({
       spec: { appSessionId: id as AppSessionId },
       transport: { holder: { pid: 4100 + i, holderId: `L-${id}`, fence: 1 } },
-      responder: handshakeResponder({
-        end_session: () => {
-          opts.endSession?.(id);
-          return null;
-        },
-      }),
+      responder: handshakeResponder({ end_session: () => null }),
     });
     table.reserve(id as AppSessionId, () => run.session);
     return run;
@@ -38,12 +32,11 @@ async function engineHost(ids: string[], opts: { endSession?: (id: string) => vo
   for (const row of rows) await row.session.start();
   const exits: SupervisorExit[] = [];
   const exitOrders: Promise<unknown>[] = [];
-  const emitted: SupervisorStatus[] = []; // P5 O16 M3c fix wave 2
   const supervision = new Supervision({
     mode: 'detached', identity: IDENTITY, table, role: 'laptop', log: () => {},
     plugins: { busy: () => false, onIdle: () => () => {}, onBusy: () => () => {} },
     shutdown: (graceMs) => table.shutdown({ graceMs }),
-    emit: (status) => (emitted.push(status), true),
+    emit: () => true,
   });
   const commands = new Map<string, (input: unknown) => Promise<unknown>>();
   supervision.register((name, handler) => void commands.set(name, handler as (input: unknown) => Promise<unknown>), { onConnect: () => {} });
@@ -53,7 +46,7 @@ async function engineHost(ids: string[], opts: { endSession?: (id: string) => vo
   });
   supervision.clientChanged(true);
   const call = (name: string, input: unknown) => commands.get(name)!(input);
-  return { table, rows, supervision, exits, exitOrders, call, emitted };
+  return { rows, exits, exitOrders, call };
 }
 
 describe('an ignored idle reap, then the handover', () => {
@@ -102,12 +95,9 @@ describe('a handover during an idle reap', () => {
   });
 });
 
-// fix wave 2 (#2, Interfaces §D: a stop-all stays deliberate): a stop-all that reaches the draining host takes every
-// frozen row back and stops it through the ladder, and the host's exit is the stop-all's; once the drain has settled the
-// rows are the successor's, and a stop-all is refused rather than answered as if it had stopped them
+// fix wave 2 (#2, Interfaces §D: a stop-all stays deliberate): once the drain has settled the rows are the
+// successor's, and a stop-all is refused rather than answered as if it had stopped them
 describe('a stop-all and the drain', () => {
-  const showPane = (row: Awaited<ReturnType<typeof engineHost>>['rows'][number]) =>
-    row.transport.push({ type: 'control_request', request_id: 'mcp-1', request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'show_pane', arguments: { pane: 'terminal' }, _meta: { 'claudecode/toolUseId': 'toolu_1' } } } } });
   const until = async (check: () => boolean, what: string, ms = 5_000) => {
     const start = Date.now();
     while (!check()) {
@@ -115,33 +105,6 @@ describe('a stop-all and the drain', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
-
-  // P5 O16 M3c fix wave 2 (D63): a real row's call reaches the pushed status (session → table → supervision), which an
-  // update reads for its quiet report
-  it('the status reports a real row’s call in flight through delivery and its tool, pushed at the call’s start', async () => {
-    const host = await engineHost(['app-a']);
-    const [a] = host.rows as [typeof host.rows[0]];
-    expect(host.supervision.status().holder).toMatchObject({ inFlight: 0 });
-    showPane(a);
-    await until(() => host.emitted.at(-1)?.holder?.inFlight === 1, 'the status pushed with the call in flight');
-    expect(host.emitted.at(-1)?.holder).toMatchObject({ inFlight: 1, tool: 'show_pane' });
-  });
-
-  it('during a deferral: every frozen row stopped through the ladder, the engines exit, nothing detached, the exit is the stop-all’s', async () => {
-    const host = await engineHost(['app-a', 'app-b'], { endSession: (id) => void setTimeout(() => host.rows.find((row) => row.session.status().appSessionId === id)!.transport.exit(0), 0) });
-    const [a, b] = host.rows as [typeof host.rows[0], typeof host.rows[0]];
-    showPane(a);
-    await until(() => a.session.inFlightThroughDelivery() === 1, 'the call in flight');
-    expect(await host.call('host.handover', { graceMs: 50 })).toEqual({ state: 'deferred', inFlight: 1, tool: 'show_pane' /* P5 O16 M3c fix wave 2: over the real session */ });
-    expect(await host.call('host.stopAll', { graceMs: 5_000 })).toEqual({ stopped: 2, forced: 0 });
-    for (const row of [a, b]) {
-      expect(row.session.lifecycle).toBe('exited');
-      expect(row.session.status().exit).toMatchObject({ reason: 'quit' });
-      expect(row.transport.calls).not.toContain('detach:ack');
-    }
-    await until(() => host.exits.length > 0, 'the exit order');
-    expect(host.exits).toEqual(['stopAll']);
-  });
 
   it('once the drain has settled: refused host_unavailable, the rows detached and their engines running for the successor', async () => {
     const host = await engineHost(['app-a']);

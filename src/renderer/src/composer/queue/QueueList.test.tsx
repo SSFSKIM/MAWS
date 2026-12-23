@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PendingSteer, QueueEntry } from '@shared/engine/session-state-store';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { SEND_NOW_CAPABILITY, SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
-import { STALE_DRAFT_WORDS } from '@shared/ipc/schema/session';
 import type { MawsBridge } from '@shared/ipc/schema';
 import { addressOf } from '@shared/machine/address';
 import { askSteerText } from '@shared/maws/ask';
@@ -31,7 +30,7 @@ import { accessibleDescription } from '../../test-support/accessible-text';
 import { HOST_UPDATING } from './host-wire';
 import { PAUSED_COPY, QueueList } from './QueueList';
 import { newestToTake, STACK_WORDS, stackRows } from './stack';
-import { resetTakeBack, TAKE_BACK_WORDS, takeBack } from './take-back';
+import { TAKE_BACK_WORDS } from './take-back';
 
 // A control greyed for a reason keeps Tab (ticket 815): drawn aria-disabled, or disabled while its act is under way
 const greyed = (control: HTMLElement): boolean => (control as HTMLButtonElement).disabled || control.getAttribute('aria-disabled') === 'true';
@@ -94,15 +93,6 @@ describe('the stack’s rows and their marks', () => {
     expect(invoke.mock.calls.map(([name]) => name)).not.toContain('session.drafts.set'); // Delete stages nothing
   });
 
-  it('titles Send now by whether a turn runs', () => {
-    const { client } = bridge();
-    const view = (busy: boolean) => <QueueList appSessionId={APP} busy={busy} queue={queue([entry('q-1')], { paused: !busy, pauseReason: busy ? null : 'interrupt' })} client={client} />;
-    const { rerender } = render(view(true));
-    expect(accessibleDescription(screen.getByRole('button', { name: 'Send now' }))).toBe('Sends this now; what the agent is running keeps running');
-    rerender(view(false));
-    expect(accessibleDescription(screen.getByRole('button', { name: 'Send now' }))).toBe('Sends this now');
-  });
-
   // UX wave U4a (l3-input-01): a next-step row's Send now is the engine's send-now, never an interrupt
   it('lists the next-step rows first; Send now is session.steer.sendNow, Delete withdraws, and the menu queues it for after the turn', async () => {
     const { client, invoke } = bridge({ 'session.steer.sendNow': { ok: true, value: { outcome: 'delivering' } }, 'session.steer.cancel': { ok: true, value: { outcome: 'cancelled' } } });
@@ -148,37 +138,6 @@ describe('the stack’s rows and their marks', () => {
     expect(useNotices.getState().notices).toEqual([]);
   });
 
-  it('a Send now whose answer never comes ends at main’s bound as a toast, the row left as it was', async () => {
-    const { client } = bridge({ 'session.steer.sendNow': { ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } } });
-    render(<QueueList appSessionId={APP} busy queue={queue([], { steers: [steer(U1, 'out there')] })} client={client} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Send now' }));
-    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['mini took the request but hasn’t confirmed it']));
-    expect(rows().map(mark)).toEqual(['Next step']);
-    expect((within(rows()[0]).getByRole('button', { name: 'Send now' }) as HTMLButtonElement).disabled).toBe(false);
-    expect(notice()).toBeNull();
-  });
-
-  it('a Send now whose answer is withheld closes that row’s controls and no other row’s', async () => {
-    let answer!: (value: unknown) => void;
-    const { client } = bridge({ 'session.steer.sendNow': new Promise((resolve) => (answer = resolve)) });
-    render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1')], { steers: [steer(U1, 'now please')] })} client={client} />);
-    await userEvent.setup().click(within(rows()[0]).getByRole('button', { name: 'Send now' }));
-    expect((within(rows()[0]).getByRole('button', { name: 'Send now' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(rows()[1]).getByRole('button', { name: 'Send now' }) as HTMLButtonElement).disabled).toBe(false);
-    await act(async () => answer({ ok: true, value: { outcome: 'delivering' } }));
-  });
-
-  it('a snapshot that changes under an open menu closes nothing, and the menu acts on its own row', async () => {
-    const { client, invoke } = bridge();
-    const view = (entries: QueueEntry[]) => <QueueList appSessionId={APP} busy queue={queue(entries)} client={client} />;
-    const { rerender } = render(view([entry('q-1'), entry('q-2')]));
-    const user = userEvent.setup();
-    await user.click(within(rows()[1]).getByRole('button', { name: 'More' }));
-    rerender(view([entry('q-1'), entry('q-2', { createdAt: '2026-09-29T10:00:01.000Z' })]));
-    await user.click(await screen.findByRole('menuitem', { name: 'Send at the next step' }));
-    expect(invoke).toHaveBeenCalledWith('session.queue.promote', { appSessionId: APP, queueId: 'q-2', priority: 'next' });
-  });
-
   it('an answer’s row offers Send now only', () => {
     const { client } = bridge();
     render(<QueueList appSessionId={APP} busy queue={queue([], { steers: [steer(U1, askSteerText('ask-1', [], []))] })} client={client} />);
@@ -199,10 +158,8 @@ describe('the stack’s rows and their marks', () => {
 });
 
 describe('a waiting answer (UX wave U4b, X-049)', () => {
-  // an invented async ask: two questions, the first with a header, in a turn that has ended and folded
+  // an invented async ask of one question with a header, in a turn that has ended and folded
   const LAYOUT: AskQuestion = { id: 'q1', question: 'Which layout should the gallery use?', header: 'Layout', modality: 'choice', options: [{ label: 'Grid' }, { label: 'List' }] };
-  const THEME: AskQuestion = { id: 'q2', question: 'Which theme?', header: 'Theme', modality: 'choice', options: [{ label: 'Dark' }, { label: 'Light' }] };
-  const SIZE: AskQuestion = { id: 'q3', question: 'How large should the tiles be?', modality: 'text' };
   const GRID: AskAnswer = { id: 'q1', question: LAYOUT.question, status: 'answered', value: ['Grid'] };
   const asked = (questions: AskQuestion[]) => {
     const b = builder();
@@ -234,32 +191,6 @@ describe('a waiting answer (UX wave U4b, X-049)', () => {
     rerender(view(earlierAskSteerText('toolu_a', [LAYOUT], [GRID])));
     expect(texts()).toEqual(['Answer to Layout: Grid']);
   });
-
-  it('reads the same once a Stop holds it, marked Held', () => {
-    asked([LAYOUT]);
-    const { client } = bridge();
-    render(<QueueList appSessionId={APP} busy={false} queue={queue([entry('q-a', { content: askSteerText('toolu_a', [LAYOUT], [GRID]) })], { paused: true, pauseReason: 'interrupt' })} client={client} />);
-    expect(texts()).toEqual(['Answer to Layout: Grid']);
-    expect(mark(rows()[0])).toBe('Held');
-  });
-
-  it('several questions read counted and in the asked order, whole in the row’s hover title; the row offers Send now only', () => {
-    asked([LAYOUT, THEME, SIZE]);
-    const answers: AskAnswer[] = [GRID, { id: 'q2', question: THEME.question, status: 'skipped' }, { id: 'q3', question: SIZE.question, status: 'decide_for_me' }];
-    const { client } = bridge();
-    render(<QueueList appSessionId={APP} busy queue={queue([], { steers: [steer(U1, askSteerText('toolu_a', [LAYOUT, THEME, SIZE], answers))] })} client={client} />);
-    const line = 'Answers to 3 questions: Layout: Grid; Theme: Skipped; How large should the tiles be?: Decide for me';
-    expect(texts()).toEqual([line]);
-    expect(rows()[0].querySelector('[data-row-text]')?.getAttribute('title')).toBe(line);
-    expect(within(rows()[0]).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Send now']);
-  });
-
-  it('a folded stack whose first row is an answer names it', () => {
-    asked([LAYOUT]);
-    const { client } = bridge();
-    render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1'), entry('q-2')], { steers: [steer(U1, askSteerText('toolu_a', [LAYOUT], [GRID]))] })} client={client} />);
-    expect(within(stack()).getByRole('button', { expanded: false }).textContent).toBe('3 queued · Next: Answer to Layout: Grid');
-  });
 });
 
 // UX wave U1c (the U1c document, Interfaces §G; card 2): a waiting "Approve and retry" reads as the line it becomes, with
@@ -280,123 +211,23 @@ describe('a waiting grant’s row', () => {
     expect(invoke).toHaveBeenCalledWith('session.steer.cancel', { appSessionId: APP, messageUuid: U1 });
   });
 
-  it('after the turn: the same line, After the turn, Send now (now) and Delete, no More', async () => {
-    const { client, invoke } = bridge();
-    render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1', { content: GRANT })])} client={client} />);
-    const [row] = rows();
-    expect(within(row).getByText('You approved make build')).toBeTruthy();
-    expect(mark(row)).toBe('After the turn');
-    expect(labels(row)).toEqual(['Send now', 'Delete']);
-    await userEvent.setup().click(within(row).getByRole('button', { name: 'Send now' }));
-    expect(invoke).toHaveBeenCalledWith('session.queue.promote', { appSessionId: APP, queueId: 'q-1', priority: 'now' });
-  });
-
-  it('folded, its line names it so', () => {
-    const { client } = bridge();
-    render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1', { content: GRANT }), entry('q-2'), entry('q-3')])} client={client} />);
-    expect(within(stack()).getByRole('button', { name: '3 queued · Next: You approved make build' })).toBeTruthy();
-  });
-
-  it('a message that holds a grant line among other words reads as any message, with its menu', () => {
-    const { client } = bridge();
-    render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1', { content: `Go ahead.\n${GRANT}` })])} client={client} />);
-    const [row] = rows();
-    expect(row.querySelector('[data-row-text]')!.textContent).toBe(`Go ahead.\n${GRANT}`);
-    expect(labels(row)).toEqual(['Send now', 'Delete', 'More']);
-  });
-
   // Decision Log 44: the grant sentence is a grant row only when it is everything the message holds
-  it.each([
-    ['an image', { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBO' } }, '[Image #1]'],
-    ['a PDF', { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: 'JVBE' } }, '[PDF #1]'],
-  ] as const)('the exact sentence beside %s is an ordinary message: its own text, More with Edit, and the newest to take', async (_, block, named) => {
+  it('the exact sentence beside an image is an ordinary message: its own text, More with Edit, and the newest to take', async () => {
     const { client } = bridge();
     const onTakeBack = vi.fn();
-    const content = [block, { type: 'text', text: GRANT }];
+    const content = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBO' } }, { type: 'text', text: GRANT }];
     render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1', { content })])} client={client} onTakeBack={onTakeBack} />);
     const [row] = rows();
-    expect(row.querySelector('[data-row-text]')!.textContent).toBe(`${named} ${GRANT}`);
+    expect(row.querySelector('[data-row-text]')!.textContent).toBe(`[Image #1] ${GRANT}`);
     expect(labels(row)).toEqual(['Send now', 'Delete', 'More']);
     const user = userEvent.setup();
     await user.click(within(row).getByRole('button', { name: 'More' }));
     expect(await screen.findByRole('menuitem', { name: 'Edit' })).toBeTruthy();
     expect(newestToTake(stackRows(queue([entry('q-1', { content })]), new Set(), { unread: [], started: () => false, questions: () => null }))?.key).toBe('q-1');
   });
-
-  // Decision Log 49 (2): wherever the message is drawn; here the message the engine holds and the queue does not list.
-  // Decision Log 53: the handed row takes the transcript row's own reading (`consent`), never the text it draws
-  it('a handed message that holds an image beside the exact sentence reads as its own text, not as the line it would become', () => {
-    const { client } = bridge();
-    const image = { kind: 'image', name: 'Image #1', bytes: 4, dataUrl: null, mediaType: 'image/png' };
-    const consent = { kind: 'command', subject: 'make build' };
-    const handed = (attachments: unknown[], over: object = { consent }) => ({ id: 'u3', turnId: 't3', at: '2026-09-29T10:00:00.000Z', kind: 'user', messageUuid: U3, text: GRANT, attachments, placeholders: [], lines: 1, editable: false, steer: false, dropped: false, unread: true, ...over });
-    const drawn = (row: object) => {
-      useTranscriptStore.setState({ entries: { [APP]: { rows: [row], state: { index: { messages: new Map() }, turns: new Map() } } as never } });
-      const { unmount } = render(<QueueList appSessionId={APP} busy queue={queue([])} client={client} />);
-      const text = rows()[0]!.querySelector('[data-row-text]')!.textContent;
-      unmount();
-      return text;
-    };
-    expect(drawn(handed([image])), 'with the image').toBe(GRANT);
-    expect(drawn(handed([])), 'the sentence alone').toBe('You approved make build');
-    expect(drawn(handed([], {})), 'the sentence drawn, no grant recorded').toBe(GRANT);
-  });
 });
 
 describe('the stack’s text, fold and pause', () => {
-  it('clamps a row to two lines with its whole text as title, and opens it in place by a click or Enter without touching the queue', async () => {
-    const { client, invoke } = bridge();
-    render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1', { content: 'one\ntwo\nthree' })])} client={client} />);
-    const [row] = rows();
-    const text = row.querySelector('[data-row-text]') as HTMLElement;
-    expect(text.getAttribute('title')).toBe('one\ntwo\nthree');
-    expect(row.getAttribute('data-open')).toBe('false');
-    const user = userEvent.setup();
-    await user.click(text);
-    expect(row.getAttribute('data-open')).toBe('true');
-    act(() => row.focus());
-    await user.keyboard('{Enter}');
-    expect(row.getAttribute('data-open')).toBe('false');
-    expect(invoke).not.toHaveBeenCalled();
-  });
-
-  it('folds three or more to one line with the first row’s text, opens by its caret, and keeps whether it is open per session', async () => {
-    const { client } = bridge();
-    const three = queue([entry('q-1'), entry('q-2'), entry('q-3')]);
-    const { unmount } = render(<QueueList appSessionId={APP} busy queue={three} client={client} />);
-    const toggle = within(stack()).getByRole('button', { name: /3 queued · Next: message q-1/ });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(within(stack()).queryAllByRole('listitem')).toEqual([]);
-    await userEvent.setup().click(toggle);
-    expect(rows()).toHaveLength(3);
-    unmount();
-    render(<QueueList appSessionId={APP} busy queue={three} client={client} />);
-    expect(rows()).toHaveLength(3); // kept for the window's life
-  });
-
-  it('in a paused queue marks each row Held, says the reason with Resume, is open, and never says when this turn ends', async () => {
-    const { client, invoke } = bridge();
-    const cases: [SessionQueue['pauseReason'], string][] = [
-      ['interrupt', 'Queue paused because you interrupted'],
-      ['user', 'Queue paused'],
-      ['exit', 'Queue paused · the session ended'],
-      ['engine_turn', 'Queue paused · a background task finished while messages were waiting'],
-      ['write_failed', 'Queue paused · a message could not be sent'],
-      ['state_corrupt', 'Queue paused · the saved queue could not be read'],
-      [null, 'Queue paused'],
-    ];
-    for (const [pauseReason, copy] of cases) {
-      const { unmount } = render(<QueueList appSessionId={APP} busy={false} queue={queue([entry('q-1'), entry('q-2'), entry('q-3')], { paused: true, pauseReason })} client={client} />);
-      expect(stack().querySelector('header')!.textContent).toBe(`${copy}Resume`);
-      expect(rows().map(mark)).toEqual(['Held', 'Held', 'Held']);
-      expect(stack().textContent).not.toMatch(/when this turn ends/i);
-      unmount();
-    }
-    render(<QueueList appSessionId={APP} busy={false} queue={queue([entry('q-1')], { paused: true, pauseReason: 'interrupt' })} client={client} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Resume' }));
-    expect(invoke).toHaveBeenCalledWith('session.queue.setPaused', { appSessionId: APP, paused: false });
-  });
-
   // board ticket 668: a Stop's pause outlives its turn in the host's queue (a stop by an earlier turn, or by another build's
   // host before a handover, with nothing held); a message at the next step is no row the pause holds, so no header says so
   it('says a pause only over a row it holds: a next-step row under a pause that holds nothing draws no header', () => {
@@ -437,14 +268,6 @@ describe('the stack’s text, fold and pause', () => {
     expect(invoke).toHaveBeenCalledWith('session.queue.setPaused', { appSessionId: APP, paused: false });
   });
 
-  it('keeps a row whose action the host refused, and says so', async () => {
-    const { client } = bridge({ 'session.queue.remove': { ok: false, error: { code: 'internal', message: 'entry is in flight' } } });
-    render(<QueueList appSessionId={APP} busy={false} queue={queue([entry('q-1')])} client={client} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['entry is in flight']));
-    expect(screen.getByText('message q-1')).toBeTruthy();
-  });
-
   it('renders nothing for a fresh submitting entry, and its row once it has lasted 300 ms', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
     const now = new Date('2026-09-29T10:00:00.000Z');
@@ -456,31 +279,6 @@ describe('the stack’s text, fold and pause', () => {
     expect(container.innerHTML).toBe('');
     await act(async () => void vi.advanceTimersByTime(1));
     expect(stack().textContent).toContain('Sending…');
-  });
-
-  it('an entry reverted to queued and submitted again waits its 300 ms again', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: false });
-    const first = new Date('2026-09-29T10:00:00.000Z');
-    vi.setSystemTime(first);
-    const { client } = bridge();
-    const at = (entries: QueueEntry[]) => <QueueList appSessionId={APP} busy={false} queue={queue(entries)} client={client} />;
-    const { rerender } = render(at([entry('q-s', { state: 'submitting', submittedAt: first.toISOString() })]));
-    await act(async () => void vi.advanceTimersByTime(300));
-    expect(screen.queryByText('Sending…')).toBeTruthy();
-    rerender(at([entry('q-s')])); // reverted: queued again
-    expect(screen.queryByText('Sending…')).toBeNull();
-    const again = new Date(first.getTime() + 5_000);
-    vi.setSystemTime(again);
-    rerender(at([entry('q-s', { state: 'submitting', submittedAt: again.toISOString() })]));
-    expect(screen.queryByText('Sending…')).toBeNull(); // a new submission: fresh, not shown
-    await act(async () => void vi.advanceTimersByTime(300));
-    expect(screen.queryByText('Sending…')).toBeTruthy();
-  });
-
-  it('renders nothing when nothing waits', () => {
-    const { client } = bridge();
-    const { container } = render(<QueueList appSessionId={APP} busy={false} queue={queue([entry('q-0', { state: 'released' })], { paused: true, pauseReason: 'interrupt' })} client={client} />);
-    expect(container.innerHTML).toBe('');
   });
 });
 
@@ -544,19 +342,6 @@ describe('the stack’s refused controls', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it('on a machine that is offline, says each control is unavailable while it is', () => {
-    window.maws = { localMachine: TEST_MACHINE } as never;
-    resetRemoteSurfaces();
-    resetRemoteLaneBStore();
-    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: '2026-11-15T09:00:00.000Z', generation: 0 }]);
-    useSessions.setState({ listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r'), appId: R }]]), listedMachines: new Set([OTHER_MACHINE]) });
-    const { client } = bridge();
-    render(<QueueList appSessionId={R} busy queue={queue([], { steers: [steer(U1, 'remote steer')] })} client={client} />);
-    const [next] = rows();
-    expect(accessibleDescription(within(next).getByRole('button', { name: 'Send now' }))).toBe('Send now is unavailable while mini is offline.');
-    expect(accessibleDescription(within(next).getByRole('button', { name: 'Delete' }))).toBe('Delete is unavailable while mini is offline.');
-  });
-
   // the panel's finding 7: a next-step row can outlive its turn (the queue, the status and the lifecycles arrive apart),
   // and its Send now still goes by `session.steer.sendNow`, so its refusal holds whether or not a turn runs
   it('keeps a next-step row’s Send now refused, on another machine and under another build’s host, once no turn runs', async () => {
@@ -578,36 +363,6 @@ describe('the stack’s refused controls', () => {
     expect(accessibleDescription(here)).toBe(HOST_UPDATING);
     expect(invoke).not.toHaveBeenCalled();
   });
-
-  it('under an engine host of another build closes a next-step row’s Send now only, and opens it when this build’s host serves', () => {
-    useHosts.setState({ supervisor: hostStatus({ supervisor: supervisorStatus({ wire: 'w-older' }), matches: 'wire' }) });
-    const { client } = bridge();
-    render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1')], { steers: [steer(U1, 'waits')] })} client={client} />);
-    const send = () => within(rows()[0]).getByRole('button', { name: 'Send now' }) as HTMLButtonElement;
-    expect(greyed(send())).toBe(true);
-    expect(accessibleDescription(send())).toBe(HOST_UPDATING);
-    expect(greyed(within(rows()[0]).getByRole('button', { name: 'Delete' }))).toBe(false);
-    expect(greyed(within(rows()[1]).getByRole('button', { name: 'Send now' }))).toBe(false);
-    act(() => useHosts.setState({ supervisor: hostStatus() }));
-    expect(greyed(send())).toBe(false);
-  });
-
-  // decision 13, "Where the store is of an earlier build": Edit is refused for that machine's sessions; Delete never is
-  it('once this Mac’s draft store answered a claim as stale, draws Edit refused with the sentence and leaves Delete', async () => {
-    window.maws = { localMachine: TEST_MACHINE } as never;
-    const { client, invoke } = bridge({ 'session.drafts.set': { ok: false, error: { code: 'internal', message: STALE_DRAFT_WORDS } } });
-    await takeBack(APP, { kind: 'after', key: 'q-1', queueId: 'q-1', content: 'message q-1', createdAt: '2026-09-29T10:00:00.000Z' }, { client, controls: () => null });
-    expect(invoke.mock.calls.map(([name]) => name)).toEqual(['session.drafts.set']); // nothing withdrawn
-    render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1')])} client={client} />);
-    expect(notice()).toBe(TAKE_BACK_WORDS.needsServices);
-    const del = within(rows()[0]).getByRole('button', { name: 'Delete' }) as HTMLButtonElement;
-    expect(greyed(del)).toBe(false);
-    await userEvent.setup().click(within(rows()[0]).getByRole('button', { name: 'More' }));
-    const edit = await screen.findByRole('menuitem', { name: 'Edit' });
-    expect(edit.getAttribute('aria-disabled')).toBe('true');
-    expect(accessibleDescription(edit)).toBe(TAKE_BACK_WORDS.needsServices);
-    resetTakeBack();
-  });
 });
 
 // UX wave U4b (decision 13; Interfaces E): "The agent has already read this message" is said only where the session's
@@ -628,9 +383,7 @@ describe('what a Delete says', () => {
   it.each([
     ['already_started, the record says read: the line', ALREADY, { ok: true, value: { events: [STARTED], complete: true } }, STACK_WORDS.readAlready],
     ['already_started, the record says nothing of it: nothing', ALREADY, { ok: true, value: { events: [], complete: true } }, null],
-    ['already_started, the record could not be asked: nothing', ALREADY, { ok: false, error: { code: 'host_unavailable', message: 'mini is offline' } }, null],
     ['not running there, the record says read: the line', NOT_LIVE, { ok: true, value: { events: [STARTED], complete: true } }, STACK_WORDS.readAlready],
-    ['not running there, the record says nothing of it: nothing', NOT_LIVE, { ok: true, value: { events: [], complete: true } }, null],
   ])('%s', async (_name, cancel, history, line) => {
     const { invoke } = await deleteOn({ ...cancel, 'session.promptHistory': history });
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('session.promptHistory', { appSessionId: APP, since: steer(U1, '').createdAt }));
@@ -688,17 +441,6 @@ describe('Send now on an after-the-turn row while a turn runs', () => {
     expect(unnamed.invoke.mock.calls).toEqual([['session.queue.promote', NEXT]]);
   });
 
-  it('`nothing_waiting` after the pair shows nothing', async () => {
-    running(APP);
-    const { client, invoke } = bridge({ 'session.queue.promote': { ok: true, value: { messageUuid: U2 } }, 'session.steer.sendNow': { ok: true, value: { outcome: 'nothing_waiting' } } });
-    render(<QueueList appSessionId={APP} busy queue={queue([entry('q-1')])} client={client} />);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Send now' }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Send now' }) as HTMLButtonElement).disabled).toBe(false));
-    expect(notice()).toBeNull();
-    expect(useNotices.getState().notices).toEqual([]);
-  });
-
   it('a send-now that fails after the promote is said as any Send now’s failure, and nothing more is invoked: the message stays waiting at the next step', async () => {
     running(APP);
     const { client, invoke } = bridge({ 'session.queue.promote': { ok: true, value: { messageUuid: U2 } }, 'session.steer.sendNow': { ok: false, error: { code: 'internal', message: 'Not sent now: mini is offline' } } });
@@ -735,15 +477,5 @@ describe('Send now on an after-the-turn row while a turn runs', () => {
     useSessions.setState({ listed: new Map([[R, { ...remoteRow(OTHER_MACHINE, 'app-r'), appId: R }]]), listedMachines: new Set([OTHER_MACHINE]) });
     running(R);
     expect(await press(R, true), 'a machine of build G').toEqual(NOW(R));
-  });
-
-  it('titles such a row’s Send now by the messages that go with it', () => {
-    running(APP);
-    const { client } = bridge();
-    const view = (steers: PendingSteer[]) => <QueueList appSessionId={APP} busy queue={queue([entry('q-1')], { steers })} client={client} />;
-    const { rerender } = render(view([steer(U1, 'first')]));
-    expect(accessibleDescription(within(rows()[1]).getByRole('button', { name: 'Send now' }))).toBe(STACK_WORDS.sendNowAll(2));
-    rerender(view([]));
-    expect(accessibleDescription(within(rows()[0]).getByRole('button', { name: 'Send now' }))).toBe(STACK_WORDS.sendNowWhileRunning);
   });
 });

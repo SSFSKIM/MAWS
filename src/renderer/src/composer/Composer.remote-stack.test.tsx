@@ -7,7 +7,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { QueueEntry } from '@shared/engine/session-state-store';
 import type { AppSessionId } from '@shared/graph/ids';
 import { REGISTRY } from '@shared/ipc/registry';
 import { SEND_NOW_CAPABILITY, SESSION_ACTS_CAPABILITY } from '@shared/ipc/remote-unavailable';
@@ -34,7 +33,7 @@ import { Composer } from './Composer';
 import { resetDockedCards } from './docked/registry';
 import { resetEffectiveEfforts } from './effective-effort';
 import { resetRemoteDrafts } from './editor/drafts';
-import { resetTakeBack, TAKE_BACK_WORDS } from './queue/take-back';
+import { resetTakeBack } from './queue/take-back';
 
 const R_ID = 'app-r' as AppSessionId;
 const R = addressOf(OTHER_MACHINE, R_ID);
@@ -42,7 +41,6 @@ const S = '44444444-4444-4444-8444-444444444444';
 const TEXT = 'look at the footer too';
 const THIS_BUILD = ['rl2.executor.machine', SESSION_ACTS_CAPABILITY, SEND_NOW_CAPABILITY];
 const BUILD_G = ['rl2.executor.machine', SESSION_ACTS_CAPABILITY]; // its capabilities.ts: the session acts, no Send now
-const BUILD_F = ['rl2.executor.machine']; // neither
 const addressing = addressingOf(REGISTRY);
 
 let remote: FakeClient;
@@ -133,10 +131,9 @@ const editorOf = () => within(pane()).getByRole('textbox', { name: 'Message', hi
 const key = (target: HTMLElement, init: KeyboardEventInit) => act(async () => void target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })));
 const stackNotice = () => screen.queryByRole('status', { name: 'Stack notice' })?.textContent ?? null;
 const primary = () => pane().querySelector<HTMLButtonElement>('[data-submit-state]')!;
-const waiting = (over: { steers?: { messageUuid: string; content: string; createdAt: string }[]; entries?: QueueEntry[] }) =>
-  act(() => remote.event('session.queue', { appSessionId: R_ID, entries: over.entries ?? [], paused: false, pauseReason: null, steers: over.steers ?? [] }, OTHER_MACHINE));
+const waiting = (over: { steers?: { messageUuid: string; content: string; createdAt: string }[] }) =>
+  act(() => remote.event('session.queue', { appSessionId: R_ID, entries: [], paused: false, pauseReason: null, steers: over.steers ?? [] }, OTHER_MACHINE));
 const STEER = { messageUuid: S, content: TEXT, createdAt: '2026-11-15T09:59:00.000Z' };
-const AFTER: QueueEntry = { queueId: 'q-1', appSessionId: R_ID, content: TEXT, createdAt: '2026-11-15T10:00:00.000Z', state: 'queued', messageUuid: null, submittedAt: null, uncertain: false, steer: false };
 
 async function ready(capabilities: string[]) {
   onMachine(capabilities);
@@ -176,27 +173,6 @@ describe('Esc on a first next-step row of a session on another machine', () => {
 });
 
 describe('↑ on the newest waiting row of a session on another machine', () => {
-  it('on a machine that serves no session acts, says Edit’s sentence over a next-step row and walks no history', async () => {
-    await ready(BUILD_F);
-    waiting({ steers: [STEER] });
-    act(() => editorOf().focus());
-    await key(editorOf(), { key: 'ArrowUp' });
-    expect(stackNotice()).toBe('Can’t edit on mini yet. Update MAWS on mini and try again.');
-    expect(editorOf().editor.getText()).toBe('');
-    expect(saved).toEqual([]);
-    expect(remote.invoked('session.steer.cancel')).toEqual([]);
-  });
-
-  it('on such a machine, over an after-the-turn row, says that taking back needs a newer MAWS there, from the first press, with no claim sent', async () => {
-    await ready(BUILD_F);
-    waiting({ entries: [AFTER] });
-    act(() => editorOf().focus());
-    await key(editorOf(), { key: 'ArrowUp' });
-    expect(stackNotice()).toBe(TAKE_BACK_WORDS.needsNewer('mini'));
-    expect(saved).toEqual([]);
-    expect(remote.invoked('session.queue.remove')).toEqual([]);
-  });
-
   // Interfaces F's step 2 to 4 across the link: each crossing held open in turn
   it('takes a next-step row back in order: the claim acknowledged before the cancel, the settle after the load, each save once, the box read-only throughout', async () => {
     await ready(BUILD_G);

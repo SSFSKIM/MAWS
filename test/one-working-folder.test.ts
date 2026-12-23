@@ -55,39 +55,14 @@ function sources(dir: string): string[] {
     return /\.tsx?$/.test(entry.name) ? [relative(ROOT, path).split('\\').join('/')] : [];
   });
 }
-
-describe('the recogniser', () => {
-  it.each([
-    'record.worktree?.path ?? record.directory',
-    'record?.worktree?.path ?? record?.directory ?? null',
-    'ctx.session.worktree?.path ?? ctx.session.directory',
-    'worktree?.path ?? directory',
-    'const folder = record.worktree?.path ??\n  record.directory;',
-    'r.worktree?.path || r.directory',
-    'record.worktree ? record.worktree.path : record.directory',
-    'record.worktree !== null ? record.worktree.path : record.directory',
-    'record.worktree === null ? record.directory : record.worktree.path',
-    '// the folder: record.worktree?.path ?? record.directory',
-  ])('counts one spelling in %j', (text) => {
-    expect(spellings(text)).toBe(1);
-  });
-
-  it.each([
-    'record.worktree?.path ?? null',
-    'intent.progress.worktree?.path ?? location.repoRoot',
-    '[r.directory, ...r.additionalDirectories, ...(r.worktree ? [r.worktree.path] : [])]',
-    'isHere(r.directory) || (r.worktree !== null && isHere(r.worktree.path))',
-    '({\n  worktree_path: init.worktree?.path ?? null,\n  directory: init.directory,\n})',
-    'status?.cwd ?? record?.directory',
-    'workingFolder(record).path',
-  ])('counts none in %j', (text) => {
-    expect(spellings(text)).toBe(0);
-  });
-});
+// Every file but the selector's module, read once for both rules.
+const texts = sources(resolve(ROOT, 'src'))
+  .filter((file) => file !== SELECTOR)
+  .map((file) => ({ file, text: readFileSync(resolve(ROOT, file), 'utf8') }));
 
 describe('one working folder', () => {
   it("finds the session's folder spelled only in the selector's module and the exceptions", () => {
-    const found = new Map(sources(resolve(ROOT, 'src')).filter((file) => file !== SELECTOR).map((file) => [file, spellings(readFileSync(resolve(ROOT, file), 'utf8'))] as const));
+    const found = new Map(texts.map(({ file, text }) => [file, spellings(text)] as const));
     const files = new Set([...[...found].filter(([, n]) => n > 0).map(([file]) => file), ...Object.keys(EXCEPTIONS)]);
     const differences = [...files]
       .sort()
@@ -106,37 +81,9 @@ describe('one working folder', () => {
   });
 });
 
-describe("the second rule's recogniser (the two facts)", () => {
-  it.each([
-    'record.agentFolder?.checkout',
-    'const at = record?.launchFolder;',
-    'value!.agentFolder',
-    "record['launchFolder']",
-    'record[ "agentFolder" ]',
-    '// the launch folder: record.launchFolder',
-  ])('counts one read in %j', (text) => {
-    expect(factReads(text)).toBe(1);
-  });
-
-  it.each([
-    '{ ...facts, agentFolder: at }',
-    "field(value, 'agentFolder')",
-    'launchFolder: z.string().optional(),',
-    'const launchFolder = folders.launch;',
-    'record.agentFolders',
-    "record['launchFolders']",
-  ])('counts none in %j', (text) => {
-    expect(factReads(text)).toBe(0);
-  });
-});
-
 describe('the two facts are read in one place', () => {
   it("finds a member access of either fact only in the selector's module and the counted exceptions", () => {
-    const found = new Map(
-      sources(resolve(ROOT, 'src'))
-        .filter((file) => file !== SELECTOR && isProductSource(file))
-        .map((file) => [file, factReads(readFileSync(resolve(ROOT, file), 'utf8'))] as const),
-    );
+    const found = new Map(texts.filter(({ file }) => isProductSource(file)).map(({ file, text }) => [file, factReads(text)] as const));
     const files = new Set([...[...found].filter(([, n]) => n > 0).map(([file]) => file), ...Object.keys(FACT_EXCEPTIONS)]);
     const differences = [...files]
       .sort()

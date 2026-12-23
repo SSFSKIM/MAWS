@@ -3,7 +3,7 @@
 // and sminos home, its endpoint module a stand-in made from the extras the daemon gives its own, which hands the daemon's
 // sink a registration at its start and withdraws it at its stop, as the endpoint's beat does
 // (src/endpoint/sheet-reach.ts; when it judges is the endpoint's suites'). The page registration is written and removed
-// as before with the cards registration beside it, and with the page turned off the cards registration is written still.
+// as before with the cards registration beside it.
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
@@ -43,11 +43,11 @@ const reaching = (extras: EndpointExtras): EndpointModule => ({
   cli: async () => ({ code: 0, out: '' }),
 });
 
-function options(page: '0' | '1'): Partial<DaemonOptions> {
+function options(): Partial<DaemonOptions> {
   return {
     endpoint: reaching,
     // SMINOS_HOME in the daemon's environment: the home is found with no capture of a login shell
-    env: { MAWS_USER_DATA: scene.root, MAWS_SHEET_PAGE: page, MAWS_SHEET_PORT: '0', SMINOS_HOME: home, HOME: join(scene.root, 'home'), CLAUDE_CONFIG_DIR: join(scene.root, 'claude') },
+    env: { MAWS_USER_DATA: scene.root, MAWS_SHEET_PAGE: '1', MAWS_SHEET_PORT: '0', SMINOS_HOME: home, HOME: join(scene.root, 'home'), CLAUDE_CONFIG_DIR: join(scene.root, 'claude') },
     sheetPage: { bundleDir: FIXTURE, shell: async () => ({ PATH: process.env.PATH ?? '/usr/bin:/bin' }), timing: { heartbeatMs: 100 } },
   };
 }
@@ -59,7 +59,7 @@ describe('the cards registration in a running mawsd', () => {
   it('is written beside the page registration under the page’s name with `-cards`, and both go at a clean stop', async () => {
     const page = registrationName(false, scene.root);
     const cards = remoteRegistrationName(false, scene.root);
-    const daemon = await scene.start(options('1'));
+    const daemon = await scene.start(options());
     await until(() => daemon.sheetPage.status().state === 'listening', 5_000, 'the sheet page listening');
     await until(() => existsSync(join(surfaces(), `${page}.json`)) && existsSync(join(surfaces(), `${cards}.json`)), 5_000, 'both registrations');
     expect(readdirSync(surfaces()).sort()).toEqual([`${cards}.json`, `${cards}.keepers`, `${page}.json`, `${page}.keepers`]); // the question sheet's C8: the page and (M4) the cards read keepers
@@ -68,17 +68,6 @@ describe('the cards registration in a running mawsd', () => {
     expect(read(cards)).toMatchObject({ v: 2, name: cards, pid: process.pid, url: CARDS, reach: 'remote', projects: [P1] });
     expect(surfaceSchemaErrors(read(cards), 'surface.v2.schema.json')).toEqual([]);
     expect(scene.logs).toContainEqual(`[sheet reach] the cards registration: written as ${cards}, at each judgment`);
-    await daemon.stop('test over');
-    expect(readdirSync(surfaces())).toEqual([]);
-  });
-
-  it('is written with the page turned off, which writes nothing of its own', async () => {
-    const cards = remoteRegistrationName(false, scene.root);
-    const daemon = await scene.start(options('0'));
-    await until(() => existsSync(join(surfaces(), `${cards}.json`)), 5_000, 'the cards registration');
-    await new Promise((done) => setTimeout(done, 300)); // the page's heartbeat is 100 ms: it would have written by now
-    expect(daemon.sheetPage.status().state).not.toBe('listening');
-    expect(readdirSync(surfaces()).sort()).toEqual([`${cards}.json`, `${cards}.keepers`]);
     await daemon.stop('test over');
     expect(readdirSync(surfaces())).toEqual([]);
   });

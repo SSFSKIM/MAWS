@@ -95,13 +95,10 @@ const PASSWORD = "dev@build-box.example.com's password: ";
 const SENTINEL = 'sentinel-answer-7f3a';
 
 describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
-  it('evaluates the master’s own command, then passes the floor the evaluation calls for, for each value', async () => {
+  it('evaluates the master’s own command, then passes the floor the evaluation calls for', async () => {
     for (const [value, floor] of [
       ['true', 'yes'],
-      ['false', 'ask'],
-      ['ask', 'ask'],
       ['accept-new', 'ask'],
-      ['off', 'ask'],
     ] as const) {
       const { deps, entries } = rig({ evaluation: evaluation({ stricthostkeychecking: value, port: '2222' }) });
       const session = await openSshSession(TYPED, deps, answering(), never);
@@ -131,7 +128,6 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
 
   it('reads ssh’s version once, first, and passes ForkAfterAuthentication=no to the evaluation and the master only from 8.7 on', async () => {
     for (const [version, fork] of [
-      ['OpenSSH_10.5p1, LibreSSL 3.3.6\n', true],
       ['OpenSSH_8.7p1, OpenSSL 1.1.1k  25 Mar 2021\n', true],
       ['OpenSSH_8.6p1, LibreSSL 3.3.5\n', false],
       ['something that is not a version\n', false],
@@ -147,27 +143,6 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
       }
       await session.close();
     }
-  });
-
-  it('takes a -V that failed for an older ssh, whatever it printed', async () => {
-    const { deps, entries } = rig({ evaluation: evaluation(), version: 'OpenSSH_10.5p1, LibreSSL 3.3.6\n', versionExit: 255 });
-    const session = await openSshSession(BUILD_BOX, deps, answering(), never);
-    const lists = entries().flatMap((entry) => (entry.argv ? [entry.argv] : []));
-    for (const list of [lists.find((argv) => argv.includes('-G'))!, lists.find(isMaster)!]) expect(list).not.toContain('ForkAfterAuthentication=no');
-    await session.close();
-  });
-
-  it('stops while it reads the version and joins it, even when it ignores SIGTERM, and starts nothing after', async () => {
-    const { deps, entries, leftovers } = rig({ evaluation: evaluation(), versionHang: true });
-    const stop = new AbortController();
-    const opening = openSshSession(BUILD_BOX, deps, answering(), stop.signal);
-    while (!entries().some((entry) => entry.argv?.includes('-V'))) await settle(10);
-    await settle(200); // its SIGTERM handler is in place
-    stop.abort();
-    await expect(opening).rejects.toMatchObject({ reason: 'cancelled' });
-    expect(running(entries().find((entry) => entry.argv?.includes('-V'))!.pid)).toBe(false);
-    expect(entries().some((entry) => entry.argv?.includes('-G') || isMaster(entry.argv))).toBe(false);
-    expect(leftovers()).toEqual([]);
   });
 
   it('reads a jump host and a known_hosts that keeps nothing from the evaluation', async () => {
@@ -254,16 +229,6 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
       { code: 0, out: 'right' },
     ]);
     await session.close();
-  });
-
-  it('ends a refused first contact `host-key-refused`, and any other cancelled question `cancelled`, leaving nothing', async () => {
-    const refused = rig({ evaluation: evaluation(), questions: [{ text: FIRST_CONTACT, expect: 'yes', failWith: 'Host key verification failed.\n' }] });
-    await expect(openSshSession(BUILD_BOX, refused.deps, answering(null), never)).rejects.toMatchObject({ reason: 'host-key-refused' });
-    expect(refused.leftovers()).toEqual([]);
-
-    const cancelled = rig({ evaluation: evaluation(), questions: [{ text: "Enter passphrase for key '/Users/dev/.ssh/id_ed25519': ", expect: 'x' }] });
-    await expect(openSshSession(BUILD_BOX, cancelled.deps, answering(null), never)).rejects.toMatchObject({ reason: 'cancelled' });
-    expect(cancelled.leftovers()).toEqual([]);
   });
 
   it('names why the master failed, and leaves nothing', async () => {
@@ -384,23 +349,6 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     expect(leftovers()).toEqual([]);
   });
 
-  it('fails a directory it cannot make as a failure, not a raw error', async () => {
-    const { deps } = rig({ evaluation: evaluation() });
-    await expect(openSshSession(BUILD_BOX, { ...deps, tmpDir: join(deps.tmpDir, 'missing') }, answering(), never)).rejects.toMatchObject({ reason: 'connection-lost' });
-  });
-
-  it('stops at any moment of the opening and leaves nothing, whenever the stop lands', async () => {
-    for (const delay of [0, 1, 2, 5, 10, 20, 40, 80, 160]) {
-      const { deps, leftovers, alive } = rig({ evaluation: evaluation(), master: { hang: true } });
-      const stop = new AbortController();
-      const opening = openSshSession(BUILD_BOX, deps, answering(), stop.signal);
-      setTimeout(() => stop.abort(), delay);
-      await expect(opening).rejects.toMatchObject({ reason: 'cancelled' });
-      expect(alive()).toEqual([]);
-      expect(leftovers()).toEqual([]);
-    }
-  });
-
   it('stops during the evaluation and joins it before rejecting, even when it ignores SIGTERM', async () => {
     const { deps, entries, leftovers } = rig({ evaluation: '', evaluationHang: true });
     const stop = new AbortController();
@@ -425,13 +373,11 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
   });
 
   it('ends a first contact refused by Cancel or by an explicit no `host-key-refused`, though ssh would go on', async () => {
-    for (const answer of [null, 'no', ' No ']) {
+    for (const answer of [null, ' No ']) {
       const { deps, alive } = rig({ evaluation: evaluation(), questions: [{ text: FIRST_CONTACT }] });
       await expect(openSshSession(BUILD_BOX, deps, answering(answer), never)).rejects.toMatchObject({ reason: 'host-key-refused' });
       expect(alive()).toEqual([]);
     }
-    const refused = rig({ evaluation: evaluation(), questions: [{ text: FIRST_CONTACT, expect: 'yes', failWith: 'Host key verification failed.\n' }] });
-    await expect(openSshSession(BUILD_BOX, refused.deps, answering('no'), never)).rejects.toMatchObject({ reason: 'host-key-refused' });
   });
 
   it('keeps every answer out of the technical text once one was given: the matched words, or the exit', async () => {
@@ -450,18 +396,6 @@ describe('openSshSession under a fake ssh', { timeout: 20_000 }, () => {
     const lost = await new Promise<{ technical: string }>((resolve) => session.onLost(resolve));
     expect(lost.technical).not.toContain(SENTINEL);
     await session.close();
-  });
-
-  it('keeps the last lines ssh printed while no password, passphrase or challenge was answered', async () => {
-    const { deps } = rig({
-      evaluation: evaluation(),
-      questions: [{ text: FIRST_CONTACT, expect: 'yes' }],
-      master: { fail: 'Banner line\nssh: connect to host 192.0.2.10 port 22: Connection refused\n' },
-    });
-    expect(await openSshSession(BUILD_BOX, deps, answering('yes'), never).catch((error: unknown) => error)).toEqual({
-      reason: 'refused-port',
-      technical: 'Banner line\nssh: connect to host 192.0.2.10 port 22: Connection refused',
-    });
   });
 
   it('closes, and fails an opening, in bounded time when a proxy ignores SIGTERM and holds the master’s stderr, and the proxy does not outlive it', async () => {

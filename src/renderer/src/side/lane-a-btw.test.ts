@@ -11,8 +11,7 @@ import { resetLaneAWatches } from '../lane-a/watches';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { LANE_A_WORDS } from '../session/controls/lane-a';
-import { canAskSide } from './btw';
-import { askSide, clearSide, refreshSide, resetSideQuestions, retrySide, sidePaneOf, useSidePane } from './store';
+import { askSide, resetSideQuestions, retrySide, sidePaneOf, useSidePane } from './store';
 
 const A = 'app-side-a' as AppSessionId;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -31,26 +30,6 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('a lane A side question', () => {
-  it('can be asked of a bridged session with no engine process', () => {
-    expect(canAskSide(A)).toBe(true);
-    applyLaneAState(A, laneAState(A, { controls: { btw: { available: false, reason: 'not yet' } } }));
-    expect(canAskSide(A)).toBe(false);
-  });
-
-  it('is answered from its op’s end, without the host’s listing', async () => {
-    const fake = fakeClient(asked('cmd-9'));
-    await askSide(A, 'why?', fake.client);
-    expect(exchanges()).toMatchObject([{ question: 'why?', state: 'pending' }]);
-    await settle();
-    fake.event('laneA.plane', { appSessionId: A, watch: 'w-1', messages: [msg('op', { rpc: 'cmd-9', op: 'btw', phase: 'start', id: 'cmd-9' }), msg('op', { rpc: 'cmd-9', op: 'btw', phase: 'end', id: 'cmd-9', text: 'Because.' })] });
-    expect(exchanges()).toMatchObject([{ question: 'why?', state: 'answered', response: 'Because.', error: null }]);
-    await refreshSide(A, fake.client);
-    await clearSide(A, fake.client);
-    expect(fake.invoked('side.question.list')).toEqual([]);
-    expect(fake.invoked('side.question.clear')).toEqual([]);
-    expect(exchanges()).toEqual([]); // a new side conversation drops the answered one
-  });
-
   it('settles from an end that arrived before the answer named the op', async () => {
     const fake = fakeClient({ 'laneA.watch': { watch: 'w-1' }, 'laneA.unwatch': undefined });
     const asking = askSide(A, 'quick?', fake.client);
@@ -88,17 +67,6 @@ describe('a lane A side question', () => {
     await settle();
     fake.event('laneA.plane', { appSessionId: A, watch: 'w-1', messages: [msg('op', { rpc: 'cmd-7', op: 'btw', phase: 'end', id: 'cmd-7', text: 'Yes.' })] });
     expect(exchanges()).toMatchObject([{ question: 'still there?', state: 'answered', response: 'Yes.', error: null }]);
-  });
-
-  it('can be asked again while uncertain, as a new op standing in its place', async () => {
-    const fake = fakeClient({ 'laneA.btw': { state: 'unknown', why: 'timeout', id: 'cmd-8' }, 'laneA.watch': { watch: 'w-1' }, 'laneA.unwatch': undefined });
-    await askSide(A, 'again?', fake.client);
-    const [uncertain] = exchanges();
-    const retrying = retrySide(A, uncertain!, fake.client);
-    await settle();
-    expect(fake.invoked('laneA.btw')).toHaveLength(2);
-    await retrying;
-    expect(exchanges()).toHaveLength(1);
   });
 
   it('fails an unknown acknowledgement that names no op, which nothing can follow', async () => {

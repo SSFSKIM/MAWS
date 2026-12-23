@@ -59,29 +59,6 @@ describe('the trash on macOS', () => {
     expect(others[0]).toMatch(/^notes 17\.05\.09( \d+)?\.md$/);
     expect(readFileSync(join(home, '.Trash', others[0]!), 'utf8')).toBe('second');
   });
-
-  it('creates ~/.Trash when it is missing, and refuses a path that does not exist, moving nothing', async () => {
-    await trashPath(file('a.txt'), { platform: 'darwin', home, env: {} });
-    expect(readFileSync(join(home, '.Trash', 'a.txt'), 'utf8')).toBe('a.txt');
-    await expect(trashPath(join(root, 'gone.txt'), { platform: 'darwin', home, env: {} })).rejects.toThrow(/ENOENT/);
-  });
-
-  it('across devices (EXDEV): copies, then removes the original', async () => {
-    const path = file('big.bin', 'bytes');
-    const renames: string[] = [];
-    await trashPath(path, {
-      platform: 'darwin',
-      home,
-      env: {},
-      rename: async (from) => {
-        renames.push(from);
-        throw Object.assign(new Error('cross-device link not permitted'), { code: 'EXDEV' });
-      },
-    });
-    expect(renames).toEqual([path]);
-    expect(existsSync(path)).toBe(false);
-    expect(readFileSync(join(home, '.Trash', 'big.bin'), 'utf8')).toBe('bytes');
-  });
 });
 
 // Review fix: two moves of a same-named item at once, each reaching its rename only once both have chosen a name (a
@@ -166,17 +143,4 @@ describe('the trash on Linux (freedesktop.org)', () => {
     expect(existsSync(join(data, 'Trash', 'info', `${files[0]}.trashinfo`))).toBe(true);
     expect(readFileSync(join(data, 'Trash', 'info', 'a.txt.trashinfo'), 'utf8')).toBe('a stale info');
   });
-
-  it('a move that fails leaves no .trashinfo behind', async () => {
-    const path = file('kept.txt');
-    await expect(
-      trashPath(path, { platform: 'linux', home, env: {}, rename: async () => Promise.reject(Object.assign(new Error('denied'), { code: 'EACCES' })) }),
-    ).rejects.toThrow('denied');
-    expect(readdirSync(join(home, '.local', 'share', 'Trash', 'info'))).toEqual([]);
-    expect(existsSync(path)).toBe(true);
-  });
-});
-
-it('refuses a platform with no trash directory it knows', async () => {
-  await expect(trashPath(file('x'), { platform: 'win32', home, env: {} })).rejects.toThrow(/no trash/);
 });

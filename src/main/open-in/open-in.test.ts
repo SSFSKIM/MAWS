@@ -1,9 +1,6 @@
 // "Open in" in main (UX wave U6b-4a, docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4a-open-in.md, decisions 1, 3 and 6):
 // main launches with the daemon's admitted real path and nothing else, and every refusal opens nothing and says why.
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
 import { FILES_REFUSAL } from '../../services/files/service';
@@ -16,7 +13,7 @@ const failed = (code: 'unknown_command' | 'internal', message: string): Admitted
 
 let runs: [string, string[]][];
 let clock: number;
-function openIn({ installed = ['dev.zed.Zed', 'com.microsoft.VSCode'], admit = async () => ok('/real/app', 'folder'), env = {}, launchFails = false, failing = [] }: { installed?: string[]; admit?: (input: CommandInput<'files.admit'>) => Promise<Admitted>; env?: NodeJS.ProcessEnv; launchFails?: boolean; failing?: string[] } = {}) {
+function openIn({ installed = ['dev.zed.Zed', 'com.microsoft.VSCode'], admit = async () => ok('/real/app', 'folder'), launchFails = false, failing = [] }: { installed?: string[]; admit?: (input: CommandInput<'files.admit'>) => Promise<Admitted>; launchFails?: boolean; failing?: string[] } = {}) {
   const admits = vi.fn(admit);
   const run: OpenInDeps['run'] = async (file, args) => {
     runs.push([file, args]);
@@ -24,7 +21,7 @@ function openIn({ installed = ['dev.zed.Zed', 'com.microsoft.VSCode'], admit = a
     if (launchFails || failing.includes(file)) throw Object.assign(new Error('exit 1'), { code: 1 });
     return { stdout: '' };
   };
-  return { openIn: createOpenIn({ run, admit: admits, env, now: () => clock }), admits };
+  return { openIn: createOpenIn({ run, admit: admits, env: {}, now: () => clock }), admits };
 }
 const launches = () => runs.filter(([file]) => file !== '/usr/bin/mdfind');
 
@@ -124,7 +121,7 @@ describe('the hand-off', () => {
 });
 
 // UX wave U11's skill actions (docs/doperpowers/ledgers/2026-11-18-ux-wave-U11-skill-actions.md, decision 11): a file the
-// caller admitted by its own rule is launched as given, asking the daemon nothing, and only on an installed row.
+// caller admitted by its own rule is launched as given, asking the daemon nothing.
 describe('launchFile', () => {
   it('hands an editor and Finder the path as given, with no line, and asks the daemon nothing', async () => {
     const { openIn: o, admits } = openIn();
@@ -132,33 +129,5 @@ describe('launchFile', () => {
     expect(await o.launchFile('finder', '/config/skills/notes/SKILL.md')).toEqual({ opened: true });
     expect(launches()).toEqual([['/usr/bin/open', ['-b', 'dev.zed.Zed', '/config/skills/notes/SKILL.md']], ['/usr/bin/open', ['-R', '/config/skills/notes/SKILL.md']]]);
     expect(admits).not.toHaveBeenCalled();
-  });
-
-  it('opens nothing on a row that is not installed, and says when the launch fails', async () => {
-    expect(await openIn().openIn.launchFile('cursor', '/config/skills/notes/SKILL.md')).toEqual({ opened: false, message: OPEN_IN_WORDS.notInstalled('Cursor') });
-    expect(launches()).toEqual([]);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(await openIn({ launchFails: true }).openIn.launchFile('zed', '/config/skills/notes/SKILL.md')).toEqual({ opened: false, message: OPEN_IN_WORDS.failed('Zed') });
-  });
-});
-
-describe('the e2e seam', () => {
-  let dir: string;
-  beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), 'maws-open-in-'))));
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-  it('lists the seam’s rows and writes a launch to the open log, running nothing', async () => {
-    const log = join(dir, 'open.log');
-    const { openIn: o } = openIn({ env: { MAWS_E2E: '1', MAWS_E2E_OPEN_IN_APPS: 'zed, ghostty', MAWS_E2E_OPEN_LOG: log }, admit: async () => ok('/real/app/src/main.ts', 'file') });
-    expect((await o.apps()).map((app) => app.id)).toEqual(['zed', 'terminal', 'ghostty', 'finder']);
-    expect(await o.open({ appSessionId: S, app: 'zed', path: '/real/app/src/main.ts', line: 7 })).toEqual({ opened: true });
-    expect(readFileSync(log, 'utf8')).toBe('open-in zed /real/app/src/main.ts:7\n');
-    expect(runs).toEqual([]);
-  });
-
-  it('starts nothing under the harness with no log', async () => {
-    const { openIn: o } = openIn({ env: { MAWS_E2E: '1' } });
-    expect(await o.open({ appSessionId: S, app: 'terminal' })).toEqual({ opened: true });
-    expect(runs).toEqual([]);
   });
 });

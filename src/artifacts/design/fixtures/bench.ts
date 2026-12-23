@@ -5,7 +5,7 @@
 // cards scaled to its area (flow layout, so no host passes C's 24 pinned children; at most 55 cards, about 180 elements
 // on the large boards, under C's 200 per board). Every element carries an id, so the scale gate's agent can restyle one
 // card (`<board>`'s `c0`) and the gate can count what each canvas drew. No test framework here, and no import: the e2e
-// project compiles this file alone (its paths are canvas.ts's CANVAS_PATH and boardPath, which bench.test.ts checks).
+// project compiles this file alone (its paths are canvas.ts's CANVAS_PATH and boardPath).
 
 export const BENCH_SIZES = {
   phone: [390, 844],
@@ -51,7 +51,7 @@ export const BENCH_CARD = 'c0';
 export const BENCH_CARD_FILLS = ['#ffffff', '#fff4d6'] as const;
 
 /** A board's file and its element count: a header, a lede and a grid of cards sized to the board. */
-export function benchBoardHtml(id: string, w: number, h: number, seed: number, cardFill: string = BENCH_CARD_FILLS[0]): { html: string; elements: number } {
+function benchBoardHtml(id: string, w: number, h: number, seed: number, cardFill: string = BENCH_CARD_FILLS[0]): { html: string; elements: number } {
   const pad = Math.min(96, Math.max(24, Math.round(Math.min(w, h) / 20)));
   const gap = 16;
   const title = Math.min(400, Math.max(28, Math.round(w / 18)));

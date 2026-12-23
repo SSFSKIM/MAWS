@@ -19,7 +19,7 @@ export type CapabilitySource = { read(): readonly string[] | null; onChange(list
  * This Mac's machine's capabilities as far as the reads go: served by a daemon whose welcome is of the reads' minor or
  * later; none by an older one; null while no daemon has welcomed.
  */
-export function localGitReads(peer: Pick<WirePeer, 'minor'> | null): readonly string[] | null {
+function localGitReads(peer: Pick<WirePeer, 'minor'> | null): readonly string[] | null {
   if (peer === null) return null;
   return peer.minor >= GIT_READS_MINOR ? [GIT_READS_CAPABILITY] : [];
 }

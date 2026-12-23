@@ -1,6 +1,6 @@
 // DX4's jobs and agent status (composite DX4, "Jobs and agent status", "Precedence"), as the fake machine derives them:
 // pure functions over a loop's transcript rows (plus each agent's own rows, for a nested agent's outcome), the session
-// tree's metas, the bridge's agent state, and whether the session's process runs. DC8's shared vectors pin it
+// tree's metas, the bridge's agent state, and whether the session's process runs. DC8's shared vectors are its contract
 // (dx4/dx4-jobs.json, whose `about` is normative where DX4's prose is open); the plane derives the same body from the
 // same inputs, so a cold open and an open subscription agree, and so do the two producers.
 import type { JsonObject } from '../src/protocol/json';
@@ -411,26 +411,4 @@ export function loopJobs(loop: LoopIndex, running: boolean, also?: LoopIndex): P
 export function fileFacts(rows: JsonObject[], size: number, mtimeMs: number): AgentFile {
   const stamps = rows.map((r) => str(r.timestamp)).filter((t): t is string => t !== null);
   return { size, mtimeMs, firstAt: stamps[0] ?? null, lastAt: stamps.at(-1) ?? null };
-}
-
-/** The inputs as DC8's vectors give them: rows, not indexes. */
-export type BodyInput = {
-  session: { id: string; running: boolean };
-  main: JsonObject[];
-  metas: Array<{ agentId: string; meta: JsonObject }>;
-  agentFiles: Record<string, { rows: JsonObject[]; size: number; mtimeMs: number } | null>;
-  bridge: { agents: BridgeAgent[] } | null;
-};
-
-export function indexOf(rows: JsonObject[]): LoopIndex {
-  const index = new LoopIndex();
-  for (const row of rows) index.feed(row);
-  return index;
-}
-
-/** `derive` over rows: what the vectors pin. */
-export function deriveFromRows(input: BodyInput): Body {
-  const agents: Derivation['agents'] = {};
-  for (const [agentId, f] of Object.entries(input.agentFiles)) agents[agentId] = f && { index: indexOf(f.rows), file: fileFacts(f.rows, f.size, f.mtimeMs) };
-  return derive({ session: input.session, main: indexOf(input.main), metas: input.metas, agents, bridge: input.bridge });
 }

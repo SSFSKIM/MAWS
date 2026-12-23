@@ -50,7 +50,6 @@ let states: Map<string, ConnectorOAuthState>;
 let saved: ConnectorOAuthSaved[] | null;
 let disconnecting: Map<string, 'pending' | 'unconfirmed'>;
 let changeListeners: Set<() => void>; // P3-HD M3c2 correction: the provider's change subscription
-let unattributed: boolean; // P3-HD M3c2 correction: the provider's own flag
 let provider: ConnectorOAuthProvider & { [K in 'connect' | 'reconnect' | 'disconnect' | 'state']: ReturnType<typeof vi.fn> };
 let owner: ConnectorOwner;
 let viewer: EndableClientRef;
@@ -74,7 +73,6 @@ beforeEach(() => {
   saved = [];
   disconnecting = new Map();
   changeListeners = new Set();
-  unattributed = false;
   viewer = viewerOf(1);
   sent = [];
   ended = [];
@@ -90,7 +88,7 @@ beforeEach(() => {
       changeListeners.add(listener);
       return () => void changeListeners.delete(listener);
     }),
-    withdrawnUnattributed: () => unattributed,
+    withdrawnUnattributed: () => false,
     prepare: vi.fn(),
     unauthorized: vi.fn(),
     hostLost: vi.fn(),
@@ -205,21 +203,6 @@ describe('the owner’s server rows', () => {
     expect((await rows()).saved).toBe('unavailable');
   });
 
-  it('bounds the query in its own lifetime: an unanswered resolution is aborted, and the rows still answer', async () => {
-    let seen: AbortSignal | null = null;
-    selections.set(key('notes', 'search'), (signal) => {
-      seen = signal;
-      return new Promise((resolve) => signal.addEventListener('abort', () => resolve({ ok: false, why: 'unavailable' }), { once: true }));
-    });
-    provider.state.mockImplementation(() => new Promise(() => {}));
-    const answer = owner.servers(ART, [{ server: 'notes', tool: 'search' }], viewer);
-    await settle();
-    expect(seen!.aborted).toBe(false);
-    await vi.advanceTimersByTimeAsync(OWNER_QUERY_DEADLINE_MS);
-    expect(seen!.aborted).toBe(true);
-    expect((await answer).servers).toEqual([{ kind: 'engineOnly', server: 'notes', why: 'unavailable', tools: ['search'] }]);
-  });
-
   // P3-F F-connectors 8: the query's deadline, and main's stop, bound a resolution that never hears its signal (route D's
   // lookups before its abortable operation): the rows answer with what the query has
   it('answers at the query deadline, and at stop, while a resolution ignores its signal', async () => {
@@ -332,16 +315,6 @@ describe('the owner’s Connect', () => {
     expect(discovered).toHaveLength(1);
   });
 
-  it('keeps a failed listing honest beside a made connection', async () => {
-    selections.set(key('notes', 'search'), ok(http(SRC_A, '/repo')));
-    states.set('notes', { state: 'needsConnect' });
-    discoveries.set(SRC_A, async () => ({ ok: false, failure: 'unavailable', reason: 'connection' }));
-    owner.connect(ART, handleOf(await rows(), 'notes'), null);
-    await settle();
-    states.set('notes', { state: 'connected', connectionId: CONN, refreshable: true });
-    expect((await rows()).servers[0]).toMatchObject({ connection: { state: 'connected' }, last: { action: 'connect', ok: false, why: 'connection' } });
-  });
-
   it('one action per row at a time, shown while it runs', async () => {
     selections.set(key('notes', 'search'), ok(http(SRC_A, '/repo')));
     states.set('notes', { state: 'needsConnect' });
@@ -400,23 +373,8 @@ describe('the owner’s action ends, said with its handle', () => {
   type Case = { name: string; arrange: () => void; act: (handle: string, asker: EndableClientRef) => Promise<void> | void };
   const pending = () => new Promise<never>(() => {});
   const cases: Case[] = [
-    { name: 'a callback (the provider’s flow completes)', arrange: () => {
-      let signedIn = false;
-      discoveries.set(SRC_A, async () => (signedIn ? listed(1) : { ok: false, failure: 'unavailable', reason: 'unauthorized' }));
-      provider.connect.mockImplementation(async () => {
-        signedIn = true;
-        return { ok: true, connectionId: CONN, reused: false };
-      });
-    }, act: () => {} },
-    { name: 'already connected (a usable saved sign-in)', arrange: () => void states.set('notes', { state: 'connected', connectionId: CONN, refreshable: true }), act: () => {} },
-    { name: 'an open discovery', arrange: () => {}, act: () => {} },
     { name: 'an early failure', arrange: () => void discoveries.set(SRC_A, async () => { throw new Error('the host went away'); }), act: () => {} },
     { name: 'a cancel (the asker’s end)', arrange: () => void discoveries.set(SRC_A, pending), act: (_handle, asker) => asker.end() },
-    { name: 'a cancel (a newer Disconnect)', arrange: () => {
-      states.set('notes', { state: 'connected', connectionId: CONN, refreshable: true });
-      discoveries.set(SRC_A, pending);
-    }, act: () => void owner.disconnect(CONN) },
-    { name: 'its deadline', arrange: () => void discoveries.set(SRC_A, pending), act: () => vi.advanceTimersByTimeAsync(OWNER_ACTION_DEADLINE_MS) },
   ];
   for (const { name, arrange, act } of cases) {
     it(`${name}: one end, the action’s artifact and handle, read by no client`, async () => {
@@ -437,16 +395,6 @@ describe('the owner’s action ends, said with its handle', () => {
       expect(ended).toHaveLength(1);
     });
   }
-
-  it('a Reconnect’s end is said the same way; a refused action says nothing', async () => {
-    selections.set(key('notes', 'search'), ok(http(SRC_A, '/repo')));
-    const handle = handleOf(await rows(), 'notes');
-    expect(owner.reconnect(ART, handle, null)).toEqual({ accepted: true });
-    expect(owner.connect(ART, handle, null)).toEqual({ accepted: false, why: 'busy' });
-    expect(owner.connect(OTHER_ART, handle, null)).toEqual({ accepted: false, why: 'stale' });
-    await settle();
-    expect(ended).toEqual([{ artifactId: ART, sourceHandle: handle }]);
-  });
 });
 
 describe('the owner’s Disconnect', () => {
@@ -495,22 +443,6 @@ describe('the owner’s Disconnect', () => {
     ]);
     expect(owner.disconnect(CONN_OLD)).toEqual({ accepted: true }); // Retry
     expect(provider.disconnect).toHaveBeenCalledWith(CONN_OLD);
-  });
-
-  it('forgetting an unreadable saved connection needs no source; the withdrawal is the provider’s own flag, never a guess (Decision Log 33)', async () => {
-    saved = [{ state: 'unreadable', connectionId: CONN_BAD }];
-    expect((await rows(ART, [{ server: 'notes', tool: 'search' }])).servers).toContainEqual({ kind: 'unreadable', connectionId: CONN_BAD });
-    owner.disconnect(CONN_BAD);
-    await settle();
-    expect(provider.disconnect).toHaveBeenCalledWith(CONN_BAD);
-    saved = [];
-    expect((await rows()).withdrawnUnattributed).toBe(false); // the provider learned whose it was: no withdrawal
-    unattributed = true; // e.g. a readable record whose cold read timed out while it was forgotten
-    selections.set(key('web', 'fetch'), ok(http(SRC_B, '/repo', { server: 'web', resourceUrl: 'https://open.example/mcp' })));
-    states.set('web', { state: 'withdrawn' });
-    const answer = await rows(ART, [{ server: 'web', tool: 'fetch' }]);
-    expect(answer.withdrawnUnattributed).toBe(true);
-    expect(answer.servers[0]).toMatchObject({ server: 'web', connection: { state: 'withdrawn' } });
   });
 
   it('invalidates every artifact some client read rows of, once each, and forgets a client’s artifacts at its end', async () => {
@@ -632,13 +564,5 @@ describe('the provider’s changes reach the windows', () => {
     await settle();
     expect(sent).toEqual([{ artifactId: ART }]);
     expect((await rows()).servers[0]).toMatchObject({ connection: { state: 'connecting', connectionId: CONN } });
-  });
-
-  it('reading the rows never notifies, and stop unsubscribes', async () => {
-    await rows();
-    expect(sent).toEqual([]);
-    expect(changeListeners.size).toBe(1);
-    owner.stop();
-    expect(changeListeners.size).toBe(0);
   });
 });

@@ -89,7 +89,7 @@ export function placeOf(comment: { anchor: FileLineAnchor; quote?: string | null
 /**
  * Whether a surface can place a comment, and where (Decision Log 21: a comment is always drawn at its place; one the
  * surface cannot place has the row under the toolbar for its place). The one predicate, by this table, closed over every
- * state a scope and a file's section can be in (`SECTION_STATES`, from `sectionStateOf`):
+ * state a scope and a file's section can be in (`SectionState`, from `sectionStateOf`):
  *
  *   the case          when                                                    the answer        the sentence over it
  *   on-commit         made on a commit the scope is not (first, whatever else) `on-commit`       `REVIEW_COPY.onCommit(sha)`
@@ -120,8 +120,7 @@ export type Placement =
 export type Unplaced = Extract<Placement, { kind: 'line-left' | 'diff-not-shown' | 'not-in-scope' | 'no-files' | 'not-on-commit' | 'on-commit' }>['kind'];
 
 // The states a file's section can be in, as the predicate reads them.
-export const SECTION_STATES = ['reading', 'folded-unread', 'lines', 'binary', 'failed', 'too-large'] as const;
-export type SectionState = (typeof SECTION_STATES)[number];
+export type SectionState = 'reading' | 'folded-unread' | 'lines' | 'binary' | 'failed' | 'too-large';
 
 /** A section's state from what it holds (`StackSection`'s fields), in the order its body tells them. */
 export function sectionStateOf(section: { hunks: readonly string[] | null; binary: boolean; failed: string | null; folded: boolean; fetch: boolean }): SectionState {
@@ -134,7 +133,7 @@ export function sectionStateOf(section: { hunks: readonly string[] | null; binar
 export type PlacementCase = 'on-commit' | 'not-on-commit' | 'scope-reading' | 'scope-empty' | 'not-in-scope' | Exclude<SectionState, 'lines'> | 'line-found' | 'line-not-found';
 
 // The table's answers, one per case (`lines` splits by the quote).
-export const PLACEMENT_TABLE: Readonly<Record<PlacementCase, Placement['kind']>> = {
+const PLACEMENT_TABLE: Readonly<Record<PlacementCase, Placement['kind']>> = {
   'on-commit': 'on-commit',
   'not-on-commit': 'not-on-commit',
   'scope-reading': 'pending',
@@ -229,7 +228,7 @@ export function anchorPathOf(file: Pick<ReviewFile, 'path'>, repoRoot: string | 
  * The absolute path a comment on a file of the stack names: an absolute identity as it is (Last turn's, which needs no
  * repository), a git scope's file joined to the repository's root; null for a relative one while the root is not known.
  */
-export function absolutePathOf(file: Pick<ReviewFile, 'path'>, repoRoot: string | null): string | null {
+function absolutePathOf(file: Pick<ReviewFile, 'path'>, repoRoot: string | null): string | null {
   if (file.path.startsWith('/')) return file.path;
   return repoRoot === null ? null : `${repoRoot.replace(/\/+$/, '')}/${file.path}`;
 }

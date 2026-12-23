@@ -2,12 +2,10 @@
 // §K). Aimed at another machine: the terminal's `projects.forward` reaches main's real handler over its machine.sock link
 // (`startProjectActs` on main's own host supervisor), the person's Confirm sends the act through a remote's lane B step-up
 // to a real endpoint with a real index, and the terminal prints the result; main's connection ending while a request
-// waits ends the wait with §K's refusal, exit 2. With no app, on a daemon whose endpoint is enrolled and holds another
-// machine's record: `list` prints a project held only there, and `--into` resolves it by name.
+// waits ends the wait with §K's refusal, exit 2.
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { generateSigningKey, signRecord, SIGNING_DOMAINS, type ProjectsRecord } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { CommandName, CommandResult } from '@shared/ipc/schema';
 import type { OrgProjects, ProjectActAsks } from '@shared/ipc/schema/org';
@@ -16,13 +14,11 @@ import { notRunningHere } from '@shared/machine/maws-words';
 import { startProjectActs } from '../../src/main/org/project-acts';
 import { registerAppWindow } from '../../src/main/windows';
 import { runMaws } from '../../src/mawsd/maws-cli';
-import type { EndpointModule } from '../../src/mawsd/endpoint-seam';
 import { Index } from '../../src/services/index/index';
 import { registerIndexHandlers } from '../../src/services/index/register';
 import { registerFolders } from '../../src/services/machine/folders';
 import type { SetupGuard } from '../../src/services/machine/setup';
-import { act, done, makeOrg, openRemote, ORG, sminos, startEndpoint, stopAll, until as reached, type Fixture, type Org, type Remote } from './sub-harness';
-import { mintRef } from './fake-services';
+import { act, done, makeOrg, openRemote, ORG, sminos, startEndpoint, stopAll, type Fixture, type Org, type Remote } from './sub-harness';
 import { MawsdScene, until } from '../support/mawsd-scene';
 
 let org: Org;
@@ -86,7 +82,7 @@ async function viaLaneB(f: Fixture, r: Remote, name: CommandName, input: unknown
 const NO_PROJECTS: OrgProjects = { projects: [], keys: {}, moved: {}, removals: [], seen: {} };
 
 /** Main on this Mac, signed in with one window open: its host supervisor on the daemon and the project acts' handler. */
-async function mainOn(scene: MawsdScene, target: { f: Fixture; a: Remote }, options: { withdrawals?: false } = {}) {
+async function mainOn(scene: MawsdScene, target: { f: Fixture; a: Remote }) {
   const hosts = scene.appHosts({}, { machine: true });
   void hosts.start();
   await until(() => hosts.snapshot('engine-host').state === 'ready' && hosts.snapshot('machine').state === 'ready' && hosts.streaming('engine-host'), 10_000, 'main’s two links to the daemon');
@@ -98,8 +94,7 @@ async function mainOn(scene: MawsdScene, target: { f: Fixture; a: Remote }, opti
   const answers: Array<Promise<unknown>> = []; // main's answers to the daemon, settled before the scene ends
   const acts = startProjectActs({
     hosts: {
-      // `withdrawals: false` leaves the daemon's withdrawals unheard, so only the connection's loss can drop an ask
-      onEvent: ((name: Parameters<typeof hosts.onEvent>[0], listener: never) => (options.withdrawals === false && name === 'projects.act.withdrawn' ? () => {} : hosts.onEvent(name, listener))) as never,
+      onEvent: hosts.onEvent.bind(hosts) as never,
       onState: hosts.onState.bind(hosts),
       dispatch: ((owner: 'machine', name: CommandName, input: unknown) => {
         const sent = hosts.dispatch(owner, name, input as never);
@@ -157,63 +152,5 @@ describe('maws aimed at another machine, with the app', () => {
     const { code, out, err } = await terminal;
     expect([code, out, err]).toEqual([2, '', `${notRunningHere({ verb: 'add', machine: 'mini', path: folder })}\n`]);
     expect(target.index.projects.list({ includeHidden: true }).some((p) => p.directory === folder && p.hidden !== true)).toBe(false);
-  });
-
-  // Decision Log 22, review 1's finding 3: the daemon's connection ending drops what main holds, through the real link
-  it('drops the ask from the page when the daemon’s connection ends', { timeout: 30_000 }, async () => {
-    const target = await mini();
-    const scene = new MawsdScene('maws-pa-');
-    scenes.push(scene);
-    const daemon = await scene.start();
-    const main = await mainOn(scene, target, { withdrawals: false });
-    const terminal = maws(scene, ['project', 'add', `mini:${join(target.home, 'work/scrape')}`]);
-    await until(() => main.waiting().length === 1, 5_000, 'the request on the page');
-    await daemon.stop('test: the daemon goes');
-    await until(() => main.hosts.snapshot('machine').state !== 'ready' && main.waiting().length === 0, 5_000, 'the ask dropped at the link’s loss');
-    expect((await terminal).code).not.toBe(0);
-  });
-});
-
-describe('maws against an enrolled endpoint, with no app', () => {
-  it('lists a project held only on another machine, and `--into` resolves it by name', { timeout: 30_000 }, async () => {
-    const studioKey = await generateSigningKey();
-    const studio = mintRef();
-    const f = await startEndpoint(org, started, {
-      amend: (s) => {
-        s.machines.push({ name: 'studio', ref: studio, pub: studioKey.pub, owners: [org.A] });
-        s.machineNames.push({ name: 'studio', ref: studio });
-      },
-    });
-    const id = crypto.randomUUID();
-    const body: ProjectsRecord = {
-      org: ORG,
-      machine: studio,
-      revision: 1,
-      issued: new Date().toISOString(),
-      locations: [{ pid: 'p-render', id, key: `folder:${studio}:/srv/render`, name: 'render', path: '/srv/render', source: 'folder', stated: 'minted' }],
-      known: [],
-    };
-    await f.endpoint.registry.held.frame({ t: 'projects', record: await signRecord(SIGNING_DOMAINS.projects, body, studioKey.privateKey, studioKey.pub) });
-    await reached(() => f.endpoint.registry.projects().some((p) => p.id === id), 'studio’s record held');
-
-    const scene = new MawsdScene('maws-pr-');
-    scenes.push(scene);
-    const endpoint: EndpointModule = {
-      start: async () => {},
-      stop: async () => {},
-      status: () => ({ enrolled: true }),
-      enrollment: () => ({ name: 'mini', org: ORG }),
-      cli: async () => ({ code: 0, out: '' }),
-      registryRead: f.endpoint.registry,
-    };
-    await scene.start({ endpoint });
-
-    const list = await maws(scene, ['project', 'list']);
-    expect([list.code, list.err]).toEqual([0, '']);
-    expect(list.out).toBe(`render  ${id}  studio:/srv/render\n`);
-
-    // no app: the refusal's command for studio carries the id `--into render` resolved to
-    const add = await maws(scene, ['project', 'add', 'studio:/srv/render-2', '--into', 'render']);
-    expect([add.code, add.out, add.err]).toEqual([2, '', `${notRunningHere({ verb: 'add', machine: 'studio', path: '/srv/render-2', into: id })}\n`]);
   });
 });

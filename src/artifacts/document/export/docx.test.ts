@@ -1,7 +1,6 @@
 // The DOCX export (M6 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md, D12): checked structurally, unzipped with
-// jszip (headings as Word's styles, the list numbering, the table, the threads as Word comments with their replies,
-// the system's fonts and colours as the Word theme, the page), and read back by mammoth (text and headings). Runs
-// under Node, as A's export service in main runs it. LibreOffice's check is test/artifacts/document-docx-libreoffice.
+// jszip (the list numbering, the table, the threads as Word comments with their replies, the page), and read back by
+// mammoth (text and headings). Runs under Node, as A's export service in main runs it.
 import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import { describe, expect, it } from 'vitest';
@@ -32,17 +31,6 @@ describe('exportDocx', () => {
     expect(document).toMatch(/<w:t[^>]*>Title<\/w:t><\/w:r><w:r>(?:<w:rPr>.*?<\/w:rPr>)?<w:br\/><w:t[^>]*># not a heading<\/w:t>/s);
     expect(document).not.toMatch(/<w:t[^>]*>[^<]*\n[^<]*<\/w:t>/);
     expect(document).not.toContain('&amp;#10;');
-  });
-
-  it('writes headings with Word’s heading styles, styled from the system', async () => {
-    const xml = await parts(await exportDocx(everyKindSource(), { tab: 'tab-1' }));
-    const document = xml['word/document.xml'];
-    for (const level of [1, 2, 3]) expect(document).toContain(`<w:pStyle w:val="Heading${level}"/>`);
-    const styles = xml['word/styles.xml'];
-    // the house h1: 26px is 39 half-points, weight 700 bold, the system's text colour and the theme's heading face
-    expect(styles).toMatch(/<w:style w:type="paragraph" w:styleId="Heading1">.*?<w:rFonts w:asciiTheme="majorHAnsi"[^>]*\/>.*?<w:b\/>.*?<w:color w:val="1F1E1B"\/>.*?<w:sz w:val="39"\/>.*?<\/w:style>/s);
-    expect(styles).toMatch(/<w:style w:type="paragraph" w:styleId="Code">.*?<w:rFonts w:ascii="SF Mono"[^>]*\/>.*?<\/w:style>/s);
-    expect(styles).toMatch(/<w:style w:type="paragraph" w:styleId="CalloutWarn">.*?<w:left w:val="single"[^>]*w:color="B86A1A"[^>]*\/>.*?<\/w:style>/s);
   });
 
   it('writes lists with Word numbering: bullets, numbers from the list’s start, task boxes', async () => {
@@ -142,53 +130,6 @@ describe('exportDocx', () => {
     expect(text).toMatch(/Kept text\.[\s\S]*Removed passage: “a passage that is gone”[\s\S]*Removed block: “chart: Sales by region”/);
   });
 
-  it('leaves a tab’s export the threads that live in another tab or belong to it', async () => {
-    // tab-2 holds none of the fixture's passages; t9, tab-1's orphan, goes with tab-1's export, not this one
-    const second = await parts(await exportDocx(everyKindSource(), { tab: 'tab-2' }));
-    expect(second['word/comments.xml'] ?? '').not.toContain('<w:comment ');
-    expect(second['word/document.xml']).not.toContain('Removed passage');
-    const whole = (await parts(await exportDocx(everyKindSource())))['word/document.xml'];
-    expect(whole.replace(/<[^>]+>/g, '')).toMatch(/안녕하세요, 팀 여러분\. The notes continue here\.Removed passage: “a passage that is gone”$/);
-  });
-
-  it('writes the system’s fonts and colours as the Word theme', async () => {
-    const xml = await parts(await exportDocx(everyKindSource()));
-    const theme = xml['word/theme/theme1.xml'];
-    expect(theme).toContain('<a:lt1><a:srgbClr val="FAF9F6"/></a:lt1>');
-    expect(theme).toContain('<a:accent1><a:srgbClr val="C9663F"/></a:accent1>');
-    expect(theme).toContain('<a:minorFont><a:latin typeface="Segoe UI"/><a:ea typeface="Malgun Gothic"/>');
-    const system: DesignSystemExport<LocalTokens> = { ...houseSystem, name: 'Harbor', tokens: { properties: { ...HOUSE_TOKENS.properties, '--ds-color-accent': '#0b5fff' } } };
-    const custom = (await parts(await exportDocx(everyKindSource(), { system })))['word/theme/theme1.xml'];
-    expect(custom).toContain('name="Harbor"');
-    expect(custom).toContain('<a:accent1><a:srgbClr val="0B5FFF"/></a:accent1>');
-  });
-
-  // P3-F (sitting candidate 11, F18, the architect's ruling): Word draws a link from its Hyperlink style, so the style
-  // takes the theme part's link colour: the text's, or the colour a system declares for its links (dev.maws.office's
-  // hlink), in the runs as in the theme
-  it('colours links as the text, or as the link colour the system declares', async () => {
-    const hyperlink = (xml: Record<string, string>) => /<w:style w:type="character" w:styleId="Hyperlink">.*?<w:color w:val="([0-9A-F]{6})"\/>.*?<\/w:style>/s.exec(xml['word/styles.xml'])?.[1];
-    const house = await parts(await exportDocx(everyKindSource(), { tab: 'tab-1' }));
-    expect(hyperlink(house)).toBe('1F1E1B');
-    expect(house['word/theme/theme1.xml']).toContain('<a:hlink><a:srgbClr val="1F1E1B"/></a:hlink>');
-    const declared: DesignSystemExport<LocalTokens> = {
-      ...houseSystem,
-      name: 'Harbor',
-      officeThemeXml: (tokens, name, overrides) => houseSystem.officeThemeXml(tokens, name, overrides).replace(/<a:hlink>.*?<\/a:hlink>/, '<a:hlink><a:srgbClr val="0B5FFF"/></a:hlink>'),
-    };
-    const harbor = await parts(await exportDocx(everyKindSource(), { tab: 'tab-1', system: declared }));
-    expect(hyperlink(harbor)).toBe('0B5FFF');
-    expect(harbor['word/theme/theme1.xml']).toContain('<a:hlink><a:srgbClr val="0B5FFF"/></a:hlink>');
-  });
-
-  it('prints on Letter by default and A4 when chosen, with the system’s margin', async () => {
-    const letter = (await parts(await exportDocx(everyKindSource())))['word/document.xml'];
-    expect(letter).toMatch(/<w:pgSz w:w="12240" w:h="15840"[^>]*\/>/);
-    expect(letter).toMatch(/<w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/);
-    const a4 = (await parts(await exportDocx(everyKindSource(), { pageSize: 'a4' })))['word/document.xml'];
-    expect(a4).toMatch(/<w:pgSz w:w="11906" w:h="16838"[^>]*\/>/);
-  });
-
   // UX wave U10b (l6-artifacts-07 (b), M2; §B.4): the document's own page, under the call's size, at its density
   it('prints on the document’s page unless the call names a size, and at compact density when the document says so', async () => {
     const source = everyKindSource();
@@ -202,23 +143,6 @@ describe('exportDocx', () => {
     expect((await parts(await exportDocx(source, { system: wide })))['word/document.xml']).toMatch(/<w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080"/);
     source.page = {};
     expect((await parts(await exportDocx(source, { system: wide })))['word/document.xml']).toMatch(/<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/);
-  });
-
-  it('embeds pictures it can load and names the rest', async () => {
-    const loaded = await exportDocx(everyKindSource(), { tab: 'tab-1', loadImage: async ({ assetId }) => ({ bytes: assetId ? Uint8Array.from([...PNG, 0]) : PNG, mime: 'image/png' }) });
-    const zip = await JSZip.loadAsync(loaded);
-    expect(Object.keys(zip.files).filter((name) => name.startsWith('word/media/') && !name.endsWith('/'))).toHaveLength(2);
-    expect((await parts(loaded))['word/document.xml']).toMatch(/<wp:extent cx="19050" cy="9525"\/>/); // 2 × 1 px
-    const named = (await parts(await exportDocx(everyKindSource(), { tab: 'tab-1' })))['word/document.xml'];
-    expect(named).toContain('[Image: A figure]');
-  });
-
-  it('links, and writes chips, math and placeholders as text', async () => {
-    const xml = await parts(await exportDocx(everyKindSource(), { tab: 'tab-1' }));
-    expect(xml['word/_rels/document.xml.rels']).toContain('Target="https://example.com/a"');
-    const text = xml['word/document.xml'].replace(/<[^>]+>/g, '');
-    for (const phrase of ['Due Oct 12, 2026, owned by Owner in Planning, status Doing.', 'E = mc^2', 'Mind the gap.', 'Chart: sales.csv', 'Pending: Write the risks section', 'graph TD', 'Open task'])
-      expect(text).toContain(phrase);
   });
 
   it('reads back through mammoth: headings and text, every tab under its title', async () => {

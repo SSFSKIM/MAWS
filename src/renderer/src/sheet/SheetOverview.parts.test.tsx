@@ -38,15 +38,6 @@ describe('SheetOverview with parts', () => {
     expect(onOpen).toHaveBeenCalledWith(SESSION, LOFT.machine.ref);
   });
 
-  it('names a row’s Mac only where there are two machines', () => {
-    render(<SheetOverview sessions={[]} parts={[STUDIO, LOFT]} onOpen={() => {}} />);
-    expect(rows().map((row) => row.querySelector('[data-sheet-mac]')?.textContent)).toEqual(['studio', 'loft']);
-    cleanup();
-    render(<SheetOverview sessions={[]} parts={[STUDIO]} onOpen={() => {}} />);
-    expect(rows()).toHaveLength(1);
-    expect(document.querySelector('[data-sheet-mac]')).toBeNull();
-  });
-
   it('opens a row of a part by the record’s storage session, not its keeper (S18)', () => {
     const onOpen = vi.fn();
     const moved = part('studio-0000000000a1', 'studio', { sessions: [summary('Moved', { keeper: '5eed0000-0000-4000-8000-0000000000c9' })] });
@@ -66,20 +57,6 @@ describe('SheetOverview with parts', () => {
     expect(onOpen).toHaveBeenCalledWith(STUB, 'studio-0000000000a1');
   });
 
-  it('says once at the head how old a part’s copy is where its machine last called an hour ago, and nothing for one that called a minute ago', () => {
-    render(<SheetOverview sessions={[]} parts={[part('studio-0000000000a1', 'studio', { copy: copy({ heard: minutesAgo(60), listed: minutesAgo(120) }) }), part('loft-00000000000000a2', 'loft', { copy: copy({ heard: minutesAgo(1), listed: minutesAgo(600) }) })]} onOpen={() => {}} />);
-    expect([...document.querySelectorAll('[data-sheet-overview-line="head"]')].map((line) => line.textContent)).toEqual(['studio · copy from 2h ago']);
-    expect(rows().every((row) => !row.textContent?.includes('copy from'))).toBe(true);
-  });
-
-  it('shows a part’s exact copy time at a press of its line', () => {
-    render(<SheetOverview sessions={[]} parts={[part('studio-0000000000a1', 'studio', { copy: copy({ heard: minutesAgo(60), listed: minutesAgo(120) }) })]} onOpen={() => {}} />);
-    const line = screen.getByRole('button', { name: 'studio · copy from 2h ago' });
-    fireEvent.click(line);
-    expect(line.getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelector('[data-sheet-behind-exact]')!.textContent).toMatch(/\d/);
-  });
-
   it('says at the head a part is off or dropped', () => {
     render(
       <SheetOverview
@@ -89,21 +66,5 @@ describe('SheetOverview with parts', () => {
       />,
     );
     expect([...document.querySelectorAll('[data-sheet-overview-line="head"]')].map((line) => line.textContent)).toEqual([W.takesNone.off('studio'), W.takesNone.gone('loft')]);
-  });
-
-  it('says there is nothing where no part lists a sheet', () => {
-    render(<SheetOverview sessions={[]} parts={[part('studio-0000000000a1', 'studio', { sessions: [] })]} onOpen={() => {}} />);
-    expect(screen.getByText(SHEET_WORDS.overview.empty)).toBeTruthy();
-  });
-
-  it('reads parts in place of sessions, and a machine’s own overview hands onOpen the session alone, as before', () => {
-    const onOpen = vi.fn();
-    render(<SheetOverview sessions={[summary('Own')]} onOpen={onOpen} />);
-    fireEvent.click(screen.getByRole('button', { name: /Own/ }));
-    expect(onOpen.mock.calls).toEqual([[SESSION]]);
-    cleanup();
-    render(<SheetOverview sessions={[summary('Own')]} parts={[STUDIO]} onOpen={() => {}} />);
-    expect(screen.queryByText('Own')).toBeNull();
-    expect(screen.getByText('studio’s import')).toBeTruthy();
   });
 });

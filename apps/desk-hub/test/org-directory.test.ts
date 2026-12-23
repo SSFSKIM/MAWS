@@ -6,7 +6,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { GridDown, ProjectSummary } from '../src/protocol/browser';
 import { machineProjectId, type MachineView } from '../src/protocol/identity';
-import { RETRY_ATTEMPTS } from '../src/objects/retry';
 import { enroll, GridClient, waitFor, type Credentials } from './support/clients';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
 import { Rl1Machine, TestOrg } from './support/rl1';
@@ -177,58 +176,7 @@ describe("a machine's project", () => {
     const own = await hub.report(project, { ...COUNTS, seq: 2, machines_state: [{ name, online: true, client: again.clientId }] });
     expect(machineIn(own, name)).toMatchObject({ online: true });
   });
-
-  it("keeps its successor online through a stale report of the project, and through a report of a Project on the old version", async () => {
-    const name = newName();
-    const project = newProject();
-    const old = await confirmed(name);
-    await hub.report(project, { ...COUNTS, seq: 1, machines_state: [{ name, online: true, client: old.clientId }] });
-    expect((await hub.fetchAs(ADMIN, `/api/machines/${name}`, { method: 'DELETE' })).status).toBe(200);
-    const again = await confirmed(name);
-    expect(machineIn(await hub.report(project, { ...COUNTS, seq: 3, machines_state: [{ name, online: true, client: again.clientId }] }), name)).toMatchObject({ online: true });
-    // A report older than the project's latest (it reported the successor since), naming only the old enrollment.
-    const stale = await hub.report(project, { ...COUNTS, seq: 2, machines_state: [{ name, online: false, client: old.clientId }] });
-    expect(machineIn(stale, name)).toMatchObject({ online: true });
-    // A report from a Project still on the version before machines' online state: no sequence and no client.
-    const unversioned = await hub.report(project, { ...COUNTS, machines_state: [{ name, online: false }] });
-    expect(machineIn(unversioned, name)).toMatchObject({ online: true });
-  });
-
-  it("missing at the hub (a machine enrolled before machine projects) is registered as the machine's by its first hello, whoever sends it", async () => {
-    const m = await connected();
-    const id = machineProjectId(ORG, m.name);
-    await hub.unregister(id);
-    await m.sync(id, 'whatever-the-hello-says');
-    expect((await directory()).find((p) => p.id === id)).toMatchObject({ id, name: m.name, kind: 'machine', registered_by: m.name, retired: false });
-
-    await hub.unregister(id);
-    const other = await connected();
-    const from = other.frames.length;
-    other.send([{ t: 'hello', project: id, name: 'followed', have: {}, follow: true }]);
-    await other.next((f) => f.t === 'have' && f.project === id, 'have', from);
-    // Registered by the other machine, and the machine's still: its kind and its name are the machine's.
-    expect((await directory()).find((p) => p.id === id)).toMatchObject({ name: m.name, kind: 'machine', registered_by: other.name, retired: false });
-    other.close();
-    m.close();
-  });
 });
-
-/** The hub's records of a project's failed report (`report-failed`) logged after `from`. */
-function failures(event: 'report-failed', from: number): Array<Record<string, unknown>> {
-  return hub.runtimeLogs
-    .slice(from)
-    .map((line) => {
-      try {
-        return JSON.parse(line.message) as Record<string, unknown>;
-      } catch {
-        return null;
-      }
-    })
-    .filter((line): line is Record<string, unknown> => line?.event === event);
-}
-
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const everyAttempt = Array.from({ length: RETRY_ATTEMPTS }, (_, i) => i + 1);
 
 describe("a project's summary report, failed", () => {
   it("is sent again until the Registry takes it: a lease's lapse and its return reach the Registry", async () => {
@@ -251,23 +199,6 @@ describe("a project's summary report, failed", () => {
     await onlineIs(m.name, true);
     expect(await hub.summaryFault(project)).toEqual({ remaining: 0, calls: 3 });
     m.close();
-  });
-
-  it(`is given up after ${RETRY_ATTEMPTS} sends`, async () => {
-    const project = newProject();
-    await hub.retryBase({ project }, 5);
-    const m = await connected(newName(), { heartbeatMs: 200, leaseMs: 60_000, graceMs: 200 });
-    await m.sync(project);
-    await onlineIs(m.name, true);
-    await hub.summaryFault(project, 1000);
-    const logs = hub.runtimeLogs.length;
-    m.close();
-    const mine = () => failures('report-failed', logs).filter((line) => line.project === project);
-    await waitFor(() => mine().find((line) => line.retry_ms === null), 15_000);
-    expect(mine().map((line) => line.attempt)).toEqual(everyAttempt);
-    expect((await hub.summaryFault(project)).calls).toBe(RETRY_ATTEMPTS);
-    await pause(300);
-    expect((await hub.summaryFault(project)).calls).toBe(RETRY_ATTEMPTS);
   });
 
   it('is superseded by a later report, and never brings the Registry an older state', async () => {

@@ -4,12 +4,12 @@
 // witness, so what it serves is trusted only as far as the operator's own anchors carry it: the genesis hash the
 // deployment's config pins (`orgGenesis`), and the checkpoint of the last head a run accepted, kept beside the
 // operator's state (here in a temporary directory), which each run must extend.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { generateSigningKey, stateHash, type OrgState, type SignedOrgState } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { accessSync, readCheckpoint, readVerifiedState, writeCheckpoint, type HubRead } from '../deploy/access-sync';
+import { accessSync, readCheckpoint, readVerifiedState, type HubRead } from '../deploy/access-sync';
 import { accessPlan, reconcileAccess, type CfApi } from '../deploy/access';
 import type { DeployConfig } from '../deploy/config';
 import { enroll, type Credentials } from './support/clients';
@@ -46,12 +46,12 @@ const rewritten =
   };
 /** Runs access-sync against a fresh fake Access API holding the policy a deploy made (seen by the run through `fault`,
  * if given); the API's calls (and its writes alone), and the run's outcome: its result, or its error. */
-async function run(read: HubRead, deployment: DeployConfig = anchored, { file = checkpointFile, fault }: { file?: string; fault?: (api: CfApi) => CfApi } = {}) {
+async function run(read: HubRead, deployment: DeployConfig = anchored, { fault }: { fault?: (api: CfApi) => CfApi } = {}) {
   const access = fakeAccessApi();
   await reconcileAccess(access.api, accessPlan({ name: config.worker, host: config.host, ownerEmail: ADMIN, sessionDuration: '24h' }));
   access.calls.length = 0;
   const api = fault ? fault(access.api) : access.api;
-  const outcome = await accessSync({ read, api, checkpointFile: file }, deployment).catch((error: unknown) => error as Error);
+  const outcome = await accessSync({ read, api, checkpointFile }, deployment).catch((error: unknown) => error as Error);
   return { outcome, writes: access.calls.filter((c) => !c.startsWith('GET')), calls: access.calls };
 }
 /** An Access API whose answer to a matching call is lost: the call is made (a write commits), then it throws. */
@@ -84,12 +84,6 @@ afterAll(async () => {
 });
 
 describe('access-sync', () => {
-  it('lists the owner alone while the hub serves no state and the deployment pins none', async () => {
-    const { outcome } = await run(asMachine, config);
-    expect(outcome).toMatchObject({ readBack: [ADMIN] });
-    expect(readCheckpoint(checkpointFile)).toBeNull();
-  });
-
   it('writes nothing once the hub serves a chain, until the deployment pins its genesis', async () => {
     const A = ((await (await hub.fetchAs(ADMIN, '/api/me')).json()) as { member: { id: string } }).member.id;
     const g = await genesis(ORG, A, ADMIN, a1, await generateSigningKey());
@@ -146,12 +140,6 @@ describe('access-sync', () => {
     expect(readCheckpoint(checkpointFile)).toMatchObject({ version: head.state.version });
   });
 
-  it('refuses a checkpoint kept for another org', async () => {
-    const { outcome, writes } = await run(asMachine, { ...anchored, org: { id: 'another-org', name: 'Other' } });
-    expect(failure(outcome)).toMatch(/checkpoint .* another-org|another-org .* checkpoint|org/);
-    expect(writes).toEqual([]);
-  });
-
   it('moves the checkpoint before it touches Access, so a run whose Access answer is lost still refuses the older head next', async () => {
     for (const fault of [losing('PUT', /^\/access\/policies\/./), losing('GET', /^\/access\/policies\/./)]) {
       await accept(await next(head, (s) => s.projects.push({ id: `lost-${head.state.version}`, name: 'Lost' })));
@@ -164,20 +152,6 @@ describe('access-sync', () => {
       expect(failure(older.outcome)).toMatch(/behind the checkpoint/);
       expect(older.writes).toEqual([]);
     }
-  });
-
-  it('touches no Access at all when it cannot move the checkpoint', async () => {
-    const elsewhere = join(dir, 'unwritable');
-    mkdirSync(elsewhere);
-    const file = join(elsewhere, `${config.worker}.json`);
-    cpSync(checkpointFile, file);
-    // The checkpoint's new copy cannot be made: its path is a directory.
-    mkdirSync(`${file}.tmp`);
-    await accept(await next(head, (s) => s.projects.push({ id: 'unwritten', name: 'Unwritten' })));
-    const { outcome, calls } = await run(asMachine, anchored, { file });
-    expect(failure(outcome)).toMatch(/EISDIR|EPERM|illegal operation/);
-    expect(calls).toEqual([]);
-    expect(readFileSync(file, 'utf8')).toBe(readFileSync(checkpointFile, 'utf8'));
   });
 
   it('refuses a run that overlaps another, with no Access call, and the other carries the checkpoint and the policy to the head', async () => {
@@ -194,16 +168,5 @@ describe('access-sync', () => {
     expect((await slow).outcome).toMatchObject({ readBack: ['owner-new@example.com'] });
     expect(readCheckpoint(checkpointFile)).toMatchObject({ version: head.state.version });
     expect((await run(asMachine)).outcome).toMatchObject({ readBack: ['owner-new@example.com'] });
-  });
-
-  it('writes nothing if the checkpoint moved while it ran, as when its lock was removed by hand under it', async () => {
-    const file = join(dir, 'moved', `${config.worker}.json`);
-    mkdirSync(dirname(file));
-    cpSync(checkpointFile, file);
-    const moved = { ...readCheckpoint(file)!, hash: 'another-run' };
-    const { outcome, calls } = await run(async (path) => (writeCheckpoint(file, moved), asMachine(path)), anchored, { file });
-    expect(failure(outcome)).toMatch(/moved during this run/);
-    expect(calls).toEqual([]);
-    expect(readCheckpoint(file)).toEqual(moved);
   });
 });

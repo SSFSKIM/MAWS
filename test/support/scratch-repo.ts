@@ -108,9 +108,3 @@ export class ScratchRepo {
     for (const dir of this.temps) rmSync(dir, { recursive: true, force: true });
   }
 }
-
-// A repository with no commit (`git init` only), for the worktree service's `repository has no commits` refusal.
-export function emptyRepository(): { root: string; ready: Promise<void>; dispose(): void } {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-empty-repo-')));
-  return { root, ready: runGit(root, ['init', '-q', '-b', 'main']).then(() => undefined), dispose: () => rmSync(root, { recursive: true, force: true }) };
-}

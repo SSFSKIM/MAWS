@@ -13,7 +13,7 @@ its own. Its window is made the way `createWindow` makes the app's: a `file:` pa
 no Node. Every window is shown inactive (`showInactive`), so a run on a shared Mac never takes the keyboard; `--look`
 shows them in front for a person looking. On Linux with no display, `run.mjs` runs itself again under `xvfb-run`. What
 it prints and stores names this folder `<harness>`, the checkout `<checkout>` and the home folder `<home>`, and a record
-that would still hold a path of the machine stops the run (`scrub.mjs`, held by `node --test scrub.test.mjs`).
+that would still hold a path of the machine stops the run (`scrub.mjs`).
 
 It prints one line per row:
 

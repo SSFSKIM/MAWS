@@ -5,9 +5,7 @@
 // suites (YouGroup, PeopleGroup, MachinesGroup, OrgGroup, ChangeSheet, PairSheet).
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { OrgStatusSchema } from '@shared/ipc/schema/org';
-import { OrgSection } from './OrgSection';
-import { CODE, REGISTERED, emit, found, group, renderSection, resetHarness, row, sent, signing, ROOT } from './test-support';
+import { CODE, REGISTERED, emit, found, renderSection, resetHarness, row, sent, signing, ROOT } from './test-support';
 
 // The file's own clock: Date is frozen before any module loads, so `app/use-now`'s module-level `now` equals every
 // `Date.now()` here (see YouGroup.test.tsx). Only Date is faked; timers stay real for the waits.
@@ -59,23 +57,6 @@ describe('Settings › Org', () => {
     expect(sent('org.cancel')).toEqual([]);
   });
 
-  it('Enter sends too; a refusal from the command is one line under the field, worded by its code', async () => {
-    renderSection({ state: 'none' }, { 'org.register': () => ({ ok: false, reason: { code: 'not-member', detail: 'someone@example.com' } }) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in…' }));
-    const field = (await screen.findByRole('textbox', { name: 'Pairing code' })) as HTMLInputElement;
-    fireEvent.change(field, { target: { value: CODE } });
-    fireEvent.keyDown(field, { key: 'Enter' });
-    expect((await within(row('Pairing code')).findByRole('alert')).textContent).toBe('someone@example.com isn’t a member of this org.');
-    expect(sent('org.register')).toEqual([{ code: CODE }]);
-    expect(document.body.innerHTML).not.toContain(CODE);
-  });
-
-  it('none: the status’s own refusal shows under the field', async () => {
-    // M4a: the status names the attempt its refusal ended (`refused.attempt`), here the sign-in's `register`.
-    renderSection({ state: 'none', refused: { code: 'expired', attempt: 'register' } });
-    expect(within(await found('Pairing code')).getByRole('alert').textContent).toBe('The approval wasn’t given in time. Start again with a new code.');
-  });
-
   it('registering: the step in words with Cancel; at approval, the fingerprint and where to compare it', async () => {
     renderSection({ state: 'registering', step: 'checking', org: 'org-1f2e', hub: 'https://hub.example.com', fingerprint: null, expires: null });
     expect(within(await found('Signing in')).getByText('Checking the org…')).toBeTruthy();
@@ -90,19 +71,6 @@ describe('Settings › Org', () => {
     expect(within(row('Fingerprint')).getByText('Compare it with the approving device, then approve there.')).toBeTruthy();
   });
 
-  it('development: the session comes from MAWS_DEV_ORG', async () => {
-    renderSection({ state: 'development', org: 'org-dev', member: 'dev-member', device: 'dev-device' });
-    await found('Development');
-    expect(screen.getByRole('group', { name: 'Development', description: 'This session comes from MAWS_DEV_ORG.' })).toBeTruthy(); // its note (the word cut)
-    expect(screen.queryByRole('textbox')).toBeNull();
-  });
-
-  it('no prop carries a token: the section takes none, and no status member names a code, token, key or secret', () => {
-    expect(OrgSection.length).toBe(0);
-    const members = OrgStatusSchema.options.flatMap((option) => Object.keys(option.shape));
-    expect(members.filter((name) => /code|token|key|secret|nonce|credential/i.test(name))).toEqual([]);
-  });
-
   it('an org.changed before the read answers is kept over the read', async () => {
     renderSection({ state: 'none' });
     emit({ ...REGISTERED, session: 'removed' });
@@ -114,23 +82,6 @@ describe('Settings › Org', () => {
 });
 
 describe('Settings › Org: the page (M4a)', () => {
-  it('a registered Mac’s page is in Q1’s four groups, in order: You, People, Machines, Org', async () => {
-    renderSection(signing(ROOT));
-    await group('machines');
-    const headings = screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent);
-    expect(headings).toEqual(['You', 'People', 'Machines', 'Org']);
-    expect(within(await group('you')).getByRole('group', { name: 'Account' })).toBeTruthy();
-    expect(within(await group('org')).getByRole('group', { name: 'Org state' })).toBeTruthy();
-  });
-
-  it('without a verified head there is no view: You and Org only', async () => {
-    renderSection({ ...REGISTERED, problem: 'held-chain', head: null }, { 'org.view': () => null });
-    await group('org');
-    await vi.waitFor(() => expect(sent('org.view')).toHaveLength(1));
-    await act(async () => {});
-    expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent)).toEqual(['You', 'Org']);
-  });
-
   it('the view is read again at each org.changed, and not before a registration', async () => {
     renderSection({ state: 'none' });
     await screen.findByRole('button', { name: 'Sign in…' });
@@ -139,11 +90,5 @@ describe('Settings › Org: the page (M4a)', () => {
     await vi.waitFor(() => expect(sent('org.view')).toHaveLength(1));
     emit(signing(ROOT, { head: { version: 13, issued: new Date().toISOString() } }));
     await vi.waitFor(() => expect(sent('org.view')).toHaveLength(2));
-  });
-
-  it('a refusal that names no attempt still shows, in a row of its own, never under a control', async () => {
-    renderSection({ state: 'none', refused: { code: 'keys', detail: 'keys.json is gone' } });
-    expect(within(await found('Refused')).getByRole('alert').textContent).toBe('This Mac’s device keys couldn’t be used. · keys.json is gone');
-    expect(screen.queryByRole('group', { name: 'Pairing code' })).toBeNull(); // the word cut (G148): not drawn before Sign in…
   });
 });

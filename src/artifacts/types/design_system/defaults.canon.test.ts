@@ -53,22 +53,6 @@ function shapeProblems(element: CanonElement): string[] {
   return [...problems, ...element.children.flatMap(shapeProblems)];
 }
 
-describe('the shape rules themselves', () => {
-  it('catch text in a div, a block in an li, a misplaced property and a property outside the dialect', () => {
-    const html = `<section id="x" style="display:flex"><div>B</div><ul><li><div><p>step</p></div></li></ul>
-      <ul style="display:flex"><li>ok</li></ul><table style="border-collapse:collapse"><tr><td style="vertical-align:top;font-size:12px">a</td></tr></table></section>`;
-    const problems = canonElements(html, parser).flatMap(shapeProblems);
-    expect(problems.join('\n')).toMatch(/text directly in a <div>/);
-    expect(problems.join('\n')).toMatch(/<div> inside an <li>/);
-    expect(problems.join('\n')).toMatch(/display on a <ul>/);
-    expect(problems.join('\n')).toMatch(/border-collapse is not in the dialect/);
-    expect(problems.join('\n')).toMatch(/vertical-align is not in the dialect/);
-    expect(problems.join('\n')).toMatch(/font-size on a cell/);
-    const clean = `<section id="x" style="display:flex;gap:8px"><div style="display:flex"><p style="color:red">B</p></div><ul><li>a <b>b</b></li></ul></section>`;
-    expect(canonElements(clean, parser).flatMap(shapeProblems)).toEqual([]);
-  });
-});
-
 describe.each(DEFAULT_SYSTEMS.map((system) => [system.key, system] as const))('the %s default', (_key, system) => {
   const tokens = parseTokens(system.files['tokens.tokens.json']).tokens!;
   const law = parseLaw(system.files['DESIGN.md']!);

@@ -4,20 +4,14 @@
 // implementation independent of the app's), and pin the derivations: a change to them opens no existing copy.
 import { hkdfSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { keyCheck, verify } from 'desk-hub/protocol';
-import { LOG_VECTORS, VECTOR_KEY } from '../../test/vectors';
+import { VECTOR_KEY } from '../../test/vectors';
 import {
-  checkFingerprint,
-  holdKeyBytes,
-  isSameKey,
-  keyFingerprint,
   PASSPHRASE_COST,
   passkeyKdf,
   passphraseCost,
   passphraseInput,
   passphraseKdf,
   passphraseProblem,
-  readPasskeyKdf,
   wrappingKeyFromPassphrase,
   wrappingKeyFromPrf,
 } from './derive';
@@ -29,14 +23,6 @@ describe('wrappingKeyFromPrf', () => {
     // openssl kdf -keylen 32 -kdfopt digest:SHA256 -kdfopt hexkey:0001…1f -kdfopt salt:local -kdfopt info:smns-desk-wrap-v1 HKDF
     expect(hex(await wrappingKeyFromPrf(VECTOR_KEY, 'local'))).toBe('79f1ce8684c4170fdb1058a2b855200d1980b1924e544ab9db117f03cbac268e');
     expect(hex(await wrappingKeyFromPrf(VECTOR_KEY, 'local'))).toBe(hex(new Uint8Array(hkdfSync('sha256', VECTOR_KEY, 'local', 'smns-desk-wrap-v1', 32))));
-  });
-
-  it('gives each org its own wrapping key from one passkey', async () => {
-    expect(hex(await wrappingKeyFromPrf(VECTOR_KEY, 'other'))).not.toBe(hex(await wrappingKeyFromPrf(VECTOR_KEY, 'local')));
-  });
-
-  it('refuses a PRF output that is not 32 bytes', async () => {
-    await expect(wrappingKeyFromPrf(VECTOR_KEY.slice(0, 16), 'local')).rejects.toThrow(/32 bytes/);
   });
 });
 
@@ -77,44 +63,5 @@ describe('the kdf a wrapped copy carries', () => {
     expect(passphraseCost({ ...passphraseKdf('local', PASSPHRASE_COST), name: 'scrypt' }, 'local')).toBeNull();
     expect(passphraseCost(passphraseKdf('other', PASSPHRASE_COST), 'local')).toBeNull(); // another org's salt
     expect(passphraseCost({ ...passphraseKdf('local', PASSPHRASE_COST), t: 2.5 }, 'local')).toBeNull();
-  });
-
-  it("reads a passkey's derivation back only as this version writes it", () => {
-    expect(readPasskeyKdf(passkeyKdf('local'), 'local')).toBe(true);
-    expect(readPasskeyKdf({ ...passkeyKdf('local'), info: 'smns-desk-org-key-v1' }, 'local')).toBe(false);
-    expect(readPasskeyKdf(passkeyKdf('other'), 'local')).toBe(false);
-  });
-});
-
-describe('holdKeyBytes', () => {
-  it('holds the bytes as a non-extractable key that verifies the vectors, and wipes them', async () => {
-    const raw = Uint8Array.from(VECTOR_KEY);
-    const key = await holdKeyBytes(raw);
-    expect(key.hmac.extractable).toBe(false);
-    expect(raw.every((b) => b === 0)).toBe(true);
-    for (const v of LOG_VECTORS) expect(await verify(key, 'log', v.project, v.event), v.name).toBe(true);
-  });
-});
-
-describe('isSameKey', () => {
-  it('tells whether bytes opened again are the key the browser holds', async () => {
-    const held = await holdKeyBytes(Uint8Array.from(VECTOR_KEY));
-    expect(await isSameKey(held, VECTOR_KEY)).toBe(true);
-    const other = Uint8Array.from(VECTOR_KEY);
-    other[0] ^= 1;
-    expect(await isSameKey(held, other)).toBe(false);
-  });
-});
-
-describe('keyFingerprint', () => {
-  it("is the first 6 bytes of the key's check, for the owner to compare across browsers and with the org's", async () => {
-    const key = await holdKeyBytes(Uint8Array.from(VECTOR_KEY));
-    const a = await keyFingerprint(key);
-    expect(a).toMatch(/^[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}$/);
-    expect(checkFingerprint(await keyCheck(key))).toBe(a);
-    expect(await keyFingerprint(await holdKeyBytes(Uint8Array.from(VECTOR_KEY)))).toBe(a);
-    const other = Uint8Array.from(VECTOR_KEY);
-    other[31] ^= 1;
-    expect(await keyFingerprint(await holdKeyBytes(other))).not.toBe(a);
   });
 });

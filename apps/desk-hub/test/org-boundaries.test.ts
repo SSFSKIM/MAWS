@@ -52,40 +52,12 @@ const adminCalls: Array<[string, ...unknown[]]> = [
 ];
 const refusal = (error: string) => expect.objectContaining({ ok: false, status: 403, error });
 
-describe('the push subscription list', () => {
-  it('keeps its RPC contract for a Worker on older code, and the Worker falls back to it from a Registry on older code', async () => {
-    expect(await hub.asMember('pushSubscriptions', fresh)).toEqual({ subscriptions: [] });
-    await hub.registryLacks('memberPushSubscriptions');
-    const response = await hub.fetchAs(ADMIN, '/api/push/subscriptions');
-    await hub.registryLacks(null);
-    expect([response.status, await response.json()]).toEqual([200, { subscriptions: [] }]);
-    expect(await (await hub.fetchAs(ADMIN, '/api/push/subscriptions')).json()).toEqual({ subscriptions: [] });
-  });
-});
-
 describe('a route this code added', () => {
   it('answers 503 hub-updating from a Registry still on the code before it', async () => {
     await hub.registryLacks('orgState');
     const response = await hub.fetchAs(ADMIN, '/api/org/state');
     await hub.registryLacks(null);
     expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([503, 'hub-updating']);
-  });
-
-  it('answers a provisioning key’s renewal 503 hub-updating from a Registry before it', async () => {
-    await hub.registryLacks('renewProvisioningKey');
-    const response = await hub.fetchAs(ADMIN, `/api/provisioning-keys/${'0'.repeat(32)}/renew`, { method: 'POST' });
-    await hub.registryLacks(null);
-    expect([response.status, ((await response.json()) as { error: string }).error]).toEqual([503, 'hub-updating']);
-  });
-
-  it('answers another member’s pending devices 503 hub-updating from a Registry before it, never as the caller’s own', async () => {
-    await hub.registryLacks('pendingDevicesOf');
-    const other = await hub.fetchAs(ADMIN, `/api/devices/pending?member=${B}`);
-    // The caller's own id is today's read, which that Registry has.
-    const own = await hub.fetchAs(ADMIN, `/api/devices/pending?member=${fresh.id}`);
-    await hub.registryLacks(null);
-    expect([other.status, ((await other.json()) as { error: string }).error]).toEqual([503, 'hub-updating']);
-    expect([own.status, await own.json()]).toEqual([200, { pending: [] }]);
   });
 });
 

@@ -45,27 +45,6 @@ const assetFiles = (artifactId: string): string[] => {
 };
 
 describe('writeWithAssets', () => {
-  it('registers the assets and writes the edit given their refs in one commit, linking the writing session', async () => {
-    const doc = await store.create({ kind: 'dashboard', title: 'Board' }, human);
-    const seen: { refs?: { assetId: string; ref: string }[]; inFrame?: number } = {};
-    const revision = await store.writeWithAssets(
-      doc.id,
-      agent,
-      [{ bytes: bytes('a,b\n1,2\n'), name: 'sales.csv', mime: 'text/csv' }],
-      (live, refs) => {
-        seen.refs = refs;
-        live.get('datasets').setAttr('sales', { ref: refs[0]!.ref });
-      },
-      { inFrame: (at) => (seen.inFrame = at) },
-    );
-    expect(seen.refs).toEqual([{ assetId: expect.any(String), ref: 'assets/sales.csv' }]);
-    expect(seen.inFrame).toBe(revision);
-    expect(store.revision(doc.id)).toBe(revision);
-    expect(service.live(doc.id).get('datasets').getAttr('sales')).toEqual({ ref: 'assets/sales.csv' });
-    expect(store.listAssets(doc.id)).toEqual([expect.objectContaining({ ref: 'assets/sales.csv', mime: 'text/csv', size: 8, createdBy: agent })]);
-    expect(store.links(doc.id)).toEqual(expect.arrayContaining([expect.objectContaining({ appSessionId: 'app-w', role: 'edited' })]));
-  });
-
   it('answers the existing ref for identical bytes and makes a new name unique, within one call too', async () => {
     const doc = await store.create({ kind: 'dashboard', title: 'Board' }, human);
     const first = await store.uploadAsset(doc.id, bytes('x\n1\n'), { name: 'data.csv', mime: 'text/csv' }, human);

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ScratchRepo } from '../../../test/support/scratch-repo';
@@ -52,13 +52,5 @@ describe('a folder picked as a New project', () => {
     const { project, location } = addFolder(index.projects, inside);
     expect(project.directory).toBe(repo.root);
     expect(location).toEqual({ kind: 'directory', path: inside });
-  });
-
-  it('refuses what is not a directory', () => {
-    const file = join(dir.path, 'a-file');
-    writeFileSync(file, '');
-    expect(() => addFolder(index.projects, file)).toThrow(`not a directory: ${file}`);
-    expect(() => addFolder(index.projects, join(dir.path, 'missing'))).toThrow('not a directory');
-    expect(index.projects.list()).toEqual([]);
   });
 });

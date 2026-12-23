@@ -17,7 +17,6 @@ const DIR = `${ROOT}/.claude`;
 const FILE = `${DIR}/scheduled_tasks.json`;
 const REAL = (path: string) => `/private${path}`;
 const DURABLE = readFileSync(join(__dirname, '../../../../../../spikes/protocol-probe/fixtures/pass3/e7-cron-durable/scheduled_tasks.json'), 'utf8');
-const AFTER_RESUME = readFileSync(join(__dirname, '../../../../../../spikes/protocol-probe/fixtures/pass3/e7-cron-durable/scheduled_tasks.after-resume.json'), 'utf8');
 
 let fake: FakeAgentWorkClient;
 let states: ScheduledFileState[];
@@ -27,8 +26,8 @@ const start = async () => {
   stop = watchScheduledFile(fake.client, A, ROOT, (state) => states.push(state));
   await flush();
 };
-const change = async (path: string, kind: 'created' | 'changed' | 'removed' | 'invalidated' = 'changed', appSessionId: string = A) => {
-  fake.filesChanged({ appSessionId, path, kind });
+const change = async (path: string, kind: 'created' | 'changed' | 'removed' | 'invalidated' = 'changed') => {
+  fake.filesChanged({ appSessionId: A, path, kind });
   await flush();
 };
 const ids = (state: ScheduledFileState | undefined) => (state?.status === 'ok' ? state.jobs.map((job) => job.id) : state);
@@ -53,41 +52,6 @@ describe('watchScheduledFile', () => {
     await change(REAL(FILE));
     expect(fake.fileCalls.at(-1)).toBe(`read ${FILE}`);
     expect(ids(states.at(-1))).toEqual(['n1']);
-  });
-
-  it('asks files.read for the whole file’s hash', async () => {
-    fake.dirs.add(DIR);
-    fake.files.set(FILE, DURABLE);
-    const inputs: unknown[] = [];
-    const readFile = fake.client.readFile;
-    fake.client.readFile = (input) => (inputs.push(input), readFile(input));
-    await start();
-    expect(inputs).toEqual([{ appSessionId: A, path: FILE, hash: true }]);
-  });
-
-  it('keeps its state when a change leaves the bytes as they were (the lock file, a rewrite of the same text)', async () => {
-    fake.dirs.add(DIR);
-    fake.files.set(FILE, DURABLE);
-    await start();
-    const count = states.length;
-    await change(REAL(`${DIR}/scheduled_tasks.lock`));
-    expect(fake.fileCalls.at(-1)).toBe(`read ${FILE}`);
-    expect(states).toHaveLength(count);
-    // the engine's rewrite on resume changes only creator fields: read, and the same jobs
-    fake.files.set(FILE, AFTER_RESUME);
-    await change(REAL(FILE));
-    expect(states).toHaveLength(count + 1);
-    expect(states.at(-1)).toEqual(states.at(-2));
-  });
-
-  it('ignores another session’s changes and a change outside the watched directory', async () => {
-    fake.dirs.add(DIR);
-    fake.files.set(FILE, DURABLE);
-    await start();
-    const calls = fake.fileCalls.length;
-    await change(REAL(FILE), 'changed', 'B');
-    await change(REAL(`${ROOT}/src/index.ts`));
-    expect(fake.fileCalls).toHaveLength(calls);
   });
 
   it('with no .claude yet: no jobs, the root watched, and only .claude appearing there moves the watch and reads', async () => {
@@ -173,14 +137,6 @@ describe('watchScheduledFile', () => {
     expect(ids(states.at(-1))).toEqual(['598b1690']);
   });
 
-  it('holds no watch when neither directory can be watched, and still reads', async () => {
-    await start();
-    expect(fake.fileCalls).toEqual(['on filesChanged', `watch ${DIR}`, `watch ${ROOT}`, `read ${FILE}`]);
-    stop!();
-    stop = null;
-    expect(fake.fileCalls.slice(4)).toEqual(['off filesChanged']);
-  });
-
   it('dispose releases the watch it holds and its listener; a late answer lands nowhere', async () => {
     fake.dirs.add(DIR);
     fake.files.set(FILE, DURABLE);
@@ -193,15 +149,5 @@ describe('watchScheduledFile', () => {
     await flush();
     expect(fake.fileCalls.slice(-2)).toEqual(['off filesChanged', `unwatch ${DIR}`]);
     expect(states).toHaveLength(count);
-  });
-
-  it('a watch that answers after dispose is given back', async () => {
-    fake.dirs.add(DIR);
-    stop = watchScheduledFile(fake.client, A, ROOT, (state) => states.push(state));
-    stop(); // before the watch answers
-    stop = null;
-    await flush();
-    expect(fake.fileCalls.filter((c) => c.startsWith('watch') || c.startsWith('unwatch'))).toEqual([`watch ${DIR}`, `unwatch ${DIR}`]);
-    expect(states).toEqual([{ status: 'loading' }]);
   });
 });

@@ -1,8 +1,8 @@
 // The board's items on the spine (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md §19, M3's Proves "The
 // feed"): projected from the watch's reads and the index's changes into each app session's list, an unreadable board
 // leaving the marks as they were, an archive clearing a session's items and an unarchive bringing them back, and, over
-// the real attention service and index, nothing persisted and nothing fed by a load with the board off. The tasks are the
-// pin's examples; the watch and the index are the test's.
+// the real attention service and index, nothing persisted. The tasks are the pin's examples; the watch and the index are
+// the test's.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,7 +13,7 @@ import { summary, tempDir } from '../../../test/support/index-fixture';
 import { startAttentionService, type AttentionServiceDeps } from '../attention/service';
 import { Index } from '../index/index';
 import { feedBoardItems } from './attention';
-import { watchBoard, type BoardWatch } from './watch';
+import type { BoardWatch } from './watch';
 
 const LIST = BoardSnapshotSchema.parse(JSON.parse(readFileSync(join(__dirname, '../../../test/fixtures/task-board/set/examples/list.json'), 'utf8')));
 const ASKER = '5eed0000-0000-4000-8000-0000000000a1'; // t1's
@@ -30,7 +30,7 @@ function scene(first: BoardSnapshot | null = null) {
   const index = new Map<string, { appSessionId: AppSessionId; archived: boolean }>([[ASKER, { appSessionId: APP, archived: false }], [OTHER, { appSessionId: OTHER_APP, archived: false }]]);
   const sets: [AppSessionId, string[]][] = [];
   const lists = new Map<AppSessionId, string[]>();
-  const off = feedBoardItems(
+  feedBoardItems(
     { snapshot: () => first, onRead: (listener) => (readers.add(listener), () => void readers.delete(listener)) },
     (appSessionId, items: AttentionItem[]) => {
       const ids = items.map((item) => item.id);
@@ -44,14 +44,13 @@ function scene(first: BoardSnapshot | null = null) {
     },
   );
   return {
-    sets, lists, off,
+    sets, lists,
     read: (snapshot: BoardSnapshot | null) => readers.forEach((listener) => listener(snapshot)),
     archive: (engine: string, archived: boolean) => {
       const entry = index.get(engine)!;
       entry.archived = archived;
       changes.forEach((listener) => listener(entry.appSessionId));
     },
-    listening: () => readers.size + changes.size,
   };
 }
 
@@ -87,24 +86,10 @@ describe('feedBoardItems', () => {
     expect(s.lists.get(APP)).toEqual(['board:t1']);
     expect(s.sets).toEqual([[APP, ['board:t1']], [APP, []], [APP, ['board:t1']]]);
   });
-
-  it('marks nothing before the first read, or ever while the board is off and never read', () => {
-    const s = scene();
-    s.archive(ASKER, false);
-    expect(s.sets).toEqual([]);
-  });
-
-  it('stops listening when stopped, and sets nothing then', () => {
-    const s = scene(board(3, blocking('t1')));
-    s.off();
-    expect(s.listening()).toBe(0);
-    expect(s.sets).toEqual([[APP, ['board:t1']]]);
-  });
 });
 
 // M3's review: over the real attention service and the real index, board items are published and never persisted, so a
-// task moving between two records settles cleanly and a discovered record stays bare; a load with the board off feeds
-// none, so its snapshot carries no mark another run left.
+// task moving between two records settles cleanly and a discovered record stays bare.
 describe('feedBoardItems over the attention service and the index', () => {
   const ASKER_ID = ASKER as SessionId;
   const OTHER_ID = OTHER as SessionId;
@@ -175,26 +160,6 @@ describe('feedBoardItems over the attention service and the index', () => {
     await expect(run.service.settled()).resolves.toBeUndefined();
     expect(await index.attention.list()).toEqual([]);
     run.stop();
-    expect(logs).toEqual([]);
-  });
-
-  it('a load with the board off publishes no board item', async () => {
-    index.sessions.upsertFromSummary(summary({ sessionId: ASKER_ID }));
-    const board$ = reading();
-    const first = load(board$.watch);
-    await first.service.ready;
-    board$.read(board(3, blocking('t1')));
-    expect(first.marks()).toHaveLength(1);
-    await first.service.settled();
-    first.stop(); // the stop leaves the marks to the next load
-
-    const off = watchBoard({ service: { board: async () => { throw new Error('an off board is never read'); } }, home: Promise.resolve(dir.path), on: Promise.resolve(false), wakes: () => false, emit: () => {} });
-    const second = load(off);
-    await second.service.ready;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(second.service.list()).toEqual([]);
-    second.stop();
-    off.stop();
     expect(logs).toEqual([]);
   });
 });

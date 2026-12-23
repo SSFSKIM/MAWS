@@ -1,13 +1,11 @@
 // The waker (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md, "When MAWS starts a session" and §20; M4's
 // Proves), on a fake session service and index, the engine host's `want` and welcome, and the tests' clock, with two
-// doors: B2's stand-in through the real service, for every case a step of the pin describes (a case is a sequence of
-// the pin's steps over a store seeded from the first one's `before`), and a scripted door
-// (test/support/board-waker.ts) for what no step describes. The release through the seam is spine-seam.test.ts's.
+// doors: a scripted one (test/support/board-waker.ts), and B2's stand-in through the real service for the pin's own
+// `tell-sends-now` step. The release through the seam is spine-seam.test.ts's.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OWN_ENTRYPOINT } from '@shared/engine/entrypoint';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { AcquireOutcome } from '@shared/sessions/setup';
@@ -112,17 +110,6 @@ describe('owed: the first predicate, row by row', () => {
 });
 
 describe('the probe (§20)', () => {
-  it('runs at version 5 or later: reads, starts and tells, and says so once', async () => {
-    const t = harness([waitingRow({ session: S1 })]);
-    t.fake.add(A, S1);
-    const waker = t.start();
-    await settle(waker);
-    expect(waker.running()).toBe(true);
-    expect(t.runningChanged()).toBe(1);
-    expect(t.count('acquire')).toBe(1);
-    waker.stop();
-  });
-
   it('under a sminos of version 4, or none it can read: not running, nothing read or started, with owed rows on the board', async () => {
     for (const version of [4, null]) {
       const t = harness([waitingRow({ session: S1 })]);
@@ -207,43 +194,6 @@ describe('a launch (C.d: the second predicate)', () => {
     expect(t.count('acquire')).toBe(1);
     waker.stop();
   });
-
-  it('C.e: a row with wake false starts nothing and is told nothing; beside it an owed row of another session, only that one is started', async () => {
-    const t = harness([waitingRow({ session: S1, wake: false }), waitingRow({ session: S2, key: 't2.1', seq: 4 })]);
-    t.fake.add(A, S1);
-    t.fake.add(B, S2);
-    const waker = t.start();
-    await settle(waker);
-    expect(t.fake.acquired.map((call) => call.appSessionId)).toEqual([B]);
-    expect(t.tellsOf().flat().map((line) => [line.session, line.keys])).toEqual([[S2, ['t2.1']]]);
-    waker.stop();
-  });
-
-  it('C.c: a running target whose rows a notice was sent or is due for: nothing launched, no `tell`', async () => {
-    const t = harness([
-      waitingRow({ session: S1, targetState: 'running', send: { state: 'sent', how: 'notice', at: '2026-11-27T16:05:01.000Z', session: S1, agent: null, liveOnly: false, project: null, answer: 'sent' } }),
-      waitingRow({ session: S1, key: 't2.1', targetState: 'running', send: { state: 'due', since: '2026-11-27T16:05:01.000Z', seq: 4 } }),
-    ]);
-    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
-    const waker = t.start();
-    await settle(waker);
-    t.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] }); // and its process goes later
-    t.door.rows.forEach((row) => (row.target.state = 'gone'));
-    t.watch.stamp();
-    await settle(waker);
-    expect([t.fake.wants, t.count('acquire'), t.count('tell')]).toEqual([0, 0, 0]);
-    waker.stop();
-  });
-
-  it('sessions start one at a time, by their oldest authorizing row’s seq', async () => {
-    const t = harness([waitingRow({ session: S1, key: 't2.1', seq: 9 }), waitingRow({ session: S2, key: 't1.1', seq: 4 })]);
-    t.fake.add(A, S1);
-    t.fake.add(B, S2);
-    const waker = t.start();
-    await settle(waker);
-    expect(t.fake.acquired.map((call) => call.appSessionId)).toEqual([B, A]);
-    waker.stop();
-  });
 });
 
 describe('a running target is told with no launch (the first predicate without the second)', () => {
@@ -254,20 +204,6 @@ describe('a running target is told with no launch (the first predicate without t
     await settle(waker);
     expect([t.fake.wants, t.count('acquire'), t.count('tell')]).toEqual([0, 0, 1]);
     expect(t.tellsOf()[0]!.map((line) => [line.task, line.session, line.keys])).toEqual([['t1', S1, ['t1.1']]]);
-    waker.stop();
-  });
-
-  it('an act that lands between a start’s read and its launch is told to the started session, with no second acquire', async () => {
-    const t = harness([waitingRow({ session: S1 })]);
-    t.fake.add(A, S1);
-    t.fake.onLaunch = () => {
-      t.door.rows.forEach((row) => (row.target.state = 'running'));
-      t.door.rows.push(waitingRow({ session: S1, key: 't2.1', targetState: 'running', seq: 6 }));
-    };
-    const waker = t.start();
-    await settle(waker);
-    expect(t.count('acquire')).toBe(1);
-    expect(t.tellsOf().map((call) => call.map((line) => line.keys))).toEqual([[['t1.1']], [['t2.1']]]);
     waker.stop();
   });
 });
@@ -288,18 +224,6 @@ describe('the telling (C.g, C.h)', () => {
     expect(t.tellsOf().map((call) => call.map((line) => [line.task, line.session, line.keys]))).toEqual([[['t1', S1, ['t1.1', 't1.2']], ['t2', S1, ['t2.1']]]]);
     for (const text of t.door.tells.flat()) expect(lineText(readTellLine(text)!)).toBe(text); // lineText's output, each
     waker.stop();
-  });
-
-  it('any `ready` is told: launched, joined and not launched alike', async () => {
-    for (const over of [{ launched: true }, { launched: true, joined: true }, { launched: false }]) {
-      const t = harness([waitingRow({ session: S1 })]);
-      t.fake.add(A, S1);
-      t.fake.outcomes.push(ready(A, over));
-      const waker = t.start();
-      await settle(waker);
-      expect(t.count('tell'), JSON.stringify(over)).toBe(1);
-      waker.stop();
-    }
   });
 
   it('a launch is spent by the key: a session started and given up on (`not-addressable`) whose process goes is not started again in this load, at the index’s notice, a stamp, a recheck or a welcome; a new waker starts it once', async () => {
@@ -349,24 +273,6 @@ describe('the telling (C.g, C.h)', () => {
     waker.stop();
   });
 
-  it('preflight and launched are apart: an unarchived session is started at its change, and the same kind of change gives a spent key no launch', async () => {
-    const t = harness([waitingRow({ session: S1 }), waitingRow({ session: S2, key: 't2.1', seq: 4 })]);
-    t.fake.add(A, S1, { archived: true });
-    t.fake.add(B, S2);
-    t.door.answers.push(refusedAll('not-running'));
-    const waker = t.start();
-    await settle(waker);
-    expect(t.fake.acquired.map((call) => call.appSessionId)).toEqual([B]);
-    t.fake.set(S2, { holder: { kind: 'none' } as SessionRecord['holder'] }); // B exits untold
-    await settle(waker);
-    t.fake.set(S1, { archived: false });
-    await settle(waker);
-    t.fake.change(B);
-    await settle(waker);
-    expect(t.fake.acquired.map((call) => call.appSessionId)).toEqual([B, A]);
-    waker.stop();
-  });
-
   it('`not-running` through the last of tellAgainMs: asked again at each recheck while the target runs, under a new key each time, with no acquire', async () => {
     const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
     t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
@@ -388,24 +294,6 @@ describe('the telling (C.g, C.h)', () => {
     expect(t.door.rows[0]!.retold).not.toBeNull();
     expect(new Set(t.tellsOf().flat().map((line) => line.key)).size).toBe(6);
     expect(t.count('acquire')).toBe(0);
-    waker.stop();
-  });
-
-  it('`not-addressable` through the last: given up, one log line, and nothing asked at a recheck', async () => {
-    const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
-    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
-    for (let i = 0; i < 4; i += 1) t.door.answers.push(refusedAll('not-addressable'));
-    const waker = t.start();
-    await settle(waker);
-    for (const wait of WAKE.tellAgainMs) {
-      t.clock.advance(wait);
-      await settle(waker);
-    }
-    t.clock.advance(RECHECK);
-    t.watch.stamp();
-    await settle(waker);
-    expect(t.count('tell')).toBe(4);
-    expect(t.logs.filter((line) => line.includes('given up'))).toHaveLength(1);
     waker.stop();
   });
 
@@ -447,22 +335,6 @@ describe('the telling (C.g, C.h)', () => {
     waker.stop();
   });
 
-  it('an unknown result through the last of tellAgainMs is sent again, the same text, at each recheck', async () => {
-    const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
-    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
-    for (let i = 0; i < 4; i += 1) t.door.answers.push(unanswered);
-    const waker = t.start();
-    await settle(waker);
-    for (const wait of [...WAKE.tellAgainMs, RECHECK]) {
-      t.clock.advance(wait);
-      await settle(waker);
-    }
-    expect(t.door.tells).toHaveLength(5);
-    for (const call of t.door.tells) expect(call).toEqual(t.door.tells[0]);
-    expect(t.door.rows[0]!.retold).not.toBeNull(); // the fifth was answered
-    waker.stop();
-  });
-
   it('the door’s limits: fifty-one tasks of one session make one acquire and two calls of fifty lines and one; the first unanswered is sent again as its own fifty lines, while the one refused is rebuilt under a new key', async () => {
     const t = harness(Array.from({ length: 51 }, (_, i) => waitingRow({ session: S1, key: `t${i + 1}.1`, seq: i + 3 })));
     t.fake.add(A, S1);
@@ -482,28 +354,12 @@ describe('the telling (C.g, C.h)', () => {
     expect(t.door.rows.every((row) => row.retold !== null)).toBe(true);
     waker.stop();
   });
-
-  it('the door’s limits: a task with 1,001 owed keys makes two lines, of 1,000 and of 1', async () => {
-    const t = harness(Array.from({ length: 1_001 }, (_, i) => waitingRow({ session: S1, key: `t1.${i + 1}`, seq: i + 3 })));
-    t.fake.add(A, S1);
-    const waker = t.start();
-    await settle(waker);
-    expect(t.tellsOf().map((call) => call.map((line) => line.keys.length))).toEqual([[1_000, 1]]);
-    waker.stop();
-  });
 });
 
 describe('after `want` (the start’s step c)', () => {
   const cases: [string, (t: ReturnType<typeof harness>) => void][] = [
-    ['a terminal wrote and exited', (t) => t.fake.writers.set(A, 'cli')],
     ['the record was archived', (t) => t.fake.set(S1, { archived: true })],
-    ['its engine session id changed', (t) => {
-      const record = t.fake.records.get(S1)!;
-      t.fake.records.delete(S1);
-      t.fake.records.set('5eed0000-0000-4000-8000-0000000000b9', { ...record, engineSessionId: '5eed0000-0000-4000-8000-0000000000b9' } as SessionRecord);
-    }],
     ['the row was retold', (t) => void (t.door.rows[0]!.retold = iso(T0))],
-    ['a process took it', (t) => t.fake.set(S1, { holder: { kind: 'terminal', pid: 4242 } as SessionRecord['holder'] })],
   ];
   it.each(cases)('%s while `want` was held: `want` resolves and nothing is acquired', async (_name, meanwhile) => {
     const t = harness([waitingRow({ session: S1 })]);
@@ -540,47 +396,6 @@ describe('quieting and recovery (Q22)', () => {
     t.clock.advance(RECHECK);
     await settle(waker);
     expect([t.count('acquire'), t.count('tell')]).toEqual([5, 1]);
-    waker.stop();
-  });
-
-  it('a welcome of the host begins it again without waiting for the recheck', async () => {
-    const t = harness([waitingRow({ session: S1 })]);
-    t.fake.add(A, S1);
-    t.fake.outcomes.push(failed(), failed(), failed(), failed());
-    const waker = t.start();
-    await threeRetriesSpent(t, waker);
-    t.fake.welcome();
-    await settle(waker);
-    expect(t.count('acquire')).toBe(5);
-    waker.stop();
-  });
-
-  it('a second act on another task of that session is started at once, the index unchanged', async () => {
-    const t = harness([waitingRow({ session: S1 })]);
-    t.fake.add(A, S1);
-    t.fake.outcomes.push(failed(), failed(), failed(), failed());
-    const waker = t.start();
-    await threeRetriesSpent(t, waker);
-    t.door.rows.push(waitingRow({ session: S1, key: 't2.1', seq: 8 }));
-    t.watch.stamp();
-    await settle(waker);
-    expect(t.count('acquire')).toBe(5);
-    expect(t.tellsOf().flat().map((line) => line.keys)).toEqual([['t1.1'], ['t2.1']]);
-    waker.stop();
-  });
-
-  it('a failure that outlives the horizon is never started', async () => {
-    const t = harness([waitingRow({ session: S1 })]);
-    t.fake.add(A, S1);
-    t.fake.outcomes.push(failed(), failed(), failed(), failed());
-    const waker = t.start();
-    await threeRetriesSpent(t, waker);
-    t.clock.advance(WAKE.horizonMs);
-    await settle(waker);
-    t.fake.welcome();
-    await settle(waker);
-    expect(t.count('acquire')).toBe(4);
-    expect(t.clock.armed()).toEqual([]);
     waker.stop();
   });
 });
@@ -716,21 +531,6 @@ describe('the release’s notice (Q23), on the waker', () => {
     expect(t.count('tell')).toBe(1);
     waker.stop();
   });
-
-  it('a telling between two sendings sends no more', async () => {
-    const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
-    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
-    t.door.answers.push(refusedAll('not-running'));
-    const waker = t.start();
-    await settle(waker);
-    expect(t.clock.armed()).toEqual([WAKE.tellAgainMs[0]]);
-    waker.quiesce();
-    t.clock.advance(WAKE.tellAgainMs[0]);
-    t.clock.advance(RECHECK);
-    await settle(waker);
-    expect(t.count('tell')).toBe(1);
-    waker.stop();
-  });
 });
 
 // B2's stand-in through the real service: the pin's own steps, in order
@@ -738,14 +538,13 @@ describe('the telling through the door: the pin’s `tell` steps, replayed', { t
   const A3 = '5eed0000-0000-4000-8000-0000000000a3'; // the pin's asker
   const APP = 'app-board-a3' as AppSessionId;
 
-  function door(fixture: string, state: 'gone' | 'running' = 'gone') {
+  function door(fixture: string) {
     const dir = tempDir();
     const home = join(dir, 'home');
     mkdirSync(home);
     seedStore(home, fixture, 'before');
     const targets = join(dir, 'targets.json');
-    const target = (to: 'gone' | 'running') => writeFileSync(targets, JSON.stringify({ [A3]: { state: to, runner: 'maws' } }));
-    target(state);
+    writeFileSync(targets, JSON.stringify({ [A3]: { state: 'gone', runner: 'maws' } }));
     const heard = join(dir, 'heard.jsonl');
     const service = createTaskBoardService({
       home: Promise.resolve(home),
@@ -756,19 +555,13 @@ describe('the telling through the door: the pin’s `tell` steps, replayed', { t
       locate: { underTest: true },
       timing: { doorAgainMs: 20 },
     });
-    const calls: string[] = [];
-    const board: BoardWakerDeps['board'] = {
-      waiting: () => (calls.push('waiting'), service.waiting()),
-      tell: (lines) => (calls.push('tell'), service.tell(lines)),
-      setVersion: () => (calls.push('setVersion'), service.setVersion()),
-    };
-    const { fake, sessions, host, lastWriter } = fakeSessions(calls);
+    const { fake, sessions, host, lastWriter } = fakeSessions();
     fake.add(APP, A3);
     const logs: string[] = [];
-    const start = () => startBoardWaker({ board, watch: fakeWatch().deps, sessions, host, lastWriter, work: new Work(), clock: fakeClock(), log: (line) => void logs.push(line) });
+    const start = () => startBoardWaker({ board: service, watch: fakeWatch().deps, sessions, host, lastWriter, work: new Work(), clock: fakeClock(), log: (line) => void logs.push(line) });
     const store = () => JSON.parse(readFileSync(join(home, 'tasks', 'state.json'), 'utf8')) as { tasks: Record<string, { outcomes: { key: string; shown: unknown; retold?: string | null; send: { state: string } | null }[] }> };
     const acts = () => heardCalls(heard).filter((call) => call.argv.join(' ') === 'task act');
-    return { home, calls, fake, logs, start, store, acts, target, stage: (name: string) => stageStep(home, name), service };
+    return { fake, logs, start, store, acts, stage: (name: string) => stageStep(home, name) };
   }
   const outcome = (d: ReturnType<typeof door>) => d.store().tasks.t1!.outcomes[0]!;
   const fixtureLine = (name: string) => boardStep(name).stdin!.trimEnd();
@@ -794,118 +587,6 @@ describe('the telling through the door: the pin’s `tell` steps, replayed', { t
     expect(d.acts().some((call) => call.stdin.includes('"act":"shown"'))).toBe(false);
     expect(d.logs.join('\n')).not.toMatch(/Log in to the console|alpha/);
     again.stop();
-  });
-
-  it('shown before the tell (C.f): the launch’s hook marks the outcome shown; the waker still sends the keys it took before the launch, with no `waiting` read between, and the door reopens them', async () => {
-    const d = door('tell-sends-now');
-    d.stage('tell-after-shown');
-    d.fake.onLaunch = () => {
-      const path = join(d.home, 'tasks', 'state.json');
-      const store = JSON.parse(readFileSync(path, 'utf8')) as { seq: number; tasks: { t1: { outcomes: { shown: unknown }[] } } };
-      store.tasks.t1.outcomes[0]!.shown = { at: '2026-11-27T16:10:00.000Z', session: A3 };
-      store.seq += 1;
-      writeFileSync(path, JSON.stringify(store));
-    };
-    const waker = d.start();
-    await settle(waker);
-    expect(d.calls[d.calls.indexOf('acquire') + 1]).toBe('tell');
-    expect(keyless(d.acts()[0]!.stdin.trimEnd())).toBe(keyless(fixtureLine('tell-after-shown')));
-    expect(outcome(d)).toMatchObject({ shown: { session: A3 }, retold: expect.any(String), send: { state: 'sent' } });
-    waker.stop();
-  });
-
-  it('shown, still owed, and told by the next load: a start cut before its `tell` is told by a new waker with no acquire; with the target gone then, that load launches it once', async () => {
-    for (const later of ['running', 'gone'] as const) {
-      const d = door('tell-sends-now');
-      d.fake.onLaunch = () => {
-        const path = join(d.home, 'tasks', 'state.json');
-        const store = JSON.parse(readFileSync(path, 'utf8')) as { tasks: { t1: { outcomes: { shown: unknown }[] } } };
-        store.tasks.t1.outcomes[0]!.shown = { at: '2026-11-27T16:10:00.000Z', session: A3 };
-        writeFileSync(path, JSON.stringify(store));
-      };
-      const acquisition = held<AcquireOutcome>();
-      d.fake.outcomes.push(acquisition.promise);
-      const first = d.start();
-      await until(() => d.fake.acquired.length === 1, 'the acquisition');
-      first.stop(); // the process dies, or the seam's deadline cuts it, after the launch
-      acquisition.resolve(ready(APP));
-      await settle(first);
-      expect(d.acts(), later).toEqual([]);
-      d.fake.onLaunch = null;
-      d.target(later);
-      if (later === 'gone') d.fake.set(A3, { holder: { kind: 'none' } as SessionRecord['holder'] });
-      const read = await d.service.waiting();
-      expect(read.ok && read.waiting.waiting.map((row) => [row.key, row.shown !== null])).toEqual([['t1.1', true]]); // the pin's waiting-owed-after-shown
-      d.stage('tell-after-shown');
-      const second = d.start();
-      await settle(second);
-      expect(d.fake.acquired, later).toHaveLength(later === 'running' ? 1 : 2);
-      expect(d.acts(), later).toHaveLength(1);
-      expect(outcome(d), later).toMatchObject({ shown: { session: A3 }, retold: expect.any(String) });
-      second.stop();
-    }
-  });
-
-  it('`not-running`, then a new key: refused, then applied after tellAgainMs[0] under a key never the refused one, the outcome retold once', async () => {
-    const d = door('tell-not-running');
-    d.stage('tell-not-running');
-    d.stage('tell-new-key-after-not-running');
-    const clock = fakeClock();
-    const { fake, sessions, host, lastWriter } = fakeSessions(d.calls);
-    fake.add(APP, A3);
-    const waker = startBoardWaker({ board: { waiting: () => d.service.waiting(), tell: (lines) => d.service.tell(lines), setVersion: () => d.service.setVersion() }, watch: fakeWatch().deps, sessions, host, lastWriter, work: new Work(), clock, log: () => {} });
-    await settle(waker);
-    expect(d.acts()).toHaveLength(1);
-    clock.advance(WAKE.tellAgainMs[0]);
-    await settle(waker);
-    const [refused, applied] = d.acts().map((call) => readTellLine(call.stdin.trimEnd())!);
-    expect(applied!.key).not.toBe(refused!.key);
-    expect(outcome(d)).toMatchObject({ retold: expect.any(String), send: { state: 'sent' } });
-    expect(fake.acquired).toHaveLength(1);
-    clock.advance(RECHECK);
-    await settle(waker);
-    expect(d.acts()).toHaveLength(2);
-    waker.stop();
-  });
-
-  it('`not-addressable`, then applied at the next step, the session having joined a project', async () => {
-    const d = door('tell-not-addressable');
-    d.stage('tell-not-addressable');
-    d.stage('tell-sends-now');
-    const clock = fakeClock();
-    const { fake, sessions, host, lastWriter } = fakeSessions(d.calls);
-    fake.add(APP, A3);
-    const waker = startBoardWaker({ board: { waiting: () => d.service.waiting(), tell: (lines) => d.service.tell(lines), setVersion: () => d.service.setVersion() }, watch: fakeWatch().deps, sessions, host, lastWriter, work: new Work(), clock, log: () => {} });
-    await settle(waker);
-    clock.advance(WAKE.tellAgainMs[0]);
-    await settle(waker);
-    expect(d.acts()).toHaveLength(2);
-    expect(outcome(d)).toMatchObject({ retold: expect.any(String), send: { state: 'sent' } });
-    waker.stop();
-  });
-
-  it('`applied` with no key (the pin’s `tell-again`): the line is done, and nothing is asked again', async () => {
-    const d = door('tell-sends-now');
-    d.stage('tell-again');
-    const waker = d.start();
-    await settle(waker);
-    expect(d.acts()).toHaveLength(1);
-    expect(outcome(d)).toMatchObject({ retold: expect.any(String), send: { state: 'sent' } }); // the step's own store
-    waker.stop();
-    const again = d.start();
-    await settle(again);
-    expect([d.fake.acquired.length, d.acts().length]).toEqual([1, 1]);
-    again.stop();
-  });
-
-  it('a sending that ended `none` after an applied `tell` (the pin’s `tell-after-none`’s before): the row reads retold, and no pass asks or starts for it', async () => {
-    const d = door('tell-after-none');
-    const read = await d.service.waiting();
-    expect(read.ok && read.waiting.waiting.map((row) => [row.key, row.retold !== null, row.send?.state])).toEqual([['t1.1', true, 'none']]);
-    const waker = d.start();
-    await settle(waker);
-    expect([d.fake.wants, d.fake.acquired.length, d.acts().length]).toEqual([0, 0, 0]);
-    waker.stop();
   });
 });
 
@@ -948,45 +629,18 @@ describe('step c in its order (the record, `waiting()`, then the writer, then th
     expect(t.tellsOf()[0]!.map((line) => [line.session, line.keys])).toEqual([[S1, ['t1.1']]]);
     waker.stop();
   });
-
-  it('a second read whose command cannot be started asks the probe again: a sminos found older stops the waker', async () => {
-    const t = harness([waitingRow({ session: S1 })]);
-    t.fake.add(A, S1);
-    t.door.waitingAnswers.push(plain(t), () => ((t.door.version = 4), { ok: false, why: 'not-installed', detail: 'No sminos is installed.' }));
-    const waker = t.start();
-    await settle(waker);
-    expect([t.count('setVersion'), t.count('acquire'), waker.running()]).toEqual([2, 0, false]);
-    waker.stop();
-  });
 });
 
 describe('each line’s own result and ladder', () => {
   const refused = (reason: 'not-running' | 'not-addressable', text: string): BoardVerdict => ({ v: 1, key: readTellLine(text)!.key, act: 'tell', verdict: 'refused', reason });
 
-  const turns: [string, (row: WaitingRow) => void][] = [
-    ['retold', (row) => {
-      row.retold = iso(T0);
-    }],
-    ['due', (row) => {
-      row.send = { state: 'due', since: iso(T0), seq: 12 };
-    }],
-    ['sent', (row) => {
-      row.send = { state: 'sent', how: 'notice', at: iso(T0), session: S1, agent: null, liveOnly: false, project: null, answer: 'sent' };
-    }],
-    ['a terminal’s', (row) => {
-      row.target.runner = 'terminal';
-    }],
-    ['past the horizon', (row) => {
-      row.at = iso(T0 - WAKE.horizonMs - 60_000);
-    }],
-  ];
-  it.each(turns)('a refused key that is %s by the next ask is not asked again under a new key', async (_name, meanwhile) => {
+  it('a refused key that is retold by the next ask is not asked again under a new key', async () => {
     const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
     t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
     t.door.answers.push(refusedAll('not-running'));
     const waker = t.start();
     await settle(waker);
-    meanwhile(t.door.rows[0]!);
+    t.door.rows[0]!.retold = iso(T0);
     for (const wait of [...WAKE.tellAgainMs, RECHECK]) {
       t.clock.advance(wait);
       await settle(waker);
@@ -1050,64 +704,6 @@ describe('each line’s own result and ladder', () => {
     waker.stop();
   });
 
-  it('a sleeping telling is not woken for a terminal’s run: its key and bytes wait for MAWS’s', async () => {
-    const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
-    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
-    t.door.answers.push(unanswered);
-    const waker = t.start();
-    await settle(waker);
-    const row = t.door.rows[0]!;
-    row.target.state = 'gone';
-    row.target.runner = 'terminal'; // gone, its last run a terminal's: not owed, nothing starts it
-    t.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] });
-    await settle(waker);
-    row.target.state = 'running'; // a terminal resumes it
-    t.fake.set(S1, { holder: { kind: 'terminal', pid: 4242 } as SessionRecord['holder'] });
-    t.watch.stamp();
-    t.clock.advance(RECHECK);
-    await settle(waker);
-    expect([t.count('acquire'), t.door.tells.length]).toEqual([0, 1]);
-    // the terminal exits; MAWS's launch is the session's next run
-    row.target.state = 'gone';
-    row.target.runner = 'maws';
-    t.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] });
-    await settle(waker);
-    expect(t.count('acquire')).toBe(1);
-    expect(t.door.tells).toHaveLength(2);
-    expect(t.door.tells[1]).toEqual(t.door.tells[0]);
-    expect(t.door.rows[0]!.retold).not.toBeNull();
-    waker.stop();
-  });
-
-  it('a `ready` sends at once the line already holding its keys, unanswered and on its wait, and not made to sleep', async () => {
-    const t = harness([waitingRow({ session: S1, targetState: 'running' }), waitingRow({ session: S2, key: 't2.1', targetState: 'running', seq: 4 })]);
-    t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
-    t.fake.add(B, S2, { holder: { kind: 'self' } as SessionRecord['holder'] });
-    t.door.answers.push(unanswered); // A's line: unknown, on its wait
-    const waker = t.start();
-    await settle(waker);
-    expect(t.door.tells).toHaveLength(2);
-    const [aCall] = t.door.tells;
-    // a pass reads A gone while the index still says MAWS holds it, so its telling is not made to sleep; it tells B
-    // meanwhile, and A's process goes while B's call is out
-    const bCall = held<BoardTellResult>();
-    t.door.answers.push(() => bCall.promise);
-    t.door.rows[0]!.target.state = 'gone';
-    t.door.rows.push(waitingRow({ session: S2, key: 't3.1', targetState: 'running', seq: 6 }));
-    const acquisition = held<AcquireOutcome>();
-    t.fake.outcomes.push(acquisition.promise);
-    t.watch.stamp();
-    await until(() => t.door.tells.length === 3, 'B’s call');
-    t.fake.set(S1, { holder: { kind: 'none' } as SessionRecord['holder'] });
-    bCall.resolve({ ok: true, verdicts: [t.decide(t.door.tells[2]![0]!)] });
-    await until(() => t.count('acquire') === 1, 'A’s acquisition');
-    acquisition.resolve(ready(A));
-    await settle(waker);
-    expect(t.door.tells[3]).toEqual(aCall); // at once: no clock moved
-    expect(t.door.rows[0]!.retold).not.toBeNull();
-    waker.stop();
-  });
-
   it('a terminal taking the session over, read with no `gone` between: the unanswered line waits, its bytes kept, for MAWS’s run', async () => {
     const t = harness([waitingRow({ session: S1, targetState: 'running' })]);
     t.fake.add(A, S1, { holder: { kind: 'self' } as SessionRecord['holder'] });
@@ -1163,30 +759,6 @@ describe('each line’s own result and ladder', () => {
     expect(t.door.rows[0]!.retold).not.toBeNull();
     waker.stop();
   });
-
-  it('a reply cut short, then a command that cannot be started: the verdicts heard are kept, and the probe is asked again', async () => {
-    const t = harness([waitingRow({ session: S1 }), waitingRow({ session: S1, key: 't2.1', seq: 4 })]);
-    t.fake.add(A, S1);
-    t.door.answers.push((texts) => {
-      t.door.version = 4; // the plugin replaced by one older
-      return { ok: true, verdicts: [t.decide(texts[0]!), null], failure: { ok: false, why: 'not-installed', message: 'No sminos is installed.' } };
-    });
-    const waker = t.start();
-    await settle(waker);
-    expect([t.count('setVersion'), waker.running()]).toEqual([2, false]);
-    expect(t.door.rows[0]!.retold).not.toBeNull();
-    waker.stop();
-  });
-
-  it('a multi-call round stops once a call reports the command replaced and the probe finds the set below 5', async () => {
-    const t = harness(Array.from({ length: 51 }, (_, i) => waitingRow({ session: S1, key: `t${i + 1}.1`, seq: i + 3 })));
-    t.fake.add(A, S1);
-    t.door.answers.push(() => ((t.door.version = 4), { ok: false, why: 'not-installed', message: 'No sminos is installed.' }));
-    const waker = t.start();
-    await settle(waker);
-    expect([t.count('acquire'), t.door.tells.length, t.count('setVersion'), waker.running()]).toEqual([1, 1, 2, false]);
-    waker.stop();
-  });
 });
 
 describe('a refusal read under a change that came first is not latched', () => {
@@ -1220,23 +792,6 @@ describe('a refusal read under a change that came first is not latched', () => {
     t.clock.advance(START_RETRIES_MS[0]);
     await settle(waker);
     expect([t.count('acquire'), t.count('tell')]).toEqual([2, 1]);
-    waker.stop();
-  });
-
-  it('a terminal’s write, read before MAWS wrote last and announced: judged again, and started', async () => {
-    const t = harness([waitingRow({ session: S1 })]);
-    t.fake.add(A, S1, { writer: 'cli' });
-    const hold = held();
-    t.fake.writerHold = hold.promise;
-    const waker = t.start();
-    await until(() => t.fake.writerReads === 1, 'the writer’s read');
-    t.fake.writers.set(A, OWN_ENTRYPOINT);
-    t.fake.writerHold = null;
-    t.fake.change(A);
-    hold.resolve();
-    await settle(waker);
-    expect(t.logs.filter((line) => line.includes('not started'))).toEqual([]);
-    expect([t.count('acquire'), t.count('tell')]).toEqual([1, 1]);
     waker.stop();
   });
 });

@@ -1,9 +1,9 @@
 // The pure parts of E11's app-level live sittings (docs/doperpowers/plans/2026-10-06-e11-finish.md, Task 6.1; Design §5
-// S3, S4, S6 and A-47 through e2e/p1-live.spec.ts, S1 through test/live/maws-ask-interrupt.live.test.ts): each sitting's
-// cap and the run's, what each sitting has spent and what the next paid call may spend, a paid call's charge when no
-// receipt shows it, a launch budget's reservation and its settlement, a side thread's overspend, the case's end that runs every step, S6's stall reading, where the logs go, the scratch root every case of one run shares, the A-15
-// reading in the standing rule's exact form and its log line, the screenshot's dominant colour, the site of a URL and
-// the engine's init plugin list. Free of Playwright, so test/support/p1-live.test.ts runs it under vitest.
+// S2(b) and S3 through e2e/p1-live.spec.ts, S1 through test/live/maws-ask-interrupt.live.test.ts): each sitting's cap
+// and the run's, what each sitting has spent and what the next paid call may spend, a paid call's charge when no receipt
+// shows it, a launch budget's reservation and its settlement, a side thread's overspend, the case's end that runs every
+// step, where the logs go, the scratch root every case of one run shares, the A-15 reading in the standing rule's exact
+// form and its log line, the screenshot's dominant colour and the engine's init plugin list.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
@@ -18,19 +18,16 @@ type Env = Record<string, string | undefined>;
 
 // ---- the caps ----------------------------------------------------------------------------------------------------------
 
-// Each sitting's own cap (Design §5). The A-47 case is S4's: Decision Log 23 hands it to S4, whose one paid case leaves
-// room, while S3 already holds back its side thread's allocation and its side question's reservation. S2(b), (c) and (d)
-// (the listing's Message between two sessions, a peer message into a terminal session, the teammate attempt) are three
-// sittings of their own, each with its cap.
-export const SITTING_CAP_USD = { s2b: 0.15, s2c: 0.15, s2d: 0.2, s3: 0.5, s4: 0.4, s6: 0.3 } as const;
+// Each sitting's own cap (Design §5): S2(b), the listing's Message between two sessions, and S3.
+export const SITTING_CAP_USD = { s2b: 0.15, s3: 0.5 } as const;
 export type Sitting = keyof typeof SITTING_CAP_USD;
 
-// The run's cap when MAWS_P1_LIVE_MAX_USD is unset: S3's, S4's and S6's caps summed (the Interfaces' default; S2's cases
-// are run on their own with the variable set to what S2 has left); each sitting stays within its own.
-export const DEFAULT_CAP_USD = 1.2;
+// The run's cap when MAWS_P1_LIVE_MAX_USD is unset: the sittings' caps summed, as the package script names it; each
+// sitting stays within its own.
+export const DEFAULT_CAP_USD = 0.65;
 
 // The sitting each case's scratch directory (`<run root>/<case>`) spends for.
-export const CASE_SITTING = { s2b: 's2b', s2c: 's2c', s2d: 's2d', s3: 's3', 's4-browser': 's4', 's4-oopif': 's4', a47: 's4', s6: 's6' } as const satisfies Record<string, Sitting>;
+export const CASE_SITTING = { s2b: 's2b', s3: 's3' } as const satisfies Record<string, Sitting>;
 export type CaseName = keyof typeof CASE_SITTING;
 
 // MAWS_P1_LIVE_MAX_USD, the run's cap in US$; a value that is not a positive amount stops the run before it spends.
@@ -160,38 +157,6 @@ export const forkOverspend = (receiptedUsd: number, allocationUsd: number): stri
 // One S1 attempt's `maxBudgetUsd`: what the sitting's cap leaves, shared by the attempts still to run, so the three fit.
 export const attemptBudget = (capUsd: number, spentUsd: number, attemptsLeft: number): number => usd4(Math.max(0, capUsd - spentUsd) / attemptsLeft);
 
-// ---- a terminal session's spend (S2(c), S2(d)) ----------------------------------------------------------------------------
-
-// An interactive terminal session takes no `--max-budget-usd` and writes no result frame, so while it runs its spend is
-// bounded from its transcript: every assistant message since `sinceMs` (once per message id) priced at Haiku 4.5's list
-// rates (US$ per million tokens: 1 input, 5 output, 0.10 cache read, 1.25 cache write). claude-haiku-5-5 bills a tenth
-// of that for the same usage (S1's receipt: US$0.00289 against this bound's US$0.0289), so the bound only errs high.
-export function terminalUsdBound(records: readonly unknown[], sinceMs: number): number {
-  const seen = new Map<string, Record<string, number>>();
-  for (const record of records) {
-    const r = record as { type?: string; timestamp?: string; message?: { id?: string; usage?: Record<string, number> } };
-    if (r.type !== 'assistant' || !r.timestamp || Date.parse(r.timestamp) < sinceMs || !r.message?.id || !r.message.usage) continue;
-    seen.set(r.message.id, r.message.usage);
-  }
-  let usd = 0;
-  for (const u of seen.values()) usd += ((u.input_tokens ?? 0) * 1 + (u.output_tokens ?? 0) * 5 + (u.cache_read_input_tokens ?? 0) * 0.1 + (u.cache_creation_input_tokens ?? 0) * 1.25) / 1e6;
-  return usd;
-}
-
-// The engine's own figure for a terminal session: the last `Total cost:` its `/cost` printed on the screen, or null. The
-// screen is cursor-addressed, so once its escapes are stripped the spaces may be gone ("Totalcost:$0.0082", S2(d)).
-export function costShown(screen: string): number | null {
-  const all = [...screen.matchAll(/Total\s*cost:\s*\$([0-9]+(?:\.[0-9]+)?)/g)];
-  return all.length === 0 ? null : Number(all.at(-1)![1]);
-}
-
-// The transcript's own cost record: the `totalCostUSD` of the last `cost-state` record, which the engine writes into an
-// interactive session's transcript at its exit (2.1.293: the figure /cost shows and the home's `lastCost`), or null.
-export function costRecorded(records: readonly unknown[]): number | null {
-  const state = records.findLast((r) => (r as { type?: unknown }).type === 'cost-state' && typeof (r as { totalCostUSD?: unknown }).totalCostUSD === 'number');
-  return state === undefined ? null : (state as { totalCostUSD: number }).totalCostUSD;
-}
-
 // ---- the case's end ---------------------------------------------------------------------------------------------------
 
 // Every step run in order whatever an earlier one threw; then the first error rethrown, or all of them together when
@@ -207,17 +172,6 @@ export async function settleAll(steps: readonly (() => unknown)[]): Promise<void
   }
   if (errors.length === 1) throw errors[0];
   if (errors.length > 1) throw new AggregateError(errors, errors.map((e) => (e instanceof Error ? e.message : String(e))).join('\n---\n'));
-}
-
-// ---- S6's resumes ------------------------------------------------------------------------------------------------------
-
-// Whether a row Resume hit the engine host's first-output bound: a `no_output` init failure in a journal created since
-// the resume began (`before`, the session's journal files then), its one retry included; an earlier resume's stall never
-// marks a later one.
-export function resumeNoOutput(journals: Readonly<Record<string, readonly JournalRow[]>>, before: readonly string[]): boolean {
-  return Object.entries(journals)
-    .filter(([name]) => !before.includes(name))
-    .some(([, rows]) => rows.some((r) => r.direction === 'meta' && (r.frame as { event?: string }).event === 'init_failed' && (r.frame as { code?: string }).code === 'no_output'));
 }
 
 // ---- where things go ----------------------------------------------------------------------------------------------------
@@ -284,16 +238,7 @@ export function dominantColour(png: Buffer): { rgb: [number, number, number]; sh
 // The largest per-channel difference between two colours (a display profile may shift a capture's values a little).
 export const colourDistance = (a: readonly number[], b: readonly number[]): number => Math.max(...a.map((v, k) => Math.abs(v - b[k]!)));
 
-// ---- sites and plugins ----------------------------------------------------------------------------------------------------
-
-// A URL's site: its scheme and registrable domain (the last two labels; no public-suffix list, which the loopback and
-// the pages these sittings name never need), or the host itself for an address or a single-label name.
-export function siteOf(url: string): string {
-  const { protocol, hostname } = new URL(url);
-  const address = /^\[.*\]$/.test(hostname) || /^\d+(\.\d+){3}$/.test(hostname);
-  const labels = hostname.split('.');
-  return `${protocol}//${address || labels.length <= 2 ? hostname : labels.slice(-2).join('.')}`;
-}
+// ---- plugins --------------------------------------------------------------------------------------------------------------
 
 // The plugin list of the journal's first engine `system/init` frame, each plugin with its `path` (so one the sitting
 // installed under its own scratch is told apart from the owner's), or null before one.

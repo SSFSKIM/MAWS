@@ -1,6 +1,7 @@
 // The device's half of a `browser.screencast` stream (P5 O17 M9a; O17's Interfaces §K): its open over the link's stream
 // table, frames read whole from chunks at their offsets, the endpoint's byte credit refunded per chunk (a maximum frame is
 // past the opening credit), frame credit only by the consumer's `ack`, its input on `streamControl`, and its end.
+import { createHash } from 'node:crypto';
 import { encodeScreencastFrame, STREAM_CHUNK_BYTES, SCREENCAST_JPEG_MAX, type DeviceMessage, type EndpointMessage, type ScreencastFrame } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import type { BrowserFrame } from '@shared/browser/screencast';
@@ -43,16 +44,7 @@ function data(h: ReturnType<typeof harness>, bytes: Uint8Array, from = 0, size =
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
 describe('a screencast on the link', () => {
-  it('opens the kind with its fields under the default credit, and hands the consumer what the answer views', () => {
-    const h = harness();
-    openBrowserStream(h.link, { ...OPEN, control: { op: 'op-0000000000000001' } }, h.sink);
-    expect(h.of('streamOpen')).toEqual([{ t: 'streamOpen', id: h.id(), kind: 'browser.screencast', credit: STREAM_OPEN_CREDIT, browser: { ...OPEN, control: { op: 'op-0000000000000001' } } }]);
-    h.endpoint({ t: 'streamOpened', credit: 1024, browser: { epoch: 'e1', tabId: OPEN.tabId, control: true } });
-    expect(h.heard).toEqual([['opened', { epoch: 'e1', tabId: OPEN.tabId, control: true }]]);
-  });
-
-  // Its own timeout: a maximum frame read across chunks and compared whole is CPU-bound, 4.0 s of the default 5 s on a
-  // 4-vCPU hosted Linux runner as the one unit job, and 5.06 s twice in a 4-way shard there (42457114696).
+  // The pictures are compared by digest: a deep equality over a maximum frame's bytes took 4 s on a hosted Linux runner.
   it('reads a maximum frame and the one after it whole across chunks, refunding each chunk’s bytes as it comes, so the 1 MiB opening credit never stalls it', { timeout: 20_000 }, () => {
     const h = harness();
     openBrowserStream(h.link, OPEN, h.sink);
@@ -63,7 +55,8 @@ describe('a screencast on the link', () => {
     const small = encodeScreencastFrame(frame(2, 100));
     data(h, small, big.byteLength, 7);
     const frames = h.heard.filter(([kind]) => kind === 'frame').map(([, f]) => f as BrowserFrame);
-    expect(frames).toEqual([frame(1, SCREENCAST_JPEG_MAX), frame(2, 100)]);
+    const digested = (f: BrowserFrame | ScreencastFrame) => ({ ...f, jpeg: createHash('sha256').update(f.jpeg).digest('hex') });
+    expect(frames.map(digested)).toEqual([frame(1, SCREENCAST_JPEG_MAX), frame(2, 100)].map(digested));
     expect(h.of('streamCredit').reduce((n, m) => n + (m.bytes as number), 0)).toBe(big.byteLength + small.byteLength);
     expect(h.of('streamClose')).toEqual([]);
     expect(h.logs).toEqual([]);

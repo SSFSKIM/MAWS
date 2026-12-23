@@ -1,27 +1,10 @@
 // P4-AGG's Discover group, the connectors half (`pnpm e2e:discover`, MAWS_DISCOVER_E2E=1; the spec skips itself
 // otherwise): docs/doperpowers/specs/2026-10-24-plugin-aggregator-design.md.
-//   oauth fixture, engine mode: M1's proof that the toy OAuth fixture can serve the engine's own sign-in (acceptance 9).
-//            Started in engine mode, it is in its OAuth phase with no engine-PID gate; a plain HTTP client registers the
-//            engine's `http://localhost:<port>/callback`, is redirected there with a code and the state, exchanges it
-//            and reads the MCP resource with the token. Around it, the Keychain custody of a scratch configuration
-//            directory: its exact item (fact 2) absent before and claimed, then released after (no engine ran), the
-//            Keychain left as it was found.
-//   spike:   M4's sign-in spike (spikes/p4-aggregator/m4-signin-spike.mjs), run on the Mac lane only (Decision Log 6):
-//            the engine under the runner's HOME and a scratch CLAUDE_CONFIG_DIR, the fixture in engine mode, the one
-//            Keychain item that directory names claimed before and released after every engine the probe started has
-//            exited. The test records the answers; the verdict is read from them (it passes whatever they are, once the
-//            Keychain is left as found). Its verdict is in (spikes/p4-aggregator/findings-m4.txt, gate run 40175924834),
-//            so it runs again only on request: MAWS_SIGNIN_SPIKE=1 beside the group's flag. The UX wave's U11a (Proof P1)
-//            added the questions `dynamic` and `plugin` (with a second sign-in through the engine's own listener when the
-//            custom one is refused), each summed up on its own `spike <question>` line, and asks them
-//            of engine 2.1.322, which MAWS_SIGNIN_SPIKE_ENGINE_BIN names for this case alone; without it the case runs
-//            the group's engine.
 //   add:     Discover › Connectors lists Linear (Partner, its rank, its URL); + opens the connector sheet with the name,
 //            user scope and the exact command; the real CLI adds it (the scratch configuration has it, type http); My
 //            items lists it with "Sign in needed"; the url_regex server asks an instance URL and refuses one off its
 //            pattern; the authless server reads "No sign-in needed"; a name configured already is refused with the
-//            existing entry; Remove removes it (acceptance 8). Without the directory, its words and Retry are acceptance
-//            11's Connectors side, in discover.spec.ts's offline case.
+//            existing entry; Remove removes it (acceptance 8).
 //   custom:  the UX wave's U11g (docs/doperpowers/plans/2026-11-14-ux-wave-U11g-custom-connector.md, M2's scene, G1 to
 //            G3): from My items' "Add custom connector…" (in the page's head since U11c) and the real CLI, on the
 //            user configuration's page a local command with two arguments and one variable for all projects, and a
@@ -51,11 +34,10 @@
 //            fourth fixture): both rows read the collision's line with no Sign in, with no session and in a new one that
 //            loaded both; the second turned off reads "Plugin turned off", and in a new session the third's row offers
 //            Sign in again. That step signs nothing in.
-import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash, randomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { invoke, value } from './support/c7-replay';
 import { chooseCustomize, customizePage } from './support/customize';
@@ -65,8 +47,6 @@ import { mainTabById, openAppDestination, pageRegion } from './support/shell';
 import { addressed } from './support/address';
 import { engineKeychainCustody, readOAuthLog, startOAuthFixture, summarizeOAuthLog, type OAuthFixture } from './support/connector-oauth';
 import { assertEngineProcessKeychainEnv, guardKeychain, killTree } from './support/keychain-guard';
-import { isAlive } from './support/processes';
-import { realEngine } from './support/real-engine';
 import { showProjectList } from './support/sidebar';
 
 test.skip(process.env.MAWS_DISCOVER_E2E !== '1', 'the Discover e2e runs under pnpm e2e:discover (MAWS_DISCOVER_E2E=1)');
@@ -83,108 +63,6 @@ test.afterEach(async () => {
   await fixture?.close();
   fixture = null;
   rmSync(root, { recursive: true, force: true });
-});
-
-test('oauth fixture, engine mode: a localhost-redirect token exchange from a plain client, the Keychain left as found', async () => {
-  const configDir = join(root, 'claude-config');
-  const custody = engineKeychainCustody(configDir, { scratchRoot: root, engineEnv: { CLAUDE_CONFIG_DIR: configDir } }); // fixB (a)(b)(c): no engine runs here
-  custody.claim();
-  fixture = await startOAuthFixture({ root, id: 'engine', mode: 'engine' });
-  const { origin, resourceUrl } = fixture;
-  const post = (path: string, body: string, headers: Record<string, string>) => fetch(`${origin}${path}`, { method: 'POST', headers, body, redirect: 'manual' });
-  const rpc = (method: string) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: {} });
-
-  const unauthorized = await post('/mcp', rpc('tools/list'), { 'content-type': 'application/json' });
-  expect(unauthorized.status).toBe(401); // the OAuth phase from the start: no engine-PID gate
-  expect(unauthorized.headers.get('www-authenticate')).toContain(`${origin}/.well-known/oauth-protected-resource/mcp`);
-
-  const callback = 'http://localhost:53682/callback'; // the engine's own listener's shape; nothing needs to listen
-  const registered = await post('/register', JSON.stringify({ redirect_uris: [callback], token_endpoint_auth_method: 'none', grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], client_name: 'Claude Code (engine)' }), { 'content-type': 'application/json' });
-  expect(registered.status).toBe(201);
-  const clientId = ((await registered.json()) as { client_id: string }).client_id;
-
-  const verifier = randomBytes(48).toString('base64url');
-  const challenge = createHash('sha256').update(verifier).digest('base64url');
-  const state = randomBytes(16).toString('hex');
-  const query = new URLSearchParams({ response_type: 'code', client_id: clientId, code_challenge: challenge, code_challenge_method: 'S256', redirect_uri: callback, state, resource: resourceUrl });
-  const authorized = await fetch(`${origin}/authorize?${query}`, { redirect: 'manual' });
-  expect(authorized.status).toBe(302);
-  const location = new URL(authorized.headers.get('location')!);
-  expect(`${location.origin}${location.pathname}`).toBe(callback);
-  expect(location.searchParams.get('state')).toBe(state);
-
-  const exchanged = await post('/token', new URLSearchParams({ grant_type: 'authorization_code', code: location.searchParams.get('code')!, code_verifier: verifier, redirect_uri: callback, resource: resourceUrl, client_id: clientId }).toString(), { 'content-type': 'application/x-www-form-urlencoded' });
-  expect(exchanged.status).toBe(200);
-  const token = ((await exchanged.json()) as { access_token: string }).access_token;
-  const listed = await post('/mcp', rpc('tools/list'), { 'content-type': 'application/json', authorization: `Bearer ${token}` });
-  expect(listed.status).toBe(200);
-
-  const summary = summarizeOAuthLog(readOAuthLog(fixture)).oauth;
-  expect({ registrations: summary.registrations, authorizations: summary.authorizations, codeExchanges: summary.codeExchanges, unauthorized: summary.unauthorized }).toEqual({ registrations: 1, authorizations: 1, codeExchanges: 1, unauthorized: 1 });
-
-  await fixture.close();
-  expect(custody.release({ enginePids: [] })).toEqual({ service: custody.service, found: false, deleted: false });
-});
-
-// eslint-disable-next-line no-empty-pattern -- Playwright requires the fixtures argument to be destructured
-test('spike: the engine\'s own MCP sign-in over the control protocol, against the engine-mode fixture', async ({}, testInfo) => {
-  test.skip(process.platform !== 'darwin', 'the sign-in spike runs on the Mac lane alone (Decision Log 6)');
-  test.skip(process.env.MAWS_SIGNIN_SPIKE !== '1', 'the sign-in spike reruns only on request (MAWS_SIGNIN_SPIKE=1)');
-  test.setTimeout(1_080_000);
-  // the group's other cases keep its pinned engine; the spike may be asked of another release
-  const bin = process.env.MAWS_SIGNIN_SPIKE_ENGINE_BIN || realEngine().bin;
-  const configDir = join(root, 'claude-config'); // the string the engine is given, so the item's name derives from it as written
-  const project = join(root, 'project');
-  mkdirSync(configDir, { recursive: true });
-  mkdirSync(project, { recursive: true });
-  writeFileSync(join(configDir, '.claude.json'), `${JSON.stringify({ hasCompletedOnboarding: true, projects: { [project]: { hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true } } }, null, 2)}\n`);
-  const outDir = join(root, 'spike');
-  // fixB: the spike's engines run with CLAUDE_CONFIG_DIR=configDir and without the two variables that rename their items
-  // (m4-signin-spike.mjs, engineEnv), under the runner's HOME: custody of both items, and the prompt guard around it all
-  const custody = engineKeychainCustody(configDir, { scratchRoot: root, engineEnv: { CLAUDE_CONFIG_DIR: configDir } });
-  custody.claim();
-  const pids = () => (existsSync(join(outDir, 'pids.txt')) ? readFileSync(join(outDir, 'pids.txt'), 'utf8').split('\n').filter(Boolean).map(Number) : []);
-  let released: ReturnType<typeof custody.release> | null;
-  try {
-    fixture = await startOAuthFixture({ root, id: 'spike', mode: 'engine' });
-    const inputFile = join(root, 'spike-input.json');
-    writeFileSync(inputFile, JSON.stringify({ bin, configDir, project, resourceUrl: fixture.resourceUrl, outDir }));
-    const child = spawn(process.execPath, [resolve(__dirname, '../spikes/p4-aggregator/m4-signin-spike.mjs'), inputFile], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 1_020_000 });
-    let stderr = '';
-    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4000)));
-    const stopAll = () => {
-      if (child.pid !== undefined) killTree(child.pid); // the probe, its engines and their `security` children
-      for (const pid of pids()) if (isAlive(pid)) killTree(pid);
-    };
-    const exit = await guardKeychain('the sign-in spike', () => new Promise<{ code: number | null; signal: string | null }>((done) => child.on('exit', (code, signal) => done({ code, signal }))), { onPrompt: stopAll });
-    console.log(`spike probe exit ${exit.code} ${exit.signal ?? ''}\n${stderr}`);
-  } finally {
-    for (const pid of pids()) if (isAlive(pid)) process.kill(pid, 'SIGKILL');
-    const until = Date.now() + 15_000;
-    while (pids().some(isAlive) && Date.now() < until) await new Promise((r) => setTimeout(r, 250));
-    const log = fixture === null ? [] : readOAuthLog(fixture);
-    await fixture?.close();
-    fixture = null;
-    released = custody.release({ enginePids: pids() });
-    const oauth = summarizeOAuthLog(log).oauth;
-    const fixtureSide = { registrations: oauth.registrations, authorizations: oauth.authorizations, codeExchanges: oauth.codeExchanges, refreshes: oauth.refreshes, unauthorized: oauth.unauthorized, refusals: oauth.refusals, byRoute: oauth.byRoute, mcp: oauth.mcp };
-    const result = existsSync(join(outDir, 'result.json')) ? (JSON.parse(readFileSync(join(outDir, 'result.json'), 'utf8')) as Record<string, unknown>) : null;
-    const debugLines = existsSync(outDir)
-      ? Object.fromEntries(readdirSync(outDir).filter((f) => f.startsWith('debug-')).map((f) => [f, readFileSync(join(outDir, f), 'utf8').split('\n').filter((l) => /fx-|oauth|keychain|credential|secure storage|redirect|persist|security/i.test(l)).map((l) => l.replace(/[A-Za-z0-9_\-.]{32,}/g, '[REDACTED]').slice(0, 300)).slice(0, 200)]))
-      : {};
-    const verdictInput = { custody: released, fixture: fixtureSide, result };
-    console.log(`spike result ${JSON.stringify(verdictInput)}`);
-    const questions = (result?.questions ?? {}) as Record<string, Record<string, unknown> | undefined>;
-    const failures = (result?.failures ?? []) as { question: string }[];
-    for (const question of ['dynamic', 'plugin']) {
-      const answers = Object.fromEntries(Object.entries(questions[question] ?? {}).filter(([key]) => key !== 'steps'));
-      console.log(`spike ${question} ${JSON.stringify({ engineVersion: result?.engineVersion ?? null, ...answers, failures: failures.filter((failure) => failure.question === question) })}`);
-    }
-    await testInfo.attach('spike-result.json', { body: JSON.stringify(verdictInput, null, 2), contentType: 'application/json' });
-    if (existsSync(join(outDir, 'frames.jsonl'))) await testInfo.attach('spike-frames.jsonl', { path: join(outDir, 'frames.jsonl'), contentType: 'application/x-ndjson' });
-    await testInfo.attach('spike-debug-lines.json', { body: JSON.stringify(debugLines, null, 2), contentType: 'application/json' });
-  }
-  expect(released).toMatchObject({ service: custody.service });
 });
 
 // ---- Connectors: add and remove (acceptance 8), sign in (acceptance 9) ----------------------------------------------

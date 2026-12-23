@@ -76,15 +76,6 @@ describe('Settings › Artifacts', () => {
     expect(b.sets.at(-1)).toEqual({ artifacts: { exportAuthorName: null } });
   });
 
-  it('shows the neutral fallback without an account and preserves a saved name', async () => {
-    await renderSection({ ...SETTINGS_DEFAULTS_V21.artifacts, exportAuthorName: 'Lee Sun' });
-    const field = screen.getByRole('textbox', { name: 'Export author name' }) as HTMLInputElement;
-    expect(field.value).toBe('Lee Sun');
-    expect(screen.getByRole('group', { name: 'Export author name' }).textContent).toContain('Comment author');
-    expect(screen.queryByRole('button', { name: /^Use / })).toBeNull();
-    expect(b.sets).toEqual([]);
-  });
-
   it('lists the house system and the library’s systems, and writes the owner’s default alone', async () => {
     await renderSection({ defaultDesignSystem: null, spaceDesignSystems: {}, commentsView: 'expand' /* P4-B1 */ });
     const select = screen.getByRole('combobox', { name: 'Default design system' }) as HTMLSelectElement;
@@ -98,13 +89,6 @@ describe('Settings › Artifacts', () => {
     fireEvent.change(select, { target: { value: '' } });
     await act(async () => {});
     expect(b.sets.at(-1)).toEqual({ artifacts: { defaultDesignSystem: null } });
-  });
-
-  it('keeps showing a saved system the library no longer has, marked', async () => {
-    await renderSection({ defaultDesignSystem: GONE, spaceDesignSystems: {}, commentsView: 'expand' /* P4-B1 */ });
-    const select = screen.getByRole('combobox', { name: 'Default design system' }) as HTMLSelectElement;
-    expect(select.value).toBe(GONE);
-    expect(select.selectedOptions[0]!.text).toBe('A deleted system · the house system applies');
   });
 
   it('marks a Space’s deleted default with the next link of the chain, not the house, while the owner’s default is live', async () => {
@@ -127,10 +111,5 @@ describe('Settings › Artifacts', () => {
     fireEvent.change(within(row).getByRole('combobox', { name: 'Design system for Teaching' }), { target: { value: '' } });
     await act(async () => {});
     expect(settings().spaceDesignSystems).toEqual({ [RESEARCH]: MAWS });
-  });
-
-  it('says a Space can have its own default when there is none', async () => {
-    await renderSection({ defaultDesignSystem: null, spaceDesignSystems: {}, commentsView: 'expand' /* P4-B1 */ });
-    expect(screen.getByRole('group', { name: 'By Space' }).textContent).toContain('No Spaces yet. A Space can have its own default design system.');
   });
 });

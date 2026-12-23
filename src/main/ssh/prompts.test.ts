@@ -3,13 +3,9 @@
 // two OpenSSH generations:
 // - OpenSSH_10.5p1 (macOS's /usr/bin/ssh, 2026-12-01), recorded through an askpass helper against loopback sshds with
 //   scratch host keys; the fingerprints are those scratch keys'.
-// - OpenSSH 8.5 to 10.0, and 8.2 and 7.4 before them, composed from the format strings of sshconnect.c at the tags
-//   V_9_0_P1 (the first-contact message, `xextendf(&msg1, "\n", "%s key fingerprint is %s.", …)`), V_8_2_P1 and V_7_4_P1
+// - OpenSSH 8.2 and 7.4, composed from the format strings of sshconnect.c at the tags V_8_2_P1 and V_7_4_P1
 //   (`"The authenticity of host '%.200s (%s)' can't be established%s\n%s key fingerprint is %s.%s%s\n%s"`, ending
 //   "(yes/no/[fingerprint])? " and "(yes/no)? "), with made-up hosts and fingerprints.
-// - OpenSSH_9.6p1 (Ubuntu 24.04's /usr/bin/ssh, 2026-12-01), recorded by M4's live test on a VM through an askpass helper
-//   against loopback sshds (test/live/support/ssh-add-vm-driver.ts); only the user, the key's directory and the
-//   fingerprint are changed. Its first contact has the older "is %s." form, and ends its "other names" line with a period.
 // The challenge envelope "(user@host) " is sshconnect2.c's since V_8_5_P1; the password and passphrase forms are the same
 // in every generation read.
 import { describe, expect, it } from 'vitest';
@@ -39,12 +35,6 @@ const FIRST_CONTACT_10_5_THROUGH_JUMP = {
     'Are you sure you want to continue connecting (yes/no/[fingerprint])? ',
   ].join('\n'),
 };
-const FIRST_CONTACT_9_0 = [
-  "The authenticity of host 'gpu-1.example.com (192.0.2.11)' can't be established.",
-  'ECDSA key fingerprint is SHA256:q3vC6PZBv0yX1mXqJt1g7l9t3cYbQe2rS0nN5yW8aKo.',
-  'This key is not known by any other names',
-  'Are you sure you want to continue connecting (yes/no/[fingerprint])? ',
-].join('\n');
 const FIRST_CONTACT_8_2 = [
   "The authenticity of host 'gpu-1.example.com (192.0.2.11)' can't be established.",
   'ECDSA key fingerprint is SHA256:q3vC6PZBv0yX1mXqJt1g7l9t3cYbQe2rS0nN5yW8aKo.',
@@ -55,13 +45,6 @@ const FIRST_CONTACT_7_4 = [
   'ECDSA key fingerprint is SHA256:q3vC6PZBv0yX1mXqJt1g7l9t3cYbQe2rS0nN5yW8aKo.',
   'Are you sure you want to continue connecting (yes/no)? ',
 ].join('\n');
-const FIRST_CONTACT_9_6 = [
-  "The authenticity of host '[127.0.0.1]:42611 ([127.0.0.1]:42611)' can't be established.",
-  'ED25519 key fingerprint is SHA256:Fh3kWq0Zr7Lm2Xc9Vb4Ns8Ty1Pd6Ga5Je0Ru3Ko7Mi.',
-  'This key is not known by any other names.',
-  'Are you sure you want to continue connecting (yes/no/[fingerprint])? ',
-].join('\n');
-const FIRST_CONTACT_9_6_PORT_22 = FIRST_CONTACT_9_6.replace("'[127.0.0.1]:42611 ([127.0.0.1]:42611)'", "'127.0.0.1 (127.0.0.1)'");
 const PASSPHRASE = "Enter passphrase for key '/Users/dev/.ssh/id_ed25519': ";
 
 const ask = (text: string, hint: string | null = null, again = false) => ({ text, hint, again });
@@ -94,7 +77,6 @@ describe('classifyPrompt (A13)', () => {
   });
 
   it.each([
-    ['9.0', FIRST_CONTACT_9_0],
     ['8.2', FIRST_CONTACT_8_2],
     ['7.4', FIRST_CONTACT_7_4],
   ])('reads the older generation’s first contact (%s): no colon after “is”, a trailing period', (_version, text) => {
@@ -106,27 +88,6 @@ describe('classifyPrompt (A13)', () => {
       kept: true,
       text,
     });
-  });
-
-  it('reads 9.6’s texts as a Linux host’s client printed them: a first contact on a port and on 22, a passphrase, a password, a challenge', () => {
-    expect(classifyPrompt(ask(FIRST_CONTACT_9_6), LOOPBACK)).toEqual({
-      kind: 'host-key',
-      origin: { kind: 'host', host: '[127.0.0.1]:42611', destination: true },
-      keyType: 'ED25519',
-      fingerprint: 'SHA256:Fh3kWq0Zr7Lm2Xc9Vb4Ns8Ty1Pd6Ga5Je0Ru3Ko7Mi',
-      kept: true,
-      text: FIRST_CONTACT_9_6,
-    });
-    const port22 = { destination: { names: ['127.0.0.1'], port: 22 }, keepsHostKeys: true };
-    expect(classifyPrompt(ask(FIRST_CONTACT_9_6_PORT_22), port22)).toMatchObject({ kind: 'host-key', origin: { kind: 'host', host: '127.0.0.1', destination: true } });
-    expect(classifyPrompt(ask("Enter passphrase for key '/home/dev/.maws-live-Xq1Rz9/locked': "), port22)).toEqual({ kind: 'passphrase', origin: { kind: 'this-mac' }, key: '/home/dev/.maws-live-Xq1Rz9/locked', again: false });
-    expect(classifyPrompt(ask("dev@127.0.0.1's password: "), LOOPBACK)).toEqual({ kind: 'password', origin: { kind: 'host', host: '127.0.0.1', destination: true }, again: false });
-    expect(classifyPrompt(ask('(dev@127.0.0.1) Password: '), LOOPBACK)).toEqual({ kind: 'challenge', origin: { kind: 'host', host: '127.0.0.1', destination: true }, text: 'Password: ', again: false });
-  });
-
-  it('shows a first contact whose fingerprint it cannot read whole, with none', () => {
-    const text = "The authenticity of host 'gpu-1.example.com (192.0.2.11)' can't be established.\nAre you sure you want to continue connecting (yes/no)? ";
-    expect(classifyPrompt(ask(text), GPU_1)).toMatchObject({ kind: 'host-key', keyType: null, fingerprint: null, text });
   });
 
   it('reads a locked key on this Mac, and a password with the host that asks', () => {

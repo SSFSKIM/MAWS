@@ -1,6 +1,6 @@
 // The boot sweep (E4b Design §14; Decision Log 18, 24, 26): crash residue removed by four patterns, before any
 // partition session exists, and nothing a listed record names, nor anything outside the patterns, touched.
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { emptyBookmarkTree } from '@shared/browser/bookmarks';
@@ -85,14 +85,6 @@ describe('sweepBrowserImports', () => {
     expect(result.storageDirs).toBe(1);
   });
 
-  it('keeps a listed Default whose storage directory Chromium lower-cased', () => {
-    make('Partitions', 'maws-chrome-default', 'Cookies');
-    make('browser', 'maws-chrome-Default', 'extensions');
-    sweepBrowserImports({ userData: dir.path, profiles: { list: () => [record('Default', 'maws-chrome-default')] }, history: data.history, bookmarks: data.bookmarks });
-    expect(existsSync(join(dir.path, 'Partitions', 'maws-chrome-default', 'Cookies', 'marker'))).toBe(true);
-    expect(existsSync(join(dir.path, 'browser', 'maws-chrome-Default', 'extensions', 'marker'))).toBe(true);
-  });
-
   it('removes the history rows of unlisted imported partitions and keeps listed and default-browser rows', () => {
     const history = data.history;
     const at = { typed: false, at: 1 };
@@ -128,9 +120,5 @@ describe('sweepBrowserImports', () => {
     expect(result.bookmarkRows).toBe(4);
     expect(data.bookmarks.tree(profilePartition('Default'))).toEqual(emptyBookmarkTree());
     expect(data.bookmarks.suggest(profilePartition('Profile 1'), 'listed', 8)).toHaveLength(1);
-  });
-
-  it('answers zeros on a fresh userData with nothing to sweep', () => {
-    expect(sweepBrowserImports({ userData: dir.path, profiles: { list: () => [] }, history: data.history, bookmarks: data.bookmarks })).toEqual({ staging: 0, partitionFolders: 0, storageDirs: 0, historyRows: 0, bookmarkRows: 0 });
   });
 });

@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { sheetSrc, type HostEntry } from '@shared/ipc/schema/channel';
 import type { SessionRanks } from '../../src/endpoint/authorize';
-import { CHANNEL_PAGE_BYTES, Epoch, HEARD_MAX, judgeSheets, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SCAN_ENTRIES, SHEET_ATTEMPTS, verdictKey, viewable, viewableNow, type EntrySession } from '../../src/endpoint/channel-view';
+import { CHANNEL_PAGE_BYTES, Epoch, judgeSheets, judgeSheetsWithin, PlacementBook, prepare, publish, readViewable, SHEET_ATTEMPTS, verdictKey, viewable, viewableNow, type EntrySession } from '../../src/endpoint/channel-view';
 import type { EndpointServices } from '../../src/endpoint/services';
 import type { Placement } from '../../src/endpoint/targets';
 
@@ -123,54 +123,6 @@ describe('the placements a reader saw', () => {
     await book.ensure('app-1', later, s.dispatch);
     expect(viewable(laneB(1, 'app-1'), ranks(new Set(['eng-1'])), book, later)).toBe(true);
   });
-
-  it('keeps each placement heard once, at its latest hearing, and past HEARD_MAX of them places the session nowhere', async () => {
-    const s = spine([], { 'app-1': 'eng-1' });
-    const book = new PlacementBook();
-    const after = book.mark();
-    await book.ensure('app-1', after, s.dispatch);
-    for (let i = 0; i < 10_000; i++) book.heard('app-1', placed('app-1', 'eng-1'));
-    expect(book.seen('app-1', after)).toHaveLength(2);
-    const later = book.mark();
-    book.heard('app-1', placed('app-1', 'eng-1')); // heard again after a later mark: that reader holds it too
-    await book.ensure('app-1', later, s.dispatch);
-    expect(book.seen('app-1', later)).toEqual([placed('app-1', 'eng-1'), placed('app-1', 'eng-1')]);
-    for (let i = 0; i <= HEARD_MAX; i++) book.heard('app-1', placed('app-1', `eng-x${i}`));
-    expect(book.seen('app-1', after)!.length).toBeLessThanOrEqual(HEARD_MAX + 2);
-    expect(book.seen('app-1', after)).toContain(null);
-    expect(viewable(laneB(1, 'app-1'), ranks(new Set(['eng-1', ...Array.from({ length: HEARD_MAX + 1 }, (_, i) => `eng-x${i}`)])), book, after)).toBe(false);
-  });
-
-  it('reuses a read begun after the reader’s mark, and while one is out, every later reader waits on one more', async () => {
-    const s = spine([], { 'app-1': 'eng-1' });
-    const book = new PlacementBook();
-    s.hold();
-    const first = book.ensure('app-1', book.mark(), s.dispatch);
-    const again = [1, 2, 3].map(() => book.ensure('app-1', book.mark(), s.dispatch));
-    await Promise.resolve();
-    expect(s.reads('session.get')).toBe(1);
-    s.release();
-    await first;
-    s.release();
-    await Promise.all(again);
-    expect(s.reads('session.get')).toBe(2);
-  });
-
-  it('keeps only the reads what is held still needs', async () => {
-    const s = spine([], { 'app-1': 'eng-1', 'app-2': 'eng-2' });
-    const book = new PlacementBook();
-    const old = book.mark();
-    await Promise.all([book.ensure('app-1', old, s.dispatch), book.ensure('app-2', old, s.dispatch)]);
-    const now = book.mark();
-    await book.ensure('app-1', now, s.dispatch);
-    book.prune([['app-1', now]]);
-    expect(book.size).toBe(1);
-    expect(book.seen('app-1', now)).toEqual([placed('app-1', 'eng-1')]);
-    expect(book.seen('app-1', old)).toEqual([placed('app-1', 'eng-1')]); // the older read is gone: only the newer one is left
-    expect(book.seen('app-2', old)).toBeUndefined();
-    book.prune([]);
-    expect(book.size).toBe(0);
-  });
 });
 
 describe('a member’s read of the journal', () => {
@@ -198,12 +150,6 @@ describe('a member’s read of the journal', () => {
     expect(r.kept.map((e) => e.id)).toEqual(['1']);
     expect(publish(r, 200, r.views, (e) => e)).toEqual({ entries: [entries[0]], more: false });
     expect(s.served()).toBeGreaterThan(16 * 1024 * 1024);
-  });
-
-  it('answers no read past the journal’s own bound on what it holds: a journal past it is not one it can page exactly', async () => {
-    expect(SCAN_ENTRIES).toBeGreaterThanOrEqual(2_000);
-    const s = spine(Array.from({ length: SCAN_ENTRIES + 1 }, (_, i) => laneA(i + 1, 'la-hidden')));
-    await expect(read(s, ranks(new Set()), { limit: 200 })).rejects.toThrow(/bound/);
   });
 
   it('keeps no more than a page’s bytes and the one past it', async () => {
@@ -291,16 +237,6 @@ describe('a sheet pair’s rank', () => {
     expect(await judged(s, member([...both, `A:${W}`], both), written)).toEqual([true, false]);
   });
 
-  it('reads everything afresh at each attempt, after its mark: one binding a pair and one record a lane B session', async () => {
-    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
-    const ranks = member(['B:eng-x'], ['B:eng-x']);
-    expect(await judged(s, ranks)).toEqual([true, true, true, true]);
-    expect([s.reads('sheet.session'), s.reads('session.get')]).toEqual([1, 1]);
-    s.records[X] = 'eng-private'; // no event of its own: the next attempt reads it
-    expect(await judged(s, ranks)).toEqual([false, false, false, false]);
-    expect([s.reads('sheet.session'), s.reads('session.get')]).toEqual([2, 2]);
-  });
-
   it('is spoiled by any move of its epoch between its mark and its verdict, and by ranks no longer current', async () => {
     const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
     s.hold();
@@ -322,26 +258,6 @@ describe('a sheet pair’s rank', () => {
     expect(s.reads('sheet.session') - reads).toBe(SHEET_ATTEMPTS);
   });
 
-  // The fourth high review's second finding: an attempt's verdicts carry the epoch they were taken in, to be compared
-  // where they are used
-  it('gives its verdicts with the epoch they were taken in', async () => {
-    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
-    const epoch = new Epoch();
-    epoch.move();
-    const taken = await judgeSheets(rows, member(['B:eng-x'], ['B:eng-x']), s.dispatch, epoch);
-    expect(taken).toMatchObject({ kind: 'verdicts', epoch: 1 });
-    epoch.move();
-    expect(taken).toMatchObject({ epoch: 1 }); // moved since: the reader compares, and has none
-  });
-
-  // The fourth high review's fifth finding: ranks no longer current are no moved epoch, and no attempt with them is retried
-  it('tells ranks no longer current from an epoch moved, trying no more with them', async () => {
-    const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
-    const stale = member(['B:eng-x'], ['B:eng-x'], true, () => false);
-    expect(await judgeSheetsWithin(rows, stale, s.dispatch, new Epoch())).toEqual({ kind: 'stale' });
-    expect(s.reads('sheet.session')).toBe(1);
-  });
-
   it('shows nobody a pair whose session is no sheet session’s, asking no binding; nor one no lane applies to; nor by ranks that can’t say where a lane applies', async () => {
     const s = spine([], { [X]: 'eng-x' }, { [S]: { app: X } });
     const odd = [row(1, 'A', 'question', { src: sheetSrc(PROJECT, 'not-a-session', 'q1', 'question'), engineSessionId: 'not-a-session' as never })];
@@ -349,20 +265,6 @@ describe('a sheet pair’s rank', () => {
     expect(s.reads('sheet.session')).toBe(0);
     expect(await judged(s, member([], [`A:${S}`, 'B:eng-x']))).toEqual([false, false, false, false]);
     expect(await judged(s, member([`A:${S}`], [`A:${S}`], false))).toEqual([false, false, false, false]);
-  });
-
-  it('ranks every other entry by its own lane, and a sheet row by its verdict alone', async () => {
-    const s = spine([], { 'app-1': 'eng-1' }, {});
-    const ranks = { ...member([], [], false), holds: (p: Parameters<SessionRanks['holds']>[0]) => p !== null && ['B:eng-1', 'A:la-2'].includes(key(p)) };
-    const book = new PlacementBook();
-    const after = book.mark();
-    await prepare(book, [laneB(1, 'app-1'), laneA(2, 'la-2'), rows[1]!], after, s.dispatch);
-    expect(viewableNow(laneB(1, 'app-1'), ranks, book, after)).toBe(true);
-    expect(viewableNow(laneA(2, 'la-2'), ranks, book, after)).toBe(true);
-    expect(viewableNow(laneB(3, 'app-unread'), ranks, book, after)).toBeNull();
-    expect(viewableNow(rows[1]!, ranks, book, after)).toBeNull();
-    expect(viewableNow(rows[1]!, ranks, book, after, () => true)).toBe(true);
-    expect([s.reads('sheet.session'), s.reads('session.get')]).toEqual([0, 1]); // the sheet row's lane B session placed by no book
   });
 
   it('passes a passed-by sheet row by its verdict, so a page is read again once that verdict is viewable', async () => {

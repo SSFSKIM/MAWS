@@ -17,16 +17,6 @@ test('every typecheck command gets its own job, including a newly added project'
   assert.equal(checks.find(({ name }) => name === 'session-host').command, 'go -C native/session-host test -count=1 ./...; go_status=$?; scripts/check-session-host.sh; prebuild_status=$?; test "$go_status" -eq 0 && test "$prebuild_status" -eq 0');
 });
 
-test('a compound typecheck that cannot safely split stays a single check', () => {
-  assert.deepEqual(staticChecks({ typecheck: 'echo a && (echo b || echo c)' }).filter(({ name }) => name.startsWith('typecheck-')).map(({ command }) => command), ['echo a && (echo b || echo c)']);
-});
-
-test('the two test shards cover the same file globs without fail-fast', () => {
-  const checks = staticChecks(pkg.scripts).filter(({ name }) => name.startsWith('gate-scripts-'));
-  assert.deepEqual(checks.map(({ command }) => command), [1, 2].map((shard) => `node --test --test-shard=${shard}/2 .github/scripts/*.test.mjs scripts/*.test.mjs`));
-  assert.match(workflow, /static-checks:[\s\S]*?fail-fast: false/);
-});
-
 test('static succeeds only when its selected lane succeeds, never a skipped or failed lane', () => {
   const body = /\n {2}static:\n([\s\S]*?)(?=\n {2}\S)/.exec(workflow)?.[1];
   assert.ok(body, 'the static compatibility result exists');

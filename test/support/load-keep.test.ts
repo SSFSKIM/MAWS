@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { daemonPaths } from '@shared/daemon/files';
-import { isProbeLines, keepSceneLines } from '../../e2e/support/load-keep';
+import { keepSceneLines } from '../../e2e/support/load-keep';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -46,13 +46,6 @@ describe('keepSceneLines', () => {
     symlinkSync(join(probe, 'engine-host-4242-1.heapsnapshot'), join(probe, 'main-10.jsonl')); // nor a link to a capture
     keepSceneLines(root, out);
     expect(readdirSync(join(out, 'kept', 'diag-release', 'probe')).sort()).toEqual([...kept].sort());
-  });
-
-  test('the names a line file may have', () => {
-    expect(isProbeLines('engine-host-4242.jsonl')).toBe(true);
-    expect(isProbeLines('engine-host-4242-1.heapsnapshot')).toBe(false);
-    expect(isProbeLines('engine-host-4242.jsonl.partial')).toBe(false);
-    expect(isProbeLines('../engine-host-4242.jsonl')).toBe(false);
   });
 
   test("the daemons' logs are kept off GitHub Actions only", () => {

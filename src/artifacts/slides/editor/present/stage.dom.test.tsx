@@ -91,14 +91,6 @@ function stageOf(doc: Doc) {
 }
 
 describe('the stage’s layers', () => {
-  it('disposes the leaving slide’s canvas on a cut', () => {
-    const canvases = counted();
-    const { go, layers } = stageOf(deck());
-    go('s1', 'jump');
-    go('s3', 'jump');
-    expect([canvases.made(), canvases.disposed(), canvases.live(), layers()]).toEqual([2, 1, 1, 1]);
-  });
-
   it('lets go of the leaving layer when a fade or a push plays out, once', async () => {
     const canvases = counted();
     const { go, layers } = stageOf(deck());

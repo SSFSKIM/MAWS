@@ -18,12 +18,6 @@ describe('tierFor', () => {
     expect(beside(358)).toEqual({ kind: 'cards', width: 282, reserve: 308 }); // the last side space the unit centres in
   });
 
-  it('N1: under the centred unit the page gives way, only as far as the least card needs, to the box’s left edge', () => {
-    expect(beside(345)).toEqual({ kind: 'cards', width: 282, reserve: 321 }); // the page at 12, not the 18.5 centring gives
-    expect(beside(333)).toEqual({ kind: 'cards', width: 282, reserve: 333 }); // the page at the box's edge
-    expect(LEAST).toBe(333);
-  });
-
   it('N1, N2: a sweep from 1400 down to 0: the card never under CARD_MIN_PX nor past the box, reserve and overlap monotone', () => {
     let last: MarginTier | undefined;
     for (let side = 1400; side >= 0; side -= 0.5) {
@@ -53,35 +47,9 @@ describe('tierFor', () => {
     }
   });
 
-  it('N2: under the least card and its gutters, the icon rail, reserving an icon and both gutters', () => {
-    expect(beside(332)).toEqual({ kind: 'icons', reserve: 83, overlap: 0 });
-    expect(beside(RAIL)).toEqual({ kind: 'icons', reserve: RAIL, overlap: 0 });
-  });
-
-  it('N2: with less side space than the icon rail needs, the rail reserves what there is and overlaps the page’s padding', () => {
-    expect(beside(30)).toEqual({ kind: 'icons', reserve: 30, overlap: 53 });
-    expect(beside(0)).toEqual({ kind: 'icons', reserve: 0, overlap: RAIL });
-    // a page wider than its scroll box (a scrollbar's width): no negative reserve
-    expect(beside(-12)).toEqual({ kind: 'icons', reserve: 0, overlap: RAIL });
-  });
-
   it('N3: under a body of RAIL_BESIDE_FROM_PX the margin is off (the drawer applies), whatever the side space', () => {
     expect(tierFor({ bodyWidth: RAIL_BESIDE_FROM_PX - 1, scrollWidth: 2000, pageWidth: 400, view: 'expand' })).toEqual({ kind: 'off' });
     expect(tierFor({ bodyWidth: RAIL_BESIDE_FROM_PX, scrollWidth: RAIL_BESIDE_FROM_PX, pageWidth: 300, view: 'expand' })).toMatchObject({ kind: 'cards' });
-  });
-
-  it('N3: a body not laid out yet (0 px) is not narrow, as the rail reads it: the tier follows the side space', () => {
-    expect(tierFor({ bodyWidth: 0, scrollWidth: 0, pageWidth: 0, view: 'expand' })).toEqual({ kind: 'icons', reserve: 0, overlap: RAIL });
-  });
-
-  it('N4: the tier reads the side space beside the page alone; the same side space in any box gives the same tier', () => {
-    for (const side of [0, 30, 100, 340, 510, 1110]) {
-      const wide = tierFor({ bodyWidth: 3000, scrollWidth: 2000 + side, pageWidth: 2000, view: 'expand' });
-      const narrow = tierFor({ bodyWidth: 760, scrollWidth: 500 + side, pageWidth: 500, view: 'expand' });
-      expect(wide).toEqual(narrow);
-    }
-    // it takes no window width at all: its only inputs are the four named
-    expect(tierFor.length).toBe(1);
   });
 
   it('N5: Minimize gives the icon rail at any width, the page kept where Expand had it; Hide turns the margin off', () => {

@@ -10,10 +10,8 @@ import type { SessionDigest } from '@shared/ipc/schema';
 export type FakeSessionId = 'A' | 'B';
 
 export interface PanelHarnessStubProbe {
-  counter(): number; // the newest live instance's +1 count
   vetoNextClose(): void; // the next beforeClose of this tool refuses, and the body offers "Close anyway"
   instances(): string[]; // live instance ids, in creation order
-  opens(): number; // open() calls
   unregister(): void; // runs the registration's disposer
 }
 

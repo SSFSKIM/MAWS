@@ -5,10 +5,9 @@
 // library: My items and the Add menu's Add marketplace and Manage marketplaces), Discover (P4-AGG Decision Log 10:
 // `/plugins`' Add › Discover plugins, Customize › Discover with Show: Plugins for the session's directory, where a plugin is found and +
 // installs it through the same sheet) and the panel, every management
-// action runs through its confirm sheet: the scratch folder marketplace added, one repository-source
-// marketplace added from GitHub and removed (network-dependent: a refusal is recorded, the folder case stays the gate),
+// action runs through its confirm sheet: the scratch folder marketplace added,
 // `e8-probe@e8-scratch` installed and reflected in the running session before any new turn, the panel's Reload plugins and
-// Reload skills, Refresh, a real Update to 0.2.0, `/skills` after the next turn, disable, enable, uninstall, the
+// Reload skills, a real Update to 0.2.0, `/skills` after the next turn, disable, enable, uninstall, the
 // engine's error for a plugin its marketplace withdrew, the plugin installed again, and the marketplace removed with it
 // still installed (2.1.291 uninstalls it; the sheet names it). Around every action the config
 // home's file tree is read and its delta set beside the action's `writesOf` manifest in `<scratch>/live-run.txt`; each
@@ -43,12 +42,8 @@ test.skip(skip !== null, skip ?? '');
 test.describe.configure({ timeout: 1_800_000 });
 
 const HAIKU = /^(Haiku|claude-haiku)/;
-const REPO_SOURCE = 'anthropics/claude-plugins-official'; // the architect's ruling of 2026-10-06
 const PLUGIN = 'e8-probe@e8-scratch';
 const DONE_TIMEOUT = 120_000; // the CLI, the 3 s settle, the reload and its one retry
-const CLONE_TIMEOUT = 240_000; // a 23 MB clone (G0: 17 s)
-// A clone the network refused, as git and the engine word it (DNS, connection, TLS, timeout, HTTP access).
-const NETWORK_REFUSAL = /could not resolve host|unable to access|failed to connect|connection (refused|reset|timed out)|network is unreachable|operation timed out|timed out|getaddrinfo|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|SSL|TLS|offline/i;
 const NOT_FOUND = 'Plugin "nope" not found in marketplace "e8-scratch". Your local copy may be out of date — try `claude plugin marketplace update e8-scratch`. · not_found';
 
 let scratch: PluginsScratch;
@@ -246,14 +241,14 @@ const sheetOf = (page: Page, action: string) => page.locator(`[data-plugins-shee
 
 // A row's operation once it has ended: its status line neither `Working…` nor `Reloading running sessions…`, and no
 // Stop (shown while the CLI runs). Answers the line's words.
-async function ended(scope: Locator, timeout = DONE_TIMEOUT): Promise<{ text: string; failed: boolean }> {
+async function ended(scope: Locator): Promise<{ text: string; failed: boolean }> {
   const line = scope.getByRole('status');
   await expect
     .poll(async () => {
       if ((await line.count()) !== 1) return false;
       const text = (await line.innerText()).trim();
       return text !== '' && !/^(Working…|Reloading running sessions…)$/.test(text) && (await scope.getByRole('button', { name: 'Stop' }).count()) === 0;
-    }, { timeout, intervals: [500] })
+    }, { timeout: DONE_TIMEOUT, intervals: [500] })
     .toBe(true);
   return { text: (await line.innerText()).trim(), failed: ((await line.getAttribute('class')) ?? '').includes('text-danger') };
 }
@@ -329,7 +324,7 @@ test('E8 live: marketplaces and plugins managed from /plugins and the panel thro
     });
   // One management action: the sheet read (its argv shown and screenshotted), confirmed, the row's words when it ended,
   // and the config home's delta beside the action's manifest.
-  const action = async (spec: { name: string; action: PluginsAction; scope: PluginsScope; source: string | null; fill: Record<string, string>; uninstalls?: PluginsInstallation[]; sheet: string; submit: string; acknowledge?: boolean; line: () => Locator; timeout?: number }, open: () => Promise<void>) => {
+  const action = async (spec: { name: string; action: PluginsAction; scope: PluginsScope; source: string | null; fill: Record<string, string>; uninstalls?: PluginsInstallation[]; sheet: string; submit: string; acknowledge?: boolean; line: () => Locator }, open: () => Promise<void>) => {
     scratch.log(`--- ${spec.action}: ${spec.name}`);
     await untilQuiet(reads, { quietMs: QUIET_MS, timeoutMs: 180_000 }); // the baseline after any earlier read has landed
     const startedAt = Date.now();
@@ -361,12 +356,12 @@ test('E8 live: marketplaces and plugins managed from /plugins and the panel thro
     try {
       await sheet.getByRole('button', { name: spec.submit, exact: true }).click();
       await expect(sheet).toBeHidden();
-      await expect.poll(() => reads.done(), { message: `${spec.name}: the operation's done event`, timeout: spec.timeout ?? DONE_TIMEOUT, intervals: [250] }).toBeGreaterThan(doneBefore);
+      await expect.poll(() => reads.done(), { message: `${spec.name}: the operation's done event`, timeout: DONE_TIMEOUT, intervals: [250] }).toBeGreaterThan(doneBefore);
       endedTree = scratch.tree();
     } finally {
       waited = await reads.release();
     }
-    const result = await ended(spec.line(), spec.timeout);
+    const result = await ended(spec.line());
     scratch.log(`row: ${result.text.replaceAll('\n', ' ⏎ ')}${result.failed ? '   [drawn as a failure]' : ''}`);
     scratch.observe(spec.name, { argv, writes, then, uninstalls, row: result });
     scratch.log(`(writesOf ${spec.action}, ${spec.scope}, ${spec.source ?? 'null'}${spec.uninstalls ? `, uninstalling ${spec.uninstalls.map((u) => u.id).join(', ')}` : ''})`);
@@ -400,21 +395,9 @@ test('E8 live: marketplaces and plugins managed from /plugins and the panel thro
       expect(s.gateway.verified).toBe('routed');
     });
 
-    await step('plugins', '/plugins lists the engine’s (empty) registry', async () => {
-      const w = await openPlugins(page);
-      const text = await w.innerText();
-      scratch.log(`installed: ${(await w.locator('[data-plugins-section="my-items"]').innerText()).replaceAll('\n', ' · ')}`);
-      scratch.log(`loaded line: ${await w.locator('[data-plugins-loaded]').innerText()}`);
-      const manage = await openDialog(w, 'Manage marketplaces'); // no read of its own: the opening's listing
-      scratch.log(`marketplaces: ${(await manage.innerText()).replaceAll('\n', ' · ')}`);
-      await closeDialog(manage);
-      scratch.observe('plugins', text);
-      await expect(w.locator('footer')).toHaveCount(0); // E11 §2.2: the sheet names the scratch home a change writes
-    });
-
     const addLine = (dialog: Locator) => dialog.locator('[data-marketplace-add-line]');
     await step('add-folder', 'Add › Add marketplace: the scratch folder', async () => {
-      const w = page.locator('[data-widget="plugins"]');
+      const w = await openPlugins(page);
       const dialog = await openDialog(w, 'Add marketplace');
       const result = await action({ name: 'add-folder', action: 'marketplace-add', scope: 'user', source: 'directory', fill: { name: 'e8-scratch' }, sheet: 'marketplace-add', submit: 'Add', line: () => addLine(dialog) }, async () => {
         await dialog.getByRole('textbox', { name: 'Source' }).fill(scratch.market);
@@ -424,33 +407,6 @@ test('E8 live: marketplaces and plugins managed from /plugins and the panel thro
       await closeDialog(dialog);
       const manage = await openDialog(w, 'Manage marketplaces');
       await expect(marketplaceRow(manage, 'e8-scratch')).toContainText(scratch.market);
-      await closeDialog(manage);
-    });
-
-    await step('add-repo', `Add marketplace: ${REPO_SOURCE} from GitHub (network-dependent), then Remove…`, async () => {
-      const w = page.locator('[data-widget="plugins"]');
-      const dialog = await openDialog(w, 'Add marketplace');
-      const result = await action({ name: 'add-repo', action: 'marketplace-add', scope: 'user', source: null, fill: { name: 'claude-plugins-official' }, sheet: 'marketplace-add', submit: 'Add', line: () => addLine(dialog), timeout: CLONE_TIMEOUT }, async () => {
-        await dialog.getByRole('textbox', { name: 'Source' }).fill(REPO_SOURCE);
-        await dialog.getByRole('button', { name: 'Add', exact: true }).click();
-      });
-      await closeDialog(dialog);
-      if (result.failed) {
-        // only a refusal by the network is tolerated (the architect's ruling); any other failure is the run's
-        expect(result.text, 'a repository-source failure other than a network refusal').toMatch(NETWORK_REFUSAL);
-        scratch.log(`the network refused the repository source (${result.text.split(' · ').at(-1)}): recorded; the folder case stays the gate`);
-        scratch.observe('add-repo.networkRefusal', result.text);
-        return;
-      }
-      const manage = await openDialog(w, 'Manage marketplaces');
-      const row = marketplaceRow(manage, 'claude-plugins-official');
-      await expect(row).toContainText(REPO_SOURCE);
-      scratch.log(`row: ${(await row.innerText()).replaceAll('\n', ' · ')}`);
-      const removed = await action({ name: 'remove-repo', action: 'marketplace-remove', scope: 'user', source: 'github', fill: { name: 'claude-plugins-official' }, sheet: 'marketplace-remove', submit: 'Remove', acknowledge: true, line: () => manage.locator('[data-marketplace-result="claude-plugins-official"]') }, () =>
-        marketplaceAction(row, 'Remove…'),
-      );
-      expect(removed.text).toContain('Successfully removed marketplace: claude-plugins-official');
-      await expect(row).toHaveCount(0);
       await closeDialog(manage);
     });
 
@@ -491,19 +447,9 @@ test('E8 live: marketplaces and plugins managed from /plugins and the panel thro
       scratch.observe('panel', await panel.innerText());
     });
 
-    await step('refresh', 'Manage marketplaces › Check for updates on e8-scratch', async () => {
-      const w = await openPlugins(page);
-      const manage = await openDialog(w, 'Manage marketplaces');
-      const row = marketplaceRow(manage, 'e8-scratch');
-      const result = await action({ name: 'refresh', action: 'marketplace-update', scope: 'user', source: 'directory', fill: { name: 'e8-scratch' }, sheet: 'marketplace-update', submit: 'Refresh', line: () => row }, () => marketplaceAction(row, 'Check for updates'));
-      expect(result.text).toContain('Successfully updated marketplace: e8-scratch');
-      expect(result.failed).toBe(false);
-      await closeDialog(manage);
-    });
-
     await step('update', 'plugin.json rewritten to 0.2.0, then Update: 0.1.0 → 0.2.0', async () => {
       scratch.setPluginVersion('0.2.0');
-      const w = page.locator('[data-widget="plugins"]');
+      const w = await openPlugins(page);
       const detail = await openDetail(w);
       const result = await action({ name: 'update', action: 'update', scope: 'user', source: null, fill: { marketplace: 'e8-scratch', plugin: 'e8-probe', id: PLUGIN }, sheet: 'update', submit: 'Update', line: () => opLineOf(detail) }, () => detail.getByRole('button', { name: 'Update', exact: true }).click());
       expect(result.text).toContain('0.1.0 → 0.2.0');

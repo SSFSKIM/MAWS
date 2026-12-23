@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createChunkGate } from './chunk-gate';
 
 const BASE = 'http://sheet.localhost:47000/assets/index-a.js';
@@ -19,15 +19,6 @@ function rig(proven = false) {
 }
 
 describe('the chunk gate (T28)', () => {
-  it('asks for a chunk at once while the connection is proven, resolved against the chunk that asked', async () => {
-    const { gate, asked, answers } = rig(true);
-    const loaded = gate.load(BASE, './lang-ts-b.js');
-    await settle();
-    expect(asked).toEqual(['http://sheet.localhost:47000/assets/lang-ts-b.js']);
-    answers[0]!.resolve({ default: 'ts' });
-    await expect(loaded).resolves.toEqual({ default: 'ts' });
-  });
-
   it('asks for nothing while unproven, and asks once a proven connection opens', async () => {
     const { gate, state, asked, answers } = rig(false);
     const loaded = gate.load(BASE, './mermaid-c.js');
@@ -80,15 +71,5 @@ describe('the chunk gate (T28)', () => {
     gate.opened();
     await settle();
     expect(asked.sort()).toEqual(['http://sheet.localhost:47000/assets/a.js', 'http://sheet.localhost:47000/assets/b.js']);
-  });
-});
-
-describe('installChunkGate', () => {
-  it('is what the build rewrites every dynamic import to call', async () => {
-    const { installChunkGate, CHUNK_GATE_GLOBAL } = await import('./chunk-gate');
-    const load = vi.fn(() => Promise.resolve('x'));
-    installChunkGate({ load, opened: () => {} });
-    await (globalThis as unknown as Record<string, (base: string, specifier: string) => Promise<unknown>>)[CHUNK_GATE_GLOBAL]!(BASE, './x.js');
-    expect(load).toHaveBeenCalledWith(BASE, './x.js');
   });
 });

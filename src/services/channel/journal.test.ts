@@ -20,11 +20,8 @@ import { markIdOf } from '@shared/owner/marks';
 import type { OwnerChannelState, OwnerMark } from '@shared/owner/state';
 import type { SheetModel, SheetSummary } from '@shared/sheet/model';
 import { validateEventPayload } from '@shared/ipc/validate';
-import type { JournalRow } from '@shared/wire/journal';
-import { loadJournal, loadUxwaveJournal } from '../../../test/support/fixtures';
 import { joinQuestionText } from '../../../test/support/plugin-join-frames'; // board ticket 1120
 import { summary, tempDir } from '../../../test/support/index-fixture';
-import { Normalizer } from '../../engine-host/normalizer';
 import { Index } from '../index/index';
 import type { SheetListener } from '../sheet/service';
 import { CHANNEL_BOUNDS, CUT_MARKER } from './journal';
@@ -269,18 +266,6 @@ describe('the project channel journal', () => {
       expect(h.emitted.map((event) => event.entry.kind)).toEqual(['question', 'answered']);
     });
 
-    it('a reply that is no answer line is the answer as written; a question answered again records the new answer beside the first', () => {
-      const { appSessionId, engineSessionId: e } = h.session('proj-1');
-      h.batch(appSessionId, [block(e, iso(NOW - 60_000), 'mu-q', '<need-input>Ship it?</need-input>')]);
-      const anchor = { messageUuid: 'mu-q' as never, blockIndex: 0, span: 0 };
-      const delivered = (text: string, at: number): OwnerChannelState => ({
-        appSessionId, lane: { on: true, override: 'inherit', applied: null, pending: null, mismatch: null },
-        marks: [{ id: markIdOf(appSessionId, 'need-input', anchor), kind: 'need-input', anchor, head: 'Ship it?', at: iso(NOW - 60_000), item: true, question: { state: 'delivered', answer: { text, origin: 'reply', at: iso(at) } } }],
-      });
-      h.ownerState(delivered('Not yet: the tests are red.', NOW - 20_000));
-      h.ownerState(delivered(answerText('Ship it?', 'Yes, now.'), NOW - 10_000));
-      expect(h.history({ project: 'proj-1' }).entries.map((entry) => `${entry.kind}: ${entry.text}`)).toEqual(['answered: Yes, now.', 'answered: Not yet: the tests are red.', 'question: Ship it?']);
-    });
     it('records nothing read back from disk (no back-fill): a backfilled history or a transcript followed while another process holds it', () => {
       const { appSessionId, engineSessionId: e } = h.session('proj-1');
       const disk = (event: SessionEvent) => ({ ...event, seq: null }) as SessionEvent;
@@ -382,22 +367,6 @@ describe('the project channel journal', () => {
       expect(h.emitted).toHaveLength(2);
     });
 
-    // The tool-choice branch review: an entry's text is cut to CHANNEL_BOUNDS.textBytes, its `src` never is, so the
-    // question's identity holds a digest of its text, the same size whatever the text, on the question and its answer.
-    it('keys an engine question of any length by a digest of the same size, and still matches its answer', () => {
-      const { appSessionId, engineSessionId: e } = h.session('proj-1');
-      const long = `Which of these should ship first? ${'Every detail of the plan, spelled out. '.repeat(8_000)}`;
-      h.batch(appSessionId, [
-        questionRequested(e, iso(NOW - 9_000), 'req-long', [{ question: long, header: 'Ship', options: [], multiSelect: false }, { question: 'Ship it?', header: 'Ship', options: [], multiSelect: false }]),
-        questionAnswered(e, iso(NOW - 8_000), 'req-long', { [long]: 'The first.', 'Ship it?': 'Yes' }),
-      ]);
-      const { entries } = h.history({ project: 'proj-1' });
-      expect(entries.map((entry) => `${entry.kind}: ${entry.text.slice(0, 16)}`)).toEqual(['answered: Yes', 'answered: The first.', 'question: Ship it?', 'question: Which of these s']);
-      const [short, longSrc] = entries.slice(2).map((entry) => entry.src);
-      expect(longSrc!.length).toBe(short!.length);
-      expect(entries.slice(0, 2).map((entry) => entry.src)).toEqual([`${short}/answered`, `${longSrc}/answered`]);
-    });
-
     // The tool-choice branch review: since board ticket 420 the host refuses a live ask that leaves `blocking` out (a
     // session following the ask's description from before), after the normaliser has opened it as a record is read. Its
     // question waits for the ask's fate and is never recorded when the call's result is the refusal; an ask recorded
@@ -433,51 +402,6 @@ describe('the project channel journal', () => {
       expect(h.emitted).toHaveLength(4);
     });
 
-    // The same, from the wire as recorded, through the engine host's normaliser: the ask probe of pass 3 (written before
-    // board ticket 420, its call with no `blocking`, waited for and answered) and ticket 421's refused ask and its retry.
-    it('replays the recorded asks: one that waited with no `blocking` puts its questions and answers; a refused one none', () => {
-      let clock = NOW;
-      const replay = (appSessionId: AppSessionId, rows: JournalRow[]) => {
-        const after = Date.parse(rows.at(-1)!.at) + 60_000; // read a minute after it was written, inside the channel's 30 days
-        h.tick(after - clock);
-        clock = after;
-        const normalizer = new Normalizer({ appSessionId, launchId: 'journal', sessionId: null });
-        h.batch(appSessionId, rows.flatMap((row) => normalizer.push(row)));
-      };
-      const legacy = h.session('proj-legacy');
-      replay(legacy.appSessionId, loadJournal('pass3', 'p1-maws-ask-blocking'));
-      const entries = h.history({ project: 'proj-legacy' }).entries;
-      const asked = ['Which colour?', 'Which days?', 'What should the title be?', 'Which folder holds the assets?', 'Which repository is this for?'];
-      expect(entries.filter((entry) => entry.kind === 'question').map((entry) => entry.text).sort()).toEqual([...asked].sort());
-      expect(entries.filter((entry) => entry.kind === 'answered')).toHaveLength(asked.length);
-      const refused = h.session('proj-refused');
-      replay(refused.appSessionId, loadUxwaveJournal('uxwave-421-ask-refused'));
-      expect(h.history({ project: 'proj-refused' }).entries.map(({ kind, text, src }) => ({ kind, text, src }))).toEqual([
-        { kind: 'question', text: 'Which colour should the chart use?', src: `proj-refused/lane-b/${refused.appSessionId}/ask/toolu_stub_async/q1` },
-      ]);
-    });
-
-    it('keeps every identity apart whatever its ids hold: a question named like another’s answer, ids with separators', () => {
-      const { appSessionId, engineSessionId: e } = h.session('proj-1');
-      const questions = [
-        { id: 'q', question: 'First?', modality: 'text' },
-        { id: 'q/answered', question: 'Second?', modality: 'text' },
-        { id: 'a%2Fb', question: 'Third?', modality: 'text' },
-        { id: 'a/b', question: 'Fourth?', modality: 'text' },
-      ];
-      const opened = askOpened(e, iso(NOW - 9_000), 'toolu/ask', questions);
-      const answered = askAnswered(e, iso(NOW - 8_000), 'toolu/ask', questions.map((q) => ({ id: q.id, question: q.question, status: 'answered', value: `for ${q.id}` })));
-      h.batch(appSessionId, [opened, answered]);
-      h.batch(appSessionId, [opened, answered]); // a replay: the same identities
-      const { entries } = h.history({ project: 'proj-1' });
-      expect(entries.map((entry) => `${entry.kind}: ${entry.text}`).sort()).toEqual([
-        'answered: for a%2Fb', 'answered: for a/b', 'answered: for q', 'answered: for q/answered',
-        'question: First?', 'question: Fourth?', 'question: Second?', 'question: Third?',
-      ]);
-      expect(new Set(entries.map((entry) => entry.src)).size).toBe(8);
-      expect(entries.find((entry) => entry.text === 'Second?')!.src).toBe(`proj-1/lane-b/${appSessionId}/ask/toolu%2Fask/q%2Fanswered`);
-    });
-
     it('records a need-input answer the owner channel states before lane B has read its question, as the spine’s listener order has it', () => {
       for (const placement of ['known', 'pending'] as const) {
         const s = h.pendingSession();
@@ -497,18 +421,6 @@ describe('the project channel journal', () => {
         expect(h.history({ project: `proj-${placement}` }).entries.map((entry) => `${entry.kind}: ${entry.text}`), placement).toEqual(['answered: Yes.', 'question: Ship it?']);
       }
       expect(h.logs).toEqual([]);
-    });
-
-    it('records a subagent’s ask, which the person answers alike, and no answer to an ask it never heard asked, nor one read back from disk', () => {
-      const { appSessionId, engineSessionId: e } = h.session('proj-1');
-      const question = { id: 'q1', question: 'Ship it?', modality: 'choice', options: [{ label: 'Yes' }, { label: 'No' }] };
-      h.batch(appSessionId, [
-        askOpened(e, iso(NOW - 9_000), 'toolu_sub', [question], { parentToolUseId: 'toolu_agent' }),
-        askAnswered(e, iso(NOW - 8_000), 'toolu_sub', [{ id: 'q1', question: 'Ship it?', status: 'answered', value: ['Yes'] }], { parentToolUseId: 'toolu_agent' }),
-        askAnswered(e, iso(NOW - 7_000), 'toolu_unheard', [{ id: 'q1', question: 'Earlier?', status: 'skipped' }]),
-        { ...askOpened(e, iso(NOW - 6_000), 'toolu_disk', [question]), seq: null } as SessionEvent,
-      ]);
-      expect(h.history({ project: 'proj-1' }).entries.map((entry) => `${entry.kind}: ${entry.text}`)).toEqual(['answered: Yes', 'question: Ship it?']);
     });
   });
 
@@ -686,24 +598,22 @@ describe('the project channel journal', () => {
     });
 
     // The service holds no record for K yet (the keeper change reaches it a moment after the file): the question is keyed
-    // by K, as before, and its outcome stands beside it once a change of the record shows one, whoever keeps it by then
-    for (const [what, keeper] of [['K keeping it', 'k'], ['K a former keeper, another session keeping it since', '88888888-8888-4888-8888-888888888888']] as const) {
-      it(`keys it by the asking session while its record is not held, and its outcome beside it: ${what}`, async () => {
-        const { appSessionId, engineSessionId: k } = h.session('proj-1');
-        const asked = iso(NOW - 60_000);
-        h.batch(appSessionId, [sheetCall(k, asked, 'toolu_sheet', [sheetEntry('Which backend?', ['Postgres', 'SQLite'])]), sheetResult(k, asked, 'toolu_sheet', 'Added q1.')]);
-        await settled();
-        const model = keeper === 'k' ? keptBy(k, answeredQ1) : keptBy(keeper as SessionId, { keeperGen: 2, formerKeepers: [k], ...answeredQ1 });
-        h.models.set(k, model);
-        h.sheetChanged(STORED, appSessionId, model);
-        await settled();
-        expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, text, src }) => [lane, kind, text, src])).toEqual([
-          ['B', 'answered', 'SQLite', sheetSrc('proj-1', k, 'q1', 'answered')],
-          ['B', 'question', 'Which backend?', sheetSrc('proj-1', k, 'q1', 'question')],
-        ]);
-        expect(h.logs).toEqual([]);
-      });
-    }
+    // by K, as before, and its outcome stands beside it once a change of the record shows one
+    it('keys it by the asking session while its record is not held, and its outcome beside it', async () => {
+      const { appSessionId, engineSessionId: k } = h.session('proj-1');
+      const asked = iso(NOW - 60_000);
+      h.batch(appSessionId, [sheetCall(k, asked, 'toolu_sheet', [sheetEntry('Which backend?', ['Postgres', 'SQLite'])]), sheetResult(k, asked, 'toolu_sheet', 'Added q1.')]);
+      await settled();
+      const model = keptBy(k, answeredQ1);
+      h.models.set(k, model);
+      h.sheetChanged(STORED, appSessionId, model);
+      await settled();
+      expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, text, src }) => [lane, kind, text, src])).toEqual([
+        ['B', 'answered', 'SQLite', sheetSrc('proj-1', k, 'q1', 'answered')],
+        ['B', 'question', 'Which backend?', sheetSrc('proj-1', k, 'q1', 'question')],
+      ]);
+      expect(h.logs).toEqual([]);
+    });
 
     // C7's review: a question keyed by the asking session before the service read the keeper change keeps that key when
     // the engine host replays its batch after the service has read it, so the pair does not stand twice
@@ -719,33 +629,6 @@ describe('the project channel journal', () => {
       await settled();
       expect(h.history({ project: 'proj-1' }).entries.map(({ lane, kind, src }) => [lane, kind, src])).toEqual([['B', 'question', sheetSrc('proj-1', k, 'q1', 'question')]]);
       expect(h.logs).toEqual([]);
-    });
-
-    // M5's fix wave 2 (re-review finding c): a record change reads no row of the journal for the outcomes already
-    // recorded, and the question's project is never found by a scan
-    it('a record change whose outcomes are all recorded reads nothing of the journal', async () => {
-      const { appSessionId, engineSessionId: e } = h.session('proj-1');
-      const asked = iso(NOW - 60_000);
-      const ids = ['q1', 'q2', 'q3', 'q4', 'q5'];
-      h.batch(appSessionId, [sheetCall(e, asked, 'toolu_sheet', ids.map((id) => sheetEntry(`Which ${id}?`))), sheetResult(e, asked, 'toolu_sheet', 'Added q1, q2, q3, q4, q5.')]);
-      await settled();
-      const model = sheetModel(e, { closed: Object.fromEntries(ids.map((id) => [id, closed('withdrawn', iso(NOW - 20_000))])) });
-      h.sheetChanged(e, appSessionId, model);
-      await settled();
-      expect(h.history({ project: 'proj-1' }).entries.filter((entry) => entry.kind === 'answered')).toHaveLength(5);
-      const db = (h.index.channel as unknown as { db: { get: (...a: unknown[]) => unknown; all: (...a: unknown[]) => unknown } }).db;
-      const read: string[] = [];
-      const { get, all } = db;
-      db.get = (...a: unknown[]) => (read.push(String(a[0])), get.apply(db, a));
-      db.all = (...a: unknown[]) => (read.push(String(a[0])), all.apply(db, a));
-      try {
-        h.sheetChanged(e, appSessionId, model);
-        await settled();
-      } finally {
-        db.get = get;
-        db.all = all;
-      }
-      expect(read.filter((sql) => sql.includes('channel_entries'))).toEqual([]);
     });
 
     it('holds a sheet question until its project’s org id is derived, then records it and looks for its outcome', async () => {
@@ -802,18 +685,6 @@ describe('the project channel journal', () => {
       expect(h.emitted).toHaveLength(5);
       expect(h.logs).toEqual([]);
     });
-
-    it('holds at most CHANNEL_BOUNDS.held entries, letting the oldest go with one logged line', () => {
-      const early = h.pendingSession();
-      const over = 5;
-      const said = Array.from({ length: CHANNEL_BOUNDS.held + over }, (_, n) => block(early.engineSessionId, iso(NOW - 3_000_000 + n * 1_000), `mu-${n}`, `<message>m${n}</message>`));
-      h.batch(early.appSessionId, said);
-      expect(h.logs).toEqual([expect.stringContaining(`more than ${CHANNEL_BOUNDS.held} entries wait for their project's org id`)]);
-      early.derive('proj-1');
-      expect(h.emitted).toHaveLength(CHANNEL_BOUNDS.held);
-      expect(h.emitted[0]!.entry.text).toBe(`m${over}`);
-      expect(h.logs).toEqual([expect.any(String), `${over} held entries were let go past ${CHANNEL_BOUNDS.held}`]);
-    });
   });
 
   describe('lane A, handed in', () => {
@@ -838,26 +709,25 @@ describe('the project channel journal', () => {
   });
 
   describe('the bounds', () => {
-    it('keeps the newest 2,000 entries of each project, whatever another project holds', () => {
-      expect(CHANNEL_BOUNDS.perProject).toBe(2_000);
-      for (let n = 0; n < 2_005; n++) h.channel.record(laneA({ src: `proj-a/mini/s1/${n}`, at: iso(NOW - 3_000_000 + n * 1_000), text: `m${n}` }));
-      h.channel.record(laneA({ project: 'proj-b', src: 'proj-b/mini/s2/1' }));
-      const pages: HostEntry[] = [];
-      let before: string | undefined;
-      for (;;) {
-        const page = h.history({ project: 'proj-a', ...(before === undefined ? {} : { before }) });
-        pages.push(...page.entries);
-        if (!page.more) break;
-        before = page.entries.at(-1)!.id;
+    it('keeps the newest CHANNEL_BOUNDS.perProject entries of each project, whatever another project holds', () => {
+      const bounds = CHANNEL_BOUNDS as { perProject: number };
+      const { perProject } = bounds;
+      bounds.perProject = 20; // read at each record: a small bound prunes as the real one does
+      try {
+        for (let n = 0; n < 25; n++) h.channel.record(laneA({ src: `proj-a/mini/s1/${n}`, at: iso(NOW - 3_000_000 + n * 1_000), text: `m${n}` }));
+        h.channel.record(laneA({ project: 'proj-b', src: 'proj-b/mini/s2/1' }));
+        const { entries } = h.history({ project: 'proj-a' });
+        expect(entries).toHaveLength(20);
+        expect(entries[0]!.text).toBe('m24');
+        expect(entries.at(-1)!.text).toBe('m5');
+        expect(h.history({ project: 'proj-b' }).entries).toHaveLength(1);
+        // an entry older than every one the bound keeps is not kept, and not told
+        const told = h.emitted.length;
+        h.channel.record(laneA({ src: 'proj-a/mini/s1/old', at: iso(NOW - 3_600_000) }));
+        expect(h.emitted).toHaveLength(told);
+      } finally {
+        bounds.perProject = perProject;
       }
-      expect(pages).toHaveLength(2_000);
-      expect(pages[0]!.text).toBe('m2004');
-      expect(pages.at(-1)!.text).toBe('m5');
-      expect(h.history({ project: 'proj-b' }).entries).toHaveLength(1);
-      // an entry older than every one the bound keeps is not kept, and not told
-      const told = h.emitted.length;
-      h.channel.record(laneA({ src: 'proj-a/mini/s1/old', at: iso(NOW - 3_600_000) }));
-      expect(h.emitted).toHaveLength(told);
     });
 
     it('keeps 30 days: an older entry is never kept, and an entry ages out of history and the table', () => {

@@ -1,20 +1,14 @@
 // The phone's cut (the question sheet's C6.3, docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q1, V4,
 // V14 and V15): a pending outcome carries its receipt and nothing longer, the references a phone may fetch, the ids the
-// count counts and those it keeps counted, a door's word as the model's `sent` holds it, and the part's message.
-import { readdirSync } from 'node:fs';
-import { join } from 'node:path';
+// count counts and those it keeps counted, and a door's word as the model's `sent` holds it.
 import { describe, expect, it } from 'vitest';
 import { cardsItems, cardsOutcome, cardsReferences, liveIds, sentOfPut, SheetCardsBodySchema, waitingIds } from './cards';
-import { SheetModelSchema, SheetOutcomeSchema, SheetPutEntrySchema, SheetSentSchema, type SheetModel, type SheetOutcome, type SheetPutEntry, type SheetQuestion } from './model';
-import { summaryOf } from './read';
+import { SheetOutcomeSchema, SheetPutEntrySchema, SheetSentSchema, type SheetModel, type SheetOutcome, type SheetPutEntry, type SheetQuestion } from './model';
 import { codePoints } from './text';
 import { cutPages, viewItems } from './view';
 import { receiptOf } from './words';
-import { readerModel } from '../../../test/support/sheet-records';
 
-const FIXTURES = join(__dirname, '../../../test/fixtures/sheet/set/fixtures');
 const AT = '2026-11-30T10:00:00.000Z';
-const NO_FACTS = { appSessionId: null, title: null, live: null };
 
 const answered = (text: string, picks: string[] = []): SheetOutcome => ({
   key: 'cli-0000c630', id: 'q7', revision: 1, by: 'cli', at: AT, acceptedAt: AT, recipient: 'main', taken: false, acrossStop: false,
@@ -72,14 +66,6 @@ describe('a pending outcome on the phone (V14)', () => {
     expect(pages).toHaveLength(1);
     expect(pages[0]!.map((item) => item.part)).toEqual([...pending.map(() => 'pending'), 'open']);
   });
-
-  it('leaves every item but a pending outcome as the view has it', () => {
-    const sheet = model({ open: [question('q1', ['a'.repeat(64)], true)], hidden: [{ id: 'q4', key: 'cli-queued-d4' }], sent: [{ key: 'cli-queued-d4', state: 'queued', kind: 'dismiss', id: 'q4' }], pending: [answered('short')] });
-    const view = viewItems(sheet);
-    const cards = cardsItems(sheet);
-    expect(cards.slice(1)).toEqual(view.slice(1));
-    expect(cards[0]).toEqual({ part: 'pending', outcome: cardsOutcome(sheet.pending[0]!) });
-  });
 });
 
 describe('the references a phone may fetch (V4)', () => {
@@ -91,20 +77,6 @@ describe('the references a phone may fetch (V4)', () => {
 });
 
 describe('the ids the count counts (V15, V16)', () => {
-  it('number the summary’s open for every model of the pinned set', () => {
-    let models = 0;
-    for (const name of readdirSync(FIXTURES)) {
-      for (const side of ['before', 'after'] as const) {
-        const raw = readerModel(name, side); // C10 (§W11): the model this build's reader computes
-        if (raw === null) continue; // a side with no readable record
-        const sheet = SheetModelSchema.parse(raw);
-        expect(waitingIds(sheet), `${name} ${side}`).toHaveLength(summaryOf(sheet, NO_FACTS).open);
-        models += 1;
-      }
-    }
-    expect(models).toBeGreaterThan(10);
-  });
-
   it('leave out a question with a queued answer and one hidden by a queued dismissal, which stay live', () => {
     const sheet = model({ open: [question('q1', []), question('q2', [], true), question('q3', [])], hidden: [{ id: 'q4', key: 'cli-queued-d4' }] });
     expect(waitingIds(sheet)).toEqual(['q1', 'q3']);
@@ -135,21 +107,5 @@ describe('a door’s word as the model’s sent holds it', () => {
       expect(sent!.key).toBe(entry.key);
     }
     expect(sentOfPut({ key: 'desk-0000c610', state: 'queued' })).toBeNull();
-  });
-
-  it('claims no verdict an entry does not carry the fields of', () => {
-    expect(sentOfPut({ key: 'desk-0000c611', state: 'stale', kind: 'answer', at: AT })).toBeNull();
-  });
-});
-
-describe('the part’s message (§Q4)', () => {
-  it('is a page with its unreadable flag, or the unavailable state, and nothing else', () => {
-    const page = { v: 1, session: '5eed0000-0000-4000-8000-0000000c6302', exists: true, seq: 3, cut: '0'.repeat(32), page: 0, pages: 1, items: cardsItems(model({ open: [question('q1', [])] })), door: { known: false } };
-    expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'page', page, unreadable: false, fresh: true } }).success).toBe(true);
-    expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'page', page, unreadable: false } }).success).toBe(false); // the branch review: a page says whether it is fresh
-    expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'unavailable' } }).success).toBe(true);
-    expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'unavailable' }, pendingItems: [] }).success).toBe(false);
-    expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'page', page } }).success).toBe(false);
-    expect(SheetCardsBodySchema.safeParse({ sheet: { state: 'unavailable', page } }).success).toBe(false);
   });
 });

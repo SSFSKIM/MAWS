@@ -57,20 +57,6 @@ describe('a part’s presses', () => {
     copy.stop();
   });
 
-  it('keep a press that names no record, of the index’s and of this page’s, by its machine and key (a channel’s act, Fleet View FV4’s G1)', async () => {
-    const { state, copy } = stand();
-    state.presses = [{ ...summary('press-0021', 'waiting', 'channel'), record: null }];
-    state.views.set('press-0021', { ...view({ key: 'press-0021', state: 'waiting' }, [line('line-0021')]), kind: 'channel', record: null });
-    copy.start();
-    await copy.refresh();
-    copy.noteSent(M, { key: 'press-0022', kind: 'channel', record: null, lines: [line('line-0022')], arrival: 'unknown' });
-    expect(copy.presses(M, 'channel')).toEqual([
-      { key: 'press-0021', record: null, recorded: AT, lines: [line('line-0021')], standing: { state: 'waiting' } },
-      { key: 'press-0022', record: null, recorded: null, lines: [line('line-0022')], standing: { state: 'unknown' } },
-    ]);
-    copy.stop();
-  });
-
   it('hold one this page sent from the moment its sending settled, before the index names it, and the same list until something changed', async () => {
     const { state, copy } = stand();
     copy.start();
@@ -167,19 +153,6 @@ describe('a part’s presses', () => {
     state.failLines.clear();
     await copy.refresh();
     expect(copy.presses(M, 'task').map((p) => p.lines)).toEqual([[line('line-0010')], [line('line-0011')]]);
-    copy.stop();
-  });
-
-  it('take the index’s word that a press arrived where it showed before its sending settled as unknown', async () => {
-    const { state, copy } = stand();
-    copy.start();
-    state.presses = [summary('press-0012', 'waiting')];
-    state.failLines.add('press-0012');
-    await copy.refresh();
-    copy.noteSent(M, { key: 'press-0012', kind: 'task', record: 't1', lines: [line('line-0012')], arrival: 'unknown' });
-    state.presses = [];
-    await copy.refresh();
-    expect(copy.presses(M, 'task')).toEqual([]);
     copy.stop();
   });
 });

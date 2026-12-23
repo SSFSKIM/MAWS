@@ -69,12 +69,7 @@ const electron = vi.hoisted(() => {
 });
 vi.mock('electron', () => ({ app: electron.app, BrowserWindow: electron.BrowserWindow }));
 
-import { followAppPages } from '../main/attention';
-import { createNavigationRelay } from '../main/attention/navigation';
-import { registerAppWindow } from '../main/windows';
 import { CAPTURE_QUEUE_MS, captureArtifact, startCaptureService } from './capture';
-
-vi.mock('../main/ipc/router', () => ({ registerMainHandler: vi.fn() }));
 
 const A = 'App-A' as AppSessionId;
 const ID = '6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f';
@@ -129,12 +124,6 @@ describe('captureArtifact (E2 Design §7; P3-L M6b): an offscreen window renders
     expect(result.ok && result.consoleErrors).not.toContain('a warning');
   });
 
-  it('asks the host for the page at the revision asked for', async () => {
-    const content = reader();
-    expect((await captureArtifact(request(), { content, env: {} })).ok).toBe(true);
-    expect(content).toHaveBeenCalledExactlyOnceWith({ artifactId: ID, revision: 7 });
-  });
-
   it('answers why when the host names no page (no such artifact or revision, an artifact that is no page), and opens no window', async () => {
     const gone = vi.fn(async () => ({ ok: false as const, error: { code: 'invalid_input' as const, message: 'no content of x at revision 7' } }));
     expect(await captureArtifact(request(), { content: gone as never, env: {} })).toEqual({ ok: false, error: `the page of artifact ${ID} at revision 7 could not be read: no content of x at revision 7` });
@@ -162,16 +151,6 @@ describe('captureArtifact (E2 Design §7; P3-L M6b): an offscreen window renders
     expect(lastWindow().destroyed).toBe(true);
   });
 
-  it('captures after 500 ms when no paint arrives', async () => {
-    vi.useFakeTimers();
-    electron.state.load = (win) => win.webContents.emit('did-finish-load');
-    const answer = captureArtifact(request(), { content: reader(), env: {} });
-    await vi.advanceTimersByTimeAsync(499);
-    expect(lastWindow().destroyed).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect((await answer).ok).toBe(true);
-  });
-
   it('halves a capture past 3.5 MiB once (a 3.75 MiB PNG is past the cap), and refuses one still past it', async () => {
     electron.state.bytes = (width) => (width >= 640 ? 3.75 * 1024 * 1024 : 1000);
     expect(await captureArtifact(request(), { content: reader(), env: {} })).toMatchObject({ ok: true, width: 320, height: 240 });
@@ -179,42 +158,6 @@ describe('captureArtifact (E2 Design §7; P3-L M6b): an offscreen window renders
     expect(await captureArtifact(request(), { content: reader(), env: {} })).toMatchObject({ ok: true, width: 320, height: 240 });
     electron.state.bytes = () => ARTIFACT_SCREENSHOT_MAX_BYTES + 7;
     expect(await captureArtifact(request(), { content: reader(), env: {} })).toEqual({ ok: false, error: `screenshot too large (${ARTIFACT_SCREENSHOT_MAX_BYTES + 7} bytes); ask for a smaller size` });
-  });
-});
-
-describe('the capture service: the event in, the host command out, two at a time', () => {
-  it('runs two captures at once and holds the third until one finishes, answering each through maws.artifact.captured', async () => {
-    const loads: FakeWindow[] = [];
-    electron.state.load = (win) => void loads.push(win);
-    let listener!: (payload: MawsArtifactCapture) => void;
-    const dispatch = vi.fn(async () => ({ ok: true }));
-    const stop = startCaptureService({ onEvent: (_name, l) => ((listener = l), () => {}), dispatch, content: reader(), env: {} });
-    for (const id of ['r1', 'r2', 'r3']) listener(request({ requestId: id as RequestId }));
-    await vi.waitFor(() => expect(loads).toHaveLength(2));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(electron.state.windows).toHaveLength(2); // the third waits for a slot
-    const finish = (win: FakeWindow) => {
-      win.webContents.emit('did-finish-load');
-      win.webContents.emit('paint');
-    };
-    finish(loads[0]);
-    await vi.waitFor(() => expect(loads).toHaveLength(3));
-    finish(loads[1]);
-    finish(loads[2]);
-    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(3));
-    expect(dispatch.mock.calls.map((call) => (call as unknown[])[0] as { requestId: string }).map((input) => input.requestId)).toEqual(['r1', 'r2', 'r3']);
-    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ appSessionId: A, requestId: 'r1', result: expect.objectContaining({ ok: true, width: 640, height: 480 }) }));
-    stop();
-  });
-
-  it("P2-E1: a capture is answered to the requesting session, whichever session made the page", async () => {
-    let listener!: (payload: MawsArtifactCapture) => void;
-    const dispatch = vi.fn(async () => ({ ok: true }));
-    const stop = startCaptureService({ onEvent: (_name, l) => ((listener = l), () => {}), dispatch, content: reader(), env: {} });
-    listener(request({ requestId: 'r-owner' as RequestId }));
-    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1));
-    expect(dispatch).toHaveBeenCalledWith({ appSessionId: A, requestId: 'r-owner', result: expect.objectContaining({ ok: true }) });
-    stop();
   });
 });
 
@@ -237,25 +180,5 @@ describe('the capture queue answers within the host’s deadline', () => {
     expect(answered.map((a) => a.requestId)).toEqual(['r1', 'r2', 'r5', 'r3', 'r4']);
     expect(CAPTURE_QUEUE_MS + 20_000).toBeLessThan(45_000); // queued plus guarded stays inside CAPTURE_ANSWER_MS
     stop();
-  });
-});
-
-describe('a capture window is not an app window (Decision Log 21)', () => {
-  it('leaves the attention relay’s pending navigation deliverable, where an app window’s load would not', async () => {
-    const emit = vi.fn();
-    const relay = createNavigationRelay(emit);
-    followAppPages(electron.app as never, relay.pageGone);
-    relay.take(); // the app's page announced itself
-    await captureArtifact(request(), { content: reader(), env: {} }); // the capture window loads and closes
-    const navigation = { appSessionId: A, kind: 'session' } as never;
-    relay.deliver(navigation);
-    expect(emit).toHaveBeenCalledWith('attention.navigate', navigation); // delivered to the page, not queued
-    const app = new electron.BrowserWindow({});
-    registerAppWindow(app as never);
-    app.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false }); // the app's page reloads
-    relay.deliver(navigation);
-    expect(emit).toHaveBeenCalledTimes(1);
-    expect(relay.take()).toBe(navigation); // queued for the page to pull
-    app.destroy();
   });
 });

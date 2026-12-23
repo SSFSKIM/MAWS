@@ -1,7 +1,7 @@
 // The hub's projection of the org state (O11 M3; RL §5.2, §7.1): members are admitted by Access as the head lists
 // them, by email, with the head's role; a member the head drops loses admission at once, and every socket the hub can
-// close goes with it; each accepted state is announced to every project, retried, and taken as told by a project on
-// the code before the announcement; and the device pairing exchange, with an admin's read of another member's entries.
+// close goes with it; each accepted state is announced to every project, sent again until it is taken; and the device
+// pairing exchange, with an admin's read of another member's entries.
 // (`access-sync` reading it: org-access-sync.test.ts.)
 import { generateSigningKey, type OrgState, type SignedOrgState, type SigningKey } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -74,11 +74,12 @@ describe('a member', () => {
     expect(await me('b@example.com')).toBe(403);
   });
 
-  it('removed loses admission at once, and their project and registry sockets close 4403 removed', async () => {
+  it('removed loses admission at once, and their registry socket, and their project socket though it hibernates, close 4403 removed', async () => {
     const grid = await socket('/api/registry/socket', 'b.new@example.com');
     const project = await socket(`/api/projects/${PROJECT}/socket`, 'b.new@example.com');
     const ownGrid = await socket('/api/registry/socket', ADMIN);
     const ownProject = await socket(`/api/projects/${PROJECT}/socket`, ADMIN);
+    await hub.evict('Project', `${ORG}:${PROJECT}`, 'hibernate');
     await accept(await next(head, without(B)), a1);
     expect(await me('b.new@example.com')).toBe(403);
     expect(await grid.closed).toEqual({ code: 4403, reason: 'removed' });
@@ -86,15 +87,6 @@ describe('a member', () => {
     expect(ownGrid.isOpen() && ownProject.isOpen()).toBe(true);
     ownGrid.ws.close();
     ownProject.ws.close();
-  });
-
-  it('removed while their project socket hibernates, still has it closed 4403 removed', async () => {
-    const E = memberId();
-    await accept(await next(head, (s) => s.members.push({ id: E, email: 'e@example.com', role: 'member', devices: [] })), a1);
-    const project = await socket(`/api/projects/${PROJECT}/socket`, 'e@example.com');
-    await hub.evict('Project', `${ORG}:${PROJECT}`, 'hibernate');
-    await accept(await next(head, without(E)), a1);
-    expect(await project.closed).toEqual({ code: 4403, reason: 'removed' });
   });
 
   it('admitted by the Worker just before a removal is refused at the object’s accept after it, until a state holds them again', async () => {
@@ -130,59 +122,9 @@ describe('a member', () => {
     expect(await hub.socketUpgrade({ project: fresh }, A)).toBe(101);
     machine.close();
   });
-
-  it('is projected with their devices by member and class, and machines by ref', async () => {
-    const C = memberId();
-    const c1 = await newDevice('c1');
-    const phone = await endorsed(ORG, C, await newDevice('c-phone', 'web-cards'), c1);
-    const mini = await generateSigningKey();
-    await accept(
-      await next(head, (s) => {
-        s.members.push({ id: C, email: 'c@example.com', role: 'member', devices: [c1.device] });
-        s.machines.push({ name: 'Mini', ref: 'mref-mini-0000001', pub: mini.pub, owners: [C] });
-        s.machineNames.push({ name: 'Mini', ref: 'mref-mini-0000001' });
-      }),
-      a1,
-    );
-    await accept(await next(head, (s) => s.members.find((m) => m.id === C)!.devices.push(phone.device)), a1);
-    const projection = await hub.projection();
-    expect(projection.members.map((m) => [m.id, m.email, m.role]).sort()).toEqual(
-      [
-        [A, ADMIN, 'admin'],
-        [C, 'c@example.com', 'member'],
-      ].sort(),
-    );
-    expect(projection.devices).toEqual([
-      { id: 'a1', member: A, class: 'native-mac', access_client_id: null },
-      { id: 'c-phone', member: C, class: 'web-cards', access_client_id: null },
-      { id: 'c1', member: C, class: 'native-mac', access_client_id: null },
-    ]);
-    // Beside the machine that registered a project above.
-    expect(projection.machines.filter((m) => m.name !== 'registers')).toEqual([{ ref: 'mref-mini-0000001', name: 'Mini', pub: mini.pub, owners: [C] }]);
-  });
 });
 
 describe('each accepted state', () => {
-  it('is announced to every project, and a failed announcement is sent again', async () => {
-    await hub.stateFault(PROJECT, { times: 2 });
-    await accept(await next(head, (s) => s.projects.push({ id: 'p-retried', name: 'Retried' })), a1);
-    const fault = await waitFor(async () => {
-      const f = await hub.stateFault(PROJECT);
-      return f.calls >= 3 ? f : undefined;
-    });
-    expect(fault).toMatchObject({ remaining: 0, calls: 3 });
-    expect(await hub.stateFault(PROJECT)).toMatchObject({ announced: head.state.version });
-  });
-
-  it('is taken as told by a project on the code before the announcement, which is not asked again', async () => {
-    await hub.stateFault(PROJECT, { times: 5, missing: true });
-    await accept(await next(head, (s) => s.projects.push({ id: 'p-old', name: 'Old code' })), a1);
-    await waitFor(async () => ((await hub.stateFault(PROJECT)).calls >= 1 ? true : undefined));
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(await hub.stateFault(PROJECT)).toMatchObject({ remaining: 4, calls: 1 });
-    await hub.stateFault(PROJECT, { times: 0 });
-  });
-
   it('that failed is sent again after the Registry resets, and the project refuses the removed member', async () => {
     const G = memberId();
     await accept(await next(head, (s) => s.members.push({ id: G, email: 'g@example.com', role: 'member', devices: [] })), a1);

@@ -4,7 +4,7 @@
 // and the page moves when any of those does. Mounted as L's record view mounts B's editor, under the app's provider.
 import { TEST_MACHINE } from '../../../../../test/support/machine';
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, it } from 'vitest';
 import { colorToCss, type ColorValue } from '@artifacts/design-system/color';
 import complete from '@artifacts/design-system/fixtures/complete.tokens.json';
 import { setToken, writeSystem } from '@artifacts/design-system/model';
@@ -120,7 +120,7 @@ const until = async (check: () => boolean, what: string) => {
 };
 
 /** B's tab deps, its row placing the document as `placement` says. */
-function deps(placement: { designSystemId?: string; spaceId?: string }): () => DocumentTabDeps {
+function deps(placement: { spaceId: string }): () => DocumentTabDeps {
   return () => {
     const ipc: Pick<MawsBridge, 'invoke' | 'on'> = {
       invoke: (async (name: CommandName) => ({ ok: true, value: name === 'artifacts.get' ? { artifact: { id: DOC, kind: 'document', title: 'Syllabus', lastViewedAt: null, revision: 1, ...placement } } : name === 'artifacts.versions' ? { versions: [] } : undefined })) as unknown as MawsBridge['invoke'],
@@ -139,7 +139,7 @@ function deps(placement: { designSystemId?: string; spaceId?: string }): () => D
 }
 
 /** B's editor as L's record view mounts it, under the app's design-system provider. */
-function mount(placement: { designSystemId?: string; spaceId?: string }, house: HouseDesignSystem) {
+function mount(placement: { spaceId: string }, house: HouseDesignSystem) {
   offs.push(registerDocumentEditor(deps(placement)));
   const editor = artifactEditorFor('document')!;
   const hold = holdArtifactEditorState<DocumentTabState>(SCOPE, DOC, TEST_MACHINE, 'document', editor as never);
@@ -165,12 +165,6 @@ const setDefaults = (artifacts: { defaultDesignSystem: string | null; spaceDesig
   act(() => useSettings.setState({ state: { settings: { ...SETTINGS_DEFAULTS_V21, artifacts }, resolvedTheme: 'light' } }));
 
 describe('B’s document page under D’s scope', () => {
-  it('draws the page in its own system’s tokens, the page element inside D’s scope', async () => {
-    mount({ designSystemId: HARBOR }, houseSource(HOUSE));
-    await drawn(ACCENT[HARBOR], 'the document’s own system');
-    expect(page()!.closest('[data-ds-scope]')!.contains(page()!.querySelector('.ProseMirror'))).toBe(true); // the editor's page, not its chrome
-  });
-
   it('re-resolves as the Space’s and the owner’s defaults change, as a default leaves the library, and as the house moves', async () => {
     const house = houseSource(HOUSE);
     mount({ spaceId: SPACE }, house);

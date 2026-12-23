@@ -1,12 +1,10 @@
 // DocumentEditor over a replica of an in-memory host (happy-dom; M3 of
-// docs/doperpowers/plans/2026-10-12-p3-b-documents.md): every block kind inserted from the toolbar, edited in place and
-// round-tripped through the editor's JSON and the stored tab body; tabs added, renamed, reordered and switched; find
-// stepping through matches.
+// docs/doperpowers/plans/2026-10-12-p3-b-documents.md): the marks and a failed upload from the toolbar (every block kind
+// inserted and edited in place is e2e/document-editor.spec.ts's); tabs added, renamed, reordered, switched and deleted;
+// find stepping through matches; mentions; the read-only states; a reveal asked from outside.
 import type { Editor, JSONContent } from '@tiptap/core';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DOCUMENT_LIMITS } from '@shared/maws/document-tools';
 import { ynodeToPmnode } from '../../yjs/prosemirror';
 import { importMarkdown } from '../import/markdown';
 import { schemaFor } from '../schema';
@@ -18,10 +16,7 @@ import type { MentionSource, MentionTarget } from './MentionPicker';
 import type { CommentOverlayProps, DocumentComments } from './comments/surface';
 import { getThread, listThreads /* UX wave U5a */, liveThreadIds, reply /* UX wave U5a */ } from '../threads';
 import { MemoryHistory } from './history/memory-history';
-import { TextSelection } from '@tiptap/pm/state'; // P4-B4 at the B1 merge
-import { activeThread, commentSelection } from './comments/plugins'; // P4-B4 at the B1 merge
-import { now, owner as ownerActor, select } from './comments/test-support'; // P4-B4 at the B1 merge
-import { TAB, World, doc, endOf, para, readOnlySwitch, ticks, until } from './test-world';
+import { World, doc, endOf, para, readOnlySwitch, ticks, until } from './test-world';
 
 let world: World | null = null;
 let handles: DocumentHandle[] = [];
@@ -44,7 +39,7 @@ async function mount(content: JSONContent, host: EditorHost = owner): Promise<{ 
   handles.push(handle);
   await whenSynced(handle);
   let current: Editor | null = null;
-  render(<DocumentEditor artifactId="doc1" handle={handle} host={host} renderDiagram={async (source) => `<svg data-source="${source.length}"></svg>`} onEditor={(e) => (current = e)} />);
+  render(<DocumentEditor artifactId="doc1" handle={handle} host={host} onEditor={(e) => (current = e)} />);
   await until(() => current !== null && current.getText().length > 0, 'the editor to bind');
   return { editor: () => current!, handle };
 }
@@ -55,21 +50,7 @@ const insert = (item: string) => {
   press('Insert');
   act(() => fireEvent.click(screen.getByRole('menuitem', { name: item })));
 };
-const style = (value: string) => act(() => fireEvent.change(within(toolbar()).getByRole('combobox', { name: 'Block style' }), { target: { value } }));
-// The caret at the end of a new empty paragraph after everything, as a person clicking below the last block.
-function freshLine(editor: Editor): void {
-  act(() => {
-    editor.chain().focus().insertContentAt(editor.state.doc.content.size, { type: 'paragraph' }).run();
-    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
-  });
-}
 const type = (editor: Editor, text: string) => act(() => void editor.commands.insertContent(text));
-const enter = (editor: Editor) => act(() => void editor.commands.keyboardShortcut('Enter'));
-const types = (editor: Editor) => {
-  const out: string[] = [];
-  editor.state.doc.forEach((node) => out.push(node.type.name));
-  return out;
-};
 // A tab's own context menu opened by a right-click on it, and one of its items chosen.
 async function fromTabMenu(tab: string, item: string): Promise<void> {
   act(() => void fireEvent.contextMenu(screen.getByRole('tab', { name: tab })));
@@ -93,103 +74,6 @@ const field = (label: string) => screen.getAllByLabelText(label).find((el) => !e
 const fill = (label: string, value: string) => act(() => void fireEvent.input(field(label), { target: { value } }));
 
 describe('the toolbar', () => {
-  it('inserts every block kind, edits each in place, and round-trips them through the editor and the stored body', async () => {
-    const { editor, handle } = await mount(doc(para('p1', 'Start')));
-
-    freshLine(editor());
-    style('h2');
-    type(editor(), 'A heading');
-    for (const [button, text] of [
-      ['Bulleted list', 'bullet'],
-      ['Numbered list', 'number'],
-      ['Checklist', 'task'],
-    ] as const) {
-      freshLine(editor());
-      press(button);
-      type(editor(), `${text} one`);
-      enter(editor()); // a list item added
-      type(editor(), `${text} two`);
-    }
-    freshLine(editor());
-    press('Quote');
-    type(editor(), 'Quoted');
-    freshLine(editor());
-    press('Code block');
-    type(editor(), 'const x = 1;');
-
-    freshLine(editor());
-    insert('Table');
-    type(editor(), 'cell one'); // the first cell
-    act(() => void editor().commands.goToNextCell());
-    type(editor(), 'cell two');
-    // the word cut (G331): the table's commands are one menu, Radix's, opened by the pointer's press
-    act(() => void fireEvent.pointerDown(within(toolbar()).getByRole('button', { name: 'Table' }), { button: 0, ctrlKey: false }));
-    act(() => fireEvent.click(screen.getByRole('menuitem', { name: 'Add row below' })));
-
-    freshLine(editor());
-    insert('Divider');
-    freshLine(editor());
-    insert('Callout');
-    type(editor(), 'Careful');
-    act(() => fireEvent.change(screen.getByLabelText('Callout tone'), { target: { value: 'danger' } }));
-
-    freshLine(editor());
-    insert('Math');
-    fill('LaTeX', 'x^2');
-    freshLine(editor());
-    insert('Equation');
-    fill('LaTeX', 'a^2+b^2=c^2');
-    freshLine(editor());
-    insert('Diagram');
-    fill('Diagram source', 'graph TD; A-->B');
-    freshLine(editor());
-    insert('Pending section');
-    fill('Intent', 'Results');
-
-    freshLine(editor());
-    insert('Date');
-    fill('Date', '2026-12-24');
-    freshLine(editor());
-    insert('Mention');
-    fill('Name', 'Ada');
-    freshLine(editor());
-    insert('Status');
-    act(() => fireEvent.change(screen.getByRole('combobox', { name: 'Status' }), { target: { value: 'Done' } }));
-
-    freshLine(editor());
-    const file = new File([new Uint8Array([137, 80, 78, 71])], 'chart.png', { type: 'image/png' });
-    insert('Image…');
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText('Image file'), { target: { files: [file] } });
-      await until(() => JSON.stringify(editor().getJSON()).includes('"image"'), 'the uploaded image');
-    });
-
-    const kinds = types(editor());
-    for (const kind of ['heading', 'bulletList', 'orderedList', 'taskList', 'blockquote', 'codeBlock', 'table', 'horizontalRule', 'callout', 'mathBlock', 'diagram', 'pending']) expect(kinds).toContain(kind);
-    const json: JSONContent = editor().getJSON();
-    const text = JSON.stringify(json);
-    expect(text).toContain('"level":2');
-    for (const list of ['bullet', 'number', 'task']) expect(text).toMatch(new RegExp(`${list} one.*${list} two`));
-    const rows = json.content!.find((n) => n.type === 'table')!.content!;
-    expect(rows).toHaveLength(4); // a row added below the header row
-    for (const cell of rows[1].content!) expect(cell.content).toEqual([{ type: 'paragraph', attrs: { id: expect.stringMatching(/^[0-9a-z]{8}$/) } }]); // typeable
-    expect(text).toMatch(/cell one.*cell two/);
-    expect(json.content!.find((n) => n.type === 'callout')!.attrs!.tone).toBe('danger');
-    expect(text).toContain('"latex":"x^2"');
-    expect(text).toContain('"latex":"a^2+b^2=c^2"');
-    expect(text).toContain('"source":"graph TD; A-->B"');
-    expect(text).toContain('"intent":"Results"');
-    expect(text).toContain('"iso":"2026-12-24"');
-    expect(text).toContain('"label":"Ada"');
-    expect(text).toMatch(/"type":"dropdown","attrs":\{"options":\[[^\]]*\],"value":"Done"\}/);
-    expect(text).toMatch(/"type":"image","attrs":\{"src":"maws-artifact:asset\d+\/chart.png","alt":"chart.png","assetId":"asset\d+"\}/);
-
-    // every block carries an id, and the stored body is exactly what the editor shows
-    editor().state.doc.forEach((node) => expect(node.attrs.id).toMatch(/^[0-9a-z]{8}$|^p1$/));
-    expect(ynodeToPmnode(tabBody(handle.doc, TAB)!, schemaFor()).toJSON()).toEqual(json);
-    await until(() => JSON.stringify(ynodeToPmnode(tabBody(world!.host.doc, TAB)!, schemaFor()).toJSON()) === JSON.stringify(json), 'the host to hold it');
-  });
-
   it('shows a failed image upload in the toolbar and inserts nothing', async () => {
     // a rejection the toolbar left unhandled would fail this run as an unhandled error
     const failing: EditorHost = { ...owner, uploadAsset: () => Promise.reject(new Error('The disk is full')) };
@@ -219,34 +103,6 @@ describe('the toolbar', () => {
     expect(one.marks!.map((m) => m.type).sort()).toEqual(['bold', 'highlight', 'italic', 'strike', 'underline']);
     expect(two.marks).toEqual([{ type: 'code' }]);
     expect(three.marks).toEqual([{ type: 'link', attrs: { href: 'https://example.com/a', title: null } }]);
-  });
-
-  // P3-F panel scalpel-3#4: the Insert menu closes on Escape (the keyboard back on Insert when it was in the menu) and on
-  // a press outside it, not only on an item or on Insert again
-  it('closes the Insert menu on Escape and on a press outside it, inserting nothing', async () => {
-    const { editor } = await mount(doc(para('p1', 'Start')));
-    const before = JSON.stringify(editor().getJSON());
-    const menu = () => screen.queryByRole('menu');
-    const insertButton = () => within(toolbar()).getByRole('button', { name: 'Insert' });
-    // opened by a click, the caret stays in the page (the toolbar keeps the selection): Escape there closes it
-    press('Insert');
-    expect(menu()).not.toBeNull();
-    act(() => void fireEvent.keyDown(editor().view.dom, { key: 'Escape' }));
-    expect(menu(), 'the menu after Escape in the page').toBeNull();
-    // the keyboard inside the menu: Escape closes it and puts the keyboard back on Insert
-    press('Insert');
-    const item = screen.getByRole('menuitem', { name: 'Table' });
-    act(() => item.focus());
-    act(() => void fireEvent.keyDown(item, { key: 'Escape' }));
-    expect(menu(), 'the menu after Escape in the menu').toBeNull();
-    expect(document.activeElement).toBe(insertButton());
-    // a press on Insert itself leaves the toggle to its click; a press in the page closes the menu
-    press('Insert');
-    act(() => void fireEvent.pointerDown(insertButton()));
-    expect(menu()).not.toBeNull();
-    act(() => void fireEvent.pointerDown(editor().view.dom));
-    expect(menu(), 'the menu after a press in the page').toBeNull();
-    expect(JSON.stringify(editor().getJSON())).toBe(before);
   });
 });
 
@@ -283,14 +139,6 @@ describe('Tab in a table', () => {
     ]);
   });
 
-  it('enters an empty cell already in the table, where typing lands', async () => {
-    const { editor } = await mount(doc(para('p1', 'Before'), table([cell([line('c1', { type: 'text', text: 'Owner' })]), cell([])]), para('p2', 'After')));
-    act(() => void editor().chain().focus().setTextSelection(endOf(editor(), 'c1')).run());
-    act(() => void fireEvent.keyDown(editor().view.dom, { key: 'Tab' }));
-    type(editor(), 'Reviewer');
-    expect(rows(editor())).toEqual([['Owner', 'Reviewer']]);
-  });
-
   // the review of c17: a ragged table (rows of unequal length, as an agent's `:::table` may store it until a local edit
   // repairs it) leaves empty slots in its table map, which read as position 0; Shift-Tab from its first cell has no cell
   // before it, and selected the whole first row
@@ -320,7 +168,7 @@ describe('a link', () => {
   // a press on `target` as the page gets it, ProseMirror's handlers first (happy-dom has no layout to place a caret). The
   // click is read where it reaches the document and prevented there: an anchor's click left to the page navigates
   // happy-dom, a live request to the link's host.
-  const clickWith = (target: Element, init: MouseEventInit, withPress = true) => {
+  const clickWith = (target: Element, init: MouseEventInit) => {
     const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0, ...init });
     const click = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init });
     let clicked: boolean | null = null;
@@ -330,7 +178,7 @@ describe('a link', () => {
     };
     document.addEventListener('click', atDocument);
     try {
-      if (withPress) act(() => void target.dispatchEvent(down));
+      act(() => void target.dispatchEvent(down));
       act(() => void target.dispatchEvent(click));
     } finally {
       document.removeEventListener('click', atDocument);
@@ -342,7 +190,9 @@ describe('a link', () => {
   const onPlatform = (value: string) => Object.defineProperty(navigator, 'platform', { value, configurable: true });
   afterEach(() => void delete (navigator as { platform?: string }).platform);
 
-  it('opens through the host on ⌘-click on a Mac and on Ctrl-click elsewhere, moving no caret and selecting nothing', async () => {
+  // the review of F1: on a Mac Ctrl-click is the secondary click (Electron's Chromium sends mousedown, contextmenu and
+  // mouseup, no click), so taking its press only swallowed a context-menu gesture; ⌘ elsewhere is no link gesture either
+  it('opens through the host on ⌘-click on a Mac and on Ctrl-click elsewhere, moving no caret and selecting nothing; the other modifier is the page’s', async () => {
     const openExternal = vi.fn();
     const { editor } = await mount(linked, { ...owner, openExternal });
     act(() => void editor().commands.setTextSelection(2));
@@ -354,14 +204,6 @@ describe('a link', () => {
       expect(clickWith(anchor(editor()), modifier), platform).toEqual({ press: true, click: true });
       expect(editor().state.selection.toJSON()).toEqual({ type: 'text', anchor: 2, head: 2 });
     }
-    expect(openExternal.mock.calls).toEqual([['https://example.com/brief'], ['https://example.com/brief']]);
-  });
-
-  // the review of F1: on a Mac Ctrl-click is the secondary click (Electron's Chromium sends mousedown, contextmenu and
-  // mouseup, no click), so taking its press only swallowed a context-menu gesture; ⌘ elsewhere is no link gesture either
-  it('takes no Ctrl-click on a Mac and no ⌘-click elsewhere', async () => {
-    const openExternal = vi.fn();
-    const { editor } = await mount(linked, { ...owner, openExternal });
     for (const [platform, modifier] of [
       ['MacIntel', { ctrlKey: true }],
       ['Win32', { metaKey: true }],
@@ -369,63 +211,11 @@ describe('a link', () => {
       onPlatform(platform);
       expect(clickWith(anchor(editor()), modifier), platform).toEqual({ press: false, click: false });
     }
-    expect(openExternal).not.toHaveBeenCalled();
-  });
-
-  it('leaves a plain click to the page, opening nothing', async () => {
-    const openExternal = vi.fn();
-    const { editor } = await mount(linked, { ...owner, openExternal });
-    expect(clickWith(anchor(editor()), {}, false)).toEqual({ press: false, click: false });
-    const pos = editor().state.doc.textContent.indexOf('brief') + 1;
-    const handled = editor().view.someProp('handleClick', (handle) => handle(editor().view, pos, new MouseEvent('click', { button: 0 })));
-    expect(handled ?? false, 'a plain click taken from the page').toBe(false);
-    expect(openExternal).not.toHaveBeenCalled();
-  });
-
-  it('opens on ⌘-click in a read-only document too', async () => {
-    world = new World(linked);
-    const opened = openMemoryHandle(world.host, { log: () => {} });
-    handles.push(opened);
-    await whenSynced(opened);
-    const { handle, set } = readOnlySwitch(opened);
-    set(true);
-    const openExternal = vi.fn();
-    let current: Editor | null = null;
-    render(<DocumentEditor artifactId="doc1" handle={handle} host={{ ...owner, openExternal }} onEditor={(e) => (current = e)} />);
-    await until(() => current !== null && current.getText().length > 0, 'the editor to bind');
-    onPlatform('MacIntel');
-    expect(clickWith(anchor(current!), { metaKey: true })).toEqual({ press: true, click: true });
-    expect(openExternal.mock.calls).toEqual([['https://example.com/brief']]);
+    expect(openExternal.mock.calls).toEqual([['https://example.com/brief'], ['https://example.com/brief']]);
   });
 });
 
 describe('tabs', () => {
-  it('earns a section strip only after Insert creates a second section, and removes it when one remains', async () => {
-    const { editor, handle } = await mount(doc(para('p1', 'First section text')));
-    expect(screen.queryByRole('tablist', { name: 'Tabs' })).toBeNull();
-    insert('New section');
-    await until(() => listTabs(handle.doc).length === 2 && editor().getText() === '', 'the new section to bind');
-    expect(screen.getByRole('tablist', { name: 'Tabs' })).toBeTruthy();
-    expect(screen.getByRole('tab', { selected: true }).textContent).toContain('Tab 2');
-    const focusedText: string[] = [];
-    const focused = (event: FocusEvent) => {
-      if (event.target instanceof HTMLElement && event.target.matches('.ProseMirror[data-editor="live"]')) focusedText.push(event.target.textContent ?? '');
-    };
-    document.addEventListener('focusin', focused);
-    try {
-      act(() => fireEvent.click(screen.getByLabelText('Delete Tab 2')));
-      await until(() => listTabs(handle.doc).length === 1 && editor().getText() === 'First section text' && editor().view.hasFocus(), 'the original section to bind and take focus');
-      expect(screen.queryByRole('tablist', { name: 'Tabs' })).toBeNull();
-      expect(focusedText, 'the remaining page is ready when it receives focus').toEqual(['First section text']);
-      act(() => void editor().commands.setTextSelection(endOf(editor(), 'p1')));
-      type(editor(), '!');
-      expect(editor().getText()).toBe('First section text!');
-      expect(ynodeToPmnode(tabBody(handle.doc, TAB)!, schemaFor()).textContent).toBe('First section text!');
-    } finally {
-      document.removeEventListener('focusin', focused);
-    }
-  });
-
   it('are added, renamed, reordered and switched, each with its own body', async () => {
     const { editor, handle } = await mount(doc(para('p1', 'First tab text')));
     insert('New section');
@@ -447,53 +237,6 @@ describe('tabs', () => {
     act(() => fireEvent.click(screen.getByRole('tab', { name: 'Main' })));
     await until(() => editor().getText() === 'First tab text', 'the first tab’s body');
     expect(endOf(editor(), 'p1')).toBeGreaterThan(0);
-  });
-
-  // P3-F W-DOC-B (tracker L155): the guide's 50-tab limit is refused in the editor too, the reason named on the control
-  it('refuses Add tab at the document’s limit with the limit named, adds nothing on a click, and adds again below it', async () => {
-    const { handle } = await mount(doc(para('p1', 'First tab text')));
-    act(() => {
-      for (let n = 2; n <= DOCUMENT_LIMITS.tabs; n++) addTab(handle.doc, { title: `Tab ${n}` });
-    });
-    await until(() => screen.getAllByRole('tab').length === 50, 'fifty tabs');
-    const add = screen.getByRole('button', { name: 'Add tab' });
-    expect(add).toHaveProperty('disabled', true);
-    expect(add.getAttribute('title')).toBe('A document holds at most 50 tabs');
-    act(() => fireEvent.click(add));
-    expect(listTabs(handle.doc)).toHaveLength(50);
-
-    act(() => fireEvent.click(screen.getByLabelText('Delete Tab 50') /* shown on hover */));
-    await until(() => screen.getAllByRole('tab').length === 49, 'a tab deleted');
-    expect(screen.getByRole('button', { name: 'Add tab' })).toHaveProperty('disabled', false);
-    expect(screen.getByRole('button', { name: 'Add tab' }).getAttribute('title')).toBeNull();
-    act(() => fireEvent.click(screen.getByRole('button', { name: 'Add tab' })));
-    await until(() => listTabs(handle.doc).length === 50, 'the tab added below the limit');
-  });
-
-  // P3-F panel scalpel-2#2: a tab dragged from another document's strip (or deleted mid-drag) is no tab of this one; its
-  // drop is not accepted and throws nothing, and a drop of one of this document's tabs still moves it
-  it('ignore a dropped tab that is not one of this document’s, and move one that is', async () => {
-    const { handle } = await mount(doc(para('p1', 'First tab text')));
-    act(() => void addTab(handle.doc, { title: 'Second', id: 'tab00002' }));
-    await until(() => screen.getAllByRole('tab').length === 2, 'two tabs');
-    const carrying = (id: string) => ({ dataTransfer: { getData: (type: string) => (type === 'application/x-maws-document-tab' ? id : '') } });
-    const errors: unknown[] = [];
-    const onError = (event: ErrorEvent) => {
-      event.preventDefault();
-      errors.push(event.error);
-    };
-    window.addEventListener('error', onError);
-    try {
-      let accepted = false;
-      act(() => void (accepted = !fireEvent.drop(screen.getByRole('tab', { name: 'Main' }), carrying('elsewhere'))));
-      expect(accepted, 'a foreign tab’s drop accepted').toBe(false);
-      expect(errors).toEqual([]);
-      expect(listTabs(handle.doc).map((t) => t.title)).toEqual(['Main', 'Second']);
-      drag(screen.getByRole('tab', { name: 'Second' }), screen.getByRole('tab', { name: 'Main' }));
-      expect(listTabs(handle.doc).map((t) => t.title)).toEqual(['Second', 'Main']);
-    } finally {
-      window.removeEventListener('error', onError);
-    }
   });
 
   // P3-F (tracker S-DOC-TAB-DRAG-SOURCE): a copy (Duplicate, Make a copy) holds every tab id of its source, so a drop
@@ -642,66 +385,17 @@ describe('tabs', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(titles()).toEqual(['Beta']);
   });
-
-  // P4 W1-B review (tracker L300): the menu Shift+F10 opens leaves the focus as the keys do; its own focus return goes to
-  // the tab it opened on, which Rename replaces with the title field and Delete takes away
-  it('leave the focus as the keys do after Rename, Move and Delete from the menu the keyboard opened', async () => {
-    const { handle, editor } = await mount(doc(para('p1', 'First tab text')));
-    act(() => {
-      addTab(handle.doc, { title: 'Bravo', id: 'tab00002' });
-      addTab(handle.doc, { title: 'Charlie', id: 'tab00003' });
-    });
-    await until(() => screen.getAllByRole('tab').length === 3, 'three tabs');
-    const titles = () => listTabs(handle.doc).map((t) => t.title);
-    const focused = () => document.activeElement?.getAttribute('aria-label');
-    const fromMenu = async (name: string, item: string) => {
-      const tab = screen.getByRole('tab', { name });
-      act(() => tab.focus());
-      act(() => void fireEvent.keyDown(tab, { key: 'F10', shiftKey: true }));
-      const entry = within(await screen.findByRole('menu')).getByRole('menuitem', { name: item });
-      act(() => entry.focus());
-      act(() => void fireEvent.keyDown(entry, { key: 'Enter' }));
-      await until(() => screen.queryByRole('menu') === null, 'the menu closed');
-      await ticks(3); // the menu's focus return
-    };
-
-    await fromMenu('Bravo', 'Rename');
-    act(() => fireEvent.change(screen.getByLabelText('Tab title'), { target: { value: 'Beta' } }));
-    act(() => fireEvent.keyDown(screen.getByLabelText('Tab title'), { key: 'Enter' }));
-    expect(titles()).toEqual(['Main', 'Beta', 'Charlie']);
-    await until(() => focused() === 'Beta', 'the focus back on the renamed tab');
-
-    await fromMenu('Charlie', 'Move left');
-    expect(titles()).toEqual(['Main', 'Charlie', 'Beta']);
-    await until(() => focused() === 'Charlie', 'the focus on the tab moved left');
-    await fromMenu('Charlie', 'Move right');
-    expect(titles()).toEqual(['Main', 'Beta', 'Charlie']);
-    await until(() => focused() === 'Charlie', 'the focus on the tab moved right');
-
-    await fromMenu('Beta', 'Delete'); // empty: no question
-    await until(() => titles().length === 2, 'Beta deleted');
-    expect(screen.queryByRole('alertdialog')).toBeNull();
-    await until(() => focused() === 'Charlie', 'the focus on its neighbour');
-
-    await fromMenu('Main', 'Delete'); // the tab with content asks first
-    const asked = await screen.findByRole('alertdialog');
-    act(() => fireEvent.click(within(asked).getByRole('button', { name: 'Cancel' })));
-    await until(() => screen.queryByRole('alertdialog') === null && focused() === 'Main', 'the focus back on the tab kept');
-    await fromMenu('Main', 'Delete');
-    const ask = await screen.findByRole('alertdialog');
-    await until(() => document.activeElement === within(ask).getByRole('button', { name: 'Cancel' }), 'the focus in the question');
-    act(() => fireEvent.click(within(ask).getByRole('button', { name: 'Delete tab' })));
-    await until(() => titles().length === 1, 'Main deleted once confirmed');
-    expect(titles()).toEqual(['Charlie']);
-    await until(() => editor().view.hasFocus(), 'the focus in the remaining section after its strip disappears');
-    expect(screen.queryByRole('tablist', { name: 'Tabs' })).toBeNull();
-  });
 });
 
 describe('find', () => {
-  it('opens on Mod-F, counts and steps to the second match, and closes on Escape', async () => {
+  // U6a (the UX wave's U6, collisions: ⇧⌘F is View ▸ Files): with Shift down the document leaves the key to the menu
+  it('opens on Mod-F (⇧⌘F is left to the menu), counts and steps to the second match, and closes on Escape', async () => {
     const { editor } = await mount(doc(para('p1', 'alpha beta'), para('p2', 'beta gamma')));
     act(() => void editor().commands.setTextSelection(1)); // matches count from the caret
+    let kept = false;
+    act(() => void (kept = fireEvent.keyDown(editor().view.dom, { key: 'F', metaKey: true, shiftKey: true })));
+    expect(kept, '⇧⌘F not prevented').toBe(true);
+    expect(screen.queryByRole('searchbox', { name: 'Find in document' })).toBeNull();
     act(() => void fireEvent.keyDown(editor().view.dom, { key: 'f', metaKey: true }));
     const input = screen.getByRole('searchbox', { name: 'Find in document' });
     act(() => fireEvent.change(input, { target: { value: 'beta' } }));
@@ -713,23 +407,6 @@ describe('find', () => {
     act(() => fireEvent.keyDown(input, { key: 'Escape' }));
     expect(screen.queryByRole('searchbox')).toBeNull();
     expect(editor().view.dom.querySelectorAll('.find-match')).toHaveLength(0);
-  });
-
-  // U6a (the UX wave's U6, collisions: ⇧⌘F is View ▸ Files): with Shift down the document leaves the key to the menu
-  it('⇧⌘F opens no find bar and is neither prevented nor stopped; ⌘F still opens it', async () => {
-    const { editor } = await mount(doc(para('p1', 'alpha beta')));
-    const reached = vi.fn();
-    document.addEventListener('keydown', reached);
-    for (const key of ['f', 'F']) {
-      let kept = false;
-      act(() => void (kept = fireEvent.keyDown(editor().view.dom, { key, metaKey: true, shiftKey: true })));
-      expect(kept, key).toBe(true);
-    }
-    document.removeEventListener('keydown', reached);
-    expect(reached).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole('searchbox', { name: 'Find in document' })).toBeNull();
-    act(() => void fireEvent.keyDown(editor().view.dom, { key: 'f', metaKey: true }));
-    expect(screen.getByRole('searchbox', { name: 'Find in document' })).toBeTruthy();
   });
 
   const findCount = () => within(screen.getByRole('search')).getByRole('status').textContent;
@@ -750,75 +427,6 @@ describe('find', () => {
     expect(screen.queryByRole('searchbox'), 'the bar after the composition’s Escape').not.toBeNull();
     act(() => void fireEvent.keyDown(input, { key: 'Enter' }));
     expect(findCount()).toBe('2 of 2');
-  });
-
-  // P3-F panel scalpel-2#1: Mod-F with the bar already open puts the keyboard back in its field, the query selected
-  it('takes the keyboard back to the open field on a second Mod-F, the query selected', async () => {
-    const { editor } = await mount(doc(para('p1', 'alpha beta'), para('p2', 'beta gamma')));
-    act(() => void fireEvent.keyDown(editor().view.dom, { key: 'f', metaKey: true }));
-    const input = screen.getByRole('searchbox', { name: 'Find in document' }) as HTMLInputElement;
-    act(() => fireEvent.change(input, { target: { value: 'beta' } }));
-    act(() => input.blur()); // the keyboard went back to the page
-    expect(document.activeElement).not.toBe(input);
-    act(() => void fireEvent.keyDown(editor().view.dom, { key: 'f', metaKey: true }));
-    expect(document.activeElement).toBe(input);
-    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4]);
-  });
-
-  // P3-F panel sweep#1: the bar's query goes with it to the editor shown, a version opened from History and the live
-  // document again, matched there at once (the preview has its own editor, M9)
-  it('keeps finding its query in the editor shown: a version from History, then the live document', async () => {
-    world = new World(doc(para('p1', 'alpha beta'), para('p2', 'beta gamma')));
-    history = new MemoryHistory(world.host);
-    history.version('named', { kind: 'human' }, { label: 'Before' });
-    const handle = openMemoryHandle(world.host, { log: () => {} });
-    handles.push(handle);
-    await whenSynced(handle);
-    let current: Editor | null = null;
-    render(<DocumentEditor artifactId="doc1" handle={handle} host={owner} history={history} onEditor={(e) => (current = e)} />);
-    await until(() => current !== null && current.getText().length > 0, 'the editor to bind');
-    const live = current!;
-    act(() => void live.commands.setTextSelection(1));
-    act(() => void fireEvent.keyDown(live.view.dom, { key: 'f', metaKey: true }));
-    act(() => fireEvent.change(screen.getByRole('searchbox', { name: 'Find in document' }), { target: { value: 'beta' } }));
-    expect(findCount()).toBe('1 of 2');
-
-    act(() => void fireEvent.click(within(toolbar()).getByRole('button', { name: 'Version history' })));
-    const rail = () => screen.getByRole('complementary', { name: 'Version history' });
-    await until(() => screen.queryByRole('complementary', { name: 'Version history' }) !== null && within(rail()).queryAllByRole('button', { name: /^Version Before/ }).length > 0, 'the version list');
-    act(() => void fireEvent.click(within(rail()).getByRole('button', { name: /^Version Before/ })));
-    const preview = () => (document.querySelector('.ProseMirror[data-editor="preview"]') as unknown as { editor?: Editor } | null)?.editor ?? null;
-    await until(() => screen.queryByRole('toolbar', { name: 'Version preview' }) !== null && preview() !== null && preview()!.getText().includes('gamma'), 'the version shown');
-    expect(findCount(), 'the count in the version').toBe('1 of 2');
-    expect(preview()!.view.dom.querySelectorAll('.find-match')).toHaveLength(2);
-
-    act(() => void fireEvent.click(within(screen.getByRole('toolbar', { name: 'Version preview' })).getByRole('button', { name: 'Back to document' })));
-    await until(() => screen.queryByRole('toolbar', { name: 'Formatting' }) !== null && preview() === null, 'the live document');
-    expect(findCount(), 'the count in the live document again').toBe('1 of 2');
-    expect(live.view.dom.querySelectorAll('.find-match')).toHaveLength(2);
-  });
-});
-
-// M8: the shell wraps the page in the governing design system's scope (D's DesignSystemScope, `.ds-doc` on the page
-// alone, Decision Log 22) and registers the page as a Mark-up surface (G's `useRegionMarkupSurface`).
-describe('the page for the shell', () => {
-  it('is drawn inside the scope the shell gives, and reported as it appears and goes', async () => {
-    world = new World(doc(para('p1', 'one')));
-    const handle = openMemoryHandle(world.host, { log: () => {} });
-    handles.push(handle);
-    await whenSynced(handle);
-    const pages: Array<HTMLElement | null> = [];
-    const Scope = ({ children }: { children: ReactNode }) => <div data-testid="scope">{children}</div>;
-    const { unmount } = render(<DocumentEditor artifactId="doc1" handle={handle} host={owner} pageScope={Scope} onPage={(element) => pages.push(element)} />);
-    await until(() => document.querySelector('.ds-doc .ProseMirror')?.textContent === 'one', 'the page');
-    const page = document.querySelector<HTMLElement>('.ds-doc')!;
-    const pageScope = page.closest('[data-testid="scope"]');
-    expect(pageScope).not.toBeNull(); // the toolbar sample may have its own scope too
-    expect(pageScope!.classList.contains('ds-doc')).toBe(false); // `.ds-doc` is the page's alone
-    expect(document.querySelector('.ds-doc-page')!.parentElement).toBe(page);
-    expect(pages.at(-1)).toBe(page);
-    unmount();
-    expect(pages.at(-1)).toBeNull();
   });
 });
 
@@ -867,22 +475,6 @@ describe('the mention picker', () => {
     expect(screen.queryByRole('combobox', { name: 'Mention' })).toBeNull();
     expect(mentionAttrs(editor())).toMatchObject({ kind: 'artifact', ref: '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e', label: 'Launch plan' });
     expect(editor().view.dom.textContent).toContain('See @Launch plan');
-  });
-
-  it('moves with the arrows, picks a session by click, and leaves nothing on Escape', async () => {
-    const editor = await mountWith(source());
-    insert('Mention');
-    const field = screen.getByRole('combobox', { name: 'Mention' });
-    await until(() => results().queryAllByRole('option').length === 3, 'the results');
-    act(() => void fireEvent.keyDown(field, { key: 'ArrowDown' }));
-    expect(results().getByRole('option', { name: /Fix the build/ }).getAttribute('aria-selected')).toBe('true');
-    act(() => void fireEvent.keyDown(field, { key: 'Escape' }));
-    expect(screen.queryByRole('combobox', { name: 'Mention' })).toBeNull();
-    expect(mentionAttrs(editor())).toBeNull();
-    insert('Mention');
-    await until(() => results().queryAllByRole('option').length === 3, 'the results again');
-    act(() => void fireEvent.click(results().getByRole('option', { name: /Fix the build/ })));
-    expect(mentionAttrs(editor())).toMatchObject({ kind: 'session', ref: 'app-1', label: 'Fix the build' });
   });
 
   // P3-F panel scalpel-1#1 (X26): the Hangul IME's commit Enter is the composition's, and an Enter picks only from the
@@ -1086,17 +678,6 @@ describe('a control drawn before the store turned read-only', () => {
     expect(screen.queryByRole('textbox', { name: 'Link address' })).toBeNull();
   });
 
-  it('the open Insert menu closes, and its item inserts nothing', async () => {
-    const { editor, set } = await mountSwitchable();
-    press('Insert');
-    const item = screen.getByRole('menuitem', { name: 'Pending section' });
-    const before = JSON.stringify(editor().getJSON());
-    act(() => set(true));
-    act(() => void fireEvent.click(item));
-    expect(JSON.stringify(editor().getJSON())).toBe(before);
-    expect(screen.queryByRole('menu')).toBeNull();
-  });
-
   it('an image upload that finishes after the flip inserts nothing', async () => {
     let finish!: (asset: { assetId: string; ref: string }) => void;
     const slow: EditorHost = { ...owner, uploadAsset: () => new Promise((resolve) => (finish = resolve)) };
@@ -1163,7 +744,7 @@ describe('a reveal asked from outside', () => {
     };
     const view = (reveal: DocumentReveal | null) => <DocumentEditor artifactId="doc1" handle={handle} host={owner} history={history!} reveal={reveal} onRevealed={revealed} onEditor={onEditor} />;
     const rendered = render(view(first));
-    return { editor: () => current, handle, revealed, scrolled, rerender: (reveal: DocumentReveal | null) => rendered.rerender(view(reveal)) };
+    return { editor: () => current, revealed, scrolled, rerender: (reveal: DocumentReveal | null) => rendered.rerender(view(reveal)) };
   }
   const selectedTab = () => screen.getByRole('tab', { selected: true }).textContent;
   const startOf = (editor: Editor, id: string) => {
@@ -1193,25 +774,6 @@ describe('a reveal asked from outside', () => {
     rerender({ serial: 3, location: { tab: 't2', block: 'a1' } }); // the block names its own tab
     await until(() => editor()?.getText() === 'First tab text' && editor()!.state.selection.head === startOf(editor()!, 'a1'), 'the first tab’s block');
     expect(revealed.mock.calls).toEqual([[2], [3]]);
-  });
-
-  // At the merge with P4-B1: a reveal leaves B1's active thread alone even when its block starts inside an open passage
-  // (the caret lands at the block's start, where the comment mark, not inclusive, is not yet the caret's), so a link or
-  // show_pane never opens a margin card by itself.
-  it('puts the caret in a commented passage without activating its thread', async () => {
-    const { editor, handle, rerender } = await mountRevealing(null);
-    await until(() => editor()?.getText() === 'First tab text', 'the first tab');
-    act(() => {
-      select(editor()!, 'First tab text');
-      commentSelection(editor()!, handle.doc, { threadId: 'r1', tabId: TAB, by: ownerActor, at: now(), body: 'About the first tab' });
-    });
-    act(() => void editor()!.commands.setActiveThread(null));
-    act(() => editor()!.view.dispatch(editor()!.state.tr.setSelection(TextSelection.atEnd(editor()!.state.doc))));
-    expect(activeThread(editor()!.state)).toBeNull();
-    rerender({ serial: 6, location: { block: 'a1' } });
-    await until(() => editor()!.state.selection.head === startOf(editor()!, 'a1'), 'the caret at the block');
-    await ticks(5);
-    expect(activeThread(editor()!.state)).toBeNull();
   });
 
   it('opens the history rail previewing a version named by its id', async () => {

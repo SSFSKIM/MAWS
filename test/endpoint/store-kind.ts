@@ -11,12 +11,12 @@
 // a key it applied answers its first receipt again before the record is read. It takes files (`stage` copies them under
 // `staged/`) and says what its door first answered (`known`) from that same file, or (`files: false`) neither, its door
 // then being the lookup. Its presses are aimed at the machine, or (`aim: 'sheet'`) at the sheet stored under the press's
-// record, whose receipt it cuts with the step it is handed. Fields make its door say wait, its `stage` wait or pause,
-// its door older than a line's set, its `stands()` turn false, and its verdicts come later (`verdicts.json`).
+// record, whose receipt it cuts with the step it is handed. Fields make its door say wait, its `admit` wait, or
+// pause it where a test needs a moment; its verdicts come later (`verdicts.json`).
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
-import type { Hex64, Press, StoreRecord, StoreWaits, StoreWhose } from 'org-protocol';
+import type { Hex64, Press, StoreRecord, StoreWhose } from 'org-protocol';
 import { outcomeAsSeen } from '../../src/endpoint/sheet-handover';
 import type { DoorAnswer, DoorContext, KindAdmit, KindRead, StoreKind } from '../../src/endpoint/store/kind';
 import { watchStore } from '../../src/mawsd/store-watch';
@@ -72,19 +72,12 @@ export class TestKind implements StoreKind {
   /** Files (by name) `open` answers null for, as a file the kind cannot open now; and the hashes it was asked to open. */
   readonly unopenable = new Set<string>();
   readonly opened: Hex64[] = [];
-  /** What waits, as a read's status says it (more sets than `STORE_WAITS_MAX` passes a list's bound); undefined says none. */
-  waits: StoreWaits[] | undefined = undefined;
   /** Every press call made of it, in order: `admit`, `known`, `stage`, `door`, `verdict`. */
   readonly calls: string[] = [];
-  /** The highest set its door knows; a line asking for more (`set`) is `old-door`. */
-  doorVersion = 1;
-  /** Its door says wait (to every press, or to those `doorWait` names true); its `stage` says wait. */
+  /** Its door says wait (to every press, or to those `doorWait` names true). */
   doorWait: boolean | ((press: Press) => boolean) = false;
-  stageWait = false;
   /** Awaited inside `stage` before it answers: a test's moment while a press's files are staged. */
   onStage: (() => Promise<void>) | null = null;
-  /** Awaited inside `admit` (given its count, from 1) before it answers: a test's moment while a press is judged. */
-  onAdmit: ((n: number) => Promise<void>) | null = null;
   /** Awaited inside `door` after it applied the press and before it answers: a test's moment while a door runs. */
   onDoor: (() => Promise<void>) | null = null;
   /**
@@ -94,19 +87,10 @@ export class TestKind implements StoreKind {
   beforeLaunch: (() => Promise<void> | void) | null = null;
   /** Awaited inside `verdict` (given its count) after it read the record and before it answers. */
   onVerdict: ((n: number) => Promise<void>) | null = null;
-  /** Its door changes the receipt object it returned, a moment after returning it. */
-  tamper = false;
   /** What its `admit` answers as a wait, where set: a kind's own word. */
   admitWait: string | null = null;
-  /** A receipt its door gives in place of its own, where set. */
-  receiptGiven: Record<string, unknown> | null = null;
-  /** Awaited inside `known` before it answers; then, where `knownThrows` is set, it throws an error with that message. */
-  onKnown: (() => Promise<void>) | null = null;
-  knownThrows: string | null = null;
   /** Fields its door adds to a receipt it makes (a session's name, say), cut by the step where it aims at a sheet. */
   receiptExtra: Record<string, unknown> = {};
-  /** Bumped to make every admission's `stands()` turn false. */
-  #standing = 0;
   readonly #options: TestKindOptions;
   #listener: (() => void) | null = null;
   /** Each file's path by the hash the last read named it under: what the kind's record says of it. */
@@ -154,11 +138,6 @@ export class TestKind implements StoreKind {
   /** What a watch was told to tell: the engine's next comparison of stamps, at once. */
   changed(): void {
     this.#listener?.();
-  }
-
-  /** Every admission given so far no longer stands. */
-  unstand(): void {
-    this.#standing += 1;
   }
 
   /** A line's verdict, as the record will say it (`never`: it will not come). */
@@ -230,7 +209,7 @@ export class TestKind implements StoreKind {
 
   /** What a read would answer now, read without counting or loading anything: the test's own look at the machine. */
   peek(): KindRead {
-    const status = { on: !fs.existsSync(join(this.dir, 'off')), set: null, ...(this.waits === undefined ? {} : { waits: this.waits }) };
+    const status = { on: !fs.existsSync(join(this.dir, 'off')), set: null };
     const records: StoreRecord[] = [];
     for (const name of fs.readdirSync(join(this.dir, 'records')).sort()) {
       const id = name.replace(/\.json$/, '');
@@ -263,14 +242,10 @@ export class TestKind implements StoreKind {
 
   async admit(press: Press): Promise<KindAdmit> {
     this.calls.push('admit');
-    await this.onAdmit?.(this.count('admit'));
     if (this.admitWait !== null) return { ok: false, wait: this.admitWait };
     if (fs.existsSync(join(this.dir, 'off'))) return { ok: false, refusal: 'switched-off' };
-    const needs = Math.max(1, ...press.lines.map((line) => (typeof line.set === 'number' ? line.set : 1)));
-    if (needs > this.doorVersion) return { ok: false, refusal: 'old-door', detail: `set-${needs}` };
-    const standing = this.#standing;
     const off = join(this.dir, 'off');
-    return { ok: true, target: this.#options.aim === 'sheet' ? { of: 'sheet', session: press.record ?? '' } : { of: 'machine' }, stands: () => this.#standing === standing && !fs.existsSync(off) };
+    return { ok: true, target: this.#options.aim === 'sheet' ? { of: 'sheet', session: press.record ?? '' } : { of: 'machine' }, stands: () => !fs.existsSync(off) };
   }
 
   get stage(): StoreKind['stage'] {
@@ -278,7 +253,6 @@ export class TestKind implements StoreKind {
     return async (_press, files) => {
       this.calls.push('stage');
       await this.onStage?.();
-      if (this.stageWait) return { ok: false, wait: 'busy' };
       fs.mkdirSync(join(this.dir, 'staged'), { recursive: true });
       for (const [sha256, path] of files) fs.copyFileSync(path, join(this.dir, 'staged', sha256));
       return { ok: true };
@@ -289,8 +263,6 @@ export class TestKind implements StoreKind {
     if (this.#options.files === false) return undefined;
     return async (press, ctx) => {
       this.calls.push('known');
-      await this.onKnown?.();
-      if (this.knownThrows !== null) throw new Error(this.knownThrows);
       const raw = this.applied[press.lines[0].key];
       return raw === undefined ? null : this.#receipt(press, raw, ctx);
     };
@@ -319,10 +291,7 @@ export class TestKind implements StoreKind {
       fs.writeFileSync(join(this.dir, 'door.json'), JSON.stringify({ ...applied, [line.key]: raw }));
     }
     await this.onDoor?.();
-    if (this.receiptGiven !== null) return { is: 'receipt', receipt: this.receiptGiven };
-    const answer = this.#receipt(press, raw, ctx);
-    if (this.tamper && answer.is === 'receipt') setTimeout(() => void (answer.receipt.verdict = 'tampered'), 0);
-    return answer;
+    return this.#receipt(press, raw, ctx);
   }
 
   get verdict(): StoreKind['verdict'] {

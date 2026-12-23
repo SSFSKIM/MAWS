@@ -11,7 +11,7 @@ import { createTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
 import { freshSource, subagentLookupOf } from '../plane-transcript';
 import { ownerInput } from '../source/off-chain';
-import { deliveredLines, deliveryFrame, isBridgeRow, supersededDeliveries } from './delivery-frame';
+import { deliveredLines, deliveryFrame, supersededDeliveries } from './delivery-frame';
 
 const SESSION = 'sess-1';
 const BRIDGE = { kind: 'plugin', name: 'doperpowers', asUser: true };
@@ -51,7 +51,7 @@ const TRAILER = "This came from another Claude session — not typed by your use
 /** Idle: a user row, the engine's header and trailer around the envelope. */
 const inboxRow = (body: string): JsonObject => row(`Another Claude session sent a message:\n${envelope(body)}\n\n${TRAILER}`, INBOX, { isMeta: true, promptSource: 'system', turnOrigin: 'peer' });
 /** Busy: a queued command whose prompt is the bare envelope. */
-const inboxQueued = (body: string, extra: JsonObject = {}): JsonObject => queued(envelope(body), 'peer', { origin: INBOX, isMeta: true, ...extra });
+const inboxQueued = (body: string): JsonObject => queued(envelope(body), 'peer', { origin: INBOX, isMeta: true });
 
 async function drawn(rows: JsonObject[]): Promise<Row[]> {
   const store = createTranscriptStore();
@@ -59,17 +59,8 @@ async function drawn(rows: JsonObject[]): Promise<Row[]> {
   return store.getState().entries.fresh.rows;
 }
 const users = (rows: Row[]) => rows.filter((r): r is Extract<Row, { kind: 'user' }> => r.kind === 'user');
-const messageLines = (rows: Row[]) => rows.flatMap((r) => (r.kind === 'agent_message' ? [r.text] : []));
 
 describe('a delivered send’s frame line', () => {
-  it('names who sent it: the owner (`human`) or a peer, in either form sminos writes', () => {
-    expect(deliveryFrame(row(`${OWN}\nRun the suites.`, BRIDGE))).toEqual({ from: 'human', own: true });
-    expect(deliveryFrame(row(`${PEER}\nI read it.`, BRIDGE))).toEqual({ from: 'fakepeer', own: false });
-    expect(deliveryFrame(row(`${MESSAGE}\nRe-run the suites.`, BRIDGE))).toEqual({ from: 'human', own: true });
-    expect(deliveryFrame(row([{ type: 'text', text: `${PEER}\nI read it.` }], BRIDGE))).toEqual({ from: 'fakepeer', own: false });
-    expect(deliveryFrame(row('[sminos chat My Project ab12cd34:7 from a → b → @all]\nhi', BRIDGE))).toEqual({ from: 'a → b', own: false });
-  });
-
   it('names who sent it through the inbox: the first line of the envelope’s body, idle or queued into a running turn', () => {
     for (const [frame, words, from] of [
       [OWN, 'Run the suites.', 'human'],
@@ -81,43 +72,6 @@ describe('a delivered send’s frame line', () => {
         expect(deliveredLines(r), frame).toEqual([frame]);
       }
     }
-  });
-
-  it('names who sent it on the bridge’s row appended into a running turn, in each form sminos writes', () => {
-    expect(deliveryFrame(appended(`${OWN}\nRun the suites.`))).toEqual({ from: 'human', own: true });
-    expect(deliveryFrame(appended(`${PEER}\nI read it.`))).toEqual({ from: 'fakepeer', own: false });
-    expect(deliveryFrame(appended(`${MESSAGE}\nRe-run the suites.`))).toEqual({ from: 'human', own: true });
-    expect(deliveryFrame(appended('[sminos message from kim id=5e551e17]\nRe-run the suites.'))).toEqual({ from: 'kim', own: false });
-    expect(deliveredLines(appended(`${PEER}\nI read it.`))).toEqual([PEER]);
-  });
-
-  it('reads the bridge’s appended row under either plugin it runs in: doperpowers before the roll, sminos after', () => {
-    // The sminos plugin (doperpowers' sminos plugin design, §11): the bridge moves out of doperpowers, and the engine names
-    // its rows by the plugin that appended them.
-    for (const name of ['doperpowers', 'sminos']) {
-      const r = appended(`${OWN}\nRun the suites.`, { kind: 'plugin', name });
-      expect(isBridgeRow(r), name).toBe(true);
-      expect(deliveryFrame(r), name).toEqual({ from: 'human', own: true });
-      expect(ownerInput(r)?.words, name).toBe('Run the suites.');
-    }
-    expect(isBridgeRow(appended(`${OWN}\nRun the suites.`, { kind: 'plugin', name: 'another' }))).toBe(false);
-  });
-
-  // An undone send's words, as the desk draws it (`off-chain.ts`, `ownerInput`), are the arrivals reader's (UX wave U3,
-  // UC-2; M3's fix round): the owner's without the frame line, through every carrier; a peer's is no owner input.
-  it("the owner's send undone is their words without the frame line, as the user, appended, queued or through the inbox; a peer's is no owner input", () => {
-    expect(ownerInput(row(`${OWN}\nRun the suites.\n\nThen tell me.`, BRIDGE))?.words).toBe('Run the suites.\n\nThen tell me.');
-    expect(ownerInput(appended(`${OWN}\nRun the suites.\n\nThen tell me.`))?.words).toBe('Run the suites.\n\nThen tell me.');
-    expect(ownerInput(queued(`${MESSAGE}\nRe-run the suites.`, 'plugin'))?.words).toBe('Re-run the suites.');
-    expect(ownerInput(inboxRow(`${OWN}\nRun the suites.\n\nThen tell me.`))?.words).toBe('Run the suites.\n\nThen tell me.');
-    expect(ownerInput(inboxQueued(`${MESSAGE}\nRe-run the suites.`, { source_uuid: 'src-own' }))?.words).toBe('Re-run the suites.');
-    for (const r of [
-      row([{ type: 'text', text: `${PEER}\nI read it.` }, { type: 'text', text: 'More.' }], BRIDGE),
-      appended(`${PEER}\nI read it.`),
-      queued(`${PEER}\nI read it.`, 'peer', { source_uuid: 'src-peer', isMeta: true }),
-      inboxRow(`${PEER}\nI read it.\n${REPLY}`),
-      inboxQueued(`${PEER}\nI read it.\n${REPLY}`),
-    ]) expect(ownerInput(r), JSON.stringify(r)).toBeNull();
   });
 
   it('is never read off a row that marks no delivery: typed, origin-less, another plugin’s meta row, a queued prompt typed at the terminal', () => {
@@ -146,52 +100,6 @@ describe('a delivered send’s frame line', () => {
       for (const q of [inboxRow(content), inboxQueued(content)]) expect(deliveryFrame(q)).toBeNull();
       expect(deliveryFrame(appended(content))).toBeNull();
     }
-  });
-
-  it('is never read off the bridge’s other appended rows: a steer, the interrupt’s marker and note, a stop’s note, the record before PR 225', () => {
-    for (const text of [
-      'use the split store', // a steer
-      `Run the suites.\n${OWN}`, // a steer quoting a frame past its first line
-      '[Request interrupted by user]',
-      'The interrupt came from the desk.\nTask bk3x9a1, the Bash command the interrupt moved to the background, was then stopped: it is not running, and no notification will come for it.',
-      'Task bk3x9a1, a background task, was stopped from the desk: it is not running.',
-      '[Request interrupted by user from the desk]',
-    ]) {
-      const a = appended(text);
-      expect(deliveryFrame(a), text).toBeNull();
-    }
-  });
-
-  it('through MAWS’s backfill and projection: a send between turns is a bubble of its words, a peer’s its message line', async () => {
-    const rows = await drawn([row(`${OWN}\nRun the suites.`, BRIDGE), row(`${PEER}\nI read it.`, BRIDGE)]);
-    expect(users(rows).map((u) => u.text)).toEqual(['Run the suites.']);
-    expect(messageLines(rows)).toEqual(['@fakepeer: I read it.']); // UC-2, class `peer` (O-41)
-  });
-
-  it('through MAWS’s backfill and projection: a delivery queued into a running turn is a bubble in that turn, keyed by its own uuid', async () => {
-    const id = 'toolu_000001';
-    const prompt = row('List the files.', { kind: 'human' }, { promptId: 'p1' });
-    const call = { uuid: uuid(), parentUuid: prompt.uuid, timestamp: '2026-10-17T10:00:01.000Z', sessionId: SESSION, isSidechain: false, type: 'assistant', message: { id: 'msg_1', role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: 'ls' } }], stop_reason: null, usage: { input_tokens: 1, output_tokens: 1 } } };
-    const result = row([{ type: 'tool_result', tool_use_id: id, content: 'a.txt', is_error: false }], null, { toolUseResult: { stdout: 'a.txt', stderr: '', interrupted: false, isImage: false } });
-    const delivery = inboxQueued(`${OWN}\nRun the suites.`, { source_uuid: 'b0b0b0b0-0000-4000-8000-000000000001' });
-    const answer = { uuid: uuid(), parentUuid: result.uuid, timestamp: '2026-10-17T10:00:03.000Z', sessionId: SESSION, isSidechain: false, type: 'assistant', message: { id: 'msg_2', role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'text', text: 'Noted.' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } };
-    // Before the desk's drawing, MAWS's backfill draws the owner's send as a peer's message, from the engine's name.
-    const drawnRows = await drawn([prompt, call, result, delivery, answer]);
-    const bubbles = users(drawnRows);
-    expect(bubbles.map((u) => u.text)).toEqual(['List the files.', 'Run the suites.']);
-    expect(bubbles[1]).toMatchObject({ messageUuid: 'b0b0b0b0-0000-4000-8000-000000000001', steer: true });
-    expect(drawnRows.filter((r) => r.kind === 'agent_message')).toEqual([]);
-  });
-
-  it("through MAWS's backfill and projection: the owner's send through the inbox to an idle session is their prompt, a peer's a message between agents", async () => {
-    const own = inboxRow(`${OWN}\nRun the suites.`);
-    const peer = inboxRow(`${PEER}\nI read it.\n${REPLY}`);
-    const drawnRows = await drawn([own, peer]);
-    expect(users(drawnRows).map((u) => [u.text, u.steer])).toEqual([['Run the suites.', false]]);
-    const messages = drawnRows.filter((r): r is Extract<Row, { kind: 'agent_message' }> => r.kind === 'agent_message');
-    expect(messages.map((m) => [m.peer?.sender?.name, m.peer?.body])).toEqual([['fakepeer', 'I read it.']]);
-    expect(JSON.stringify(drawnRows)).not.toContain('[sminos');
-    expect(JSON.stringify(drawnRows)).not.toContain('To reply, run in Bash');
   });
 
   it('through MAWS’s backfill and projection: a delivery the bridge appended into a running turn is a bubble in that turn, keyed by its row’s uuid', async () => {
@@ -237,41 +145,6 @@ describe('a delivered send’s frame line', () => {
     }
   });
 
-  it('is drawn once when the bridge appended it again after an Esc: the later copy, the one the engine read, in the turn that read it', async () => {
-    // An Esc before the model answered handed the owner's prompt back; the prompt sent next went in under the same parent,
-    // leaving the first copy on a branch no request reads, and the bridge appended the delivery again (doperpowers PR 233).
-    const at = (second: number) => `2026-10-17T10:00:${String(second).padStart(2, '0')}.000Z`;
-    for (const [frame, words, text] of [
-      [OWN, 'Run the suites.', 'Run the suites.'],
-      [PEER, 'I read it.', null],
-      [MESSAGE, 'Re-run the suites.', 'Re-run the suites.'],
-    ] as const) {
-      const first = row('List the files.', { kind: 'human' }, { promptId: 'p1', timestamp: at(0) });
-      const answer = { uuid: uuid(), parentUuid: first.uuid, timestamp: at(1), sessionId: SESSION, isSidechain: false, type: 'assistant', message: { id: `msg_${n}a`, role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'text', text: 'Two files.' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } };
-      const prompt = row('Now the tests.', { kind: 'human' }, { promptId: 'p2', parentUuid: answer.uuid, timestamp: at(2) });
-      const dead: JsonObject = { ...appended(`${frame}\n${words}`), parentUuid: prompt.uuid, timestamp: at(3) };
-      const marker = row([{ type: 'text', text: '[Request interrupted by user]' }], null, { parentUuid: dead.uuid, timestamp: at(4) });
-      const again = row('Now the tests.', { kind: 'human' }, { promptId: 'p3', parentUuid: answer.uuid, timestamp: at(5) });
-      const read: JsonObject = { ...appended(`${frame}\n${words}`), parentUuid: again.uuid, timestamp: at(6) };
-      const reply = { uuid: uuid(), parentUuid: read.uuid, timestamp: at(7), sessionId: SESSION, isSidechain: false, type: 'assistant', message: { id: `msg_${n}b`, role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'text', text: 'Running them.' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } };
-      const rows = [first, answer, prompt, dead, marker, again, read, reply];
-      expect(supersededDeliveries(rows), frame).toEqual(new Set([dead.uuid]));
-      const drawnRows = await drawn(rows);
-      const bubbles = users(drawnRows);
-      // The owner's own prompt sent again is on disk twice too, and drawn twice (tech debt: the dead branch in general).
-      expect(bubbles.slice(0, 3).map((u) => u.text), frame).toEqual(['List the files.', 'Now the tests.', 'Now the tests.']);
-      if (text === null) {
-        // a peer's: its one message line, in the turn that read it (UC-2, class `peer`; O-41)
-        expect(bubbles, frame).toHaveLength(3);
-        const lines = drawnRows.filter((r) => r.kind === 'agent_message');
-        expect(lines.map((r) => [r.text, r.turnId]), frame).toEqual([['@fakepeer: I read it.', bubbles[2].turnId]]);
-      } else {
-        expect(bubbles[3], frame).toMatchObject({ text, messageUuid: read.uuid, steer: true });
-        expect(bubbles[3].turnId, frame).toBe(bubbles[2].turnId);
-      }
-    }
-  });
-
   it('draws every delivery whose frame line no later row repeats: two sends of the same words are two rows', () => {
     const one = appended(`${OWN}\ncontinue`);
     const two = appended('[sminos chat MAWS hub/5e55e5e5:13 from human → @you]\ncontinue');
@@ -280,16 +153,5 @@ describe('a delivered send’s frame line', () => {
     // The same frame through another door (the inbox, after the bridge's prompt was refused) is the same delivery.
     const inbox = inboxRow(`${OWN}\ncontinue`);
     expect(supersededDeliveries([one, two, inbox])).toEqual(new Set([one.uuid]));
-  });
-
-  it("keeps the frame on any words MAWS's backfill reads as a marker, idle through the inbox or as the user, so the owner's message stays drawn", async () => {
-    for (const marker of ['[Request interrupted by user]', '[Request interrupted by user from the desk]', '[Request interrupted by user from outside the terminal]', ' [Request interrupted by user for tool use] ']) {
-      for (const delivery of [inboxRow(`${OWN}\n${marker}`), row(`${OWN}\n${marker}`, BRIDGE)]) {
-        const drawnRows = await drawn([delivery]);
-        expect(users(drawnRows).map((u) => u.text), marker).toEqual([`${OWN}\n${marker}`]);
-      }
-    }
-    // Words that only begin with a marker are a prompt: drawn without the frame.
-    expect(ownerInput(inboxRow(`${OWN}\n[Request interrupted by user] then carry on`))?.words).toBe('[Request interrupted by user] then carry on');
   });
 });

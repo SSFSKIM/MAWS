@@ -1,11 +1,10 @@
 // The local-latency bench's engine as its callers see it (P5 O1, M1): the shell wrapper that MAWS_E2E_ENGINE_BIN names,
-// and the stub's marker text and pace, which test/support/latency-engine-stub.mjs writes and its test reads back.
+// and the stub's marker text, which test/support/latency-engine-stub.mjs writes.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FIXTURE_ENGINE_VERSION } from './engine-pin';
 
 export const LATENCY_STUB = join(__dirname, 'latency-engine-stub.mjs');
-export const LATENCY_STUB_PACE_MS = 10; // one text delta every 10 ms, the recorded engine's median (O1 Surprises)
 
 // The k-th delta's text of a turn (k from 1), and the pattern that finds one in the page.
 export const markerOf = (turn: number, k: number): string => `⟦t${turn}:${k}⟧ `;
@@ -36,9 +35,6 @@ export interface LatencyEngineLoad {
   promptMs?: number;
 }
 const LOAD_NODE_FLAGS = ['--experimental-strip-types', '--disable-warning=ExperimentalWarning', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON'];
-
-// The counts file of the stub process `pid` serving `sessionId`
-export const loadCountsPath = (counts: string, sessionId: string, pid: number): string => join(counts, `${sessionId}-${pid}.json`);
 
 // One process start of the stub, as it writes it to its starts file: its pid, its clock's read (the bench's clock,
 // `performance.timeOrigin + performance.now()`), the session id it was launched under, its folder and its engine

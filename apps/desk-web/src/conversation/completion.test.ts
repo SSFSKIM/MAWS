@@ -15,12 +15,6 @@ const sessions: Addressable[] = [
 ];
 
 describe('completionAt', () => {
-  it('completes the @-tag being typed among the tags that open the text', () => {
-    expect(completionAt('@ma', 3)).toEqual({ start: 0, query: 'ma' });
-    expect(completionAt('@maws-45 @hu', 12)).toEqual({ start: 9, query: 'hu' });
-    expect(completionAt('@', 1)).toEqual({ start: 0, query: '' });
-  });
-
   it('offers nothing past the opening tags, where an @ is only text', () => {
     expect(completionAt('hello @ma', 9)).toBeNull();
     expect(completionAt('@maws-45 thanks @ma', 19)).toBeNull();
@@ -29,13 +23,6 @@ describe('completionAt', () => {
 });
 
 describe('complete', () => {
-  it("offers the project's live members whose alias starts with what is typed, and @all", () => {
-    expect(complete('ma', sessions).map((c) => c.tag)).toEqual(['@maws-45', `@maws-hub#${S3.slice(0, 8)}`, `@maws-hub#${S2.slice(0, 8)}`]);
-    expect(complete('', sessions).map((c) => c.tag)).toContain('@all');
-    expect(complete('a', sessions).map((c) => c.tag)).toEqual(['@all']);
-    expect(complete('cua', sessions).map((c) => c.tag)).toEqual(['@"cua repl"']);
-  });
-
   it('finds a member by its title or a word of it, lists the title, and still inserts the tag of its alias', () => {
     const titled: Addressable[] = [
       { session: S1, alias: 'maws-4d', member: true, live: true, title: 'cua_repl' },

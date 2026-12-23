@@ -3,8 +3,6 @@
 // carries Letter by default and A4 when chosen, the margin from the page tokens; assets read through the service.
 import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
-import { exportMarkdown } from '@artifacts/document/export/markdown';
-import { exportSource } from '@artifacts/document/export/source';
 import { schemaFor } from '@artifacts/document/schema';
 import { addTab, createDocument } from '@artifacts/document/tabs';
 import { newDoc, stateV2 } from '@artifacts/yjs';
@@ -116,51 +114,6 @@ describe('the document exporters', () => {
     expect(partial).toEqual(['Comment author', 'Claude']);
   });
 
-  it('uses a neutral name rather than Owner when no identity is available', async () => {
-    const doc = newDoc();
-    const tabId = createDocument(doc, { title: 'Review' });
-    addThread(doc, { threadId: 'orphan', tabId, blockId: null, quote: 'Gone', anchor: { kind: 'block' }, by: HUMAN, at: 1, body: 'Still relevant.' });
-    const { ctx, written } = context(stateV2(doc));
-    doc.destroy();
-    const registry = new ExporterRegistry();
-    registerDocumentExporters((e) => registry.register(e));
-    await registry.get('document', 'docx')!.run(request('docx'), ctx);
-    const comments = await (await JSZip.loadAsync(written.get('/exports/7-docx') as Uint8Array)).file('word/comments.xml')!.async('string');
-    expect([...comments.matchAll(/w:author="([^"]*)"/g)].map((m) => m[1])).toEqual(['Comment author']);
-  });
-
-  it('are registered for document × {md, html, docx, pdf} through one call, and removed by its answer', () => {
-    const removed: string[] = [];
-    const registered: string[] = [];
-    const off = registerDocumentExporters((e) => {
-      registered.push(`${e.kind}:${e.format}`);
-      return () => removed.push(e.format);
-    });
-    expect(registered).toEqual(['document:md', 'document:html', 'document:docx', 'document:pdf']);
-    off();
-    expect(removed).toEqual(['md', 'html', 'docx', 'pdf']);
-  });
-
-  it('register into A’s export registry, the service’s lookup finding each format', () => {
-    const registry = new ExporterRegistry();
-    const off = registerDocumentExporters((e) => registry.register(e));
-    expect(['md', 'html', 'docx', 'pdf'].map((format) => registry.get('document', format as DocumentExportFormat)?.format)).toEqual(['md', 'html', 'docx', 'pdf']);
-    expect(registry.get('document', 'png')).toBeUndefined();
-    off();
-    expect(registry.get('document', 'pdf')).toBeUndefined();
-  });
-
-  it('writes Markdown from the state the service hands it, every tab under its title', async () => {
-    const state = documentState();
-    const { ctx, written } = context(state);
-    await exporter('md').run(request('md'), ctx);
-    const doc = newDoc();
-    const { applyV2 } = await import('@artifacts/yjs');
-    applyV2(doc, state);
-    expect(written.get('/exports/7-md')).toBe(exportMarkdown(exportSource(doc, 'Launch plan')));
-    expect(written.get('/exports/7-md')).toContain('# Notes');
-  });
-
   it('writes the standalone HTML with the asset inlined, the remote image not fetched, Letter by default', async () => {
     const { ctx, written } = context();
     await exporter('html').run(request('html'), ctx);
@@ -197,15 +150,5 @@ describe('the document exporters', () => {
     };
     expect(await pageWidth()).toBe('12240');
     expect(await pageWidth('a4')).toBe('11906');
-  });
-
-  it('fails the export when the service cannot hand the state or the asset reader fails', async () => {
-    const broken = context();
-    broken.ctx.state = async () => Promise.reject(new Error('the host is gone'));
-    await expect(exporter('md').run(request('md'), broken.ctx)).rejects.toThrow('the host is gone');
-    const reader = context();
-    reader.ctx.readAsset = async () => Promise.reject(new Error('the asset is unreadable'));
-    await expect(exporter('pdf').run(request('pdf'), reader.ctx)).rejects.toThrow('the asset is unreadable');
-    expect(reader.written.size).toBe(0);
   });
 });

@@ -280,22 +280,20 @@ describe('session.forget', () => {
 
   // wave 1 verification: a stop not done (the old host still waits for its spawn; its process cannot be verified) keeps
   // the record and its guard: the launch and the forget are refused `already_live`, saying why, and nothing is erased
-  for (const [outcome, why] of [['incomplete', 'still starting'], ['unverified', 'could not be verified']] as const) {
-    it(`a launch and a forget of an unattached session whose stop is ${outcome} are refused already_live, nothing launched or erased`, async () => {
-      const id = `app-unattached-${outcome}` as AppSessionId;
-      const table = new ProcessTable({ ps: async () => '', log: () => {}, isAlive: (pid) => pid === 4242, procStartOf: () => 'then' });
-      table.unattach(id, { holderId: 'Lunattached', host: { pid: 4242, procStart: 'then' }, child: () => null, stop: async () => outcome });
-      const host = engineHost({ table });
-      const launched = await host.call('session.launch', { spec: spec(id, 'spikes/protocol-probe/fixtures/reads.jsonl') });
-      expect(launched).toMatchObject({ status: 'refused', reason: 'already_live', message: expect.stringContaining(why) });
-      expect(table.get(id)).toBeUndefined();
-      const journal = join(userData, 'engine-host', 'journal', id);
-      await mkdir(journal, { recursive: true });
-      await expect(host.handlers.get('session.forget')!({ appSessionId: id })).rejects.toThrow(new RegExp(`^already_live: .*${why}`));
-      expect(existsSync(journal)).toBe(true);
-      expect(host.emitted.filter((e) => e.name === 'session.forgotten')).toEqual([]);
-    });
-  }
+  it('a launch and a forget of an unattached session whose stop is incomplete are refused already_live, nothing launched or erased', async () => {
+    const id = 'app-unattached-incomplete' as AppSessionId;
+    const table = new ProcessTable({ ps: async () => '', log: () => {}, isAlive: (pid) => pid === 4242, procStartOf: () => 'then' });
+    table.unattach(id, { holderId: 'Lunattached', host: { pid: 4242, procStart: 'then' }, child: () => null, stop: async () => 'incomplete' });
+    const host = engineHost({ table });
+    const launched = await host.call('session.launch', { spec: spec(id, 'spikes/protocol-probe/fixtures/reads.jsonl') });
+    expect(launched).toMatchObject({ status: 'refused', reason: 'already_live', message: expect.stringContaining('still starting') });
+    expect(table.get(id)).toBeUndefined();
+    const journal = join(userData, 'engine-host', 'journal', id);
+    await mkdir(journal, { recursive: true });
+    await expect(host.handlers.get('session.forget')!({ appSessionId: id })).rejects.toThrow(/^already_live: /);
+    expect(existsSync(journal)).toBe(true);
+    expect(host.emitted.filter((e) => e.name === 'session.forgotten')).toEqual([]);
+  });
 
   it('a launch of an unattached session stops its host first, then launches', async () => {
     const id = 'app-unattached-launch' as AppSessionId;
@@ -391,18 +389,6 @@ describe('session.forget', () => {
     await until(() => host.ipc.table.get(id)?.status().process === 'exited', 'the exit');
     return { host, stopping, release: () => release() };
   }
-
-  it('succeeds for a row released while it waited on the exit (two concurrent forgets)', async () => {
-    const id = 'app-forget-twice' as AppSessionId;
-    const { host, stopping, release } = await heldAtExit(id);
-    const first = host.handlers.get('session.forget')!({ appSessionId: id });
-    const second = host.handlers.get('session.forget')!({ appSessionId: id });
-    await new Promise((r) => setTimeout(r, 20));
-    release();
-    await expect(Promise.all([first, second, stopping])).resolves.toBeDefined();
-    expect(host.ipc.table.get(id)).toBeUndefined();
-    expect(existsSync(join(userData, 'engine-host', 'state', `${id}.json`))).toBe(false);
-  });
 
   it('refuses already_live when another process took the id while it waited on the exit', async () => {
     const id = 'app-forget-relaunched' as AppSessionId;

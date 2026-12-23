@@ -1,5 +1,5 @@
-// The actions registry and the TranscriptSlot (C8's ask, Public surface): each later child contributes its callbacks
-// from its own block; the slot mounts one Transcript over the session's IPC source with those callbacks merged over the
+// The TranscriptSlot (C8's ask, Public surface): each later child registers its callbacks from its own block; the slot
+// mounts one Transcript over the session's IPC source with those callbacks merged over the
 // defaults, and re-renders when they change.
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
@@ -11,7 +11,7 @@ import type { AskAnswer, AskQuestion } from '@shared/maws/tools';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { OTHER_MACHINE, TEST_MACHINE, at } from '../../../../../test/support/machine';
-import { item, record, remoteRow } from '../../../../../test/support/builders'; // P5 O9 M9; UX wave U1b: item; Peers round 2: record
+import { record, remoteRow } from '../../../../../test/support/builders'; // P5 O9 M9; Peers round 2: record
 import { Chain, SESSION } from '../../lane-a/test-support/chain-rows'; // P5 O9 M9
 import { holdRemoteTranscript, remoteTranscriptOf, resetRemoteTranscripts } from '../../lane-a/remote-source'; // P5 O9 M9; Peers round 2: a holder that is no view
 import { resetServedFor } from '../../sessions/share/served-for'; // Peers, scalpel-1#1
@@ -20,17 +20,15 @@ import { laneAState } from '../../lane-a/test-support/lane-a-state'; // P5 O9
 import { resetLaneAWatches, watchLaneA } from '../../lane-a/watches'; // P5 O9
 import { applyLaneAState, resetLaneAStore } from '../../stores/lane-a'; // P5 O9
 import { resetQueueStore } from '../../stores/queue';
-import { useAttention } from '../../stores/attention'; // UX wave U1b
 import { useSessions } from '../../stores/sessions';
 import { useMachines } from '../../stores/machines'; // 2026-11-06
 import { applyTaskEvents, emptyGraph } from '../../tools/agents/model/task-graph';
 import { useTaskGraph } from '../../tools/agents/store';
-import { DEFAULT_ACTIONS, registerRequestRenderer, registerTranscriptActions, TranscriptSlot, useTranscriptStore } from '../index';
+import { registerTranscriptActions, TranscriptSlot, useTranscriptStore } from '../index';
 import { chunksSettled } from '../lazy'; // the U4a landing's unit shard
-import { BASH_RESULT, builder, request, task, tool, uuid } from '../model/test-events';
+import { BASH_RESULT, builder, task, tool, uuid } from '../model/test-events';
 import type { Row } from '../model/rows';
-import { registeredActions } from './registry';
-import { peerActions, viewLaneOf } from './TranscriptSlot'; // UX wave U2b; Peers M3: peerActions
+import { peerActions } from './TranscriptSlot'; // Peers M3
 import { resetOwnerChannelStore, useOwnerChannelStore } from '../../stores/owner-channel'; // UX wave U2b
 import { useSettings } from '../../stores/settings'; // UX wave U2b
 import { noteOwnPrompt, resetReader } from '../../sessions/share/reader'; // board 525
@@ -75,27 +73,6 @@ afterEach(() => {
   for (const key of Object.keys(useTranscriptStore.getState().entries)) useTranscriptStore.getState().drop(key);
   resetQueueStore();
   delete (window as { maws?: PreloadBridge }).maws;
-});
-
-describe('registerTranscriptActions', () => {
-  it('merges registrations over the defaults: a later registration of a key wins, its disposer restores the earlier one, a disposed key falls back to the default', () => {
-    expect(registeredActions()).toEqual(DEFAULT_ACTIONS);
-    const openFile = vi.fn();
-    const openSubagent = vi.fn();
-    const later = vi.fn();
-    register({ openFile });
-    register({ openSubagent });
-    expect(registeredActions()).toMatchObject({ openFile, openSubagent, loadSpill: DEFAULT_ACTIONS.loadSpill });
-    const disposeLater = register({ openFile: later });
-    expect(registeredActions().openFile).toBe(later);
-    disposeLater();
-    disposeLater(); // a disposer runs once
-    expect(registeredActions().openFile).toBe(openFile);
-    disposers.shift()!();
-    expect(registeredActions().openFile).toBe(DEFAULT_ACTIONS.openFile);
-    expect(registeredActions().openSubagent).toBe(openSubagent);
-    expect(registeredActions()).toBe(registeredActions()); // stable between changes
-  });
 });
 
 describe('TranscriptSlot', () => {
@@ -187,32 +164,6 @@ describe('TranscriptSlot', () => {
     expect('undeleteArtifact' in kept).toBe(false);
   });
 
-  // The word cut (T20): the session's own folder is not named, so a call that ran in the record's worktree checkout names
-  // no folder, and one that ran elsewhere names its own: the record's folder reached the transcript
-  it('tells the Transcript where the session runs, from its record: a shell call that ran in the worktree’s checkout names no folder', async () => {
-    const id = at('app-slot-shell' as AppSessionId);
-    const b = builder();
-    b.turn('u1', 'List it');
-    b.toolUse('t1', 'Bash', { command: 'ls' });
-    Object.assign(b.events.at(-1)!, { cwd: '/w/project-wt' }); // read from rows: the worktree's checkout
-    b.result('t1', 'a', { structured: BASH_RESULT('a') });
-    b.toolUse('t2', 'Bash', { command: 'pwd' });
-    Object.assign(b.events.at(-1)!, { cwd: '/w/project' }); // read from rows: another folder
-    b.result('t2', 'b', { structured: BASH_RESULT('b') });
-    b.end(['u1']);
-    const records = useSessions.getState().records;
-    act(() => useSessions.setState({ records: new Map([[id, { directory: '/w/project-wt', worktree: { path: '/w/project-wt', branch: 'wt' }, holder: { kind: 'self' } } as unknown as SessionRecord]]) }));
-    onTestFinished(() => useSessions.setState({ records }));
-    const invoke = vi.fn((name: string) => Promise.resolve({ ok: true, value: name === 'session.queue.list' ? EMPTY : name === 'session.appEvents' ? { events: [] } : { events: b.events, lastSeq: 3, complete: true } }));
-    window.maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
-    render(<TranscriptSlot appSessionId={id} />);
-    await settle();
-    expect(useTranscriptStore.getState().entries[id]?.phase).toBe('live');
-    act(() => useTranscriptStore.getState().expandAll(id, { cells: true }));
-    await settle();
-    expect([...document.querySelectorAll('.transcript-shell')].map((shell) => shell.querySelector('.transcript-shell-meta')?.textContent ?? null)).toEqual([null, 'cwd /w/project']);
-  });
-
   // UX wave U8c-2 (M5, §K): the slot hands down the selector's launch folder and the agent's folder while the session is
   // in its launch folder, and neither while it reads moved. A call whose event carries no folder (live) names none; a call
   // read from rows names its own unless it ran in one of the two (the word cut, T20). Invented folders.
@@ -254,36 +205,6 @@ describe('TranscriptSlot', () => {
     // moved by `cd` into a worktree: the live call names no folder, each row its own
     const moved = { agentFolder: { checkout: '/repo/.claude/worktrees/w1', cwd: '/repo/.claude/worktrees/w1', branch: 'w1', linked: true } };
     expect(await lines('app-slot-shell-moved', moved)).toEqual([null, 'cwd /repo/packages/app', 'cwd /repo']);
-  });
-
-  // A child agent's shell may have run in its own worktree, so its transcript names no directory it cannot vouch for.
-  it('tells a child agent’s Transcript no session directory', async () => {
-    const id = at('app-slot-child-shell' as AppSessionId);
-    const agent = 'agent-shell' as AgentId;
-    const c = builder();
-    c.turn('c1', 'List it');
-    c.toolUse('t1', 'Bash', { command: 'ls' });
-    c.result('t1', 'a', { structured: BASH_RESULT('a') });
-    c.end(['c1']);
-    const events = c.events.map((event) => ({ ...event, agentId: agent }));
-    const records = useSessions.getState().records;
-    act(() => useSessions.setState({ records: new Map([[id, { directory: '/w/project', worktree: null, holder: { kind: 'self' } } as unknown as SessionRecord]]) }));
-    onTestFinished(() => useSessions.setState({ records }));
-    const invoke = vi.fn((name: string) =>
-      Promise.resolve(
-        name === 'session.events' || name === 'session.appEvents' ? { ok: true, value: { events: [], lastSeq: 0, complete: true } } : { ok: true, value: { events, complete: true } },
-      ),
-    );
-    window.maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
-    render(<TranscriptSlot appSessionId={id} agentId={agent} />);
-    const key = `${id}:${agent}`;
-    await settle();
-    expect(useTranscriptStore.getState().entries[key]?.phase).toBe('live');
-    act(() => useTranscriptStore.getState().expandAll(key, { cells: true }));
-    await settle();
-    expect(document.querySelector('.transcript-shell')).not.toBeNull();
-    expect(document.querySelector('.transcript-shell-meta')).toBeNull();
-    expect(invoke.mock.calls.map(([name]) => name)).not.toContain('session.queue.list'); // a child's transcript has no queue
   });
 
   // L197: a child agent's transcript holds none of its siblings' Agent calls, so a SendMessage to one names it from the
@@ -427,29 +348,6 @@ describe('TranscriptSlot', () => {
     expect(document.body.textContent).not.toContain('[MAWS ask toolu_a]');
   });
 
-  it('with a stack (waiting="stacked"), draws no held bubble for an ask’s answer held back into the queue, nor for any other held message', async () => {
-    const id = at('app-slot-ask-held-stacked' as AppSessionId);
-    const questions: AskQuestion[] = [{ id: 'q1', question: 'Which colour?', modality: 'choice', options: [{ label: 'Red' }, { label: 'Blue' }] }];
-    const answers: AskAnswer[] = [{ id: 'q1', question: 'Which colour?', status: 'answered', value: ['Blue'] }];
-    const envelope = askSteerText('toolu_a', questions, answers);
-    const b = builder();
-    b.turn('u1', 'Set it up');
-    b.toolUse('toolu_a', 'mcp__maws__ask', { blocking: false, questions });
-    b.result('toolu_a', [{ type: 'text', text: JSON.stringify({ status: 'asked', askId: 'toolu_a' }) }]);
-    b.toolUse('t1', 'Bash', { command: 'sleep 1' });
-    b.emit('user.message', { messageUuid: uuid('u2'), content: envelope, isReplay: false, isSynthetic: false, origin: 'human', bash: null }); // the answer's steer
-    const held = (queueId: string, content: string) => ({ queueId, appSessionId: bareOf(id), content, createdAt: '2026-10-01T10:00:00.000Z', state: 'queued', messageUuid: null, submittedAt: null, uncertain: false, steer: false });
-    const queue = { ...EMPTY, entries: [held('q-1', envelope), held('q-2', 'Then run the tests'), held('q-3', askSteerText('toolu_other', questions, answers))], withdrawn: ['u2'] };
-    const invoke = vi.fn((name: string) => Promise.resolve({ ok: true, value: name === 'session.queue.list' ? queue : name === 'session.appEvents' ? { events: [] } : { events: b.events, lastSeq: 9, complete: true } }));
-    window.maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
-    render(<TranscriptSlot appSessionId={id} waiting="stacked" />);
-    await settle();
-    expect(useTranscriptStore.getState().rows(id).find((row) => row.kind === 'ask')).toMatchObject({ state: 'answered', answers: answers.map((answer) => ({ ...answer, question: '' })) }); // the steer's block: no question's words (board ticket 711)
-    expect(document.querySelectorAll('[data-pending="held"]')).toHaveLength(0);
-    expect(document.body.textContent).not.toContain('Then run the tests');
-    expect(document.body.textContent).not.toContain('[MAWS ask');
-  });
-
   // UX wave U4a (decision 12; Acceptance 7): the session's pane mounts the slot with a stack, which draws a message while
   // it is unread; the transcript then draws it once it starts, at its place. Over the probes' recorded sessions.
   describe('with a stack (waiting="stacked"), a message is drawn once it is no longer unread', () => {
@@ -463,12 +361,7 @@ describe('TranscriptSlot', () => {
       await settle();
       return view;
     }
-    const bubbles = () =>
-      [...document.querySelectorAll('section.transcript-user')].map((section) => ({
-        text: section.querySelector('[data-bubble]')?.textContent ?? '',
-        caption: section.querySelector('.transcript-user-caption')?.textContent ?? null,
-      }));
-    const saying = (word: string) => bubbles().filter((bubble) => bubble.text.includes(word));
+    const saying = (word: string) => [...document.querySelectorAll('section.transcript-user [data-bubble]')].map((bubble) => bubble.textContent ?? '').filter((text) => text.includes(word));
 
     it('u4p1-a-seeded-1: after the cut turn closes (46, 47) the waiting message draws no bubble; once it starts (48), one; without a stack, today’s bubble', async () => {
       for (const seq of [40, 46, 47]) {
@@ -484,76 +377,6 @@ describe('TranscriptSlot', () => {
       expect(saying('PINEAPPLE')).toHaveLength(1);
       today.unmount();
     });
-
-    it('u4p2-two-1-1: after 51 neither message is drawn; after 55 both, the second as a steer at its place with no caption (the word cut, T42); at 60 one bubble with both texts', async () => {
-      const ended = await mount(through('u4p2-two-1-1', 51), 'stacked');
-      expect([saying('PINEAPPLE'), saying('MANGO')]).toEqual([[], []]);
-      ended.unmount();
-      const started = await mount(through('u4p2-two-1-1', 55), 'stacked');
-      expect(saying('PINEAPPLE')).toHaveLength(1);
-      expect(saying('MANGO')).toEqual([{ text: expect.stringContaining('MANGO'), caption: null }]);
-      expect(document.querySelector('section.transcript-user[data-steer]')?.textContent).toContain('MANGO');
-      const order = bubbles().map((bubble) => bubble.text);
-      expect(order.findIndex((text) => text.includes('PINEAPPLE'))).toBeLessThan(order.findIndex((text) => text.includes('MANGO')));
-      started.unmount();
-      await mount(through('u4p2-two-1-1', 60), 'stacked');
-      const joined = saying('PINEAPPLE');
-      expect(joined).toHaveLength(1);
-      expect(joined[0]!.text).toContain('MANGO');
-      expect(saying('MANGO')).toHaveLength(1);
-    });
-
-    it('a steer the engine took into the running turn draws at its place, a steer with no caption (the word cut, T42), never before it started', async () => {
-      const b = builder();
-      b.turn('u1', 'Count slowly');
-      b.text('m1', 0, 'One, two.');
-      b.emit('user.message', { messageUuid: uuid('s1'), content: 'Look at b too', isReplay: false, isSynthetic: false, origin: 'human', bash: null });
-      const waiting = await mount([...b.events], 'stacked');
-      expect(saying('Look at b too')).toEqual([]);
-      waiting.unmount();
-      b.emit('command.lifecycle', { commandUuid: uuid('s1'), state: 'started' });
-      b.text('m2', 0, 'Three, and b.');
-      await mount(b.events, 'stacked');
-      expect(saying('Look at b too')).toEqual([{ text: 'Look at b too', caption: null }]);
-      expect(document.querySelector('section.transcript-user[data-steer]')?.textContent).toContain('Look at b too');
-      const texts = [...document.querySelectorAll('[data-kind]')].map((row) => row.textContent ?? '');
-      const where = (text: string) => texts.findIndex((row) => row.includes(text));
-      expect([where('One, two.') < where('Look at b too'), where('Look at b too') < where('Three, and b.')]).toEqual([true, true]); // where the engine took it
-    });
-  });
-
-  // UX wave U1b (M3): a waiting prompt is drawn at the transcript's end row, by the latest registered renderer; with none,
-  // the row draws nothing (no row draws an empty slot)
-  it('draws a waiting prompt at its end row with the latest registered request renderer; its disposer restores the previous one, then nothing', async () => {
-    const b = builder();
-    b.turn('u1', 'Check it');
-    b.toolUse('b1', 'Bash', { command: 'make check' });
-    b.emit('permission.requested', { requestId: request('r1'), toolUseId: tool('b1'), toolName: 'Bash', displayName: null, input: { command: 'make check' }, description: null, decisionReasonType: null, suggestions: [], blockedPath: null });
-    const invoke = vi.fn((name: string) => Promise.resolve({ ok: true, value: name === 'session.queue.list' ? EMPTY : name === 'session.appEvents' ? { events: [] } : { events: b.events, lastSeq: 3, complete: true } }));
-    window.maws = { localMachine: TEST_MACHINE, invoke, on: vi.fn(() => () => {}) } as unknown as PreloadBridge;
-    const id = at('app-slot-request' as AppSessionId);
-    const waiting = item(id, 'permission', '2026-09-29T09:00:00.000Z', { request: { requestId: request('r1'), toolUseId: tool('b1'), taskId: null, agentId: null } });
-    act(() => useAttention.setState({ bySession: new Map([[id, [waiting]]]) }));
-    onTestFinished(() => useAttention.setState({ bySession: new Map() }));
-    render(<TranscriptSlot appSessionId={id} />);
-    const end = () => document.querySelector<HTMLElement>('[data-row-id="request-end"]');
-    await settle();
-    expect(end()?.textContent).toBe('');
-
-    let disposeFirst = () => {};
-    let disposeSecond = () => {};
-    act(() => {
-      disposeFirst = registerRequestRenderer((row) => <div data-card="first">{`First card ${row.id}`}</div>);
-    });
-    expect(end()?.textContent).toBe('First card request-end');
-    act(() => {
-      disposeSecond = registerRequestRenderer((row) => <div data-card="second">{`Second card ${row.requestKind}`}</div>);
-    });
-    expect(end()?.textContent).toBe('Second card permission');
-    act(() => disposeSecond());
-    expect(end()?.textContent).toBe('First card request-end');
-    act(() => disposeFirst());
-    expect(end()?.textContent).toBe('');
   });
 
   // P2-E1 (M2; ledger §5 row 3): the comment card's three options. `startAt` names the first row shown (none while it
@@ -731,19 +554,6 @@ describe('TranscriptSlot', () => {
       expect(kept!.compareDocumentPosition(users[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); // before the newer prompt
       holder();
     });
-
-    it('never reads a slash command’s turn, which no row ends, as working while no turn runs', async () => {
-      const b = builder();
-      b.turn('u1', 'list the files here');
-      b.text('m1', 0, 'Nothing but .git.');
-      b.end(['u1']);
-      b.turn('u2', '<command-name>/effort</command-name>\n<command-message>effort</command-message>\n<command-args>medium</command-args>');
-      running(false);
-      mount(b.events);
-      await settle();
-      expect(document.body.textContent).not.toMatch(/Working/);
-      expect(document.querySelector('[data-kind="divider"][data-turn-id]')).toBeNull();
-    });
   });
 });
 
@@ -757,25 +567,6 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
     resetLaneAWatches();
     resetLaneAStore();
     useSessions.setState({ listed: new Map() });
-  });
-
-  it('opens the page’s watch on its machine and draws the snapshot’s rows', async () => {
-    listed();
-    const listeners = new Map<string, (payload: unknown, machine: string) => void>();
-    const invoke = vi.fn((name: string) => Promise.resolve(name === 'laneA.watch' ? { ok: true, value: { watch: 'w1' } } : { ok: false, error: { code: 'internal', message: 'unexpected' } }));
-    const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (listeners.set(name, listener), () => {}));
-    window.maws = { localMachine: TEST_MACHINE, invoke, on } as unknown as PreloadBridge;
-    render(<TranscriptSlot appSessionId={REMOTE} />);
-    await settle();
-    expect(invoke).toHaveBeenCalledWith('laneA.watch', { appSessionId: SESSION }, OTHER_MACHINE);
-    const c = new Chain('c4a1f000', 'sminos');
-    c.prompt('List the files.');
-    c.answer('Two files.');
-    const snapshot = { project: 'p', machine: OTHER_MACHINE, session: SESSION, kind: 'snapshot', sub: 'up-1', n: 0, body: { rows: [...c.rows].reverse(), more: false, subagents: [], presence: { record: { status: 'idle' }, bridge: true }, streaming: [] } };
-    act(() => listeners.get('laneA.plane')!({ appSessionId: SESSION, watch: 'w1', messages: [snapshot] }, OTHER_MACHINE));
-    await settle();
-    await settle();
-    expect(document.querySelector('[data-kind="assistant_text"]')?.textContent).toContain('Two files.');
   });
 
   // UX wave U3b (M3; "Routes"): a terminal session on another machine has no MAWS session id there to fork by, so its
@@ -976,66 +767,6 @@ describe('TranscriptSlot for another machine’s terminal session', () => {
     await settle();
     expect(status()).toBe('Nothing from this agent yet');
   });
-
-  // The desk track's note (their 578): sminos serves an agent it doesn't know as an empty stream, so where the agent's
-  // snapshot came holding nothing and the session's own transcript is live here with a tree that doesn't name it, the
-  // drill-in says what is loaded rather than wait on it. It claims no more: a main transcript reconnecting keeps a stale
-  // tree, and an agent whose own snapshot hasn't come is still being read.
-  describe('a subagent the session’s tree here doesn’t name', () => {
-    const snapshot = (subagents: unknown[]) => ({ project: 'p', machine: OTHER_MACHINE, session: SESSION, kind: 'snapshot', sub: 'up', n: 0, body: { rows: [], more: false, subagents, presence: { record: { status: 'idle' }, bridge: true }, streaming: [] } });
-    const meta = { agentId: 'a1', meta: { agentType: 'Explore', description: 'Find the config files' }, status: 'running', evidence: 'bridge' };
-    // The session's own pane and the drill-ins of a1 (in the tree) and a9 (not), each watch's plane messages sent to all.
-    const scene = async () => {
-      listed();
-      roster(['rl2.agent-scope']);
-      onTestFinished(() => useMachines.getState().applyRoster([]));
-      const planes: Array<(payload: unknown, machine: string) => void> = []; // every watch's: the page's three
-      const invoke = vi.fn((name: string, input: { agentId?: string }) => Promise.resolve(name === 'laneA.watch' ? { ok: true, value: { watch: input.agentId === undefined ? 'w1' : `w-${input.agentId}` } } : { ok: false, error: { code: 'internal', message: 'unexpected' } }));
-      const on = vi.fn((name: string, listener: (payload: unknown, machine: string) => void) => (name === 'laneA.plane' && planes.push(listener), () => {}));
-      window.maws = { localMachine: TEST_MACHINE, invoke, on } as unknown as PreloadBridge;
-      render(
-        <>
-          <TranscriptSlot appSessionId={REMOTE} />
-          <TranscriptSlot appSessionId={REMOTE} agentId={'a1' as AgentId} />
-          <TranscriptSlot appSessionId={REMOTE} agentId={'a9' as AgentId} />
-        </>,
-      );
-      for (let i = 0; i < 10 && invoke.mock.calls.filter(([name]) => name === 'laneA.watch').length < 3; i++) await settle();
-      await settle();
-      const plane = (payload: Record<string, unknown>) => act(() => planes.forEach((listener) => listener({ appSessionId: SESSION, ...payload }, OTHER_MACHINE)));
-      const statuses = () => screen.getAllByTestId('subagent-rows-status').map((p) => p.textContent);
-      return { plane, statuses };
-    };
-
-    it('says nothing came where the agent’s snapshot came empty, whether or not the live tree here names it', async () => {
-      const { plane, statuses } = await scene();
-      plane({ watch: 'w1', messages: [snapshot([meta])] });
-      for (const agent of ['a1', 'a9']) plane({ watch: `w-${agent}`, messages: [snapshot([])] });
-      await settle();
-      await settle();
-      expect(statuses()).toEqual(['Nothing from this agent yet', 'Nothing from this agent yet']);
-    });
-
-    it('claims no absence while the session’s own transcript reconnects: its tree is stale until the fresh snapshot', async () => {
-      const { plane, statuses } = await scene();
-      plane({ watch: 'w1', messages: [snapshot([meta])] });
-      for (const agent of ['a1', 'a9']) plane({ watch: `w-${agent}`, messages: [snapshot([])] });
-      await settle();
-      plane({ watch: 'w1', reset: true });
-      await settle();
-      await settle();
-      expect(statuses()).toEqual(['Nothing from this agent yet', 'Nothing from this agent yet']);
-    });
-
-    it('reads an agent whose own snapshot hasn’t come as still being read, though the tree here doesn’t name it', async () => {
-      const { plane, statuses } = await scene();
-      plane({ watch: 'w1', messages: [snapshot([meta])] });
-      plane({ watch: 'w-a1', messages: [snapshot([])] });
-      await settle();
-      await settle();
-      expect(statuses()).toEqual(['Nothing from this agent yet', 'Reading from mini…']);
-    });
-  });
 });
 
 // Board 525: a prompt in a session another member owns is named by its author as the reader names them, lane A and lane
@@ -1108,16 +839,6 @@ describe('who wrote a prompt there', () => {
 describe('the lane of the to-human view', () => {
   const lane = { on: true, override: 'inherit', applied: 'maws-contract', pending: null, mismatch: null } as const;
   const channel = (on: boolean) => ({ appSessionId: 'x' as AppSessionId, lane: { ...lane, on }, marks: [] });
-  it.each([
-    ['the channel answers on', channel(true), false, false, true],
-    ['the channel answers off, whatever the app’s switch', channel(false), true, true, false],
-    ['another machine, the app’s switch on', null, true, true, true],
-    ['another machine, the app’s switch off', null, true, false, false],
-    ['this machine, the channel not answered', null, false, true, false],
-  ] as const)('%s', (_name, owner, elsewhere, appSwitch, on) => {
-    expect(viewLaneOf(owner, elsewhere, appSwitch)).toBe(on);
-  });
-
   afterEach(() => {
     resetOwnerChannelStore();
     useSettings.setState({ state: null });

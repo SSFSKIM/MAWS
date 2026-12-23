@@ -1104,10 +1104,6 @@ describe('a refused call’s kind, from the file', () => {
     userType: 'external', version: '2.1.322', message: { role: 'user', content }, ...fields,
   });
 
-  it('a row with the probe’s keys and toolDenialKind automode-blocked gives that kind', () => {
-    expect(resultsOf([refusedRow({ toolDenialKind: 'automode-blocked' })]).map((r) => r.denial)).toEqual(['automode-blocked']);
-  });
-
   it.each(['user-rejected', 'permission-rule', 'automode-blocked', 'automode-parsing-error', 'automode-unavailable', 'interrupted', 'cancelled'])('the kind %s reads as itself', (kind) => {
     expect(resultsOf([refusedRow({ toolDenialKind: kind })]).map((r) => r.denial)).toEqual([kind]);
   });

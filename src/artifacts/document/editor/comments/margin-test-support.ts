@@ -154,13 +154,6 @@ export function topOf(element: Element | null): number | null {
   return match ? Number(match[2]) : null;
 }
 
-/** The transform's translateX of an entry, 0 when none (P4-B1: no card is shifted since LC-1 item 2; the cases read 0). */
-export function shiftOf(element: Element | null): number {
-  const transform = (element as HTMLElement | null)?.style.transform ?? '';
-  const match = /translate\((-?[\d.]+)px, /.exec(transform);
-  return match ? Number(match[1]) : 0;
-}
-
 /**
  * P4-B1: the editor's `coordsAtPos` answered from the scene: a thread's first drawn position (the display's decorations,
  * as the margin reads them) is at its line's top (`beforeTop` for the side before it); any other position at 0.

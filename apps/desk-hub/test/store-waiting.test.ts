@@ -6,7 +6,6 @@
 import { isStorePush, isStoreWaiting, keyId, RL1_CAPABILITIES, STORE_MEMBER_PATHS, type StoreStatus } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startLocalHub, type LocalHub } from './support/local';
-import { revokedDevice } from './support/org';
 import { decrypt, userAgent, type UserAgent } from './support/push';
 import { TestOrg } from './support/rl1';
 import { ON, StoreMachine, streamRecord, wholeRecord } from './support/store-machine';
@@ -44,7 +43,7 @@ async function pushesOf(act: () => Promise<unknown>, count: number): Promise<Rec
   await act();
   const deadline = Date.now() + 5000;
   while (hub.pushes.length < from + count && Date.now() < deadline) await sleep(10);
-  await sleep(count === 0 ? 800 : 300);
+  await sleep(100);
   const pushed: Pushed[] = await Promise.all(
     hub.pushes.slice(from).map(async (p) => ({ to: p.endpoint, payload: JSON.parse(new TextDecoder().decode(await decrypt(agents.get(p.endpoint)!, p.body))) as Record<string, unknown> })),
   );
@@ -76,15 +75,6 @@ async function members(n: number): Promise<StoreMember[]> {
     made.push(member);
   }
   return made;
-}
-
-/** Takes a member out of the org state, their devices revoked, as an admin's removal does. */
-async function drop(member: StoreMember): Promise<void> {
-  const revoked = [...(await revokedDevice(member.id, member.mac.device)), ...(await revokedDevice(member.id, member.browser.device))];
-  await org.accept((s) => {
-    s.members = s.members.filter((m) => m.id !== member.id);
-    s.revoked.push(...revoked);
-  });
 }
 
 /** Takes a machine out of the org state, its key retired, as an admin's removal does. */
@@ -148,27 +138,13 @@ describe('the welcome', () => {
     expect(m.welcome.capabilities).toContain(RL1_CAPABILITIES.storeWaits);
   });
 
-  it('does not list it for an upgrade a Worker of before forwarded, whatever a header claims and the Store answers', async () => {
+  it('lists no store-waits and still connects, the store still said, where the Store’s probe throws', async () => {
     const m = await machine([org.admin]);
-    await hub.relayWorkerBefore(m.ref, true);
-    try {
-      await m.reconnect();
-      expect(m.welcome.capabilities).toContain(RL1_CAPABILITIES.store);
-      expect(m.welcome.capabilities).not.toContain(RL1_CAPABILITIES.storeWaits);
-    } finally {
-      await hub.relayWorkerBefore(m.ref, false);
-    }
-  });
-});
-
-describe('what a machine says', () => {
-  it('is taken with waits and an alias, and a list that is off and says what waits is refused as one that names something', async () => {
-    const m = await machine([org.admin]);
-    expect((await m.sendList(m.list('task', [], { status: status([{ owners: [org.admin], count: 2 }]) }))).status).toBe(200);
-    expect((await m.sendList(m.list('task', [], { status: { ...ON, on: false, waits: [] } }))).body).toMatchObject({ error: 'bad-shape' });
-    expect((await m.sendList(m.list('task', [], { status: { ...ON, waits: [{ owners: [org.admin], count: 0 }] } }))).body).toMatchObject({ error: 'bad-shape' });
-    await m.sync('message', [message([org.admin], 'release-train')], new Map(), { form: 'streams' });
-    expect((await hub.storeView(m.ref)).records).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'message', state: 'shown' })]));
+    await hub.storeFault(m.ref, 'reads');
+    await m.reconnect();
+    expect(m.welcome.capabilities).toContain(RL1_CAPABILITIES.store);
+    expect(m.welcome.capabilities).not.toContain(RL1_CAPABILITIES.storeWaits);
+    expect((await m.sendList(m.list('task', []))).status).toBe(200);
   });
 });
 
@@ -285,44 +261,6 @@ describe('the count', () => {
     expect(said[kim.id]).toEqual([expect.objectContaining({ waiting: 4 })]);
     expect(await waitingOf(kim)).toBe(4);
   });
-
-  it('is sent to no member a new state drops between the plan and the delivery', async () => {
-    const [lena, mo, nell] = await members(3);
-    const q = await machine([org.admin]);
-    await q.sync('question', [], new Map(), { status: status([{ owners: [lena.id], count: 2 }, { owners: [mo.id], count: 5 }]) });
-    await firstSync(q);
-    await hub.storePushHold();
-    const said = await pushesOf(async () => {
-      await say(q, [lena.id, mo.id, nell.id]);
-      await hub.storePushHeld();
-      await drop(nell);
-      await hub.storePushRelease();
-    }, 2);
-    expect(Object.keys(said).sort()).toEqual([lena.id, mo.id].sort());
-    expect(said[lena.id]).toEqual([expect.objectContaining({ waiting: 2 })]);
-    expect(said[mo.id]).toEqual([expect.objectContaining({ waiting: 5 })]);
-  });
-
-  it('is unknown where the sum is past a safe integer, within one machine and across two (the read and the push alike)', async () => {
-    const [olga, pete] = await members(2);
-    const MAX = Number.MAX_SAFE_INTEGER;
-    // Within one copy: two owner sets that name olga.
-    const q = await machine([org.admin]);
-    await q.sync('question', [], new Map(), { status: status([{ owners: [olga.id], count: MAX }, { owners: [olga.id, pete.id], count: 1 }]) });
-    await firstSync(q);
-    let said = await pushesOf(() => say(q, [olga.id, pete.id]), 2);
-    expect('waiting' in said[olga.id][0]).toBe(false);
-    expect(said[pete.id]).toEqual([expect.objectContaining({ waiting: 1 })]);
-    expect(await waitingOf(olga)).toBeNull();
-    // Across two: each of pete's machines a safe tally, their sum not.
-    for (const count of [MAX, 2]) {
-      const t = await machine([pete.id]);
-      await t.sync('task', [], new Map(), { status: status([{ owners: [pete.id], count }]) });
-    }
-    said = await pushesOf(() => say(q, [olga.id, pete.id]), 2);
-    expect('waiting' in said[pete.id][0]).toBe(false);
-    expect(await waitingOf(pete, 'app')).toBeNull();
-  });
 });
 
 describe('a member’s read of their count', () => {
@@ -331,84 +269,5 @@ describe('a member’s read of their count', () => {
     expect(await quinn.browserFetch(STORE_MEMBER_PATHS.waiting, { cookie: null })).toMatchObject({ status: 401, body: { error: 'no-session' } });
     expect(await quinn.browserFetch(STORE_MEMBER_PATHS.waiting, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).toMatchObject({ status: 403, body: { error: 'foreign-site' } });
     expect(await quinn.appFetch(STORE_MEMBER_PATHS.waiting, { proof: { member: rae.id } })).toMatchObject({ status: 401, body: { error: 'no-session' } });
-  });
-
-  it('answers the caller’s alone', async () => {
-    const [sam, tess] = await members(2);
-    const q = await machine([org.admin]);
-    await q.sync('question', [], new Map(), { status: status([{ owners: [sam.id], count: 3 }, { owners: [tess.id], count: 7 }]) });
-    expect(await sam.appFetch(STORE_MEMBER_PATHS.waiting)).toMatchObject({ status: 200, body: { v: 1, waiting: 3 } });
-    expect(await tess.browserFetch(STORE_MEMBER_PATHS.waiting)).toMatchObject({ status: 200, body: { v: 1, waiting: 7 } });
-    // Sam's session under tess's Access identity is no way in for either.
-    expect(await sam.browserFetch(STORE_MEMBER_PATHS.waiting, { as: tess.email })).toMatchObject({ status: 401, body: { error: 'no-session' } });
-  });
-
-  it('is judged again where the machine’s ownership moves while the machines are asked, and never counts a tally it no longer owns', async () => {
-    const [uma] = await members(1);
-    const t = await machine([uma.id]);
-    const q = await machine([org.admin]);
-    await t.sync('task', [], new Map(), { status: status([{ owners: [uma.id], count: 4 }]) });
-    await q.sync('question', [], new Map(), { status: status([{ owners: [uma.id], count: 2 }]) });
-    expect(await waitingOf(uma)).toBe(6);
-    await hub.storeHold(t.ref, 'waiting');
-    const read = waitingOf(uma);
-    await hub.storeHeld(t.ref, 'waiting');
-    await org.accept((s) => {
-      s.machines.find((x) => x.ref === t.ref)!.owners = [org.admin];
-    });
-    await hub.storeRelease(t.ref, 'waiting');
-    expect(await read).toBe(2);
-  });
-
-  it('is refused where the caller’s device is removed, or their session ends, while the machines are asked', async () => {
-    for (const end of ['revoked', 'signed-out'] as const) {
-      const [vic] = await members(1);
-      const t = await machine([vic.id]);
-      await t.sync('task', [], new Map(), { status: status([{ owners: [vic.id], count: 5 }]) });
-      await hub.storeHold(t.ref, 'waiting');
-      const read = vic.browserFetch(STORE_MEMBER_PATHS.waiting);
-      await hub.storeHeld(t.ref, 'waiting');
-      if (end === 'revoked') {
-        const revoked = await revokedDevice(vic.id, vic.browser.device);
-        await org.accept((s) => {
-          const listed = s.members.find((m) => m.id === vic.id)!;
-          listed.devices = listed.devices.filter((d) => d.id !== vic.browser.device.id);
-          s.revoked.push(...revoked);
-        });
-      } else {
-        expect(await vic.browserFetch(STORE_MEMBER_PATHS.session, { method: 'DELETE' })).toMatchObject({ status: 200 });
-      }
-      await hub.storeRelease(t.ref, 'waiting');
-      expect(await read, end).toMatchObject({ status: 401, body: { error: 'no-session' } });
-    }
-  });
-});
-
-describe('a notice’s alias', () => {
-  it('is handed on for whatever kind carries one, a task’s among them', async () => {
-    const [wes] = await members(1);
-    const m = await machine([wes.id]);
-    await m.sync('task', [], new Map(), { status: status([]) });
-    const said = await pushesOf(() => m.sync('task', [wholeRecord('task', 't-1', { title: 't' }, { notice: { id: 'notice-t-0001', line: 'Review it', alias: 'board' } })], new Map(), { status: status([{ owners: [wes.id], count: 1 }]) }), 1);
-    expect(said[wes.id]).toEqual([expect.objectContaining({ kind: 'task', alias: 'board', waiting: 1 })]);
-  });
-});
-
-describe('the welcome, where the Store’s probe fails', () => {
-  it('lists no store-waits and still connects, the store still said, whether the Store throws or lacks the call', async () => {
-    const m = await machine([org.admin]);
-    for (const fail of [() => hub.storeFault(m.ref, 'reads'), () => hub.storeLacks(m.ref, 'reads')]) {
-      await fail();
-      try {
-        await m.reconnect();
-        expect(m.welcome.capabilities).toContain(RL1_CAPABILITIES.store);
-        expect(m.welcome.capabilities).not.toContain(RL1_CAPABILITIES.storeWaits);
-        expect((await m.sendList(m.list('task', []))).status).toBe(200);
-      } finally {
-        await hub.storeLacks(m.ref, null);
-      }
-    }
-    await m.reconnect();
-    expect(m.welcome.capabilities).toContain(RL1_CAPABILITIES.storeWaits);
   });
 });

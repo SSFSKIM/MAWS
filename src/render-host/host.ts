@@ -86,7 +86,7 @@ export function sandboxRefusal({ platform, argv, hasSwitch }: { platform: NodeJS
 }
 
 // `--render-host <profile>`'s profile, or null
-export function renderHostProfile(argv: readonly string[]): string | null {
+function renderHostProfile(argv: readonly string[]): string | null {
   const at = argv.indexOf(RENDER_HOST_FLAG);
   const profile = at < 0 ? undefined : argv[at + 1];
   return profile === undefined || profile === '' || profile.startsWith('--') ? null : profile;

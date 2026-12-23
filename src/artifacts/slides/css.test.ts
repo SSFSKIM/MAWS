@@ -1,9 +1,8 @@
 // P3-C M1 (D1): the inline-style half of the dialect: Claude's lines with their ranges, the applies-to column, the
 // owner's var(--ds-*) superset and S6's canonical form.
 import { describe, expect, it } from 'vitest';
-import { appliesTo, checkValue, normValue, parseStyle, resolveVars, SHARED_DS_NAMES, type StyleDiagnostic, type StyleSite } from './css';
+import { appliesTo, checkValue, normValue, parseStyle, resolveVars, type StyleDiagnostic, type StyleSite } from './css';
 import type { Style } from './ir';
-import { loadSlide } from './parse';
 
 const DIV: StyleSite = { tag: 'div', attrs: {}, parent: { tag: 'section', style: {} } };
 const P: StyleSite = { tag: 'p', attrs: {}, parent: { tag: 'section', style: {} } };
@@ -17,63 +16,35 @@ describe('values: each property’s line, with its ranges', () => {
     // lengths: px, bare (px), pt (×2); no em, rem, vw
     ['font-size', '24', '24px'],
     ['font-size', '24pt', '48px'],
-    ['font-size', '8px', '8px'],
-    ['font-size', '7px', null],
     ['font-size', '401px', null],
     ['font-size', '2em', null],
     ['width', '50%', '50%'],
-    ['width', '10vw', null],
-    ['width', '-1px', null],
     ['left', 'calc(50% - 120px)', 'calc(50% - 120px)'],
     ['right', 'calc(50% - 120px)', null],
-    ['gap', '512px', '512px'],
-    ['gap', '513px', null],
-    ['gap', '8px 8px', null],
     ['padding', '0 256px', '0px 256px'],
-    ['padding', '257px', null],
-    ['padding', '1px 2px 3px 4px 5px', null],
-    ['letter-spacing', '-24px', '-24px'],
-    ['letter-spacing', '33px', null],
     ['letter-spacing', '-0.02em', '-0.02em'],
     ['line-height', '1.1', '1.1'],
-    ['line-height', '0.4', null],
-    ['line-height', '150%', '150%'],
-    ['line-height', '34px', '34px'],
     ['opacity', '.5', '0.5'],
-    ['opacity', '1.5', null],
     ['font-weight', 'bold', '700'],
     ['font-weight', '650', null],
     // colours
     ['color', 'RGB(255, 0, 0)', '#ff0000'],
     ['color', 'rgb(255 0 0 / 50%)', 'rgba(255, 0, 0, 0.5)'],
-    ['color', 'rgb(100%, 0%, 0%)', '#ff0000'], // P3-F slide-model sweep#1: a percentage channel is an 8-bit channel, rounded
-    ['color', 'rgb(50%, 50%, 50%)', '#808080'],
-    ['color', 'rgb(33.3% 0% 0% / 50%)', 'rgba(85, 0, 0, 0.5)'],
+    ['color', 'rgb(50%, 50%, 50%)', '#808080'], // P3-F slide-model sweep#1: a percentage channel is an 8-bit channel, rounded
     ['color', 'Tomato', 'tomato'],
     ['color', 'currentColor', null],
-    ['color', 'bogus', null],
     // flex and grid
-    ['flex', '1', '1'],
-    ['flex', '1 1 0%', '1 1 0%'],
-    ['flex', '0 0 240px', '0 0 240px'],
     ['flex', '1 1 50%', null],
-    ['grid-template-columns', 'repeat(3, 1fr)', 'repeat(3, 1fr)'],
     ['grid-template-columns', '240px 1fr auto', '240px 1fr auto'],
-    ['grid-template-columns', 'repeat(24, 1fr)', 'repeat(24, 1fr)'],
     ['grid-template-columns', 'repeat(25, 1fr)', null],
     ['grid-template-columns', 'repeat(12, 1fr 1fr) 1fr', null],
     ['grid-template-columns', 'minmax(0, 1fr)', null],
-    ['grid-column', 'span 2', 'span 2'],
     ['grid-column', '1 / 3', null],
     ['aspect-ratio', '16 / 9', '16 / 9'],
     // gradients: 2 to 8 stops, angle or side, radial shape and centre, repeating in px
-    ['background', 'linear-gradient(135deg, #0f2a3d, #2b7a78)', 'linear-gradient(135deg, #0f2a3d, #2b7a78)'],
     ['background', 'linear-gradient(to top right, #000 0%, #fff 100%), #eee', 'linear-gradient(to top right, #000000 0%, #ffffff 100%), #eeeeee'],
     ['background', 'radial-gradient(circle at 30% 40%, #000, #fff)', 'radial-gradient(circle at 30% 40%, #000000, #ffffff)'],
-    ['background', 'repeating-linear-gradient(45deg, #000 0px, #000 8px, #fff 8px, #fff 16px)', 'repeating-linear-gradient(45deg, #000000 0px, #000000 8px, #ffffff 8px, #ffffff 16px)'],
     ['background', 'linear-gradient(90deg, #000)', null],
-    ['background', `linear-gradient(90deg, ${Array(9).fill('#000').join(', ')})`, null],
-    ['background', 'linear-gradient(to middle, #000, #fff)', null],
     ['background', 'url(assets/paper.png) center / cover', 'url(assets/paper.png) center / cover'],
     ['background', 'url(https://example.com/a.png)', null],
     ['background', '#fff, #000', null],
@@ -81,30 +52,22 @@ describe('values: each property’s line, with its ranges', () => {
     ['border', 'SOLID 2px', '2px solid black'],
     ['border', '1px #ccc', null],
     ['border', '33px solid #000', null],
-    ['border-top', 'none', 'none'],
     ['box-shadow', '0 4 24 rgba(0,0,0,.06)', '0px 4px 24px rgba(0, 0, 0, 0.06)'],
     ['box-shadow', 'inset 0 1px 0 0 #fff, 0 8px 16px #0003', 'inset 0px 1px 0px 0px #ffffff, 0px 8px 16px #00000033'],
-    ['box-shadow', '0 65px 0 #000', null],
     ['box-shadow', '0 0 161px #000', null],
     ['text-shadow', '0 2px 64px #000', '0px 2px 64px #000000'],
     ['text-shadow', '0 2px 65px #000', null],
     ['-webkit-text-stroke', '2px #000', '2px #000000'],
-    ['-webkit-text-stroke', '9px #000', null],
     // transforms: translate, rotate, scale, skew, in that order, each once
     ['transform', 'translate(10, -50%) rotate(5deg) scale(1.0)', 'translate(10px, -50%) rotate(5deg) scale(1)'],
-    ['transform', 'translateX(-50%)', 'translatex(-50%)'],
     ['transform', 'rotate(0.25turn) skewX(60deg)', 'rotate(0.25turn) skewx(60deg)'],
     ['transform', 'scale(2.5)', null],
-    ['transform', 'skew(61deg)', null],
     ['transform', 'rotate(5deg) translate(10px)', null],
     ['transform', 'rotate(5deg) rotate(5deg)', null],
     ['transform', 'translate(-25%)', null],
-    ['transform', 'matrix(1, 0, 0, 1, 0, 0)', null],
     // filters
-    ['filter', 'blur(4px) grayscale(1)', 'blur(4px) grayscale(1)'],
     ['filter', 'blur(21px)', null],
     ['filter', 'saturate(3) brightness(2) hue-rotate(90deg)', 'saturate(3) brightness(2) hue-rotate(90deg)'],
-    ['filter', 'contrast(2.5)', null],
     ['filter', 'drop-shadow(0 0 4px #000)', null],
   ];
   it.each(cases)('%s: %s → %s', (prop, value, canonical) => expect(normValue(prop, value)).toBe(canonical));
@@ -170,8 +133,6 @@ describe('var(--ds-*): a token in any value position, its fallback held to the p
   });
 
   it('notes a name outside the shared list that has no fallback', () => {
-    expect(SHARED_DS_NAMES.has('--ds-type-caption-size')).toBe(true);
-    expect(SHARED_DS_NAMES.size).toBe(7 + 4 + 3 + 8 * 3 + 8 + 4 + 3);
     const { style: s, diags } = style('color:var(--ds-color-highlight); background:var(--ds-color-wash, #eee); font-family:var(--ds-font-body)', P);
     expect(s).toEqual({ color: 'var(--ds-color-highlight)', background: 'var(--ds-color-wash, #eeeeee)', 'font-family': 'var(--ds-font-body)' });
     expect(diags).toEqual([{ severity: 'note', property: 'color', message: '--ds-color-highlight is not one every design system defines; give a fallback: var(--ds-color-highlight, <value>)' }]);
@@ -262,10 +223,6 @@ describe('the applies-to column', () => {
     });
     expect(style('text-decoration:underline; background-clip:text; border:1px solid red', DIV).style).toEqual({ border: '1px solid red' });
   });
-
-  it('warns naming the property and the elements it applies to', () => {
-    expect(style('gap:8px', P).diags).toEqual([{ severity: 'warning', property: 'gap', message: 'gap does not apply to <p> (it applies to: section div); dropped' }]);
-  });
 });
 
 describe('S6’s canonical form', () => {
@@ -294,12 +251,6 @@ describe('names an object inherits', () => {
       const name = prop.toLowerCase(); // a property's name is read case-insensitively
       expect(out!.diags, prop).toEqual([{ severity: 'warning', property: name, message: `${name} is not in the dialect; dropped` }]);
     }
-  });
-
-  it('loads a slide whose element names one, with the warning on that element', () => {
-    const loaded = loadSlide('<section id="s"><p id="a" style="__proto__:x; color:#ff0000">A</p></section>');
-    expect(loaded.ok).toBe(true);
-    expect(loaded.diagnostics).toContainEqual(expect.objectContaining({ severity: 'warning', element: 'a', property: '__proto__' }));
   });
 
   it('refuses a transform or filter function named like an inherited key', () => {

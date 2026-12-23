@@ -1667,7 +1667,9 @@ predates the module has no evidence while it runs.
     then loads the session view's; MAWS's Markdown, with its KaTeX and
     shiki chunks, stays with the project view, since the log-built channel
     has drawn `<message>` bodies through it since DC5; amended 2026-10-17,
-    DC9's M6, and 2026-10-18, MAWS #55, `e2e/phone-load.spec.ts`); the
+    DC9's M6, and 2026-10-18, MAWS #55; `e2e/phone-load.spec.ts` holds
+    the grid's half, its session-channel case deleted with the frozen
+    view's); the
     phone's channel is the session view with the desktop's fallbacks; the
     group chat is unchanged against DC5's tests.
   - **G4 (the column):** the Transcript tab is gone; Subagents shows the
@@ -5055,7 +5057,8 @@ a hub that connects into machines (§2).
   that ends at `n` 0. The depth column (subagents, jobs, diff) stays
   desktop-only, and an Agent row is a plain row on the phone. DC9.G3
   becomes "no transcript chunk until a session channel opens, never the
-  depth column's" (`e2e/phone-load.spec.ts`); the Markdown carve-out
+  depth column's" (its case in `e2e/phone-load.spec.ts` since deleted
+  with the frozen view's); the Markdown carve-out
   holds. One taste call was made in the build and told to the owner: below
   768 px the session view drops M3's 56 px gutter for "Jump to latest",
   and the control floats over the rows' end while the reader is away from

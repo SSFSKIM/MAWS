@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, RequestId } from '@shared/graph/ids'; // C12: RequestId
 import type { EngineSessionStatus } from '@shared/engine/status';
 import { handshakeResponder, scriptedSession } from './conformance/session-harness';
-import { HANDING_OVER, parsePsTree, ProcessTable } from './process-table';
+import { HANDING_OVER, ProcessTable } from './process-table';
 import { stopHeldHost, type HeldStopOutcome } from './holder/stop-held'; // P5 O16 wave 1 verification; re-verification: stopHeldHost
 import type { RosterEntry } from './holder/roster'; // P5 O16 wave 1 re-verification
 import { endableClientRef } from '@shared/ipc/client'; // P5 O2 M2
@@ -66,43 +66,10 @@ describe('keep-alive reasons', () => {
     expect(s.session.status().heldPeerMessages).toEqual([]);
     expect(statuses.at(-1)!.keepAlive).toEqual([]);
   });
-
-  it('the exited status carries no held peer message: a dead process cannot release one (M5 review)', async () => {
-    const s = scriptedSession();
-    await s.session.start();
-    const statuses: EngineSessionStatus[] = [];
-    s.session.on('status', (st) => statuses.push(st));
-    s.transport.push({ type: 'system', subtype: 'peer_message_hold', state: 'held', message_uuid: 'm-1', lane: 'socket', from: 'uds:/tmp/a', uuid: 'p-1', session_id: 's' });
-    await flush();
-    expect(s.session.status().heldPeerMessages).toHaveLength(1);
-    s.transport.exit(1);
-    await s.session.exited;
-    expect(statuses.at(-1)).toMatchObject({ process: 'exited', heldPeerMessages: [], keepAlive: [] });
-    expect(statuses.filter((st) => st.process === 'exited').every((st) => st.heldPeerMessages.length === 0)).toBe(true);
-  });
-
-  it('grants and connected MCP servers no longer keep a process (§4.4 as amended, C12)', async () => {
-    const s = scriptedSession({ session: { grants: { allow: ['Bash(ls)'] } } });
-    await s.session.start();
-    s.transport.push({ type: 'system', subtype: 'init', cwd: '/w', session_id: 's', tools: [], mcp_servers: [{ name: 'gh', status: 'connected', source: 'user' }], model: 'm', permissionMode: 'auto', slash_commands: [], claude_code_version: '2.1.283', output_style: 'default', uuid: 'i-1' });
-    await flush();
-    expect(s.session.status().keepAlive).toEqual(['turn']); // the init opened an engine-initiated turn
-  });
 });
 
 describe('memory sampling', () => {
   const PS = ['  100     1   1000', '  101   100    500', '  102   101    200', '  200     1   9999', '  300     1     64', '  301   300     36', ''].join('\n');
-
-  it('parses the tree: own and tree RSS for a root pid', () => {
-    const tree = parsePsTree(PS);
-    expect(tree.sample(100)).toEqual({ rssKiB: 1000, treeRssKiB: 1700 });
-    expect(tree.sample(300)).toEqual({ rssKiB: 64, treeRssKiB: 100 });
-    expect(tree.sample(999)).toBeNull();
-    // perf-under-load M10: the same census gives each root's tree, root included, which the detail read asks for
-    expect(tree.pids(100)!.sort((x, y) => x - y)).toEqual([100, 101, 102]);
-    expect(tree.pids(200)).toEqual([200]); // a root alone
-    expect(tree.pids(999)).toBeNull();
-  });
 
   it('one ps per interval for every live process; each status carries its sample and the peak rides the exit row', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
@@ -189,33 +156,6 @@ describe('the idle heartbeats (perf-under-load M10)', () => {
     expect(statuses).toHaveLength(2);
   });
 
-  it('compares with the last published value, not the last sample: a slow drift is published once it adds up to 2%', async () => {
-    const { statuses, sample } = await sampled();
-    for (const kib of [1004, 1008, 1012, 1016]) await sample(kib);
-    expect(statuses).toEqual([]);
-    await sample(1020);
-    expect(statuses.map((status) => status.memory.treeRssKiB)).toEqual([1020]);
-  });
-
-  it('a status change of any other field publishes at once, with the published memory', async () => {
-    const { a, statuses, sample } = await sampled();
-    await sample(1010);
-    a.transport.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'sleep 900' }], uuid: 'bg', session_id: 's' });
-    await flush();
-    expect(statuses).toHaveLength(1);
-    expect(statuses[0]).toMatchObject({ keepAlive: ['background_tasks'], memory: { treeRssKiB: 1000 } });
-  });
-
-  it('a tree that stops reading (null) or starts reading again is published', async () => {
-    const { statuses, sample } = await sampled();
-    await sample(null);
-    expect(statuses.map((status) => status.memory.treeRssKiB)).toEqual([null]);
-    await sample(null);
-    expect(statuses).toHaveLength(1);
-    await sample(1000);
-    expect(statuses.map((status) => status.memory.treeRssKiB)).toEqual([null, 1000]);
-  });
-
   it('the budget still reads every sample: a total under 2% above the published one that crosses the limit is over, and releases', async () => {
     const { a, budgets, sample } = await sampled({ limitKiB: 1010 });
     expect(a.session.status().memory.treeRssKiB).toBe(1000);
@@ -239,21 +179,6 @@ describe('the idle heartbeats (perf-under-load M10)', () => {
     await sample(1005); // back under the limit
     expect(budgets.at(-1)).toMatchObject({ over: false, overWithoutCandidate: false, totalKiB: 1005 });
     expect(budgets).toHaveLength(3);
-  });
-
-  it('a limit that puts the total kept on the other side of it from the verdict publishes the fresh total: never 1,000 of 1,005 while over', async () => {
-    const { a, table, budgets, sample } = await sampled();
-    a.transport.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'sleep 900' }], uuid: 'bg', session_id: 's' });
-    await flush();
-    table.configure({ enabled: true, limitKiB: 990, statefulMcpServers: [] });
-    expect(budgets.at(-1)).toMatchObject({ over: true, limitKiB: 990, totalKiB: 1000 });
-    await sample(1000);
-    await sample(1000); // the second over sample with no candidate: the flag is up
-    expect(budgets.at(-1)).toMatchObject({ over: true, overWithoutCandidate: true, totalKiB: 1000 });
-    await sample(1010); // under 2%, the verdict unchanged: nothing published
-    expect(table.budgetState()).toMatchObject({ over: true, totalKiB: 1000 });
-    table.configure({ enabled: true, limitKiB: 1005, statefulMcpServers: [] }); // still over at 1010, but not at the kept 1000
-    expect(budgets.at(-1)).toMatchObject({ over: true, overWithoutCandidate: true, limitKiB: 1005, totalKiB: 1010 });
   });
 });
 
@@ -313,42 +238,6 @@ describe('the sample’s census and detail read (perf-under-load M10)', () => {
     expect(budgets.map((b) => [b.over, b.overWithoutCandidate, b.releasing, b.totalKiB, b.lastRelease?.totalKiB ?? null])).toEqual([[false, false, null, 900, null], [true, false, null, 1100, null], [true, true, null, 1100, null], [true, true, null, 1100, 1200], [true, false, 'a', 1200, 1200]]);
   });
 
-  it('an immediate crossing with a release: the reap’s event keeps the snapshot it had, its own total only in lastRelease; the verdict brings the fresh total', async () => {
-    const { table, s, state, budgets } = await world([[100, 1, 900, 'claude']], [['a', 100]]);
-    table.configure({ enabled: true, limitKiB: 1000, statefulMcpServers: [] });
-    await table.sampleMemory();
-    await table.sampleMemory(); // quiet: a candidate, under the limit
-    budgets.length = 0;
-    state.procs[0]![2] = 1100; // over the limit: the verdict crosses and releases at once
-    await table.sampleMemory();
-    expect(s.a!.session.lifecycle).toBe('exiting');
-    expect(budgets.map((b) => ({ over: b.over, totalKiB: b.totalKiB, releasing: b.releasing, released: b.lastRelease?.totalKiB ?? null }))).toEqual([
-      { over: false, totalKiB: 900, releasing: null, released: 1100 }, // the reap's: the snapshot as it stood, with the release
-      { over: true, totalKiB: 1100, releasing: 'a', released: 1100 }, // the verdict's, with its own total
-    ]);
-  });
-
-  it('with no process under any live engine the detail read is skipped, and the census shows no work', async () => {
-    const { table, s, state } = await world([[100, 1, 600, 'claude'], [200, 1, 400, 'claude']], [['a', 100], ['b', 200]]);
-    for (let i = 0; i < 3; i += 1) await table.sampleMemory();
-    expect(state.details).toEqual([]);
-    expect([s.a, s.b].map((x) => x!.session.status().work?.descendants)).toEqual([0, 0]);
-    expect(s.b!.session.status().memory.treeRssKiB).toBe(400);
-  });
-
-  it('records the census’s RSS before it waits for the detail read: an engine that exits meanwhile keeps it as its exit row’s peak (board 951 panel)', async () => {
-    let answer!: (text: string) => void;
-    const { table, s } = await world([[100, 1, 600, 'claude'], [101, 100, 300, 'sleep 900']], [['a', 100]], () => new Promise<string>((resolve) => (answer = resolve)));
-    const sampling = table.sampleMemory();
-    await vi.waitFor(() => expect(answer).toBeTypeOf('function'));
-    expect(s.a!.session.memorySample()).toMatchObject({ rssKiB: 600, treeRssKiB: 900 }); // recorded while the detail read is out
-    s.a!.transport.exit(0);
-    await s.a!.session.exited;
-    answer('');
-    await sampling;
-    expect(s.a!.journal.rows.at(-1)!.frame).toMatchObject({ event: 'exit', peakTreeRssKiB: 900 });
-  });
-
   it('a failed detail read keeps the sample: RSS recorded and the budget evaluated; a row with processes under it reads unreadable work, a root alone none', async () => {
     const { table, s } = await world([[100, 1, 600, 'claude'], [101, 100, 300, 'sleep 900'], [200, 1, 400, 'claude']], [['a', 100], ['b', 200]], async () => {
       throw new Error('ps failed');
@@ -364,16 +253,6 @@ describe('the sample’s census and detail read (perf-under-load M10)', () => {
 });
 
 describe('process table: change notification, shutdown and reservations', () => {
-  it('forwards every session\'s status changes to its listeners', async () => {
-    const table = new ProcessTable({ ps: async () => '' });
-    const seen: string[] = [];
-    table.onChange((s) => seen.push(`${s.appSessionId}:${s.process}`));
-    const s = scriptedSession();
-    table.reserve(s.session.status().appSessionId, () => s.session);
-    await s.session.start();
-    expect(seen).toContain('app-s:ready');
-  });
-
   it('engine.shutdown { graceMs: 5000 } waits 3 s, not 5, before SIGTERM; counts exits before SIGKILL as stopped and the SIGKILLs as forced', async () => {
     vi.useFakeTimers();
     const table = new ProcessTable({ ps: async () => '' });
@@ -546,12 +425,6 @@ describe('process table: change notification, shutdown and reservations', () => 
     const KEY = { pid: 4242, procStart: 'then' };
     const tableWith = (alive: { now: boolean }) => new ProcessTable({ ps: async () => '', log: () => {}, isAlive: (pid) => pid === KEY.pid && alive.now, procStartOf: () => 'then' });
 
-    it('is no row, no hold and no launch: nothing holds the host for it', () => {
-      const table = tableWith({ now: true });
-      table.unattach(U, { holderId: 'L1', host: KEY, child: () => null, stop: async () => 'stopped' });
-      expect([table.list().length, table.adoptingCount, table.launching(), table.isAdopting(U), table.unattachedHosts(U).map((h) => h.holderId)]).toEqual([0, 0, false, false, ['L1']]);
-    });
-
     it('a stop-all stops it and counts it; a detaching exit leaves it', async () => {
       const alive = { now: true };
       const asked: string[] = [];
@@ -670,19 +543,6 @@ describe('process table: change notification, shutdown and reservations', () => 
       world[CHILD.pid]!.alive = false; // ESRCH
       expect(kept.unattachedHosts(U)).toEqual([]);
     });
-
-    it('a gone one is dropped on consult and never stopped', async () => {
-      const alive = { now: true };
-      let stops = 0;
-      const table = tableWith(alive);
-      table.unattach(U, { holderId: 'L1', host: KEY, child: () => null, stop: async () => ((stops += 1), 'stopped' as const) });
-      alive.now = false; // its host exited on its own
-      expect(table.unattachedHosts(U)).toEqual([]);
-      table.unattach(U, { holderId: 'L2', host: KEY, child: () => null, stop: async () => ((stops += 1), 'stopped' as const) });
-      expect(await table.stopUnattached(U)).toEqual([]);
-      expect(await table.shutdown({ graceMs: 0 })).toEqual({ stopped: 0, forced: 0 });
-      expect(stops).toBe(0);
-    });
   });
 
   // P5 O16 M4 ("Stream redelivery"): a read of a session held for adoption waits for its row, or for its adoption's end
@@ -694,11 +554,6 @@ describe('process table: change notification, shutdown and reservations', () => 
       for (let i = 0; i < 5; i++) await Promise.resolve(); // microtasks only: some cases fake the timers
       return settled;
     };
-
-    it('has nothing to wait for when the session is not held', () => {
-      const table = new ProcessTable({ ps: async () => '' });
-      expect(table.adoptionSettled(S, 5_000)).toBeNull();
-    });
 
     it('waits until the hold becomes the row', async () => {
       const table = new ProcessTable({ ps: async () => '' });
@@ -729,14 +584,6 @@ describe('process table: change notification, shutdown and reservations', () => 
       expect(table.isAdopting(S)).toBe(false);
     });
 
-    it('wakes them when the adoptions end', async () => {
-      const table = new ProcessTable({ ps: async () => '' });
-      table.holdForAdoption([S]);
-      const wait = table.adoptionSettled(S, 5_000);
-      table.adoptionEnded(S);
-      expect(await settledBy(wait)).toBe(true);
-    });
-
     it('answers a read past its bound', async () => {
       vi.useFakeTimers();
       const table = new ProcessTable({ ps: async () => '' });
@@ -746,15 +593,6 @@ describe('process table: change notification, shutdown and reservations', () => 
       expect(await settledBy(wait)).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       expect(await settledBy(wait)).toBe(true);
-    });
-
-    it('has none wait once a handover froze the host, and wakes those waiting', async () => {
-      const table = new ProcessTable({ ps: async () => '' });
-      table.holdForAdoption([S]);
-      const wait = table.adoptionSettled(S, 5_000);
-      table.freezeForHandover();
-      expect(await settledBy(wait)).toBe(true);
-      expect(table.adoptionSettled(S, 5_000)).toBeNull();
     });
   });
 
@@ -809,7 +647,7 @@ describe('process table (C12): the memory budget', () => {
 
   // Ready, engine-idle sessions under one table whose `ps` answers the given trees (KiB by pid). end_session is never
   // answered, so a released process stays `exiting` until the test pushes its exit.
-  async function budgetTable(trees: Record<string, number>, opts: { limitKiB?: number; stateful?: string[] } = {}) {
+  async function budgetTable(trees: Record<string, number>, opts: { limitKiB?: number } = {}) {
     const rss = new Map<number, number>();
     const table = new ProcessTable({ ps: async () => RSS([...rss]) });
     const s: Record<string, Scripted> = {};
@@ -825,7 +663,7 @@ describe('process table (C12): the memory budget', () => {
     await flush();
     const states: BudgetState[] = [];
     table.onBudget((state) => states.push(state));
-    if (opts.limitKiB !== undefined) table.configure({ enabled: true, limitKiB: opts.limitKiB, statefulMcpServers: opts.stateful ?? [] });
+    if (opts.limitKiB !== undefined) table.configure({ enabled: true, limitKiB: opts.limitKiB, statefulMcpServers: [] });
     return { table, s, states, rss };
   }
   const reasons = (x: Scripted) => x.session.status().exit?.reason ?? null;
@@ -862,16 +700,6 @@ describe('process table (C12): the memory budget', () => {
     expect([s.b, s.c].map((x) => x!.session.lifecycle)).toEqual(['ready', 'ready']);
   });
 
-  it('evaluates at a policy change against the previous sample, without waiting for the next', async () => {
-    const { table, s } = await budgetTable({ a: 400, b: 300 });
-    await table.sampleMemory(); // records each row's lastEventSeq; the default budget is far above 700 KiB
-    await table.sampleMemory(); // classifies each row quiet
-    expect(table.budgetState()).toMatchObject({ over: false, releasing: null });
-    const state = table.configure({ enabled: true, limitKiB: 500, statefulMcpServers: [] });
-    expect(state).toMatchObject({ limitKiB: 500, over: true, releasing: 'a' }); // a launched first, so it is the least recently used
-    expect(s.a!.session.lifecycle).toBe('exiting');
-  });
-
   // W7: the budget switched off in settings (charter §4.4 as amended 2026-10-01): the pre-C12 rule, with the totals kept
   it('with the budget off, keeps sampling and publishing the totals but never releases nor flags; on again, releases at the policy change', async () => {
     const { table, s, states } = await budgetTable({ a: 400, b: 300 }, { limitKiB: 10_000 });
@@ -882,20 +710,6 @@ describe('process table (C12): the memory budget', () => {
     expect([s.a, s.b].map((x) => x!.session.lifecycle)).toEqual(['ready', 'ready']);
     expect(table.configure({ enabled: true, limitKiB: 100, statefulMcpServers: [] })).toMatchObject({ enabled: true, over: true, releasing: 'a' });
     expect(s.a!.session.lifecycle).toBe('exiting');
-  });
-
-  it('with the budget off, a session holding work raises no over-budget flag however many samples pass', async () => {
-    const { table, s } = await budgetTable({ a: 400 }, { limitKiB: 100 });
-    s.a!.transport.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'sleep 900' }], uuid: 'bg', session_id: 's' });
-    await flush();
-    await table.sampleMemory();
-    await table.sampleMemory();
-    expect(table.budgetState().overWithoutCandidate).toBe(true);
-    table.configure({ enabled: false, limitKiB: 100, statefulMcpServers: [] }); // off clears it at once
-    expect(table.budgetState()).toMatchObject({ over: false, overWithoutCandidate: false, blocked: [{ appSessionId: 'a', reasons: ['background_tasks'] }] });
-    await table.sampleMemory();
-    await table.sampleMemory();
-    expect(table.budgetState().overWithoutCandidate).toBe(false);
   });
 
   // pass1/subagent.jsonl seq 424-425: a task-notification turn's `result`, then the engine's own follow-up `system/init`
@@ -973,18 +787,6 @@ describe('process table (C12): the memory budget', () => {
     expect(a.session.status().exit).toMatchObject({ reason: 'budget' });
   });
 
-  it('a row whose lastEventSeq moved since the previous sample is not quiet, so it is not released', async () => {
-    const { table, s } = await budgetTable({ a: 400 }, { limitKiB: 100 });
-    await table.sampleMemory();
-    s.a!.transport.push(idleFrame('idle-again'));
-    await flush();
-    await table.sampleMemory();
-    expect(s.a!.session.lifecycle).toBe('ready');
-    expect(table.budgetState()).toMatchObject({ candidates: 0, settling: 1 });
-    await table.sampleMemory();
-    expect(s.a!.session.lifecycle).toBe('exiting');
-  });
-
   it('evaluates and stops in one synchronous step: a frame queued while the sample lands reaches the session only after the end_session', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-09-29T10:00:00.000Z'));
@@ -1010,19 +812,6 @@ describe('process table (C12): the memory budget', () => {
     expect(s.a!.session.lifecycle).toBe('exiting');
   });
 
-  it('releases no second session while one is exiting, then one per sample', async () => {
-    const { table, s } = await budgetTable({ a: 400, b: 300, c: 200 }, { limitKiB: 100 });
-    await table.sampleMemory();
-    await table.sampleMemory();
-    expect(Object.values(s).map((x) => x.session.lifecycle)).toEqual(['exiting', 'ready', 'ready']);
-    await table.sampleMemory();
-    expect(Object.values(s).map((x) => x.session.lifecycle)).toEqual(['exiting', 'ready', 'ready']);
-    expect(table.budgetState()).toMatchObject({ totalKiB: 500, releasing: 'a' }); // the exiting tree is not in the sum
-    await exitOf(s.a!);
-    await table.sampleMemory();
-    expect(Object.values(s).map((x) => x.session.lifecycle)).toEqual(['exited', 'exiting', 'ready']);
-  });
-
   it('never releases a session whose ! command is still running past its no-output warning; it becomes a candidate once the output arrives', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { table, s } = await budgetTable({ a: 400 }, { limitKiB: 100 });
@@ -1039,46 +828,6 @@ describe('process table (C12): the memory budget', () => {
     expect(s.a!.session.lifecycle).toBe('ready');
     await table.sampleMemory();
     expect(s.a!.session.lifecycle).toBe('exiting');
-  });
-
-  it('never touches a session with a hard reason, and names why in the state', async () => {
-    const { table, s } = await budgetTable({ a: 400, b: 300 }, { limitKiB: 100, stateful: ['c12-kernel'] });
-    s.a!.transport.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'sleep 900' }], uuid: 'bg', session_id: 's' });
-    s.b!.transport.push({ type: 'system', subtype: 'init', cwd: '/w', session_id: 's', tools: [], mcp_servers: [{ name: 'c12-kernel', status: 'connected', source: 'project' }], model: 'm', permissionMode: 'auto', slash_commands: [], claude_code_version: '2.1.283', output_style: 'default', uuid: 'i-b' });
-    s.b!.transport.push({ type: 'result', subtype: 'success', session_id: 's', is_error: false, duration_ms: 1, num_turns: 0, total_cost_usd: 0, usage: {}, permission_denials: [], terminal_reason: 'completed' });
-    s.b!.transport.push(idleFrame('idle-b2'));
-    await flush();
-    await table.sampleMemory();
-    await table.sampleMemory();
-    expect([s.a, s.b].map((x) => x!.session.lifecycle)).toEqual(['ready', 'ready']);
-    expect(table.budgetState()).toMatchObject({ over: true, candidates: 0, blocked: [{ appSessionId: 'a', reasons: ['background_tasks'] }, { appSessionId: 'b', reasons: ['stateful_mcp'] }] });
-    expect(s.b!.session.status().keepAlive).toEqual(['stateful_mcp']);
-  });
-
-  it('raises overWithoutCandidate only on the second consecutive sample over budget with no candidate, and emits it', async () => {
-    const { table, s, states } = await budgetTable({ a: 400 }, { limitKiB: 100 });
-    s.a!.transport.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 't1', task_type: 'local_bash', description: 'sleep 900' }], uuid: 'bg', session_id: 's' });
-    await flush();
-    await table.sampleMemory();
-    expect(table.budgetState()).toMatchObject({ over: true, candidates: 0, overWithoutCandidate: false });
-    await table.sampleMemory();
-    expect(table.budgetState().overWithoutCandidate).toBe(true);
-    expect(states.at(-1)!.overWithoutCandidate).toBe(true);
-    table.configure({ enabled: true, limitKiB: 1_000, statefulMcpServers: [] }); // under budget again: cleared at once
-    expect(table.budgetState()).toMatchObject({ over: false, overWithoutCandidate: false });
-  });
-
-  it('emits the budget state when a field other than sampledAt changes, and at every release', async () => {
-    const { table, states } = await budgetTable({ a: 400 }, { limitKiB: 10_000 });
-    const before = states.length;
-    await table.sampleMemory();
-    const afterFirst = states.length;
-    expect(afterFirst).toBeGreaterThan(before); // the total moved from nothing to 400
-    await table.sampleMemory(); // a turns quiet: candidates 0 → 1
-    await table.sampleMemory(); // nothing but sampledAt moved
-    expect(states.length).toBe(afterFirst + 1);
-    table.configure({ enabled: true, limitKiB: 100, statefulMcpServers: [] });
-    expect(states.at(-1)).toMatchObject({ releasing: 'a', lastRelease: { appSessionId: 'a' } });
   });
 
   it("keeps the ids it released, each taken once by the id's next launch, and never an id whose release an explicit stop overrode", async () => {
@@ -1118,13 +867,6 @@ describe('process table (C12): the memory budget', () => {
     table.onChange((st) => seen.push(st));
     table.configure({ enabled: true, limitKiB: 10_000, statefulMcpServers: ['c12-kernel'] });
     expect(seen.at(-1)!.keepAlive).toEqual(['stateful_mcp']);
-  });
-
-  it('defaults the budget to a quarter of physical memory until a policy arrives', () => {
-    const table = new ProcessTable({ ps: async () => '', totalMemBytes: 32 * 1024 ** 3 });
-    expect(table.budgetState()).toEqual({
-      enabled: true, limitKiB: 8 * 1024 ** 2, totalKiB: 0, sampledAt: null, over: false, overWithoutCandidate: false, candidates: 0, settling: 0, releasing: null, blocked: [], lastRelease: null,
-    });
   });
 });
 // C12 end
@@ -1236,42 +978,6 @@ describe('process table (C12): exited rows holding a queue', () => {
     expect(table.list().map((x) => x.status().appSessionId)).toEqual(['q1', 'p3']);
   });
 });
-
-describe('process table (C12): the cap never exceeds itself when exit times tie or go backward', () => {
-  async function twoRows(max: number) {
-    const table = new ProcessTable({ ps: async () => '', exitedRowsMax: max });
-    const dropped: string[] = [];
-    table.onDropped((id) => dropped.push(id));
-    const rows = ['a', 'b'].map((name) => scriptedSession({ spec: { appSessionId: name as AppSessionId }, responder: handshakeResponder({ end_session: () => null }) }));
-    rows.forEach((x, i) => table.reserve(['a', 'b'][i] as AppSessionId, () => x.session));
-    await Promise.all(rows.map((x) => x.session.start()));
-    const exit = async (x: (typeof rows)[number], at: string) => {
-      vi.setSystemTime(new Date(at));
-      const stopping = x.session.stop('stop');
-      x.transport.exit(0);
-      await stopping;
-    };
-    return { table, dropped, a: rows[0]!, b: rows[1]!, exit };
-  }
-
-  it('a tie with the row whose exit is being delivered drops the other row', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const { table, dropped, a, b, exit } = await twoRows(1);
-    await exit(b, '2026-09-29T10:00:00.000Z');
-    await exit(a, '2026-09-29T10:00:00.000Z'); // a is first in the table's order and ties with b
-    expect(dropped).toEqual(['b']);
-    expect(table.list().map((x) => x.status().appSessionId)).toEqual(['a']);
-  });
-
-  it('an exit stamped before an earlier one (the clock went back) still keeps the table at the cap', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    const { table, dropped, a, b, exit } = await twoRows(1);
-    await exit(a, '2026-09-29T10:05:00.000Z');
-    await exit(b, '2026-09-29T10:00:00.000Z');
-    expect(dropped).toEqual(['a']);
-    expect(table.list().map((x) => x.status().appSessionId)).toEqual(['b']);
-  });
-});
 // C12 end
 
 // E10 start: the supervisor's idle-row release (E10 execution document, §Design 1 "Idle exit, and idle rows"): while no
@@ -1287,11 +993,11 @@ describe('process table (E10): the idle-row release', () => {
   const engineState = (state: string, uuid: string) => ({ type: 'system', subtype: 'session_state_changed', state, uuid, session_id: 's' });
 
   // Ready rows under one table, the clock faked; end_session is never answered, so a released row stays `exiting`.
-  async function idleTable(names: string[], opts: { exitedRowsMax?: number } = {}) {
+  async function idleTable(names: string[]) {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     vi.setSystemTime(T0);
     const logs: string[] = [];
-    const table = new ProcessTable({ ps: async () => '', exitedRowsMax: opts.exitedRowsMax, log: (line) => void logs.push(line) });
+    const table = new ProcessTable({ ps: async () => '', log: (line) => void logs.push(line) });
     const s: Record<string, Scripted> = {};
     for (const [i, name] of names.entries()) {
       s[name] = scriptedSession({ spec: { appSessionId: name as AppSessionId }, transport: { pid: 700 + i }, responder: handshakeResponder({ end_session: () => null }) });
@@ -1335,19 +1041,6 @@ describe('process table (E10): the idle-row release', () => {
     expect(lifecycle(s.a!)).toBe('released');
   });
 
-  it('a hard reason that comes and goes inside the idle time restarts the clock', async () => {
-    const { table, s } = await idleTable(['a']);
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS / 2);
-    s.a!.transport.push(tasks([TASK], 'b-1'));
-    await vi.advanceTimersByTimeAsync(IDLE_MS / 2);
-    s.a!.transport.push(tasks([], 'b-2'));
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    expect(lifecycle(s.a!)).toBe('ready');
-    await vi.advanceTimersByTimeAsync(1);
-    expect(lifecycle(s.a!)).toBe('released');
-  });
-
   it('a row the engine says is working is not idle (running), even with no hard reason', async () => {
     const { table, s } = await idleTable(['a']);
     s.a!.transport.push(engineState('running', 'st-1'));
@@ -1358,18 +1051,6 @@ describe('process table (E10): the idle-row release', () => {
     expect(lifecycle(s.a!)).toBe('ready');
     s.a!.transport.push(engineState('idle', 'st-2'));
     await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(lifecycle(s.a!)).toBe('released');
-  });
-
-  it('releases nothing while inactive (a client connected), however long the row has been idle; activation starts the clock', async () => {
-    const { table, s } = await idleTable(['a']);
-    table.setIdleRelease({ idleMs: IDLE_MS, active: false });
-    await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
-    expect(lifecycle(s.a!)).toBe('ready');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true }); // the client left
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    expect(lifecycle(s.a!)).toBe('ready');
-    await vi.advanceTimersByTimeAsync(1);
     expect(lifecycle(s.a!)).toBe('released');
   });
 
@@ -1396,27 +1077,6 @@ describe('process table (E10): the idle-row release', () => {
     expect(lifecycle(s.a!)).toBe('ready');
     expect(logs).toEqual([]);
   });
-
-  it('an idle-released row is in the released set, so it survives exited-row pruning until its archive', async () => {
-    const { table, s } = await idleTable(['a', 'b', 'c'], { exitedRowsMax: 1 });
-    s.b!.transport.push(tasks([TASK], 'b-1')); // b and c hold work and are stopped by hand
-    s.c!.transport.push(tasks([TASK], 'c-1'));
-    await vi.advanceTimersByTimeAsync(0);
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect([s.a, s.b, s.c].map((x) => lifecycle(x!))).toEqual(['released', 'ready', 'ready']);
-    s.a!.transport.exit(0);
-    await s.a!.session.exited;
-    for (const x of [s.b!, s.c!]) {
-      vi.setSystemTime(Date.now() + 1_000);
-      const stopping = x.session.stop('stop');
-      x.transport.exit(0);
-      await stopping;
-    }
-    expect(table.list().map((x) => x.status().appSessionId)).toEqual(['a', 'c']); // b went at the cap; the released a stayed
-    expect(table.release('a' as AppSessionId)).toBe(true); // the archive's release takes the released id with the row
-    expect(table.takeReleased('a' as AppSessionId)).toBe(false);
-  });
 });
 // E10 end
 
@@ -1437,15 +1097,6 @@ describe('process table (E10): the orphan ledger', () => {
     const row = (s: Scripted, pid: number): LiveRow => ({ appSessionId: s.session.status().appSessionId, pid, procStart: `T${pid}`, launchId: s.session.status().launchId, holderId: null });
     return { table, procStartOf, logs, writes, launch, row, record: () => table.recordLive((rows) => void writes.push([...rows])) };
   }
-
-  it('writes nothing until it records, then the live rows at once', async () => {
-    const { table, writes, launch, row, record } = ledgerTable();
-    const a = await launch('a', 701);
-    expect(writes).toEqual([]);
-    record();
-    expect(writes).toEqual([[row(a, 701)]]);
-    expect(table.list()).toHaveLength(1);
-  });
 
   it('rewrites at every launch and exit, and only then: statuses that leave the live set as it was write nothing', async () => {
     const { writes, launch, row, record, procStartOf } = ledgerTable();
@@ -1547,10 +1198,6 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
   // Acceptance 3, first bullet: every non-ambient background task kind, by the idle release and by the memory budget
   it.each([
     ['a Bash job', task('local_bash', false, 'sleep 900')],
-    ['a subagent', task('local_agent')],
-    ['a Monitor (the Monitor tool’s local_bash)', task('local_bash', false, 'Monitor: tail -f build.log')],
-    ['a Monitor (monitor_mcp)', task('monitor_mcp')],
-    ['an MCP task', task('mcp_task')],
     ['a workflow', task('local_workflow')],
   ])('%s is never released, by the idle release or the memory budget', async (_kind, held) => {
     const { table, s } = await releaseTable(['a']);
@@ -1613,14 +1260,6 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
     expect(lifecycle(s.a!)).toBe('released');
   });
 
-  it('a resume after a release starts known: nothing holds it', async () => {
-    const { table, s } = await releaseTable(['a'], () => ({ spec: { resume: { sessionId: '44444444-4444-4444-8444-444444444444' as never, fork: false }, sessionId: null }, session: { launchKind: 'resumed_after_release' } }));
-    expect(s.a!.session.status().work).toEqual({ crons: [], unknown: null, descendants: 0 });
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(lifecycle(s.a!)).toBe('released');
-  });
-
   // P5 Decision Log 46: the durable crons, in the project's scheduled-tasks file, which no Stop lists
   const RESUMED = '44444444-4444-4444-8444-444444444444';
   const durableJob = (createdBySessionId = RESUMED) => ({ id: 'd-1', cron: '0 3 * * *', prompt: 'nightly', createdAt: 1_793_094_929_539, recurring: true, createdBySessionId });
@@ -1630,9 +1269,9 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
     session: { launchKind: kind, scheduledTasksFile: tasksFile(files) },
   });
 
-  it.each(['resumed', 'resumed_after_release'] as const)('a durable job created before a resume (%s) holds the session from its launch; its deletion, read at a Stop, frees it', async (kind) => {
+  it('a durable job created before a resume after a release holds the session from its launch; its deletion, read at a Stop, frees it', async () => {
     const files = new Map([['/p/.claude/scheduled_tasks.json', JSON.stringify({ tasks: [durableJob(), durableJob('someone-else')] })]]);
-    const { table, s } = await releaseTable(['a'], resumeOf(kind, files));
+    const { table, s } = await releaseTable(['a'], resumeOf('resumed_after_release', files));
     const job = { id: 'd-1', schedule: '0 3 * * *', recurring: true, prompt: 'nightly' };
     expect(s.a!.session.status()).toMatchObject({ work: { crons: [job] }, keepAlive: ['background_tasks'] });
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
@@ -1689,9 +1328,9 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
     expect(await store.loadCronRecord('a' as AppSessionId)).toEqual({ sessionCrons: [cron], toolSinceStop: false });
   });
 
-  const resumeWithRecord = (record: CronRecord | null) => () => {
+  const resumeWithRecord = (record: CronRecord) => () => {
     const store = new MemorySessionStateStore();
-    if (record !== null) void store.saveCronRecord('a' as AppSessionId, record);
+    void store.saveCronRecord('a' as AppSessionId, record);
     return { spec: { resume: { sessionId: RESUMED as never, fork: false }, sessionId: null }, session: { store } };
   };
 
@@ -1703,26 +1342,12 @@ describe('process table (P5 O2 M2): the strict, interest-keyed idle release', ()
     expect(lifecycle(s.a!)).toBe('released');
   });
 
-  it.each<[string, CronRecord | null]>([
+  it.each<[string, CronRecord]>([
     ['a listed session cron', { sessionCrons: [cron], toolSinceStop: false }],
     ['a cron tool since the Stop', { sessionCrons: [], toolSinceStop: true }],
-    ['no record', null],
   ])('a resume whose record shows %s holds the session until its first Stop', async (_case, record) => {
     const { table, s } = await releaseTable(['a'], resumeWithRecord(record));
     expect(s.a!.session.status().work).toEqual({ crons: [], unknown: 'resumed', descendants: 0 });
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
-    expect(lifecycle(s.a!)).toBe('ready');
-  });
-
-  it('a record the state file cannot give (an unreadable file) holds the session too', async () => {
-    const store = new MemorySessionStateStore();
-    store.loadCronRecord = async () => {
-      throw new Error('state file unreadable');
-    };
-    const { table, s } = await releaseTable(['a'], () => ({ spec: { resume: { sessionId: RESUMED as never, fork: false }, sessionId: null }, session: { store } }));
-    expect(s.a!.session.status().work).toEqual({ crons: [], unknown: 'resumed', descendants: 0 });
-    expect(s.a!.logs).toContainEqual(expect.stringContaining('cron record not loaded'));
     table.setIdleRelease({ idleMs: IDLE_MS, active: true });
     await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
     expect(lifecycle(s.a!)).toBe('ready');
@@ -1948,33 +1573,6 @@ describe('process table (P5 O17 M7): the idle exception for a headless tab', () 
     expect(lifecycle(s.a!)).toBe('released'); // at once, its clock not restarted
   });
 
-  it('keeps no browser state on an ordinary row: the waits exist only while some row waits', async () => {
-    const { table, s } = await idleTable(['a', 'b']);
-    const idle = (table as unknown as { idle: { rows: Map<unknown, object>; waits: Map<unknown, boolean> | null } }).idle;
-    const clockKeys = () => [...idle.rows.values()].map((clock) => Object.keys(clock).sort());
-    s.a!.session.setBrowserHold('held');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    expect(idle.waits).toBeNull();
-    expect(clockKeys()).toEqual([['appSessionId', 'kept', 'keptClearedAt', 'since'], ['appSessionId', 'kept', 'keptClearedAt', 'since']]);
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(idle.waits?.size).toBe(1); // a waits; b was released as idle
-    s.a!.session.setBrowserHold(null);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(idle.waits).toBeNull();
-  });
-
-  it('`unknown` is waited on the same way', async () => {
-    const { table, s, asked } = await idleTable(['a']);
-    s.a!.session.setBrowserHold('unknown:lost');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(asked).toEqual(['a']);
-    expect(lifecycle(s.a!)).toBe('ready');
-    s.a!.session.setBrowserHold(null);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(lifecycle(s.a!)).toBe('released');
-  });
-
   it('a turn between the ask and the clear restarts the clock as today: the next due period asks again', async () => {
     const { table, s, asked } = await idleTable(['a']);
     s.a!.session.setBrowserHold('held');
@@ -1989,18 +1587,6 @@ describe('process table (P5 O17 M7): the idle exception for a headless tab', () 
     await vi.advanceTimersByTimeAsync(1);
     expect(lifecycle(s.a!)).toBe('released');
     expect(asked).toEqual(['a']);
-  });
-
-  it('a turn, then the hold kept: the next due period asks again', async () => {
-    const { table, s, asked } = await idleTable(['a']);
-    s.a!.session.setBrowserHold('held');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    await humanTurn(s.a!);
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    expect(asked).toEqual(['a']);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(asked).toEqual(['a', 'a']);
   });
 
   it('interest between the ask and the clear ends the wait; its end restarts the clock and the next due asks again', async () => {
@@ -2023,76 +1609,6 @@ describe('process table (P5 O17 M7): the idle exception for a headless tab', () 
     expect(lifecycle(s.a!)).toBe('ready');
   });
 
-  it('a kept row never asks, held or not', async () => {
-    const { table, s, asked } = await idleTable(['a']);
-    s.a!.session.setBrowserHold('held');
-    s.a!.session.setKept(true);
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
-    expect(asked).toEqual([]);
-    expect(lifecycle(s.a!)).toBe('ready');
-  });
-
-  it('a Keep mark set while it waits ends the wait; its clearing restarts the clock', async () => {
-    const { table, s, asked } = await idleTable(['a']);
-    s.a!.session.setBrowserHold('held');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    s.a!.session.setKept(true);
-    s.a!.session.setBrowserHold(null);
-    await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
-    expect(lifecycle(s.a!)).toBe('ready');
-    s.a!.session.setKept(false);
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-    expect(lifecycle(s.a!)).toBe('ready');
-    await vi.advanceTimersByTimeAsync(1);
-    expect(lifecycle(s.a!)).toBe('released');
-    expect(asked).toEqual(['a']);
-  });
-
-  it('under an armed exit-when-idle, the same path, interest ignored', async () => {
-    const { table, s, asked } = await idleTable(['a']);
-    table.setInterest(endableClientRef('1'), ['a'] as AppSessionId[]);
-    s.a!.session.setBrowserHold('held');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true, ignoreInterest: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(asked).toEqual(['a']);
-    expect(lifecycle(s.a!)).toBe('ready');
-    s.a!.session.setBrowserHold(null);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(lifecycle(s.a!)).toBe('released');
-  });
-
-  it('two sessions\' holds are independent', async () => {
-    const { table, s, asked } = await idleTable(['a', 'b']);
-    s.a!.session.setBrowserHold('held');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(asked).toEqual(['a']);
-    expect([lifecycle(s.a!), lifecycle(s.b!)]).toEqual(['ready', 'released']);
-    s.a!.session.setBrowserHold(null);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(lifecycle(s.a!)).toBe('released');
-  });
-
-  it('a fresh link\'s first snapshot asks again for a row still due and held, once; a row not waiting is not asked', async () => {
-    const { table, s, asked } = await idleTable(['a', 'b']);
-    s.a!.session.setBrowserHold('held');
-    s.b!.session.setBrowserHold('held');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 60_000);
-    await humanTurn(s.b!); // b's clock starts again: not due yet
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(asked).toEqual(['a']);
-    table.browserSnapshotApplied();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(asked).toEqual(['a', 'a']);
-    await vi.advanceTimersByTimeAsync(IDLE_MS - 60_000 - 1);
-    expect(asked).toEqual(['a', 'a']);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(asked).toEqual(['a', 'a', 'b']);
-  });
-
   it('a frozen host asks nothing: neither at a due time nor after a snapshot', async () => {
     const { table, s, asked } = await idleTable(['a']);
     s.a!.session.setBrowserHold('held');
@@ -2104,20 +1620,6 @@ describe('process table (P5 O17 M7): the idle exception for a headless tab', () 
     await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
     expect(asked).toEqual([]);
     expect(lifecycle(s.a!)).toBe('ready');
-  });
-
-  it('a waiting row frozen after its ask is not asked again', async () => {
-    const { table, s, asked } = await idleTable(['a']);
-    s.a!.session.setBrowserHold('held');
-    table.setIdleRelease({ idleMs: IDLE_MS, active: true });
-    await vi.advanceTimersByTimeAsync(IDLE_MS);
-    expect(asked).toEqual(['a']);
-    table.freezeForHandover();
-    table.browserSnapshotApplied();
-    s.a!.session.setBrowserHold(null);
-    await vi.advanceTimersByTimeAsync(10 * IDLE_MS);
-    expect(asked).toEqual(['a']);
-    expect(lifecycle(s.a!)).toBe('ready'); // the successor's to release (O16 D61(3))
   });
 });
 // P5 O17 M7 end

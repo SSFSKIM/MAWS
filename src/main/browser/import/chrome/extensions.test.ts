@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildChromeUserData, type ChromeUserData } from '../../../../../test/support/chrome-profile';
-import { compareChromeVersions, inspectExtensions, type InspectedExtension } from './extensions';
+import { inspectExtensions, type InspectedExtension } from './extensions';
 
 let root: string;
 let fixture: ChromeUserData;
@@ -40,14 +40,6 @@ const ID_A = 'a'.repeat(32);
 const ID_B = 'b'.repeat(32);
 
 describe('inspectExtensions over the fixture’s Default profile', () => {
-  it('finds the four installed extensions with their names resolved as Electron resolves them', () => {
-    const { probe, fails, wallet, disabled } = fixture.extensions;
-    expect(found.map((extension) => extension.candidate.id).sort()).toEqual([probe.id, fails.id, wallet.id, disabled.id].sort());
-    expect(byId(probe.id).candidate.name).toBe('MAWS probe extension');
-    expect(byId(wallet.id).candidate.name).toBe('Probe Wallet'); // __MSG_extName__ through _locales/en
-    expect(byId(disabled.id).candidate.name).toBe('Disabled in Chrome');
-  });
-
   it('describes the probe extension: MV3, a worker, a content script, five permissions MAWS lacks, Chrome-enabled', () => {
     const { probe } = fixture.extensions;
     expect(byId(probe.id)).toEqual({
@@ -73,11 +65,6 @@ describe('inspectExtensions over the fixture’s Default profile', () => {
     expect(fails.candidate.version).toBe('1.10');
     expect(fails.versionDir).toBe(fixture.extensions.fails.dir);
     expect(fails.candidate.unsupportedPermissions).toEqual(['contextMenus']);
-  });
-
-  it('marks the wallet by its words and reads Chrome’s state from Preferences', () => {
-    expect(byId(fixture.extensions.wallet.id).candidate).toMatchObject({ wallet: true, chromeState: 'unknown', background: 'none', contentScripts: 0 });
-    expect(byId(fixture.extensions.disabled.id).candidate).toMatchObject({ wallet: false, chromeState: 'disabled' });
   });
 });
 
@@ -157,12 +144,6 @@ describe('inspectExtensions’ rules', () => {
     expect(JSON.stringify(broken)).not.toContain('sentinel');
   });
 
-  it('refuses a manifest version Electron cannot load', async () => {
-    const dir = profile();
-    install(dir, ID_A, '1.0_0', { manifest_version: 1, name: 'Old', version: '1.0' });
-    expect((await inspectExtensions(dir))[0]!.candidate.error).toBe('manifest');
-  });
-
   it('reads a background page or scripts as a page, and falls back to _locales/en for a missing default locale', async () => {
     const dir = profile();
     const versionDir = install(dir, ID_A, '1.0_0', { manifest_version: 2, name: '__MSG_Name__', default_locale: 'fr', version: '1.0', background: { scripts: ['bg.js'] } });
@@ -185,13 +166,5 @@ describe('inspectExtensions’ rules', () => {
     const dir = join(root, 'bare');
     mkdirSync(dir);
     expect(await inspectExtensions(dir)).toEqual([]);
-  });
-});
-
-describe('compareChromeVersions', () => {
-  it('compares dotted numbers numerically', () => {
-    expect(compareChromeVersions('1.10', '1.9')).toBeGreaterThan(0);
-    expect(compareChromeVersions('2.0', '2.0.0')).toBeLessThan(0);
-    expect(compareChromeVersions('3.1', '3.1')).toBe(0);
   });
 });

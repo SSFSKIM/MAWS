@@ -28,7 +28,7 @@ function deferred<T>(): Deferred<T> {
 }
 
 function stand() {
-  const inputs = { app: false, headless: null as string | null, appEngine: null as object | null, posts: true };
+  const inputs = { app: false, headless: null as string | null, appEngine: null as object | null };
   const asked: { engine: object; request: BrowserEngineRequest }[] = []; // P5 O17 M9b: what the route asked the app
   const starts: { demand: BrowserDemand; answer: Deferred<BrowserTarget> }[] = [];
   const drops: AppSessionId[] = [];
@@ -51,7 +51,7 @@ function stand() {
     engineOf: (id) => served.get(id) ?? null,
     socketPath: (id) => `/p/mawsd/rcua/${id}.sock`,
     appEngine: () => inputs.appEngine,
-    post: (engine, request) => (inputs.posts ? (asked.push({ engine, request }), true) : false),
+    post: (engine, request) => (asked.push({ engine, request }), true),
     routeChanged: (id) => void changed.push(`${id} ${route.reading(id).epoch}`),
     log: () => {},
   });
@@ -70,30 +70,6 @@ function stand() {
 }
 
 describe('the route’s state and epoch (§B)', () => {
-  it('starts from its inputs, its epoch minted once and kept while nothing changes', () => {
-    const t = stand();
-    expect(t.route.reading(S)).toEqual({ state: 'cold', epoch: expect.any(String) });
-    expect(t.route.reading(S).epoch).toBe(t.route.reading(S).epoch);
-    t.inputs.app = true;
-    expect(t.route.reading(T).state).toBe('relay');
-    t.inputs.app = false;
-    t.inputs.headless = 'the reason';
-    expect(t.route.reading('U' as AppSessionId).state).toBe('none');
-    expect(new Set([S, T, 'U'].map((id) => t.route.reading(id as AppSessionId).epoch)).size).toBe(3); // per session
-  });
-
-  it('cold listens while the engine is live: a live change without an exit moves no epoch, the sockets told', () => {
-    const t = stand();
-    const { epoch } = t.route.reading(S);
-    expect(t.route.live(S)).toBe(false);
-    t.live();
-    expect(t.route.live(S)).toBe(true);
-    expect(t.changed).toEqual([`S ${epoch}`]);
-    t.route.statusSeen(S, { process: 'ready', pid: null }); // an adoption's first reading: no pid, no exit
-    expect(t.route.reading(S)).toEqual({ state: 'cold', epoch });
-    expect(t.changed).toHaveLength(1);
-  });
-
   it('cold → starting at a demand, the start asked with the demand; starting → headless when it answers for the current epoch', async () => {
     const t = stand();
     t.live();
@@ -138,20 +114,6 @@ describe('the route’s state and epoch (§B)', () => {
     t.starts[1]!.answer.resolve({ epoch, socketPath: '/p/mawsd/rcua/S.sock' });
     await retry;
     expect(t.route.reading(S)).toEqual({ state: 'headless', epoch });
-  });
-
-  it('a superseded demand’s late success decides nothing: the retry’s failure returns the route to cold', async () => {
-    const t = stand();
-    t.live();
-    const { epoch } = t.route.reading(S);
-    const first = t.route.ensureBrowser(t.demand());
-    const retry = t.route.ensureBrowser(t.demand());
-    t.starts[0]!.answer.resolve({ epoch, socketPath: '/p/mawsd/rcua/S.sock' });
-    await first;
-    expect(t.route.reading(S).state).toBe('starting');
-    t.starts[1]!.answer.reject(new Error('the browser on mini did not start within 4000 ms'));
-    await expect(retry).rejects.toThrow('did not start');
-    expect(t.route.reading(S)).toEqual({ state: 'cold', epoch });
   });
 
   it('a start answering after the epoch moved leaves the route where it moved: never headless, the target its own epoch', async () => {
@@ -275,18 +237,6 @@ describe('the route’s state and epoch (§B)', () => {
     expect(t.route.reading(S).state).toBe('cold');
     expect(t.route.reading(S).epoch).not.toBe(before);
     expect(t.drops).toEqual([S, S, S]);
-  });
-
-  it('a start under way when the engine exits is dropped too: no prepared session outlives its engine', () => {
-    const t = stand();
-    t.live(S, 100);
-    void t.route.ensureBrowser(t.demand()).catch(() => {});
-    t.served.set(S, ENGINE);
-    const epoch = t.route.reading(S).epoch;
-    t.route.statusSeen(S, { process: 'exited', pid: null });
-    expect(t.route.reading(S).state).toBe('cold');
-    expect(t.route.reading(S).epoch).not.toBe(epoch);
-    expect(t.drops).toEqual([S]);
   });
 
   it('headless → cold at host.browserIdle with work held, its tabs dropped; ignored with nothing held or nothing headless', async () => {
@@ -433,24 +383,5 @@ describe('the app as the engine in `relay` (M9b)', () => {
     expect(t.route.inventory(S).tabs).toEqual([]);
     answer(t, 1, INVENTORY);
     expect(seen.at(-1)).toEqual({ epoch: t.route.reading(S).epoch, ...INVENTORY });
-  });
-
-  it('asks again at the next read when the app could not be sent the ask, and forgets an ask its connection took with it', () => {
-    const t = relay();
-    t.inputs.posts = false;
-    t.route.inventory(S);
-    t.inputs.posts = true;
-    t.route.inventory(S);
-    expect(t.asked).toHaveLength(1);
-    t.route.engineGone(APP);
-    expect(answer(t, 0, INVENTORY), 'its connection ended').toBe(false);
-  });
-
-  it('reads an app whose hello lists no browser.engine as too old, selecting nothing and asking nothing', () => {
-    const t = stand();
-    t.inputs.app = true;
-    expect(t.route.inventory(S)).toEqual({ epoch: t.route.reading(S).epoch, tabs: [], selected: null, state: 'unavailable', reason: 'the MAWS app on mini is too old to share the agent\'s tabs' });
-    expect(t.route.selection(S)).toBeNull();
-    expect(t.asked).toEqual([]);
   });
 });

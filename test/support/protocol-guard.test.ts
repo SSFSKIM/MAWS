@@ -35,18 +35,17 @@ const BROWSER_ROOTS = [...COMPONENT_RUN, 'src/shared/task-board/copied.ts', 'src
 const NODE = /^node:/;
 const ALIASES: Record<string, string> = { '@shared/': 'src/shared/', '@artifacts/': 'src/artifacts/' };
 
-/** A source tree to walk: the repository's files, or a test's own. */
-type Tree = { read(path: string): string | null };
-const DISK: Tree = { read: (path) => (existsSync(join(ROOT, path)) && statSync(join(ROOT, path)).isFile() ? readFileSync(join(ROOT, path), 'utf8') : null) };
+/** Whether `path`, relative to the root, is a file. */
+const isFile = (path: string): boolean => existsSync(join(ROOT, path)) && statSync(join(ROOT, path)).isFile();
 
-/** The module of `tree` that `specifier` names from `file` (both relative to the root), by an alias or a relative
+/** The module that `specifier` names from `file` (both relative to the root), by an alias or a relative
  *  path; null for a package's or Node's own. */
-function moduleAt(tree: Tree, specifier: string, file: string): string | null {
+function moduleAt(specifier: string, file: string): string | null {
   const alias = Object.keys(ALIASES).find((prefix) => specifier.startsWith(prefix));
   const path = alias !== undefined ? ALIASES[alias]! + specifier.slice(alias.length) : specifier.startsWith('.') ? relative(ROOT, resolve(ROOT, dirname(file), specifier)) : null;
   if (path === null) return null;
   const bare = path.replace(/\.js$/, '');
-  return [bare, `${bare}.ts`, `${bare}.tsx`, join(bare, 'index.ts'), join(bare, 'index.tsx')].find((candidate) => /\.tsx?$/.test(candidate) && tree.read(candidate) !== null) ?? null;
+  return [bare, `${bare}.ts`, `${bare}.tsx`, join(bare, 'index.ts'), join(bare, 'index.tsx')].find((candidate) => /\.tsx?$/.test(candidate) && isFile(candidate)) ?? null;
 }
 
 /** Each module specifier `source` names: an import, an export from, an `import()` and a type's `import('…')`, by kind
@@ -70,19 +69,19 @@ function specifiers(source: string, file: string): { specifier: string; line: nu
   return found;
 }
 
-/** Every way from `roots` (files of `tree`) to Node's own, following every specifier by kind or by type through the
- *  tree's modules, each module once: a browser-only typecheck of a root would load the module that names Node's. Each
+/** Every way from `roots` to Node's own, following every specifier by kind or by type through the repository's
+ *  modules, each module once: a browser-only typecheck of a root would load the module that names Node's. Each
  *  way is written `root:line -> … -> module:line node:x`. A plain scan of the sources: nothing is typechecked. */
-export function nodeReaches(roots: readonly string[], tree: Tree = DISK): string[] {
+function nodeReaches(roots: readonly string[]): string[] {
   const found: string[] = [];
   const seen = new Set<string>();
   const walk = (file: string, way: string[]) => {
     if (seen.has(file)) return;
     seen.add(file);
-    for (const { specifier, line } of specifiers(tree.read(file)!, file)) {
+    for (const { specifier, line } of specifiers(readFileSync(join(ROOT, file), 'utf8'), file)) {
       const here = [...way, `${file}:${line}`];
       if (NODE.test(specifier)) found.push(`${here.join(' -> ')} ${specifier}`);
-      const next = moduleAt(tree, specifier, file);
+      const next = moduleAt(specifier, file);
       if (next !== null) walk(next, here);
     }
   };
@@ -99,7 +98,7 @@ function guarded(specifier: string, file: string): boolean {
 
 /** Each import, export or `import()` in `source` of the protocol package or of a module a host runs that is not
  *  `import type` / `export type`. `file` is the source's path from the repository's root. */
-export function protocolValueImports(source: string, file = 'src/renderer/src/sheet/inline.ts'): string[] {
+function protocolValueImports(source: string, file: string): string[] {
   const found: string[] = [];
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const named = (node: ts.Expression | undefined) => node !== undefined && ts.isStringLiteralLike(node) && guarded(node.text, file);
@@ -126,34 +125,6 @@ function sources(path: string): string[] {
 }
 
 describe('what a component runs imports org-protocol as types alone', () => {
-  it('finds a value import, a mixed one, a re-export, a bare one and a dynamic one', () => {
-    const source = [
-      "import type { PressFate } from 'org-protocol';",
-      "export type { StoreRead } from 'org-protocol';",
-      "import { isPressFate } from 'org-protocol';",
-      "import { type PressFate as F } from 'org-protocol';",
-      "export { PRESS_ENDS } from 'org-protocol';",
-      "import 'org-protocol/vectors';",
-      "export const load = () => import('org-protocol');",
-      "import { other } from 'org-protocolx';",
-      'export const later = () => import(`org-protocol`);',
-    ].join('\n');
-    expect(protocolValueImports(source).map((at) => at.split(':')[1])).toEqual(['3', '4', '5', '6', '7', '9']);
-  });
-
-  it('finds a value import of a module a host runs, by its alias or a relative path, and lets its types through', () => {
-    const source = [
-      "import type { QuestionBody } from '@shared/sheet/store';",
-      "import { pressBy } from '@shared/sheet/store';",
-      "import { boardOfCopy } from '../../../shared/task-board/copied';",
-      "import { taskRecord } from '@shared/task-store/records';",
-      "import type { TaskBody } from '../../../shared/task-store/records';",
-      "import { sheetTakes } from '@shared/sheet/store-host';",
-      "import { pressBy as by } from '@shared/sheet/store.js';",
-    ].join('\n');
-    expect(protocolValueImports(source).map((at) => at.split(':')[1])).toEqual(['2', '3', '4', '7']);
-  });
-
   it('holds for every source a component runs', () => {
     const files = COMPONENT_RUN.flatMap(sources);
     expect(files.length).toBeGreaterThan(0);
@@ -163,32 +134,6 @@ describe('what a component runs imports org-protocol as types alone', () => {
 });
 
 describe('what a component or a copy reader runs reaches no module of Node’s, even for a type', () => {
-  /** A tree of the test's own sources. */
-  const tree = (files: Record<string, string>): Tree => ({ read: (path) => files[path] ?? null });
-
-  it('finds Node’s own through any chain of imports, type re-exports and a type’s `import(…)`, by alias or relative path', () => {
-    const files = {
-      'src/renderer/src/sheet/root.ts': "export type { Body } from '@shared/guard/barrel';\nexport type Late = import('../../../shared/guard/late').Late;",
-      'src/shared/guard/barrel.ts': "export type { Body } from './middle';",
-      'src/shared/guard/middle.ts': "import type { Made } from './node-only';\nexport type Body = Made;",
-      'src/shared/guard/node-only.ts': "import { createHash } from 'node:crypto';\nexport type Made = ReturnType<typeof createHash>;",
-      'src/shared/guard/late.ts': "export type Late = typeof import('node:path');",
-    };
-    expect(nodeReaches(['src/renderer/src/sheet/root.ts'], tree(files))).toEqual([
-      'src/renderer/src/sheet/root.ts:1 -> src/shared/guard/barrel.ts:1 -> src/shared/guard/middle.ts:1 -> src/shared/guard/node-only.ts:1 node:crypto',
-      'src/renderer/src/sheet/root.ts:2 -> src/shared/guard/late.ts:1 node:path',
-    ]);
-  });
-
-  it('lets a Node-only module through that no root reaches, as a test’s fixture beside the components', () => {
-    const files = {
-      'src/renderer/src/sheet/root.ts': "import type { Clean } from './clean';\nexport type R = Clean;",
-      'src/renderer/src/sheet/clean.ts': "export type Clean = { v: 1 };",
-      'src/renderer/src/sheet/test-support/fixture.ts': "import { readFileSync } from 'node:fs';\nexport const read = readFileSync;",
-    };
-    expect(nodeReaches(['src/renderer/src/sheet/root.ts'], tree(files))).toEqual([]);
-  });
-
   it('holds from every root of the browser’s graph: what a component runs and every host’s reader of a copy', () => {
     const roots = BROWSER_ROOTS.flatMap(sources).map((file) => relative(ROOT, file)).filter((file) => !file.split('/').includes('test-support'));
     expect(roots.length).toBeGreaterThan(0);

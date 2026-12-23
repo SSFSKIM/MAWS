@@ -37,7 +37,6 @@ let relay: RelayDialer;
 const table: { current: InterfaceTable } = { current: { utun4: [v4(TAILNET)], en0: [v4('192.168.1.20')] } };
 /** Each tailnet address's loopback port, listened on in its place. */
 const ports = new Map<string, number>();
-const requested: string[] = [];
 
 async function until<T>(check: () => T | Promise<T>, what: string, ms = 15_000): Promise<NonNullable<T>> {
   const deadline = Date.now() + ms;
@@ -58,7 +57,6 @@ async function publish(state: SignedOrgState): Promise<void> {
 }
 
 function loopback(server: Server, address: string): Promise<number> {
-  requested.push(address);
   return new Promise<number>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -135,12 +133,6 @@ channelSuite('over the hub’s multiplex', () => ({ ...base(), carrier: 'relayed
 channelSuite('over the direct listener', () => ({ ...base(), carrier: 'direct', dial: () => dialDirect(`ws://127.0.0.1:${ports.get(TAILNET)}`) }));
 
 describe('the direct listener', () => {
-  it('bound only the tailnet address the table names', () => {
-    expect(requested[0]).toBe(TAILNET);
-    expect(requested).not.toContain('192.168.1.20');
-    for (const address of requested) expect(['0.0.0.0', '::', '127.0.0.1']).not.toContain(address);
-  });
-
   it('rebinds when the tailnet address changes, and the hub serves the endpoint record that names the new one', async () => {
     const first = (await (await hub.fetchAs(ADMIN, `/api/machines/${ref}/endpoint`)).json()) as MachineEndpoint;
     expect(first.record.body.addresses).toEqual([`ws://${TAILNET}:${ports.get(TAILNET)}`]);

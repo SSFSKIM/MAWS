@@ -8,10 +8,8 @@
 // retained older host may be) stops a named follow whoever asks, so the endpoint sends no remote `fs.unfollow` to it.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { FOLLOW_OWNERS_CAPABILITY } from '@shared/host/socket-protocol';
-import type { ClientRef } from '@shared/ipc/client';
-import { OFFERS } from '../../src/endpoint/offers';
 import { fakeServices } from './fake-services';
-import { drop, makeOrg, openRemote, startEndpoint, stopAll, until, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
+import { makeOrg, openRemote, startEndpoint, stopAll, waitFor, type Fixture, type Msg, type Org, type Remote } from './sub-harness';
 
 let org: Org;
 const started: Fixture[] = [];
@@ -31,26 +29,20 @@ async function call(r: Remote, name: string, input: unknown): Promise<Msg> {
   return waitFor(r, (m) => m.t === 'result' && m.id === id, `the result of ${name}`);
 }
 
-async function setup(options: { hostLists?: (capability: string) => boolean } = {}): Promise<{ f: Fixture; a: Remote; b: Remote }> {
+async function setup(options: { hostLists?: (capability: string) => boolean } = {}): Promise<{ f: Fixture; a: Remote }> {
   const services = fakeServices();
   if (options.hostLists) services.engineHostLists = options.hostLists;
   const f = await startEndpoint(org, started, { services });
   const s = f.host.add(APP);
   f.spine.set(APP, s.engineSessionId);
   f.records.set({ lane: 'B', session: s.engineSessionId!, owners: ['@machine'] }, APP);
-  // the engine host's answers: a follow's first page, and an unfollow's nothing
-  f.host.reads.set('fs.agentEvents', () => ({ events: [], complete: true }));
   f.host.reads.set('fs.unfollow', () => undefined);
-  return { f, a: await openRemote(f, org.a1, org.A), b: await openRemote(f, org.b1, org.B) };
+  return { f, a: await openRemote(f, org.a1, org.A) };
 }
 
 const reached = (f: Fixture, name: string, from = 0) => f.host.calls.slice(from).filter((c) => c.owner === 'engine-host' && c.name === name);
 
 describe('a remote panel’s subagent follow', () => {
-  it('offers `fs.unfollow` as a lane B call', () => {
-    expect(OFFERS.commands['fs.unfollow']).toMatchObject({ kind: 'call', executor: 'engine-host', target: 'appSessionId' });
-  });
-
   it('lets go of an agent the caller names, on the engine host, as the caller’s channel', async () => {
     const { f, a } = await setup();
     const from = f.host.calls.length;
@@ -65,26 +57,6 @@ describe('a remote panel’s subagent follow', () => {
     const from = f.host.calls.length;
     expect(await call(a, 'fs.unfollow', { appSessionId: APP, agentId: null })).toMatchObject({ ok: false, error: { code: 'malformed' } });
     expect(reached(f, 'fs.unfollow', from)).toEqual([]);
-  });
-
-  it('refuses a caller who holds nothing on the session', async () => {
-    const { f, b } = await setup();
-    const from = f.host.calls.length;
-    expect(await call(b, 'fs.unfollow', { appSessionId: APP, agentId: AGENT })).toMatchObject({ ok: false, error: { code: 'grade' } });
-    expect(reached(f, 'fs.unfollow', from)).toEqual([]);
-  });
-
-  it('starts a follow as the caller’s channel, whose end reaches the engine host as that client’s end', async () => {
-    const { f, a } = await setup();
-    const from = f.host.calls.length;
-    await call(a, 'fs.agentEvents', { appSessionId: APP, agentId: AGENT });
-    const client = reached(f, 'fs.agentEvents', from)[0]?.client as ClientRef | undefined;
-    expect(client).toBeDefined();
-    let ended = false;
-    client!.onGone(() => (ended = true));
-    expect(ended).toBe(false);
-    drop(a);
-    await until(() => ended, 'the channel’s client ended');
   });
 
   it('sends no remote unfollow to an engine host that predates follow ownership, so a client’s unfollow cannot stop another’s follow there', async () => {

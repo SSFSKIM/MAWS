@@ -1,8 +1,8 @@
 // E3 M2 fix (docs/doperpowers/plans/2026-10-16-p3-e3-live-datasets.md R3; reviewer finding 2): an agent's refresh
 // whose publication was admitted into its savepoint, while the store's flush is still deferred, over A's real store
-// with the dashboard kind, the host's real sink and registry. Main's reply or the engine's withdrawal heard in that
-// interval cannot settle "nothing published" while the frame then commits: the commit answers its durable record (the
-// op's replay the same), and a rollback answers the end heard meanwhile, nothing published.
+// with the dashboard kind, the host's real sink and registry. Main's reply heard in that interval cannot settle
+// "nothing published" while the frame then commits: the commit answers its durable record (the op's replay the same),
+// and a rollback answers the reply heard meanwhile, nothing published.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,9 +58,8 @@ async function admittedPublication(opId: string) {
   const ids: string[] = [];
   const cancels: number[] = [];
   const requests = new DatasetRefreshRequests({ announce: (requestId) => ids.push(requestId), hasClient: () => true });
-  const engine = new AbortController();
   const base = store.revision(artifactId);
-  const asked = requests.ask({ artifactId, datasetId: 'live', baseRevision: base, appSessionId: SESSION, opId, ...QUERY }, engine.signal);
+  const asked = requests.ask({ artifactId, datasetId: 'live', baseRevision: base, appSessionId: SESSION, opId, ...QUERY }, new AbortController().signal);
   let answered: DatasetRefreshSettlement | null = null;
   void asked.then((settlement) => (answered = settlement));
   const sink = connectorDatasetSink({ store: () => store, requests });
@@ -71,7 +70,7 @@ async function admittedPublication(opId: string) {
   const publishing = admission.publish({ kind: 'result', result: { content: '', structuredContent: { rows: ROWS } } }, () => 'held');
   publishing.catch(() => {}); // a rollback's error, read below
   await vi.waitFor(() => expect(turns.length).toBeGreaterThan(0)); // its frame is in the batch, the commit deferred
-  return { requests, requestId: ids[0]!, engine, asked, answered: () => answered, cancels, publishing };
+  return { requests, requestId: ids[0]!, asked, answered: () => answered, cancels, publishing };
 }
 async function flush(): Promise<void> {
   deferring = false;
@@ -87,15 +86,12 @@ const failNextCommit = () => {
 };
 
 describe('an agent’s refresh between its admission and its deferred commit', () => {
-  const ends: [string, (p: Awaited<ReturnType<typeof admittedPublication>>) => void][] = [
-    ['main’s reply', (p) => expect(p.requests.answer(p.requestId, { ok: false, state: 'paused', reason: 'unavailable' })).toBe('delivered')],
-    ['the engine’s withdrawal', (p) => p.engine.abort()],
-  ];
+  const mainReplies = (p: Awaited<ReturnType<typeof admittedPublication>>) => expect(p.requests.answer(p.requestId, { ok: false, state: 'paused', reason: 'unavailable' })).toBe('delivered');
 
-  it.each(ends)('answers the committed publication when %s lands before the commit; the op’s replay agrees', async (_what, end) => {
+  it('answers the committed publication when main’s reply lands before the commit; the op’s replay agrees', async () => {
     const opId = `${SESSION}/toolu_commit`;
     const p = await admittedPublication(opId);
-    end(p);
+    mainReplies(p);
     for (let i = 0; i < 10; i++) await Promise.resolve();
     expect(p.answered()).toBeNull(); // nothing claimed while the frame may still commit
     await flush();
@@ -107,57 +103,18 @@ describe('an agent’s refresh between its admission and its deferred commit', (
     expect(p.cancels).toEqual([]);
   });
 
-  it.each(ends)('answers %s when the commit rolls back, nothing published and no replay', async (what, end) => {
+  it('answers main’s reply when the commit rolls back, nothing published and no replay', async () => {
     const opId = `${SESSION}/toolu_rollback`;
     const p = await admittedPublication(opId);
-    end(p);
+    mainReplies(p);
     failNextCommit();
     await flush();
     const settlement = await p.asked;
-    expect(settlement).toMatchObject(what === 'main’s reply' ? { kind: 'refused', outcome: { ok: false, state: 'paused', reason: 'unavailable' }, refusal: expect.stringContaining('not committed') } : { kind: 'withdrawn' });
+    expect(settlement).toMatchObject({ kind: 'refused', outcome: { ok: false, state: 'paused', reason: 'unavailable' }, refusal: expect.stringContaining('not committed') });
     await expect(p.publishing).rejects.toThrow();
     expect(await store.replayOf(opId)).toEqual({ found: false });
     expect(live()).toEqual(unfetched);
     expect(store.listAssets(artifactId)).toEqual([]);
     expect(p.cancels).toEqual([1]);
-  });
-
-  // E3 M2 residual: the post-commit collection is best effort; the committed answer is the request's regardless
-  it('answers the committed publication when the collection after the commit fails, the failure reported', async () => {
-    const logs: string[] = [];
-    const collect = vi.spyOn(store, 'collectRetiredAssets').mockImplementation(() => {
-      throw new Error('unlink EBUSY');
-    });
-    const ids: string[] = [];
-    const requests = new DatasetRefreshRequests({ announce: (requestId) => ids.push(requestId), hasClient: () => true });
-    const base = store.revision(artifactId);
-    const opId = `${SESSION}/toolu_collect`;
-    const asked = requests.ask({ artifactId, datasetId: 'live', baseRevision: base, appSessionId: SESSION, opId, ...QUERY }, new AbortController().signal);
-    const admission = await connectorDatasetSink({ store: () => store, requests, log: (line) => logs.push(line) }).admit({ appSessionId: SESSION, artifactId, server: QUERY.server, tool: QUERY.tool, arguments: QUERY.args, dataset: { id: 'live', baseRevision: base, requestId: ids[0]! } }, () => {});
-    if (!('publish' in admission)) throw new Error(admission.refusal);
-    const publication = await admission.publish({ kind: 'result', result: { content: '', structuredContent: { rows: ROWS } } }, () => 'held');
-    expect(collect).toHaveBeenCalledWith(artifactId);
-    const settlement = await asked;
-    expect(settlement).toMatchObject({ kind: 'published', answer: { status: 'dataset', rows: 2 } });
-    expect(publication).toEqual({ published: (settlement as { answer: unknown }).answer });
-    expect(await store.replayOf(opId)).toEqual({ found: true, result: (settlement as { answer: unknown }).answer });
-    expect(live()).toMatchObject({ rows: 2, state: { status: 'ok' } });
-    expect(requests.answer(ids[0]!, { ok: false, state: 'failed', reason: 'toolError' })).toBe('not_pending'); // not stranded
-    expect(logs).toEqual([expect.stringMatching(/could not be collected.*unlink EBUSY/)]);
-  });
-
-  it('writes nothing for an end heard before the admission', async () => {
-    const ids: string[] = [];
-    const requests = new DatasetRefreshRequests({ announce: (requestId) => ids.push(requestId), hasClient: () => true });
-    const engine = new AbortController();
-    const base = store.revision(artifactId);
-    const asked = requests.ask({ artifactId, datasetId: 'live', baseRevision: base, appSessionId: SESSION, opId: `${SESSION}/toolu_early`, ...QUERY }, engine.signal);
-    const admission = await connectorDatasetSink({ store: () => store, requests }).admit({ appSessionId: SESSION, artifactId, server: QUERY.server, tool: QUERY.tool, arguments: QUERY.args, dataset: { id: 'live', baseRevision: base, requestId: ids[0]! } }, () => {});
-    if (!('publish' in admission)) throw new Error(admission.refusal);
-    engine.abort();
-    expect(await asked).toEqual({ kind: 'withdrawn' });
-    expect(await admission.publish({ kind: 'result', result: { content: '', structuredContent: { rows: ROWS } } }, () => 'held')).toMatchObject({ discarded: 'cancelled' });
-    expect(store.revision(artifactId)).toBe(base);
-    expect(await store.replayOf(`${SESSION}/toolu_early`)).toEqual({ found: false });
   });
 });

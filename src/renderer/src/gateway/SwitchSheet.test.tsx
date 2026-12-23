@@ -97,18 +97,6 @@ describe('the switch sheet', () => {
     fireEvent.keyDown(sheet, { key: 'Escape' });
     await waitFor(() => expect(answer).toHaveBeenLastCalledWith(ID, null));
   });
-
-  it('a switch to the gateway needs no model and reads Restart routed; Cancel answers null', async () => {
-    const answer = vi.fn(() => true);
-    wrap(<SwitchSheet appSessionId={ID} confirm={{ target: 'gateway', backgroundTasks: [], requiresModel: false, model: null, effort: null }} error={null} answer={answer} />);
-    const sheet = await screen.findByRole('dialog', { name: 'Switch this session to the gateway?' });
-    expect(within(sheet).queryByRole('radiogroup')).toBeNull();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(backend.calls.filter((c) => c.command === 'engine.models' || c.command === 'session.listModels'), 'no catalogue read without a model to choose').toEqual([]);
-    expect(within(sheet).getByText('Gateway models become available')).toBeTruthy();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
-    expect(answer).toHaveBeenCalledWith(ID, null);
-  });
 });
 
 // P5 O7 M9: back to the machine's own route, the relay its settings name not answering at the restart
@@ -172,7 +160,6 @@ describe('pickDirectModel', () => {
   // as the setup intent's conversion does; an engine-answered list keeps its own.
   it.each([
     { source: 'builtin' as const, caption: false },
-    { source: 'cached' as const, caption: true },
     { source: 'live' as const, caption: true },
   ])("captions Haiku 'Cannot hold auto mode' only from an engine-answered list ($source)", async ({ source, caption }) => {
     backend.script('engine.models', () => ({

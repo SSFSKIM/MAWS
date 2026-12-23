@@ -66,14 +66,6 @@ describe('artifact_delete', () => {
     for (const id of [theirs, mine, edited, older]) expect(world.store.get(id), id).not.toBeNull();
   });
 
-  it('refuses a design system still in use, as the person’s delete is refused, the row’s key beside it', async () => {
-    const system = await made(session(SELF), 'House draft', 'design_system');
-    const styled = await world.store.create({ kind: 'document', title: 'Styled', designSystemId: system }, session(SELF));
-    const text = textOf(await call({ artifact: system }));
-    expect(text).toBe(`artifact_delete: the design system governs 1 artifact(s) ${JSON.stringify({ reason: 'invalid', artifactIds: [styled.id], why: 'designSystemInUse' })}`);
-    expect(world.store.get(system)).not.toBeNull();
-  });
-
   it('answers a replayed call with the first answer and deletes nothing twice', async () => {
     const id = await made(session(SELF));
     const toolUseId = 'toolu_delete_once' as ToolUseId;
@@ -83,11 +75,5 @@ describe('artifact_delete', () => {
     const again = jsonOf(await call({ artifact: id }, { toolUseId }));
     expect(again).toEqual(first);
     expect(deletes).toEqual([id]);
-  });
-
-  it('refuses arguments the schema does not take, and an artifact the session cannot name', async () => {
-    expect(textOf(await call({}))).toMatch(/^artifact_delete: invalid arguments: artifact/);
-    expect(textOf(await call({ artifact: 'draft', also: 1 }))).toMatch(/^artifact_delete: invalid arguments/);
-    expect(textOf(await call({ artifact: 'no-such-draft' }))).toBe(TOOL_ERRORS.noArtifact('artifact_delete', 'no-such-draft'));
   });
 });

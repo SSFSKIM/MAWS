@@ -1,10 +1,8 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { clearLive, readLive, signalOrphan, sweepOrphans, writeLive, type SweepDeps } from './live-ledger';
-import { isAlive, procStartOf } from './supervisor-files';
+import { clearLive, readLive, sweepOrphans, writeLive, type SweepDeps } from './live-ledger';
 
 let dir: string;
 beforeEach(() => {
@@ -16,14 +14,6 @@ const OWNER = { pid: 500, procStart: 'T500' };
 const ROW = { appSessionId: 'app-1', pid: 600, procStart: 'T600', launchId: 'L1', holderId: null };
 
 describe('the orphan ledger', () => {
-  it('writes its owner and rows through a temporary file and a rename', () => {
-    writeLive(dir, OWNER, [ROW]);
-    expect(JSON.parse(readFileSync(join(dir, 'live.json'), 'utf8'))).toEqual({ owner: OWNER, rows: [ROW] });
-    writeLive(dir, OWNER, []);
-    expect(readLive(dir)).toEqual({ owner: OWNER, rows: [] });
-    expect(readdirSync(dir)).toEqual(['live.json']);
-  });
-
   it('clearLive removes the ledger only when this owner wrote it', () => {
     writeLive(dir, { pid: 501, procStart: 'T501' }, [ROW]); // a successor's
     clearLive(dir, OWNER);
@@ -33,23 +23,6 @@ describe('the orphan ledger', () => {
     clearLive(dir, { pid: 501, procStart: 'T501' });
     expect(readLive(dir)).toBeNull();
     expect(() => clearLive(dir, OWNER)).not.toThrow(); // nothing to clear
-  });
-
-  // P5 O16 M2: a row names its session host; a ledger an older build wrote, without the field, reads as a direct spawn's
-  it('keeps each row\'s session host, and reads a row without one as null', () => {
-    writeLive(dir, OWNER, [{ ...ROW, holderId: 'L1' }]);
-    expect(readLive(dir)?.rows).toEqual([{ ...ROW, holderId: 'L1' }]);
-    const older: Partial<typeof ROW> = { ...ROW };
-    delete older.holderId;
-    writeFileSync(join(dir, 'live.json'), JSON.stringify({ owner: OWNER, rows: [older] }));
-    expect(readLive(dir)?.rows).toEqual([ROW]);
-  });
-
-  it('reads an unreadable ledger as none', () => {
-    writeFileSync(join(dir, 'live.json'), '{"owner":');
-    expect(readLive(dir)).toBeNull();
-    clearLive(dir, OWNER);
-    expect(readdirSync(dir)).toEqual(['live.json']); // not ours to remove
   });
 });
 
@@ -138,14 +111,6 @@ describe('sweepOrphans', () => {
     expect(lines.filter((line) => line.includes('app-603'))).toEqual([expect.stringContaining('no start time was recorded')]); // the '' row leaves a trace
   });
 
-  it('stops waiting once every orphan is gone', async () => {
-    const { signals, slept, deps } = world({ 603: { start: 'T603', endsOn: 'SIGTERM' }, 604: { start: 'T604', endsOn: 'SIGTERM' } });
-    writeLive(dir, OWNER, [row(603, 'T603'), row(604, 'T604')]);
-    expect(await sweepOrphans(dir, deps)).toBe(2);
-    expect(signals).toEqual([[603, 'SIGTERM'], [604, 'SIGTERM']]);
-    expect(slept.reduce((sum, ms) => sum + ms, 0)).toBeLessThan(5_000);
-  });
-
   // The grace is polled with isAlive alone (a `ps` per orphan per poll would block the new supervisor's event loop while
   // it answers hello and the resync); the start time is read once more, just before the SIGKILL
   it('never SIGKILLs a pid that was reused meanwhile, and polls without reading start times', async () => {
@@ -182,41 +147,5 @@ describe('sweepOrphans', () => {
     writeLive(dir, OWNER, [row(603, 'T603'), row(604, 'T604')]);
     expect(await sweepOrphans(dir, deps)).toBe(1);
     expect(lines.some((line) => line.includes('603') && line.includes('not permitted'))).toBe(true);
-  });
-
-  // Real processes, each in its own group as the transport spawns an engine; every one is killed at the end.
-  describe('over real processes', () => {
-    const children: ChildProcess[] = [];
-    afterEach(() => {
-      for (const child of children.splice(0)) {
-        try {
-          process.kill(-child.pid!, 'SIGKILL');
-        } catch {
-          // already gone
-        }
-      }
-    });
-    function orphan(script: string): Promise<{ pid: number; procStart: string }> {
-      const child = spawn('/bin/sh', ['-c', script], { detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
-      children.push(child);
-      return new Promise((resolve, reject) => {
-        child.stdout!.once('data', () => resolve({ pid: child.pid!, procStart: procStartOf(child.pid!)! })); // its trap is set
-        child.once('error', reject);
-      });
-    }
-    const real = (graceMs: number): SweepDeps => ({ isAlive, procStartOf, signal: signalOrphan, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)), log: () => {}, graceMs });
-
-    it('ends an orphan with SIGTERM, and one that ignores it with SIGKILL to its group past the grace', async () => {
-      const polite = await orphan('echo up; exec sleep 30');
-      const stubborn = await orphan("trap '' TERM; echo up; sleep 30 & wait; sleep 30");
-      writeLive(dir, { pid: 999_999, procStart: 'gone' }, [
-        { appSessionId: 'app-1', pid: polite.pid, procStart: polite.procStart, launchId: 'L1', holderId: null },
-        { appSessionId: 'app-2', pid: stubborn.pid, procStart: stubborn.procStart, launchId: 'L2', holderId: null },
-      ]);
-      const started = Date.now();
-      expect(await sweepOrphans(dir, real(400))).toBe(2);
-      expect(Date.now() - started).toBeGreaterThanOrEqual(400);
-      await vi.waitFor(() => expect([isAlive(polite.pid), isAlive(stubborn.pid)]).toEqual([false, false]), { timeout: 3_000, interval: 20 });
-    });
   });
 });

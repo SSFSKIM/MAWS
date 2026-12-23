@@ -89,12 +89,9 @@ export function hostOf(rawHeaders: readonly string[], port: number): 'page' | 'f
   return host === `${SHEET_HOST}:${port}` ? 'page' : host === `${FRAME_HOST}:${port}` ? 'frame' : null;
 }
 
-// Exactly one Host header, equal to `sheet.localhost:<port>`, case folded; nothing else.
-export const hostPasses = (rawHeaders: readonly string[], port: number): boolean => hostOf(rawHeaders, port) === 'page';
-
 // Exactly the page's origin, as a browser serializes it (lower case); only the Host is case folded. 'null' and a repeated
 // header are 'other'.
-export function originOf(rawHeaders: readonly string[], port: number): 'absent' | 'page' | 'other' {
+function originOf(rawHeaders: readonly string[], port: number): 'absent' | 'page' | 'other' {
   const origins = valuesOf(rawHeaders, 'origin');
   if (origins.length === 0) return 'absent';
   return origins.length === 1 && origins[0] === pageOrigin(port) ? 'page' : 'other';
@@ -103,7 +100,7 @@ export function originOf(rawHeaders: readonly string[], port: number): 'absent' 
 const BEARER = /^bearer ([A-Za-z0-9_-]{43})$/i; // the credential: 32 bytes in base64url, unpadded (T9)
 
 // The one Authorization header, scheme Bearer; two are none; never a cookie, never the target.
-export function bearerOf(rawHeaders: readonly string[]): string | null {
+function bearerOf(rawHeaders: readonly string[]): string | null {
   const values = valuesOf(rawHeaders, 'authorization');
   if (values.length !== 1) return null;
   return BEARER.exec(values[0]!)?.[1] ?? null;

@@ -1,10 +1,10 @@
 // A video's bytes on this machine (the question sheet's C9, Track V: docs/doperpowers/plans/2026-12-06-question-sheet-c9.md,
 // E3, E4, §I2): `sheet.file` reads a video of an open question a page at a time from `videos/` of the record its model was
-// read from, the type read from its bytes and its length the model's; anything else is `gone`. `sheet.body` never answers
-// a video, by the hash's being a video's and not by the lookup's finding no reference. The service is the real one over a
-// scratch home seeded from the pin's `mixed-video`, through the wire's handlers.
+// read from, the type read from its bytes and its length the model's; anything else is `gone`. The service is the real one
+// over a scratch home seeded from the pin's `mixed-video`, through the wire's handlers. That `sheet.body` never answers a
+// video is test/endpoint/sheet-video.test.ts's.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
@@ -12,8 +12,6 @@ import type { HandlerContext } from '@shared/ipc/client';
 import type { SheetFileRead } from '@shared/sheet/model';
 import { startSheet, stopSheets, wired } from '../../../test/support/sheet-clients';
 import { SHEET_FIXTURES, closedDismissed, rewriteState, seedRecord, type StoredState } from '../../../test/support/sheet-records';
-import { readVideo } from './files';
-import { readRecord } from './reader';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -156,52 +154,6 @@ describe('sheet.file for a window of this machine', () => {
     expect(await file(MOV)).toEqual({ ok: false, why: 'gone' });
     expect(readFileSync(join(record(home), 'videos', LONG_HASH)).length).toBe(LONG.length);
   });
-
-  it('checks the length and the type at every page: a file replaced between two pages answers gone for the next', async () => {
-    const { home, handlers, client } = startSheet(seedLong);
-    const file = ask(handlers, LOCAL(client));
-    expect(await file(LONG_HASH, 0)).toMatchObject({ ok: true, bytes: LONG.length });
-    const replaced = Buffer.from(LONG);
-    replaced.write('free', 4, 'latin1'); // its first box no longer `ftyp`: no MP4's first bytes, the same length
-    writeFileSync(join(record(home), 'videos', LONG_HASH), replaced);
-    expect(await file(LONG_HASH, ATTACHED_PAGE_BYTES)).toEqual({ ok: false, why: 'gone' });
-  });
-});
-
-describe('a video’s changed, as the reader reads it', () => {
-  it('is false while the file the video was captured from has its size and time, and true once either moves', async () => {
-    const { home } = startSheet((home) => {
-      const recording = join(home, 'recording.mov');
-      writeFileSync(recording, pinned(MOV));
-      // its size and time as the reader takes them: the time in whole milliseconds, floored from the nanoseconds
-      const { size, mtimeNs } = statSync(recording, { bigint: true });
-      const captured = (state: StoredState): StoredState => ({
-        ...state,
-        questions: state.questions.map((q) => (q.id === 'q3' ? { ...q, videos: videosOf(state).map((v) => (v.sha256 === MOV ? { ...v, abs: recording, size: Number(size), mtimeMs: Number(mtimeNs / 1_000_000n) } : v)) } : q)),
-      });
-      expect(seedRecord(home, 'mixed-video', 'before', undefined, captured)).toBe(SESSION);
-    });
-    // the reader's own read of the record, made again at each call (`changesOf` stats each file then)
-    const changedOf = async () => {
-      const read = await readRecord(home, SESSION);
-      const q3 = read !== null && 'model' in read ? read.model.open.find((q) => q.id === 'q3') : undefined;
-      return Object.fromEntries(((q3?.videos ?? []) as Video[]).map((v) => [v.sha256, v.changed]));
-    };
-    expect(await changedOf()).toEqual({ [MP4]: true, [MOV]: false, [WEBM]: true }); // the other two were captured on no machine
-    writeFileSync(join(home, 'recording.mov'), Buffer.concat([pinned(MOV), Buffer.from([0])]));
-    expect(await changedOf()).toEqual({ [MP4]: true, [MOV]: true, [WEBM]: true });
-  });
-});
-
-describe('readVideo', () => {
-  it('reads a page of a regular file under videos/ as the model names it, and nothing it does not name', async () => {
-    const { home } = startSheet(seedLong);
-    const named = { sha256: LONG_HASH, mediaType: 'video/mp4' as const, bytes: LONG.length };
-    expect(shown(await readVideo(record(home), named, 3, 5))).toEqual({ ok: true, kind: 'video/mp4', bytes: LONG.length, page: pageOf(LONG.subarray(3, 8)) });
-    expect(shown(await readVideo(record(home), { ...named, mediaType: 'video/webm' }, 0, 5))).toEqual({ ok: false, why: 'gone' });
-    expect(shown(await readVideo(record(home), { ...named, bytes: LONG.length - 1 }, 0, 5))).toEqual({ ok: false, why: 'gone' });
-    expect(shown(await readVideo(join(home, 'sheet', NONE), named, 0, 5))).toEqual({ ok: false, why: 'gone' });
-  });
 });
 
 describe('sheet.file for anyone else (E4)', () => {
@@ -212,34 +164,5 @@ describe('sheet.file for anyone else (E4)', () => {
       expect(await ask(handlers, claim(clientClass))(LONG_HASH), String(clientClass)).toEqual({ ok: false, why: 'gone' });
     }
     expect(file).not.toHaveBeenCalled();
-  });
-});
-
-describe('sheet.body and a video’s hash (E4)', () => {
-  it('is gone for a hash an open question’s video carries, though a reference of the question carries it too; served again once no video does', async () => {
-    // q3's image reference given the WebM's hash, its bytes a PNG's under refs/: the lookup by references alone would serve it
-    const shadow = (state: StoredState): StoredState => ({
-      ...state,
-      questions: state.questions.map((q) => (q.id === 'q3' ? { ...q, references: (q.references as Video[]).map((r) => (r.sha256 === PNG ? { ...r, sha256: WEBM } : r)) } : q)),
-    });
-    const { home, handlers, client, claim } = startSheet((home) => {
-      expect(seedRecord(home, 'mixed-video', 'before', undefined, shadow)).toBe(SESSION);
-      writeFileSync(join(home, 'sheet', SESSION, 'refs', WEBM), readFileSync(join(home, 'sheet', SESSION, 'refs', PNG)));
-    });
-    for (const context of [LOCAL(client), claim('native-mac')]) {
-      const body = async (ref: string) => wired('sheet.body', await handlers.get('sheet.body')!({ session: SESSION, of: { ref } }, context));
-      expect(await body(TEXT)).toMatchObject({ kind: 'text' });
-      for (const ref of [MP4, MOV, WEBM]) expect(await body(ref), ref).toMatchObject({ kind: 'gone' });
-    }
-    // the phone's: not allowed, which the endpoint answers class, where the service's own refusal would be a body gone
-    for (const ref of [MP4, MOV, WEBM]) expect(wired('sheet.cardsBody', await handlers.get('sheet.cardsBody')!({ session: SESSION, ref }, claim('web-cards'))), ref).toMatchObject({ allowed: false });
-    // the WebM no longer among q3's videos: its hash is the image reference's alone, and is served
-    const NEXT = '5eed0000-0000-4000-8000-0000000000c8';
-    seedRecord(home, 'mixed-video', 'before', NEXT, (state) => {
-      const shadowed = shadow(state);
-      return { ...shadowed, questions: shadowed.questions.map((q) => (q.id === 'q3' ? { ...q, videos: videosOf(shadowed).filter((v) => v.sha256 !== WEBM) } : q)) };
-    });
-    writeFileSync(join(home, 'sheet', NEXT, 'refs', WEBM), readFileSync(join(home, 'sheet', NEXT, 'refs', PNG)));
-    expect(wired('sheet.body', await handlers.get('sheet.body')!({ session: NEXT, of: { ref: WEBM } }, LOCAL(client)))).toMatchObject({ kind: 'image', mediaType: 'image/png' });
   });
 });

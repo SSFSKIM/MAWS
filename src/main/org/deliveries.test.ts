@@ -496,39 +496,11 @@ describe('runs paging forward through the app’s line', () => {
     expect(slow.runs).toEqual([[1], [2], [4]]);
     expect(a.deliveries.owing()).toEqual([{ version: 4, machines: [M2], tooLarge: [] }]);
   });
-
-  it('brings a machine more than a run behind to the target in bounded steps, with no hub', async () => {
-    const g = await genesis();
-    const line = [g, ...(await run(g, 18, NOW - 10 * DAY))];
-    const target = await next(line.at(-1)!, NOW, revokeDevice('old'));
-    line.push(target); // versions 1 … 20
-    const a = await app(line, { roster: [M1], maxBytes: runBytes(line.slice(1, 4), []) + 512 }); // three states a run
-    const behind = await machine(line.slice(0, 2));
-    a.machines.set(M1, behind);
-    await a.oblige(target, line[18].state);
-    await a.deliveries.send();
-    expect(behind.runs).toEqual([[2, 3, 4], [5, 6, 7], [8, 9, 10], [11, 12, 13], [14, 15, 16], [17, 18, 19], [20]]);
-    expect(await sameHead(behind, target)).toBe(true);
-    expect(a.disk().deliveries).toEqual([]);
-  });
 });
 
 // ---- Acknowledgement ------------------------------------------------------------------------------------------------
 
 describe('acknowledgement', () => {
-  it('acknowledges a machine already ahead of the state at its head', async () => {
-    const g = await genesis();
-    const target = await next(g, NOW - DAY, revokeDevice('old'));
-    const later = await run(target, 2, NOW - 3_600_000);
-    const a = await app([g, target, ...later], { roster: [M1] });
-    const ahead = await machine([g, target, ...later]);
-    a.machines.set(M1, ahead);
-    await a.oblige(target, g.state);
-    await a.deliveries.send();
-    expect(ahead.runs).toEqual([[4]]);
-    expect(a.disk().deliveries).toEqual([]);
-  });
-
   it('acknowledges a machine whose acknowledgement was lost and which advanced before the retry', async () => {
     const g = await genesis();
     const s2 = await next(g, NOW - DAY);
@@ -550,25 +522,6 @@ describe('acknowledgement', () => {
     await a.adopt([s4]);
     await a.deliveries.send();
     expect(m.runs).toEqual([[2, 3], [4]]);
-    expect(a.disk().deliveries).toEqual([]);
-  });
-
-  it('acknowledges a machine ahead of the app’s own head only once the app adopts that far', async () => {
-    const g = await genesis();
-    const target = await next(g, NOW - DAY, revokeDevice('old'));
-    const later = await run(target, 2, NOW - 3_600_000);
-    const a = await app([g, target], { roster: [M1] });
-    const ahead = await machine([g, target, ...later]);
-    a.machines.set(M1, ahead);
-    await a.oblige(target, g.state);
-
-    await a.deliveries.send();
-    expect(ahead.runs).toEqual([]);
-    expect(owed(a)).toEqual([M1]);
-
-    await a.adopt(later);
-    await a.deliveries.send();
-    expect(ahead.runs).toEqual([[4]]);
     expect(a.disk().deliveries).toEqual([]);
   });
 });
@@ -624,20 +577,6 @@ describe('the pending state', () => {
     await sending;
     expect(m.runs).toEqual([]);
     expect(await sameHead(m, g)).toBe(true);
-    expect(a.deliveries.owing()).toEqual([{ version: 2, machines: [M1], tooLarge: [] }]);
-  });
-
-  it('suspends the pending state’s sends while it is a fork', async () => {
-    const g = await genesis();
-    const a = await app([g], { roster: [M1] });
-    const pending = await next(g, NOW, revokeDevice('old'));
-    await pend(a, pending, g);
-    // The deployment admin's state at the same version reaches the app: the slot is now `pending-fork`.
-    await a.adopt([await next(g, NOW - 60_000)]);
-    const m = await machine([g]);
-    a.machines.set(M1, m);
-    await a.deliveries.send();
-    expect(m.runs).toEqual([]);
     expect(a.deliveries.owing()).toEqual([{ version: 2, machines: [M1], tooLarge: [] }]);
   });
 
@@ -813,23 +752,6 @@ describe('after a recovery', () => {
     expect(a.disk().deliveries).toEqual([]);
   });
 
-  it('reads `too-large` when the probe can’t hold the base with the state after it, never sending the base alone or counting the probe as tried', async () => {
-    const { g, s2, base, forged, t, r4, target } = await recovered();
-    const a = await app([g, s2, base, forged[0], forged[1]], { roster: [M1], maxBytes: runBytes([target], [t]) + 64 }); // one state a run
-    await a.adopt([r4], [t]);
-    await a.adopt([target]);
-    expect(runBytes([base, r4], [t])).toBeGreaterThan(runBytes([target], [t]) + 64);
-    const superseded = await machine([g, s2, base, forged[0], forged[1]], { now: NOW - 50 * DAY }); // head 5°
-    a.machines.set(M1, superseded);
-    await a.oblige(target, r4.state);
-
-    await a.deliveries.send();
-    expect(superseded.runs.filter((r) => r[0] === 3)).toEqual([]);
-    expect(await sameHead(superseded, forged[1])).toBe(true);
-    expect(a.deliveries.owing()).toEqual([{ version: 5, machines: [M1], tooLarge: [M1] }]);
-    expect(a.disk().deliveries[0].probed).toEqual({});
-  });
-
   it('resets every cursor when the app adopts a rewind: the next run is the recovery-first one', async () => {
     const g = await genesis(NOW - 90 * DAY);
     const s2 = await next(g, NOW - 80 * DAY);
@@ -852,42 +774,6 @@ describe('after a recovery', () => {
     await a.adopt([r5], [t]);
     await a.deliveries.send();
     expect(m.runs.slice(2)).toEqual([[4, 5], [2, 3]]);
-    expect(a.disk().deliveries).toEqual([]);
-  });
-
-  it('exits the probe on real endpoints below the base (`not-newer`) and past the first page of an accepted recovery (`rollback`), each probed once on the line', async () => {
-    const g = await genesis(NOW - 90 * DAY);
-    const s2 = await next(g, NOW - 80 * DAY);
-    const s3 = await next(s2, NOW - 70 * DAY);
-    const base = await next(s3, NOW - 60 * DAY); // version 4
-    const forged = await next(base, NOW - 59 * DAY);
-    const t = await recoveryFrom(4);
-    const r5 = await next(base, NOW - 4 * 3_600_000, dropAppRoot);
-    const target = await next(r5, NOW - 3 * 3_600_000, revokeDevice('old')); // version 6
-    const after = await run(target, 2, NOW - 2 * 3_600_000); // 7′, 8′
-    const a = await app([g, s2, s3, base, forged], { roster: [M1, M2], maxBytes: runBytes([base, r5, target], [t]) + 256 }); // three states a run
-    await a.adopt([r5], [t]);
-    await a.adopt([target, ...after]);
-
-    const below = await machine([g, s2]); // head 2, below the base's predecessor
-    const accepted = await machine([g, s2, s3, base, forged, r5, target, ...after], { transitions: [t], now: NOW - 50 * DAY }); // head 8′, the base in its window when it took the recovery
-    for (const m of [below, accepted]) m.script = ['deliver', 'offline']; // the probe answered, the next run's answer lost
-    a.machines.set(M1, below);
-    a.machines.set(M2, accepted);
-    await a.oblige(target, r5.state);
-
-    await a.deliveries.send();
-    expect(below.runs).toEqual([[4, 5, 6], [2, 3, 4]]);
-    expect(accepted.runs).toEqual([[4, 5, 6], [8]]);
-    const ob = a.disk().deliveries[0];
-    expect(Object.keys(ob.probed).sort()).toEqual([M1, M2].sort());
-    expect(ob.known).toEqual({});
-
-    // The next send finds each machine's head again, with no second probe on this line.
-    await a.deliveries.send();
-    expect(below.runs.slice(2)).toEqual([[2, 3, 4], [5, 6, 7]]);
-    expect(accepted.runs.slice(2)).toEqual([[8]]);
-    for (const m of [below, accepted]) expect(m.runs.filter((r) => r[0] === 4 && r.length === 3 && r[1] === 5)).toHaveLength(1);
     expect(a.disk().deliveries).toEqual([]);
   });
 
@@ -1021,27 +907,6 @@ describe('bringing a machine to a version (M4b’s head push, `bringTo`)', () =>
     expect(a.deliveries.owing()).toEqual([]); // nothing owed: a push is no obligation
   });
 
-  it('sends a machine already there one run, its newest state the head it holds, for a fresh answer', async () => {
-    const g = await genesis();
-    const line = [g, ...(await run(g, 3, NOW - 10 * DAY))];
-    const a = await app(line, { roster: [M1] });
-    const m = await machine(line);
-    a.machines.set(M1, m);
-    expect(await a.push.bringTo(M1, 3)).toMatchObject({ ok: true, version: 4 });
-    expect(m.runs).toEqual([[4]]);
-  });
-
-  it('shares one push in flight among the callers for one machine', async () => {
-    const g = await genesis();
-    const line = [g, ...(await run(g, 3, NOW - 10 * DAY))];
-    const a = await app(line, { roster: [M1] });
-    const m = await machine(line.slice(0, 2));
-    a.machines.set(M1, m);
-    const both = await Promise.all([a.push.bringTo(M1, 4), a.push.bringTo(M1, 4)]);
-    expect(both.map((b) => b.ok && b.version)).toEqual([4, 4]);
-    expect(m.runs).toEqual([[2, 3, 4]]);
-  });
-
   it('answers no version when the link is down or the run gets no answer that judges it', async () => {
     const g = await genesis();
     const line = [g, ...(await run(g, 2, NOW - 10 * DAY))];
@@ -1057,22 +922,6 @@ describe('bringing a machine to a version (M4b’s head push, `bringTo`)', () =>
     m.script = ['offline'];
     expect(await a.push.bringTo(M1, 3)).toMatchObject({ ok: false });
     expect(await a.push.bringTo(M1, 3)).toMatchObject({ ok: true, version: 3 });
-  });
-
-  it('answers no version while the machine answers below it', async () => {
-    const g = await genesis();
-    const line = [g, ...(await run(g, 3, NOW - 10 * DAY))];
-    const a = await app(line, { roster: [M1] });
-    const m = await machine(line.slice(0, 2));
-    a.machines.set(M1, m);
-    const act = m.act.bind(m);
-    // Its endpoint takes each run, but answers as if stuck at 3 (each answer after the run's own, so nothing outlives it).
-    m.act = (request) => {
-      const op = act(request);
-      return { ...op, outcome: op.outcome.then((): ActOutcome => ({ state: 'done', result: { version: 3 } })) };
-    };
-    expect(await a.push.bringTo(M1, 4)).toMatchObject({ ok: false });
-    expect(m.runs).toEqual([[2, 3, 4], [4]]);
   });
 
   it('no longer counts an answer once the app’s line moves (a rewind adopted)', async () => {

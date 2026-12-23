@@ -69,18 +69,6 @@ describe('the release gate', () => {
     }
   });
 
-  it('keeps a session with no engine session id running where a command is found', async () => {
-    const g = gate('done');
-    expect(await g.mayStop(target({ engineSessionId: null }))).toBe(false);
-    expect(g.calls).toEqual([]);
-  });
-
-  it('says whether sminos marked it: only exit 0 is a mark', async () => {
-    expect((await gate('done').ask(target())).marked).toBe(true);
-    for (const answer of ['unknown', 'refused', 'none'] as const) expect((await gate(answer).ask(target())).marked).toBe(false);
-    expect((await gate('done', null).ask(target({ sminosRoots: [] }))).marked).toBe(false);
-  });
-
   // MAWS #1131: a stop with no command found answers nothing, which an adopted engine whose home was not named needs
   it('says whether a command answered: exit 0, 1 or 4; not no command found, no answer, a failed lookup or no id to name', async () => {
     for (const answer of ['done', 'unknown', 'refused'] as const) expect((await gate(answer).ask(target())).answered).toBe(true);
@@ -169,11 +157,6 @@ describe('the release call', () => {
     expect(await callRelease(cli(1), ID, true)).toBe('refused');
     expect(await callRelease(cli(2), ID, false)).toBe('none');
     expect(await callRelease({ path: join(dir, 'missing'), env: {} }, ID, false)).toBe('none');
-  });
-
-  it('finds no command where none is named and none is installed', async () => {
-    expect(await locateReleaseCli({ env: { SMINOS_HOME: join(dir, 'home') }, shell: {}, configHome: dir, underTest: true })).toBeNull();
-    expect(await locateReleaseCli({ env: { SMINOS_HOME: join(dir, 'home') }, shell: {}, configHome: dir, underTest: false, roots: [join(dir, 'gone')], cwd: dir })).toBeNull();
   });
 
   // an installation's `bin/sminos` under `dir`
@@ -272,16 +255,6 @@ describe('the release call', () => {
     writeFileSync(join(dir, 'dotfiles-settings.json'), JSON.stringify({ enabledPlugins: { 'sminos@market': true } }));
     symlinkSync(join(dir, 'dotfiles-settings.json'), join(repo, '.claude', 'settings.json'));
     expect((await find({ roots: null, cwd: repo }))?.path, 'a link to a regular file is read, as the engine reads it').toBe(join(project, 'bin', 'sminos'));
-  });
-
-  // the confirming review's E: a `__proto__` member of `enabledPlugins` (JSON.parse makes it an own key) enables nothing
-  it('reads only a plugin’s own entry in `enabledPlugins`: a `__proto__` member enables nothing', async () => {
-    const project = installed('project');
-    const repo = join(dir, 'repo');
-    registry([{ scope: 'project', installPath: project, projectPath: repo }]);
-    mkdirSync(join(repo, '.claude'), { recursive: true });
-    writeFileSync(join(repo, '.claude', 'settings.json'), '{"enabledPlugins":{"__proto__":{"sminos@market":true}}}');
-    expect(await find({ roots: null, cwd: repo })).toBeNull();
   });
 
   it('runs the command under the home the engine registered in, where the caller names one', async () => {

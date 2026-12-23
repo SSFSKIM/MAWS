@@ -18,21 +18,6 @@ export interface CpuProfile {
 const CODE_WORD = /^[A-Za-z_$][\w$]{0,79}$/;
 const V8_LABEL = /^\((root|program|idle|garbage collector)\)$/;
 
-export function profileSummary(profile: CpuProfile, top = 40): { ms: number; functions: { name: string; selfMs: number }[] } {
-  const nameOf = new Map(profile.nodes.map((n) => [n.id, CODE_WORD.test(n.callFrame.functionName) || V8_LABEL.test(n.callFrame.functionName) ? n.callFrame.functionName : '(anonymous)']));
-  const self = new Map<string, number>();
-  // a sample's time is the delta to the next sample; the last one's is unknown, so it takes the profile's end
-  let at = profile.startTime;
-  profile.samples.forEach((id, i) => {
-    at += profile.timeDeltas[i] ?? 0;
-    const next = i + 1 < profile.samples.length ? at + (profile.timeDeltas[i + 1] ?? 0) : profile.endTime;
-    const name = nameOf.get(id) ?? '(anonymous)';
-    self.set(name, (self.get(name) ?? 0) + Math.max(0, next - at));
-  });
-  const functions = [...self].map(([name, us]) => ({ name, selfMs: Math.round(us / 1_000) })).sort((a, b) => b.selfMs - a.selfMs || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)).slice(0, top);
-  return { ms: Math.round((profile.endTime - profile.startTime) / 1_000), functions };
-}
-
 // perf-under-load M12's Mac diagnostic (main's CPU over the idle window): the same self time, by function and the file it
 // is in, kept only as the file name of a build output (a file of `out/main/` or its `chunks/`, `index-<hash>.js`) or a
 // Node module (`node:internal/timers`): never a path, and any other file, however plain its name, is `(other)`. No URL

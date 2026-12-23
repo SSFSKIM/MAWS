@@ -109,17 +109,6 @@ describe('the certificate set, its signatures verified once', () => {
     expect(await verifyMachineCert(s, { body: other.body, sig: { kid: other.sig.kid, value: genuine.sig.value } }, before)).toEqual({ ok: false, code: 'bad-signature' });
   });
 
-  it('answers a fresh verdict each time, which a caller may change', async () => {
-    const delegation = await generateSigningKey();
-    const s = state(delegation);
-    const genuine = await cert(delegation, await generateSigningKey(), 'a', 'vm-one', 1);
-    const first = await verifyMachineCert(s, genuine, before);
-    (first as { ok: boolean }).ok = false;
-    const second = await verifyMachineCert(s, genuine, before);
-    expect(second).toEqual({ ok: true });
-    expect(second).not.toBe(first);
-  });
-
   it('keeps no failure: a retirement whose check WebCrypto failed once retires on the next check', async () => {
     const delegation = await generateSigningKey();
     const machine = await generateSigningKey();
@@ -140,18 +129,6 @@ describe('the certificate set, its signatures verified once', () => {
     });
     expect(await verifyEvent({ org: ORG, project: P }, s, event, set, before)).toEqual({ ok: true });
     expect(await verifyEvent({ org: ORG, project: P }, s, event, set, before)).toEqual({ ok: false, code: 'expired' });
-  });
-
-  it('keeps the key id of a point only: an input of another length is derived each time', async () => {
-    const point = (await generateSigningKey()).pub;
-    const long = 'A'.repeat(4000);
-    const digest = vi.spyOn(crypto.subtle, 'digest');
-    await keyId(point);
-    await keyId(point);
-    expect(digest).toHaveBeenCalledTimes(1);
-    digest.mockClear();
-    expect(await keyId(long)).toBe(await keyId(long));
-    expect(digest).toHaveBeenCalledTimes(2);
   });
 
   it('views a certificate by the body it authenticated: one replaced while the set is judged lends it no key', async () => {

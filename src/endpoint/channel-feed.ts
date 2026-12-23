@@ -214,14 +214,6 @@ export class ChannelFeeds {
     }
   }
 
-  /** What a feed holds (the suites' measure of its bounds): entries for its snapshot, entries waiting, sessions placed, ids known, ids let go of. */
-  held(sub: Subscription): { snapshot: number; changes: number; placements: number; known: number; letGo: number } | null {
-    const feed = this.#feeds.get(sub);
-    if (feed === undefined) return null;
-    const snapshot = (feed.snapshot?.read?.kept.length ?? 0) + (feed.pending?.kind === 'snapshot' ? feed.pending.kept.length : 0);
-    return { snapshot, changes: feed.changes.length + (feed.pending?.kind === 'change' ? 1 : 0), placements: feed.book.size, known: feed.known.size, letGo: feed.letGo.size };
-  }
-
   /** A machine event: a project's new entry (`channel.changed`), or a lane B session's record (`session.changed`, `.removed`). */
   event(owner: string, message: { name: string; payload: unknown }): void {
     if (owner !== 'machine' || this.#feeds.size === 0) return;

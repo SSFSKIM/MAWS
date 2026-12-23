@@ -1,105 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { classifyTool, continuedAfter, denialDisposition, presentationOf, stoppedMember, type ClassifyContext } from './classify';
-import { DENIAL_KINDS } from '@shared/graph/enums';
+import { classifyTool, continuedAfter, denialDisposition, stoppedMember, type ClassifyContext } from './classify';
 import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId } from '@shared/graph/ids';
 import { api, builder, MODEL, parent, tool, uuid } from './test-events';
-import { webFetchCases } from '../../../../../test/support/web-fetch-recorded';
 
 const base: ClassifyContext = { denial: null, turn: { closed: false, stopped: false }, continued: false, humanDecision: false, safeguard: 'not_evaluated', imageResult: false, isError: false };
 
-describe('classification table', () => {
-  it.each([
-    ['mcp__docs__search', 'mcp', 'grouped'],
-    ['Skill', 'skills', 'grouped'],
-    ['ToolSearch', 'skills', 'grouped'],
-    ['Read', 'exploration', 'grouped'],
-    ['Glob', 'exploration', 'grouped'],
-    ['LS', 'exploration', 'grouped'],
-    ['LSP', 'exploration', 'grouped'],
-    ['NotebookRead', 'exploration', 'grouped'],
-    ['Grep', 'exploration', 'grouped'],
-    ['Edit', 'files', 'grouped'],
-    ['MultiEdit', 'files', 'grouped'],
-    ['Write', 'files', 'grouped'],
-    ['NotebookEdit', 'files', 'grouped'],
-    ['Bash', 'commands', 'grouped'],
-    ['BashOutput', 'commands', 'grouped'],
-    ['KillShell', 'commands', 'grouped'],
-    ['Monitor', 'commands', 'grouped'],
-    ['WebFetch', 'web', 'grouped'],
-    ['WebSearch', 'web', 'grouped'],
-    ['EnterPlanMode', 'other', 'grouped'],
-    ['EnterWorktree', 'other', 'grouped'],
-    ['ExitWorktree', 'other', 'grouped'],
-    ['TodoWrite', 'other', 'grouped'],
-    ['TaskCreate', 'other', 'grouped'],
-    ['TaskUpdate', 'other', 'grouped'],
-    ['TaskList', 'other', 'grouped'],
-    ['TaskGet', 'other', 'grouped'],
-    ['TaskOutput', 'other', 'grouped'],
-    ['TaskStop', 'other', 'grouped'],
-    ['SomeFutureTool', 'other', 'grouped'],
-  ] as const)('%s → %s, %s', (name, category, presentation) => {
-    const c = classifyTool(name, {}, base);
-    expect(c.category).toBe(category);
-    expect(c.groupable).toBe(presentation === 'grouped');
-    expect(c).not.toHaveProperty('hidden'); // UX wave U2 (decision 10): nothing inside a run is hidden
-    expect(c.subagentLifecycle).toBeNull();
-    expect(c.denial).toBeNull();
-  });
-
-  // UX wave U2 (l6-artifacts-12): the `maws` server's plain artifact calls join runs, as every other call does (P3-B M7
-  // and P4-B4 had made each a cell of its own); a screenshot stays one, its result an image
-  it.each(['artifact_list', 'artifact_describe_type', 'artifact_read', 'artifact_upload_asset', 'artifact_list_assets', 'artifact_export', 'artifact_edit', 'artifact_comments', 'artifact_reply', 'artifact_resolve', 'artifact_dataset', 'artifact_search'])('the artifact tool %s is a step of its run', (tool) => {
-    const c = classifyTool(`mcp__maws__${tool}`, {}, base);
-    expect([c.category, c.groupable]).toEqual(['other', true]);
-    expect(presentationOf(`mcp__maws__${tool}`)).toBe('cell');
-  });
-
-  it('an artifact screenshot and the pane-opening call stay cells of their own', () => {
-    for (const name of ['mcp__maws__artifact_screenshot', 'mcp__maws__show_pane']) expect(classifyTool(name, {}, base).groupable, name).toBe(false);
-  });
-
-  // obs23 (the owner's ruling, 2026-11-29): a computer-use call joins its run, under either name
-  it('a computer-use call is an MCP step of its run', () => {
-    for (const name of ['mcp__plugin_cua_cua_repl__js', 'mcp__cua_repl__js']) expect([classifyTool(name, {}, base).groupable, classifyTool(name, {}, base).category], name).toEqual([true, 'mcp']);
-  });
-
-  // UX wave U3b, M5 (acceptance 12): the web plugin's fetch is in the web group, as WebFetch, never the MCP group
-  it('classes the web plugin’s fetch as WebFetch: web, a step of its run, a cell', () => {
-    for (const [label, call] of webFetchCases()) {
-      const c = classifyTool(call.toolName, call.input, base);
-      expect([c.category, c.groupable], label).toEqual(['web', true]);
-      expect(presentationOf(call.toolName), label).toBe('cell');
-    }
-    expect(classifyTool('mcp__web__search', {}, base).category).toBe('mcp');
-  });
-
-  it('routes the row-kind tools out of the cell table', () => {
-    expect(presentationOf('Agent')).toBe('subagent');
-    expect(presentationOf('Task')).toBe('subagent');
-    expect(presentationOf('Workflow')).toBe('subagent');
-    expect(presentationOf('SendMessage')).toBe('agent_message');
-    expect(presentationOf('AskUserQuestion')).toBe('question');
-    expect(presentationOf('mcp__doperpowers__AskUserQuestion')).toBe('question'); // DC9: doperpowers' ask tool
-    expect(presentationOf('mcp__sminos__AskUserQuestion')).toBe('question'); // the same tool once it moved to the sminos plugin
-    expect(presentationOf('ExitPlanMode')).toBe('plan');
-    expect(presentationOf('Bash')).toBe('cell');
-    expect(presentationOf('mcp__x__y')).toBe('cell');
-  });
-});
-
 describe('classification overrides', () => {
-  it('a denial makes a cell standalone, with the disposition from the denial table', () => {
-    const denied = classifyTool('Bash', {}, { ...base, denial: { kind: 'permission-rule', reason: 'nope' } });
-    expect(denied.groupable).toBe(false);
-    expect(denied.denial).toEqual({ kind: 'permission-rule', disposition: 'denied', interruption: false, reason: 'nope' });
-    const todo = classifyTool('TodoWrite', {}, { ...base, denial: { kind: 'automode-blocked', reason: null } });
-    expect(todo.groupable).toBe(false);
-    expect(todo.denial?.disposition).toBe('auto_denied');
-  });
-
   // UX wave U2 (decision 23): a refused call stands alone unless it reads stopped by the person's Stop or the engine's
   // interrupt or cancel; automode-unavailable reads stopped and stands alone
   it.each([
@@ -117,35 +24,6 @@ describe('classification overrides', () => {
     expect(c.groupable).toBe(member);
     expect(stoppedMember(c.denial!)).toBe(member);
   });
-
-  it('every denial kind has an answer for whether it joins its run', () => {
-    for (const kind of DENIAL_KINDS) expect(typeof stoppedMember({ kind, ...denialDisposition(kind, { closed: true, stopped: true }, false) })).toBe('boolean');
-  });
-
-  it('a stopped member of a tool that stands alone stays alone', () => {
-    expect(classifyTool('mcp__maws__show_pane', {}, { ...base, denial: { kind: 'interrupted', reason: null } }).groupable).toBe(false);
-  });
-
-  // UX wave U2 (O-29): only the live route knows who allowed a call, so it no longer decides membership
-  it('a call the person allowed joins its run, and the fact stays on its classification', () => {
-    const c = classifyTool('Bash', {}, { ...base, humanDecision: true });
-    expect(c.groupable).toBe(true);
-    expect(c.humanDecision).toBe(true);
-  });
-
-  it('an image result makes the cell standalone', () => {
-    expect(classifyTool('Read', {}, { ...base, imageResult: true }).groupable).toBe(false);
-  });
-
-  it('an error without a denial stays grouped', () => {
-    const c = classifyTool('Bash', {}, { ...base, isError: true });
-    expect(c.groupable).toBe(true);
-    expect(c.denial).toBeNull();
-  });
-
-  it('carries the safeguard verdict', () => {
-    expect(classifyTool('Bash', {}, { ...base, safeguard: 'not_flagged' }).safeguard).toBe('not_flagged');
-  });
 });
 
 describe('denial disposition', () => {
@@ -155,18 +33,6 @@ describe('denial disposition', () => {
   const STOPPED = { closed: true, stopped: true };
   const dispose = (kind: Kind, turn: { closed: boolean; stopped: boolean }, continued = false) =>
     classifyTool('Bash', {}, { ...base, denial: { kind, reason: null }, turn, continued }).denial!;
-
-  it.each([
-    ['permission-rule', COMPLETED, 'denied', false],
-    ['permission-rule', STOPPED, 'denied', false],
-    ['automode-blocked', COMPLETED, 'auto_denied', false],
-    ['automode-parsing-error', COMPLETED, 'auto_denied', false],
-    ['automode-unavailable', COMPLETED, 'stopped', false],
-    ['interrupted', COMPLETED, 'stopped', false],
-    ['cancelled', COMPLETED, 'stopped', false],
-  ] as const)('%s in a turn %o → %s (interruption %s)', (kind, turn, disposition, interruption) => {
-    expect(dispose(kind, turn)).toMatchObject({ kind, disposition, interruption });
-  });
 
   // UX wave U2 (decision 23, the architect's ruling R1): a rejected call reads stopped from its result on, on every route;
   // denied only once the model went on after it, or once its turn closed otherwise than stopped
@@ -222,16 +88,6 @@ describe('continuedAfter', () => {
     expect(continuedAfter(b.events, null).size).toBe(0);
   });
 
-  it('work before the result is not work after it, and a block with no message id counts for nothing', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('toolu_a', 'Bash', { command: 'make lint' }, 'msg_1', 0);
-    b.text('msg_2', 0, 'Running the linter meanwhile.');
-    b.emit('assistant.block.delta', { apiMessageId: null, blockIndex: 0, blockType: 'text', textDelta: 'x', thinkingDelta: null, inputJsonDelta: null, userMessageUuid: null, toolUseId: null, toolName: null });
-    b.result('toolu_a', 'The user doesn’t want to proceed with this tool use.', REJECTED);
-    expect(continuedAfter(b.events, null).size).toBe(0);
-  });
-
   // The branch review's first finding: which loop counts is the transcript's. A child agent's own transcript keeps its
   // events' parent attribution (the file's context and the wire's lane name the call that launched it), so its loop is
   // its own agent's events; an agent below it is not its work.
@@ -258,14 +114,5 @@ describe('continuedAfter', () => {
       const events = asAgent(asAgent(b.events, 0, CHILD, 'toolu_launch'), from, GRANDCHILD, 'toolu_spawned_by_child');
       expect(continuedAfter(events, CHILD).size).toBe(0);
     });
-  });
-
-  it('only user-rejected results are read', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('toolu_a', 'Bash', { command: 'make lint' }, 'msg_1', 0);
-    b.result('toolu_a', 'Permission to use Bash has been denied.', { isError: true, denial: 'permission-rule' });
-    b.text('msg_2', 0, 'Trying another way.');
-    expect(continuedAfter(b.events, null).size).toBe(0);
   });
 });

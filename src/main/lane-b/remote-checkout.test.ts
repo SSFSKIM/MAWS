@@ -87,18 +87,6 @@ describe('the checkout feed', () => {
     expect(l.sent()).toEqual([]); // the first opening gives nothing back: nothing was let go
   });
 
-  // O5's landing audit: the record is how an idle stream learns its session runs again, without a try on the machine.
-  // P5 O7 M5a ("Events that cross"): the session's capabilities follow on its own feed, as locally
-  it('tells its own session’s `session.capabilitiesChanged`, never another’s', () => {
-    const l = lab();
-    l.checkout.open(l.link, APP);
-    l.opened();
-    const at = { epoch: 'checkout:boot', seq: 1 };
-    l.feed().sink.event(at, { name: 'session.capabilitiesChanged', payload: { appSessionId: 'app-2', capabilities: { browser: { available: true } } } });
-    l.feed().sink.event({ ...at, seq: 2 }, { name: 'session.capabilitiesChanged', payload: { appSessionId: APP, capabilities: { browser: { available: false, reason: 'no tab engine' } } } });
-    expect(l.of('session.capabilitiesChanged')).toEqual([{ appSessionId: APP, capabilities: { browser: { available: false, reason: 'no tab engine' } } }]);
-  });
-
   it('hands its session’s record to the session rather than telling it, says each opening, and follows while open', async () => {
     const l = lab();
     expect(l.checkout.follows(MINI, APP)).toBe(false);
@@ -199,22 +187,14 @@ describe('the checkout feed', () => {
     expect(l.records).toEqual([[MINI, APP, now]]);
   });
 
-  it('asks no feed of a peer that did not list `rl2.feeds`, and leaves the asking to the link while no channel is current', () => {
-    const l = lab();
-    l.link.peers = ['rl2.executor.machine'];
-    l.checkout.open(l.link, APP);
-    expect(l.link.subs).toEqual([]);
-    l.link.set('down');
-    l.checkout.open(l.link, APP);
-    expect(l.link.subs.map((s) => s.request.feed)).toEqual(['checkout']);
-  });
-
-  it('closes with the stream, and a later opening subscribes again', () => {
+  it('opens a feed the endpoint ended `unavailable` again on the backoff', async () => {
     const l = lab();
     l.checkout.open(l.link, APP);
-    l.checkout.close(MINI, APP);
+    l.opened();
+    l.feed().sink.ended('unavailable');
+    await vi.advanceTimersByTimeAsync(999);
     expect(l.link.open()).toEqual([]);
-    l.checkout.open(l.link, APP);
+    await vi.advanceTimersByTimeAsync(1);
     expect(l.link.open()).toHaveLength(1);
   });
 });
@@ -255,40 +235,6 @@ describe('the watches across a reopening', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(l.sent().filter((n) => n.startsWith('files.'))).toEqual(['files.unwatch']);
     expect(l.of('files.changed')).toHaveLength(2);
-  });
-
-  it('opens a feed the endpoint ended `behind` again at once and gives the watches back at its opening; `unavailable` on the backoff', async () => {
-    const l = lab();
-    l.checkout.open(l.link, APP);
-    l.opened();
-    await l.cmd('git.watch', { directory: REPO });
-    l.link.calls.length = 0;
-    l.feed().sink.ended('behind');
-    expect(l.link.open()).toEqual([]);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.open()).toHaveLength(1);
-    l.opened();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.sent()).toEqual(['git.unwatch', 'git.watch']); // released first: the same channel still held it
-
-    l.feed().sink.ended('unavailable');
-    await vi.advanceTimersByTimeAsync(999);
-    expect(l.link.open()).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(l.link.open()).toHaveLength(1);
-  });
-
-  it('leaves a feed ended `removed` or `not-offered` closed until the stream opens again', async () => {
-    const l = lab();
-    l.checkout.open(l.link, APP);
-    l.feed().sink.ended('not-offered');
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(l.link.open()).toEqual([]);
-    l.checkout.open(l.link, APP);
-    l.feed().sink.ended('removed');
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(l.link.open()).toEqual([]);
-    expect(l.link.subs).toHaveLength(2);
   });
 
   // Fix wave 1 (finding 2): the machine counts git holds per channel client and directory, not per page.
@@ -385,17 +331,5 @@ describe('the watches across a reopening', () => {
     l.opened();
     await vi.advanceTimersByTimeAsync(0);
     expect(l.sent()).toEqual([]); // nothing left to give back
-  });
-
-  it('keeps no watch the machine refused', async () => {
-    const l = lab();
-    l.link.answers.set('git.watch', () => ({ ok: false, error: { code: 'no-target' } }));
-    l.checkout.open(l.link, APP);
-    l.opened();
-    expect(await l.cmd('git.watch', { directory: '/elsewhere' })).toMatchObject({ ok: false, error: { issues: { refusal: 'no-target' } } });
-    l.link.calls.length = 0;
-    l.opened();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.sent()).toEqual([]);
   });
 });

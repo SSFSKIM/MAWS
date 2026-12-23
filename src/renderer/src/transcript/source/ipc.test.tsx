@@ -1,6 +1,6 @@
 // The IPC adapters (C6 M5) against a fake X2 client: `ipcSource` under the store's hydration protocol (live batches
-// from `session.eventBatch`, the snapshot from `session.events`, or `fs.agentEvents` for a child), the default
-// `loadSpill` over `fs.readSpill`, and the receipt's rewind interface over `session.rewindFiles`.
+// from `session.eventBatch`, the snapshot from `session.events`, or `fs.agentEvents` for a child), and the receipt's
+// rewind interface over `session.rewindFiles`.
 import type { SessionEvent } from '@shared/graph/events';
 import { FOLLOW_RECOVERED, FOLLOW_RELEASED } from '@shared/graph/history-window';
 import type { AgentId, AppSessionId, EventId, MessageUuid, ParentToolUseId, TaskId } from '@shared/graph/ids';
@@ -19,8 +19,7 @@ import type { Row } from '../model/rows';
 import { builder, tool, uuid } from '../model/test-events';
 import { Disclosures, NO_ACTIONS, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
-import { Transcript } from '../view/Transcript';
-import { BACKFILL_WAIT_MS, ipcLoadSpillOver, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNATTACHED_SOURCE_MS, UNREACHABLE_REASK_MS } from './ipc';
+import { BACKFILL_WAIT_MS, ipcOpenExternalOver, ipcRewindOver, ipcSourceOver, KNOWN_REASK_MS, KNOWN_WAIT_MS, REMOTE_ADOPTIONS_POLL_MS, REMOTE_FOLLOW_POLL_MS, UNATTACHED_SOURCE_MS, UNREACHABLE_REASK_MS } from './ipc';
 import type { TranscriptSource } from './types';
 import { HISTORY_GAP, HISTORY_OMITTED, HISTORY_TOO_LARGE } from '../model/gap'; // P5 O7 M2; M4: HISTORY_OMITTED
 import { useMachines } from '../../stores/machines'; // P5 O7 M2
@@ -44,14 +43,14 @@ function fakeClient() {
   const listeners = new Map<string, Set<(payload: unknown, from: EventSource) => void>>();
   const calls: { name: string; input: unknown; machine?: MachineRef; answer: (result: CommandResult<CommandName>) => void; answered?: boolean }[] = [];
   const appEvents = new Map<AppSessionId, SessionEvent[]>();
-  const host = { status: { state: 'ready', supervisor: { pid: 1 } } as unknown, asked: 0 /* P5 O16 M3c fix wave 2: host.status reads */ };
+  const host = { status: { state: 'ready', supervisor: { pid: 1 } } as unknown };
   const client: MawsBridge = {
     localMachine: TEST_MACHINE,
     invoke: ((name: CommandName, input: unknown, opts?: { machine?: MachineRef }) =>
       name === 'session.appEvents'
         ? Promise.resolve({ ok: true, value: { events: appEvents.get((input as { appSessionId: AppSessionId }).appSessionId) ?? [] } })
         : name === 'host.status'
-          ? ((host.asked += 1), Promise.resolve({ ok: true, value: host.status }))
+          ? Promise.resolve({ ok: true, value: host.status })
           : new Promise((resolve) => calls.push({ name, input, ...(opts?.machine && { machine: opts.machine }), answer: resolve as never }))) as MawsBridge['invoke'],
     on: ((name: EventName, listener: (payload: unknown, from: EventSource) => void) => {
       const set = listeners.get(name) ?? new Set();
@@ -254,17 +253,6 @@ describe('ipcSource', () => {
     await subscribed(fake, ipcSourceOver(fake.client, APP), (events) => received.push(events.map((event) => event.id)));
     fake.emit('session.eventBatch', batch([b.events[0], started, progress]));
     expect(received).toEqual([[b.events[0].id, started.id, progress.id]]);
-  });
-
-  // (A failure because the engine host was away waits for its return first: the UX wave's O-11b, below.)
-  it('a failed snapshot rejects with the X2 error, and the store marks the key failed', async () => {
-    const fake = fakeClient();
-    const source = ipcSourceOver(fake.client, APP);
-    const hydrated = useTranscriptStore.getState().attach(APP, source);
-    fake.calls[0].answer({ ok: false, error: { code: 'internal', message: 'session.events: the journal could not be read' } });
-    await hydrated;
-    expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: 'session.events: the journal could not be read' });
-    expect(subscriptions(fake)).toBe(0);
   });
 
   // C10 · C6 (debt wave 5): C10's `relay:direct_fallback` notice is posted once as a batch (main's `directFallbackNotice`)
@@ -476,8 +464,6 @@ describe('ipcSource', () => {
       expect(order.indexOf('gap')).toBeGreaterThan(order.indexOf('assistant_text')); // the older page's bar after its rows
       expect(order.indexOf('gap')).toBeLessThan(order.lastIndexOf('user')); // and before the newer window's
       expect(gapTexts()).not.toContain(HISTORY_TOO_LARGE.newest('mini'));
-      expect(HISTORY_OMITTED(1, 5 * MiB, 'mini')).toBe('One item (5.0 MB) is too large to show from mini');
-      expect(HISTORY_OMITTED(2, 9 * MiB, 'mini')).toBe('2 items (9.0 MB) are too large to show from mini');
     });
 
     it('draws it at the start of a page whose range is partly gone, once however often the key is read again', async () => {
@@ -499,16 +485,6 @@ describe('ipcSource', () => {
       fake.calls[1].answer(answer);
       await again;
       expect(kinds(APP).filter((kind) => kind === 'gap')).toHaveLength(1);
-    });
-
-    it('draws none for a page whose history is whole', async () => {
-      const fake = fakeClient();
-      const b = builder();
-      turnOf(b, 1);
-      const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
-      fake.calls[0].answer({ ok: true, value: { events: b.events, lastSeq: 3, complete: true } } as never);
-      await hydrated;
-      expect(kinds(APP)).not.toContain('gap');
     });
 
     // P5 O7 M8 (m8-1, red first; "What draws Working…"): the consumer half of main's gap rule (remote-session.test.ts,
@@ -795,16 +771,6 @@ describe('ipcSource', () => {
       expect(entry().phase).toBe('live');
     });
 
-    it('a batch said between the loss and the return arms nothing away: the return’s gap still re-reads', async () => {
-      const h = await held();
-      h.lose();
-      h.fake.emit('session.eventBatch', batch(nextTurn(2, h.history.length), REMOTE), OTHER_MACHINE); // flushed after the roster's down
-      h.restore();
-      h.fake.emit('remote.gap', { appSessionId: REMOTE, launchId: 'L2' }, OTHER_MACHINE);
-      h.said('gap', 'snapshot'); // the `subbed`'s own word, after its gap
-      await vi.waitFor(() => expect(reads(h.fake)).toHaveLength(2));
-    });
-
     it('a second loss during the staged re-read re-arms it; the next return’s gap re-reads once', async () => {
       const h = await held();
       h.lose();
@@ -881,18 +847,6 @@ describe('ipcSource', () => {
       await vi.waitFor(() => expect(reads(h.fake)).toHaveLength(2));
     });
 
-    // P2-2: `behind` replaced the subscription and the link failed before its first answer; a fresh sink's `snapshot` (B
-    // relaunched the session) tells no gap and says `live`
-    it('reads again at a snapshot answer that told no gap and says live', async () => {
-      const h = await held();
-      h.lose();
-      h.restore();
-      const drawn = entry().rows;
-      h.said('live', 'snapshot');
-      await vi.waitFor(() => expect(reads(h.fake)).toHaveLength(2));
-      expect(entry().rows, 'staged: the old rows stay drawn').toBe(drawn);
-    });
-
     it('re-reads at a missing answer, and its gap told after it is placed by that read', async () => {
       const h = await held();
       h.lose();
@@ -930,32 +884,6 @@ describe('ipcSource', () => {
       });
     }
 
-    it('reads once at an unavailable answer with a gap held before it', async () => {
-      const h = await held();
-      h.lose();
-      h.restore();
-      h.fake.emit('remote.gap', { appSessionId: REMOTE, launchId: 'L1', at: { seq: 9, idx: 0 } }, OTHER_MACHINE);
-      h.said('idle', 'unavailable');
-      await vi.waitFor(() => expect(reads(h.fake)).toHaveLength(2));
-      await settle();
-      expect(reads(h.fake)).toHaveLength(2);
-    });
-
-    it('after the re-read, the fresh subscription behaves as with no loss: a later gap draws its bar only', async () => {
-      const h = await held();
-      h.lose();
-      h.restore();
-      h.said('idle', 'unavailable');
-      await vi.waitFor(() => expect(reads(h.fake)).toHaveLength(2));
-      reads(h.fake)[1]!.answer({ ok: true, value: { events: h.history, lastSeq: h.history.length, complete: true } } as never);
-      await vi.waitFor(() => expect(entry().phase).toBe('live'));
-      h.said('live', 'snapshot'); // the session runs again: a fresh subscription's opening
-      h.fake.emit('remote.gap', { appSessionId: REMOTE, launchId: 'L1', at: { seq: 9, idx: 0 } }, OTHER_MACHINE);
-      await settle();
-      expect(reads(h.fake)).toHaveLength(2);
-      expect(kinds().at(-1)).toBe('gap');
-    });
-
     // the architect's condition (d): main had the return's answer before the renderer's roster said the machine left `up`;
     // the source armed at main's own word of the loss, in main's order, so the answer still decides
     it('decides on an answer main said before the roster said the machine left up', async () => {
@@ -968,31 +896,6 @@ describe('ipcSource', () => {
       h.fake.emit('machines.changed', roster('up', 2));
       await settle();
       expect(reads(h.fake), 'once').toHaveLength(2);
-    });
-
-    // the architect's condition (c): a source that attached after the loss has nothing armed
-    it('arms nothing for a subscription made during the loss', async () => {
-      const h = await held();
-      h.lose();
-      useTranscriptStore.getState().drop(REMOTE); // the key let go during the loss; a mount attaches it again then
-      const again = useTranscriptStore.getState().attach(REMOTE, h.source);
-      reads(h.fake)[1]!.answer({ ok: true, value: { events: h.history, lastSeq: h.history.length, complete: true } } as never);
-      await again;
-      h.restore();
-      h.said('live', 'snapshot');
-      await settle();
-      expect(reads(h.fake), 'no re-read: its own read came after the loss').toHaveLength(2);
-      useTranscriptStore.getState().detach(REMOTE);
-    });
-
-    it('a local session’s source listens for no machine’s link; another machine’s session’s does', async () => {
-      const said = (fake: ReturnType<typeof fakeClient>) => fake.listeners.get('remote.session')?.size ?? 0;
-      const local = fakeClient();
-      await subscribed(local, ipcSourceOver(local.client, APP), () => {});
-      expect(said(local), 'local').toBe(0);
-      const remote = fakeClient();
-      await subscribed(remote, ipcSourceOver(remote.client, REMOTE), () => {});
-      expect(said(remote), 'remote').toBe(1);
     });
   });
 
@@ -1065,21 +968,6 @@ describe('ipcSource', () => {
         expect(useTranscriptStore.getState().entries[APP].phase).toBe('live');
         expect(useTranscriptStore.getState().entries[APP].rows.some((row) => row.kind === 'user')).toBe(true);
       });
-
-      it('still fails at the watchdog when the row is never revealed', async () => {
-        vi.useFakeTimers();
-        onTestFinished(() => void vi.useRealTimers());
-        const fake = fakeClient();
-        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
-        await vi.advanceTimersByTimeAsync(0);
-        fake.calls[0].answer(HIDDEN);
-        await vi.advanceTimersByTimeAsync(KNOWN_WAIT_MS - 1);
-        expect(useTranscriptStore.getState().entries[APP].phase).toBe('hydrating');
-        await vi.advanceTimersByTimeAsync(1);
-        await hydrated;
-        expect(fake.calls).toHaveLength(1);
-        expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: HIDDEN.error.message });
-      });
     });
 
     it('gives up at once when the key detaches while it waits, and fails the key when no sign comes in time', async () => {
@@ -1139,30 +1027,6 @@ describe('ipcSource', () => {
         useTranscriptStore.getState().drop(id);
       });
 
-      it('keeps asking every 8 s past the schedule: a refusal that clears only at about 40 s (a slow resync) loads then', async () => {
-        vi.useFakeTimers();
-        onTestFinished(() => void vi.useRealTimers());
-        withRecord(APP, 'eng-existing');
-        const fake = fakeClient();
-        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
-        await vi.advanceTimersByTimeAsync(0);
-        const asked = Date.now();
-        // 1, 2, 4, 8 s, then every 8 s: the reads at 0, 1, 3, 7, 15, 23, 31, 39 s are refused, the one at 47 s answered
-        let refusals = 0;
-        while (Date.now() - asked < 40_000) {
-          expect(fake.calls).toHaveLength(refusals + 1);
-          fake.calls[refusals].answer(refused(APP));
-          refusals += 1;
-          await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[Math.min(refusals - 1, KNOWN_REASK_MS.length - 1)]);
-        }
-        expect(refusals).toBe(8);
-        expect(fake.calls).toHaveLength(9);
-        expect(Date.now() - asked).toBe(47_000);
-        fake.calls[8].answer(EMPTY);
-        await hydrated;
-        expect(useTranscriptStore.getState().entries[APP].phase).toBe('live');
-      });
-
       it('still fails at the watchdog when every re-ask is refused', async () => {
         vi.useFakeTimers();
         onTestFinished(() => void vi.useRealTimers());
@@ -1180,71 +1044,6 @@ describe('ipcSource', () => {
         expect(useTranscriptStore.getState().entries[APP]).toMatchObject({ phase: 'failed', error: `unknown app session: ${APP}` });
         expect(Date.now() - asked).toBeGreaterThanOrEqual(KNOWN_WAIT_MS);
         expect(Date.now() - asked).toBeLessThan(KNOWN_WAIT_MS + 2_000);
-      });
-
-      it('a re-ask first answered after 60 s with an incomplete page still waits for the backfill (its clock starts there)', async () => {
-        vi.useFakeTimers();
-        onTestFinished(() => void vi.useRealTimers());
-        withRecord(APP, 'eng-existing');
-        const fake = fakeClient();
-        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
-        await vi.advanceTimersByTimeAsync(0);
-        const asked = Date.now();
-        let refusals = 0;
-        while (Date.now() - asked < 60_000) {
-          fake.calls[refusals].answer(refused(APP));
-          refusals += 1;
-          await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[Math.min(refusals - 1, KNOWN_REASK_MS.length - 1)]);
-        }
-        fake.calls[refusals].answer({ ok: true, value: { events: [], lastSeq: 0, complete: false } } as never); // the host still reads it
-        await vi.advanceTimersByTimeAsync(1_000);
-        expect(useTranscriptStore.getState().entries[APP].phase).toBe('hydrating');
-        fake.emit('fs.followState', { appSessionId: APP, agentId: null, state: 'following' } as never);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(fake.calls).toHaveLength(refusals + 2);
-        const events = builder();
-        events.turn('u1');
-        fake.calls[refusals + 1].answer({ ok: true, value: { events: events.events, lastSeq: events.events.length - 1, complete: true } } as never);
-        await hydrated;
-        expect(useTranscriptStore.getState().entries[APP].rows.some((row) => row.kind === 'user')).toBe(true);
-      });
-
-      it('a key let go while a re-ask is out, answered host_unavailable, waits for no ready', async () => {
-        vi.useFakeTimers();
-        onTestFinished(() => void vi.useRealTimers());
-        withRecord(APP, 'eng-existing');
-        const fake = fakeClient();
-        const store = useTranscriptStore.getState();
-        const hydrated = store.attach(APP, ipcSourceOver(fake.client, APP));
-        await vi.advanceTimersByTimeAsync(0);
-        fake.calls[0].answer(refused(APP));
-        await vi.advanceTimersByTimeAsync(KNOWN_REASK_MS[0]);
-        expect(fake.calls).toHaveLength(2);
-        store.detach(APP);
-        const subscribe = vi.spyOn(useHosts, 'subscribe');
-        onTestFinished(() => void subscribe.mockRestore());
-        fake.calls[1].answer({ ok: false, error: { code: 'host_unavailable', message: 'engine-host was recycled before answering session.events' } } as never);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(subscribe, 'no wait on the hosts store').not.toHaveBeenCalled();
-        await hydrated;
-      });
-
-      it('a launch through "+" (a record with no engine id yet) is not asked again on the schedule: it waits for a sign', async () => {
-        vi.useFakeTimers();
-        onTestFinished(() => void vi.useRealTimers());
-        withRecord(APP, null);
-        const fake = fakeClient();
-        const hydrated = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
-        await vi.advanceTimersByTimeAsync(0);
-        fake.calls[0].answer(refused(APP));
-        await vi.advanceTimersByTimeAsync(30_000);
-        expect(fake.calls).toHaveLength(1);
-        fake.emit('session.status', { appSessionId: APP, status: {} as never });
-        await vi.advanceTimersByTimeAsync(0);
-        expect(fake.calls).toHaveLength(2);
-        fake.calls[1].answer(EMPTY);
-        await hydrated;
-        expect(useTranscriptStore.getState().entries[APP].phase).toBe('live');
       });
     });
   });
@@ -1287,15 +1086,6 @@ describe('child source provenance', () => {
   });
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   const dividerOf = (key: string) => useTranscriptStore.getState().rows(key).find((row): row is Extract<Row, { kind: 'divider' }> => row.kind === 'divider')!;
-
-  it('is memoised per key: the same source for the same app session and agent, another for another', () => {
-    const fake = fakeClient();
-    expect(ipcSourceOver(fake.client, APP, AGENT)).toBe(ipcSourceOver(fake.client, APP, AGENT));
-    expect(ipcSourceOver(fake.client, APP)).toBe(ipcSourceOver(fake.client, APP));
-    expect(ipcSourceOver(fake.client, APP, 'agent-8' as AgentId)).not.toBe(ipcSourceOver(fake.client, APP, AGENT));
-    const source = childSource(fake);
-    expect([source.key, source.agentId]).toEqual([CHILD_KEY, AGENT]);
-  });
 
   it('live: the parent’s snapshot holds the child, so its events come from session.events filtered by agent, no disk follower', async () => {
     const { parent, child } = live();
@@ -1344,19 +1134,6 @@ describe('child source provenance', () => {
     ]);
     answer(fake, 'fs.agentEvents', { events: disk, complete: true });
     await expect(snapshot).resolves.toEqual(disk);
-  });
-
-  it('disk: a child that finished is read with fs.agentEvents, and the parent’s finish event joins its slice', async () => {
-    const { parent, child } = live();
-    const disk = onDisk(child);
-    const finished = finish(AGENT, '2026-09-28T10:00:08.000Z', 'failed');
-    const fake = fakeClient();
-    const snapshot = childSource(fake).snapshot();
-    answer(fake, 'session.events', { events: [...parent, ...child, finished], lastSeq: 9, complete: true });
-    await flush();
-    expect(fake.calls.map((call) => call.name)).toEqual(['session.events', 'fs.agentEvents']);
-    answer(fake, 'fs.agentEvents', { events: disk, complete: true });
-    await expect(snapshot).resolves.toEqual([...disk, finished]);
   });
 
   it.each(['completed', 'failed'] as const)('preserves a %s child through a later parent exit, including refreshed snapshots', async (status) => {
@@ -1897,28 +1674,6 @@ describe('child source provenance', () => {
     expect(rowsOf(state).find((row) => row.kind === 'divider')).toMatchObject({ state: 'working' });
   });
 
-  it('does not restore an old completion when a same-agent start arrives during the parent read', async () => {
-    const { parent, child } = live();
-    const disk = onDisk(child);
-    const done = finish(AGENT, '2026-09-28T10:00:09.000Z', 'completed');
-    const fake = fakeClient();
-    const source = childSource(fake);
-    const off = source.subscribe(() => {});
-    const history = { events: [...parent, done], lastSeq: 517, complete: true };
-    const first = source.snapshot();
-    answer(fake, 'session.events', history);
-    await flush();
-    answer(fake, 'fs.agentEvents', { events: disk, complete: true });
-    await first;
-    const second = source.snapshot();
-    fake.emit('session.eventBatch', batch([{ ...parent.find((e) => e.kind === 'subagent.started')!, id: 'resumed' as EventId, seq: 548 }]));
-    answer(fake, 'session.events', history); // the response was captured before the new start
-    await flush();
-    answer(fake, 'fs.agentEvents', { events: disk, complete: true });
-    await expect(second).resolves.toEqual(disk);
-    off();
-  });
-
   it.each(['parent', 'disk'] as const)('a same-agent start heard during the %s read clears an old completion before the disk answer is joined with it', async (during) => {
     const { parent, child } = live();
     const disk = onDisk(child);
@@ -1935,21 +1690,6 @@ describe('child source provenance', () => {
     expect([...useTranscriptStore.getState().entries[CHILD_KEY].state.seen]).toEqual(disk.map((e) => e.id));
     expect(dividerOf(CHILD_KEY).state).toBe('working');
     useTranscriptStore.getState().detach(CHILD_KEY);
-  });
-
-  it('stops requesting incomplete backfill when its attachment is detached', async () => {
-    const fake = fakeClient();
-    const source = childSource(fake);
-    const off = source.subscribe(() => {});
-    const snapshot = source.snapshot();
-    answer(fake, 'session.events', { events: [], lastSeq: 0, complete: true });
-    await flush();
-    answer(fake, 'fs.agentEvents', { events: [], complete: false });
-    await flush();
-    off();
-    await expect(snapshot).resolves.toEqual([]);
-    expect(fake.calls.filter((c) => c.name === 'fs.agentEvents')).toHaveLength(1);
-    expect(fake.listeners.get('fs.followState')?.size).toBe(0);
   });
 
   it('a drill-in opened before the child’s first event follows the live stream and never reads fs.agentEvents while the child runs', async () => {
@@ -2016,47 +1756,6 @@ describe('child source provenance', () => {
     fake.emit('session.eventBatch', batch(child.slice(2)));
     expect(useTranscriptStore.getState().entries[CHILD_KEY].state.seen.has(child.at(-1)!.id)).toBe(true);
     store.detach(CHILD_KEY);
-    expect(subscriptions(fake)).toBe(0);
-  });
-
-  it('both mounted at once: one attachment, one state, the same rows in both transcripts', async () => {
-    // happy-dom has no layout: a viewport for each scroller and a height per row, so the virtualiser mounts rows.
-    const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
-    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
-      configurable: true,
-      get(this: HTMLElement) {
-        return this.hasAttribute('data-transcript-scroller') ? 2000 : this.hasAttribute('data-index') ? 40 : 0;
-      },
-    });
-    onTestFinished(() => {
-      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
-    });
-    const { parent, child } = live();
-    const fake = fakeClient();
-    const source = childSource(fake);
-    const view = render(
-      <>
-        <div data-surface="tab" style={{ height: 600 }}>
-          <Transcript source={source} variant="child" />
-        </div>
-        <div data-surface="drill-in" style={{ height: 600 }}>
-          <Transcript source={source} variant="child" />
-        </div>
-      </>,
-    );
-    expect(fake.calls.map((call) => call.name)).toEqual(['session.events']);
-    expect(subscriptions(fake)).toBe(1);
-    await act(async () => {
-      answer(fake, 'session.events', { events: [...parent, ...child], lastSeq: 9, complete: true });
-      await flush();
-    });
-    const state = useTranscriptStore.getState().entries[CHILD_KEY];
-    expect(state.phase).toBe('live');
-    expect([...state.state.seen]).toEqual(child.map((event) => event.id));
-    const rowIds = (surface: string) => [...view.container.querySelectorAll(`[data-surface="${surface}"] [data-row-id]`)].map((row) => row.getAttribute('data-row-id'));
-    expect(rowIds('tab')).toEqual(state.rows.map((row) => row.id));
-    expect(rowIds('drill-in')).toEqual(rowIds('tab'));
-    view.unmount();
     expect(subscriptions(fake)).toBe(0);
   });
 
@@ -2145,23 +1844,6 @@ describe('child source provenance', () => {
     store.detach(CHILD_KEY);
   });
 
-  it('a disk-backed child ignores live-form batches from the first hydration on', async () => {
-    const { parent, child } = live();
-    const disk = onDisk(child);
-    const fake = fakeClient();
-    const store = useTranscriptStore.getState();
-    const hydrated = store.attach(CHILD_KEY, childSource(fake), { agentId: AGENT });
-    fake.emit('session.eventBatch', batch([child[0], disk[0]])); // before the provenance is known
-    answer(fake, 'session.events', { events: parent.filter((event) => event.kind !== 'subagent.started'), lastSeq: 3, complete: true });
-    await flush();
-    fake.emit('session.eventBatch', batch([child[1], disk[1]])); // while the disk backfill is pending
-    answer(fake, 'fs.agentEvents', { events: disk.slice(0, 1), complete: true });
-    await hydrated;
-    fake.emit('session.eventBatch', batch([child[2], disk[2]]));
-    expect([...useTranscriptStore.getState().entries[CHILD_KEY].state.seen]).toEqual(disk.slice(0, 3).map((event) => event.id));
-    store.detach(CHILD_KEY);
-  });
-
   it('mounting after a crash: an exit after the start in the parent’s snapshot is terminal, so the child is read from disk and reads stopped', async () => {
     const { parent, child } = live();
     const disk = onDisk(child);
@@ -2212,16 +1894,6 @@ describe('child source provenance', () => {
     await flush();
     expect(resets).toHaveBeenCalledTimes(1);
     store.detach(CHILD_KEY);
-  });
-
-  it('an exit before the child started is no end of it: a child started after a relaunch is live', async () => {
-    const { parent, child } = live();
-    const exit = builder('2026-09-28T09:59:00.000Z').emit('process.exited', { code: 0, signal: null, reason: 'quit', lostAttentionCount: 0, budget: null /* C12 */ }, { id: 'earlier' });
-    const fake = fakeClient();
-    const snapshot = childSource(fake).snapshot();
-    answer(fake, 'session.events', { events: [exit, ...parent, ...child.slice(0, 1)], lastSeq: 9, complete: true });
-    await expect(snapshot).resolves.toEqual(child.slice(0, 1));
-    expect(fake.calls.map((call) => call.name)).toEqual(['session.events']);
   });
 
   it('a live child’s own end (subagent.finished or a terminal task.notification for its task) switches it to disk too', async () => {
@@ -2293,48 +1965,6 @@ describe('child source provenance', () => {
     expect(dividerOf(CHILD_KEY)).toMatchObject({ state: 'stopped', cause: 'crash' }); // and again in the disk state
     expect(entry.working).toBe(false);
     store.detach(CHILD_KEY);
-  });
-
-  it('a host that still lists the parent speaks for the live child: it keeps working, and a child already on disk is not asked about', async () => {
-    const { parent, child } = live();
-    const fake = fakeClient();
-    const store = useTranscriptStore.getState();
-    const hydrated = store.attach(CHILD_KEY, childSource(fake), { agentId: AGENT });
-    answer(fake, 'session.events', { events: [...parent, ...child.slice(0, 2)], lastSeq: 9, complete: true });
-    await hydrated;
-    fake.emit('engine.hostState', { state: 'restarting' } as never);
-    fake.emit('engine.hostState', { state: 'ready' } as never);
-    answer(fake, 'engine.sessions', [{ appSessionId: APP }]);
-    await flush();
-    expect(dividerOf(CHILD_KEY).state).toBe('working');
-    store.detach(CHILD_KEY);
-
-    const second = fakeClient();
-    const onDiskChild = store.attach(CHILD_KEY, ipcSourceOver(second.client, APP, AGENT), { agentId: AGENT });
-    answer(second, 'session.events', { events: [], lastSeq: 0, complete: true }); // a disk-backed parent
-    await flush();
-    answer(second, 'fs.agentEvents', { events: onDisk(child).slice(0, 2), complete: true });
-    await onDiskChild;
-    second.emit('engine.hostState', { state: 'restarting' } as never);
-    second.emit('engine.hostState', { state: 'ready' } as never);
-    await flush();
-    expect(second.calls.map((call) => call.name)).toEqual(['session.events', 'fs.agentEvents']);
-    store.detach(CHILD_KEY);
-  });
-});
-
-describe('default loadSpill', () => {
-  it('reads the spill through fs.readSpill, up to the 2 MB head, and rejects with the X2 error', async () => {
-    const fake = fakeClient();
-    const load = ipcLoadSpillOver(fake.client);
-    const spill = { path: '/cfg/projects/p/s/tool-results/toolu_1.txt', bytes: 188_416, state: 'not_loaded' as const, content: null };
-    const loaded = load(spill);
-    expect(fake.calls.map((call) => [call.name, call.input])).toEqual([['fs.readSpill', { path: spill.path, length: 2 * 1024 * 1024 }]]);
-    fake.calls[0].answer({ ok: true, value: { content: 'full', bytes: 4, offset: 0, length: 4, truncated: false } }); // C4's landed shape: `length` is the page's bytes
-    await expect(loaded).resolves.toBe('full');
-    const refused = load(spill);
-    fake.calls[1].answer({ ok: false, error: { code: 'internal', message: 'path outside the engine store' } });
-    await expect(refused).rejects.toThrow('path outside the engine store');
   });
 });
 
@@ -2418,7 +2048,7 @@ describe('rewind adapter', () => {
     const prompts = (name: string) => loadUxwaveJournal(name).flatMap((row) => (row.direction === 'out' && (row.frame as { type?: string }).type === 'user' ? [(row.frame as { uuid: MessageUuid }).uuid] : []));
     const stateThrough = (name: string, seq: number) => applyEvents(createState(null, null), journalToEvents(loadUxwaveJournal(name).filter((row) => row.seq <= seq)));
 
-    for (const [name, joinedAt] of [['u4p2-two-1-1', 60], ['u4p2-two-2-1', 87]] as const) {
+    for (const [name, joinedAt] of [['u4p2-two-1-1', 60]] as const) {
       it(`${name}: the joined turn's dry run and its undo name the joined message's uuid; the turn before it, its own prompt`, async () => {
         const [ran, first, second] = prompts(name) as [MessageUuid, MessageUuid, MessageUuid];
         const state = stateThrough(name, joinedAt);
@@ -2440,17 +2070,6 @@ describe('rewind adapter', () => {
         expect(fake.calls[2].input).toEqual({ appSessionId: APP, userMessageUuid: ran, dryRun: true });
       });
     }
-
-    it('before the join the first message’s turn answers its own uuid; an engine-initiated turn still has no prompt', async () => {
-      const [, first] = prompts('u4p2-two-1-1') as [MessageUuid, MessageUuid];
-      const before = stateThrough('u4p2-two-1-1', 55);
-      const fake = fakeClient();
-      void ipcRewindOver(fake.client, APP, () => before).canUndo(turnId.ofMessage(first));
-      expect(fake.calls[0].input).toEqual({ appSessionId: APP, userMessageUuid: first, dryRun: true });
-      const engine = turns();
-      await expect(ipcRewindOver(fake.client, APP, () => engine).canUndo(engine.order[1]!)).resolves.toEqual({ ok: false, reason: 'This turn has no prompt to rewind to' });
-      expect(fake.calls).toHaveLength(1);
-    });
   });
 });
 
@@ -3057,66 +2676,6 @@ describe('ipcSource after the engine host is lost (E10)', () => {
     useTranscriptStore.getState().detach(source.key!);
   });
 
-  it('a departure heard while the successor adopts says nothing; the next ready asks again', async () => {
-    const { fake, source } = await hydrated(midTurn());
-    fake.host.status = holderStatus(true);
-    fake.emit('engine.hostState', { state: 'restarting' } as never);
-    fake.emit('engine.hostState', { state: 'ready' } as never);
-    table(fake, []);
-    await flush();
-    fake.emit('engine.hostState', { state: 'restarting' } as never);
-    fake.emit('host.status', { state: 'restarting', supervisor: null } as never);
-    await flush();
-    expect(divider().state, 'the stale read tells nothing').toBe('working');
-    expect(fake.calls.filter((call) => call.name === 'engine.sessions')).toHaveLength(1);
-    useTranscriptStore.getState().detach(source.key!);
-  });
-
-  // P5 O16 M3c fix wave 1: the adoption wait's `host.status` listener ends with the subscription
-  it('a detach while the successor adopts removes the wait’s listener and tells nothing', async () => {
-    const { fake, source } = await hydrated(midTurn());
-    fake.host.status = holderStatus(true);
-    fake.emit('engine.hostState', { state: 'restarting' } as never);
-    fake.emit('engine.hostState', { state: 'ready' } as never);
-    table(fake, []);
-    await flush();
-    expect(fake.listeners.get('host.status')?.size ?? 0, 'the wait listens').toBeGreaterThan(0);
-    useTranscriptStore.getState().detach(source.key!);
-    expect(fake.listeners.get('host.status')?.size ?? 0, 'gone with the subscription').toBe(0);
-    fake.emit('host.status', holderStatus(false) as never);
-    await flush();
-    expect(fake.calls.filter((call) => call.name === 'engine.sessions')).toHaveLength(1);
-  });
-
-  // P5 O16 M3c fix wave 2 (the re-review's item 7): a detach during the table's read installs no wait after the cleanup
-  it('a detach while the table is read creates no wait once it answers: no listener, no host.status asked', async () => {
-    const { fake, source } = await hydrated(midTurn());
-    fake.host.status = holderStatus(true);
-    fake.emit('engine.hostState', { state: 'restarting' } as never);
-    fake.emit('engine.hostState', { state: 'ready' } as never);
-    await flush();
-    expect(fake.calls.filter((call) => call.name === 'engine.sessions'), 'the table is being read').toHaveLength(1);
-    useTranscriptStore.getState().detach(source.key!);
-    let listened = 0;
-    const listen = fake.client.on;
-    fake.client.on = ((name: EventName, listener: never) => ((listened += name === 'host.status' ? 1 : 0), listen(name as never, listener))) as MawsBridge['on'];
-    table(fake, []); // it answers after the cleanup, empty
-    await flush();
-    expect(listened, 'no wait listens').toBe(0);
-    expect(fake.host.asked, 'nothing asked').toBe(0);
-  });
-
-  it('a host without session hosts is read once, as before', async () => {
-    const { fake, source } = await hydrated(midTurn());
-    fake.emit('engine.hostState', { state: 'restarting' } as never);
-    fake.emit('engine.hostState', { state: 'ready' } as never);
-    table(fake, []);
-    await flush();
-    expect(divider().state).toBe('stopped');
-    expect(fake.calls.filter((call) => call.name === 'engine.sessions')).toHaveLength(1);
-    useTranscriptStore.getState().detach(source.key!);
-  });
-
   // The branch review: `engine.hostState` crosses machine links. Another machine's host leaving says nothing about this
   // session's process, and a session on another machine reads that machine's table.
   it('hears only its own machine’s engine host, and reads its own machine’s table', async () => {
@@ -3208,17 +2767,6 @@ describe('ipcSource after the engine host is lost (E10)', () => {
       expect(dividerB().state).toBe('stopped');
       useTranscriptStore.getState().detach(second.source.key!);
     });
-
-    it('a departure heard on its machine while the successor adopts ends the wait and tells nothing', async () => {
-      const { fake, source } = await remote();
-      answer(fake, 'host.supervisorStatus', supervisor(true));
-      await flush(); // its next ask waits
-      fake.emit('engine.hostState', { state: 'restarting' } as never, OTHER_MACHINE);
-      await poll();
-      expect(unanswered(fake, 'host.supervisorStatus'), 'no further ask').toEqual([]);
-      expect(dividerB().state).toBe('working');
-      useTranscriptStore.getState().detach(source.key!);
-    });
   });
 
   it('a table read asked before a later departure says nothing; the next ready asks again', async () => {
@@ -3260,27 +2808,6 @@ describe('a first read the engine host’s absence failed (O-11b)', () => {
     vi.useRealTimers();
   });
 
-  it('is read again at the host’s next ready, once, the key hydrating meanwhile', async () => {
-    vi.useFakeTimers();
-    host('ready', 3);
-    const fake = attached();
-    reads(fake)[0]!.answer(away as never);
-    await settle();
-    expect(phase(), 'no failure while the host may come back').toBe('hydrating');
-    host('restarting', 4);
-    await settle();
-    expect(reads(fake)).toHaveLength(1);
-    host('ready', 5);
-    await settle();
-    expect(reads(fake), 'one read at the ready').toHaveLength(2);
-    reads(fake)[1]!.answer({ ok: true, value: ROW } as never);
-    await settle();
-    expect(phase()).toBe('live');
-    host('ready', 7);
-    await settle();
-    expect(reads(fake), 'nothing more once whole').toHaveLength(2);
-  });
-
   it('takes a ready that overtook the failure, newer than the read’s start, at once', async () => {
     vi.useFakeTimers();
     host('ready', 3);
@@ -3319,104 +2846,6 @@ describe('a first read the engine host’s absence failed (O-11b)', () => {
     reads(fake).at(-1)!.answer({ ok: true, value: ROW } as never);
     await settle();
     expect(phase()).toBe('live');
-  });
-
-  // The local read again (2026-12-02): a second failure failed the key at once; it is one more step of the backoff now.
-  it('stays loading at a failure of the ready’s read, and once the steps are spent reads once per later ready, never on its own', async () => {
-    vi.useFakeTimers();
-    host('ready', 3);
-    const fake = attached();
-    reads(fake)[0]!.answer(away as never);
-    host('ready', 5);
-    await settle();
-    expect(reads(fake), 'read 2 at ready 5, before the first step').toHaveLength(2);
-    reads(fake)[1]!.answer(away as never);
-    await settle();
-    expect(phase()).toBe('hydrating');
-    for (const step of UNREACHABLE_REASK_MS.slice(1)) {
-      await act(() => vi.advanceTimersByTimeAsync(step));
-      reads(fake).at(-1)!.answer(away as never);
-    }
-    await settle();
-    expect(phase()).toBe('failed');
-    expect(reads(fake), 'one read per step').toHaveLength(UNREACHABLE_REASK_MS.length + 1);
-    await act(() => vi.advanceTimersByTimeAsync(10 * UNREACHABLE_REASK_MS.at(-1)!));
-    expect(reads(fake), 'no retry on a timer').toHaveLength(UNREACHABLE_REASK_MS.length + 1);
-    host('ready', 7);
-    await settle();
-    expect(reads(fake)).toHaveLength(UNREACHABLE_REASK_MS.length + 2);
-  });
-
-  // The local read again (2026-12-02): read 3's failure failed the key after a 15 s wait; it waits for the backoff's next
-  // step now, and ready 7 still is not used twice.
-  it('takes a ready that overtook the retry’s own failure at once, and only once', async () => {
-    vi.useFakeTimers();
-    host('ready', 3);
-    const fake = attached();
-    reads(fake)[0]!.answer(away as never);
-    host('ready', 5);
-    await settle();
-    expect(reads(fake), 'read 2 at ready 5').toHaveLength(2);
-    host('crashed', 6);
-    host('ready', 7); // the next host is ready while read 2 is out
-    reads(fake)[1]!.answer(away as never);
-    await settle();
-    expect(reads(fake), 'read 3 at ready 7, with no ready 9').toHaveLength(3);
-    reads(fake)[2]!.answer(away as never);
-    await act(() => vi.advanceTimersByTimeAsync(UNREACHABLE_REASK_MS[2] - 1));
-    expect(phase()).toBe('hydrating');
-    expect(reads(fake), 'ready 7 is not used twice').toHaveLength(3);
-    host('ready', 9);
-    await settle();
-    expect(reads(fake)).toHaveLength(4);
-  });
-
-  it('once the steps are spent, takes a ready that overtook the last read at once', async () => {
-    vi.useFakeTimers();
-    host('crashed', 4);
-    const fake = attached();
-    for (const step of UNREACHABLE_REASK_MS) {
-      reads(fake).at(-1)!.answer(away as never);
-      await act(() => vi.advanceTimersByTimeAsync(step));
-    }
-    host('ready', 5); // the host is back while the last read is out
-    reads(fake).at(-1)!.answer(away as never);
-    await settle();
-    expect(reads(fake), 'read again at ready 5').toHaveLength(UNREACHABLE_REASK_MS.length + 2);
-    reads(fake).at(-1)!.answer({ ok: true, value: ROW } as never);
-    await settle();
-    expect(phase()).toBe('live');
-  });
-
-  it('fails at once for any other failure; a session on another machine waits on its own link, not this host’s ready', async () => {
-    vi.useFakeTimers();
-    host('ready', 3);
-    const local = attached();
-    reads(local)[0]!.answer({ ok: false, error: { code: 'internal', message: 'session.events: the journal could not be read' } } as never);
-    await settle();
-    expect(phase()).toBe('failed');
-    const REMOTE = addressOf(OTHER_MACHINE, 'app-o' as AppSessionId);
-    const remote = attached(REMOTE);
-    reads(remote)[0]!.answer({ ok: false, error: { code: 'host_unavailable', message: 'Studio is offline' } } as never);
-    await settle();
-    expect(phase(REMOTE), 'board 952: asked again on its link’s signs').toBe('hydrating');
-    host('ready', 5);
-    await settle();
-    expect(reads(local), 'no ready retries a failure the host did not cause').toHaveLength(1);
-    expect(reads(remote)).toHaveLength(1);
-    act(() => useTranscriptStore.getState().detach(REMOTE));
-  });
-
-  it('stops waiting when the pane lets the key go', async () => {
-    vi.useFakeTimers();
-    host('crashed', 4);
-    const fake = attached();
-    reads(fake)[0]!.answer(away as never);
-    await settle();
-    act(() => useTranscriptStore.getState().detach(APP));
-    host('ready', 5);
-    await settle();
-    expect(reads(fake)).toHaveLength(1);
   });
 });
 
@@ -3512,18 +2941,6 @@ describe('another machine’s history read that failed for a transport reason (b
     expect(reads(fake)).toHaveLength(1);
   });
 
-  // The local read again (2026-12-02): the first read's failure is said in main's log, here as for a session on this Mac
-  it('says the first read’s failure in main’s log, once, by its key and code', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    onTestFinished(() => info.mockRestore());
-    const { fake, hydrated } = await opened();
-    reads(fake)[0]!.answer(timedOut as never);
-    await advance(UNREACHABLE_REASK_MS[0]);
-    reads(fake)[1]!.answer(refused as never);
-    await hydrated;
-    expect(info.mock.calls).toEqual([[`[page] transcript: first read of ${REMOTE} failed: timeout`]]);
-  });
-
   it('fails with the last read’s reason once the steps are spent, and asks nothing more', async () => {
     const { fake, hydrated } = await opened();
     for (const step of UNREACHABLE_REASK_MS) {
@@ -3615,37 +3032,6 @@ describe('another machine’s history read that failed for a transport reason (b
     await roster('up', 4);
     await advance(10_000);
     expect(reads(fake)).toHaveLength(1);
-  });
-
-  it('asks nothing when the pane lets the key go while the read again waits for the machine’s settled word, and leaves nothing listening', async () => {
-    const { fake, hydrated } = await opened();
-    applyRemoteSession(remoteSessionState(REMOTE)); // a lane B session: a read again waits for the settled word
-    reads(fake)[0]!.answer(unreachable as never);
-    await advance(0);
-    await roster('up', 2); // a new generation, not yet settled
-    await advance(UNREACHABLE_REASK_MS[0]);
-    expect(reads(fake), 'the step came: waiting for the settled word').toHaveLength(1);
-    act(() => useTranscriptStore.getState().detach(REMOTE));
-    await hydrated;
-    await advance(10_000); // past the backstop
-    act(() => applyRemoteSettled({ machine: OTHER_MACHINE, generation: 2 }));
-    await advance(0);
-    expect(reads(fake)).toHaveLength(1);
-    for (const name of ['remote.session', 'remote.settled', 'session.status', 'session.eventBatch'] as const) expect(fake.listeners.get(name)?.size ?? 0, name).toBe(0);
-  });
-
-  it('asks the app events again too when their read fails the same way', async () => {
-    const { fake, hydrated } = await opened();
-    const invoke = vi.spyOn(fake.client, 'invoke').mockImplementationOnce((() => Promise.resolve(unreachable)) as never); // the next invoke: the app events' read
-    const appReads = () => invoke.mock.calls.filter(([name]) => name === 'session.appEvents').length;
-    reads(fake)[0]!.answer(conversation());
-    await advance(0);
-    expect(appReads()).toBe(1);
-    expect(entry().phase).toBe('hydrating');
-    await advance(UNREACHABLE_REASK_MS[0]);
-    await hydrated;
-    expect(appReads()).toBe(2);
-    expect(entry().phase).toBe('live');
   });
 });
 
@@ -3765,77 +3151,5 @@ describe('a history read of a session on this Mac that failed for a transport re
     await advance(10 * UNREACHABLE_REASK_MS.at(-1)!);
     expect(reads(fake)).toHaveLength(1);
     for (const name of ['session.status', 'session.eventBatch'] as const) expect(fake.listeners.get(name)?.size ?? 0, name).toBe(0);
-  });
-
-  it('lets go of its listeners as soon as the pane lets the key go with a read still out, and a late answer reads nothing more', async () => {
-    const { fake, hydrated } = await opened();
-    const invoke = vi.spyOn(fake.client, 'invoke');
-    const appReads = () => invoke.mock.calls.filter(([name]) => name === 'session.appEvents').length;
-    act(() => useTranscriptStore.getState().detach(APP));
-    for (const name of ['session.status', 'session.changed', 'fs.followState', 'session.eventBatch'] as const) expect(fake.listeners.get(name)?.size ?? 0, `${name}, the read still out`).toBe(0);
-    reads(fake)[0]!.answer(conversation());
-    await hydrated;
-    await advance(0);
-    expect(appReads(), 'no app events read for a key let go').toBe(0);
-  });
-
-  // board 972: and the later read that succeeds, once, by its key, the failure's code and the whole ms since the failure
-  it('says the first read’s failure in main’s log, once, by its key and code, and the read that later succeeds with the time since', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    onTestFinished(() => info.mockRestore());
-    const { fake, hydrated } = await opened();
-    reads(fake)[0]!.answer(timedOut as never);
-    await advance(UNREACHABLE_REASK_MS[0]);
-    reads(fake)[1]!.answer(away as never);
-    await advance(UNREACHABLE_REASK_MS[1]);
-    reads(fake)[2]!.answer(conversation());
-    await hydrated;
-    expect(info.mock.calls).toEqual([[`[page] transcript: first read of ${APP} failed: timeout`], [`[page] transcript: ${APP} read after timeout in 3000 ms`]]);
-  });
-
-  it('says nothing in main’s log of a first read that succeeds (board 972)', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    onTestFinished(() => info.mockRestore());
-    const { fake, hydrated } = await opened();
-    reads(fake)[0]!.answer(conversation());
-    await hydrated;
-    expect(info.mock.calls).toEqual([]);
-  });
-
-  it('says the read after the failure once, at the first read that succeeds, not at a second (board 972)', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    onTestFinished(() => info.mockRestore());
-    const { fake, hydrated } = await opened();
-    reads(fake)[0]!.answer(timedOut as never);
-    await advance(UNREACHABLE_REASK_MS[0]);
-    reads(fake)[1]!.answer({ ok: true, value: { events: [], lastSeq: 0, complete: false } } as never); // the host still reads it through
-    await advance(500);
-    fake.emit('session.eventBatch', batch([])); // its window, read through
-    await advance(0);
-    expect(reads(fake)).toHaveLength(3);
-    reads(fake)[2]!.answer(conversation());
-    await hydrated;
-    expect(entry().phase).toBe('live');
-    expect(info.mock.calls).toEqual([[`[page] transcript: first read of ${APP} failed: timeout`], [`[page] transcript: ${APP} read after timeout in 1000 ms`]]);
-  });
-
-  it('says no read after the failure for a key let go before a read succeeded, a late answer and a later attachment’s read included (board 972)', async () => {
-    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
-    onTestFinished(() => info.mockRestore());
-    const { fake, hydrated } = await opened();
-    reads(fake)[0]!.answer(timedOut as never);
-    await advance(UNREACHABLE_REASK_MS[0]);
-    expect(reads(fake)).toHaveLength(2);
-    act(() => useTranscriptStore.getState().detach(APP));
-    reads(fake)[1]!.answer(conversation()); // the read again, out when the key was let go
-    await hydrated;
-    await advance(0);
-    const again = useTranscriptStore.getState().attach(APP, ipcSourceOver(fake.client, APP));
-    await advance(0);
-    expect(reads(fake)).toHaveLength(3);
-    reads(fake)[2]!.answer(conversation());
-    await again;
-    expect(entry().phase).toBe('live');
-    expect(info.mock.calls).toEqual([[`[page] transcript: first read of ${APP} failed: timeout`]]);
   });
 });

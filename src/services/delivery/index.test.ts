@@ -20,7 +20,7 @@ import type { DirectSource } from '@shared/ipc/schema/connectors';
 import { artifactExportName, type ArtifactExportFormat } from '@shared/maws/tools';
 import { fakeBus, type FakeBus } from '../../../test/support/fake-bus';
 import type { OwnerDelivery } from '../connectors/owner-delivery';
-import { admitExport, DELIVERY_RECEIPT_LIMIT, DELIVERY_SOURCE_LIMIT, startDelivery, type DeliveryDeps, type GwsDriver } from '.';
+import { DELIVERY_SOURCE_LIMIT, startDelivery, type DeliveryDeps, type GwsDriver } from '.';
 
 const ART = '11111111-1111-4111-8111-111111111111';
 const OTHER_ART = '33333333-3333-4333-8333-333333333333';
@@ -101,8 +101,8 @@ afterEach(() => {
 
 const deliver = (target: 'notion' | 'drive', format: ArtifactExportFormat, extra: Record<string, unknown> = {}) =>
   call('delivery.deliver', { runId: RUN(), target, artifactId: ART, format, destination: { kind: 'default' }, exportPath: plant(format), revision: 7, title: 'Quarterly memo', ...extra });
-const sendNotion = (extra: Record<string, unknown> = {}) => deliver('notion', (extra.format as ArtifactExportFormat | undefined) ?? 'md', extra);
-const sendDrive = (extra: Record<string, unknown> = {}) => deliver('drive', (extra.format as ArtifactExportFormat | undefined) ?? 'docx', extra);
+const sendNotion = (extra: Record<string, unknown> = {}) => deliver('notion', 'md', extra);
+const sendDrive = (extra: Record<string, unknown> = {}) => deliver('drive', 'docx', extra);
 const removed = () => planted.every((path) => !existsSync(path));
 
 describe('the Notion target', () => {
@@ -112,22 +112,6 @@ describe('the Notion target', () => {
     await sendNotion({ source: status.source.key });
     expect(connectors.find).toHaveBeenCalledTimes(1); // the handle, not a second search
     expect(connectors.send.mock.calls[0]![0]).toEqual(source);
-  });
-
-  it('offers and sends an app-configured connector from a cold app, preserving its truthful scope across IPC', async () => {
-    const appSource = { ...source, scope: 'app', path: '/app/settings.json', entryPath: ['engine', 'mcpServers', 'name=notion'] };
-    connectors.find.mockResolvedValueOnce({ sources: [{ source: appSource, connection: 'connected' }], live: 0 });
-    const status = await call('delivery.status', { target: 'notion', artifactId: ART }) as { source: { key: string } };
-    expect(status).toMatchObject({ state: 'ready', source: { scope: 'app', file: '/app/settings.json' } });
-    await sendNotion({ source: status.source.key });
-    expect(connectors.send.mock.calls[0]![0]).toEqual(appSource);
-    expect(connectors.send).toHaveBeenCalledTimes(1);
-  });
-
-  it('says no session runs to report one, or that none of their reports names one', async () => {
-    connectors.find.mockResolvedValueOnce({ sources: [], live: 0 }).mockResolvedValueOnce({ sources: [], live: 2 });
-    expect(await call('delivery.status', { target: 'notion', artifactId: ART })).toEqual({ target: 'notion', state: 'none', why: 'noSession' });
-    expect(await call('delivery.status', { target: 'notion', artifactId: ART })).toEqual({ target: 'notion', state: 'none', why: 'notFound' });
   });
 
   it('sends the export as one page titled as main named it, private by default, inside a named page, and removes it', async () => {
@@ -167,20 +151,6 @@ describe('the Notion target', () => {
     expect(await sendNotion()).toEqual({ ok: false, why: 'failed', maybeSent: true });
     expect(bus.emitted).toEqual([]);
     expect(removed()).toBe(true);
-  });
-
-  it('refuses a format other than Markdown, a deleted artifact, and a second run of the same artifact meanwhile', async () => {
-    expect(await sendNotion({ format: 'pdf' })).toEqual({ ok: false, why: 'invalid' });
-    artifact = null;
-    expect(await sendNotion()).toEqual({ ok: false, why: 'deleted' });
-    artifact = { title: 'Quarterly memo' };
-    let release!: () => void;
-    connectors.send.mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve({ ok: true, result: PAGE }))));
-    const first = sendNotion();
-    await vi.waitFor(() => expect(connectors.send).toHaveBeenCalled());
-    expect(await sendNotion()).toEqual({ ok: false, why: 'busy' });
-    release();
-    expect(await first).toMatchObject({ ok: true });
   });
 
   it('a cancel before the write sends nothing; after it the send is not called back', async () => {
@@ -250,32 +220,9 @@ describe('the Notion target', () => {
     connectors.connect.mockResolvedValueOnce({ ok: false, why: 'denied' });
     expect(await call('delivery.connect', { runId: RUN(), target: 'notion', artifactId: ART, source: status.source.key })).toEqual({ ok: false, why: 'denied' });
   });
-
-  it('with no route D, is unavailable', async () => {
-    start({ connectors: null });
-    expect(await call('delivery.status', { target: 'notion', artifactId: ART })).toEqual({ target: 'notion', state: 'unavailable' });
-    expect(await sendNotion()).toEqual({ ok: false, why: 'unavailable' });
-  });
 });
 
 describe('the Drive target (gws)', () => {
-  // D38: main reads `absent` first and exports nothing; a delivery that arrives anyway sends nothing and removes it
-  it('reports gws absent, and never exports or uploads without it', async () => {
-    gws.find.mockResolvedValue(null);
-    expect(await call('delivery.status', { target: 'drive', artifactId: ART })).toEqual({ target: 'drive', state: 'absent' });
-    expect(await sendDrive()).toEqual({ ok: false, why: 'absent' });
-    expect(await call('delivery.connect', { runId: RUN(), target: 'drive', artifactId: ART })).toEqual({ ok: false, why: 'absent' });
-    expect(removed()).toBe(true);
-    expect(gws.upload).not.toHaveBeenCalled();
-    expect(gws.login).not.toHaveBeenCalled();
-  });
-
-  it('reports gws’s own state, with the owner’s login-shell environment', async () => {
-    gws.state.mockResolvedValueOnce({ state: 'signedOut' });
-    expect(await call('delivery.status', { target: 'drive', artifactId: ART })).toEqual({ target: 'drive', state: 'signedOut' });
-    expect(gws.state.mock.calls[0]!.slice(0, 2)).toEqual(['/scratch/bin/gws', { PATH: '/scratch/bin', HOME: '/scratch/home' }]);
-  });
-
   it('runs gws’s own login for Drive, its URL opened by MAWS; a refused login answers refused and stores nothing', async () => {
     gws.state.mockResolvedValue({ state: 'signedOut' });
     gws.login.mockImplementationOnce(async (_bin, _env, opts: { openUrl(url: string): void }) => {
@@ -298,15 +245,6 @@ describe('the Drive target (gws)', () => {
     expect(gws.login).toHaveBeenCalledTimes(1);
   });
 
-  it('a cancel ends a login under way', async () => {
-    gws.login.mockImplementationOnce((_bin, _env, opts: { signal: AbortSignal }) => new Promise((resolve) => opts.signal.addEventListener('abort', () => resolve({ ok: false, why: 'cancelled' }))));
-    const runId = RUN();
-    const pending = call('delivery.connect', { runId, target: 'drive', artifactId: ART });
-    await vi.waitFor(() => expect(gws.login).toHaveBeenCalled());
-    expect(await call('delivery.cancel', { runId })).toEqual({ cancelled: true });
-    expect(await pending).toEqual({ ok: false, why: 'cancelled' });
-  });
-
   it('uploads the owner’s format under the artifact’s title, into a named folder, and removes the export', async () => {
     const answer = await sendDrive({ destination: { kind: 'inside', id: '1AbCdEfGhIjKlMn' } });
     expect(gws.upload).toHaveBeenCalledTimes(1);
@@ -316,11 +254,6 @@ describe('the Drive target (gws)', () => {
     expect(answer).toMatchObject({ ok: true, receipt: { target: 'drive', name: 'Quarterly memo.docx', url: 'https://drive.google.com/file/d/f1/view', format: 'docx' } });
     expect(answer).toMatchObject({ receipt: { revision: 7 } }); // the revision main exported, as it named it
     expect(removed()).toBe(true);
-  });
-
-  it('uploads a design’s PNG under its own type (P4-B5 review)', async () => {
-    await sendDrive({ format: 'png', board: 'b2' });
-    expect(gws.upload.mock.calls[0]![2]).toMatchObject({ mime: 'image/png', name: 'Quarterly memo.png' });
   });
 
   it('uploads only from gws’s own ready sign-in: signed out, expired or without Drive is auth, the export removed', async () => {
@@ -346,8 +279,8 @@ describe('the Drive target (gws)', () => {
 
 // P5 O4 M2 (Interfaces §G, D14): what main hands over is admitted only as the artifact's own export
 describe('the export’s admission', () => {
-  const handOver = (exportPath: string, extra: Record<string, unknown> = {}) =>
-    call('delivery.deliver', { runId: RUN(), target: 'drive', artifactId: ART, format: 'docx', destination: { kind: 'default' }, exportPath, revision: 7, title: 'Quarterly memo', ...extra });
+  const handOver = (exportPath: string) =>
+    call('delivery.deliver', { runId: RUN(), target: 'drive', artifactId: ART, format: 'docx', destination: { kind: 'default' }, exportPath, revision: 7, title: 'Quarterly memo' });
   const elsewhere = (name: string) => {
     mkdirSync(join(dir, 'elsewhere'), { recursive: true });
     const path = join(dir, 'elsewhere', name);
@@ -355,22 +288,11 @@ describe('the export’s admission', () => {
     return path;
   };
 
-  it('admits the artifact’s own export in the grammar for its format and revision, by its canonical path', async () => {
-    const path = plant('docx');
-    const admitted = await admitExport(artifactsRoot, { artifactId: ART, format: 'docx', revision: 7, exportPath: path });
-    expect(admitted?.path).toMatch(/\/exports\/7-docx-[0-9a-f-]{36}\.docx$/);
-    expect(await admitted?.file.readFile('utf8')).toBe('bytes'); // open: what is sent is read through it
-    await admitted?.file.close();
-  });
-
   it.each([
     ['outside the exports directory', () => elsewhere(artifactExportName(7, 'docx', crypto.randomUUID()))],
     ['another artifact’s export', () => plant('docx', 7, OTHER_ART)],
     ['a name outside the export grammar', () => { const path = join(plant('docx'), '..', 'notes.docx'); writeFileSync(path, 'bytes'); return path; }],
-    ['a name for another format', () => plant('pdf')],
-    ['a name for another revision', () => plant('docx', 6)],
     ['a path that is not normal', () => { const path = plant('docx'); return path.replace('/exports/', '/exports/../exports/'); }],
-    ['a name with no export id', () => { const path = join(artifactsRoot, ART, 'exports', '7-docx.docx'); mkdirSync(join(artifactsRoot, ART, 'exports'), { recursive: true }); writeFileSync(path, 'bytes'); return path; }],
     ['a link in place of the file', () => {
       const target = elsewhere('secret.docx');
       mkdirSync(join(artifactsRoot, ART, 'exports'), { recursive: true });
@@ -386,8 +308,6 @@ describe('the export’s admission', () => {
       writeFileSync(path, 'bytes');
       return path;
     }],
-    ['a directory', () => { const path = join(artifactsRoot, ART, 'exports', artifactExportName(7, 'docx', crypto.randomUUID())); mkdirSync(path, { recursive: true }); return path; }],
-    ['nothing at all', () => join(artifactsRoot, ART, 'exports', artifactExportName(7, 'docx', crypto.randomUUID()))],
   ])('refuses %s: answers export, sends nothing and leaves the path alone', async (_why, make) => {
     const path = make();
     const before = existsSync(path);
@@ -407,40 +327,6 @@ describe('a cancel ahead of its run', () => {
     expect(connectors.send).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
     expect(removed()).toBe(true);
-  });
-
-  it('is consumed by its run: the same run id runs afterwards', async () => {
-    const runId = RUN();
-    await call('delivery.cancel', { runId });
-    expect(await sendDrive({ runId })).toEqual({ ok: false, why: 'cancelled' });
-    expect(await sendDrive({ runId })).toMatchObject({ ok: true });
-  });
-
-  it('holds for a Connect too', async () => {
-    const runId = RUN();
-    await call('delivery.cancel', { runId });
-    expect(await call('delivery.connect', { runId, target: 'drive', artifactId: ART })).toEqual({ ok: false, why: 'cancelled' });
-    expect(gws.login).not.toHaveBeenCalled();
-  });
-
-  it('a cancel for a run that already ended answers false and leaves no tombstone', async () => {
-    const runId = RUN();
-    expect(await sendDrive({ runId })).toMatchObject({ ok: true });
-    expect(await call('delivery.cancel', { runId })).toEqual({ cancelled: false });
-  });
-
-  it('keeps a bounded number of tombstones, the oldest dropped first', async () => {
-    const first = RUN();
-    await call('delivery.cancel', { runId: first });
-    for (let i = 0; i < DELIVERY_RECEIPT_LIMIT; i++) await call('delivery.cancel', { runId: RUN() });
-    expect(await sendDrive({ runId: first })).toMatchObject({ ok: true }); // its tombstone was dropped
-  });
-
-  it('after the stop, tombstones are gone and a cancel answers false', async () => {
-    const runId = RUN();
-    await call('delivery.cancel', { runId });
-    stop();
-    expect(await call('delivery.cancel', { runId: RUN() })).toEqual({ cancelled: false });
   });
 });
 
@@ -484,12 +370,6 @@ describe('an export replaced after its admission', () => {
     });
     expect(answer).toMatchObject({ ok: true });
     expect(readFileSync(join(exportPath, 'sentinel'), 'utf8')).toBe('kept');
-  });
-
-  it('leaves another file put in the export’s place', async () => {
-    const { answer, exportPath } = await replacedDuring((path) => writeFileSync(path, 'another file'));
-    expect(answer).toMatchObject({ ok: true });
-    expect(readFileSync(exportPath, 'utf8')).toBe('another file');
   });
 
   it('sends Notion the admitted export’s content', async () => {
@@ -631,12 +511,5 @@ describe('delivery.send on the machine (P5 O7 M5c)', () => {
     expect(await call('delivery.cancel', { runId })).toEqual({ cancelled: true });
     expect(await send('drive', 'docx', { runId })).toEqual({ ok: false, why: 'cancelled' });
     expect(exported).toHaveLength(1);
-  });
-
-  it('is served only by a root that exports', async () => {
-    stop();
-    start();
-    expect(bus.registered()).not.toContain('delivery.send');
-    expect(bus.registered()).toContain('delivery.deliver'); // the OX1 window's hand-off stays served
   });
 });

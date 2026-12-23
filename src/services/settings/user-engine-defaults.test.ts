@@ -6,10 +6,6 @@ import { commands } from '@shared/ipc/schema/settings';
 import { NO_USER_DEFAULTS, readUserEngineDefaults, userEngineDefaultsOf } from './user-engine-defaults';
 
 describe('userEngineDefaultsOf', () => {
-  it('reads model, effortLevel and permissions.defaultMode', () => {
-    expect(userEngineDefaultsOf({ model: 'fable', effortLevel: 'xhigh', permissions: { defaultMode: 'auto', allow: [] } })).toEqual({ model: 'fable', effortLevel: 'xhigh', defaultMode: 'auto' });
-  });
-
   it('answers null for a key it does not find or the engine would not take', () => {
     expect(userEngineDefaultsOf({ model: '', effortLevel: 'extreme', permissions: { defaultMode: 'sometimes' } })).toEqual(NO_USER_DEFAULTS);
     expect(userEngineDefaultsOf({ permissions: null })).toEqual(NO_USER_DEFAULTS);

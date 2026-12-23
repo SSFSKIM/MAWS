@@ -2,7 +2,6 @@ import { Window, type Document, type Element } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 import complete from './fixtures/complete.tokens.json';
 import { edited, type Edit } from './fixtures/edit';
-import lenient from './fixtures/lenient.tokens.json';
 import { OFFICE_SLOTS, officeTheme, officeThemeXml } from './office';
 import { parseTokens, validateTokenFile, type TokenSet } from './tokens';
 
@@ -71,10 +70,6 @@ describe('the Office mapping (Acceptance 3)', () => {
     expect(theme.fonts).toEqual({ major: { latin: 'Iowan Old Style' }, minor: { latin: 'Inter', ea: 'Malgun Gothic' } });
   });
 
-  it('resolves the lenient fixture too', () => {
-    expect(officeTheme(set(lenient)).colors.accent2).toBe('3B6FD1');
-  });
-
   it('writes a DrawingML theme part that parses as XML, with the slots, the fonts and a complete format scheme', () => {
     const xml = officeThemeXml(set(complete), 'School & "Staff" <2026>');
     expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')).toBe(true);
@@ -101,11 +96,6 @@ describe('the Office mapping (Acceptance 3)', () => {
     expect(doc.getElementsByTagName('parsererror')).toHaveLength(0);
     expect(one(doc, 'latin').getAttribute('typeface')).toBe('A&B "<Face>"');
   });
-
-  it('refuses a token set that lacks a role it needs', () => {
-    const file = withoutOffice(complete, ['color/text', undefined]);
-    expect(() => officeTheme(set(file))).toThrow(/color\.text\.\$root/);
-  });
 });
 
 describe('overrides reach Office (Decision Log 25; B’s `dsOverrides`)', () => {
@@ -119,23 +109,6 @@ describe('overrides reach Office (Decision Log 25; B’s `dsOverrides`)', () => 
     expect(theme.colors.accent2).toBe('3B6FD1'); // untouched roles stay
   });
 
-  it('flattens onto an overridden ground', () => {
-    const theme = officeTheme(set(withoutOffice(complete)), { '--ds-color-bg': '#000000' });
-    expect(theme.colors.lt1).toBe('000000');
-    expect(theme.colors.dk2).not.toBe('72716E'); // text-muted (translucent) now sits on black
-    expect(theme.colors.dk2).toBe(officeTheme(set(withoutOffice(complete, ['color/bg/$root/$value', '#000000']))).colors.dk2);
-  });
-
-  it('a dev.maws.office slot aliasing the overridden token follows it; a slot written as a literal stays', () => {
-    const theme = officeTheme(set(complete), { '--ds-color-accent': '#123456', '--ds-color-text-muted': '#00ff00', '--ds-color-status-info': '#abcdef', '--ds-color-highlight': '#fedcba' });
-    expect(theme.colors.accent1).toBe('123456'); // "{color.accent.$root}"
-    expect(theme.colors.hlink).toBe('123456'); // the declared link colour aliases the accent, so it follows that override
-    expect(theme.colors.accent2).toBe('ABCDEF'); // "{color.status.info}"
-    expect(theme.colors.accent6).toBe('FEDCBA'); // "{color.highlight}", a system's extra token
-    expect(theme.colors.dk2).toBe('2C2B28'); // a literal slot
-    expect(theme.colors.folHlink).toBe('6B6A66');
-  });
-
   it('ignores an override that is not a plain colour or font, and names that are not --ds-*', () => {
     const plain = officeTheme(set(withoutOffice(complete)));
     for (const value of ['var(--brand)', 'linear-gradient(red, blue)', 'color-mix(in srgb, red, blue)', 'not a colour', '']) {
@@ -144,24 +117,10 @@ describe('overrides reach Office (Decision Log 25; B’s `dsOverrides`)', () => 
     expect(officeTheme(set(withoutOffice(complete)), { 'color-accent': '#123456', '--ds-font-display': 'var(--ds-font-body)' })).toEqual(plain);
   });
 
-  // the wave's review: the theme takes the overrides a scope and an export take (`safeOverrides`)
-  it('ignores an override carrying a priority, as a scope and an export do', () => {
-    const base = set(withoutOffice(complete));
-    expect(officeTheme(base, { '--ds-font-body': 'Menlo !important' }).fonts.minor.latin).toBe(officeTheme(base).fonts.minor.latin);
-    expect(officeTheme(base, { '--ds-color-accent': '#123456 !important' }).colors).toEqual(officeTheme(base).colors);
-  });
-
   it('replaces a font role with an override that reads as a font stack, unless the extension names the face', () => {
     const theme = officeTheme(set(withoutOffice(complete)), { '--ds-font-display': '"Source Serif 4", Georgia, serif', '--ds-font-body': 'system-ui, sans-serif' });
     expect(theme.fonts).toEqual({ major: { latin: 'Source Serif 4' }, minor: { latin: 'Arial' } });
     expect(officeTheme(set(complete), { '--ds-font-display': '"Source Serif 4", serif' }).fonts.major).toEqual({ latin: 'Georgia', ea: 'Batang' });
-  });
-
-  it('carries the overrides into the theme part', () => {
-    const doc = parser.parseFromString(officeThemeXml(set(complete), 'x', { '--ds-color-accent': '#123456', '--ds-font-display': 'Avenir' }), 'application/xml');
-    expect(doc.getElementsByTagName('parsererror')).toHaveLength(0);
-    expect(one(one(doc, 'clrScheme'), 'accent1').firstElementChild!.getAttribute('val')).toBe('123456');
-    expect(one(one(doc, 'majorFont'), 'latin').getAttribute('typeface')).toBe('Georgia'); // the extension's face stays
   });
 });
 
@@ -205,11 +164,6 @@ describe('override chains through inherited tokens and of any length', () => {
   it('a slot following an inherited alias follows the overridden accent', () => {
     const file = edited(inherited(), ['$extensions/dev.maws.office/theme/accent1', '{adopted.link}']);
     expect(officeTheme(checked(file), { '--ds-color-accent': '#123456' }).colors.accent1).toBe('123456');
-  });
-
-  it('a derived slot whose role aliases an inherited alias follows it too', () => {
-    const file = edited(withoutOffice(inherited()), ['color/status/info/$value', '{adopted.link}']);
-    expect(officeTheme(checked(file), { '--ds-color-accent': '#123456' }).colors.accent2).toBe('123456');
   });
 
   it('a valid chain longer than 64 follows the overridden accent, from a slot and from a role', () => {

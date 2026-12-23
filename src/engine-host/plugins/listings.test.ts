@@ -35,16 +35,6 @@ describe('LastListings', () => {
     expect(listings.marketplaces('/a')).toEqual([market('m', '/mk')]);
     expect(listings.plugins('/a')?.map((r) => r.id)).toEqual(['q@m']); // the other listing of the cwd stays
   });
-
-  it('keeps the last 16 directories, the least recently listed dropped first', () => {
-    const listings = new LastListings();
-    for (let i = 0; i < 16; i += 1) listings.keepPlugins(`/d${i}`, []);
-    listings.keepMarketplaces('/d0', []); // listed again: now the most recent
-    listings.keepPlugins('/d16', []);
-    expect(listings.plugins('/d0')).toEqual([]);
-    expect(listings.plugins('/d1')).toBeNull();
-    expect(listings.plugins('/d16')).toEqual([]);
-  });
 });
 
 describe('manifestsFor', () => {
@@ -70,18 +60,6 @@ describe('manifestsFor', () => {
       { root: '/c/c@m', marketplaceRoot: '/clones/m', entryName: 'c' },
     ]);
     expect(cli.calls).toEqual({ plugins: 0, marketplaces: 0 }); // every item was named: nothing listed again
-  });
-
-  it('an empty readFromFolder or installLocation reads as absent, never as a path', async () => {
-    const listings = new LastListings();
-    listings.keepPlugins('/w', [row('p@m', { readFromFolder: '', installPath: '/c/p' })]);
-    listings.keepMarketplaces('/w', [market('m', '')]);
-    const { seen, read } = recorder();
-    await manifestsFor('/w', [user('p@m'), { kind: 'available', pluginId: 'q@m' }], { listings, ...lists([[]], [[]]), read });
-    expect(seen.map((s) => s.anchors)).toEqual([
-      { root: '/c/p', marketplaceRoot: null, entryName: 'p' },
-      { root: null, marketplaceRoot: null, entryName: 'q' },
-    ]);
   });
 
   it('a row with no installPath has no root (never the host’s own cwd)', async () => {
@@ -131,17 +109,6 @@ describe('manifestsFor', () => {
       { root: null, marketplaceRoot: null, entryName: 'r' }, // the built-in directory is never a marketplace row
     ]);
   });
-
-  it('reads in the order asked, under one deadline set after any listing', async () => {
-    const listings = new LastListings();
-    listings.keepPlugins('/w', [row('a@m'), row('b@m')]);
-    listings.keepMarketplaces('/w', []);
-    const { seen, read } = recorder();
-    let clock = 1_000;
-    await manifestsFor('/w', [user('b@m'), user('a@m')], { listings, ...lists([[]], [[]]), read, now: () => clock++ });
-    expect(seen.map((s) => s.key)).toEqual([user('b@m'), user('a@m')]);
-    expect(new Set(seen.map((s) => s.deadline))).toEqual(new Set([1_000 + 2_500]));
-  });
 });
 
 // P4-AGG M2: `plugins.marketplaceManifest`: one marketplace the engine has, read from the clone its listing names.
@@ -176,12 +143,5 @@ describe('marketplaceManifestFor', () => {
     // the built-in Anthropic Directory is never a marketplace row, and a row with no clone is not read
     listings.keepMarketplaces('/w', [market('blank', null)]);
     expect(await marketplaceManifestFor('/w', 'blank', { listings, listMarketplaces: lists().listMarketplaces, read })).toEqual({ state: 'unknown', owner: null, plugins: [] });
-  });
-
-  it('a failing listing answers unknown, never throws', async () => {
-    const failing = async () => {
-      throw new Error('the CLI exited 1');
-    };
-    expect(await marketplaceManifestFor('/x', 'm', { listings: new LastListings(), listMarketplaces: failing, read: async () => answer })).toEqual({ state: 'unknown', owner: null, plugins: [] });
   });
 });

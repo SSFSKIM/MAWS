@@ -5,8 +5,9 @@
 //
 // VECTOR_KEYS holds the scenario's test keys (private JWKs included) for suites that sign beyond the vectors.
 //
-// PROJECT_RULE is the project registry's shared rule vectors (project-rule.json, hand-written; Interfaces §B of
-// docs/doperpowers/plans/2026-11-10-project-registry.md), which sminos vendors and MAWS's harness runs.
+// project-rule.json is the project registry's shared rule vectors (hand-written; Interfaces §B of
+// docs/doperpowers/plans/2026-11-10-project-registry.md), which sminos vendors and MAWS's suites read as the file
+// (src/services/index/).
 //
 // CHANNEL_RULE is sminos's declared channels and threads as both sides read them (channel-rule.json, hand-written;
 // Interfaces §B of docs/doperpowers/plans/2026-11-18-mw-sminos-channels.md): the channel id's vectors and the reader
@@ -14,7 +15,6 @@
 import type { KeyName, VectorSet } from './scenario.ts';
 import channelRule from './channel-rule.json' with { type: 'json' };
 import keys from './keys.json' with { type: 'json' };
-import rule from './project-rule.json' with { type: 'json' };
 import storeBrowser from './store-browser.json' with { type: 'json' };
 import type { BrowserPress } from './store-replay.ts';
 import vectors from './vectors.json' with { type: 'json' };
@@ -23,26 +23,6 @@ export type VectorKey = { pub: string; kid: string; jwk: JsonWebKey };
 
 export const VECTORS = vectors as unknown as VectorSet;
 export const VECTOR_KEYS = keys.keys as unknown as Record<KeyName, VectorKey>;
-
-/** A path relative to a case's fresh directory. */
-type RulePath = string;
-export type RuleEntry =
-  | { dir: RulePath }
-  | { repo: RulePath; remote?: string; remotes?: Record<string, string> }
-  | { worktree: RulePath; of: RulePath }
-  | { smns: RulePath; project: string; name?: string; hub?: true | false | 'other-org' }
-  | { symlink: RulePath; to: RulePath };
-export type RuleStatement = { path: RulePath; minted?: string; linked?: string; removed?: true; replaced?: true };
-export type RuleAsk = { dir: RulePath; project: string | { remote: string } | 'machine'; by: 'link' | 'minted' | 'smns' | 'remote' | 'machine'; at?: RulePath };
-export type RuleCase = { name: string; platform?: 'darwin' | 'linux'; under?: string; tree: RuleEntry[]; statements: RuleStatement[]; ask: RuleAsk[] };
-export type AnchorCase = {
-  name: string;
-  anchor: { dev: string; ino: string; birth: string };
-  reading: { dev: string; ino: string; birthNs?: string; birthSeconds?: number };
-  same: boolean;
-};
-export type ProjectRuleVectors = { about: string; version: number; org: string; machine: string; cases: RuleCase[]; anchors: AnchorCase[] };
-export const PROJECT_RULE = rule as unknown as ProjectRuleVectors;
 
 export type ChannelIdCase = { id: string; channel: boolean; why: string };
 /** One lifecycle event of a `retired` case: only the fields the reader rule reads. */

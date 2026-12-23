@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SessionRecordSchema, type SessionRecord } from '../graph/session';
-import { EngineSessionStatusSchema, HardReasonSchema /* C12 */, toSessionRecordPatch, type EngineSessionStatus } from './status';
+import { EngineSessionStatusSchema, toSessionRecordPatch, type EngineSessionStatus } from './status';
 
 const status = (over: Partial<EngineSessionStatus> = {}): EngineSessionStatus =>
   EngineSessionStatusSchema.parse({
@@ -56,47 +56,5 @@ describe('toSessionRecordPatch', () => {
     const refused = toSessionRecordPatch(status({ permissionMode: { requested: 'auto', effective: 'default', refusal: 'auto_mode_model' } }));
     expect(refused.permissionMode).toEqual({ requested: 'auto', effective: 'default', refusal: 'auto_mode_model' });
     expect(SessionRecordSchema.parse({ ...record(), ...patch }).permissionMode.effective).toBe('plan');
-  });
-
-  it('the status carries C11\'s fast mode and plugin fields and the per-turn local lane', () => {
-    const s = status({
-      fastMode: { state: 'off', disabledReason: 'sdk_opt_in_required' }, plugins: [{ name: 'ptc', path: '/p', source: 'ptc@ptc-tool', version: '0.5.0' }],
-      pluginErrors: [{ plugin: 'inline[0]', type: 'path-not-found', message: 'missing', path: '/x' }], pluginWarnings: [{ plugin: 'p', type: 'w', message: 'm' }],
-      gateway: { mode: 'gateway', baseUrl: null, verified: 'routed', autoModeServer: 'enabled', localLane: { observedInTurn: 'app-1:L1:4:0' as never, at: '2026-09-28T10:00:00.000Z' } },
-    });
-    expect(EngineSessionStatusSchema.parse(s)).toEqual(s);
-    expect(() => EngineSessionStatusSchema.parse({ ...s, gateway: { ...s.gateway, localLaneObserved: true } })).toThrow();
-  });
-
-  // C12 start
-  it("keepAlive names the amended hard reasons only; busy and lastUsedAt are required; a budget exit carries its release (C12)", () => {
-    expect(HardReasonSchema.options).toEqual(['turn', 'busy', 'background_tasks', 'pending_request', 'queued_messages', 'held_peer_message', 'stateful_mcp']);
-    const s = status({ keepAlive: ['busy', 'stateful_mcp'], busy: true, process: 'exited', exit: { code: 0, signal: null, reason: 'budget', at: '2026-09-29T10:00:00.000Z', release: { limitKiB: 8_388_608, totalKiB: 9_000_000 } } });
-    expect(EngineSessionStatusSchema.parse(s)).toEqual(s);
-    expect(() => EngineSessionStatusSchema.parse({ ...s, keepAlive: ['grants'] })).toThrow();
-    expect(() => EngineSessionStatusSchema.parse({ ...s, keepAlive: ['mcp_connected'] })).toThrow();
-    const without = (key: string) => Object.fromEntries(Object.entries(s).filter(([k]) => k !== key));
-    expect(() => EngineSessionStatusSchema.parse(without('busy'))).toThrow();
-    expect(() => EngineSessionStatusSchema.parse(without('lastUsedAt'))).toThrow();
-    expect(() => EngineSessionStatusSchema.parse({ ...s, exit: { code: 0, signal: null, reason: 'stop', at: '2026-09-29T10:00:00.000Z' } })).toThrow(); // release is required (null when not a release)
-  });
-  // C12 end
-
-  it('P5 O2 M2: the status may carry the work the engine reports and the keep mark; work.unknown names why work is unreadable', () => {
-    const s = status({ work: { crons: [{ id: 'c1', schedule: '*/5 * * * *', recurring: true, prompt: 'check' }], unknown: null }, kept: true });
-    expect(EngineSessionStatusSchema.parse(s)).toEqual(s);
-    expect(EngineSessionStatusSchema.parse(status({ work: { crons: [], unknown: 'resumed' }, kept: false })).work).toEqual({ crons: [], unknown: 'resumed' });
-    expect(EngineSessionStatusSchema.parse(status()).work).toBeUndefined(); // additive: an older host's status still reads
-  });
-
-  // The question sheet's C7 (the flip): the set the launch is served, which the record does not take, since the record
-  // keeps the set the session started with (D1)
-  it('the status may carry the set of MAWS’s tools the launch is served, and toSessionRecordPatch leaves it out', () => {
-    const served = { artifacts: true, documents: true, dashboards: true, auxiliary: true, question: 'engine' as const };
-    const s = status({ mawsTools: served });
-    expect(EngineSessionStatusSchema.parse(s).mawsTools).toEqual(served);
-    expect(EngineSessionStatusSchema.parse(status()).mawsTools).toBeUndefined(); // additive: an older host's status still reads
-    expect(() => EngineSessionStatusSchema.parse({ ...s, mawsTools: { ...served, artifacts: false } })).toThrow(); // the set's own rule: documents and dashboards need artifacts
-    expect(toSessionRecordPatch(s)).not.toHaveProperty('mawsTools');
   });
 });

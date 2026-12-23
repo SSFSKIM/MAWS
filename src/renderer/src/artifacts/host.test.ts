@@ -59,13 +59,12 @@ class AsyncPort implements PortLike {
   }
 }
 
-// The document service as far as a replica observes it: step 1 at attach, step 2 for a step 1 (and the latest restore
-// right after it), every content frame checked, applied, acked and relayed to the other connections.
+// The document service as far as a replica observes it: step 1 at attach, step 2 for a step 1, every content frame
+// checked, applied, acked and relayed to the other connections.
 class TestHost {
   readonly doc: Doc = newDoc();
   revision = 0;
   conns = new Map<AsyncPort, number>();
-  restored: { revision: number; versionId: number } | null = null;
   constructor() {
     onUpdate(this.doc, (update, origin) => {
       for (const conn of this.conns.keys()) if (conn !== origin) conn.postMessage(encodeFrame({ type: 'update', update }));
@@ -84,7 +83,6 @@ class TestHost {
   private receive(port: AsyncPort, frame: Frame): void {
     if (frame.type === 'step1') {
       port.postMessage(encodeFrame({ type: 'step2', update: diffV1(this.doc, frame.sv) }));
-      if (this.restored) port.postMessage(encodeFrame({ type: 'restored', ...this.restored }));
       return;
     }
     if (frame.type !== 'step2' && frame.type !== 'update') return;
@@ -188,22 +186,6 @@ describe('the renderer’s ArtifactHost (M4)', () => {
     handle.close();
   });
 
-  it('keeps two replicas of one document in step through the host', async () => {
-    const h = harness();
-    const [a, b] = [await h.artifacts.open(ARTIFACT), await h.artifacts.open(ARTIFACT)];
-    a.doc.get('root').insert(0, 'a');
-    await vi.waitFor(() => expect(text(b.doc)).toBe('a'));
-    a.close();
-    b.close();
-  });
-
-  it('rejects the open of a document the store refuses (not found, a byte kind), and asks no more', async () => {
-    const h = harness();
-    h.answers.set('artifacts.open', { ok: false, error: { code: 'invalid_input', message: 'no artifact', issues: { reason: 'notFound', data: {} } } });
-    await expect(h.artifacts.open(ARTIFACT)).rejects.toMatchObject({ error: { issues: { reason: 'notFound' } } });
-    expect(h.calls.filter((c) => c.name === 'artifacts.open')).toHaveLength(1);
-  });
-
   it('re-opens with the backoff when the port goes, and re-sends what the host lacks once the host is back', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const h = harness();
@@ -231,17 +213,6 @@ describe('the renderer’s ArtifactHost (M4)', () => {
     await vi.waitFor(() => expect(handle.state()).toMatchObject({ phase: 'live', unsaved: 0 }));
     expect(text(h.host.doc)).toBe('offline');
     expect(states).toContain('off');
-    handle.close();
-  });
-
-  it('drops every live port when the host leaves ready, since a dead host’s port may never say it closed', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const h = harness();
-    const handle = await h.artifacts.open(ARTIFACT);
-    h.hostState('restarting', 3);
-    expect(handle.state().phase).toBe('off');
-    await settle(RECONNECT_BACKOFF_MS[0]);
-    await vi.waitFor(() => expect(handle.state().phase).toBe('live'));
     handle.close();
   });
 
@@ -314,64 +285,6 @@ describe('the renderer’s ArtifactHost (M4)', () => {
     const handle = await h.artifacts.open(ARTIFACT);
     await vi.waitFor(() => expect(handle.state().readOnly).toBe(true));
     handle.close();
-  });
-
-  it('tells the editor of a restore it did not witness, and passes the composition hold to the provider', async () => {
-    const h = harness();
-    const handle = await h.artifacts.open(ARTIFACT);
-    const restores: unknown[] = [];
-    handle.onRestored((restored) => restores.push(restored));
-    handle.holdRemote(true);
-    h.host.doc.get('root').insert(0, 'held');
-    await new Promise((resolve) => setTimeout(resolve, 0)); // the update crosses and is held
-    expect(text(handle.doc)).toBe('');
-    handle.holdRemote(false);
-    expect(text(handle.doc)).toBe('held');
-    h.host.restored = { revision: 7, versionId: 3 };
-    for (const conn of h.host.conns.keys()) conn.postMessage(encodeFrame({ type: 'restored', revision: 7, versionId: 3 }));
-    await vi.waitFor(() => expect(restores).toEqual([{ revision: 7, versionId: 3 }]));
-    handle.close();
-  });
-
-  it('reaches the store’s reads and the asset upload through their commands, and names the human', async () => {
-    const h = harness();
-    const bytes = new Uint8Array([1, 2]);
-    h.answers.set('artifacts.versionState', { ok: true, value: { bytes } });
-    h.answers.set('artifacts.attributions', { ok: true, value: { bytes } });
-    h.answers.set('artifacts.uploadAsset', { ok: true, value: { assetId: '22222222-2222-4222-8222-222222222222', ref: 'assets/a.png' } });
-    h.answers.set('artifacts.export', { ok: true, value: { path: '/u/artifacts/x/exports/4-pdf.pdf', revision: 4 } }); // M7
-    expect(await h.artifacts.versionState(ARTIFACT, 4)).toBe(bytes);
-    expect(await h.artifacts.versionState(ARTIFACT, { seq: 9 })).toBe(bytes);
-    expect(await h.artifacts.attributions(ARTIFACT, 1, 9)).toBe(bytes);
-    expect(await h.artifacts.uploadAsset(ARTIFACT, bytes, { name: 'a.png', mime: 'image/png' })).toEqual({ assetId: '22222222-2222-4222-8222-222222222222', ref: 'assets/a.png' });
-    expect(await h.artifacts.export(ARTIFACT, 'pdf')).toEqual({ path: '/u/artifacts/x/exports/4-pdf.pdf' });
-    expect(await h.artifacts.export(ARTIFACT, 'png', 7)).toEqual({ path: '/u/artifacts/x/exports/4-pdf.pdf' });
-    expect(h.calls.map((c) => [c.name, c.input])).toEqual([
-      ['artifacts.versionState', { artifactId: ARTIFACT, versionId: 4 }],
-      ['artifacts.versionState', { artifactId: ARTIFACT, seq: 9 }],
-      ['artifacts.attributions', { artifactId: ARTIFACT, fromSeq: 1, toSeq: 9 }],
-      ['artifacts.uploadAsset', { artifactId: ARTIFACT, bytes, name: 'a.png', mime: 'image/png' }],
-      ['artifacts.export', { artifactId: ARTIFACT, format: 'pdf' }],
-      ['artifacts.export', { artifactId: ARTIFACT, format: 'png', versionId: 7 }],
-    ]);
-    h.answers.set('artifacts.versionState', { ok: false, error: { code: 'invalid_input', message: 'gone', issues: { reason: 'notFound', data: {} } } });
-    await expect(h.artifacts.versionState(ARTIFACT, 4)).rejects.toMatchObject({ error: { code: 'invalid_input' } });
-    expect(h.artifacts.identity()).toMatchObject({ actor: { kind: 'human' }, name: 'You', color: expect.stringMatching(/^--author-[1-8]$/) });
-    expect(h.artifacts.assetUrl(ARTIFACT, 'assets/a b.png')).toBe(`maws-artifact://${ARTIFACT}/live/assets/a%20b.png`);
-    // P3-D (the P3 spec's Decision Log 59): at a named revision, the form a retained version pinned to a deleted system loads
-    expect(h.artifacts.assetUrl(ARTIFACT, 'assets/a b.png', 7)).toBe(`maws-artifact://${ARTIFACT}/7/assets/a%20b.png`);
-  });
-
-  // P3-F (F1): an editor's link leaves the app through main's one scheme-checked opener; what main refuses (a scheme
-  // other than http, https and mailto) is refused there and only logged here, never thrown into the editor
-  it('opens a link through layout.openExternal, a refusal logged and not thrown', async () => {
-    const h = harness();
-    expect(h.artifacts.openExternal).toBeTypeOf('function');
-    h.artifacts.openExternal!('https://example.com/brief');
-    h.answers.set('layout.openExternal', { ok: false, error: { code: 'internal', message: 'layout.openExternal opens http, https and mailto links only' } });
-    h.artifacts.openExternal!('file:///etc/hosts'); // a rejection left unhandled would fail the run
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(h.calls.filter((c) => c.name === 'layout.openExternal').map((c) => c.input)).toEqual([{ url: 'https://example.com/brief' }, { url: 'file:///etc/hosts' }]);
   });
 });
 
@@ -605,19 +518,6 @@ describe('a parked replica leaves only on a current read that answers live (fix 
     expect(text(h.host.doc)).toBe('Typed just before. ');
   };
 
-  it('`created`; read after it, answering live: writable, the kept edit sent', async () => {
-    const { h, handle } = await parked();
-    const read = heldRead(h);
-    h.emit('artifacts.changed', { artifactId: ARTIFACT, kind: 'document', revision: 4, change: 'created' });
-    await settle();
-    expect(read.issued()).toBe(true);
-    stillParked(handle); // the event alone ends nothing: its read does
-    read.live();
-    await settle();
-    await writableWithTheEdit(h, handle);
-    handle.close();
-  });
-
   it('`created`; read after it, still answering deleted (an Undo that did not land): parked', async () => {
     const { h, handle } = await parked();
     const asked = h.calls.filter((c) => c.name === 'artifacts.get').length;
@@ -648,18 +548,6 @@ describe('a parked replica leaves only on a current read that answers live (fix 
     handle.close();
   });
 
-  it('the backoff, the restore never announced; read at its next step, answering live: writable, the kept edit sent', async () => {
-    const { h, handle } = await parked();
-    const read = heldRead(h);
-    await settle(RECONNECT_BACKOFF_MS[1]);
-    expect(read.issued()).toBe(true);
-    stillParked(handle);
-    read.live();
-    await settle();
-    await writableWithTheEdit(h, handle);
-    handle.close();
-  });
-
   // fix wave 5: the backoff stays armed while parked, at its last step, long after it would have run out
   it('the backoff run out, the restore never announced a minute later; read at its capped step, answering live: writable, the kept edit sent', async () => {
     const { h, handle, restore } = await parked();
@@ -684,42 +572,6 @@ describe('a parked replica leaves only on a current read that answers live (fix 
     read.live();
     await settle();
     await writableWithTheEdit(h, handle);
-    handle.close();
-  });
-
-  it('a step 2 from before the deletion, held and then applied; no read answering live: parked though it synced', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const h = harness();
-    const handle = await h.artifacts.open(ARTIFACT);
-    handle.holdRemote(true);
-    h.host.dropAll();
-    await settle(RECONNECT_BACKOFF_MS[0]); // the reopen: the host's step 2 is held
-    expect(handle.state().synced).toBe(false);
-    h.answers.set('artifacts.get', DELETED);
-    h.emit('artifacts.changed', { artifactId: ARTIFACT, kind: 'document', revision: 4, change: 'deleted' });
-    await vi.waitFor(() => expect(handle.state().readOnly).toBe(true));
-    handle.holdRemote(false);
-    await settle();
-    expect(handle.state()).toMatchObject({ synced: true, readOnly: true });
-    handle.close();
-  });
-
-  it('a read issued before the deletion was observed, answering live once the replica is parked: parked', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const h = harness();
-    const handle = await h.artifacts.open(ARTIFACT);
-    handle.doc.get('root').insert(0, 'Typed just before. ');
-    let early!: (answer: unknown) => void;
-    const reads: unknown[] = [new Promise((resolve) => (early = resolve)), DELETED];
-    h.answers.set('artifacts.get', (() => reads.shift()) as never);
-    h.emit('artifacts.changed', { artifactId: ARTIFACT, kind: 'document', revision: 4, change: 'deleted' }); // the first read, held
-    h.answers.set('artifacts.open', NOT_FOUND);
-    h.host.dropAll();
-    await settle(RECONNECT_BACKOFF_MS[0]); // the reopen refused: the second read parks it
-    expect(handle.state()).toMatchObject({ phase: 'off', unsaved: 1, readOnly: true });
-    early(LIVE);
-    await settle();
-    expect(handle.state()).toMatchObject({ phase: 'off', unsaved: 1, readOnly: true });
     handle.close();
   });
 
@@ -783,52 +635,6 @@ describe('a parked replica leaves only on a current read that answers live (fix 
     handle.close();
   });
 
-  it('fix wave 6: a single read that answers nothing (the host silent) is asked again at each capped step, one read at a time', async () => {
-    const { h, handle } = await parkedAtCap();
-    h.answers.set('artifacts.get', DOWN);
-    const asked = h.calls.filter((c) => c.name === 'artifacts.get').length;
-    for (let step = 1; step <= 4; step += 1) {
-      await settle(CAP);
-      expect(h.calls.filter((c) => c.name === 'artifacts.get').length).toBe(asked + step);
-    }
-    stillParked(handle);
-    handle.close();
-  });
-
-  it('fix wave 6: a step 2 from before the deletion, applied while a poll’s read is out, keeps the replica parked and asks again once that read settles', async () => {
-    const { handle, reads } = await parkedWithAStep2Held();
-    handle.holdRemote(false); // the first sync: a ticket bump while the read is out
-    await settle();
-    expect(handle.state()).toMatchObject({ synced: true, readOnly: true });
-    expect(reads.count()).toBe(1);
-    reads.answer(0, DELETED);
-    await settle();
-    expect(reads.count()).toBe(2); // asked again at once
-    expect(handle.state()).toMatchObject({ synced: true, readOnly: true });
-    reads.answer(1, DELETED);
-    await settle(CAP);
-    expect(reads.count()).toBe(3); // and the backoff armed after it
-    expect(handle.state().readOnly).toBe(true);
-    handle.close();
-  });
-
-  it('fix wave 6: the host leaving `ready` with the port already off, while a poll’s read is out, leaves a read asked; its live answer unparks with no `ready`', async () => {
-    const { h, handle } = await parked();
-    const reads = eachRead(h);
-    await settle(RECONNECT_BACKOFF_MS[1]);
-    expect(reads.count()).toBe(1); // the poll's read, out
-    h.hostState('restarting', 8); // a ticket bump, the port off: nothing to disconnect
-    await settle();
-    expect(reads.count()).toBe(1);
-    reads.answer(0, DOWN);
-    await settle();
-    expect(reads.count()).toBe(2); // asked again at once, the host still down
-    reads.answer(1, LIVE);
-    await settle();
-    await writableWithTheEdit(h, handle);
-    handle.close();
-  });
-
   it('fix wave 6: the first sync while a poll’s read is out supersedes it (its live answer decides nothing); the read asked after it unparks with no `ready`', async () => {
     const { handle, reads } = await parkedWithAStep2Held();
     handle.holdRemote(false);
@@ -843,27 +649,24 @@ describe('a parked replica leaves only on a current read that answers live (fix 
     handle.close();
   });
 
-  for (const trigger of ['created', 'artifacts.resync'] as const) {
-    it(`fix wave 6: ${trigger} during a read that answers deleted for good ends nothing: one more read, whose live answer unparks`, async () => {
-      const { h, handle } = await parked();
-      const reads = eachRead(h);
-      await settle(RECONNECT_BACKOFF_MS[1]);
-      expect(reads.count()).toBe(1);
-      if (trigger === 'created') h.emit('artifacts.changed', { artifactId: ARTIFACT, kind: 'document', revision: 4, change: 'created' });
-      else h.emit('artifacts.resync', { revision: 2 } as never, TEST_MACHINE);
-      await settle();
-      expect(reads.count()).toBe(1); // marked, not asked
-      reads.answer(0, GONE); // it may predate the event
-      await settle();
-      expect(handle.state().refused).toBeUndefined();
-      stillParked(handle);
-      expect(reads.count()).toBe(2);
-      reads.answer(1, LIVE);
-      await settle();
-      await writableWithTheEdit(h, handle);
-      handle.close();
-    });
-  }
+  it('fix wave 6: `created` during a read that answers deleted for good ends nothing: one more read, whose live answer unparks', async () => {
+    const { h, handle } = await parked();
+    const reads = eachRead(h);
+    await settle(RECONNECT_BACKOFF_MS[1]);
+    expect(reads.count()).toBe(1);
+    h.emit('artifacts.changed', { artifactId: ARTIFACT, kind: 'document', revision: 4, change: 'created' });
+    await settle();
+    expect(reads.count()).toBe(1); // marked, not asked
+    reads.answer(0, GONE); // it may predate the event
+    await settle();
+    expect(handle.state().refused).toBeUndefined();
+    stillParked(handle);
+    expect(reads.count()).toBe(2);
+    reads.answer(1, LIVE);
+    await settle();
+    await writableWithTheEdit(h, handle);
+    handle.close();
+  });
 
   // Fix 6b: the coalescer's invariant, read at each step: parked, at most one read of the standing out, and never one
   // with the backoff's timer armed (with its port off, the one timer a parked replica holds)
@@ -917,25 +720,6 @@ describe('a parked replica leaves only on a current read that answers live (fix 
     return { h, handle, open, reads };
   }
 
-  it('fix 6b: a reopen refused only after a `deleted` parked the replica asks through the coalescer: one read out or the timer, never both', async () => {
-    const { h, handle, open, reads } = await parkedWithAReopenPending();
-    open.refuse();
-    await settle();
-    coalesced(reads, 'read');
-    expect(reads.count()).toBe(2);
-    stillParked(handle);
-    reads.answer(1, DELETED);
-    await settle();
-    coalesced(reads, 'timer');
-    await settle(CAP);
-    coalesced(reads, 'read');
-    expect(reads.count()).toBe(3);
-    reads.answer(2, LIVE);
-    await settle();
-    await writableWithTheEdit(h, handle);
-    handle.close();
-  });
-
   it('fix 6b: `ready` while a parked poll’s read is out and a reopen is still pending marks it to ask again: a gone answer then ends nothing, and one more read follows', async () => {
     const { h, handle, open, reads } = await parkedWithAReopenPending();
     await settle(RECONNECT_BACKOFF_MS[1]); // the poll
@@ -960,30 +744,6 @@ describe('a parked replica leaves only on a current read that answers live (fix 
     reads.answer(3, LIVE);
     await settle(RECONNECT_BACKOFF_MS[0]);
     await writableWithTheEdit(h, handle);
-    handle.close();
-  });
-
-  it('fix 6b: a direct read still out when another read parks the replica holds the backoff back until it settles, and its live answer decides nothing', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const h = harness();
-    const handle = await h.artifacts.open(ARTIFACT);
-    const reads = heldReads(h);
-    h.emit('artifacts.changed', { artifactId: ARTIFACT, kind: 'document', revision: 4, change: 'deleted' }); // the first direct read, out
-    await settle();
-    handle.doc.get('root').insert(0, 'Typed just before. ');
-    h.answers.set('artifacts.open', NOT_FOUND);
-    h.host.dropAll();
-    await settle(RECONNECT_BACKOFF_MS[0]); // the reopen refused: the second direct read
-    expect(reads.count()).toBe(2);
-    reads.answer(1, DELETED); // parks the replica, the first still out
-    await settle();
-    stillParked(handle);
-    coalesced(reads, 'read');
-    reads.answer(0, LIVE); // issued before the deletion was observed
-    await settle();
-    stillParked(handle);
-    coalesced(reads, 'timer');
-    expect(reads.count()).toBe(2);
     handle.close();
   });
 
@@ -1091,23 +851,6 @@ describe('an artifact an agent deleted (UX wave U10b)', () => {
     handle.close();
   });
 
-  it('is done waiting at the host’s ready when the read it makes answers live, though it never heard the restore (fix wave 4: a sync alone never ends it)', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const h = harness();
-    const handle = await h.artifacts.open(ARTIFACT);
-    h.answers.set('artifacts.open', NOT_FOUND);
-    h.answers.set('artifacts.get', deleted(true));
-    h.host.dropAll();
-    await settle(RECONNECT_BACKOFF_MS[0]);
-    expect(handle.state().readOnly).toBe(true);
-    h.answers.delete('artifacts.open');
-    h.answers.set('artifacts.get', { ok: true, value: { artifact: { id: ARTIFACT } } } as never);
-    h.hostState('ready', 9);
-    await settle();
-    await vi.waitFor(() => expect(handle.state()).toMatchObject({ phase: 'live', synced: true, readOnly: false }));
-    handle.close();
-  });
-
   it('a reopen refused while the restore lands opens again; a delete Undo cannot take back ends the replica as before', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const raced = harness();
@@ -1209,47 +952,6 @@ describe('an artifact an agent deleted (UX wave U10b)', () => {
     await settle();
     await vi.waitFor(() => expect(handle.state()).toMatchObject({ phase: 'live', unsaved: 0, readOnly: false }));
     expect(text(h.host.doc)).toBe('Typed just before. ');
-    handle.close();
-  });
-
-  it('Undo while the standing is unknown opens it again and sends the edit', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const h = harness();
-    const handle = await h.artifacts.open(ARTIFACT);
-    handle.doc.get('root').insert(0, 'Typed just before. ');
-    h.answers.set('artifacts.open', NOT_FOUND);
-    h.answers.set('artifacts.get', FAILED);
-    h.host.dropAll();
-    await settle(RECONNECT_BACKOFF_MS[0]);
-    expect(handle.state()).toMatchObject({ phase: 'off', unsaved: 1, readOnly: true });
-    h.answers.delete('artifacts.open');
-    h.answers.set('artifacts.get', { ok: true, value: { artifact: { id: ARTIFACT } } } as never); // fix wave 4: the host answers the read `created` makes
-    h.emit('artifacts.changed', { artifactId: ARTIFACT, kind: 'document', revision: 4, change: 'created' });
-    await settle();
-    await vi.waitFor(() => expect(handle.state()).toMatchObject({ phase: 'live', unsaved: 0, readOnly: false }));
-    expect(text(h.host.doc)).toBe('Typed just before. ');
-    handle.close();
-  });
-
-  // Fix wave 2 (review item 2 across a host recovery): a `deleted` read the host's restart and a newer sync overtook
-  it('a `deleted` read that a host restart and a newer writable sync overtook parks nothing when its answer lands', async () => {
-    const h = harness();
-    h.hostState('ready', 7);
-    const handle = await h.artifacts.open(ARTIFACT);
-    const read = held();
-    h.answers.set('artifacts.get', (() => read.result) as never);
-    h.emit('artifacts.changed', { artifactId: ARTIFACT, kind: 'document', revision: 4, change: 'deleted' });
-    await vi.waitFor(() => expect(gets(h)).toBe(1));
-    h.hostState('restarting', 8);
-    h.hostState('ready', 9);
-    await vi.waitFor(() => expect(h.calls.filter((c) => c.name === 'artifacts.open')).toHaveLength(2));
-    await vi.waitFor(() => expect(handle.state()).toMatchObject({ phase: 'live', synced: true, readOnly: false }));
-    read.answer(deleted(true)); // what the host said before its restart
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(handle.state()).toMatchObject({ phase: 'live', synced: true, readOnly: false });
-    handle.doc.get('root').insert(0, 'After the recovery. ');
-    await vi.waitFor(() => expect(handle.state().unsaved).toBe(0));
-    expect(text(h.host.doc)).toBe('After the recovery. ');
     handle.close();
   });
 

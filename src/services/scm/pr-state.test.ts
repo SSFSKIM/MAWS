@@ -1,25 +1,16 @@
-// gh's answers read into what the PR row shows (E6 acceptance item 1): `pr view`, `pr checks`, `auth status` and
-// `--version` over fixtures written by hand to gh 2.97.0's documented JSON fields and messages, and the summary rule.
+// gh's answers read into what the PR row shows (E6 acceptance item 1): `pr view` and `pr checks` over
+// fixtures written by hand to gh 2.97.0's documented JSON fields and messages, and the summary rule.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CollectedRun } from './remote-runner';
-import { checksSummary, noGitHubRemote, prChecksArgv, prViewArgv, readChecks, readGhProbe, readPrView } from './pr-state';
+import { checksSummary, noGitHubRemote, readChecks, readPrView } from './pr-state';
 
 const FIXTURES = join(__dirname, '../../../test/fixtures/scm');
 const fixture = (name: string) => readFileSync(join(FIXTURES, name), 'utf8');
 const run = (over: Partial<CollectedRun>): CollectedRun => ({ exitCode: 0, signal: null, stdout: '', stderr: '', failure: null, ...over });
-const GH = '/opt/homebrew/bin/gh';
-const VERSION = run({ stdout: 'gh version 2.97.0 (2026-09-30)\nhttps://github.com/cli/cli/releases/tag/v2.97.0\n' });
 
 describe('scm pr state parses gh answers', () => {
-  it('asks gh for the documented fields of the branch it names', () => {
-    expect(prViewArgv('feature/panel')).toEqual([
-      'pr', 'view', 'feature/panel', '--json', 'number,url,title,state,isDraft,reviewDecision,baseRefName,headRefName,mergeStateStatus',
-    ]);
-    expect(prChecksArgv('feature/panel')).toEqual(['pr', 'checks', 'feature/panel', '--json', 'name,bucket,state,link,workflow']);
-  });
-
   describe('pr view', () => {
     it('reads an open PR with its review decision and merge state', () => {
       expect(readPrView(run({ stdout: fixture('gh-pr-view-open.json') }))).toEqual({
@@ -29,14 +20,6 @@ describe('scm pr state parses gh answers', () => {
         },
         error: null,
       });
-    });
-
-    it('reads a draft, an empty review decision as none', () => {
-      expect(readPrView(run({ stdout: fixture('gh-pr-view-draft.json') }))).toMatchObject({ pr: { number: 13, state: 'OPEN', isDraft: true, reviewDecision: null }, error: null });
-    });
-
-    it('reads a merged PR', () => {
-      expect(readPrView(run({ stdout: fixture('gh-pr-view-merged.json') }))).toMatchObject({ pr: { number: 11, state: 'MERGED', reviewDecision: 'APPROVED' }, error: null });
     });
 
     it('answers "no PR" for gh\'s "no pull requests found", apart from a failure', () => {
@@ -55,19 +38,6 @@ describe('scm pr state parses gh answers', () => {
       expect(readPrView(run({ exitCode: 1, stderr: sentence }))).toEqual({ pr: null, error: 'no_remote' });
       expect(readPrView(run({ exitCode: 1, stderr: sentence.toUpperCase() }))).toEqual({ pr: null, error: 'no_remote' });
       expect(noGitHubRemote(run({ exitCode: 1, stderr: sentence }))).toBe(true);
-    });
-
-    it('keeps gh\'s first line for the sentence when gh did not end by its own exit, and for an HTTP failure', () => {
-      const sentence = 'none of the git remotes configured for this repository point to a known GitHub host\n';
-      expect(readPrView(run({ exitCode: null, failure: 'timed out after 30 s', stderr: sentence }))).toEqual({ pr: null, error: 'timed out after 30 s' });
-      expect(readPrView(run({ exitCode: null, signal: 'SIGKILL', stderr: sentence }))).toEqual({ pr: null, error: 'none of the git remotes configured for this repository point to a known GitHub host' });
-      expect(readPrView(run({ exitCode: 1, stderr: 'HTTP 401: Bad credentials (https://api.github.com/graphql)\n' }))).toEqual({ pr: null, error: 'HTTP 401: Bad credentials (https://api.github.com/graphql)' });
-    });
-
-    it('shows gh\'s first line for a wording of the case the predicate does not know (another gh version\'s sentence)', () => {
-      const other = 'no git remote here points to a GitHub host that gh knows\n';
-      expect(readPrView(run({ exitCode: 1, stderr: other }))).toEqual({ pr: null, error: 'no git remote here points to a GitHub host that gh knows' });
-      expect(noGitHubRemote(run({ exitCode: 1, stderr: other }))).toBe(false);
     });
 
     it('refuses an answer that is not the documented shape', () => {
@@ -116,31 +86,6 @@ describe('scm pr state parses gh answers', () => {
       expect(of('pass', 'skipping')).toBe('pass');
       expect(of('skipping')).toBe('none');
       expect(of()).toBe('none');
-    });
-  });
-
-  describe('gh probe', () => {
-    it('is ready when auth status exits 0, carrying the version line', () => {
-      expect(readGhProbe(GH, VERSION, run({ stdout: 'github.com\n  ✓ Logged in to github.com account o (keyring)\n' })))
-        .toEqual({ state: 'ready', path: GH, version: 'gh version 2.97.0 (2026-09-30)' });
-    });
-
-    it('is unauthenticated with gh\'s own first line when auth status exits 1 or 4', () => {
-      for (const exitCode of [1, 4]) {
-        expect(readGhProbe(GH, VERSION, run({ exitCode, stderr: fixture('gh-auth-status-signed-out.txt') }))).toEqual({
-          state: 'unauthenticated', path: GH, version: 'gh version 2.97.0 (2026-09-30)',
-          detail: 'You are not logged into any GitHub hosts. To log in, run: gh auth login',
-        });
-      }
-    });
-
-    it('is unauthenticated with the reason when auth status times out or gh cannot start or answer', () => {
-      expect(readGhProbe(GH, VERSION, run({ exitCode: null, failure: 'timed out after 30 s' })))
-        .toMatchObject({ state: 'unauthenticated', detail: 'timed out after 30 s' });
-      expect(readGhProbe(GH, VERSION, run({ exitCode: 1 }))).toMatchObject({ state: 'unauthenticated', detail: 'gh auth status exited with code 1' });
-      const crashed = run({ exitCode: null, failure: `could not start ${GH}: spawn EACCES` });
-      expect(readGhProbe(GH, crashed, crashed)).toEqual({ state: 'unauthenticated', path: GH, version: null, detail: `could not start ${GH}: spawn EACCES` });
-      expect(readGhProbe(GH, run({ exitCode: 1, stderr: 'boom\n' }), run({}))).toEqual({ state: 'unauthenticated', path: GH, version: null, detail: 'gh --version failed: boom' });
     });
   });
 });

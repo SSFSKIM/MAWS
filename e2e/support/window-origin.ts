@@ -1,5 +1,5 @@
 // Where a launch's first window goes on a shared desktop (ci-kit's mac-lane concurrency spec, M2; its audit's H6), as
-// pure functions of the runner's environment, pinned by test/support/window-origin.test.ts; launch.ts reads the display
+// pure functions of the runner's environment; launch.ts reads the display
 // and moves the window. Every fresh profile opens its window at one frame, centred on the primary display
 // (src/main/window-state.ts), so the windows of two jobs on one desktop would lie exactly on each other, and a covered
 // window's child WebContentsViews (the browser's tab pages) stop drawing. On a ci-kit shared runner instance

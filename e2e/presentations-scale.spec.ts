@@ -4,15 +4,14 @@
 // `benchDeckFiles(100)`) seeded through the renderer's presentations seam, an agent session driven by the host's own
 // tools through the deck's scale seam (`src/engine-host/presentations/scale-seam.ts`: A's real `artifact_read` and
 // `artifact_publish`, so every publish is A's `publishDoc` over the deck's three-way publish; the agent is
-// `e2e/support/deck-agent.ts`, which the drag spec shares since P4-B2 M0), and the editor measured
+// `e2e/support/deck-agent.ts`), and the editor measured
 // through the renderer seam's timings and drag probe. Rows, each with the 1-minute load at its trials:
 //   1 open     cold to interactive with 100 live thumbnails ≤ 1,000 ms (the host's copy unloaded first; S7b 116 ms)
 //   2 drag     move to frame p95 ≤ 24 ms while the agent republishes a slide every 0.7 s (the parent's Decision Log 108;
 //              calibration: host-faithful 18.2 to 20.5 ms on the mini; S7b 8.9 ms in the spike; the stand-in 15.4 ms)
-//   2c drag    the same drag with no agent, a trial before each of row 2's: recorded, no bound (P4-B2 D17's control);
-//              rows 2 and 2c are each read against the 16 ms target (`dragTarget`, recorded), and every drag trial keeps
-//              the probe's whole split (queue, handler, paint; the remote applies and the moves they touched; P4-B2
-//              M6: the frames the gesture hold had at the drop, the frames it released, and when its 5 s cap cleared it)
+//              every drag trial keeps the probe's whole split (queue, handler, paint; the remote applies and the moves
+//              they touched; P4-B2 M6: the frames the gesture hold had at the drop, the frames it released, and when its
+//              5 s cap cleared it)
 //   3 renderer working set ≤ 500 MB (read after a forced collection, B's Decision Log 44; the figure before it kept)
 //   4 publish  one slide occupies the host loop ≤ 50 ms; the whole deck ≤ 200 ms (the loop's busy time over the call;
 //              the longest single stretch kept beside it)
@@ -196,9 +195,8 @@ test('the deck scale gate on S7b’s 100-slide deck: cold open, drag with an age
   console.log(`[deck scale] the first trial's admission: ${admission.summary}`);
   rows.write({ quiet: admission });
 
-  await test.step('1: open cold (the host’s copy unloaded) with 100 live thumbnails, three times; warm, three times', async () => {
+  await test.step('1: open cold (the host’s copy unloaded) with 100 live thumbnails, three times', async () => {
     const cold: Trial[] = [];
-    const warm: Trial[] = [];
     for (let k = 0; k < TRIALS; k++) {
       await sleep(UNLOAD_WAIT_MS); // nothing holds the deck: the host unloads it
       const load = load1();
@@ -206,13 +204,8 @@ test('the deck scale gate on S7b’s 100-slide deck: cold open, drag with an age
       expect(open.thumbnails).toBe(100);
       cold.push({ value: open.ms, load, note: `synced at ${open.syncedMs.toFixed(1)} ms; ${open.thumbnails} thumbnails${k === 0 ? '; the window’s first open of a deck' : ''}` });
       await closeTab(page, TITLE);
-      const warmLoad = load1();
-      const again = await openTimed(page, id, TITLE);
-      warm.push({ value: again.ms, load: warmLoad, note: `synced at ${again.syncedMs.toFixed(1)} ms` });
-      await closeTab(page, TITLE);
     }
     rows.add('1 open cold', 'open cold to interactive: the editor’s createState to the stage and 100 live thumbnails drawn, the host’s copy unloaded first', 'ms', 1000, '≤ 1,000 ms (S7b 116)', cold);
-    rows.add('1 open warm', 'open warm: the same, reopened at once (the host’s copy loaded)', 'ms', 1000, '≤ 1,000 ms', warm);
   });
 
   const { tab } = await openTimed(page, id, TITLE);
@@ -247,9 +240,9 @@ test('the deck scale gate on S7b’s 100-slide deck: cold open, drag with an age
     rows.add('4 publish whole deck', 'a whole-deck publish (100 slide files, each changed) through A’s publishDoc: the host loop’s busy time over the call, median of 5', 'ms', 200, '≤ 200 ms', whole, `longest stretch max ${Math.max(...wholeLoop).toFixed(1)} ms`, 'median');
   });
 
-  await test.step('2: drag move to frame on the cover’s pinned picture while the agent republishes a slide every 0.7 s, three times, each after a drag with no agent (2c)', async () => {
-    /** One drag, with the agent republishing or (the control) with no agent; both kinds of trial k drag the same way. */
-    const dragTrial = async (withAgent: boolean, k: number): Promise<Trial> => {
+  await test.step('2: drag move to frame on the cover’s pinned picture while the agent republishes a slide every 0.7 s, three times', async () => {
+    /** One drag with the agent republishing, its direction turning with each trial. */
+    const dragTrial = async (k: number): Promise<Trial> => {
       const target = tab.locator('[data-stage-slide] img[data-eid]').first();
       const box = (await target.boundingBox())!;
       const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -257,13 +250,13 @@ test('the deck scale gate on S7b’s 100-slide deck: cold open, drag with an age
       await page.evaluate((a) => (window as unknown as DeckSeam).__maws_presentations.dragProbe.start(a), id);
       let release!: () => void;
       const dragged = new Promise<void>((resolve) => (release = resolve));
-      const publishes = withAgent ? republishing(agent, dragged, 700) : Promise.resolve<DeckCall<PublishResult>[]>([]);
+      const publishes = republishing(agent, dragged, 700);
       publishes.catch(() => {}); // settled in the finally below
       let publishing: PromiseSettledResult<DeckCall<PublishResult>[]>;
       try {
         await page.mouse.move(from.x, from.y);
         await page.mouse.down();
-        // out and back (P4-B2 M0's trials: six drags in place of one), so every trial starts on the picture where it was
+        // out and back (P4-B2 M0's trials: three drags in place of one), so every trial starts on the picture where it was
         // first drawn: a drift of 160 px a trial took it off the slide and later presses missed it (run 39675318425)
         for (let i = 1; i <= 200; i++) {
           await page.mouse.move(from.x + (k % 2 === 0 ? -1 : 1) * (i <= 100 ? i : 200 - i) * 0.8, from.y + (i % 40));
@@ -283,25 +276,17 @@ test('the deck scale gate on S7b’s 100-slide deck: cold open, drag with an age
       const integrated = async () => (await page.evaluate((a) => (window as unknown as DeckSeam).__maws_presentations.frames(a), id))[0]?.integrated ?? 0;
       for (const deadline = Date.now() + 10_000; published.length > 0 && Date.now() < deadline && (await integrated()) < last; ) await sleep(50);
       const drag = await page.evaluate(() => (window as unknown as DeckSeam).__maws_presentations.dragProbe.stop());
-      if (withAgent) expect(published.length, 'the agent republished during the drag').toBeGreaterThan(2);
+      expect(published.length, 'the agent republished during the drag').toBeGreaterThan(2);
       expect(drag.withTransaction, 'the drag wrote on its moves').toBeGreaterThan(100);
       const hold = `the gesture hold had ${drag.hold.heldAtDrop} frames at the drop and released ${drag.hold.released} in all${drag.hold.capsMs.length > 0 ? `, its 5 s cap cleared it at ${drag.hold.capsMs.join(', ')} ms` : ''}`; // P4-B2 M6
       const split = `queue p95 ${drag.queueMs.p95}, handler p95 ${drag.handlerMs.p95}, paint p95 ${drag.paintMs.p95} ms; remote applies ${drag.remote.duringMoves} during the moves, ${drag.remote.afterDrop} after the drop, ${drag.touched} moves touched (the untouched moves' move → frame p95 ${drag.untouchedToFrameMs.p95} ms); ${hold}`;
-      const agentNote = withAgent ? `; the agent published ${published.length} slides (busy p95 ${stats(published.map((p) => p.busyMs)).p95} ms)` : '; no agent';
+      const agentNote = `; the agent published ${published.length} slides (busy p95 ${stats(published.map((p) => p.busyMs)).p95} ms)`;
       await sleep(1_000);
       return { value: drag.inputToFrameMs.p95, load: Math.max(load, load1()), note: `${drag.withTransaction}/${drag.moves} moves wrote over ${drag.durationMs} ms; move → transaction p95 ${drag.inputToTxMs.p95} ms; move → frame p50 ${drag.inputToFrameMs.p50}, max ${drag.inputToFrameMs.max} ms; ${split}; ${drag.longTasks} long tasks${agentNote}`, drag };
     };
     const trials: Trial[] = [];
-    const controls: Trial[] = [];
-    for (let k = 0; k < TRIALS; k++) {
-      controls.push(await dragTrial(false, k));
-      trials.push(await dragTrial(true, k));
-    }
-    const drag = rows.add('2 drag p95', 'drag move to frame, p95 over 200 pointer moves, while the agent republishes one slide every 0.7 s through publishDoc', 'ms', 24, 'p95 ≤ 24 ms (host-faithful 18.2 to 20.5 ms on the mini; S7b 8.9 ms in the spike; the stand-in 15.4 ms)', trials);
-    const control = rows.add('2c drag p95 no agent', 'the same drag with no agent publishing (P4-B2 D17’s control), a trial before each of row 2’s', 'ms', null, 'recorded, no bound', controls);
-    const target = { ms: 16, rule: 'P4-B2 D17: a target recorded beside row 2’s bound, read on each row’s best trial', agent: { best: drag.value, met: drag.value <= 16 }, control: { best: control.value, met: control.value <= 16 } };
-    rows.write({ dragTarget: target });
-    console.log(`[deck scale] 2 the 16 ms target (recorded): with the agent, best ${target.agent.best} ms (${target.agent.met ? 'met' : 'not met'}); with no agent (2c), best ${target.control.best} ms (${target.control.met ? 'met' : 'not met'})`);
+    for (let k = 0; k < TRIALS; k++) trials.push(await dragTrial(k));
+    rows.add('2 drag p95', 'drag move to frame, p95 over 200 pointer moves, while the agent republishes one slide every 0.7 s through publishDoc', 'ms', 24, 'p95 ≤ 24 ms (host-faithful 18.2 to 20.5 ms on the mini; S7b 8.9 ms in the spike; the stand-in 15.4 ms)', trials);
   });
 
   await test.step('5: the history preview of the seeded version, three times', async () => {

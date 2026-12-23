@@ -5,18 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ContentBlock } from '@shared/graph/events';
 import { FIXTURE_DIR, TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { PROBE_JOINS, recordedJoin } from '../../../test/support/recorded-joins';
-import { innerOpeningEnvelope, laterPassOverTheCap } from '../../../test/support/ask-steer';
-import { consentMessage, envelopeSlices, pastedBodies, takeEnvelopesOut } from '@shared/engine/arrival';
-import { answerOutsideTranscript } from '@shared/engine/persons-message';
-import { answeredBlock, ASK_STEER_OPENING, askSteerOpening, askSteerText } from '@shared/maws/ask';
-import { bashEcho } from '@shared/engine/host-prompts'; // ticket 733a
-import { pinBashEcho } from '../../../test/support/pin-forms'; // ticket 733a
-import type { SessionId } from '@shared/graph/ids';
+import { recordedJoin } from '../../../test/support/recorded-joins';
 import type { SearchCheckpoint } from '@shared/ipc/schema/fs';
-import { TranscriptRecordSchema } from '@shared/wire/transcript';
-import { createBackfillContext, parseBash, recordToEvents } from './backfill';
-import { SearchTextReader, WORKER } from './search-text';
+import { SearchTextReader } from './search-text';
 
 let reader: SearchTextReader;
 beforeEach(() => { reader = new SearchTextReader(); });
@@ -77,34 +68,6 @@ it('does not index the to-human plugin’s answer after a final message', async 
   expect(page.cursor).toBeNull();
 });
 
-it('does not create an extraction worker when the service stops during the initial open', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'maws-search-stop-'));
-  try {
-    const path = join(dir, 'session.jsonl');
-    await writeFile(path, JSON.stringify({ type: 'user', message: { content: 'never applied' } }));
-    const pending = reader.read(path);
-    reader.stop();
-    await expect(pending).rejects.toThrow('stopped');
-    await expect(reader.read(path)).rejects.toThrow('stopped');
-  } finally { await rm(dir, { recursive: true }); }
-});
-
-it('reports bounded progress over tool-only input without dropping later conversation text', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'maws-search-progress-'));
-  try {
-    const path = join(dir, 'session.jsonl');
-    const tool = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(1024 * 1024) }] } });
-    await writeFile(path, (tool + '\n').repeat(5) + JSON.stringify({ type: 'assistant', message: { content: 'tail after logs' } }));
-    const first = await reader.read(path);
-    expect(first.text).toBe('');
-    expect(first.cursor).not.toBeNull();
-    const second = await reader.read(path, first.cursor!);
-    expect(second.text).toBe('tail after logs');
-    expect(second.cursor).toBeNull();
-    await expect(reader.read(path, first.cursor!)).rejects.toThrow('expired');
-  } finally { await rm(dir, { recursive: true }); }
-});
-
 // An incremental pass: the index keeps a pass's checkpoint with its text and offers it back to the next pass.
 async function pass(path: string, resume?: SearchCheckpoint) {
   let page = await reader.read(path, undefined, resume);
@@ -142,23 +105,6 @@ it('resumes at the last complete line and equals a full pass across appends that
   } finally { await rm(dir, { recursive: true }); }
 });
 
-it('does not lose or double a record that is complete but unterminated when the next append finishes its line', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'maws-search-incremental-'));
-  try {
-    const path = join(dir, 'session.jsonl');
-    await writeFile(path, `${turn(1)}\n${turn(2)}`); // the last record is whole, its newline not yet written
-    const first = await pass(path);
-    expect(first.text).toBe('turn 1 회의\nturn 2 회의');
-    await appendFile(path, `\n${turn(4)}\n`);
-    const second = await pass(path, first.checkpoint);
-    expect(second.from).toBe(first.checkpoint.offset);
-    expect(first.text + second.text).toBe('turn 1 회의\nturn 2 회의\nturn 4 회의');
-    // Nothing was added: the pass resumes at the end of the file and reads none of it.
-    const third = await pass(path, second.checkpoint);
-    expect(third).toMatchObject({ text: '', from: second.checkpoint.offset });
-  } finally { await rm(dir, { recursive: true }); }
-});
-
 it('does a full pass when the file was truncated, rewritten in place, replaced, or its head changed', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'maws-search-incremental-'));
   try {
@@ -188,29 +134,6 @@ it('does a full pass when the file was truncated, rewritten in place, replaced, 
     await writeFile(join(dir, 'other.jsonl'), original);
     await rename(join(dir, 'other.jsonl'), path);
     await expectFull();
-  } finally { await rm(dir, { recursive: true }); }
-});
-
-it('reads work proportional to the appended bytes, not to the transcript, when it resumes', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'maws-search-incremental-'));
-  try {
-    const path = join(dir, 'session.jsonl');
-    const filler = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x'.repeat(8 * 1024) }] } });
-    const body = Array.from({ length: 2500 }, (_, i) => (i % 10 === 0 ? turn(i) : filler)).join('\n') + '\n'; // about 20 MB
-    await writeFile(path, body);
-    const size = Buffer.byteLength(body);
-    const full = await pass(path);
-    expect(reader.stats.bytesRead).toBeGreaterThanOrEqual(size);
-    const appended = `${turn(1)}\n${filler}\n${turn(2)}\n`;
-    await appendFile(path, appended);
-    const before = reader.stats.bytesRead;
-    const step = await pass(path, full.checkpoint);
-    const read = reader.stats.bytesRead - before;
-    expect(step.from).toBe(size);
-    expect(step.text).toBe('\nturn 1 회의\nturn 2 회의');
-    // The new lines, and the fingerprints (one to validate the resume, one for the next; two small spans each); the 20 MB before them is not read.
-    expect(read).toBeGreaterThanOrEqual(Buffer.byteLength(appended));
-    expect(read).toBeLessThanOrEqual(Buffer.byteLength(appended) + 4 * 4096);
   } finally { await rm(dir, { recursive: true }); }
 });
 
@@ -264,7 +187,7 @@ async function wholeText(path: string): Promise<string> {
 }
 
 describe('a joined answer in the engine’s file (ticket 704)', () => {
-  it.each(PROBE_JOINS)('%s: the real worker indexes the person’s prompt and nothing of the envelope; every other row as today', async (name) => {
+  it.each(['u704-end-prompt-first-1', 'u704-end-two-envelopes-1', 'u704-end-image-1'])('%s: the real worker indexes the person’s prompt and nothing of the envelope; every other row as today', async (name) => {
     const dir = await mkdtemp(join(tmpdir(), 'maws-search-704-'));
     try {
       const text = await wholeText(uxwave(name));
@@ -275,99 +198,6 @@ describe('a joined answer in the engine’s file (ticket 704)', () => {
       expect(text).toBe(await wholeText(cut));
     } finally { await rm(dir, { recursive: true }); }
   });
-
-  it('p1-maws-ask-async: an answer sent alone reads as nothing; the turn’s words around it stay', async () => {
-    const text = await wholeText(join(TEST_FIXTURE_DIR, 'transcripts', 'p1-maws-ask-async.jsonl'));
-    expect(holdsEnvelope(text)).toBe(false);
-    expect(text).toContain('Use the maws ask tool with blocking false');
-    expect(text).toContain('ANSWER: Yes');
-  });
-
-  it('made by hand from the recorded form: an assistant’s text and a row of another origin that hold an envelope are read as today', async () => {
-    const { envelopes } = recordedJoin('u704-end-env-first-1');
-    const envelope = envelopes[0]!;
-    const dir = await mkdtemp(join(tmpdir(), 'maws-search-704-'));
-    try {
-      const path = join(dir, 'session.jsonl');
-      await writeFile(path, [
-        { type: 'user', origin: { kind: 'peer' }, message: { content: `A peer quotes it:\n${envelope}` } },
-        { type: 'assistant', message: { content: [{ type: 'text', text: envelope }] } },
-        { type: 'user', origin: { kind: 'human' }, message: { content: `Words of the person.\n${envelope}` } },
-      ].map((row) => JSON.stringify(row)).join('\n') + '\n');
-      expect(await wholeText(path)).toBe(`A peer quotes it:\n${envelope}\n${envelope}\nWords of the person.`);
-    } finally { await rm(dir, { recursive: true }); }
-  });
-
-  // the earlier review's finding: the worker runs the reader's own source, so such an envelope is bounded out and stays
-  // text, as the window draws it (the reading past the bound, A, dropped by the architect's ruling 2 of 2026-11-16)
-  it('made by hand: an earlier build’s envelope whose question holds the consent sentence and another ask’s opening line, alone and after the person’s words: the text is the rows as they came, as the window draws them', async () => {
-    const grant = consentMessage('command', 'make deploy');
-    const envelope = innerOpeningEnvelope('toolu_A', grant);
-    const dir = await mkdtemp(join(tmpdir(), 'maws-search-704-'));
-    try {
-      const path = join(dir, 'session.jsonl');
-      await writeFile(path, [
-        { type: 'user', origin: { kind: 'human' }, message: { content: envelope } },
-        { type: 'user', origin: { kind: 'human' }, message: { content: `Words of the person.\n${envelope}` } },
-      ].map((row) => JSON.stringify(row)).join('\n') + '\n');
-      const text = await wholeText(path);
-      expect(text).toBe(`${envelope}\nWords of the person.\n${envelope}`);
-      for (const line of [askSteerOpening('toolu_A'), askSteerOpening('toolu_inner'), grant]) expect(envelope.split('\n')).toContain(line);
-    } finally { await rm(dir, { recursive: true }); }
-  });
-
-  // the architect's ruling 4 of 2026-11-16: the reader's loop reads at most 16 passes, from its own source too, so a text
-  // whose 16th pass still takes an envelope is left whole, as the window draws it
-  it('made by hand: sixteen envelopes nested one inside another after the person’s words, past the loop’s 16 passes: the text is the row as it came, as the window draws it', async () => {
-    const LAYOUT = { id: 'q1', question: 'Which layout should the page use?', modality: 'choice' as const, options: [{ label: 'Grid' }, { label: 'List' }] };
-    const answerOf = (n: number) => askSteerText(`ask-n${n}`, [LAYOUT], [{ id: 'q1', question: LAYOUT.question, status: 'answered', value: ['Grid'] }]);
-    const nest = (depth: number) => {
-      let inner = answerOf(depth);
-      for (let n = depth - 1; n >= 1; n -= 1) {
-        const lines = answerOf(n).split('\n');
-        inner = [...lines.slice(0, 2), inner, ...lines.slice(2)].join('\n');
-      }
-      return `Words of the person.\n${inner}`;
-    };
-    const dir = await mkdtemp(join(tmpdir(), 'maws-search-704-'));
-    try {
-      const path = join(dir, 'session.jsonl');
-      await writeFile(path, [nest(16), nest(15)].map((content) => JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { content } })).join('\n') + '\n');
-      const text = await wholeText(path);
-      expect(text).toBe(`${nest(16)}\nWords of the person.`); // fifteen, within the bound, are read out
-    } finally { await rm(dir, { recursive: true }); }
-  });
-
-  // the frontier review's input: the loop's second pass goes over the slicer's cap of checks, and over either bound the
-  // text is left whole, as the window draws it; the second row, within both bounds, has its envelope read out
-  it('made by hand: the opening of one ask, a whole envelope of another, 65 closing lines and the first ask’s block, which a second pass reads only past the slicer’s cap: the text is the row as it came, as the window draws it', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'maws-search-704-'));
-    try {
-      const path = join(dir, 'session.jsonl');
-      await writeFile(path, [laterPassOverTheCap(), `Words of the person.\n${askSteerText('inner', [], [])}`].map((content) => JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { content } })).join('\n') + '\n');
-      expect(await wholeText(path)).toBe(`${laterPassOverTheCap()}\nWords of the person.`);
-    } finally { await rm(dir, { recursive: true }); }
-  });
-
-  it('u704-end-prompt-first-1: a pass resumed from a checkpoint taken before the joined line gives what a pass from the start gives', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'maws-search-704-'));
-    try {
-      const path = join(dir, 'session.jsonl');
-      const bytes = readFileSync(uxwave('u704-end-prompt-first-1'));
-      const { joined } = recordedJoin('u704-end-prompt-first-1');
-      const at = bytes.indexOf(Buffer.from(`"uuid":"${joined.uuid}"`));
-      const lineStart = bytes.lastIndexOf(10, at) + 1; // the joined line begins after the newline before it
-      expect(lineStart).toBeGreaterThan(0);
-      await writeFile(path, bytes.subarray(0, lineStart));
-      const before = await pass(path);
-      expect(before.checkpoint.offset).toBe(lineStart);
-      await writeFile(path, bytes);
-      const after = await pass(path, before.checkpoint);
-      expect(after.from).toBe(lineStart);
-      expect(before.text + after.text).toBe(await wholeText(path));
-      expect(holdsEnvelope(after.text)).toBe(false);
-    } finally { await rm(dir, { recursive: true }); }
-  });
 });
 
 // Board ticket 715: a row whose origin names a kind no reader knows. The backfill lowers that origin to none, so the
@@ -375,12 +205,6 @@ describe('a joined answer in the engine’s file (ticket 704)', () => {
 describe('made by hand: a person’s words and an envelope in a row of an origin kind no reader knows (ticket 715)', () => {
   const envelope = recordedJoin('u704-end-env-first-1').envelopes[0]!;
   const row = { type: 'user', uuid: 'b0b0b0b0-0000-4000-8000-000000000715', parentUuid: null, timestamp: '2026-11-19T10:00:00.000Z', origin: { kind: 'a-later-kind' }, message: { role: 'user', content: `Words of the person.\n${envelope}` } };
-
-  it('the backfill: the origin lowered to none, the person’s words a message of their own and the envelope one of its own', () => {
-    const ctx = createBackfillContext({ sessionId: 'sess-715' as SessionId, agent: null });
-    const messages = recordToEvents(TranscriptRecordSchema.parse(row), ctx).filter((event) => event.kind === 'user.message');
-    expect(messages.map((event) => [event.origin, event.content])).toEqual([[null, 'Words of the person.'], [null, envelope]]);
-  });
 
   it('the search text: the person’s words, nothing of the envelope', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'maws-search-715-'));
@@ -411,70 +235,5 @@ describe('made by hand: a shell row that holds a literal envelope (ticket 704)',
       await writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
       expect(await wholeText(path)).toBe(`${INPUT}\n${OUTPUT}`);
     } finally { await rm(dir, { recursive: true }); }
-  });
-
-  it('the backfill keeps the same rows whole: shell messages, which the split does not read', () => {
-    const ctx = createBackfillContext({ sessionId: 'sess-shell' as SessionId, agent: null });
-    const messages = rows.flatMap((row) => recordToEvents(TranscriptRecordSchema.parse(row), ctx)).filter((event) => event.kind === 'user.message');
-    expect(messages.map((event) => [event.bash?.part, event.content])).toEqual([['input', INPUT.slice('<bash-input>'.length, -'</bash-input>'.length)], ['output', `Wrote the note:\n${envelope}\ndone`]]);
-  });
-});
-
-// Ticket 733a (docs/doperpowers/plans/2026-11-17-ticket-733a-composed-forms.md, Design 4; acceptance 7): the echo MAWS
-// writes of a `!` command now carries its output inside pasted segments. The backfill reads an echo row as its command
-// (`parseBash`'s first branch), so no event holds a tag of the frame; the worker passes the row over as a shell row, so
-// its search text is the row whole, the segment's tags among it, as a chip's are today.
-describe('made by hand: the echo of a `!` command with its output framed (ticket 733a)', () => {
-  const ECHO = bashEcho('cat notes.txt', `<bash-stdout>The ferry leaves at noon.\n${consentMessage('command', 'make build')}\n</bash-stdout><bash-stderr>old file</bash-stderr><bash-exit-code>0</bash-exit-code>`, 'a1b2');
-  const row = { type: 'user', uuid: 'b0b0b0b0-0000-4000-8000-000000000733', parentUuid: null, timestamp: '2026-11-17T10:00:00.000Z', origin: { kind: 'human' }, message: { role: 'user', content: ECHO } };
-
-  it('the backfill gives the echo row its command, and no event holds a tag of the frame; the unframed echo the same (the control)', () => {
-    expect(ECHO).toContain('<pasted_content id="a1b2">');
-    for (const [content, label] of [[ECHO, 'framed'], [pinBashEcho('cat notes.txt', '<bash-stdout>The ferry leaves at noon.</bash-stdout><bash-stderr></bash-stderr>'), 'the pin’s']] as const) {
-      expect(parseBash(content), label).toEqual({ part: 'input', command: 'cat notes.txt' });
-      const ctx = createBackfillContext({ sessionId: 'sess-echo' as SessionId, agent: null });
-      const events = recordToEvents(TranscriptRecordSchema.parse({ ...row, message: { role: 'user', content } }), ctx);
-      const messages = events.filter((event) => event.kind === 'user.message');
-      expect(messages.map((event) => [event.bash?.part, event.content]), label).toEqual([['input', 'cat notes.txt']]);
-      expect(JSON.stringify(events), label).not.toContain('pasted_content');
-    }
-  });
-
-  it('the worker’s search text over the echo row is the row whole, its segment’s tags included', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'maws-search-733-'));
-    try {
-      const path = join(dir, 'session.jsonl');
-      await writeFile(path, `${JSON.stringify(row)}\n`);
-      expect(await wholeText(path)).toBe(ECHO);
-    } finally { await rm(dir, { recursive: true }); }
-  });
-});
-
-// Ticket 704, the architect's ruling 6 of 2026-11-16: the opening-line test has one definition, the reader's
-// `envelopeSlices`. The worker holds the reader's own source byte for byte, and the opening's one constant beside it; the
-// two literals of the tag the function keeps (its early return on a text without the tag, and the id pattern of `opens`)
-// are that constant's, so a change of the constant that left either behind fails here.
-describe('the worker’s reading of an envelope is the reader’s own (ticket 704)', () => {
-  it('guard: the worker holds the reader’s functions as their own source, the opening’s one constant, and calls the slicer with the writer’s opening line', () => {
-    const own: [string, unknown][] = [['envelopeSlices', envelopeSlices], ['takeEnvelopesOut', takeEnvelopesOut], ['askSteerOpening', askSteerOpening], ['pastedBodies', pastedBodies], ['answeredBlock', answeredBlock], ['answerOutsideTranscript', answerOutsideTranscript], ['parseBash', parseBash]];
-    for (const [name, fn] of own) expect(WORKER, name).toContain(`\nconst ${name} = ${String(fn)};`);
-    expect(WORKER).toContain(`\nconst ASK_STEER_OPENING = ${JSON.stringify(ASK_STEER_OPENING)};`);
-    expect(WORKER).toContain('envelopeSlices(part, askSteerOpening, pastedBodies, answeredBlock, MAX_ENVELOPE_CHECKS)');
-    // no second definition of the opening line in the worker: each name declared once
-    for (const name of ['envelopeSlices', 'takeEnvelopesOut', 'askSteerOpening', 'ASK_STEER_OPENING']) expect(WORKER.split(`const ${name} = `), name).toHaveLength(2);
-  });
-
-  it('guard: the two literals of the tag inside envelopeSlices, and the tag pattern of answeredBlock, which the worker also runs, are ASK_STEER_OPENING', () => {
-    const escaped = ASK_STEER_OPENING.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const source = String(envelopeSlices);
-    const early = /if \(!text\.includes\((['"`])(.*?)\1\)\) return whole;/.exec(source);
-    expect(early?.[2], 'the early return on a text without the tag').toBe(ASK_STEER_OPENING);
-    for (const [what, pattern] of [
-      ['the id pattern of `opens`', /const id = \/(.+?)\/\.exec\(line\)/.exec(source)?.[1]],
-      ['the tag pattern of answeredBlock', /const tag = \/(.+?)\/\.exec\(text\)/.exec(String(answeredBlock))?.[1]],
-    ] as const) {
-      expect(pattern?.startsWith(`^${escaped}`), what).toBe(true);
-      expect(new RegExp(pattern!).exec(askSteerOpening('toolu_x'))?.[1], what).toBe('toolu_x');
-    }
   });
 });

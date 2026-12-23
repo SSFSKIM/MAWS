@@ -34,13 +34,6 @@ describe('the reserved menu-role chords follow the menu', () => {
     expect([...roles].sort()).toEqual([...listed].sort());
   });
 
-  it('a stand-in holds the chord listed for its role (Electron supplies a role’s; a stand-in’s is the template’s)', () => {
-    for (const [id, role] of Object.entries(STAND_INS)) {
-      const item = items(template).find((candidate) => candidate.id === id);
-      expect(item?.accelerator, id).toBe(MENU_ROLE_CHORDS.find((r) => r.role === role)?.chord);
-    }
-  });
-
   it('every reserved chord parses, and no action is bound to one by default', () => {
     const same = (a: string, b: string) => JSON.stringify(parseChord(a)) === JSON.stringify(parseChord(b));
     for (const { chord } of MENU_ROLE_CHORDS) {

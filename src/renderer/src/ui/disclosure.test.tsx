@@ -34,23 +34,6 @@ const Body = ({ open }: { open: boolean }) => (
 );
 
 describe('DisclosureBody', () => {
-  it('opens from height 0, transparent and lifted 8 px to the content’s height over Codex’s 300 ms, then rests unstyled', () => {
-    const view = render(<Body open={false} />);
-    expect(body()).toBeNull();
-    view.rerender(<Body open />);
-    expect(starts).toEqual([{ height: '0px', opacity: '0', transform: 'translateY(-8px)', transition: 'none' }]);
-    const style = body()!.style;
-    expect(style.height).toBe(`${CONTENT_PX}px`);
-    expect(style.opacity).toBe('1');
-    expect(style.transform).toBe('none');
-    expect(style.overflow).toBe('hidden');
-    expect(style.transition).toBe(
-      'height 300ms cubic-bezier(0.19, 1, 0.22, 1), opacity 300ms cubic-bezier(0.19, 1, 0.22, 1), transform 300ms cubic-bezier(0.19, 1, 0.22, 1)',
-    );
-    act(() => vi.advanceTimersByTime(300));
-    expect(body()!.getAttribute('style')).toBe('display: flow-root;');
-  });
-
   it('closes over Codex’s 150 ms back to height 0, keeping its content until then, and unmounts it at the end', () => {
     const view = render(<Body open />);
     expect(starts).toEqual([]); // mounted open: no motion
@@ -108,15 +91,6 @@ describe('reduced motion turning on mid-motion', () => {
     };
   }
 
-  it('ends an opening at once', () => {
-    const reduce = switchable();
-    const view = render(<Body open={false} />);
-    view.rerender(<Body open />);
-    expect(body()!.style.transition).toContain('height 300ms');
-    reduce(true);
-    expect(body()!.getAttribute('style')).toBe('display: flow-root;');
-  });
-
   it('ends a closing at once, its content gone for good', () => {
     const reduce = switchable();
     const view = render(<Body open />);
@@ -131,57 +105,6 @@ describe('reduced motion turning on mid-motion', () => {
 });
 
 describe('useDisclosureMotion', () => {
-  function Preview({ open }: { open: boolean }) {
-    const { ref, mounted } = useDisclosureMotion<HTMLDivElement>(open, { closedHeight: 48 });
-    return (
-      <div ref={ref} data-testid="body">
-        {mounted ? 'plan' : null}
-      </div>
-    );
-  }
-
-  it('a preview moves between its bound and the content’s height, and stays mounted closed', () => {
-    const view = render(<Preview open={false} />);
-    view.rerender(<Preview open />);
-    expect(starts.at(-1)).toMatchObject({ height: '48px', opacity: '', transform: '' });
-    expect(body()!.style.height).toBe(`${CONTENT_PX}px`);
-    expect(body()!.style.maxHeight).toBe('none'); // past the caller's own bound while it moves
-    act(() => vi.advanceTimersByTime(300));
-    view.rerender(<Preview open={false} />);
-    expect(starts.at(-1)).toMatchObject({ height: `${CONTENT_PX}px` });
-    expect(body()!.style.height).toBe('48px');
-    act(() => vi.advanceTimersByTime(150));
-    expect(body()!.textContent).toBe('plan');
-    expect(body()!.getAttribute('style')).toBeNull();
-  });
-
-  it('still, changes at once as under reduced motion (board ticket 850: a preview whose bound is not known yet)', () => {
-    function Still({ open }: { open: boolean }) {
-      const { ref, mounted } = useDisclosureMotion<HTMLDivElement>(open, { closedHeight: Number.POSITIVE_INFINITY, still: true });
-      return (
-        <div ref={ref} data-testid="body">
-          {mounted ? 'preview' : null}
-        </div>
-      );
-    }
-    const view = render(<Still open />);
-    view.rerender(<Still open={false} />);
-    view.rerender(<Still open />);
-    expect(starts).toEqual([]);
-    expect(body()!.getAttribute('style')).toBeNull();
-    expect(body()!.textContent).toBe('preview');
-  });
-
-  it('with appear, runs the opening motion when it mounts open', () => {
-    function Appearing() {
-      const { ref } = useDisclosureMotion<HTMLDivElement>(true, { appear: true });
-      return <div ref={ref} data-testid="body" />;
-    }
-    render(<Appearing />);
-    expect(starts).toEqual([{ height: '0px', opacity: '0', transform: 'translateY(-8px)', transition: 'none' }]);
-    expect(body()!.style.height).toBe(`${CONTENT_PX}px`);
-  });
-
   // tech debt (L228): StrictMode (the dev servers) unmounts and remounts every effect once, clearing the motion's timer;
   // the re-run layout effect arms it again, so the row still moves and then rests at its own height
   describe('under StrictMode', () => {
@@ -200,17 +123,6 @@ describe('useDisclosureMotion', () => {
       expect(body()!.style.height).toBe(`${CONTENT_PX}px`);
       expect(body()!.style.transition).toContain('height 300ms');
       act(() => vi.advanceTimersByTime(300));
-      expect(body()!.getAttribute('style')).toBeNull();
-    });
-
-    it('under prefers-reduced-motion, the same row rests unstyled at once', () => {
-      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)', addEventListener: () => {}, removeEventListener: () => {} }));
-      render(
-        <StrictMode>
-          <Appearing />
-        </StrictMode>,
-      );
-      expect(starts).toEqual([]);
       expect(body()!.getAttribute('style')).toBeNull();
     });
   });

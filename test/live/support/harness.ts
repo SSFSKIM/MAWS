@@ -1,5 +1,4 @@
-// The live recordings' shared harness (E11 W-E; the tracker's E2 · E1 row on the copied harness): what E1's
-// maws-tools, E2's maws-artifacts and E4c's maws-browser cases each kept a copy of, and E11's sittings build on. The gate
+// The live recordings' shared harness (E11 W-E), which E11's sittings build on. The gate
 // (MAWS_LIVE, the relay with one retry after two minutes, the installed engine's version), the run's scratch config home
 // and userData under /tmp, the owner file's A-15 reading, scratch repositories trusted in the scratch home, the journal
 // reader, the allow-once loop, and the export `finally` (journal and transcript exports with the child's provenance,
@@ -116,21 +115,21 @@ export function answerWhileRunning(host: LiveHost, appSessionId: string, steps: 
 }
 
 // The engine's `system/init` plugin list for the session (the first init's), or null before one arrived.
-export function initPlugins(events: SessionEvent[]): { name: string; source: string }[] | null {
+function initPlugins(events: SessionEvent[]): { name: string; source: string }[] | null {
   const init = events.find((e): e is Extract<SessionEvent, { kind: 'session.init' }> => e.kind === 'session.init');
   return init ? init.plugins : null;
 }
 
 // The plugin list of the journal's first engine `system/init` frame, with each plugin's `path` (which the normalized
 // event drops), or null before one.
-export function journalInitPlugins(rows: JournalRow[]): { name: string; source: string; path?: string }[] | null {
+function journalInitPlugins(rows: JournalRow[]): { name: string; source: string; path?: string }[] | null {
   const init = rows.find((row) => row.direction === 'in' && (row.frame as { type?: unknown }).type === 'system' && (row.frame as { subtype?: unknown }).subtype === 'init');
   return init ? ((init.frame as { plugins?: { name: string; source: string; path?: string }[] }).plugins ?? []) : null;
 }
 
 // The engine's transcript of one session in the scratch home, redacted, under `<userData>/exports/<name>.jsonl`; null
 // when the scratch home holds none.
-export function exportTranscript(g: LiveGate, name: string, engineSessionId: string): { dest: string; source: string; text: string } | null {
+function exportTranscript(g: LiveGate, name: string, engineSessionId: string): { dest: string; source: string; text: string } | null {
   const projects = join(g.home, 'projects');
   const source = existsSync(projects) ? readdirSync(projects).map((dir) => join(projects, dir, `${engineSessionId}.jsonl`)).find((path) => existsSync(path)) : undefined;
   if (!source) return null;

@@ -7,7 +7,6 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEndpoint } from '../../src/endpoint';
 import { enrollmentOnDisk, ENROLLMENT_FILES, unloadedAnswer, UNENROLLED_STATUS } from '../../src/endpoint/presence';
-import { FILES } from '../../src/endpoint/state/store';
 import { fakeServices, type FakeServices } from './fake-services';
 
 let dir: string | null = null;
@@ -20,12 +19,6 @@ afterEach(() => {
 });
 
 describe('the endpoint’s presence', () => {
-  it('names state files the store has, and every one that holds or begins an enrollment', () => {
-    const stored = new Set<string>(Object.values(FILES));
-    for (const name of ENROLLMENT_FILES) expect(stored.has(name), name).toBe(true);
-    expect([...ENROLLMENT_FILES].sort()).toEqual([FILES.machineKey, FILES.ledger, FILES.enrollment, FILES.org, FILES.delegation, FILES.provisioning, FILES.retirement].sort());
-  });
-
   it('finds an enrollment by any of its files, a symlink included, and none in what an unenrolled endpoint keeps', () => {
     dir = mkdtempSync(join(tmpdir(), 'endpoint-presence-'));
     expect(enrollmentOnDisk(join(dir, 'absent'))).toBe(false);

@@ -1,21 +1,9 @@
 // RL4's canonical action (action.ts) and the WebAuthn assertion that carries a web-cards answer (webauthn.ts): their
-// encodings, step-up, freshness and each refusal, named by the first check that refuses it.
+// shape, freshness and each refusal, named by the first check that refuses it. Their encodings, the step-up and the
+// counter are the vectors' (vectors.test.ts, encodings.test.ts).
 import { describe, expect, it } from 'vitest';
-import {
-  actionDigest,
-  actionFingerprint,
-  actionSigningInput,
-  actionTimes,
-  FRESH_MS,
-  isAction,
-  KEPT_S,
-  OP_HORIZON_S,
-  signStepUp,
-  verifyStepUp,
-  type Action,
-} from '../src/action.ts';
-import { base64urlDecode, base64urlEncode } from '../src/base64url.ts';
-import { canonicalize } from '../src/canonical.ts';
+import { actionDigest, actionTimes, isAction, type Action } from '../src/action.ts';
+import { base64urlEncode } from '../src/base64url.ts';
 import { generateSigningKey } from '../src/keys.ts';
 import { derToP1363, verifyWebAuthn } from '../src/webauthn.ts';
 import { SoftwareAuthenticator } from '../test-support/authenticator.ts';
@@ -36,40 +24,8 @@ const base: Action = {
   nonce: base64urlEncode(new Uint8Array(16).fill(7)),
   created,
 };
-const sha256 = async (bytes: Uint8Array<ArrayBuffer>) => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 
 describe('the canonical action', () => {
-  it('signs the domain and the canonical action without stepUp and webauthn', async () => {
-    const key = await generateSigningKey();
-    const stepped = await signStepUp(base, key);
-    const text = new TextDecoder().decode(actionSigningInput(stepped));
-    expect(text).toBe(`smns-action-v1\n${canonicalize(base)}`);
-    expect(await actionDigest(stepped)).toEqual(await sha256(actionSigningInput(base)));
-  });
-
-  it("fingerprints what every reseal keeps: not nonce, created, stepUp or webauthn, but every argument", async () => {
-    const fingerprint = await actionFingerprint(base);
-    const kept: Record<string, unknown> = { ...base };
-    delete kept.nonce;
-    delete kept.created;
-    expect(fingerprint).toBe(base64urlEncode(await sha256(new Uint8Array(new TextEncoder().encode(canonicalize(kept))))));
-    const resealed = await signStepUp({ ...base, nonce: base64urlEncode(new Uint8Array(16).fill(8)), created: '2026-10-27T04:00:30.000Z' }, await generateSigningKey());
-    expect(await actionFingerprint(resealed)).toBe(fingerprint);
-    expect(await actionFingerprint({ ...base, args: { ...base.args, requestId: 'req-2' } })).not.toBe(fingerprint);
-    expect(await actionFingerprint({ ...base, device: 'dev-a2' })).not.toBe(fingerprint);
-  });
-
-  it('verifies a step-up signature by the step-up key only, over the action as signed', async () => {
-    const key = await generateSigningKey();
-    const other = await generateSigningKey();
-    const stepped = await signStepUp(base, key);
-    expect(base64urlDecode(stepped.stepUp as string)).toHaveLength(64);
-    expect(await verifyStepUp(stepped, key.pub)).toEqual({ ok: true });
-    expect(await verifyStepUp(stepped, other.pub)).toEqual({ ok: false, code: 'bad-signature' });
-    expect(await verifyStepUp({ ...stepped, args: { requestId: 'req-2' } }, key.pub)).toEqual({ ok: false, code: 'bad-signature' });
-    expect(await verifyStepUp(base, key.pub)).toEqual({ ok: false, code: 'malformed' });
-  });
-
   it('is an action only in its exact shape', () => {
     expect(isAction(base)).toBe(true);
     expect(isAction({ ...base, extra: 1 })).toBe(false);
@@ -86,14 +42,7 @@ describe('the canonical action', () => {
     expect(isAction({ ...base, args: [] })).toBe(false);
   });
 
-  it('refuses an opCreated more than 60 s after created, and keeps one up to it', () => {
-    expect(FRESH_MS).toBe(60_000);
-    expect(isAction({ ...base, opCreated: '2026-10-27T04:01:00.000Z' })).toBe(true);
-    expect(isAction({ ...base, opCreated: '2026-10-27T04:01:00.001Z' })).toBe(false);
-  });
-
   it('is stale beyond 60 s of the clock either way, and expired past the horizon', () => {
-    expect(OP_HORIZON_S).toBe(KEPT_S - 3600);
     const at = (iso: string) => Date.parse(iso);
     expect(actionTimes(base, at('2026-10-27T04:01:00.000Z'))).toEqual({ ok: true });
     expect(actionTimes(base, at('2026-10-27T04:01:00.001Z'))).toEqual({ ok: false, reason: 'stale' });
@@ -108,18 +57,12 @@ describe('the canonical action', () => {
 describe('a WebAuthn assertion over an action', () => {
   const rpId = 'desk.example';
   const origin = 'https://desk.example';
-  const setup = async (counter: number | 'none' = 4) => {
+  const setup = async () => {
     const key = await generateSigningKey();
     const credentialId = base64urlEncode(new Uint8Array([1, 2, 3, 4]));
-    const authenticator = new SoftwareAuthenticator(key, credentialId, rpId, counter);
+    const authenticator = new SoftwareAuthenticator(key, credentialId, rpId, 4);
     return { authenticator, passkey: { credentialId, publicKey: key.pub, rpId } };
   };
-
-  it('verifies with UP and UV over the action digest, answering the new counter', async () => {
-    const { authenticator, passkey } = await setup();
-    const signed = { ...base, webauthn: await authenticator.assert(await actionDigest(base), origin) };
-    expect(await verifyWebAuthn(signed, passkey, origin, 4)).toEqual({ ok: true, counter: 5 });
-  });
 
   it("names each refusal by the first check that fails", async () => {
     const { authenticator, passkey } = await setup();
@@ -136,21 +79,6 @@ describe('a WebAuthn assertion over an action', () => {
     expect(await verifyWebAuthn(good, { ...passkey, credentialId: 'AAAA' }, origin, 0)).toEqual({ ok: false, code: 'unknown-signer' });
     expect(await verifyWebAuthn(good, { ...passkey, publicKey: (await generateSigningKey()).pub }, origin, 0)).toEqual({ ok: false, code: 'bad-signature' });
     expect(await verifyWebAuthn(base, passkey, origin, 0)).toEqual({ ok: false, code: 'malformed' });
-  });
-
-  it('requires a non-zero counter to rise, and takes zero to zero from a counterless authenticator', async () => {
-    const { authenticator, passkey } = await setup();
-    const signed = { ...base, webauthn: await authenticator.assert(await actionDigest(base), origin) };
-    expect(await verifyWebAuthn(signed, passkey, origin, 5)).toEqual({ ok: false, code: 'counter' });
-    expect(await verifyWebAuthn(signed, passkey, origin, 9)).toEqual({ ok: false, code: 'counter' });
-    const counterless = await setup('none');
-    const digest = await actionDigest(base);
-    const first = { ...base, webauthn: await counterless.authenticator.assert(digest, origin) };
-    const second = { ...base, webauthn: await counterless.authenticator.assert(digest, origin) };
-    expect(await verifyWebAuthn(first, counterless.passkey, origin, 0)).toEqual({ ok: true, counter: 0 });
-    expect(await verifyWebAuthn(second, counterless.passkey, origin, 0)).toEqual({ ok: true, counter: 0 });
-    // A stored counter that is non-zero refuses an authenticator that went back to zero.
-    expect(await verifyWebAuthn(second, counterless.passkey, origin, 3)).toEqual({ ok: false, code: 'counter' });
   });
 
   it("reads only DER's strict ECDSA form", () => {

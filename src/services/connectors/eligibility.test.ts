@@ -3,7 +3,7 @@
 // durable context names; never another worktree, never another project, never a guess.
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '@shared/artifacts/actor';
-import { eligibleSessions, ownSessionOf, type EligibilityFacts, type LiveSession } from './eligibility';
+import { eligibleSessions, type EligibilityFacts, type LiveSession } from './eligibility';
 
 const PROJECT = 'proj-1';
 const ROOT = '/repo';
@@ -26,14 +26,6 @@ function facts(patch: Partial<EligibilityFacts>): EligibilityFacts {
   };
 }
 const ids = (input: EligibilityFacts) => eligibleSessions(input).map((s) => s.appSessionId);
-
-describe('ownSessionOf', () => {
-  it('is the creating session, else the created-role link of an import, else none', () => {
-    expect(ownSessionOf({ createdBy: creator('own') }, [{ appSessionId: 'other' as never, role: 'created' }])).toBe('own');
-    expect(ownSessionOf({ createdBy: { kind: 'human' } }, [{ appSessionId: 'viewer' as never, role: 'viewed' }, { appSessionId: 'importer' as never, role: 'created' }])).toBe('importer');
-    expect(ownSessionOf({ createdBy: { kind: 'human' } }, [{ appSessionId: 'editor' as never, role: 'edited' }])).toBeNull();
-  });
-});
 
 describe('eligibleSessions (route E)', () => {
   it('prefers the own live session, then others in the same directory, most recently used first', () => {
@@ -90,7 +82,7 @@ describe('eligibleSessions (route E)', () => {
   });
 
   it('drops a directory that no longer exists, and a live cwd that does not', () => {
-    expect(ids(facts({ creator: { projectId: PROJECT, directory: '/gone/x' }, project: null, live: [session('a', '/gone/x')] }))).toEqual([]);
+    expect(ids(facts({ creator: { projectId: PROJECT, directory: '/gone/x' }, live: [session('a', '/gone/x'), session('b', ROOT)] }))).toEqual([]); // a context decides: no fallback to the project's directory
     expect(ids(facts({ live: [session('a', '/gone/y')] }))).toEqual([]);
   });
 });

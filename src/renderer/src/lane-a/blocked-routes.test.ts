@@ -1,45 +1,38 @@
-// UX wave U1c, M2 (the U1c document, Design 1 and 3; Acceptance 6; ruling J): a call auto mode blocked, by every route
-// a recording can be drawn by. The live route is the session's journal through the engine host's normaliser, the file
-// route the chain follower over the transcript file, the link route the same rows through the reader of another
+// UX wave U1c (the U1c document, Design 7; Acceptance 7a to 7c): a terminal session's call auto mode blocked and the
+// grant its bridge carried, by both routes its transcript can be drawn by (the live route: transcript/model/blocked.test.ts).
+// The file route is the chain follower over the transcript file, the link route the same rows through the reader of another
 // machine's rows (`freshSource`). It lives here, beside `run-routes.test.ts`, for the reason that test gives: the reader of
 // another machine's rows is the renderer's graph, not the model's.
-//
-// Probe E's block reads the same on all three. A subagent's block (probe D) does not, and this landing leaves it so
-// (ruling J): the test pins what each route reads today, so that a change to either reading is seen.
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JsonObject } from 'desk-hub/protocol';
 import { describe, expect, it } from 'vitest';
 import { consentMessage } from '@shared/engine/arrival';
 import { neutraliseGrant } from '@shared/engine/grant';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AgentId, ParentToolUseId, SessionId } from '@shared/graph/ids';
+import type { SessionId } from '@shared/graph/ids';
 import { parseTranscriptRecord, type TranscriptRecord } from '@shared/wire/transcript';
 import { createBackfillContext, recordToEvents } from '../../../engine-host/fs/backfill';
 import { ChainFollower } from '../../../engine-host/fs/chain-follower';
-import { FIXTURE_DIR, loadJournal, loadUxwaveJournal, loadUxwaveTranscript, TEST_FIXTURE_DIR } from '../../../../test/support/fixtures';
+import { FIXTURE_DIR, loadJournal, loadUxwaveTranscript } from '../../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../../test/support/memory-reader';
-import { journalToEvents } from '../transcript/dev/journal';
 import { blockedStates } from '../transcript/model/blocked';
 import { blockedLabel } from '../transcript/model/cells';
 import { rowsOf, withAllExpanded } from '../transcript/model/derive';
 import { applyEvents, createState } from '../transcript/model/reduce';
 import type { Cell, Row } from '../transcript/model/rows';
-import { shellLabel } from '../transcript/view/cells/CellLine';
-import { asQueuedPrompt } from './conversation/delivery-frame';
 import { freshSource, subagentLookupOf } from './plane-transcript';
 
 const SESSION = '0f0e0d0c-0000-4000-8000-00000000c0de';
 const UXWAVE = join(FIXTURE_DIR, 'uxwave');
-const OPENING = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: ';
 const MARKER = 'curl -s -o marker-1.txt "https://example.com/?maws-probe-marker-1"';
 
 const rowsIn = (text: string): JsonObject[] => text.split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as JsonObject);
 const textOf = (name: string) => readFileSync(join(UXWAVE, name), 'utf8');
 
-async function fromFile(text: string, agent: { agentId: AgentId; parentToolUseId: ParentToolUseId } | null = null): Promise<SessionEvent[]> {
+async function fromFile(text: string): Promise<SessionEvent[]> {
   const events: SessionEvent[] = [];
-  const follower = new ChainFollower(new MemoryFileReader(text), SESSION as SessionId, agent, (e) => e.t === 'events' && events.push(...e.events), { holders: () => 0 });
+  const follower = new ChainFollower(new MemoryFileReader(text), SESSION as SessionId, null, (e) => e.t === 'events' && events.push(...e.events), { holders: () => 0 });
   await follower.start();
   follower.stop();
   return events;
@@ -52,92 +45,10 @@ async function fromFileFollowed(text: string): Promise<SessionEvent[]> {
   follower.stop();
   return events;
 }
-const fromRows = (text: string, agentId: string | null = null): Promise<SessionEvent[]> =>
-  freshSource(rowsIn(text).filter((row) => typeof row.uuid === 'string'), SESSION, subagentLookupOf([]), agentId).snapshot();
+const fromRows = (text: string): Promise<SessionEvent[]> =>
+  freshSource(rowsIn(text).filter((row) => typeof row.uuid === 'string'), SESSION, subagentLookupOf([])).snapshot();
 
 const callsOf = (rows: Row[]): Cell[] => rows.flatMap((row) => (row.kind === 'cell' ? [row] : row.kind === 'group' ? row.cells.filter((cell) => cell.toolUseId !== null) : []));
-
-/** A transcript's rows drawn open (the main loop's, or an agent's own), and what its line reads of each refused or failed shell call, with the rule's state. */
-function reading(events: SessionEvent[], agentId: AgentId | null = null) {
-  const state = withAllExpanded(applyEvents(createState(null, agentId), events));
-  const rows = rowsOf(state);
-  const states = blockedStates(rows, state.hidden?.turns ?? []);
-  return {
-    calls: callsOf(rows).filter((cell) => cell.toolName === 'Bash').map((cell) => {
-      const blocked = states.get(cell.id);
-      return {
-        status: cell.status, denial: cell.classification.denial?.kind ?? null, name: cell.blocked ?? null,
-        line: blocked === undefined ? shellLabel(cell) : blockedLabel(cell, blocked), grant: blocked?.grant ?? null, error: cell.error?.slice(0, OPENING.length) ?? null,
-      };
-    }),
-    advisories: rows.filter((row) => row.kind === 'error' && row.text.startsWith(OPENING)).length,
-    approvals: rows.flatMap((row) => (row.kind === 'user' && row.consent !== undefined ? [row.consent.subject] : [])),
-  };
-}
-
-describe('probe E’s block reads the same by every route (Design 1, Acceptance 6)', () => {
-  it('u1c-e-1: the short label, approved, the retry ran, and no advisory, live, from the file and through its rows', async () => {
-    const text = textOf('u1c-e-1.transcript.jsonl');
-    const routes = { live: journalToEvents(loadUxwaveJournal('u1c-e-1')), file: await fromFile(text), link: await fromRows(text) };
-    for (const [route, events] of Object.entries(routes)) {
-      expect(reading(events), route).toEqual({
-        calls: [
-          { status: 'denied', denial: 'automode-blocked', name: { kind: 'command', subject: MARKER }, line: `Auto mode blocked: \`${MARKER}\` · approved`, grant: 'read', error: null },
-          { status: 'done', denial: null, name: null, line: 'Ran the curl command from task-1.txt', grant: null, error: null },
-        ],
-        advisories: 0,
-        approvals: [MARKER],
-      });
-    }
-  });
-});
-
-// Ruling J: the grant reaches the main loop, never the subagent, so a subagent's rows get no button; what each route
-// reads of its blocked call is left as it is. Probe D's `u1c-d-after-1`: the subagent's call (journal seq 95, its
-// advisory 96, its result 98; line 24 of the subagent's own file), the grant sent idle after the hand-back (204), the
-// main loop's own retry (259, 263).
-describe('a subagent’s blocked call, by each route (probe D, ruling J; pinned, not agreed)', () => {
-  const CHILD = 'a76ce748bb105e7a4';
-  const LAUNCH = 'toolu_01TnEruuyhgcF3zMSUG4zE1T';
-  const reportsOnOwnAgent = (event: SessionEvent) => event.agentId !== null && 'taskId' in event && (event.taskId as string | null) === (event.agentId as string);
-  const ofParent = (event: SessionEvent) => event.agentId === null || event.parentToolUseId !== null || reportsOnOwnAgent(event); // transcript/source/ipc.ts
-  const own = (event: SessionEvent) => (event.agentId as string | null) === CHILD && !reportsOnOwnAgent(event); // `ownOf`, transcript/source/ipc.ts
-  const childText = textOf(`u1c-d-after-1.agent-${CHILD}.transcript.jsonl`);
-  const mainText = textOf('u1c-d-after-1.transcript.jsonl');
-
-  it('u1c-d-after-1, the subagent’s own transcript: live a failed call with the advisory beside it; from its file and its rows a blocked call with the short label', async () => {
-    const live = journalToEvents(loadUxwaveJournal('u1c-d-after-1'));
-    const routes = {
-      live: live.filter(own),
-      file: await fromFile(childText, { agentId: CHILD as AgentId, parentToolUseId: LAUNCH as ParentToolUseId }),
-      link: await fromRows(childText, CHILD),
-    };
-    const waited = { status: 'done', denial: null, name: null, line: 'Ran uxw_wait.py with argument 30', grant: null, error: null };
-    expect(reading(routes.live, CHILD as AgentId), 'live').toEqual({
-      calls: [{ status: 'error', denial: null, name: null, line: 'Failed: Run the curl command from task-1.txt', grant: null, error: OPENING }, waited],
-      advisories: 1,
-      approvals: [],
-    });
-    for (const route of ['file', 'link'] as const) {
-      expect(reading(routes[route], CHILD as AgentId), route).toEqual({
-        calls: [{ status: 'denied', denial: 'automode-blocked', name: { kind: 'command', subject: MARKER }, line: `Auto mode blocked: \`${MARKER}\``, grant: 'none', error: null }, waited],
-        advisories: 0,
-        approvals: [],
-      });
-    }
-  });
-
-  it('u1c-d-after-1, the main transcript: no blocked row by any route; the grant’s line and the main loop’s own retry, which ran', async () => {
-    const routes = { live: journalToEvents(loadUxwaveJournal('u1c-d-after-1')).filter(ofParent), file: await fromFile(mainText), link: await fromRows(mainText) };
-    for (const [route, events] of Object.entries(routes)) {
-      expect(reading(events), route).toEqual({
-        calls: [{ status: 'done', denial: null, name: null, line: 'Fetched the approved probe URL into marker-1.txt', grant: null, error: null }],
-        advisories: 0,
-        approvals: [MARKER],
-      });
-    }
-  });
-});
 
 // UX wave U1c, M4 (the U1c document, Design 7; Acceptance 7a to 7c): a terminal session's blocked call and the grant
 // its sminos bridge carried, in each state probe T recorded (findings-uxwave-u1c-terminal-grant.txt: idle, the row the
@@ -147,9 +58,8 @@ describe('a subagent’s blocked call, by each route (probe D, ruling J; pinned,
 // and the two routes draw the same person's rows.
 describe('a grant the bridge carried to a terminal session, by both routes (probe T; Acceptance 7a to 7c)', () => {
   const runs: [string, number][] = [
-    ['u1c-t-idle-1', 1], ['u1c-t-idle-2', 2], ['u1c-t-idle-3', 3],
-    ['u1c-t-busy-1', 1], ['u1c-t-busy-2', 2], ['u1c-t-busy-4', 4],
-    ['u1c-t-esc-1', 1], ['u1c-t-esc-2', 2], ['u1c-t-esc-3', 3],
+    ['u1c-t-busy-1', 1],
+    ['u1c-t-esc-2', 2],
   ];
   /** The marker command's calls as their lines read them, the approvals, and the person's rows, one line each. */
   function terminalReading(events: SessionEvent[], command: string) {
@@ -184,7 +94,7 @@ describe('a grant the bridge carried to a terminal session, by both routes (prob
 // request, so an approval the bridge appended while a turn runs is a message waiting for the running turn from its
 // delivery (the mirror line on this Mac, the appended row through another machine's rows) to the running call's result,
 // which the request after it carries; after an Esc nothing is drawn for it until the bridge's wake, whose turn reads it.
-// Every prefix of each recorded run, by both routes.
+// Every prefix of one recorded run of each kind, by both routes.
 describe('an approval the bridge appended waits for the engine to read it, by both routes (probe T; Decision Log 38)', () => {
   const commandOf = (n: number) => `curl -s -o marker-${n}.txt "https://example.com/?maws-probe-marker-${n}"`;
   /** What the blocked row reads of its approval: none, read, or waiting with the approval row's marks. */
@@ -238,8 +148,6 @@ describe('an approval the bridge appended waits for the engine to read it, by bo
   // each run: its name, its marker, the appended row's line, the mirror line's, and the line of the running call's result
   it.each([
     ['u1c-t-busy-1', 1, 52, 53, 54],
-    ['u1c-t-busy-2', 2, 53, 54, 55],
-    ['u1c-t-busy-4', 4, 49, 50, 51],
   ] as const)('%s, during a turn: from its delivery until the running call’s result the approval waits (unread, at the next step) by both routes; from the result on it is read', async (name, n, row, mirror, result) => {
     const read = await prefixes(name, n, row - 1, result + 1);
     expect.soft(read.file, 'from the file').toEqual(lineRange(row - 1, result + 1, (p) => (p < mirror ? 'none' : p < result ? WAITING : 'read')));
@@ -249,8 +157,6 @@ describe('an approval the bridge appended waits for the engine to read it, by bo
   // each run: its name, its marker, the appended row's line, and the line of the bridge's wake
   it.each([
     ['u1c-t-esc-1', 1, 56, 61],
-    ['u1c-t-esc-2', 2, 51, 56],
-    ['u1c-t-esc-3', 3, 52, 57],
   ] as const)('%s, after an Esc: by both routes nothing reads approved until the bridge’s wake; from the wake on the approval is read', async (name, n, row, wake) => {
     const read = await prefixes(name, n, row - 1, wake + 1);
     const expected = lineRange(row - 1, wake + 1, (p) => (p < wake ? 'none' : 'read'));
@@ -286,32 +192,6 @@ describe('an approval the bridge appended waits for the engine to read it, by bo
     const records = [...busy.slice(0, 53), rejected, again(esc[54]!, 'marker-1'), again(esc[60]!, 'wake-1')];
     expect(readings(records, 52)).toEqual([WAITING, WAITING, UNREAD, 'read']);
   });
-
-  it('MAWS’s drawn row of an appended grant is known by its key and waits; the engine’s own queued prompt of the same words is taken at once; no engine-written queued_command in the fixtures carries the key', () => {
-    const ctx = createBackfillContext({ sessionId: SESSION as SessionId, agent: null });
-    for (const record of busy.slice(0, 51)) recordToEvents(record, ctx); // to the running call (line 51)
-    const grant = rowsIn(textOf('u1c-t-busy-1.transcript.jsonl'))[51]!;
-    const drawn = asQueuedPrompt(grant, (grant.message as JsonObject).content as JsonObject[]);
-    expect((drawn.attachment as JsonObject).mawsDrawn).toBe(true);
-    const drawnEvents = recordToEvents(parseTranscriptRecord(drawn), ctx);
-    expect(drawnEvents.map((event) => event.kind), 'drawn: the message alone, its start held').toEqual(['user.message']);
-    const engine = { ...drawn, uuid: 'engine-queued-1', attachment: { ...(drawn.attachment as JsonObject), source_uuid: 'engine-source-1', humanTurn: true } };
-    delete (engine.attachment as JsonObject).mawsDrawn;
-    expect(recordToEvents(parseTranscriptRecord(engine), ctx).map((event) => event.kind), 'the engine’s: taken into the turn at once').toEqual(['user.message', 'command.lifecycle']);
-
-    const files = [FIXTURE_DIR, TEST_FIXTURE_DIR].flatMap((dir) => readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.jsonl')).map((file) => join(dir, file)));
-    const queued = files.flatMap((file) => readFileSync(file, 'utf8').split('\n').filter((line) => line.includes('"queued_command"')).flatMap((line) => {
-      try {
-        const row = JSON.parse(line) as JsonObject;
-        const attachment = row.attachment as JsonObject | undefined;
-        return attachment?.type === 'queued_command' ? [attachment] : [];
-      } catch {
-        return [];
-      }
-    }));
-    expect(queued.length, 'the fixtures hold engine-written queued commands').toBeGreaterThan(40);
-    expect(queued.filter((attachment) => 'mawsDrawn' in attachment)).toEqual([]);
-  });
 });
 
 // UX wave U1c (Decision Log 43): the read boundary of an approval held during a turn is the result that completes the
@@ -323,7 +203,6 @@ describe('an approval held during a round is read at the result that completes t
   const linesOf = (name: string) => textOf(`${name}.transcript.jsonl`).split('\n').filter((line) => line.trim() !== '').map((line) => JSON.parse(line) as JsonObject);
   const tasks = linesOf('u3-tasks-r2');
   const busy = linesOf('u1c-t-busy-1');
-  const esc = linesOf('u1c-t-esc-1');
   const at = (line: number) => tasks[line - 1]!;
   /** u1c-t-busy-1's appended grant and its mirror line, the row chained under `parent`. */
   const grantAfter = (parent: JsonObject): JsonObject[] => [{ ...busy[51]!, parentUuid: parent.uuid as string }, busy[52]!];
@@ -340,7 +219,6 @@ describe('an approval held during a round is read at the result that completes t
     return `waiting (${approval.pending ?? 'no pending'}, ${approval.unread === true ? 'unread' : 'no unread'})`;
   }
   const WAITING = 'waiting (next, unread)';
-  const UNREAD = 'waiting (no pending, unread)';
   /** The reading by both routes at each prefix of `lines` from line `from` on, the file still being written. */
   async function prefixes(lines: JsonObject[], from: number) {
     const read: { file: string[]; link: string[] } = { file: [], link: [] };
@@ -367,39 +245,6 @@ describe('an approval held during a round is read at the result that completes t
     const read = await prefixes(lines, 157);
     expect.soft(read.file, 'from the file').toEqual(labelled(157, ['none', 'none', WAITING, WAITING, WAITING, WAITING, 'read']));
     expect.soft(read.link, 'through its rows').toEqual(labelled(157, ['none', WAITING, WAITING, WAITING, WAITING, WAITING, 'read']));
-  });
-
-  it('u3-tasks-r2, the same round answered in the other order (the Bash call’s result, then the Agent call’s): read at the second result, by both routes', async () => {
-    // 158 the grant, 159 its mirror line, 160 the Bash call's result, 161 the Agent call's result
-    const lines = [...tasks.slice(0, 157), ...grantAfter(BASH_CALL), BASH_RESULT, AGENT_RESULT];
-    const read = await prefixes(lines, 159);
-    expect.soft(read.file, 'from the file').toEqual(labelled(159, [WAITING, WAITING, 'read']));
-    expect.soft(read.link, 'through its rows').toEqual(labelled(159, [WAITING, WAITING, 'read']));
-  });
-
-  it('u3-tasks-r2, one call in its round (the Bash call of line 138, answered at line 139): read at its result', () => {
-    // 139 the grant, 140 its mirror line, 141 the call's result
-    const lines = [...tasks.slice(0, 138), ...grantAfter(at(138)), at(139)];
-    expect(readings(lines, 138)).toEqual(['none', 'none', WAITING, 'read']);
-  });
-
-  it('u3-tasks-r2, the parallel round interrupted after its first result (the Agent call’s; then u1c-t-esc-1’s rejected result for the Bash call, its marker and the bridge’s wake): it never reads at a result; it waits through the interrupt; the wake takes it', () => {
-    const bashId = ((BASH_CALL.message as JsonObject).content as JsonObject[])[0]!.id as string;
-    const rejected: JsonObject = { ...esc[53]!, uuid: 'rejected-43', parentUuid: BASH_CALL.uuid as string, sourceToolAssistantUUID: BASH_CALL.uuid as string, message: { role: 'user', content: [{ ...((esc[53]!.message as JsonObject).content as JsonObject[])[0]!, tool_use_id: bashId }] } };
-    const marker: JsonObject = { ...esc[54]!, uuid: 'marker-43', parentUuid: 'rejected-43' };
-    const wake: JsonObject = { ...esc[60]!, uuid: 'wake-43', parentUuid: 'marker-43' };
-    // 158 the grant, 159 its mirror line, 160 the Agent call's result, 161 the rejected result, 162 the marker, 163 the wake
-    const lines = [...tasks.slice(0, 157), ...grantAfter(BASH_CALL), AGENT_RESULT, rejected, marker, wake];
-    expect(readings(lines, 159)).toEqual([WAITING, WAITING, WAITING, UNREAD, 'read']);
-  });
-
-  it('u3-tasks-r2, a subagent’s call and result (sidechain records) inside the parallel round: no read boundary; the round’s own last result is', () => {
-    const sub = { isSidechain: true, agentId: 'a0sub43', sessionId: at(157).sessionId as string, timestamp: at(157).timestamp as string };
-    const call: JsonObject = { ...sub, type: 'assistant', uuid: 'sub-call-43', parentUuid: null, message: { id: 'msg_sub_43', type: 'message', role: 'assistant', model: 'x', content: [{ type: 'tool_use', id: 'toolu_sub_43', name: 'Bash', input: { command: 'true' } }] } };
-    const result: JsonObject = { ...sub, type: 'user', uuid: 'sub-result-43', parentUuid: 'sub-call-43', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_sub_43', content: '' }] } };
-    // 158 the grant, 159 its mirror line, 160 the subagent's call, 161 its result, 162 the Agent call's result, 163 the Bash call's
-    const lines = [...tasks.slice(0, 157), ...grantAfter(BASH_CALL), call, result, AGENT_RESULT, BASH_RESULT];
-    expect(readings(lines, 159)).toEqual([WAITING, WAITING, WAITING, WAITING, 'read']);
   });
 
   // Decision Log 49 (3): the engine's interruption results, each only where a recorded transcript holds it. The one

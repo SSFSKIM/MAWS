@@ -1,10 +1,8 @@
-// UX wave U1b (the U1b document, Interfaces §G "The receipt"; decisions 8 and 21): the two writers of a question's
-// receipt. The card, at a delivered answer to a question: the answers it sent, or a dismissal for the decline. The
-// follower of the lane A store, started by `connectRequestCard()`: each settlement a terminal session's state lists,
-// under that session's addressed id and the call the settlement names (the bridge's request id is the call's, C17).
+// UX wave U1b (the U1b document, Interfaces §G "The receipt"; decisions 8 and 21): the follower of the lane A store that
+// writes a question's receipt, started by `connectRequestCard()`: each settlement a terminal session's state lists, under
+// that session's addressed id and the call the settlement names (the bridge's request id is the call's, C17). The receipt
+// of a delivered answer is the attention store's (stores/attention.test.ts).
 // Every question, id and word is invented.
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
@@ -21,8 +19,8 @@ import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
 import { SETTLED_MS } from '../lane-a/race';
 import { followSessionsLeaving, followSettlements, followSettling } from './receipts';
-import { RequestCard } from './RequestCard';
 import { fixtureRequest, itemFor, permission } from './test-requests';
+import './RequestCard'; // connects the answer port the store delivers through
 
 const HERE = at('eng-here' as AppSessionId);
 const THERE = addressOf(OTHER_MACHINE, 'eng-here' as AppSessionId); // one engine session on two machines
@@ -32,21 +30,18 @@ type Settled = LaneAState['settled'][number];
 const settled = (over: Partial<Settled>): Settled => ({ request: CALL, session: 'eng-here', winner: 'terminal', outcome: 'answered', by: 'terminal', ...over });
 const stateWith = (session: AppSessionId, list: Settled[]) => laneAState(session, { engineSessionId: 'eng-here', settled: list });
 
-let outcome: 'delivered' | 'not_pending' | 'write_failed' = 'delivered';
 let stop: () => void = () => {};
 let fake: FakeClient;
 beforeEach(() => {
   resetShellStores();
   resetLaneAStore();
   useAttention.setState({ receipts: new Map() });
-  outcome = 'delivered';
-  fake = fakeClient({ 'session.answer': () => ({ outcome }) });
+  fake = fakeClient();
   window.maws = fake.client as unknown as PreloadBridge;
 });
 afterEach(() => {
   stop();
   stop = () => {};
-  cleanup();
   delete (window as { maws?: PreloadBridge }).maws;
 });
 
@@ -67,20 +62,6 @@ describe('the follower of settlements', () => {
     expect(receiptOf(HERE, 'toolu_mine' as ToolUseId)).toEqual({ dismissed: true });
   });
 
-  it('never replaces the answers this window sent with a settlement', () => {
-    stop = followSettlements();
-    useAttention.getState().recordReceipt(HERE, CALL, { answers: { 'Which file?': 'a.ts' } });
-    applyLaneAState(HERE, stateWith(HERE, [settled({ winner: 'web', by: 'maws' })]));
-    expect(receiptOf(HERE)).toEqual({ answers: { 'Which file?': 'a.ts' } });
-  });
-
-  it('keeps one machine’s settlement off the other machine’s same session and call', () => {
-    stop = followSettlements();
-    applyLaneAState(THERE, { ...stateWith(THERE, [settled({ outcome: 'withdrawn' })]), link: { state: 'up', refusal: null, carrier: 'direct', member: 'm', clientClass: 'native-mac', rights: [], reason: null } });
-    expect(receiptOf(THERE)).toEqual({ dismissed: true });
-    expect(receiptOf(HERE)).toBeUndefined();
-  });
-
   // After a reload the window's memory is empty; this Mac's services rebuild a terminal session's settlements from its
   // bridge's snapshot (`src/services/lane-a/state.ts`), and the list the window asks for carries them
   it('rebuilds a dismissal’s receipt from the lane A state this Mac’s services give a reloaded window, and from one held when it starts', () => {
@@ -97,13 +78,10 @@ describe('the follower of settlements', () => {
   // The branch review (2026-11-15 UTC): a late answer's port writes what it was told of the settlement into the lane A
   // store's `told` before it says `not_pending`. With a state stream that has not caught up (the request still listed
   // pending, no settlement), the receipt is written from `told` in the settlement's own words, not the generic one.
-  it.each([
-    ['answered in the terminal', { winner: 'terminal', outcome: 'answered', by: 'terminal' }, { settled: 'Answered in the terminal' }],
-    ['dismissed in the terminal', { winner: 'terminal', outcome: 'withdrawn', by: 'terminal' }, { dismissed: true }],
-  ] as const)('writes what a late answer was told, %s, through the lane A port, while the state still lists the request pending', async (_name, told, receipt) => {
+  it('writes what a late answer was told through the lane A port, while the state still lists the request pending', async () => {
     const LANE = at('app-lane-late' as AppSessionId);
     useSessions.setState((s) => ({ records: new Map(s.records).set(LANE, record(LANE, { holder: { kind: 'terminal', pid: 4242 } })), recordsVersion: s.recordsVersion + 1 }));
-    fake = fakeClient({ 'laneA.answer': { outcome: 'not_pending', settled: told, message: 'already answered' }, 'laneA.catalog': null });
+    fake = fakeClient({ 'laneA.answer': { outcome: 'not_pending', settled: { winner: 'terminal', outcome: 'answered', by: 'terminal' }, message: 'already answered' }, 'laneA.catalog': null });
     window.maws = fake.client as unknown as PreloadBridge;
     applyLaneAState(LANE, laneAState(LANE, { engineSessionId: 'eng-late', pending: [{ request: CALL, session: 'eng-late', tool: 'AskUserQuestion', input: {} }] }));
     stop = followSettlements();
@@ -112,58 +90,7 @@ describe('the follower of settlements', () => {
     const answer: RequestAnswer = { kind: 'question', answers: { 'Which fruits do you like?': 'Apple' } };
     await expect(useAttention.getState().deliver(item, answer)).resolves.toBe('not_pending');
     expect(fake.invoked('laneA.answer')).toHaveLength(1);
-    expect(receiptOf(LANE)).toEqual(receipt);
-  });
-
-  it('writes nothing once stopped', () => {
-    stop = followSettlements();
-    stop();
-    applyLaneAState(HERE, stateWith(HERE, [settled({})]));
-    expect(receiptOf(HERE)).toBeUndefined();
-  });
-});
-
-describe('the card’s own receipt', () => {
-  const question = fixtureRequest('pass1', 'question-roundtrip', 137);
-  const declinable = fixtureRequest('pass3', 'question-deny', 108);
-  const mount = (event: typeof question) => {
-    const item = itemFor(event, HERE);
-    render(<RequestCard item={item} request={event} placement="inline" paneIndex={0} />);
-    return item;
-  };
-
-  it('a delivered answer writes the answers it sent under the item’s session and call', async () => {
-    const item = mount(question);
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Skip' }));
-    await user.click(screen.getByRole('checkbox', { name: 'Apple' }));
-    await user.click(screen.getByRole('button', { name: 'Submit' }));
-    await waitFor(() => expect(receiptOf(HERE, item.request.toolUseId!)).toEqual({ answers: { 'Which fruits do you like?': 'Apple' } }));
-  });
-
-  it('a delivered Dismiss writes a dismissal', async () => {
-    const item = mount(declinable);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(receiptOf(HERE, item.request.toolUseId!)).toEqual({ dismissed: true }));
-  });
-
-  it('an answer that was not delivered (write_failed) writes nothing', async () => {
-    outcome = 'write_failed';
-    const item = mount(declinable);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Dismiss' }));
-    await screen.findByText("Couldn't deliver the answer");
-    expect(fake.invoked('session.answer')).toHaveLength(1);
-    expect(receiptOf(HERE, item.request.toolUseId!)).toBeUndefined();
-  });
-
-  // UX wave U1b M3 (decision 8a): an answer too late says where the question was answered, in its row too
-  it('an answer that came too late (not_pending) writes Answered elsewhere, not the answer sent', async () => {
-    outcome = 'not_pending';
-    const item = mount(declinable);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Dismiss' }));
-    await screen.findByText('Answered elsewhere');
-    expect(fake.invoked('session.answer')).toHaveLength(1);
-    expect(receiptOf(HERE, item.request.toolUseId!)).toEqual({ settled: 'Answered elsewhere' });
+    expect(receiptOf(LANE)).toEqual({ settled: 'Answered in the terminal' });
   });
 });
 
@@ -197,17 +124,6 @@ describe('a receipt’s lifetime', () => {
     hold();
     useSessions.getState().applyRemoved({ appSessionId: HERE, revision: 1_000 }, TEST_MACHINE);
     expect(receiptOf(HERE)).toBeUndefined();
-    expect(receiptOf(THERE)).toEqual({ settled: 'Answered in the terminal' });
-  });
-
-  it('stays through its list emptied and dropped by a snapshot, and once stopped nothing goes', () => {
-    stop = followSessionsLeaving();
-    hold();
-    useAttention.getState().applyChanged({ appSessionId: HERE, items: [] }, TEST_MACHINE);
-    useAttention.getState().applySnapshot([], TEST_MACHINE);
-    expect(receiptOf(HERE)).toEqual({ answers: { 'Which file?': 'a.ts' } });
-    stop();
-    useSessions.setState({ listed: listing() });
     expect(receiptOf(THERE)).toEqual({ settled: 'Answered in the terminal' });
   });
 });

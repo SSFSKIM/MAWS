@@ -1,9 +1,8 @@
 // UX wave U5a (M5; docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, Interfaces §H, decision 13, the
 // owner's answer "Under its own comment"): a message of several comments is one bubble, each comment's chip over its own
-// text and its own screenshot, in the order made; the images no comment claimed come after the comments, as a message's
-// attachments do. The bubble offers Copy, which gives each comment's lead and text, and no Edit.
-import { cleanup, fireEvent, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+// text and its own screenshot, in the order made. The pairing, Copy and no Edit are ../../model/several-comments.test.ts's.
+import { cleanup } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { commentsMessage, type MessageComment } from '@shared/anchor/message';
 import type { Anchor } from '@shared/anchor/anchor';
 import type { ContentBlock } from '@shared/graph/events';
@@ -39,41 +38,8 @@ function drawnInOrder(container: HTMLElement): string[] {
 }
 
 describe('the bubble of several comments', () => {
-  it('draws each comment’s chip over its own text, in the order made, with none of the framing', () => {
-    const { container } = renderRow(rowWith(commentsMessage(comments([false, false]), 'main')));
-    expect(drawnInOrder(container)).toEqual(['chip:Save button', 'text:Make this the primary action.', 'chip:Page title', 'text:Shorter, please.']);
-    const text = container.querySelector('[data-user-content]')!.textContent!;
-    expect(text).not.toContain('maws_anchor');
-    expect(text).not.toContain('Comment on');
-    expect(text).not.toContain('in the order made');
-  });
-
   it('draws each screenshot under its own comment', () => {
     const { container } = renderRow(rowWith([image(`${PNG.slice(0, -4)}AAAA`), image(PNG), { type: 'text', text: commentsMessage(comments([true, true]), 'thread') }]));
     expect(drawnInOrder(container)).toEqual(['chip:Save button', 'text:Make this the primary action.', 'image:AAAA', 'chip:Page title', 'text:Shorter, please.', `image:${PNG.slice(-4)}`]);
-  });
-
-  it('draws the images together after the comments when they cannot be paired', () => {
-    const fewer = renderRow(rowWith([image(PNG), { type: 'text', text: commentsMessage(comments([true, true]), 'main') }]));
-    expect(drawnInOrder(fewer.container)).toEqual(['chip:Save button', 'text:Make this the primary action.', 'chip:Page title', 'text:Shorter, please.', `image:${PNG.slice(-4)}`]);
-    cleanup();
-    const unannounced = renderRow(rowWith([image(PNG), { type: 'text', text: commentsMessage(comments([false, false]), 'main') }]));
-    expect(drawnInOrder(unannounced.container)).toEqual(['chip:Save button', 'text:Make this the primary action.', 'chip:Page title', 'text:Shorter, please.', `image:${PNG.slice(-4)}`]);
-  });
-
-  it('offers Copy, which gives each comment’s lead and text, and no Edit', () => {
-    const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    renderRow(rowWith(commentsMessage(comments([true, false]), 'main')));
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
-    expect(writeText).toHaveBeenCalledWith(
-      'Comment on "Save button" (element form > button.save on https://example.com/signup):\nMake this the primary action.\n\nComment on "Page title" (element main > h1 on https://example.com/signup):\nShorter, please.',
-    );
-  });
-
-  it('a message of one comment still offers Edit (today’s row)', () => {
-    renderRow(rowWith(commentsMessage([comments([false, false])[0]!], 'main')));
-    expect(screen.getByRole('button', { name: 'Edit' })).toBeDefined();
   });
 });

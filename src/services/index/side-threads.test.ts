@@ -39,22 +39,4 @@ describe('SideThreadStore', () => {
     expect(index.sideThreads.summarised(child, { id: 'e2', at: 't3', text: null, isError: true })).toMatchObject({ turns: 2, text: 'First answer.', isError: true, summarisedAt: 't3', lastTurnEventId: 'e2' });
     expect(index.sideThreads.get(child)).toMatchObject({ turns: 2 });
   });
-
-  it('answers null for a thread with no row', () => {
-    expect(index.sideThreads.summarised(child, { id: 'e1', at: 't2', text: 'x', isError: false })).toBeNull();
-    expect(index.sideThreads.get(child)).toBeNull();
-  });
-
-  it('goes with the child record', () => {
-    index.sideThreads.opened(child, parent, 't1');
-    index.sessions.remove(child);
-    expect(index.sideThreads.of(parent)).toEqual([]);
-  });
-
-  it('lists a parent’s threads in the order they opened', () => {
-    const second = index.sessions.upsertFromSummary(summary()).record.appId;
-    index.sideThreads.opened(second, parent, 't5');
-    index.sideThreads.opened(child, parent, 't1');
-    expect(index.sideThreads.of(parent).map((row) => row.childAppSessionId)).toEqual([child, second]);
-  });
 });

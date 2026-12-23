@@ -1,4 +1,4 @@
-// Zod schemas for X3 rows, used only by the snapshot suite to validate every derived row (C6 execution document,
+// Zod schemas for X3 rows, used only by tests to validate derived rows (C6 execution document,
 // "Interfaces and Dependencies": X3 is TypeScript types because rows never cross a process). Kept beside rows.ts
 // rather than inside it so the types file stays the readable contract.
 import * as z from 'zod';

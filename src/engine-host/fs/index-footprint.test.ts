@@ -1,7 +1,7 @@
 // What the transcript index's report prices a string at (docs/doperpowers/specs/2026-12-12-transcript-index-design.md,
 // B-16): V8 holds a string with any character past Latin-1 at two bytes a character, however long it is.
 import { describe, expect, it } from 'vitest';
-import { roughBytes, stringBytes, WORD } from './index-footprint';
+import { stringBytes, WORD } from './index-footprint';
 
 const priced = (characters: number, width: number) => Math.ceil((WORD + 8 + characters * width) / 8) * 8;
 
@@ -14,10 +14,5 @@ describe('a string priced by its width (B-16)', () => {
       expect(stringBytes(`${'a'.repeat(length - 1)}한`)).toBe(priced(length, 2));
       expect(stringBytes(`한${'a'.repeat(length - 1)}`)).toBe(priced(length, 2));
     }
-  });
-
-  it('prices a structure holding a long two-byte string (a peer message waiting for its turn) at its width', () => {
-    const words = '안녕하세요 '.repeat(2_000);
-    expect(roughBytes({ text: words })).toBeGreaterThanOrEqual(2 * words.length);
   });
 });

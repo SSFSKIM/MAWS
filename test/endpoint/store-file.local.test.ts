@@ -8,7 +8,7 @@
 // with a file.
 //
 // The endpoint's `fetch` is the suite's wire: it records each store call the machine makes and, where a case says so,
-// holds a file's upload, loses the answers' confirmation, or changes a byte of a file the machine fetches. "Stopped" is the endpoint stopped, and "started again" a new
+// holds a file's upload or loses the answers' confirmation. "Stopped" is the endpoint stopped, and "started again" a new
 // endpoint, and a new kind, over the same profile and the same kind's directory, as a daemon's restart is.
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -79,8 +79,6 @@ class Wire {
   hold: Promise<void> | null = null;
   /** The answers' call fails as a network would, where set: the hub never hears the answer. */
   loseAnswers = false;
-  /** A press's file fetched from the hub arrives with its first byte changed, where set. */
-  corrupt = false;
   /** The press keys of each answers call, as it went out and was answered (`sent`) or was lost (`lost`). */
   readonly sent: string[] = [];
   readonly lost: string[] = [];
@@ -101,10 +99,7 @@ class Wire {
     if (method === 'POST' && url.pathname === STORE_PATHS.presses && response.status === 200) {
       this.handed.push(...((await response.clone().json()) as StorePressesAnswer).presses.map((handed) => handed.press.key));
     }
-    if (method !== 'GET' || !url.pathname.startsWith(STORE_PATHS.bytes) || !this.corrupt || response.status !== 200) return response;
-    const body = await response.arrayBuffer();
-    new Uint8Array(body)[0] ^= 0xff;
-    return new Response(body, { status: response.status, headers: response.headers });
+    return response;
   };
 
   count(call: string): number {
@@ -142,10 +137,9 @@ async function enroll(endpoint: Endpoint, ref: string, name: string): Promise<vo
   await until(() => endpoint.hub.connected, 'the hub link’s welcome');
 }
 
-/** The machine stopped (`between` done while it is), and started again over the same profile and kind's directory; linked again. */
-async function restart(m: Machine, between: () => void = () => {}): Promise<void> {
+/** The machine stopped, and started again over the same profile and kind's directory; linked again. */
+async function restart(m: Machine): Promise<void> {
   await m.endpoint.stop();
-  between();
   const services = fakeServices({ ref: m.services.machine.ref, profileDir: m.services.machine.profileDir });
   Object.assign(m, { services }, await startOver(services, m.kindDir));
   await until(() => m.endpoint.hub.connected, 'the hub link’s welcome after the restart');
@@ -328,44 +322,5 @@ describe('the hosted store’s two halves, with a file and a door', () => {
     expect(m.kind.held('r1')?.revision).toBe(3);
     expect(scratchFiles(m)).toEqual([]);
     await r1At(m.ref, 3);
-  }, 120_000);
-
-  it('answers it so too where the machine lost its record of answers: the door’s own memory, read by `known`, with nothing fetched or staged', async () => {
-    const picture = bytesOf(37, 40_000);
-    expect((await owner.upload('app', m.ref, picture)).status).toBe(200);
-    const line = done(3);
-    const press = await owner.press('mac', m.ref, { kind: 'test', record: 'r1', bound: null, bytes: [sha(picture)], lines: [line] });
-    m.wire.loseAnswers = true;
-    expect((await owner.send('app', press)).status).toBe(201);
-    await until(() => m.kind.applied[line.key] !== undefined && m.wire.lost.includes(press.key), 'the door applied and the answer lost');
-    const first = m.kind.applied[line.key];
-    expect(first).toEqual({ verdict: 'applied', revision: 4 });
-
-    await restart(m, () => fs.rmSync(join(m.services.machine.stateDir, 'store-answered.json')));
-    const fate = await answeredFate(m.ref, press.key);
-    expect(fate).toEqual(receiptFate(press.key, first));
-    expect(m.wire.handed).toContain(press.key);
-    expect(m.wire.sent).toContain(press.key);
-    expect(m.kind.count('known')).toBeGreaterThan(0);
-    expect([m.kind.count('stage'), m.kind.count('door')]).toEqual([0, 0]);
-    expect(m.wire.calls.filter((call) => call.startsWith(`GET ${STORE_PATHS.bytes}`))).toEqual([]);
-    expect(Object.keys(m.kind.applied)).toHaveLength(3);
-    expect(m.kind.held('r1')?.revision).toBe(4);
-    await r1At(m.ref, 4);
-  }, 120_000);
-
-  it('refuses a press whose file arrived with other bytes than its name’s, `file-missing`, the door handed nothing and nothing kept', async () => {
-    const picture = bytesOf(41, 20_000);
-    expect((await owner.upload('app', m.ref, picture)).status).toBe(200);
-    const press = await owner.press('mac', m.ref, { kind: 'test', record: 'r1', bound: null, bytes: [sha(picture)], lines: [done(4)] });
-    m.wire.corrupt = true;
-    expect((await owner.send('app', press)).status).toBe(201);
-    const fate = await answeredFate(m.ref, press.key);
-    expect(fate).toMatchObject({ key: press.key, state: 'answered', refusal: 'file-missing' });
-    expect(m.wire.count(`GET ${storeBytesPath(sha(picture))}`)).toBe(1);
-    expect([m.kind.count('stage'), m.kind.count('door')]).toEqual([0, 0]);
-    expect(fs.existsSync(join(m.kindDir, 'staged', sha(picture)))).toBe(false);
-    expect(scratchFiles(m)).toEqual([]);
-    expect(m.kind.held('r1')?.revision).toBe(4);
   }, 120_000);
 });

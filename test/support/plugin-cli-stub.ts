@@ -54,7 +54,7 @@ export interface StubState {
   fail: Partial<Record<string, StubFailure>>;
 }
 
-export interface StubRun {
+interface StubRun {
   stdout: string;
   stderr: string;
   code: number;
@@ -74,8 +74,6 @@ const stub = createRequire(__filename)('./plugin-cli-script.js') as {
   materialise(state: StubState, ctx: StubCtx, env: Record<string, string | undefined>): void; // P2-B
 };
 
-// One CLI run over a state, without a process (the unit tests' entry).
-export const runPluginCli = (argv: string[], state: StubState, ctx: StubCtx): StubRun => stub.run(argv, state, ctx);
 // P2-B: what the process half writes after a run, for the unit tests (inside `env.CLAUDE_CONFIG_DIR` only)
 export const materialisePluginCli = (state: StubState, ctx: StubCtx, env: Record<string, string | undefined>): void => stub.materialise(state, ctx, env);
 

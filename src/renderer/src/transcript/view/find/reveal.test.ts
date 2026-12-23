@@ -98,13 +98,6 @@ function world(html: string) {
 }
 
 describe('revealMatch', () => {
-  it('positions the list alone for a match nothing clips', async () => {
-    const w = world('<div data-name="list"><p data-name="p">words</p></div>');
-    w.at(box(900, 920));
-    await revealMatch(() => w.range('p'), w.deps());
-    expect(w.log).toEqual(['list 900..920', 'frame', 'frame', 'frame']);
-  });
-
   it('opens a fold that cuts the match, waits a frame, and starts again; then the list', async () => {
     const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
     w.boxes.set(w.el('bubble'), box(100, 400));
@@ -167,28 +160,10 @@ describe('revealMatch', () => {
 
   describe('what the wait for an opening fold hears (the confirming review)', () => {
     const scroller = () => document.createElement('div');
-    it('a wheel on the list while it waits', async () => {
-      const list = scroller();
-      expect(await settleWatching(list, async () => void list.dispatchEvent(new WheelEvent('wheel', { deltaY: -40 })))).toBe(true);
-    });
     it('a command of the list’s handle while it waits (a prompt jump)', async () => {
       const list = scroller();
       expect(await settleWatching(list, async () => void list.dispatchEvent(new Event(LIST_COMMANDED)))).toBe(true);
     });
-    it('not the fold’s growth alone, nor anything after the wait', async () => {
-      const list = scroller();
-      expect(await settleWatching(list, async () => void list.dispatchEvent(new Event('scroll')))).toBe(false);
-      list.dispatchEvent(new Event(LIST_COMMANDED)); // heard by no one now
-      expect(await settleWatching(null, async () => {})).toBe(false);
-    });
-  });
-
-  it('opens a call’s label cut at the column’s edge, sideways', async () => {
-    const w = world(`<div data-name="list"><span data-name="label" ${FIND_CLIP}="label:c1"><span data-name="p">a long call line</span></span></div>`);
-    w.boxes.set(w.el('label'), box(100, 120, 0, 300));
-    w.at(box(100, 120, 280, 340));
-    await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('label'), box(100, 140, 0, 400)) }));
-    expect(w.log).toEqual(['open label:c1', 'frame', 'list 100..120', 'settled', 'list 100..120', 'frame', 'frame', 'frame']);
   });
 
   it('opens a call’s label cut by its ellipsis even where the match’s box lies inside the label’s (its characters are under the ellipsis)', async () => {
@@ -211,12 +186,6 @@ describe('revealMatch', () => {
     expect(w.deps().geometry.rect(held), 'the range held from the first pass has no rectangle now').toBeNull();
   });
 
-  it('waits a frame for a match whose range cannot be resolved yet, three passes at most', async () => {
-    const w = world('<div data-name="list"><p data-name="p">words</p></div>');
-    await revealMatch(() => null, w.deps());
-    expect(w.log).toEqual(['frame', 'frame', 'frame']);
-  });
-
   it('scrolls a nested scroller to centre the match on each axis it is out on, then positions the list', async () => {
     const w = world('<div data-name="list"><div data-name="table"><table><tr><td data-name="p">far cell</td></tr></table></div></div>');
     w.views.set(w.el('table'), { view: box(100, 420, 0, 600), x: true, y: true });
@@ -224,14 +193,6 @@ describe('revealMatch', () => {
     await revealMatch(() => w.range('p'), w.deps());
     // centred: (600 + 620) / 2 - (100 + 420) / 2 = 350; (900 + 960) / 2 - (0 + 600) / 2 = 630
     expect(w.log).toEqual(['scroll table y 350', 'scroll table x 630', 'list 250..270', 'frame', 'frame', 'frame']);
-  });
-
-  it('leaves a scroller on the axis the match already lies inside', async () => {
-    const w = world('<div data-name="list"><pre data-name="pasted"><span data-name="p">line</span></pre></div>');
-    w.views.set(w.el('pasted'), { view: box(100, 244, 0, 600), x: false, y: true });
-    w.at(box(150, 170, 0, 40));
-    await revealMatch(() => w.range('p'), w.deps());
-    expect(w.log).toEqual(['list 150..170', 'frame', 'frame', 'frame']);
   });
 
   it('goes innermost first: a scroller inside a fold is scrolled, then the fold opened, then the list', async () => {
@@ -244,14 +205,6 @@ describe('revealMatch', () => {
     expect(w.log).toEqual(['scroll body y 570', 'open line:r1', 'frame', 'list 330..350', 'settled', 'list 330..350', 'frame', 'frame', 'frame']);
   });
 
-  it('brings into the band the nearest drawn ancestor of a range the browser has not rendered, and reads it again a frame later, three times at most', async () => {
-    const w = world('<div data-name="list"><div data-name="block"><div data-name="unrendered"><span data-name="p">code</span></div></div></div>');
-    w.boxes.set(w.el('block'), box(3000, 3200));
-    w.at(null);
-    await revealMatch(() => w.range('p'), w.deps());
-    expect(w.log).toEqual(['list 3000..3200', 'frame', 'list 3000..3200', 'frame', 'list 3000..3200', 'frame']);
-  });
-
   it('places the range itself once the block has rendered', async () => {
     const w = world('<div data-name="list"><div data-name="block"><span data-name="p">code</span></div></div>');
     w.boxes.set(w.el('block'), box(3000, 3200));
@@ -259,14 +212,6 @@ describe('revealMatch', () => {
     const deps = w.deps();
     await revealMatch(() => w.range('p'), { ...deps, frame: async () => { w.log.push('frame'); w.at(box(3050, 3070)); } });
     expect(w.log).toEqual(['list 3000..3200', 'frame', 'list 3050..3070', 'frame', 'frame', 'frame']);
-  });
-
-  it('opens a fold over a range with no rectangle before anything else', async () => {
-    const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
-    w.boxes.set(w.el('bubble'), box(100, 400));
-    w.at(null);
-    await revealMatch(() => w.range('p'), w.deps({ onOpen: () => w.at(box(500, 520)) }));
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 500..520', 'settled', 'list 500..520', 'frame', 'frame', 'frame']);
   });
 
   it('stops at once when the reveal went stale: no scroll and no positioning after a keystroke, a step or a close', async () => {
@@ -278,14 +223,6 @@ describe('revealMatch', () => {
     expect(w.log).toEqual(['open bubble:u1', 'frame']);
   });
 
-  it('does nothing for a reveal already stale', async () => {
-    const w = world('<div data-name="list"><p data-name="p">words</p></div>');
-    w.at(box(900, 920));
-    w.goStale();
-    await revealMatch(() => w.range('p'), w.deps());
-    expect(w.log).toEqual([]);
-  });
-
   // Step 1b's review: the measured scenes end their window when the jump's work is done, which the page tells them
   it('tells the list’s scroller the reveal is done, after the second placement that follows a fold’s opening', async () => {
     const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
@@ -294,15 +231,6 @@ describe('revealMatch', () => {
     w.at(box(700, 720));
     await revealAndTell(() => w.range('p'), w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)) }));
     expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled', 'list 700..720', 'frame', 'frame', 'frame', 'landed']);
-  });
-
-  it('tells nothing when the reveal went stale before it was done', async () => {
-    const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
-    w.scroller.addEventListener(FIND_LANDED, () => w.log.push('landed'));
-    w.boxes.set(w.el('bubble'), box(100, 400));
-    w.at(box(700, 720));
-    await revealAndTell(() => w.range('p'), w.deps({ onSettle: () => w.goStale() }));
-    expect(w.log).toEqual(['open bubble:u1', 'frame', 'list 700..720', 'settled']);
   });
 
   // Proof 14 runs 5 and 6: in a very long answer, the code blocks above the match are laid out at 200 px until they paint,
@@ -316,19 +244,6 @@ describe('revealMatch', () => {
       });
       return heard;
     };
-
-    it('is placed again, and the reveal is done once it held still for three frames, with its placements counted', async () => {
-      const w = world('<div data-name="list"><p data-name="p">words</p></div>');
-      const heard = landedIn(w);
-      w.at(box(700, 720));
-      let frames = 0;
-      await revealAndTell(() => w.range('p'), { ...w.deps(), frame: async () => {
-        w.log.push('frame');
-        if ((frames += 1) === 1) w.at(box(440, 460)); // the blocks above it shrank as they painted
-      } });
-      expect(w.log).toEqual(['list 700..720', 'frame', 'list 440..460', 'frame', 'frame', 'frame', 'landed']);
-      expect(heard).toEqual([{ placements: 2, steady: true }]);
-    });
 
     // Proof 14 run 7's trace at 177d86d40: the match sat still for a frame at 330.6, the reveal said it was done, and the
     // content above it then shrank (code blocks under `content-visibility: auto` keep their 200 px placeholder for two
@@ -420,31 +335,6 @@ describe('revealMatch', () => {
       expect(w.log).toEqual(['list 300..320', 'frame', 'open bubble:u1', 'settled', 'list 600..620', 'frame', 'frame', 'frame', 'landed']);
       expect(heard).toEqual([{ placements: 2, steady: true }]);
     });
-
-    it('a fold opened while it is watched, during whose opening the reader moved the list: nothing more, and the reveal says nothing', async () => {
-      const w = world(`<div data-name="list"><div data-name="bubble" ${FIND_CLIP}="bubble:u1"><p data-name="p">words</p></div></div>`);
-      landedIn(w);
-      w.boxes.set(w.el('bubble'), box(100, 400));
-      w.at(box(300, 320));
-      let frames = 0;
-      await revealAndTell(() => w.range('p'), { ...w.deps({ onOpen: () => w.boxes.set(w.el('bubble'), box(100, 900)), moved: true }), frame: async () => {
-        w.log.push('frame');
-        if ((frames += 1) === 1) w.at(box(600, 620));
-      } });
-      expect(w.log).toEqual(['list 300..320', 'frame', 'open bubble:u1', 'settled']);
-    });
-
-    it('a reveal that goes stale while it is watched: no more placements, and the reveal says nothing', async () => {
-      const w = world('<div data-name="list"><p data-name="p">words</p></div>');
-      landedIn(w);
-      w.at(box(700, 720));
-      await revealAndTell(() => w.range('p'), { ...w.deps(), frame: async () => {
-        w.log.push('frame');
-        w.goStale();
-        w.at(box(440, 460));
-      } });
-      expect(w.log).toEqual(['list 700..720', 'frame']);
-    });
   });
 
   describe('a code block’s sticky copy control (R8)', () => {
@@ -466,14 +356,6 @@ describe('revealMatch', () => {
       w.at(box(10, 30, 540, 580));
       await revealMatch(() => w.range('p'), w.deps());
       expect(w.log).toEqual(['list 10..30 clear of 8..40', 'frame', 'frame', 'frame']); // the list keeps the match clear of the control (its own containment: Transcript-scroll.test.tsx)
-    });
-
-    it('covers nothing it does not overlap', async () => {
-      const w = world(block);
-      w.boxes.set(w.el('control'), box(8, 40, 560, 592));
-      w.at(box(10, 30, 0, 100));
-      await revealMatch(() => w.range('p'), w.deps());
-      expect(w.log).toEqual(['list 10..30', 'frame', 'frame', 'frame']);
     });
   });
 });

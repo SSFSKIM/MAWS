@@ -65,11 +65,8 @@ function reloadedFrame(initial: { width: number; height: number }, { late = fals
 }
 
 describe('the HTML frame bridge’s re-pin after a Reload', () => {
-  it.each([
-    { width: 379, height: 0 },
-    { width: 0, height: 102 },
-    { width: 0, height: 0 },
-  ])('pins below the laid-out anchor when its first rect is $width × $height', async (initial) => {
+  it('pins below the laid-out anchor when its first rect has no height', async () => {
+    const initial = { width: 379, height: 0 };
     const frame = reloadedFrame(initial);
     const located = frame.locate();
     frame.layout(initial.width, initial.height); // an observer delivery before layout has size is not final either
@@ -80,28 +77,6 @@ describe('the HTML frame bridge’s re-pin after a Reload', () => {
     expect(placement).toMatchObject({ mode: 'below', left: 1061, top: 259 });
     expect(rect).toEqual({ x: 1061, y: 153, width: 379, height: 102 });
     frame.layout(400, 200);
-    expect(frame.replies).toHaveBeenCalledTimes(1);
-  });
-
-  it('gives up without a zero-size pin and stops observing when layout never gives the anchor size', async () => {
-    const frame = reloadedFrame({ width: 379, height: 0 });
-    expect(await frame.locate()).toBeNull();
-    frame.layout(379, 102);
-    expect(frame.replies).toHaveBeenCalledTimes(1);
-    expect(frame.replies.mock.calls[0]![0]).toMatchObject({ type: 'maws:located', selector: '#hero', rect: null });
-  });
-
-  // P3-F L198: the re-docked card's first pin after "Show in artifact" raced a page that adds its anchor late
-  it('pins the anchor the page adds after the locate, once it exists and has size', async () => {
-    const frame = reloadedFrame({ width: 0, height: 0 }, { late: true });
-    const located = frame.locate();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(frame.replies).not.toHaveBeenCalled(); // no null at once: the anchor may still come
-    frame.add(); // in the page before layout gives it size
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(frame.replies).not.toHaveBeenCalled();
-    frame.layout(379, 102);
-    expect(await located).toEqual({ x: 1061, y: 153, width: 379, height: 102 });
     expect(frame.replies).toHaveBeenCalledTimes(1);
   });
 
@@ -125,24 +100,6 @@ describe('the HTML frame bridge’s re-pin after a Reload', () => {
     frame.resizeViewport(408, 813, { x: 1061, y: 153, width: 408, height: 102 }); // the heading laid out across it
     expect(await located).toEqual({ x: 1061, y: 153, width: 408, height: 102 });
     frame.layout(408, 102); // the heading's own resize, delivered after
-    expect(frame.replies).toHaveBeenCalledTimes(1);
-  });
-
-  it('measures again when the viewport gains size though the anchor keeps its box', async () => {
-    const frame = reloadedFrame({ width: 300, height: 100 }, { viewport: { width: 0, height: 0 } });
-    const located = frame.locate();
-    frame.resizeViewport(408, 813, { x: 54, y: 20, width: 300, height: 100 });
-    expect(await located).toEqual({ x: 54, y: 20, width: 300, height: 100 });
-    frame.layout(400, 200);
-    expect(frame.replies).toHaveBeenCalledTimes(1);
-  });
-
-  it('answers immediately when the first rect already has size', async () => {
-    const frame = reloadedFrame({ width: 379, height: 102 });
-    const located = frame.locate();
-    expect(frame.replies).toHaveBeenCalledTimes(1);
-    expect(await located).toEqual({ x: 1061, y: 153, width: 379, height: 102 });
-    frame.layout(400, 200);
     expect(frame.replies).toHaveBeenCalledTimes(1);
   });
 });

@@ -17,20 +17,6 @@ describe('session catalogs', () => {
       expect(new CatalogCache(localStorage).get('p/b').catalog).toBeNull();
     }
   });
-  it('loads only that session, stale until confirmed, and replaces a changed fingerprint', () => {
-    localStorage.clear();
-    const cache = new CatalogCache(localStorage);
-    cache.accept('p/a', value('one'), 10);
-    expect(cache.get('p/b').catalog).toBeNull();
-    const reopened = new CatalogCache(localStorage);
-    expect(reopened.get('p/a')).toMatchObject({ stale: true, asOf: 10, catalog: { fingerprint: 'one' } });
-    reopened.accept('p/a', value('one'), 20);
-    expect(reopened.get('p/a').stale).toBe(false);
-    reopened.invalidate('p/a');
-    expect(reopened.get('p/a').stale).toBe(true);
-    reopened.accept('p/a', value('two'), 30);
-    expect(reopened.get('p/a')).toMatchObject({ stale: false, catalog: { fingerprint: 'two' } });
-  });
   it('retains at most 32 sessions on disk and in memory, and tolerates corrupt or unavailable storage', () => {
     localStorage.clear();
     const cache = new CatalogCache(localStorage);

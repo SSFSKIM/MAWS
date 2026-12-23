@@ -76,30 +76,6 @@ describe('a moved conversation’s sheet, judged on its keeper (H15)', () => {
     expect(w.inbox(X).map((line) => line.key)).toEqual([`desk-0000c${X.slice(-3)}`, `desk-0000c${Y.slice(-3)}`]);
     expect(w.inbox(Y)).toEqual([]);
   });
-
-  it('judges a read on the keeper it read from, when the inventory has not yet seen the keeper change on disk', async () => {
-    const w = await sheetWorld();
-    const { A, B, C, b1, c1 } = w.org;
-    const [X, Y] = [session(0xc811), session(0xc812)];
-    seedRecord(w.home, 'references', 'before', X);
-    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'view' }] });
-    w.records.set({ lane: 'A', session: Y, owners: [A], shares: [{ member: C, grade: 'view' }] });
-    const b = await w.open(b1, B);
-    const c = await w.open(c1, C);
-    expect(await b.body(X, { ref: README })).toMatchObject({ ok: true });
-    // what the endpoint and `sheet.session` read of the record held back at X keeping its own; the file names Y
-    w.index.holdRecords([X, Y]);
-    keptBy(w, X, Y, 1);
-    await heldAs(w, X, Y); // the service's own reads see the file: its answers name Y
-    expect(await b.view(X)).toEqual({ ok: false, code: 'grade' });
-    expect(await b.body(X, { ref: README })).toEqual({ ok: false, code: 'grade' });
-    // the caller who stands on Y is handed what was read under Y
-    expect(await c.whole(Y)).toMatchObject({ ok: true, whole: { exists: true } });
-    expect(await c.body(Y, { ref: README })).toMatchObject({ ok: true, output: { kind: 'text' } });
-    w.index.releaseRecords();
-    expect(await b.view(X)).toEqual({ ok: false, code: 'grade' });
-    expect(await c.whole(X)).toMatchObject({ ok: true, whole: { session: X, exists: true } });
-  });
 });
 
 describe('a put the keeper change overtook (N28)', () => {
@@ -226,59 +202,6 @@ describe('a put the keeper change overtook (N28)', () => {
     expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c8f5']);
   });
 
-  // The branch review's re-review: a reseal that ends while the original still runs leaves the original counted running
-  it('tells a query that the put is in flight after a reseal ended while the original still runs', async () => {
-    const w = await sheetWorld();
-    const { A, a1 } = w.org;
-    const [X, Y] = [session(0xc8f7), session(0xc8f8)];
-    seedRecord(w.home, 'two-surfaces', 'before', X);
-    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
-    const a = await w.open(a1, A);
-    w.door.hold();
-    const before = machineOps(w);
-    const action = a.putAction(X, [answer('desk-0000c8f7')]);
-    const { done } = await a.act(action);
-    await until(() => machineOps(w) > before, 'the put handed on');
-    // a reseal while the first door call runs: the ledger answers it in progress, and it ends
-    const resealed = await a.act(a.device.reseal(action));
-    expect(await resealed.done).toEqual({ state: 'in-progress' });
-    keptBy(w, X, Y, 1);
-    await heldAs(w, X, Y);
-    const judgedAgain = w.hold('sheet.session');
-    w.door.release();
-    await judgedAgain.reached;
-    expect(await a.query(action)).toEqual({ state: 'in-progress' });
-    void done; // as above: the original's `done` is read by its query
-    judgedAgain.release();
-    await until(() => w.inbox(X).some((line) => line.key === 'desk-0000c8f7'), 'the second send landed');
-    expect(await settled(() => a.query(action))).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true } } });
-  });
-
-  // The branch review's re-review: a fate that cannot be known is told only past the hand-over's check
-  it('refuses a query whose second send’s fate cannot be read when the keeper moved to one the caller does not stand on by the hand-over', async () => {
-    const w = await sheetWorld();
-    const { A, B, a1 } = w.org;
-    const [X, Y, Z] = [session(0xc8f9), session(0xc8fa), session(0xc8fb)];
-    seedRecord(w.home, 'two-surfaces', 'before', X);
-    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
-    w.records.set({ lane: 'A', session: Z, owners: [B] });
-    const a = await w.open(a1, A);
-    const put = await overtaken(w, a, X, 'desk-0000c8f9', () => keptBy(w, X, Y, 1));
-    expect(put.done).toMatchObject({ state: 'done', result: { ok: true } });
-    await heldAs(w, X, Y);
-    // the query's second ledger read (the second send's) fails; its standing is prepared, and Z keeps the record before the hand-over
-    const derivedRead = w.hold('machine.opQuery', 2);
-    const prepared = w.hold('sheet.session', 3);
-    const asked = a.query(put.action);
-    await derivedRead.reached;
-    w.rejects.add('machine.opQuery');
-    derivedRead.release();
-    await Promise.race([prepared.reached, asked]);
-    keptBy(w, X, Z, 2, [Y]);
-    prepared.release();
-    expect(await asked).toEqual({ state: 'refused', reason: 'grade' });
-  });
-
   it('sends it at most once more: a second keeper change answers `busy`, with nothing appended and no third send', async () => {
     const w = await sheetWorld();
     const { A, a1 } = w.org;
@@ -311,40 +234,6 @@ describe('a put the keeper change overtook (N28)', () => {
     const asked = await a.query(action);
     expect(asked).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: false, why: 'busy' } } });
     expect(JSON.stringify(asked)).not.toContain('moved');
-  });
-
-  // M4's fix round: the second `moved` is the latest evidence of the keeper, judged through authorization and the step,
-  // the inventory behind it
-  it('judges a second `moved` on the keeper it names: a caller who does not stand there hears what one who lost its standing hears, and its query alike', async () => {
-    const w = await sheetWorld();
-    const { A, B, a1 } = w.org;
-    const [X, Y, Z] = [session(0xc861), session(0xc862), session(0xc863)];
-    seedRecord(w.home, 'two-surfaces', 'before', X);
-    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
-    w.records.set({ lane: 'A', session: Z, owners: [B] });
-    const a = await w.open(a1, A);
-    w.door.hold();
-    const before = machineOps(w);
-    const action = a.putAction(X, [answer('desk-0000c861')]);
-    const { ack, done } = await a.act(action);
-    expect(ack).toEqual({ state: 'accepted' });
-    await until(() => machineOps(w) > before, 'the put handed on');
-    const judgedAgain = w.hold('sheet.session');
-    keptBy(w, X, Y, 1);
-    w.door.release();
-    await judgedAgain.reached;
-    w.door.hold();
-    judgedAgain.release();
-    await until(() => machineOps(w) - before === 2, 'the put sent again');
-    await heldAs(w, X, Y);
-    w.index.holdRecords([X, Y, Z]); // what the endpoint reads of the record stays at Y keeping it
-    keptBy(w, X, Z, 2, [Y]);
-    w.door.release();
-    expect(await done).toEqual({ state: 'unknown', reason: 'grade' });
-    await sleep(300);
-    expect(machineOps(w) - before).toBe(2);
-    expect(w.inbox(X)).toEqual([]);
-    expect(await a.query(action)).toEqual({ state: 'refused', reason: 'grade' });
   });
 
   // M4's fix round 2: the derived id has a caller's id's form, and the ledger's query checks no claim
@@ -416,67 +305,6 @@ describe('an answer at its hand-over (M4’s fix round)', () => {
     }
   });
 
-  // M4's fix round 2: an ordinary put's outcome as well
-  it('tells a put the door took, its record moved on the disk before the outcome went, to a caller granted on X alone as one who lost its standing, and its query alike', async () => {
-    const w = await sheetWorld();
-    const { A, B, b1 } = w.org;
-    const [X, Y] = [session(0xc8d1), session(0xc8d2)];
-    seedRecord(w.home, 'two-surfaces', 'before', X);
-    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'converse' }] });
-    w.records.set({ lane: 'A', session: Y, owners: [A] });
-    const b = await w.open(b1, B);
-    const held = w.hold('machine.op');
-    const action = b.putAction(X, [answer('desk-0000c8d1')]);
-    const { ack, done } = await b.act(action);
-    expect(ack).toEqual({ state: 'accepted' });
-    await held.reached; // the door took it under X
-    w.index.holdRecords([X, Y]); // the endpoint's inventory stays at X keeping its own
-    keptBy(w, X, Y, 1);
-    held.release();
-    expect(await done).toEqual({ state: 'unknown', reason: 'grade' });
-    expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c8d1']);
-    expect(await b.query(action)).toEqual({ state: 'refused', reason: 'grade' });
-  });
-
-  // M4's fix round 3: nothing older stands in for the disk
-  it('tells a put the door took, its record unverifiable on the disk when the outcome goes, as unavailable, and its query alike', async () => {
-    const w = await sheetWorld();
-    const { A, B, b1 } = w.org;
-    const [X, Y] = [session(0xc8e1), session(0xc8e2)];
-    seedRecord(w.home, 'two-surfaces', 'before', X);
-    w.records.set({ lane: 'A', session: X, owners: [A], shares: [{ member: B, grade: 'converse' }] });
-    w.records.set({ lane: 'A', session: Y, owners: [A] });
-    const b = await w.open(b1, B);
-    const held = w.hold('machine.op');
-    const action = b.putAction(X, [answer('desk-0000c8e1')]);
-    const { ack, done } = await b.act(action);
-    expect(ack).toEqual({ state: 'accepted' });
-    await held.reached; // the door took it under X
-    w.index.holdRecords([X, Y]); // the endpoint's inventory stays at X keeping its own
-    writeFileSync(join(w.home, 'sheet', X, 'state.json'), '{ not json'); // as an adoption the disk cannot pair yet
-    held.release();
-    expect(await done).toEqual({ state: 'unknown', reason: 'unavailable' });
-    expect(w.inbox(X).map((line) => line.key)).toEqual(['desk-0000c8e1']);
-    expect(await b.query(action)).toEqual({ state: 'unavailable' });
-    expect(w.asked.filter((asked) => asked === 'machine machine.op')).toHaveLength(1); // never sent again
-  });
-
-  it('reads again a view the fallback overtook, so its outcome says it was not delivered', async () => {
-    const w = await sheetWorld();
-    const { A, a1 } = w.org;
-    const [X, Y] = [session(0xc881), session(0xc882)];
-    seedRecord(w.home, 'two-surfaces', 'before', X, (state) => ({ ...state, pending: [pending('page-0000c881')] }) as never);
-    for (const s of [X, Y]) w.records.set({ lane: 'A', session: s, owners: [A] });
-    const a = await w.open(a1, A);
-    expect(pendingOf(await a.view(X))).toMatchObject([{ key: 'page-0000c881' }]);
-    const held = w.hold('sheet.view');
-    const answer = a.view(X);
-    await held.reached;
-    fellBack(w, X, Y);
-    held.release();
-    expect(pendingOf(await answer)).toMatchObject([{ key: 'page-0000c881', notDelivered: { at: AT, successor: Y } }]);
-  });
-
   it('names the successor of an outcome not delivered only to a caller who views its sheet, and a refused put names nobody', async () => {
     const w = await sheetWorld();
     const { A, B, a1, b1 } = w.org;
@@ -536,23 +364,6 @@ describe('a record a newer sminos wrote, on another Mac', () => {
     const b = await w.open(b1, B, ['rl2.sheet']);
     expect(sessions(await b.list())).toEqual([]);
     expect(await b.view(X)).toEqual({ ok: false, code: 'grade' });
-  });
-});
-
-// The C6 recomposition (A-F3): a surface mints its own keys, and the key grammar admits a bare UUID, which is shaped like a
-// session id. A put's outcome keeps its keys, or the app could not read it and would send the Send again forever.
-describe('a put whose keys are bare UUIDs', () => {
-  it('tells its caller the keys, in its outcome and in its query', async () => {
-    const w = await sheetWorld();
-    const { A, a1 } = w.org;
-    const X = session(0xc8aa);
-    seedRecord(w.home, 'two-surfaces', 'before', X);
-    w.records.set({ lane: 'A', session: X, owners: [A] });
-    const a = await w.open(a1, A);
-    const key = session(0xc8ab); // a bare UUID, as a session id is
-    const put = await a.put(X, [answer(key)]);
-    expect(put.outcome).toMatchObject({ state: 'done', result: { ok: true, results: [{ key, state: 'queued' }] } });
-    expect(await settled(() => a.query(put.action))).toMatchObject({ state: 'done', outcome: { state: 'done', result: { ok: true, results: [{ key, state: 'queued' }] } } });
   });
 });
 

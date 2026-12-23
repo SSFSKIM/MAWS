@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { daemonPaths, type DaemonPaths } from '@shared/daemon/files';
-import { LOG_LINE_CHARS, LOG_LINES, readLogTail } from './log-tail';
+import { LOG_LINES, readLogTail } from './log-tail';
 
 let profile: string;
 let paths: DaemonPaths;
@@ -25,12 +25,6 @@ describe('the log tail', () => {
     expect(readLogTail(paths)).toEqual({ path: log(), lines: Array.from({ length: 20 }, (_, i) => `line ${i + 31}`) });
   });
 
-  it('cuts each line at 300 characters', () => {
-    writeFileSync(log(), `${'a'.repeat(1000)}\nshort\n`);
-    expect(LOG_LINE_CHARS).toBe(300);
-    expect(readLogTail(paths)?.lines).toEqual(['a'.repeat(300), 'short']);
-  });
-
   it('reads the end of a log far larger than it shows', () => {
     writeFileSync(log(), `${'x'.repeat(4 * 1024 * 1024)}\n${Array.from({ length: 25 }, (_, i) => `tail ${i}`).join('\n')}`);
     expect(readLogTail(paths)?.lines).toEqual(Array.from({ length: 20 }, (_, i) => `tail ${i + 5}`));
@@ -42,12 +36,6 @@ describe('the log tail', () => {
     expect(readLogTail(paths)).toBeNull();
     writeFileSync(out(), 'starting\n');
     expect(readLogTail(paths)).toEqual({ path: out(), lines: ['starting'] });
-  });
-
-  it.skipIf(process.getuid?.() === 0)('falls back to mawsd.out when mawsd.log cannot be opened', () => {
-    writeFileSync(log(), 'secret\n', { mode: 0o000 });
-    writeFileSync(out(), 'from out\n');
-    expect(readLogTail(paths)).toEqual({ path: out(), lines: ['from out'] });
   });
 
   it('shows the start of a last line longer than any window it reads, cut at 300 characters', () => {

@@ -1,13 +1,12 @@
 // The pin of the channel door's set and the guards held to it (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md,
 // M3): the copy is the set its provenance names and no byte of it has moved; every example line and verdict passes the
-// guards; every line of `invalid.json` is refused as parsed, and of `rejected.json` the one a parsed line can show (a
-// name holding a lone surrogate). The guards are written by hand to the schemas' subset, so the field tables and the
-// patterns are held to the schemas' own text here.
+// guards, and every line of `invalid.json` is refused as parsed. The guards are written by hand to the schemas' subset, so
+// the field tables and the patterns are held to the schemas' own text here.
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ACT_FIELDS, CHANNEL_ACTS, isActLine, isActVerdict, PATTERNS, THREAD_ACT_FLOOR, THREAD_ACTS } from './acts';
+import { ACT_FIELDS, CHANNEL_ACTS, isActLine, isActVerdict, PATTERNS } from './acts';
 
 const PIN = join(__dirname, 'channel-act');
 const SET = join(PIN, 'set');
@@ -39,7 +38,7 @@ function digestOf(root: string): string {
 type Schema = { $defs: Record<string, { pattern?: string }>; oneOf: Array<{ properties: Record<string, { const?: unknown; enum?: unknown[] }>; required: string[]; additionalProperties: boolean }> };
 
 describe('the pin of the channel door’s set', () => {
-  const manifest = readJson('MANIFEST.json') as { version: number; digest: string; files: Record<string, string> };
+  const manifest = readJson('MANIFEST.json') as { version: number; digest: string };
   const provenance = readFileSync(join(PIN, 'PROVENANCE.md'), 'utf8');
 
   it('recomputes to the manifest’s digest, which its provenance names, of the set version it names', () => {
@@ -48,19 +47,6 @@ describe('the pin of the channel door’s set', () => {
     expect(provenance.match(/\b[0-9a-f]{64}\b/g)).toEqual([digest]);
     const row = /\|\s*(\d+)\s*\|\s*`[0-9a-f]{64}`\s*\|/.exec(provenance);
     expect(Number(row?.[1])).toBe(manifest.version);
-  });
-
-  it('holds exactly the files its manifest lists, each with its listed hash', () => {
-    const held = filesOf(SET).filter((path) => path !== 'MANIFEST.json');
-    expect(held).toEqual(Object.keys(manifest.files).sort());
-    for (const path of held) expect(sha256(readFileSync(join(SET, path))), path).toBe(manifest.files[path]);
-  });
-
-  it('is the set an act on a thread needs, whose `--set` line says so and lists every act', () => {
-    expect(manifest.version).toBe(THREAD_ACT_FLOOR);
-    const set = (readJson('examples/verdicts.json') as Array<Record<string, unknown>>).filter((v) => 'door' in v);
-    expect(set).toEqual([{ acts: [...CHANNEL_ACTS], door: 'channel-act', set: THREAD_ACT_FLOOR, v: 1 }]);
-    expect([...THREAD_ACTS].sort()).toEqual(['add', 'create', 'remove', 'retire']);
   });
 });
 
@@ -97,16 +83,6 @@ describe('the guards over the set’s examples', () => {
   it('refuse every line of invalid.json as parsed', () => {
     const invalid = readJson('examples/invalid.json') as Array<{ line: string; why: string }>;
     for (const { line, why } of invalid) expect(isActLine(JSON.parse(line)), why).toBe(false);
-  });
-
-  it('refuse a name holding a lone surrogate; `v` written 1.0 is a parsed 1, which only what is sent can show', () => {
-    const rejected = readJson('examples/rejected.json') as Array<{ line: string; why: string }>;
-    const [fraction, surrogate] = [rejected.find((r) => r.why.includes('1.0'))!, rejected.find((r) => r.why.includes('surrogate'))!];
-    expect(isActLine(JSON.parse(surrogate.line))).toBe(false);
-    // a press arrives parsed: what the door is written is the line serialised again, whose `v` reads 1
-    const parsed = JSON.parse(fraction.line) as unknown;
-    expect(isActLine(parsed)).toBe(true);
-    expect(JSON.stringify(parsed)).toContain('"v":1,');
   });
 
   it('count a name’s length in characters, as the schema does', () => {

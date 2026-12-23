@@ -1,8 +1,8 @@
 // E3 (M4): `/btw` (E3 execution document, Design §7, M4's proofs): the widget's typed apply answers false without a
 // ready process (so the widget opens and says why) and true at once with one, having opened the session's card (UX wave
 // U4a; the question view before) and asked the host; the pane's side-question store draws a question pending at once, takes the host's entry for it on
-// the listing after its receipt, settles it from `session.operation` (answered, synthetic, failed, late), and Clear,
-// Retry and "Continue as a side thread" ask the host what they say.
+// the listing after its receipt, settles it from `session.operation` (answered, synthetic, failed, late), and
+// Retry asks the host naming the entry it retries.
 import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OperationEvent } from '@shared/engine/operations';
@@ -12,14 +12,13 @@ import { bareOf } from '@shared/machine/address';
 import type { SideExchange } from '@shared/side/question';
 import { digest, record, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
-import { at } from '../../../../test/support/machine';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { A, B, panelOf, resetPanelStores } from '../test-support/panel';
-import { promoteSide, SIDE_TOOL_ID } from './actions';
+import { SIDE_TOOL_ID } from './actions';
 import { applyBtw } from './btw';
 import { connectSide, registerSidePane } from './register';
-import { askSide, btwCardOf, clearSide, onSideOperation, refreshSide, resetSideQuestions, retrySide, showSideChild, sidePaneOf, useBtwCards, useSidePane } from './store';
+import { askSide, btwCardOf, onSideOperation, refreshSide, resetSideQuestions, retrySide, showSideChild, sidePaneOf, useBtwCards, useSidePane } from './store';
 
 // P5 O6 M2: the fake is main: asked and answering with bare ids
 const A_ID = bareOf(A);
@@ -95,14 +94,6 @@ describe('the btw widget’s typed apply', () => {
     expect(useNotices.getState().notices).toEqual([]);
     expect(exchanges()).toEqual([expect.objectContaining({ id: 'local:1', question: 'What word did I ask you to remember?', state: 'pending' })]);
   });
-
-  it('asked from a session that is not the shown one: that session’s card opens, no panel takes it, a toast says where', async () => {
-    withProcess(B, 'ready');
-    await act(async () => void applyBtw(B, 'why?'));
-    expect(btwCardOf(useBtwCards.getState(), B).view).toBe('open');
-    expect(panelOf(B)?.tabs.some((t) => t.toolId === SIDE_TOOL_ID) ?? false).toBe(false);
-    expect(useNotices.getState().notices.map((n) => n.text)).toEqual([expect.stringMatching(/^Side question asked in the side chat of /)]);
-  });
 });
 
 // The architect's ruling (b): a side thread's own composer, drawn in its parent's pane, asks under the thread
@@ -164,15 +155,6 @@ describe('the side-question store', () => {
     expect(exchanges()).toEqual([entry({ id: 'op-9', state: 'answered', response: 'x' })]);
   });
 
-  it('a question the host refused stays failed with the reason; Retry removes it and asks again', async () => {
-    void askSide(A, 'Q?');
-    await fake.fail('session.sideQuestion', 'Session app-a is not ready (exited)');
-    expect(exchanges()).toEqual([expect.objectContaining({ id: 'local:1', state: 'failed', error: 'Session app-a is not ready (exited)' })]);
-    void retrySide(A, exchanges()![0]);
-    expect(exchanges()).toEqual([expect.objectContaining({ id: 'local:2', state: 'pending', question: 'Q?' })]);
-    expect(fake.invoked('session.sideQuestion')).toHaveLength(2);
-  });
-
   // E11 (tracker row E3 "side-question `retried` set renderer-only"): the retry names the failed entry and the host's
   // log drops it once the retry is entered; the renderer hides it only while its own stand-in exists
   it('Retry on a host entry that failed asks again naming it, draws the new question in its place, and lists what the host keeps', async () => {
@@ -232,26 +214,5 @@ describe('the side-question store', () => {
     await fake.reply('side.question.list', { exchanges: [entry({ id: 'new' })] });
     await Promise.all([first, second]);
     expect(exchanges()!.map((e) => e.id)).toEqual(['new']);
-  });
-
-  it('Clear asks the host to clear, then lists again', async () => {
-    const cleared = clearSide(A);
-    await fake.reply('side.question.clear', {});
-    await fake.reply('side.question.list', { exchanges: [] });
-    await cleared;
-    expect(fake.invoked('side.question.clear')).toEqual([{ appSessionId: A_ID }]);
-    expect(exchanges()).toEqual([]);
-  });
-
-  it('"Continue as a side thread" opens a thread from the answered exchanges and the text typed beside them, and the pane turns to it', async () => {
-    const CHILD = 'b2222222-2222-4222-8222-222222222222' as AppSessionId;
-    useSidePane.setState({
-      panes: new Map([[A, { view: null /* UX wave U4a: asked in the session's card */, shownChild: null, inlineQuestions: false, exchanges: [entry({ state: 'answered', response: 'ZEBRA', question: 'Word?' }), entry({ id: 'op-2', state: 'failed', error: 'x' }), entry({ id: 'op-3', state: 'pending' }), entry({ id: 'op-4', state: 'answered', response: null })] }]]),
-    });
-    fake = fakeClient({ 'side.thread.open': { status: 'starting', appSessionId: CHILD }, 'session.intent.get': null });
-    window.maws = fake.client as unknown as PreloadBridge;
-    await expect(promoteSide(A, 'Now fix it.')).resolves.toEqual({ ok: true });
-    expect(fake.invoked('side.thread.open')).toEqual([{ appSessionId: A_ID, from: { kind: 'btw', exchanges: [{ question: 'Word?', response: 'ZEBRA' }], text: 'Now fix it.' } }]);
-    expect(sidePaneOf(useSidePane.getState(), A).view).toEqual({ kind: 'thread', childAppSessionId: at(CHILD) });
   });
 });

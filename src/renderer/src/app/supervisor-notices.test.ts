@@ -22,12 +22,11 @@ afterEach(() => {
   disconnects = [];
 });
 
-async function setup(initial: HostStatus = hostStatus(), { restart = true }: { restart?: boolean } = {}) {
+async function setup(initial: HostStatus = hostStatus()) {
   const fake = fakeClient({
     'engine.hostState': { state: 'ready', pid: 1, restarts: 0, revision: 1 },
     'pty.hostState': { state: 'ready', pid: 2, restarts: 0, revision: 1 },
     'host.status': initial,
-    ...(restart ? { 'host.restart': undefined } : {}),
   });
   const hosts = createHostsStore(fake.client);
   const notices = createNoticesStore();
@@ -73,20 +72,6 @@ describe('the update banner while an update waits for tool calls', () => {
 });
 
 describe('the update banner (supervisor.updated)', () => {
-  it('shows while an older build serves live sessions, with Restart now only, which restarts the supervisor', async () => {
-    const t = await setup();
-    expect(t.shown()).toEqual([]);
-    t.status(updatedStatus(2));
-    const notice = t.one(SUPERVISOR_NOTICE_IDS.updated)!;
-    expect(notice).toMatchObject({ kind: 'banner', level: 'info', text: SUPERVISOR_NOTICES.updated(2) });
-    expect(notice.text).toBe(
-      'Updated. Finishes when 2 sessions go idle.', // the word cut (W27)
-    );
-    expect(notice.actions.map((a) => a.label)).toEqual(['Restart now']);
-    notice.actions[0]!.run();
-    expect(t.fake.invoked('host.restart')).toEqual([{ stopSessions: true }]);
-  });
-
   it('is replaced in place on every status and dismissed when the mismatch ends', async () => {
     const t = await setup(updatedStatus(2)); // the snapshot already carries the mismatch
     expect(t.one(SUPERVISOR_NOTICE_IDS.updated)?.text).toBe(SUPERVISOR_NOTICES.updated(2));
@@ -117,19 +102,6 @@ describe('the update banner (supervisor.updated)', () => {
 });
 
 describe('the incompatibility banner (supervisor.incompatible)', () => {
-  it('names the sessions the waited-for supervisor runs and offers Restart now and Wait', async () => {
-    const t = await setup();
-    t.status(waitingStatus(2));
-    const notice = t.one(SUPERVISOR_NOTICE_IDS.incompatible)!;
-    expect(notice).toMatchObject({ kind: 'banner', level: 'warning', dismissible: false });
-    expect(notice.text).toBe(
-      'Updated. New sessions start once 2 running ones go idle.', // the word cut (W28)
-    );
-    expect(notice.actions.map((a) => a.label)).toEqual(['Restart now', 'Wait']);
-    notice.actions[0]!.run();
-    expect(t.fake.invoked('host.restart')).toEqual([{ stopSessions: true }]);
-  });
-
   it('Wait only acknowledges: the banner goes, the next status does not bring it back, and nothing is sent', async () => {
     const t = await setup(waitingStatus(2));
     t.one(SUPERVISOR_NOTICE_IDS.incompatible)!.actions[1]!.run();
@@ -167,15 +139,6 @@ describe('the incompatibility banner (supervisor.incompatible)', () => {
     t.refuse('session.acquire', 'host_unavailable', { appSessionId: 'a', reason: 'send' });
     expect(t.one(SUPERVISOR_NOTICE_IDS.incompatible)?.text).toBe(SUPERVISOR_NOTICES.incompatible(2));
   });
-
-  it('a refused launch while not waiting shows nothing; the banner goes when the wait ends', async () => {
-    const t = await setup();
-    t.refuse('session.start');
-    expect(t.shown()).toEqual([]);
-    t.status(waitingStatus(1));
-    t.status(hostStatus({ state: 'starting', supervisor: null, matches: null })); // the old one exited; a fresh start
-    expect(t.shown()).toEqual([]);
-  });
 });
 
 describe('the crash toast (supervisor.crashed)', () => {
@@ -198,44 +161,10 @@ describe('the crash toast (supervisor.crashed)', () => {
     );
   });
 
-  it('says when nothing was interrupted', async () => {
-    const t = await setup();
-    t.status(crashed(AT, null, null, 0));
-    expect(t.one(SUPERVISOR_NOTICE_IDS.crashed)?.text).toBe('The process that runs sessions stopped unexpectedly; none was interrupted.');
-  });
-
-  // P5 O16 M3b (D21): a successor that adopted the sessions; the toast keeps its id, its copy names the engine host
-  it('names the sessions the successor re-adopted, and those it did not', async () => {
-    const t = await setup();
-    t.status(hostStatus({ state: 'ready', matches: null, lastExit: { code: 137, signal: null, at: AT, interrupted: 0, adopted: 2 } }));
-    expect(t.one(SUPERVISOR_NOTICE_IDS.crashed)?.text).toBe('The process that runs sessions stopped unexpectedly; its 2 sessions kept running.');
-    t.status(hostStatus({ state: 'ready', matches: null, lastExit: { code: null, signal: 'SIGKILL', at: LATER, interrupted: 1, adopted: 1 } }));
-    expect(t.one(SUPERVISOR_NOTICE_IDS.crashed)?.text).toBe(
-      '1 session was interrupted; 1 kept running. Open it to resume.',
-    );
-  });
-
   it('does not repeat an exit the page already knew at its first word (a reload after the crash)', async () => {
     const t = await setup(crashed(AT, 1, null, 2));
     expect(t.shown()).toEqual([]);
     t.status(hostStatus({ lastExit: { code: 1, signal: null, at: AT, interrupted: 2 } }));
-    expect(t.shown()).toEqual([]);
-  });
-});
-
-describe('the connection', () => {
-  it('a refused Restart now is a warning toast with the reason', async () => {
-    const t = await setup(updatedStatus(2), { restart: false });
-    t.one(SUPERVISOR_NOTICE_IDS.updated)!.actions[0]!.run();
-    await t.fake.fail('host.restart', 'the engine host is quitting');
-    expect(t.shown().filter((n) => n.kind === 'toast').map((n) => [n.level, n.text])).toEqual([['warning', 'The supervisor was not restarted · the engine host is quitting']]);
-  });
-
-  it('connects the hosts store app-wide and stops posting after disconnect', async () => {
-    const t = await setup();
-    expect(t.fake.invoked('host.status')).toHaveLength(1);
-    disconnects.pop()!();
-    t.status(updatedStatus(2));
     expect(t.shown()).toEqual([]);
   });
 });

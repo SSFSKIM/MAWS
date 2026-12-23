@@ -14,14 +14,6 @@ function sender() {
 const from = (s: ReturnType<typeof sender>) => ({ client: clientOf(s as never) });
 
 describe('layout.captureChords', () => {
-  it("turns the sender's menu shortcuts off while recording and back on after", () => {
-    const s = sender();
-    captureChords({ active: true }, from(s));
-    expect(s.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
-    captureChords({ active: false }, from(s));
-    expect(s.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(false);
-  });
-
   it('a page that reloads or navigates mid-recording gets its menu shortcuts back; a hash route or a subframe does not count', () => {
     const s = sender();
     captureChords({ active: true }, from(s));

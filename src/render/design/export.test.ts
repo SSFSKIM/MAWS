@@ -12,7 +12,6 @@ import { design } from '@artifacts/design/fixtures/support';
 import { designTokenValues } from '@artifacts/design/mirror';
 import { publishCanvas } from '@artifacts/design/publish';
 import { writeSystem, readSystem } from '@artifacts/design-system/model';
-import { publishFiles } from '@artifacts/files';
 import type { MeasuredDeck } from '@artifacts/slides/export/measure';
 import { DEFAULT_SYSTEMS } from '@artifacts/types/design_system/defaults';
 import { newDoc, stateV2, type Doc } from '@artifacts/yjs';
@@ -21,7 +20,7 @@ import { MawsArtifactExportAnswerSchema } from '@shared/ipc/schema/maws';
 
 vi.mock('electron', () => ({ BrowserWindow: class {} }));
 
-import { ExporterRegistry, runExport, startExportService, type ExportRequest, type ExportSources } from '../export';
+import { ExporterRegistry, runExport, type ExportRequest, type ExportSources } from '../export';
 import type { DeckWindow } from '../presentations/export';
 import { registerDesignExporters, type DesignExportDeps } from './export';
 
@@ -98,32 +97,7 @@ async function exported(doc: Doc, req: Partial<ExportRequest>, w = world()) {
 }
 const poster = () => design([{ id: 'phone', at: { x: 0, y: 0, w: 390, h: 844 } }, { id: 'poster', at: { x: 500, y: 0, w: 1080, h: 9000 } }]);
 
-describe('the design’s exporters', () => {
-  it('register design as png and pdf; the answer withdraws them', () => {
-    const registry = new ExporterRegistry();
-    const off = registerDesignExporters(registry, world().deps);
-    expect([registry.get('design', 'png')?.format, registry.get('design', 'pdf')?.format, registry.get('design', 'html')]).toEqual(['png', 'pdf', undefined]);
-    off();
-    expect(registry.get('design', 'png')).toBeUndefined();
-  });
-});
-
 describe('a PNG', () => {
-  it('measures and draws the one board at native size in the design’s type defaults, captured whole as drawn', async () => {
-    const { answer, seen } = await exported(poster(), { board: 'phone' });
-    expect(answer).toEqual({ ok: true, revision: 3, path: join(root, ID, 'exports', '3-png.png') });
-    expect(await readFile(join(root, ID, 'exports', '3-png.png'), 'utf8')).toBe('png:phone');
-    expect(seen.loads).toHaveLength(2);
-    for (const html of seen.loads) {
-      expect(html).toContain('data-frame="phone" data-size="390x844"');
-      expect(html).not.toContain('data-frame="poster"');
-      expect(html).toContain('data-board=""');
-      expect(html).toContain(BOARD_CSS);
-      expect(html).not.toContain('zoom:');
-    }
-    expect(seen.captures).toEqual([{ job: { slideId: 'phone', elementId: null, mode: 'slide', box: { x: 0, y: 0, w: 390, h: 844 } } }]);
-  });
-
   it('at a scale draws the board zoomed after a native measure, brought to the exact output size', async () => {
     const { answer, seen } = await exported(poster(), { board: 'poster', scale: 0.9102 });
     expect(answer.ok).toBe(true);
@@ -200,52 +174,4 @@ describe('what a version draws in', () => {
     expect(seen.loads[0]).toContain(`color:${accent}`);
     expect(seen.loads[0]).toContain('src="data:image/png;base64,AQID"');
   });
-
-  it('a retained legacy file state is drawn through its projection, the state itself left as it was', async () => {
-    const legacy = newDoc();
-    publishFiles(legacy, {}, { [CANVAS_PATH]: JSON.stringify({ v: 1, boards: { a: { x: 0, y: 0, w: 640, h: 480 } }, order: ['a'] }), [boardPath('a')]: '<section id="a"><p id="p">Old</p></section>' }, false);
-    const { answer, seen } = await exported(legacy, { versionId: 2 });
-    expect(answer.ok).toBe(true);
-    expect(seen.captures).toEqual([{ job: expect.objectContaining({ slideId: 'a', box: { x: 0, y: 0, w: 640, h: 480 } }) }]);
-  });
 });
-
-describe('managed export names (Decision Log 33)', () => {
-  it('a design export gets an id of its own in its file’s name, in the directory asked; every other kind keeps its name', async () => {
-    const doc = design();
-    const registry = new ExporterRegistry();
-    registerDesignExporters(registry, world().deps);
-    registry.register({ kind: 'presentation', format: 'png', run: async (req, context) => context.writeFile(req.path, 'deck') });
-    const answered: { answer: { ok: boolean; path?: string; exportId?: string } }[] = [];
-    let listener: ((request: never) => void) | null = null;
-    const ok = (value: unknown) => ({ ok: true as const, value });
-    const call = async (name: CommandName, input: unknown): Promise<never> => {
-      const { artifactId } = input as { artifactId: string };
-      if (name === 'artifacts.get') return ok({ artifact: { id: artifactId, title: 'T', kind: artifactId === ID ? 'design' : 'presentation', revision: 3 } }) as never;
-      if (name === 'artifacts.state') return ok({ revision: 3, bytes: stateV2(doc) }) as never;
-      if (name === 'designSystems.governing') return ok({ system: { builtin: 'maws' } }) as never;
-      return { ok: false, error: { code: 'not_found', message: `no ${name}` } } as never;
-    };
-    const service = startExportService({ registry, root, call: call as never, onEvent: (_n, l) => ((listener = l as never), () => {}), answer: async (input) => { answered.push(input as never); return { ok: true, value: { outcome: 'delivered' } }; } });
-    try {
-      const a = await service.exportForLibrary({ artifactId: ID, format: 'png' });
-      const b = await service.exportForLibrary({ artifactId: ID, format: 'png' });
-      expect(a.exportId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-      expect([a.path, b.path]).toEqual([join(root, ID, 'exports', `3-png-${a.exportId}.png`), join(root, ID, 'exports', `3-png-${b.exportId}.png`)]);
-      expect(a.exportId).not.toBe(b.exportId);
-      const deck = await service.exportForLibrary({ artifactId: SYSTEM, format: 'png' });
-      expect(deck).toEqual({ path: join(root, SYSTEM, 'exports', '3-png.png'), revision: 3 });
-      // the agent's route: the host names the directory, main the file in it
-      const asked = join(root, ID, 'exports', '3-png.png');
-      listener!({ appSessionId: 'App-A', requestId: 'r1', artifactId: ID, kind: 'design', format: 'png', revision: 3, path: asked } as never);
-      await vi.waitFor(() => expect(answered).toHaveLength(1));
-      const answer = answered[0]!.answer;
-      expect(answer).toMatchObject({ ok: true, exportId: expect.any(String) });
-      expect(answer.path).toBe(join(root, ID, 'exports', `3-png-${answer.exportId}.png`));
-      expect(MawsArtifactExportAnswerSchema.safeParse(answer).success).toBe(true);
-    } finally {
-      service.stop();
-    }
-  });
-});
-

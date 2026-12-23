@@ -106,7 +106,7 @@ async function until<T>(probe: () => Promise<T | null | undefined | false>, what
   }
 }
 
-// ---- what the items read, as pure functions (test/deploy/reach-acceptance.test.ts) ---------------------------------
+// ---- what the items read, as pure functions --------------------------------------------------------------------------
 
 /** The policyRev sminos access's and share's report line names (`… access private, policyRev 3; …`), or null. */
 export function policyRevOf(lines: readonly string[]): number | null {

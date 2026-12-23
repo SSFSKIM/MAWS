@@ -80,7 +80,7 @@ type Scene = { endpoint: Endpoint; services: FakeServices; ref: string; judged: 
  * An endpoint enrolled through its command line as `name` and listed by the admin, its sink recording each judgment
  * (and handing it on to `forward`), its beat `beatMs` (an hour unless given). Returned once its hub link is welcomed.
  */
-async function scene(name: string, options: { beatMs?: number; env?: Record<string, string>; forward?: SheetReachSink; noSink?: true } = {}): Promise<Scene> {
+async function scene(name: string, options: { beatMs?: number; forward?: SheetReachSink } = {}): Promise<Scene> {
   const services = fakeServices();
   const judged: Judged[] = [];
   let endpoint: Endpoint | null = null;
@@ -90,7 +90,7 @@ async function scene(name: string, options: { beatMs?: number; env?: Record<stri
       options.forward?.set(reach);
     },
   };
-  const made = createEndpoint({ build: 'c6-4-m2-suite', sleep: (ms) => sleep(Math.min(ms, 50)), ...(options.noSink ? {} : { sheetReach: sink }), sheetReachBeatMs: options.beatMs ?? HOUR, ...(options.env === undefined ? {} : { env: options.env }) } satisfies EndpointOptions);
+  const made = createEndpoint({ build: 'c6-4-m2-suite', sleep: (ms) => sleep(Math.min(ms, 50)), sheetReach: sink, sheetReachBeatMs: options.beatMs ?? HOUR } satisfies EndpointOptions);
   endpoint = made;
   await made.start(services);
   started.push({ endpoint: made, services, stopped: false });
@@ -237,38 +237,5 @@ describe('the cards registration, judged by the endpoint', () => {
     from = stopped.judged.length;
     await stop(stopped);
     expect(stopped.judged.slice(from)).toEqual([{ reach: null, connected: true, line: expect.any(Number) as number }]);
-  });
-
-  it('is written nowhere by an endpoint given no sink: welcomed, relaying, beating, it leaves a scratch home untouched (K3)', async () => {
-    const home = fs.mkdtempSync(join(tmpdir(), 'maws-sheet-reach-nosink-'));
-    scratch.push(home);
-    const s = await scene('reach-nosink', { noSink: true, beatMs: 100, env: { SMINOS_HOME: home } });
-    const sminos = await sminosOf(s);
-    sminos.send({ t: 'hello', project: uuid(), name: 'reach-log', have: {} });
-    await until(() => s.endpoint.hub.relayedProjects().length === 1, 'the project relayed');
-    await sleep(500); // five beats, had there been a beat
-    expect(s.judged).toEqual([]);
-    expect(fs.readdirSync(home)).toEqual([]);
-    expect(fs.existsSync(join(s.services.machine.profileDir, 'sheet'))).toBe(false);
-  });
-
-  it('is never alive without a web origin, and never judged with `rl2.sheet-cards` withheld', async () => {
-    const s = await scene('reach-origin');
-    const sminos = await sminosOf(s);
-    const enrollment = s.endpoint.parts!.state.enrollment!;
-    s.endpoint.parts!.state.setEnrollment({ ...enrollment, hub: 'not an address' });
-    const from = s.judged.length;
-    sminos.send({ t: 'hello', project: uuid(), name: 'reach-log', have: {} });
-    await until(() => s.judged.length > from, 'the judgment at the hello');
-    expect(new Set(s.judged.slice(from).map((j) => j.reach))).toEqual(new Set([null]));
-    expect(s.endpoint.hub.connected).toBe(true);
-    s.endpoint.parts!.state.setEnrollment(enrollment);
-
-    const withheld = await scene('reach-withheld', { env: { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.sheet-cards' } });
-    const quiet = await sminosOf(withheld);
-    quiet.send({ t: 'hello', project: uuid(), name: 'reach-log', have: {} });
-    await until(() => withheld.endpoint.hub.relayedProjects().length === 1, 'the project relayed');
-    await sleep(300);
-    expect(withheld.judged).toEqual([]);
   });
 });

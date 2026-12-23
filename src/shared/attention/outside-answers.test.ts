@@ -2,7 +2,7 @@
 // surface. The first row that fits decides.
 import { describe, expect, it } from 'vitest';
 import { ev } from '../../../test/support/events';
-import { NOTIFICATION_COMMAND_MAX, outsideAnswers, shownCommand, type OutsideSurface } from './outside-answers';
+import { NOTIFICATION_COMMAND_MAX, outsideAnswers, type OutsideSurface } from './outside-answers';
 
 const SURFACES: readonly OutsideSurface[] = ['notification', 'hover'];
 const BOTH = { allowOnce: true, deny: true };
@@ -56,13 +56,5 @@ describe('what may be answered from outside a session’s pane', () => {
   it.each(SURFACES)('offers Deny alone on a file change, an MCP tool, an agent launch, and a shell call that names no command (%s)', (surface) => {
     for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'mcp__tracker__create_issue', 'Task']) expect(outsideAnswers(permission(tool), surface), tool).toEqual(DENY_ONLY);
     expect(outsideAnswers(permission('Bash', {}), surface)).toEqual(DENY_ONLY);
-  });
-
-  it('names the command a surface shows whole, and none it does not', () => {
-    expect(shownCommand(command('make build'), 'notification')).toBe('make build');
-    expect(shownCommand(command(of(121)), 'notification')).toBeNull();
-    expect(shownCommand(command(of(121)), 'hover')).toBe(of(121));
-    expect(shownCommand(permission('Read', { file_path: '/w/notes.txt' }), 'hover')).toBeNull();
-    expect(shownCommand(null, 'hover')).toBeNull();
   });
 });

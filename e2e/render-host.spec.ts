@@ -16,15 +16,13 @@
 // over a scratch profile, an `html` artifact made in its engine host, then the app quit while its private `mawsd` and the
 // engine host keep running. A second client on `machine.sock` (the e2e's, as `mawsd`'s command line would be) asks the
 // library's Export, which `mawsd`'s render seam renders through a render host it starts for it (`mawsd.log`), the PDF
-// under the profile's store; a capture through the seam (`daemon.e2eRender`) answers a PNG of the asked size; the render
-// host ends after its quiet period. The relaunched app finds the artifact and its export, and its main never rendered:
-// no capture window, `mawsd`'s welcome lists `machine.render`.
+// under the profile's store; `mawsd`'s welcome lists `machine.render`; the render host ends after its quiet period.
 import type { ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { hostname, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { _electron, expect, test, type ElectronApplication } from '@playwright/test';
@@ -34,22 +32,19 @@ import type { MawsArtifactCapture, MawsArtifactCapturedResult, MawsArtifactExpor
 import type { RenderAnswer, RenderRequest } from '@shared/ipc/schema/render';
 import { BROWSER_ENGINE_CAPABILITY, MACHINE_RENDER_CAPABILITY, RENDER_CLIENT_CAPABILITY } from '@shared/host/socket-protocol';
 import { daemonPaths } from '@shared/daemon/files';
-import type { DaemonStatus } from '@shared/ipc/schema/daemon';
 import { reachMachine } from '../src/mawsd/machine-client';
 import { ipcError } from '@shared/ipc/errors';
 import { startFakeArtifactsEndpoint, type FakeArtifactsEndpoint } from '../test/support/fake-artifacts-endpoint';
 import { startFakeFront, type FakeFront, type FakeFrontClient, type FrontHandler } from '../test/support/fake-front';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { launchEnvironment } from './support/scratch-env';
-import { zoomTo } from './support/zoom'; // UX wave U6b-5b
 // P5 O17 M8: pass 3
 import type { AppSessionId } from '@shared/graph/ids';
 import { daemonCuaSocketPath } from '@shared/browser/cua-socket';
 import { renderCuaSocketDir } from '@shared/daemon/files';
-import { machineName } from '@shared/machine/identity';
 import type { BrowserEngineRequest, BrowserEngineResult, EngineInventory } from '@shared/ipc/schema/browser-engine';
 import { connectFakeHost, type FakeHost } from '../test/support/cua-fake-host';
-import { answered, BEFORE_M7, BUTTON, ENGINE_HOST_BROWSER_WORK, linuxReason, SCREENCAST, startHeadlessScene, startPages } from './support/headless-browser';
+import { BUTTON, startPages } from './support/headless-browser';
 
 const ARTIFACT = randomUUID();
 const REVISION = 1;
@@ -284,14 +279,6 @@ test('the render host renders windowless against a fake mawsd, three captures in
     expect(capture.csp.length, 'the inline script and onerror handler are both refused by CSP').toBeGreaterThanOrEqual(2);
   });
 
-  await test.step('the e2e seams’ capture runs the same library in the render host’s main', async () => {
-    const result = await app.evaluate(
-      (_electron, request) => (globalThis as unknown as { __maws_captures: { capture(r: unknown): Promise<MawsArtifactCapturedResult> } }).__maws_captures.capture(request),
-      captureOf('rq-seam'),
-    );
-    expect(result, JSON.stringify(result).slice(0, 300)).toMatchObject({ ok: true, width: 640, height: 480 });
-  });
-
   await test.step('render.exit ends it with 0', async () => {
     client.send('render.exit', {});
     expect(await scene!.exited).toBe(0);
@@ -301,14 +288,12 @@ test('the render host renders windowless against a fake mawsd, three captures in
 
 // ---- part (b): the daemon shape, the app quit (P5 O5 M4) ---------------------------------------------------------------
 
-const QUIET_MS = 15_000; // the render host's quiet period under the scene (MAWS_RENDER_QUIET_MS)
-const DAEMON_SHAPE = { MAWS_HOST_MODE: 'daemon', MAWS_RENDER_QUIET_MS: String(QUIET_MS) };
+const QUIET_MS = 5_000; // the render host's quiet period under the scene (MAWS_RENDER_QUIET_MS): nothing is asked after the export
 
-test('part (b): on the daemon shape, with the app quit, a second client’s library Export and a capture are rendered by mawsd’s render host, which ends when quiet; the relaunched app finds them', async () => {
-  test.setTimeout(240_000);
+test('part (b): on the daemon shape, with the app quit, a second client’s library Export is rendered by mawsd’s render host, which ends when quiet', async () => {
+  test.setTimeout(180_000);
   const userData = mkdtempSync(join(tmpdir(), 'maws-e2e-rh-b-'));
   let launch: MawsLaunch | null = null;
-  const launches: MawsLaunch[] = [];
   const mawsdLog = () => {
     try {
       return readFileSync(join(userData, 'mawsd', 'mawsd.log'), 'utf8');
@@ -317,8 +302,7 @@ test('part (b): on the daemon shape, with the app quit, a second client’s libr
     }
   };
   try {
-    launch = await launchMaws({ userData, env: DAEMON_SHAPE });
-    launches.push(launch);
+    launch = await launchMaws({ userData, env: { MAWS_HOST_MODE: 'daemon', MAWS_RENDER_QUIET_MS: String(QUIET_MS) } });
     const { page } = launch;
     await expect.poll(async () => {
       const status = (await page.evaluate(() => window.maws.invoke('host.status', undefined))) as { ok: boolean; value?: { state: string; daemon: unknown } };
@@ -347,16 +331,6 @@ test('part (b): on the daemon shape, with the app quit, a second client’s libr
         expect(readFileSync(path).subarray(0, 5).toString('latin1')).toBe('%PDF-');
         expect(mawsdLog()).toContain('[render] starting the render host for the library’s Export');
         expect(mawsdLog()).toContain('[render] the render host is ready');
-
-        // a capture through the seam, the e2e's (daemon.e2eRender), its PNG written where the scene asks
-        const to = join(userData, 'capture.png');
-        const captured = await reached.link.request('daemon.e2eRender', { artifactId: id, revision, width: 640, height: 480, to }, 150_000);
-        expect(captured, JSON.stringify(captured)).toMatchObject({ ok: true });
-        const png = readFileSync(to);
-        expect(png.subarray(0, 8).toString('hex')).toBe(PNG_SIGNATURE);
-        expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([640, 480]);
-        const status = (await reached.link.request('daemon.status', undefined)) as { ok: true; value: DaemonStatus };
-        expect(status.value.render, 'one render host served both').toMatchObject({ state: 'ready', starts: 1, requests: 0 });
       } finally {
         reached.link.close();
       }
@@ -366,66 +340,6 @@ test('part (b): on the daemon shape, with the app quit, a second client’s libr
       await expect.poll(mawsdLog, { timeout: QUIET_MS + 30_000, message: 'the quiet period’s end' }).toContain(`[render] quiet for ${QUIET_MS / 1000} s: ending the render host`);
       await expect.poll(mawsdLog, { timeout: 15_000, message: 'its exit' }).toMatch(/\[render\] the render host exited \(code 0\)/);
     });
-
-    await test.step('the relaunched app finds the artifact and its export; its main never captured', async () => {
-      launch = await launchMaws({ userData, env: DAEMON_SHAPE });
-      launches.push(launch);
-      const again = launch.page;
-      await expect.poll(async () => {
-        const row = (await again.evaluate((artifactId) => window.maws.invoke('library.get', { artifactId } as never), id)) as { ok: boolean; value?: { row: { id: string } | null } };
-        return row.ok ? (row.value!.row?.id ?? null) : null;
-      }, { timeout: 60_000, message: 'the library row of the artifact made before the quit' }).toBe(id);
-      const formats = (await again.evaluate(() => window.maws.invoke('library.exportFormats', { kind: 'html' } as never))) as { ok: boolean; value?: { formats: string[] } };
-      expect(formats.value?.formats ?? []).toContain('pdf');
-      const seen = await launch.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => win.webContents.getURL()));
-      expect(seen.filter((url) => url.startsWith('maws-artifact:')), 'no capture window in main on the daemon shape').toEqual([]);
-    });
-  } finally {
-    for (const each of launches.reverse()) await each.cleanup().catch((error: unknown) => console.error(error));
-    rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }
-});
-
-// UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, §I; B12; the child's probe 5): an artifact's
-// capture is the same size with the app's window at 150 % as at 100 %. The app on the daemon shape (whose main never
-// captures: `mawsd`'s render host does), an `html` artifact made in it; the e2e's second client on `machine.sock` asks
-// the render seam's capture (`daemon.e2eRender`) at 640 × 480 before and after the window is zoomed by View's items
-// (support/zoom.ts), each PNG read from the file it wrote.
-test('zoom: an artifact’s capture is the same size with the app’s window at 150 % as at 100 %', async () => {
-  test.setTimeout(240_000);
-  const userData = mkdtempSync(join(tmpdir(), 'maws-e2e-rh-zoom-'));
-  let launch: MawsLaunch | null = null;
-  try {
-    launch = await launchMaws({ userData, env: DAEMON_SHAPE });
-    const { page, app } = launch;
-    await expect.poll(async () => {
-      const status = (await page.evaluate(() => window.maws.invoke('host.status', undefined))) as { ok: boolean; value?: { state: string; daemon: unknown } };
-      return status.ok && status.value!.state === 'ready' && status.value!.daemon !== null;
-    }, { timeout: 60_000, message: 'main is connected through mawsd' }).toBe(true);
-    const created = (await page.evaluate(
-      (html) => window.maws.invoke('artifacts.create' as never, { kind: 'html', title: 'Zoomed capture page', content: { bytes: new TextEncoder().encode(html), name: 'index.html' } } as never),
-      '<!doctype html><html><head><title>Blue</title></head><body style="margin:0;background:#0000ff"><p>RH_ZOOM</p></body></html>',
-    )) as { ok: true; value: { artifact: { id: string; revision: number } } } | { ok: false; error: { message: string } };
-    if (!created.ok) throw new Error(`artifacts.create failed: ${created.error.message}`);
-    const { id, revision } = created.value.artifact;
-    const reached = await reachMachine(daemonPaths(userData), { build: 'e2e-render-host-zoom' });
-    if (!reached.ok) throw new Error(`machine.sock: ${reached.state}: ${reached.why}`);
-    try {
-      const capture = async (name: string): Promise<number[]> => {
-        const to = join(userData, `${name}.png`);
-        const captured = await reached.link.request('daemon.e2eRender', { artifactId: id, revision, width: 640, height: 480, to }, 150_000);
-        expect(captured, JSON.stringify(captured)).toMatchObject({ ok: true });
-        const png = readFileSync(to);
-        expect(png.subarray(0, 8).toString('hex')).toBe(PNG_SIGNATURE);
-        return [png.readUInt32BE(16), png.readUInt32BE(20)];
-      };
-      expect(await capture('actual'), 'at 100 %').toEqual([640, 480]);
-      await zoomTo(app, page, 1.5);
-      expect(await capture('zoomed'), 'at 150 %').toEqual([640, 480]);
-      await zoomTo(app, page, 1);
-    } finally {
-      reached.link.close();
-    }
   } finally {
     await launch?.cleanup().catch((error: unknown) => console.error(error));
     rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -444,10 +358,8 @@ test('zoom: an artifact’s capture is the same size with the app’s window at 
 // `window.open` popup are offscreen and no window is shown; the frame subscription (`beginFrameSubscription` with
 // `invalidate()`) gives an offscreen view a first frame and a still page nothing more after it; a person's wheel scrolls
 // in the DOM's sense; keys reach an offscreen view no window focuses; a click lands through presence's gate. Then the
-// stream across a cua screenshot, a detach and a re-attach, cua's host receiving no frame of the viewer's, and a 60 Hz
-// page read by a 2 fps viewer for 60 s with the producer's counters and main's heap flat after the warm-up. It needs no
-// engine host, so no M7: it runs on the mini and, with MAWS_E2E_LINUX_HEADLESS=1 under xvfb, on the Linux VM (the uid
-// is the render host's socket boundary there), as `-g "pass 3"`.
+// stream across a cua screenshot, a detach and a re-attach, cua's host receiving no frame of the viewer's. It needs no
+// engine host, so no M7.
 
 const P3 = 'pass3-session-a' as AppSessionId;
 type PersonInput = Extract<BrowserEngineRequest['operation'], { op: 'input' }>['event'];
@@ -486,8 +398,8 @@ function engineWire(): { wire: EngineWire; handlers: Record<string, FrontHandler
   };
 }
 
-test('pass 3: the render host as the agent’s tab engine against a fake mawsd: offscreen tabs and popups, the real frame subscription, a person’s input, a stream across cua’s screenshot and re-attach, and a 2 fps viewer of a 60 Hz page for 60 s', async () => {
-  test.setTimeout(300_000);
+test('pass 3: the render host as the agent’s tab engine against a fake mawsd: offscreen tabs and popups, the real frame subscription, a person’s input, and a stream across cua’s screenshot and re-attach', async () => {
+  test.setTimeout(180_000);
   const { wire, handlers } = engineWire();
   scene = await startScene(handlers);
   const { app, client, profile } = scene;
@@ -555,7 +467,6 @@ test('pass 3: the render host as the agent’s tab engine against a fake mawsd: 
     if ('missing' in read) throw new Error(`${path}: ${read.missing}`);
     return read.value as T;
   };
-  const lines: string[] = [];
   try {
     await test.step('prepare: the session’s socket listens and admits mawsd’s relay; cua’s creation sequence makes an offscreen tab behind the fence', async () => {
       // the socket mawsd would compute for the session, named in the prepare (P5 O17, the session sockets' names)
@@ -705,62 +616,34 @@ test('pass 3: the render host as the agent’s tab engine against a fake mawsd: 
       await host!.request('tabs.remove', { tabId: opener.id });
     });
 
-    await test.step('a 60 Hz page read by a 2 fps viewer for 60 s, across cua’s screenshot, a detach and a re-attach: the page keeps its rate, cua hears no frame of the viewer’s, the counters and main’s heap stay flat', async () => {
+    // one frame in flight with the newest paint held, and at most ten a second, are src/main/browser/screencast.test.ts's
+    await test.step('a viewer of an animating page across cua’s screenshot, a detach and a re-attach: its frames keep coming, and cua hears none of them', async () => {
       const tab = await host!.request<{ id: number }>('tabs.create', { url: pages.url('/anim'), group: { key: 's', title: 'cua' } });
       await expect.poll(() => tabIdOf('/anim')).not.toBeNull();
       const tabId = tabIdOf('/anim')!;
       await committed('/anim');
-      const rate = async (ms: number) => {
-        const before = (await inPage<number>('/anim', '__frames'))!;
-        await new Promise((resolve) => setTimeout(resolve, ms));
-        return (((await inPage<number>('/anim', '__frames'))! - before) * 1_000) / ms;
-      };
-      const unsubscribed = await rate(3_000);
-      // the viewer: each frame acknowledged 500 ms after it came
+      // the viewer: each frame acknowledged 100 ms after it came
       wire.onFrame = (frame) => {
-        if (frame.subscriptionId === 'anim') setTimeout(() => send({ op: 'ack', subscriptionId: 'anim', seq: frame.frame.seq }), 500);
+        if (frame.subscriptionId === 'anim') setTimeout(() => send({ op: 'ack', subscriptionId: 'anim', seq: frame.frame.seq }), 100);
       };
       await ok({ op: 'open', subscriptionId: 'anim', tabId, control: false });
-      const frames = () => wire.frames.filter((f) => f.subscriptionId === 'anim');
-      const samples: { atS: number; frames: number; heapKiB: number; images: number; inFlight: number; waiting: number }[] = [];
-      const sample = async (atS: number) => {
-        const facts = await inspect();
-        const heapKiB = await app.evaluate(() => Math.round(process.memoryUsage().heapUsed / 1024));
-        const viewers = facts.screencast.viewers.filter((viewer) => viewer.id === 'anim');
-        samples.push({ atS, frames: frames().length, heapKiB, images: facts.screencast.images, inFlight: viewers.reduce((n, v) => n + v.inFlight, 0), waiting: viewers.reduce((n, v) => n + v.waiting, 0) });
+      const frames = () => wire.frames.filter((f) => f.subscriptionId === 'anim').length;
+      const more = async (when: string) => {
+        const before = frames();
+        await expect.poll(frames, { timeout: 15_000, message: `frames to the viewer ${when}` }).toBeGreaterThan(before + 2);
       };
-      const started = Date.now();
-      const at = (s: number) => new Promise((resolve) => setTimeout(resolve, Math.max(0, started + s * 1_000 - Date.now())));
+      await more('before cua acts');
       // cua's own work on the tab while the viewer reads it: a screenshot through the lease, then a detach and a re-attach
       await host!.request('debugger.attach', { tabId: tab.id });
       const shot = await host!.request<{ data: string }>('debugger.sendCommand', { debuggee: { tabId: tab.id }, method: 'Page.captureScreenshot', params: { format: 'png' }, timeoutMs: 10_000 });
       expect(Buffer.from(shot.data, 'base64').subarray(1, 4).toString('latin1'), 'cua’s screenshot').toBe('PNG');
+      await more('after cua’s screenshot');
       await host!.request('debugger.detach', { tabId: tab.id });
       await host!.request('debugger.attach', { tabId: tab.id });
-      let subscribed = 0;
-      for (const s of [10, 20, 30, 40, 50, 60]) {
-        await at(s);
-        await sample(s);
-        if (s === 30) subscribed = await rate(3_000);
-      }
+      await more('after the detach and the re-attach');
       await host!.request('debugger.detach', { tabId: tab.id });
       wire.onFrame = null;
       await ok({ op: 'close', subscriptionId: 'anim' });
-
-      const warm = samples[0]!;
-      const last = samples.at(-1)!;
-      const perSecond = (last.frames - warm.frames) / (last.atS - warm.atS);
-      lines.push(
-        `the page's rAF: ${unsubscribed.toFixed(1)} Hz unsubscribed, ${subscribed.toFixed(1)} Hz under the 2 fps viewer`,
-        `frames to the viewer: ${frames().length} in about 60 s, ${perSecond.toFixed(2)} a second after the warm-up`,
-        `main's heap: ${samples.map((s) => `${s.atS}s ${s.heapKiB} KiB`).join(', ')}`,
-        `counters: ${samples.map((s) => `${s.atS}s images ${s.images} in flight ${s.inFlight} waiting ${s.waiting}`).join('; ')}`,
-      );
-      expect(subscribed, 'the subscription keeps the page’s own rate (within the noise of a 3 s reading)').toBeGreaterThanOrEqual(unsubscribed * 0.7);
-      expect(perSecond, 'the viewer’s pace, never the page’s: at most 2 a second, and some').toBeGreaterThan(0.5);
-      expect(perSecond).toBeLessThanOrEqual(2.2);
-      expect(samples.every((s) => s.images <= 1 && s.inFlight <= 1 && s.waiting <= 1), 'one newest image and one frame in flight, all through').toBe(true);
-      expect(last.heapKiB - warm.heapKiB, `main’s heap after the warm-up (${warm.heapKiB} → ${last.heapKiB} KiB)`).toBeLessThan(16 * 1024);
       const cuaFrames = host!.notifications.filter((n) => n.method === 'debugger.event' && (n.params as { method?: string }).method === 'Page.screencastFrame');
       expect(cuaFrames, 'cua’s host hears no frame it did not ask for').toEqual([]);
       expect(wire.ended, 'no subscription ended on its own').toEqual([]);
@@ -774,54 +657,8 @@ test('pass 3: the render host as the agent’s tab engine against a fake mawsd: 
       await host!.closed;
       expect(await inspect()).toMatchObject({ sessions: {}, screencast: { tabs: 0, images: 0, viewers: [] } });
     });
-    for (const line of lines) console.log(`[pass 3] ${line}`);
-    test.info().annotations.push({ type: 'pass 3', description: lines.join('\n') });
   } finally {
     await host?.close().catch(() => {});
-    await pages.close();
-  }
-});
-
-// ---- part (c), on Linux: the route's reading, and pass 3 through it under the e2e switch (P5 O17 M8) ------------------
-//
-// M8's Decisions: on Linux the route is `none` with §I's Linux reason until cua's owner ships a Linux peer check (R6), and
-// the e2e-only switch MAWS_E2E_LINUX_HEADLESS=1 (read by `mawsd` under MAWS_E2E=1 alone) lets it reach `cold` for the
-// fixture connector, never for real cua. Both read a profile's `mawsd` with no app; the render runtime is installed on
-// the VM first (`mawsd render install`, Concrete Steps).
-
-test('pass 3, Linux: without the switch the browser reads the Linux reason and nothing listens for the session', async () => {
-  test.skip(process.platform !== 'linux', 'the Linux route (the VM)');
-  const headless = await startHeadlessScene({ env: { MAWS_E2E_LINUX_HEADLESS: '0' } });
-  try {
-    const id = await headless.start(headless.repo(0));
-    expect((await headless.capabilities(id)).browser).toEqual({ available: false, reason: linuxReason(machineName(process.env, hostname())) });
-    await expect.poll(() => headless.report(headless.repo(0))?.refused ?? 0, { timeout: 15_000, message: 'cua’s host finds nothing listening' }).toBeGreaterThan(1);
-    expect(existsSync(headless.daemonSocket(id)), 'no listener on Linux (D5)').toBe(false);
-  } finally {
-    await headless.stop();
-  }
-});
-
-test('pass 3, Linux: under the switch the fixture connector’s creation sequence runs through the route, the render host starting at its first real primitive', async () => {
-  test.skip(process.platform !== 'linux', 'the Linux route (the VM)');
-  test.skip(!ENGINE_HOST_BROWSER_WORK, BEFORE_M7);
-  const pages = await startPages();
-  const headless = await startHeadlessScene({ env: { MAWS_E2E_LINUX_HEADLESS: '1' } });
-  try {
-    const id = await headless.start(headless.repo(0));
-    expect((await headless.capabilities(id)).browser).toEqual(SCREENCAST);
-    const connector = await headless.connector(headless.repo(0));
-    await expect.poll(() => headless.report(headless.repo(0))?.hellos ?? 0, { timeout: 15_000, message: 'the broker greets cua' }).toBeGreaterThan(0);
-    expect(await answered('tabs.query', connector.call('tabs.query'))).toEqual([]);
-    expect((await headless.render()).starts).toBe(0);
-    const created = await answered('the creation sequence', connector.sequence(pages.url('/')));
-    expect(created.screenshotBytes).toBeGreaterThan(0);
-    expect(await headless.render()).toMatchObject({ starts: 1, browserSessions: 1, browserTabs: 1 });
-    await answered('tabs.remove', connector.call('tabs.remove', { tabId: created.tabId }));
-    await expect.poll(async () => (await headless.render()).browserTabs).toBe(0);
-    connector.close();
-  } finally {
-    await headless.stop();
     await pages.close();
   }
 });

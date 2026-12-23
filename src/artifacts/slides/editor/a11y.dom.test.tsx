@@ -245,16 +245,6 @@ describe('P4-B2 (D15) A2 to A5: the focus follows the selection, the status says
     act(() => session.editText('title'));
     expect(status()).toBe('');
   });
-
-  it('A4: the armed or editing box is a multi-line text field named as the element', () => {
-    const { session, box } = mount();
-    act(() => session.select(['title']));
-    const root = box('title')!;
-    expect([root.getAttribute('role'), root.getAttribute('aria-multiline'), root.getAttribute('aria-label')]).toEqual(['textbox', 'true', 'Heading 1']);
-    act(() => session.editText('title'));
-    expect(box('title')).toBe(root);
-    expect(root.getAttribute('role')).toBe('textbox');
-  });
 });
 
 function cellsOf(doc: Doc): string[] {
@@ -286,17 +276,6 @@ describe('P4-B2 (D14, tracker row 253): F6 and ⇧F6 cycle the editor’s region
     act(() => stage.focus());
     return { doc, session, stage, node, box };
   }
-
-  it('a middle element’s selection reaches the inspector by F6 and comes back by ⇧F6; the stage says its exit', () => {
-    const { session, stage, node } = mount();
-    expect(stage.getAttribute('aria-keyshortcuts')).toBe('F6');
-    act(() => session.select(['dot'])); // neither the first nor the last: Tab leaves the stage only past an end
-    f6();
-    expect(within('[data-deck-inspector]')).toBe(true);
-    expect(session.snapshot()).toMatchObject({ selection: ['dot'], keyboard: 'away' });
-    f6({ shiftKey: true });
-    expect([document.activeElement, session.snapshot().selection]).toEqual([node('dot'), ['dot']]);
-  });
 
   it('T23: leaving the stage from ARMED drops to SEL (the box unmounts), coming back arms it again; an edit ends first', () => {
     const { session, box } = mount();

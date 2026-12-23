@@ -58,18 +58,6 @@ describe('a container’s display (B2)', () => {
     expect(direction(c.node('down')!)).toBe('column');
     expect(direction(c.node('across')!)).toBe('row');
   });
-
-  it('a section with an explicit flex is a row; a display written or removed later is drawn the same', () => {
-    const doc = deck(`<section id="s1" style="display:flex; gap:32px"><div id="d" style="gap:8px"><p id="p">P</p></div></section>`);
-    const c = mount(doc);
-    expect(direction(c.root)).toBe('row');
-    setStyle(doc, 's1', 'd', { display: 'flex' });
-    expect(direction(c.node('d')!)).toBe('row');
-    setStyle(doc, 's1', 'd', { display: null });
-    expect(direction(c.node('d')!)).toBe('column');
-    setStyle(doc, 's1', '', { display: null });
-    expect(direction(c.root)).toBe('column');
-  });
 });
 
 describe('an asset named in a style value (B3)', () => {

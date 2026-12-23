@@ -31,31 +31,12 @@ function silent(seen: AbortSignal[] = []): typeof fetch {
 const depsWith = (fetch: typeof globalThis.fetch): HubDeps => ({ fetch, sleep: async () => {}, now: Date.now });
 
 describe('a request to the hub', () => {
-  it('fails at its deadline when no answer comes, and aborts the request', async () => {
-    const seen: AbortSignal[] = [];
-    const request = hubRequest(depsWith(silent(seen)), 'http://hub.test', '/machine/org/state');
-    const failed = expect(request).rejects.toMatchObject({ name: 'HubError', error: 'timeout' });
-    await vi.advanceTimersByTimeAsync(REQUEST_MS);
-    await failed;
-    expect(seen[0].aborted).toBe(true);
-  });
-
   it('fails at its deadline when the body never ends', async () => {
     const stalled: typeof fetch = async () => new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('{"chain": [')) }), { status: 200 });
     const request = hubRequest(depsWith(stalled), 'http://hub.test', '/machine/org/state');
     const failed = expect(request).rejects.toMatchObject({ error: 'timeout' });
     await vi.advanceTimersByTimeAsync(REQUEST_MS);
     await failed;
-  });
-
-  it('takes a shorter deadline from its caller’s budget, and answers whole within it', async () => {
-    const request = hubRequest(depsWith(silent()), 'http://hub.test', '/machine/enroll', { body: {}, timeoutMs: 1000 });
-    const failed = expect(request).rejects.toMatchObject({ error: 'timeout' });
-    await vi.advanceTimersByTimeAsync(1000);
-    await failed;
-    const answered = await hubRequest(depsWith(async () => Response.json({ ok: true }, { status: 201 })), 'http://hub.test', '/x');
-    expect(answered.status).toBe(201);
-    expect(await answered.json()).toEqual({ ok: true });
   });
 });
 

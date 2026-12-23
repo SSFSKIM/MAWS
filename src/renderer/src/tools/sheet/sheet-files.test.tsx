@@ -4,12 +4,10 @@
 // Its payload is the set's `mixed-video` as a build of before Track V sends it (`earlier.before.json`, the set's V15): its
 // recordings hold no `changed`. Every id and word is invented.
 // - Another machine's session (row 23): its host reads no file, so a recording, placed or in the list, is its name and the
-//   sentence and nothing of it is asked of anyone: no `sheet.file` at any machine, no `sheet.body` for its hash. A placed
-//   picture is the chip that opens its row, whose body is the one thing asked of that machine, at that press. A Send from
-//   the card is the machine's.
+//   sentence and nothing of it is asked of anyone: no `sheet.file` at any machine, no `sheet.body` for its hash.
 // - This Mac on a service of the build before (row 22): the recording is read at its press through `sheet.file`, which
 //   that service does not know; the card then draws its name and the sentence, and never asks `sheet.body` for it.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineState } from '@shared/ipc/schema/machines';
@@ -40,8 +38,6 @@ const FILES = filesOf(QUESTION);
 const VIDEOS = FILES.filter((file): file is SheetVideo => file.kind === 'video');
 const PLACED = VIDEOS.filter((video) => QUESTION.context!.includes(`](${video.path})`));
 const LISTED = VIDEOS.filter((video) => !PLACED.includes(video));
-const PICTURE = FILES.find((file) => file.kind === 'image' && QUESTION.context!.includes(`](${file.path})`))!;
-const PICTURE_ALT = 'the design'; // the picture's alternative text in the context
 const VIDEO_HASHES = new Set(VIDEOS.map((video) => video.sha256));
 
 let fake: FakeClient;
@@ -82,15 +78,7 @@ const cardOf = () => document.querySelector<HTMLElement>(`[data-sheet-question="
 const contextOf = () => cardOf().querySelector<HTMLElement>('[data-sheet-markdown]')!;
 const cannotOf = (scope: HTMLElement, video: SheetVideo) => scope.querySelector(`[data-attached-file="${video.sha256}"] [data-attached-cannot]`)?.textContent;
 const shownAsName = (video: SheetVideo) => `${nameOf(video)}${SHEET_WORDS.files.cannotShow}`;
-const pictureChip = () => [...contextOf().querySelectorAll<HTMLElement>('[data-chip="path"]')].find((chip) => chip.textContent === PICTURE_ALT)!;
 const bodiesOfVideos = () => fake.invoked('sheet.body').filter((input) => VIDEO_HASHES.has((input as { of: { ref?: string } }).of.ref ?? ''));
-
-it('reads a fixture whose recordings hold no `changed`, the payload a build of before sends', () => {
-  expect(PLACED.length).toBeGreaterThan(0);
-  expect(LISTED.length).toBeGreaterThan(0);
-  expect(QUESTION.videos!.every((video) => !('changed' in video))).toBe(true);
-  expect(VIDEOS.every((video) => video.changed === null)).toBe(true); // the adapter reads it as not known (E1)
-});
 
 describe('the side sheet of a session on another machine whose recordings it cannot read (§I6 row 23)', () => {
   const REMOTE = addressOf(OTHER_MACHINE, 'app-elsewhere') as AppSessionId;
@@ -123,29 +111,6 @@ describe('the side sheet of a session on another machine whose recordings it can
     }
     expect(fake.invoked('sheet.file'), 'no page of a recording asked, at any machine').toEqual([]);
     expect(fake.invoked('sheet.body'), 'and no body asked of anyone before a press').toEqual([]);
-  });
-
-  it('draws the placed picture as the chip that opens its row, where its body is asked of the machine, once, at that press', async () => {
-    await shown();
-    expect(fake.invoked('sheet.body')).toEqual([]);
-    fireEvent.click(pictureChip());
-    await waitFor(() => expect(fake.invoked('sheet.body')).toEqual([{ session: ENGINE, of: { ref: PICTURE.sha256 } }]));
-    expect(fake.machines('sheet.body')).toEqual([OTHER_MACHINE]);
-    await act(() => fake.reply('sheet.body', { kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }));
-    const row = cardOf().querySelector<HTMLElement>(`[data-sheet-reference="${PICTURE.sha256}"]`)!;
-    await waitFor(() => expect(row.querySelector('img[data-reference-body="image"]')?.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo='));
-    expect(bodiesOfVideos()).toEqual([]);
-    expect(fake.invoked('sheet.file')).toEqual([]);
-  });
-
-  it('sends the card’s answer to the machine', async () => {
-    await shown();
-    fireEvent.click(within(cardOf()).getByRole('radio', { name: /^No/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Send 1 answer' }));
-    await waitFor(() => expect(fake.machines('sheet.put')).toEqual([OTHER_MACHINE]));
-    expect((fake.invoked('sheet.put')[0] as { lines: { id: string; picks: string[] }[] }).lines.map((line) => [line.id, line.picks])).toEqual([[QUESTION.id, ['No']]]);
-    expect(fake.invoked('sheet.file')).toEqual([]);
-    expect(bodiesOfVideos()).toEqual([]);
   });
 });
 

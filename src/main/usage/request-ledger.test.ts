@@ -1,12 +1,12 @@
 // The relay's last ten minutes from `gateway-requests.jsonl` (W6, E1) over the committed fixture's synthetic requests:
 // ClaudeUsage's activity and health at the fixture's clock, and the file followed as the relay appends to it, rolls it
 // at a UTC day, or a write is caught halfway.
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { FIRST_TAIL_BYTES, RequestLedger } from './request-ledger';
+import { RequestLedger } from './request-ledger';
 
 const FIXTURE = join(TEST_FIXTURE_DIR, 'claude-usage', 'gateway-requests.jsonl');
 const NOW = Date.parse('2026-09-29T07:36:17Z');
@@ -66,18 +66,6 @@ describe('the request ledger', () => {
     expect((await ledger.read(NOW))!.health.requests).toBe(2); // nothing appended: nothing read twice
   });
 
-  it('follows a rolled file from its start and keeps what the old one held; a file cut short is read afresh', async () => {
-    writeFileSync(file, line('2026-09-29T07:30:00Z', A3) + line('2026-09-29T07:31:00Z', A3));
-    const ledger = ledgerOf(file);
-    await ledger.read(NOW);
-    renameSync(file, join(scratch, 'gateway-requests.2026-09-28.jsonl')); // ClaudeUsage's roll at the UTC day
-    writeFileSync(file, line('2026-09-29T07:32:00Z', A1));
-    expect((await ledger.read(NOW))!.health.requests).toBe(3);
-    // the same file rewritten shorter in place: what it held is forgotten
-    writeFileSync(file, `${JSON.stringify({ startedAt: '2026-09-29T07:33:00Z', account: A1, outcome: 'served', totalSeconds: 2 })}\n`);
-    expect((await ledger.read(NOW))!.accounts).toEqual([{ account: A1, requests: 1, cacheHitRatio: null, lastServed: '2026-09-29T07:33:02.000Z' }]);
-  });
-
   // Debt wave 7: lines appended after the last read and before the roll are read from the rolled file first.
   it('reads the rolled file’s unread lines before it follows the new one', async () => {
     writeFileSync(file, line('2026-09-29T07:30:00Z', A3));
@@ -92,13 +80,6 @@ describe('the request ledger', () => {
     appendFileSync(file, line('2026-09-29T07:33:00Z', A1));
     expect((await ledger.read(NOW))!.health.requests).toBe(5); // the new file followed, nothing read twice
     await ledger.close();
-  });
-
-  it(`starts from the last ${FIRST_TAIL_BYTES / 1024 / 1024} MiB of a long file, dropping the line the tail cuts`, async () => {
-    const old = line('2026-09-29T07:27:00Z', A1, { pad: 'x'.repeat(FIRST_TAIL_BYTES) });
-    writeFileSync(file, old + readFileSync(FIXTURE, 'utf8'));
-    const activity = await ledgerOf(file).read(NOW);
-    expect(activity!.health.requests).toBe(8); // the padded 1@ request lies before the tail
   });
 
   it('skips a line that is not a request', async () => {

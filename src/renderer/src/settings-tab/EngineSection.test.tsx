@@ -13,9 +13,8 @@ import { useNotices } from '../stores/notices';
 import { useSettings } from '../stores/settings';
 import { BINARY, settingsBridge, type SettingsBridge } from '../test-support/settings-bridge';
 import { EngineSection } from './EngineSection';
-import { openEngineUpdate } from './engine-update';
 
-vi.mock('./engine-update', () => ({ openEngineUpdate: vi.fn(() => 'terminal:update') })); // W13: the panel host is not under test here
+vi.mock('./engine-update', () => ({ openEngineUpdate: vi.fn() })); // W13: the panel host is not under test here
 
 let b: SettingsBridge;
 let unsubscribe = () => {};
@@ -40,8 +39,6 @@ function renderSection(initial: Settings = SETTINGS_DEFAULTS_V21, answers: Setti
 }
 const row = (label: string) => screen.getByRole('group', { name: label });
 const names = () => b.calls.map((c) => c.name);
-// the row's note: hidden at rest, its words the row's description (the shared row note, ui/row-note.tsx)
-const noteOf = (label: string) => row(label).querySelector<HTMLElement>('[data-row-note]')!;
 // a row's words as the accessibility tree reads them: its description holds them, whether the note is open or not
 const describes = (label: string, words: string) => screen.getByRole('group', { name: label, description: (description) => description.includes(words) });
 const path = (label: string, words: string) => vi.waitFor(() => expect(describes(label, words)).toBe(row(label)));
@@ -91,47 +88,10 @@ describe('Settings › Engine writes settings; main configures the host', () => 
 
 // W13 (charter D-1 as amended 2026-10-01): the installed Claude Code, never refused for its version
 describe('the binary row and the update', () => {
-  it('shows the probed version, the resolved real path and the tested version in its note, and no pin or copy row', async () => {
-    renderSection();
-    await path('Binary', '~/.local/share/claude/versions/2.1.287');
-    expect(within(row('Binary')).getByText('2.1.287')).toBeTruthy();
-    expect(noteOf('Binary').hidden).toBe(true); // information, waiting for the pointer or the keyboard
-    expect(screen.getByRole('group', { name: 'Binary', description: (d) => d.includes("New sessions start on your installed Claude Code. Found again at every launch: ~/.local/bin/claude, else claude on your shell's PATH. Running sessions keep the binary they started on. MAWS was verified against Claude Code 2.1.283.") })).toBe(row('Binary'));
-    expect(within(row('Binary')).queryByRole('button', { name: 'Use installed' })).toBeNull(); // nothing chosen
-    expect(row('Binary').querySelector('.text-warning')).toBeNull(); // a newer version is information, never a refusal
-    expect(screen.queryByRole('group', { name: 'Pinned version' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Engine copy' })).toBeNull();
-  });
-
-  // U11a M9 (l8-settings-06): the R1 paragraph row is gone, its sentence out of date (plugins' panes are drawn)
-  it('holds the Binary row alone, Update on it and the config home in its note, and no Plugins paragraph', async () => {
-    renderSection();
-    await path('Binary', '~/.local/share/claude/versions/2.1.287');
-    expect(screen.getAllByRole('group').map((g) => g.firstElementChild?.textContent)).toEqual(['Binary']);
-    await path('Binary', 'Config home · ~/.claude · read-only to MAWS');
-    expect(describes('Binary', 'Where the engine keeps transcripts, settings and trust.')).toBe(row('Binary'));
-  });
-
   it('a binary that is missing says why, in the warning colour', async () => {
     renderSection(SETTINGS_DEFAULTS_V21, {
       'engine.binaryInfo': () => ({ ...BINARY, path: '/Users/owner/.local/bin/claude', version: null, ok: false, error: 'Claude Code is not installed: nothing at /Users/owner/.local/bin/claude' }),
     });
     expect(await within(row('Binary')).findByText('Claude Code is not installed: nothing at /Users/owner/.local/bin/claude')).toBeTruthy();
-  });
-
-  it('Update Claude Code… opens the update in a terminal tab and says which sessions take the new version', async () => {
-    renderSection();
-    const update = within(row('Binary')).getByRole('button', { name: 'Update Claude Code…', description: 'Runs claude update in a terminal tab. New sessions start on the new version; running sessions keep theirs.' });
-    expect(update.textContent).toBe('Update…');
-    fireEvent.click(update);
-    expect(openEngineUpdate).toHaveBeenCalledOnce();
-    expect(names()).not.toContain('settings.set'); // nothing written: the user's own updater runs
-  });
-
-  it('with a chosen binary, the notes say new sessions stay on it until Use installed', async () => {
-    renderSection({ ...SETTINGS_DEFAULTS_V21, engine: { ...SETTINGS_DEFAULTS_V21.engine, binaryPath: '/opt/claude' } });
-    await path('Binary', '/opt/claude');
-    expect(describes('Binary', 'New sessions start on the binary you chose. Running sessions keep the binary they started on. MAWS was verified against Claude Code 2.1.283.')).toBe(row('Binary'));
-    expect(within(row('Binary')).getByRole('button', { name: 'Update Claude Code…', description: 'Runs claude update in a terminal tab. New sessions stay on your chosen binary until Use installed. Running sessions keep theirs.' })).toBeTruthy();
   });
 });

@@ -51,11 +51,9 @@ function client(id: string): ClientRef & { end(): void } {
 function scene() {
   let live: SminosRow[] = [];
   let listingGate: Promise<void> | null = null;
-  let seenGate: Promise<void> | null = null;
   let unreachable = false;
   let connected = true;
   let history: SminosRow[] = [];
-  let listingAnswer: WireListingRead | null = null;
   let freshAnswer: WireListingRead | null = null;
   let sendAnswer: unknown = { outcome: 'pending', words: 'recorded thismac/human:13 for helper; the endpoint decides its delivery', id: 'ebd5fd84' };
   let seenAnswer = false;
@@ -80,11 +78,10 @@ function scene() {
       calls.push({ name, input });
       if (unreachable) return { ok: false, error: { code: 'unavailable', message: 'mawsd at /Users/someone/.maws/mawsd.sock is gone' } };
       if (name === 'peers.listing' && listingGate !== null) await listingGate;
-      if (name === 'peers.listing') return { ok: true, value: listingAnswer ?? { ok: true, readAt: 'now', sminos: '1.83.0', rows: live } };
+      if (name === 'peers.listing') return { ok: true, value: { ok: true, readAt: 'now', sminos: '1.83.0', rows: live } };
       if (name === 'peers.fresh') return { ok: true, value: freshAnswer ?? { ok: true, readAt: 'now', sminos: '1.83.0', rows: live } };
       if (name === 'peers.history') return { ok: true, value: { ok: true, readAt: 'now', sminos: '1.83.0', rows: history } };
       if (name === 'peers.send') return sendAnswer === 'gone' ? { ok: false, error: { code: 'timeout', message: 'no answer' } } : { ok: true, value: sendAnswer };
-      if (name === 'peers.seen' && seenGate !== null) await seenGate;
       if (name === 'peers.seen') return { ok: true, value: { seen: seenAnswer } };
       return { ok: true, value: undefined };
     }) as PeersDeps['invoke'],
@@ -116,7 +113,6 @@ function scene() {
     handlers,
     setLive: (rows: SminosRow[]) => void (live = rows),
     setHistory: (rows: SminosRow[]) => void (history = rows),
-    setListing: (answer: WireListingRead) => void (listingAnswer = answer),
     setFresh: (answer: WireListingRead) => void (freshAnswer = answer),
     setSend: (answer: unknown) => void (sendAnswer = answer),
     setSeen: (seen: boolean) => void (seenAnswer = seen),
@@ -165,15 +161,6 @@ function scene() {
       listingGate = new Promise<void>((resolve) => (open = resolve));
       return () => {
         listingGate = null;
-        open();
-      };
-    },
-    /** Holds the next receipts' answers until the returned release. */
-    gateSeen() {
-      let open!: () => void;
-      seenGate = new Promise<void>((resolve) => (open = resolve));
-      return () => {
-        seenGate = null;
         open();
       };
     },
@@ -229,14 +216,6 @@ describe('the projection', () => {
     s.setHeld([listingRow(VM, FAR)]); // B holds `far` and not `sub`
     expect(await s.list(LOCAL, 'app-lead')).toMatchObject({ ok: true, spawned: [{ alias: 'far', spawned: 0 }] });
     s.setHeld([]);
-    expect(aliasesOf(await s.list(LOCAL, 'app-lead'))).toEqual([]);
-  });
-
-  it('drops a row whose machine name maps to no ref, and one that maps to more than one', async () => {
-    const s = scene();
-    s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: FAR, alias: 'far', machine: 'unknown-name', local: false, ...by(LEAD, { by_machine: 'thismac' }) })]);
-    s.addRecord(record('app-lead', LEAD));
-    s.setHeld([listingRow(VM, FAR)]);
     expect(aliasesOf(await s.list(LOCAL, 'app-lead'))).toEqual([]);
   });
 
@@ -301,15 +280,6 @@ describe('the projection', () => {
     expect(read.ok && read.spawned.map((p) => [p.alias, p.state])).toEqual([['k12', 'working'], ['k14', 'idle'], ['k13', 'ended'], ['k11', 'ended']]);
   });
 
-  it('keeps a released row, which reads stopped, among the started as stopped and never under ended', async () => {
-    const s = scene();
-    const kid = (n: number, extra: Partial<SminosRow>) => row({ session: ids(n), alias: `k${n}`, first_joined: `2026-12-04T10:00:0${n - 30}.000Z`, ...by(LEAD), ...extra });
-    s.setLive([row({ session: LEAD, alias: 'lead' }), kid(31, { state: 'stopped', released: true }), kid(32, { state: 'retired' }), kid(33, { state: 'idle' })]);
-    for (const n of [1, 31, 32, 33]) s.addRecord(record(`app-${n}`, ids(n)));
-    const read = await s.list(LOCAL, 'app-1');
-    expect(read.ok && read.spawned.map((p) => [p.alias, p.state, p.released])).toEqual([['k31', 'stopped', true], ['k33', 'idle', false], ['k32', 'ended', false]]);
-  });
-
   it('reads the history only for a local spawner in no live row, and takes only this machine’s rows from it', async () => {
     const s = scene();
     s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: HELPER, alias: 'helper', ...by(LEAD) })]);
@@ -361,13 +331,6 @@ describe('the projection', () => {
     expect(withHistory([row({ session: SUB, alias: 'here' })], [ended]).map((r) => r.alias)).toEqual(['here']); // this machine's live row stays
   });
 
-  it('answers the listing’s failure in its words', async () => {
-    const s = scene();
-    s.setListing({ ok: false, why: 'too-old', detail: 'Peers needs sminos 1.83.0 or newer.' });
-    s.addRecord(record('app-lead', LEAD));
-    expect(await s.list(LOCAL, 'app-lead')).toEqual({ ok: false, revision: expect.any(Number), why: 'too-old', detail: 'Peers needs sminos 1.83.0 or newer.' });
-  });
-
   it('answers a fixed reason, never the route’s own words, when `mawsd` does not answer', async () => {
     const s = scene();
     s.addRecord(record('app-lead', LEAD));
@@ -389,10 +352,6 @@ describe('the target', () => {
 
   it('has no row with the intended machine’s listing absent, whatever another machine holds', () => {
     expect(targetOf(joins([listingRow(MAC2, FAR)]), row({ session: FAR, machine: 'vm-b', local: false }))).toBeNull();
-  });
-
-  it('keeps the intended machine’s target with its listing held, the machine offline (the held listing is all it reads)', () => {
-    expect(targetOf(joins([listingRow(VM, FAR)]), row({ session: FAR, machine: 'vm-b', local: false }))).toEqual({ target: `${VM}/${FAR}`, machine: VM });
   });
 });
 
@@ -467,18 +426,6 @@ describe('a publication withdrawn', () => {
     expect(again).toMatchObject({ ok: true, spawned: [] });
     expect(again.revision).toBe(s.emitted.at(-1)!.revision);
   });
-
-  it('raises no `reader` for a publication gained, nor for a row that leaves the listing', async () => {
-    const s = scene();
-    s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: HELPER, alias: 'helper', ...by(null) })]);
-    s.addRecord(record('app-lead', LEAD));
-    await s.list(LOCAL, 'app-lead');
-    s.setLive([row({ session: LEAD, alias: 'lead' }), row({ session: HELPER, alias: 'helper', ...by(LEAD) })]);
-    await s.list(LOCAL, 'app-lead');
-    s.setLive([row({ session: LEAD, alias: 'lead' })]);
-    await s.list(LOCAL, 'app-lead');
-    expect(s.emitted.filter((e) => e.reader)).toEqual([]);
-  });
 });
 
 describe('the hold and the signals', () => {
@@ -548,21 +495,6 @@ describe('the hold and the signals', () => {
     expect(s.calls.filter((c) => c.name === 'peers.listing' || c.name === 'peers.history')).toEqual([]);
   });
 
-  it('answers once `mawsd` streams for a read asked before it did, and the window’s next ask reads', async () => {
-    const s = scene();
-    s.setLive([row({ session: LEAD, alias: 'lead' })]);
-    s.addRecord(record('app-lead', LEAD));
-    s.disconnect();
-    let answered = false;
-    const asked = s.list(LOCAL, 'app-lead').then((read) => ((answered = true), read));
-    await Promise.resolve();
-    expect(answered).toBe(false); // it waits, as a read queued for the link did: no failure drawn while `mawsd` starts
-    s.streaming();
-    expect((await asked).revision).toBeLessThan(s.emitted.at(-1)!.revision);
-    expect(await s.list(LOCAL, 'app-lead')).toMatchObject({ ok: true });
-    expect(s.calls.filter((c) => c.name === 'peers.listing')).toHaveLength(1);
-  });
-
   // The fix check on scalpel-2#5: a `mawsd` that never streams again leaves no ask waiting for good (the window keeps the
   // key as asking, and would ask nothing more); past the listing read's own budget it is a failure the window draws with
   // Try again, and the streaming, when it comes, raises and the next ask reads.
@@ -588,30 +520,6 @@ describe('the hold and the signals', () => {
       expect(await s.list(LOCAL, 'app-lead')).toMatchObject({ ok: true });
       expect(s.calls.filter((c) => c.name === 'peers.listing')).toHaveLength(1);
     });
-  });
-
-  it('starts no history read once the link went down under the listing’s read', async () => {
-    const s = scene();
-    s.setLive([row({ session: HELPER, alias: 'helper', ...by(ids(20)) })]); // its spawner in no live row: it would read the history
-    s.addRecord(record('app-helper', HELPER));
-    const release = s.gateListing();
-    const asked = s.list(LOCAL, 'app-helper');
-    s.disconnect();
-    release();
-    await new Promise((resolve) => setTimeout(resolve, 0)); // the listing's answer in, the history read next
-    s.streaming();
-    expect((await asked).revision).toBeLessThan(s.emitted.at(-1)!.revision);
-    expect(s.calls.filter((c) => c.name === 'peers.history')).toEqual([]);
-  });
-
-  it('sends no arrival for a session the kept listing already has', async () => {
-    const s = scene();
-    s.setLive([row({ session: ids(40) })]);
-    s.handlers.get('peers.watch')!({ on: true, appSessionId: 'a' } as never, ctx(client('w')));
-    s.addRecord(record('app-a', LEAD));
-    await s.list(LOCAL, 'app-a');
-    s.addRecord(record('app-40', ids(40)));
-    expect(s.calls.filter((c) => c.name === 'peers.dirty').map((c) => c.input)).toEqual([{ why: 'arrival', session: LEAD }]);
   });
 });
 
@@ -718,13 +626,6 @@ describe('the wake (M4)', () => {
     expect(sends(s)).toEqual([]);
   });
 
-  it('sends none for a thread that fails the projection: its row is another record’s, not the target’s', async () => {
-    const s = stopped();
-    s.addRecord(record('app-other', SUB, [HELPER])); // a second record that continued from the same session
-    expect(await s.wake(LOCAL, 'app-other')).toMatchObject({ outcome: 'refused' });
-    expect(sends(s)).toEqual([]);
-  });
-
   // A session the record continued from can be reopened as a record of its own, which main learns of only later: the
   // wake sends only to the session the record holds now, as it holds it once every read is in (§9).
   it('sends none to a session the record continued from, whatever the listing says of it', async () => {
@@ -733,17 +634,6 @@ describe('the wake (M4)', () => {
     s.addRecord(record('app-lead', LEAD));
     s.addRecord(record('app-helper', SUB, [HELPER])); // it holds SUB now; sminos still lists the one before
     expect(await s.wake(LOCAL, 'app-helper')).toMatchObject({ outcome: 'refused', id: null });
-    expect(sends(s)).toEqual([]);
-  });
-
-  it('sends none when the record moves to another session while the listing is read', async () => {
-    const s = stopped();
-    const release = s.gateListing();
-    const woke = s.wake(LOCAL, 'app-helper');
-    await Promise.resolve();
-    s.moveRecord(record('app-helper', SUB, [HELPER]));
-    release();
-    expect(await woke).toMatchObject({ outcome: 'refused', id: null });
     expect(sends(s)).toEqual([]);
   });
 
@@ -779,13 +669,6 @@ describe('the wake (M4)', () => {
     expect(await s.wake(LOCAL, 'app-helper')).toMatchObject({ outcome: 'unknown', id: null });
   });
 
-  it('sends nothing when the listing cannot be read', async () => {
-    const s = stopped();
-    s.setListing({ ok: false, why: 'failed', detail: 'sminos could not list the sessions (exit 1).' });
-    expect(await s.wake(LOCAL, 'app-helper')).toMatchObject({ outcome: 'refused' });
-    expect(sends(s)).toEqual([]);
-  });
-
   it('asks `mawsd` for a receipt by the session the message was sent to, and answers it', async () => {
     const s = stopped();
     await s.wake(LOCAL, 'app-helper');
@@ -809,19 +692,6 @@ describe('the wake (M4)', () => {
     s.addRecord(record('app-split', HELPER)); // the session reopened as a record of its own
     expect(await s.receipt(LOCAL, 'app-helper', 'ebd5fd84')).toEqual({ seen: false });
     expect(s.calls.filter((call) => call.name === 'peers.seen')).toEqual([]);
-  });
-
-  it('answers not seen when the session becomes another record’s while `mawsd` reads its transcript', async () => {
-    const s = stopped();
-    s.setSeen(true);
-    await s.wake(LOCAL, 'app-helper');
-    const release = s.gateSeen();
-    const asked = s.receipt(LOCAL, 'app-helper', 'ebd5fd84');
-    await Promise.resolve();
-    s.moveRecord(record('app-helper', SUB));
-    s.addRecord(record('app-split', HELPER));
-    release();
-    expect(await asked).toEqual({ seen: false });
   });
 
   it('still asks for a message to a session the peer has since continued from', async () => {

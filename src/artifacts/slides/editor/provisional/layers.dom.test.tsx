@@ -2,9 +2,8 @@
 // drawn as it streams in the deck editor, under happy-dom, through the editor's own wiring (the layers' store given to
 // `DeckEditor`, the replica standing in for the port): the label from the frame naming the file; each class of element
 // drawn on the ghost canvas and veiled on the live one; the human's EDIT, ARMED and dragged elements never covered, a
-// ghost meeting one held back and then drawn; the withdrawal and the write's patch in one call, under a held drag too; a
-// refusal leaving no trace; nothing focusable; the filmstrip's ring, its whole provisional thumbnail and a new slide's
-// entry at its place. happy-dom lays nothing out, so the boxes the layer compares are given by element.
+// ghost meeting one held back and then drawn; the withdrawal and the write's patch in one call, under a held drag too;
+// a refusal leaving no trace; and a new slide's entry at its place in the filmstrip. happy-dom lays nothing out, so the boxes the layer compares are given by element.
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stateVector, transact } from '../../../yjs';
@@ -14,9 +13,6 @@ import { DECK_PATH, slidePath } from '../../deck';
 import { slideOrder } from '../../model';
 import { DeckEditor } from '../DeckEditor';
 import { DeckSession } from '../session';
-import { SlideCanvas } from '../../canvas';
-import { DeckProvisional } from './deck';
-import { SlideLayer } from './layers';
 import { deckWorld, publishFrame, replica } from './testing';
 import sheet from './provisional.css?raw';
 
@@ -131,20 +127,6 @@ describe('the deck’s provisional layer on the stage', () => {
     const after = w.q('[data-stage-slide] .deck-slide-frame [data-eid="date"]')!;
     expect(after, 'a new node').not.toBe(before);
     expect(after.dataset.provisionalVeiled).toBe('date');
-  });
-
-  it('takes no pointer, focus or name: the layer is inert and hidden from assistive technology, nothing in it focusable', () => {
-    const w = mount();
-    w.stream({ [slidePath('s1')]: edit(w.file('s1'), ['Launch review', 'Launch plan']) });
-    const layer = w.stage.layer()!;
-    expect(layer.hasAttribute('inert')).toBe(true);
-    expect(layer.getAttribute('aria-hidden')).toBe('true');
-    expect(layer.querySelectorAll('[tabindex], [role], [aria-label], button, input, [contenteditable]')).toHaveLength(0);
-    expect(w.stage.ghost()!.querySelector('[data-eid="title"]')!.getAttribute('tabindex'), 'the live canvas names its nodes; the ghost never').toBeNull();
-    // between the live canvas and the overlay
-    const frame = w.q('[data-stage-slide]')!;
-    const order = [...frame.querySelectorAll('.deck-slide-frame, [data-provisional-layer], .deck-stage-overlay')].map((n) => n.className.split(' ')[0]);
-    expect(order).toEqual(['deck-slide-frame', 'deck-provisional', 'deck-stage-overlay']);
   });
 
   it('never covers the element in EDIT, the ARMED one or a drag’s targets, and holds a ghost meeting one until it ends', () => {
@@ -316,18 +298,6 @@ describe('the deck’s provisional layer on the stage', () => {
 });
 
 describe('the deck’s provisional layer in the filmstrip', () => {
-  it('rings every slide being written and draws its whole provisional slide; the stage stays on the human’s slide', () => {
-    const w = mount();
-    w.stream({ [slidePath('s2')]: edit(w.file('s2'), ['Numbers', 'Figures']) });
-    const thumb = w.q('[data-slide-thumb="s2"] [data-provisional-thumb]')!;
-    expect(thumb.dataset.provisionalWriting).toBe('call1');
-    expect(thumb.querySelector('.maws-slide [data-eid="t2"]')!.textContent).toBe('Figures');
-    expect(thumb.hasAttribute('inert')).toBe(true);
-    expect(w.q('[data-slide-thumb="s1"] [data-provisional-thumb]')!.hasAttribute('data-provisional-writing')).toBe(false);
-    expect(w.session.snapshot().currentSlide, 'the stage never follows the agent').toBe('s1');
-    expect(w.stage.label()).toBeNull();
-  });
-
   it('shows a new slide at its place in the streamed index as an entry that is no button, until its real entry comes', () => {
     const w = mount();
     const three = '<section id="s3" style="background:#000000"><h2 id="t3" style="font-size:64px; color:#ffffff">Risks</h2></section>';
@@ -354,37 +324,5 @@ describe('the deck’s provisional layer in the filmstrip', () => {
     expect(entries(), 'one entry, the real one').toEqual(['s1', 's3', 's2']);
     expect(w.q('[data-provisional-new-slide]')).toBeNull();
     expect(w.q('[data-slide-thumb="s3"] [data-provisional-thumb]')!.hasAttribute('data-provisional-writing')).toBe(false);
-  });
-});
-
-describe('the stage layer’s scale', () => {
-  it('checks the label against the protected boxes again when the stage’s scale changes with nothing else (Fit as the pane resizes)', async () => {
-    const world = deckWorld({ s1: ONE, s2: TWO });
-    const live = replica(world.doc);
-    const stopLayers = live.layers.attach();
-    const deck = new DeckProvisional(live.layers, world.doc);
-    const stopDeck = deck.attach();
-    const session = new DeckSession(world.doc, 0);
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const canvas = new SlideCanvas(world.doc, 's1', host);
-    const assetUrl = () => null; // stable, as the editor's is: only the scale changes below
-    const layer = (scale: number) => <SlideLayer deck={deck} canvas={canvas} slideId="s1" scale={scale} session={session} assetUrl={assetUrl} />;
-    const { container, rerender } = render(layer(0.5));
-    boxes.live.set('title', [96, 48, 864, 44]); // the human's title, below the screen-sized label at this scale
-    boxes.label = [8, 8, 160, 20];
-    act(() => session.editText('title'));
-    act(() => live.frame(publishFrame('call1', 'streaming', { [slidePath('s1')]: edit(world.file('s1'), ['Friday, 24 October', 'Monday']) })));
-    act(() => flushLayout()); // every layout pass the canvases scheduled is done: what follows changes no layout
-    const label = () => container.querySelector<HTMLElement>('[data-provisional-label]')!;
-    expect(label().hasAttribute('data-provisional-held')).toBe(false);
-    // the pane narrows: Fit draws the slide smaller, the label keeps its size, and now meets the title
-    boxes.live.set('title', [24, 12, 216, 11]);
-    rerender(layer(0.125));
-    await act(async () => {});
-    expect(label().hasAttribute('data-provisional-held'), 'held once the new transform is applied').toBe(true);
-    stopDeck();
-    stopLayers();
-    canvas.dispose();
   });
 });

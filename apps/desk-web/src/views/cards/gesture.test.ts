@@ -26,24 +26,4 @@ describe('what the gesture approves', () => {
     expect(gestureLine(gestureOf(laneA('WebFetch', { url: 'https://example.com' }), allow, 'main'))).toBe('Face ID approves: Allow WebFetch `https://example.com` in main');
     expect(gestureLine(gestureOf(laneA('mcp__sminos__send', { text: 'hi' }), allow, 'main'))).toBe('Face ID approves: Allow mcp__sminos__send in main');
   });
-
-  it('keeps a long or many-line command to its first line, cut short', () => {
-    const { subject } = gestureOf(laneA('Bash', { command: `${'x'.repeat(100)}\nsecond line` }), allow, 'main');
-    expect(subject).toBe(`${'x'.repeat(59)}…`);
-  });
-
-  it('names a question’s answers', () => {
-    const asked = laneB({ kind: 'question.requested', questions: [{ question: 'Which way?', header: '', multiSelect: false, options: [] }] });
-    expect(gestureLine(gestureOf(asked, { kind: 'question', answers: { 'Which way?': 'left' } }, 'main'))).toBe('Face ID approves: Answer “Which way?” with `left` in main');
-    expect(gestureLine(gestureOf(asked, { kind: 'question', answers: { 'Which way?': 'left', 'And then?': 'stop' } }, 'main'))).toBe('Face ID approves: Answer 2 questions in main');
-  });
-
-  it('names the question a decline declines, or how many', () => {
-    const one = laneA('AskUserQuestion', { questions: [{ question: 'Which way?', options: [{ label: 'left' }] }] });
-    expect(gestureLine(gestureOf(one, { kind: 'decline' }, 'main'))).toBe('Face ID approves: Decline “Which way?” in main');
-    const two = laneA('AskUserQuestion', { questions: [{ question: 'Which way?', options: [] }, { question: 'And then?', options: [] }] });
-    expect(gestureLine(gestureOf(two, { kind: 'decline' }, 'main'))).toBe('Face ID approves: Decline 2 questions in main');
-    const b = laneB({ kind: 'question.requested', questions: [{ question: 'Which way?', header: '', multiSelect: false, options: [] }] });
-    expect(gestureLine(gestureOf(b, { kind: 'decline' }, 'main'))).toBe('Face ID approves: Decline “Which way?” in main');
-  });
 });

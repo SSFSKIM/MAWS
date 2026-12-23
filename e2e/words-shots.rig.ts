@@ -239,7 +239,7 @@ function quietRepo(name: string): string {
   return dir;
 }
 
-// ClaudeUsage's committed fixture, its readings moved so the newest is two minutes old (c7-shots' way).
+// ClaudeUsage's committed fixture, its readings moved so the newest is two minutes old.
 function usageFixture(name = 'claude-usage'): string {
   const usage = join(SCRATCH, name);
   if (existsSync(usage)) return usage;
@@ -294,7 +294,7 @@ function trust(configDir: string) {
   writeFileSync(join(configDir, '.claude.json'), `${JSON.stringify({ hasCompletedOnboarding: true, projects }, null, 2)}\n`);
 }
 
-// A session the engine store lists: its first row only (the rig's way since the pin; c7-shots' too).
+// A session the engine store lists: its first row only (the rig's way since the pin).
 function seedSession(config: string, dir: string, engineId: string, title: string, at: string) {
   const project = join(config, 'projects', dir.replace(/[^a-zA-Z0-9]/g, '-'));
   mkdirSync(project, { recursive: true });
@@ -8149,7 +8149,7 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
       await dsAtRest('official');
       await dsAction('delete').click();
       // the delete asks first; confirmed, the store refuses it while a live artifact names the system, and the sheet says
-      // so (e2e/design-systems.spec.ts's Acceptance 13); nothing is deleted
+      // so (src/engine-host/design-systems/index.test.ts, Acceptance 13); nothing is deleted
       await page.getByRole('dialog', { name: /^Delete “.+”\?$/ }).getByRole('button', { name: E.confirmDelete, exact: true }).click();
       await expect(inUse(), 'the in-use sheet').toBeVisible({ timeout: 15_000 });
     }, {

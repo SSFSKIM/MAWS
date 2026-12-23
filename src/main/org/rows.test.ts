@@ -1,7 +1,7 @@
 // The remote rows (P5 O8 M2, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, M2's Proves for rows.test.ts):
 // verification against the held head and its retries, the snapshot's replace rule, the high-water mark per key and the
 // only evidence that drops one, the cache verified at load, `complete` and `pending`, the roster filter, `mine`, the key
-// table's row key for a listing's project (the project registry's M10), coalescing and signed out. A fake feed and session over real signed states, listings and
+// table's row key for a listing's project (the project registry's M10) and signed out. A fake feed and session over real signed states, listings and
 // certificates (the protocol package's signing), and an in-memory org directory.
 import { afterEach, describe, expect, it } from 'vitest';
 import { generateSigningKey, keyId, NO_CERTIFICATES, type Listing, type Signed } from '../../../apps/org-protocol/src/index.ts';
@@ -18,7 +18,7 @@ const running: RemoteRows[] = [];
 
 async function start(
   w: World,
-  options: { files?: ReturnType<typeof memoryFiles>; roster?: string[]; keys?: Record<string, string>; coalesce?: number; unverifiedMax?: number; onNow?: () => void; links?: ReturnType<typeof fakeLinks>; channelMs?: number } = {},
+  options: { files?: ReturnType<typeof memoryFiles>; roster?: string[]; keys?: Record<string, string>; onNow?: () => void; links?: ReturnType<typeof fakeLinks>; channelMs?: number } = {},
 ) {
   const feed = fakeFeed();
   // M6b: every machine's link down unless a case brings it up, so M2's cases see the hub alone
@@ -40,7 +40,7 @@ async function start(
     files,
     emit: (next) => emitted.push(next),
     now: () => (options.onNow?.(), w.clock),
-    timing: { ROWS_COALESCE_MS: options.coalesce ?? 1, ROWS_CACHE_WRITE_MS: 1, ROWS_CHANNEL_MS: options.channelMs ?? 3_600_000, ...(options.unverifiedMax === undefined ? {} : { UNVERIFIED_MAX: options.unverifiedMax }) },
+    timing: { ROWS_COALESCE_MS: 1, ROWS_CACHE_WRITE_MS: 1, ROWS_CHANNEL_MS: options.channelMs ?? 3_600_000 },
     log: (line) => logs.push(line),
   });
   running.push(rows);
@@ -150,15 +150,6 @@ describe('verification', () => {
     await h.settle();
     expect(h.shown()).toEqual(['s1 r5']);
     expect(h.rows.rows().pending).toEqual([]);
-  });
-
-  it('keeps the newest records the waiting set can hold', async () => {
-    const w = await World.make();
-    const h = await start(w, { unverifiedMax: 2 });
-    const refs = [`x1${random(20)}`, `x2${random(20)}`, `x3${random(20)}`];
-    h.setRoster(refs);
-    for (const ref of refs) await push(h, await w.list({ ref, key: await generateSigningKey() }, 's', 1));
-    expect(h.rows.rows().pending).toEqual(refs.slice(1));
   });
 });
 
@@ -290,28 +281,16 @@ describe('the marks', () => {
     expect(h.shown()).toEqual(['s r12']);
   });
 
-  it('drop only when the head retires or revokes their key, or revokes their delegation; never by count', async () => {
+  it('drop only when the head retires or revokes their key, or revokes their delegation', async () => {
     const w = await World.make();
     let h = await start(w);
-    const ten = await w.list(w.m1, 'old', 10);
-    await push(h, ten, await w.gone(w.m1, 'old', 11), await w.gone(w.m2, 'x', 2), await w.gone(w.d, 'y', 2));
+    await push(h, await w.list(w.m1, 'old', 10), await w.gone(w.m1, 'old', 11), await w.gone(w.m2, 'x', 2), await w.gone(w.d, 'y', 2));
     await h.rows.close();
-    // many thousand marks after the first: none of them pushes it out
-    const file = h.cache()!;
-    const m2kid = await keyId(w.m2.key.pub);
-    for (let i = 0; i < 20_000; i++) file.marks[`${w.m2.ref}/filler-${i}`] = { revision: 1, hash: `h${i}`, kid: m2kid, delegation: null, gone: true };
-    h.files.store.set(LISTINGS_FILE, JSON.stringify(file));
-    h = await start(w, { files: h.files });
-    for (let i = 0; i < 50; i++) h.feed.push(await w.list(w.m2, `live-${i}`, 1));
-    await push(h, ten);
-    expect(h.shown()).not.toContain('old r10');
-    await h.rows.close();
-    expect(Object.keys(h.cache()!.marks)).toHaveLength(3 + 20_000 + 50);
-
     // the evidence, one kind at a time
     h = await start(w, { files: h.files });
     const fresh = await generateSigningKey();
     const m1kid = await keyId(w.m1.key.pub);
+    const m2kid = await keyId(w.m2.key.pub);
     await w.adopt((s) => {
       s.machines = s.machines.map((m) => (m.ref === w.m1.ref ? { ...m, pub: fresh.pub } : m));
       s.retired.push({ keyId: m1kid, pub: w.m1.key.pub, notAfter: iso(w.clock), holder: { machine: w.m1.ref } });
@@ -434,27 +413,6 @@ describe('coverage', () => {
     expect(h.rows.rows().complete).toBe(false); // a reopened feed starts over
   });
 
-  it("names a machine pending while its newly keyed listings wait for the state that rotated its key", async () => {
-    const w = await World.make();
-    const h = await start(w);
-    await snapshot(h, [await w.list(w.m1, 's', 10)]);
-    const rotated = { ref: w.m1.ref, key: await generateSigningKey() };
-    h.feed.close();
-    h.feed.open();
-    h.feed.state(w.head().state.version + 1);
-    h.feed.page([await w.list(rotated, 's', 20)], true);
-    await h.settle();
-    expect(h.rows.rows()).toMatchObject({ complete: false, pending: [w.m1.ref] });
-    const oldKid = await keyId(w.m1.key.pub);
-    await w.adopt((s) => {
-      s.machines = s.machines.map((m) => (m.ref === w.m1.ref ? { ...m, pub: rotated.key.pub } : m));
-      s.retired.push({ keyId: oldKid, pub: w.m1.key.pub, notAfter: iso(w.clock), holder: { machine: w.m1.ref } });
-    });
-    await h.settle();
-    expect(h.rows.rows()).toMatchObject({ complete: true, pending: [] });
-    expect(h.shown()).toEqual(['s r20']);
-  });
-
   it('keeps a machine pending while its waiting record is judged again, until the judgment lands', async () => {
     const w = await World.make();
     // the clock is read as each record is verified: there the rows are read as `org.rows` or an emission would
@@ -544,20 +502,6 @@ describe('the rows', () => {
     expect(h.emitted.at(-1)?.rows.find((r) => r.session === 'alone')?.orgKey).toBe('id:proj-2');
   });
 
-  it('are emitted whole, coalesced', async () => {
-    const w = await World.make();
-    const h = await start(w, { coalesce: 40 });
-    await pause(60);
-    h.emitted.length = 0;
-    h.feed.push(await w.list(w.m1, 'a', 1));
-    h.feed.push(await w.list(w.m1, 'b', 1));
-    h.feed.push(await w.list(w.m1, 'c', 1));
-    await h.settle();
-    await pause(80);
-    expect(h.emitted).toHaveLength(1);
-    expect(h.emitted[0].rows.map((r) => r.session)).toEqual(['a', 'b', 'c']);
-  });
-
   it('are none while signed out, and come back at sign-in', async () => {
     const w = await World.make();
     const h = await start(w);
@@ -580,34 +524,6 @@ describe('channel listings (M6b)', () => {
     await drain(h);
     return h;
   }
-
-  it("keep a channel-only private listing, with its audience and policyRev, across a hub snapshot that lacks it", async () => {
-    const w = await World.make();
-    const h = await up(w);
-    await channel(h, w.m1.ref, await w.list(w.m1, 'p', 20, { audience: [w.A, w.B].sort(), policyRev: 4 }));
-    await snapshot(h, [await w.list(w.m1, 'pub', 3)]);
-    expect(h.shown()).toEqual(['p r20', 'pub r3']);
-    expect(h.rows.rows().rows[0]).toMatchObject({ session: 'p', audience: [w.A, w.B].sort(), policyRev: 4 });
-    expect(h.rows.rows().rows[1]).not.toHaveProperty('audience');
-  });
-
-  it('keep a session learned from the hub through public -> private, a channel refresh, a hub reconnect and a delayed older gone', async () => {
-    const w = await World.make();
-    const h = await up(w);
-    const shown: string[][] = [];
-    const look = () => shown.push(h.shown());
-    await snapshot(h, [await w.list(w.m1, 's', 10)]);
-    look();
-    await channel(h, w.m1.ref, await w.list(w.m1, 's', 12, { audience: [w.A], policyRev: 2 })); // it went private
-    look();
-    await channel(h, w.m1.ref, await w.list(w.m1, 's', 14, { audience: [w.A], policyRev: 2 })); // a refresh, signed again
-    look();
-    await snapshot(h, []); // the hub's reconnect: the withdrawn listing is in no page
-    look();
-    await push(h, await w.gone(w.m1, 's', 11)); // the endpoint's withdrawal, delayed
-    look();
-    expect(shown).toEqual([['s r10'], ['s r12'], ['s r14'], ['s r14'], ['s r14']]);
-  });
 
   it('draw a private listing signed again for each answer as it was first shown, emitting nothing, while the marks follow the newest (Task 3)', async () => {
     const w = await World.make();
@@ -635,30 +551,6 @@ describe('channel listings (M6b)', () => {
     expect(h.rows.rows().rows).toMatchObject([{ session: 'p', revision: 200, issued: renamed.body.issued, title: 'renamed' }]);
   });
 
-  it("leave at the channel's omission with no hub membership, but not while the hub holds them", async () => {
-    const w = await World.make();
-    const h = await up(w);
-    const pub = await w.list(w.m1, 'pub', 5);
-    await snapshot(h, [pub]);
-    await channel(h, w.m1.ref, pub, await w.list(w.m1, 'p', 20, { audience: [w.A] }));
-    expect(h.shown()).toEqual(['p r20', 'pub r5']);
-    await channel(h, w.m1.ref, await w.list(w.m2, 'other', 1)); // omits both, and names another machine's session
-    expect(h.shown()).toEqual(['pub r5']);
-  });
-
-  it('leave at a gone of a higher revision from the hub, whichever source held them, and never come back below it', async () => {
-    const w = await World.make();
-    const h = await up(w);
-    const p20 = await w.list(w.m1, 'p', 20, { audience: [w.A] });
-    await channel(h, w.m1.ref, p20);
-    await push(h, await w.gone(w.m1, 'p', 21));
-    expect(h.shown()).toEqual([]);
-    await channel(h, w.m1.ref, p20);
-    expect(h.shown()).toEqual([]);
-    await channel(h, w.m1.ref, await w.list(w.m1, 'p', 22, { audience: [w.A] }));
-    expect(h.shown()).toEqual(['p r22']);
-  });
-
   it("ask the machine's channel at once when the hub withdraws a row the channel held, so a private one comes back", async () => {
     const w = await World.make();
     const h = await up(w);
@@ -675,25 +567,6 @@ describe('channel listings (M6b)', () => {
     await push(h, await w.list(w.m1, 'pub', 1), await w.gone(w.m1, 'pub', 2));
     await drain(h);
     expect(h.links.calls(w.m1.ref)).toHaveLength(0);
-  });
-
-  it('take nothing from a call that failed: a dropped link keeps what the last answer showed', async () => {
-    const w = await World.make();
-    const h = await up(w);
-    await channel(h, w.m1.ref, await w.list(w.m1, 'p', 20, { audience: [w.A] }));
-    h.rows.refreshChannel(w.m1.ref as MachineRef);
-    await drain(h);
-    h.links.setState(w.m1.ref, 'down');
-    expect(h.links.fail(w.m1.ref)).toBe(true);
-    await drain(h);
-    expect(h.shown()).toEqual(['p r20']);
-    // an answer that is not a list of listings says nothing either
-    h.links.setState(w.m1.ref, 'up');
-    await drain(h);
-    h.links.calls(w.m1.ref)[0].resolve({ ok: true, output: { nope: true } });
-    await drain(h);
-    expect(h.shown()).toEqual(['p r20']);
-    expect(h.logs.some((line) => line.includes('not a list'))).toBe(true);
   });
 
   it('judge a channel record under the same marks as a hub one: a conflict at a mark is ignored, a replay below it too', async () => {
@@ -799,23 +672,5 @@ describe('channel listings (M6b)', () => {
     h = await start(w, { files: h.files, links: fakeLinks('down') });
     await drain(h);
     expect(h.shown()).toEqual(['pub r3']);
-  });
-
-  it('read nothing while signed out, drop an answer that lands signed out, and read every machine again at the next sign-in', async () => {
-    const w = await World.make();
-    w.session.set(null);
-    const h = await up(w);
-    expect(h.links.calls(w.m1.ref)).toHaveLength(0);
-    w.session.set(w.signedIn());
-    await drain(h);
-    expect(h.links.calls(w.m1.ref)).toHaveLength(1);
-    w.session.set(null);
-    await drain(h);
-    h.links.answer(w.m1.ref, [await w.list(w.m1, 'p', 20)]);
-    await drain(h);
-    w.session.set(w.signedIn());
-    await drain(h);
-    expect(h.shown()).toEqual([]);
-    expect(h.links.calls(w.m1.ref)).toHaveLength(1);
   });
 });

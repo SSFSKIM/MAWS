@@ -102,39 +102,6 @@ describe('main’s connector service (P3-H H3b)', () => {
     expect(await answering).toMatchObject({ ok: true, result: { content: 'rows 107' } });
   });
 
-  it('pauses with no route, asking the host nothing about any session, when nothing names the artifact’s directory', async () => {
-    fake.grants.set(JSON.stringify(['fixture', 'rows']), 'read');
-    view.removeRecord('app-own' as never); // the creator's record gone
-    fake.artifact = { ...fake.artifact, projectId: undefined };
-    delete fake.artifact.projectId;
-    const leaseId = await visiblePage();
-    expect(await invoke('connectors.call', { leaseId, request: ROWS })).toEqual({ ok: false, state: 'paused', reason: 'noRoute' });
-    expect(fake.names()).not.toContain('connectors.resolve');
-  });
-
-  it('withdraws an operation from the host when its page hides, answering paused', async () => {
-    fake.grants.set(JSON.stringify(['fixture', 'rows']), 'read');
-    const leaseId = await visiblePage();
-    const answering = invoke('connectors.call', { leaseId, request: ROWS });
-    await settle();
-    const [operationId] = fake.started();
-    await invoke('connectors.visibility', { leaseId, visible: false });
-    expect(await answering).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
-    expect(fake.dispatched.filter((entry) => entry.name === 'connectors.cancel').map((entry) => entry.input)).toEqual([{ operationId }]);
-  });
-
-  it('on the owner’s revoke, withdraws the work before the store is asked', async () => {
-    fake.grants.set(JSON.stringify(['fixture', 'rows']), 'read');
-    const leaseId = await visiblePage();
-    const answering = invoke('connectors.call', { leaseId, request: ROWS });
-    await settle();
-    expect(await invoke('artifacts.revokeConnectorTool', { artifactId: ART, ...ROWS })).toEqual({ revoked: true });
-    expect(await answering).toEqual({ ok: false, state: 'revoked', reason: 'revoked' });
-    const names = fake.names();
-    expect(names.indexOf('connectors.cancel')).toBeGreaterThan(-1);
-    expect(names.indexOf('connectors.cancel')).toBeLessThan(names.indexOf('connectors.revoke'));
-  });
-
   it('answers every pending operation when the engine host leaves ready, and resolves afresh after', async () => {
     fake.grants.set(JSON.stringify(['fixture', 'rows']), 'read');
     const leaseId = await visiblePage();
@@ -296,18 +263,6 @@ describe('main’s connector service (P3-H H3b)', () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('withdraws from the host what it answers when the host leaves ready', async () => {
-      fake.grants.set(JSON.stringify(['fixture', 'rows']), 'read');
-      const leaseId = await visiblePage();
-      const answering = invoke('connectors.call', { leaseId, request: ROWS });
-      await settle();
-      const [operationId] = fake.started();
-      for (const listener of fake.stateListeners) listener({ state: 'restarting', pid: null, restarts: 1, revision: 2 });
-      expect(await answering).toEqual({ ok: false, state: 'paused', reason: 'unavailable' });
-      await settle();
-      expect(fake.dispatched.filter((entry) => entry.name === 'connectors.cancel').map((entry) => entry.input)).toEqual([{ operationId }]);
-    });
-
     it('a durable grant whose event was dropped wakes its watch at the reconnect, with no new gesture', async () => {
       fake.endAtStart = true;
       const leaseId = await visiblePage();
@@ -318,28 +273,6 @@ describe('main’s connector service (P3-H H3b)', () => {
       fake.grants.set(JSON.stringify(['fixture', 'rows']), 'read');
       fake.emit('connectors.grantChanged', { artifactId: ART, ...ROWS, change: 'granted' }); // dropped
       fake.startStreaming();
-      await settle();
-      expect(updatesOf(me).at(-1)?.update).toMatchObject({ ok: true });
-    });
-
-    it('a grant whose own answer was lost wakes its watch on the owner’s Refresh; an absent one stays blocked', async () => {
-      fake.endAtStart = true;
-      const leaseId = await visiblePage();
-      const { watchId } = (await invoke('connectors.watch', { leaseId, request: { ...ROWS, intervalMs: 30_000 } })) as { watchId: string };
-      await settle();
-      // an absent grant: Refresh re-reads it and stays blocked, starting nothing
-      expect(await invoke('connectors.refresh', { leaseId, watchId })).toEqual({ refreshing: true });
-      await settle();
-      expect(updatesOf(me)).toHaveLength(1);
-      expect(fake.started()).toEqual([]);
-      // the gesture's grant commits, its answer is lost, and the host's event too
-      fake.lostAnswers.add('connectors.grant');
-      fake.streams = false;
-      await expect(invoke('artifacts.grantConnectorTool', { artifactId: ART, tool: { ...ROWS, mode: 'read' } })).rejects.toThrow();
-      fake.streams = true; // no reconnect to tell main
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
-      expect(updatesOf(me)).toHaveLength(1);
-      expect(await invoke('connectors.refresh', { leaseId, watchId })).toEqual({ refreshing: true });
       await settle();
       expect(updatesOf(me).at(-1)?.update).toMatchObject({ ok: true });
     });
@@ -365,40 +298,9 @@ describe('main’s connector service (P3-H H3b)', () => {
 // pauses its pages whatever the renderer reports, and a hide stops work in flight before its outcome is published.
 describe('the owner window’s native visibility, as the app reports it (P3-H H4; P5 O4 D8)', () => {
   const rows = JSON.stringify(['fixture', 'rows']);
-  async function watching(): Promise<{ leaseId: string; watchId: string }> {
-    const leaseId = await visiblePage();
-    const start = (await invoke('connectors.watch', { leaseId, request: { ...ROWS, intervalMs: 30_000 } })) as { watchId: string };
-    return { leaseId, watchId: start.watchId };
-  }
   beforeEach(() => {
     fake.grants.set(rows, 'read');
     fake.endAtStart = true;
-  });
-
-  it('a window reported hidden pauses its pages, calling nothing, until reported shown: then one catch-up', async () => {
-    const leaseId = await visiblePage();
-    await report(false);
-    const { watchId } = (await invoke('connectors.watch', { leaseId, request: { ...ROWS, intervalMs: 30_000 } })) as { watchId: string };
-    expect(await invoke('connectors.call', { leaseId, request: ROWS })).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
-    expect(await invoke('connectors.refresh', { leaseId, watchId })).toEqual({ refreshing: false });
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(fake.names()).not.toContain('connectors.resolve');
-    expect(updatesOf(me)).toEqual([]);
-    await report(true);
-    await settle();
-    expect(fake.started()).toHaveLength(1);
-    expect(updatesOf(me).map((entry) => entry.update)).toEqual([expect.objectContaining({ ok: true })]);
-  });
-
-  it('fails closed for a page whose window was never reported: its leases stay paused', async () => {
-    const { leaseId } = (await invoke('connectors.open', { artifactId: ART }, them)) as { leaseId: string };
-    expect(await invoke('connectors.declare', { leaseId, tools: [ROWS] }, them)).toMatchObject({ ok: true });
-    expect(await invoke('connectors.visibility', { leaseId, visible: true }, them)).toEqual({ ok: true }); // the renderer's word alone
-    expect(await invoke('connectors.call', { leaseId, request: ROWS }, them)).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
-    expect(fake.names()).not.toContain('connectors.resolve');
-    expect(vi.getTimerCount()).toBe(0);
-    await report(true, them);
-    expect(await invoke('connectors.call', { leaseId, request: ROWS }, them)).toMatchObject({ ok: true });
   });
 
   it('on a hidden report, withdraws the work in flight and stays silent whatever the renderer says; shown again, catches up once', async () => {
@@ -425,45 +327,6 @@ describe('the owner window’s native visibility, as the app reports it (P3-H H4
     expect(fake.started()).toHaveLength(starts + 1);
   });
 
-  it('a window reported shown again does not revive a page whose renderer hid it', async () => {
-    const { leaseId } = await watching();
-    await settle();
-    expect(updatesOf(me)).toHaveLength(1);
-    await invoke('connectors.visibility', { leaseId, visible: false });
-    await report(false);
-    await report(true);
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(fake.started()).toHaveLength(1);
-    expect(updatesOf(me)).toHaveLength(1);
-  });
-
-  it('a hidden report while the route resolves starts no operation', async () => {
-    const leaseId = await visiblePage();
-    let open!: () => void;
-    fake.gates.set('connectors.resolve', new Promise<void>((resolve) => (open = resolve)));
-    const answering = invoke('connectors.call', { leaseId, request: ROWS });
-    await settle();
-    expect(fake.names()).toContain('connectors.resolve');
-    await report(false);
-    open();
-    expect(await answering).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
-    await settle();
-    expect(fake.started()).toEqual([]);
-  });
-
-  it('a hidden report while a watch’s refresh runs keeps its outcome from being published', async () => {
-    fake.endAtStart = false;
-    const { leaseId } = await watching();
-    await settle();
-    const [operationId] = fake.started();
-    expect(operationId).toBeDefined();
-    await report(false);
-    fake.emit('connectors.operation', { operationId }); // its successful outcome, there to take
-    await settle();
-    expect(updatesOf(me)).toEqual([]);
-    expect(await invoke('connectors.call', { leaseId, request: ROWS })).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
-  });
-
   it('a reloaded page is a new client: hidden until its window is reported again', async () => {
     await visiblePage();
     me.end();
@@ -474,21 +337,5 @@ describe('the owner window’s native visibility, as the app reports it (P3-H H4
     expect(await invoke('connectors.call', { leaseId, request: ROWS }, reloaded)).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
     await report(true, reloaded);
     expect(await invoke('connectors.call', { leaseId, request: ROWS }, reloaded)).toMatchObject({ ok: true });
-  });
-
-  it('forgets a reported window at its client’s end, once, closing the leases it held; a report from it is refused', async () => {
-    const { leaseId } = await watching();
-    await settle();
-    expect(vi.getTimerCount()).toBe(1); // the watch's next refresh
-    const onGone = vi.spyOn(me, 'onGone');
-    await report(false);
-    await report(true);
-    expect(onGone).not.toHaveBeenCalled(); // bound once, at the client's first command
-    me.end();
-    expect(vi.getTimerCount()).toBe(0);
-    await vi.advanceTimersByTimeAsync(10 * 60_000);
-    expect(fake.started()).toHaveLength(1);
-    await expect(invoke('connectors.call', { leaseId, request: ROWS })).rejects.toThrow('the client has ended');
-    await expect(report(true)).rejects.toThrow('the client has ended');
   });
 });

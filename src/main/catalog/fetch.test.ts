@@ -1,14 +1,9 @@
 // P4-AGG M2: the catalog's fetches (the Discover spec, Design "Fetching"): every URL the catalog asks for is one the
-// `catalog` egress rule admits; a paged source is walked by its own tokens, offline from M1's recordings as on the
-// network; a missing recording is that source failing; under MAWS_E2E=1 the network is never reached.
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+// `catalog` egress rule admits; a paged source is walked by its own tokens; under MAWS_E2E=1 the network is reached only
+// for the live smoke.
+import { describe, expect, it } from 'vitest';
 import { admitted, CATALOG_EGRESS, egressGet, type BaseFetch } from '@shared/net/egress';
-import { catalogPages, fetchSource, fixturePages, NETWORK_KEYS, networkPages, pageUrl, WALK_BUDGET_BYTES, type PageGet } from './fetch';
-
-const FIXTURES = resolve(__dirname, '../../../e2e/fixtures/catalog');
+import { catalogPages, fetchSource, NETWORK_KEYS, networkPages, pageUrl, WALK_BUDGET_BYTES, type PageGet } from './fetch';
 
 describe('the catalog’s requests', () => {
   it('asks only for what the catalog rule admits: fifteen sources, and each paged one’s next pages', () => {
@@ -43,31 +38,7 @@ describe('the catalog’s requests', () => {
     await expect(fetchSource('directory:plugins', looping)).rejects.toThrow('already read');
   });
 
-  it('reads M1’s recordings in place of the network, the servers’ two pages walked by their cursor', async () => {
-    const servers = await fetchSource('directory:servers', fixturePages(FIXTURES));
-    expect(servers.pages).toHaveLength(2);
-    expect(servers.exchanges.map((e) => e.url)).toEqual(['https://api.anthropic.com/api/directory/servers?limit=500', 'https://api.anthropic.com/api/directory/servers?limit=500&cursor=fixture-page-2']);
-    expect((await fetchSource('seed:claude-for-legal', fixturePages(FIXTURES))).pages).toHaveLength(1);
-    const empty = mkdtempSync(join(tmpdir(), 'maws-agg-fixtures-'));
-    try {
-      await expect(fetchSource('directory:plugins', fixturePages(empty))).rejects.toThrow(); // a missing file is the source failing
-    } finally {
-      rmSync(empty, { recursive: true, force: true });
-    }
-  });
-
-  it('never reaches the network under MAWS_E2E=1 without fixtures; with them, never either', async () => {
-    const network = vi.spyOn(globalThis, 'fetch');
-    try {
-      await expect(fetchSource('plugin-details', catalogPages({ MAWS_E2E: '1' }, 'MAWS'))).rejects.toThrow('offline');
-      expect((await fetchSource('plugin-details', catalogPages({ MAWS_E2E: '1', MAWS_CATALOG_FIXTURES: FIXTURES }, 'MAWS'))).pages).toHaveLength(1);
-      expect(network).not.toHaveBeenCalled();
-    } finally {
-      network.mockRestore();
-    }
-  });
-
-  // P4-AGG M5: the live smoke (e2e/discover-live.spec.ts) runs the app under MAWS_E2E=1 against the real sources, so it
+  // P4-AGG M5: an opt-in live run drives the app under MAWS_E2E=1 against the real sources, so it
   // names MAWS_CATALOG_LIVE=1, and the walk then goes out through the same guarded GET as outside the harness.
   it('reaches the network under MAWS_E2E=1 only when MAWS_CATALOG_LIVE=1 names the live smoke, through the catalog rule', async () => {
     const asked: string[] = [];

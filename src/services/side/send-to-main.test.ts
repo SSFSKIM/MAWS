@@ -1,5 +1,6 @@
 // Send to main (E3 execution document, Design §8): the anchored comment to the parent itself, as the composer would
-// send it: a `next` steer while a turn runs, otherwise a send through the app queue; the host's refusal verbatim.
+// send it: a `next` steer while a turn runs, otherwise a send through the app queue. The host's refusal, passed on
+// verbatim, is src/services/sessions/service-register.test.ts's.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -22,11 +23,9 @@ describe('sendToMain', () => {
   let parent: AppSessionId;
   let calls: { name: string; input: Record<string, unknown> }[];
   let turn: unknown;
-  let refuse: string | null;
   const anchor: Anchor = { kind: 'file-line', locator: '/r/x.ts#L42', label: 'x.ts:42', path: '/r/x.ts', line: 42 };
   const dispatch: HostDispatch = async (_owner, name, input) => {
     calls.push({ name, input: input as Record<string, unknown> });
-    if (refuse !== null && name !== 'session.status') return { ok: false, error: { code: 'internal', message: refuse } };
     if (name === 'session.status') return { ok: true, value: { ...status(parent), turn } as never };
     if (name === 'session.steer') return { ok: true, value: { messageUuid: 'm-steer' } as never };
     if (name === 'session.send') return { ok: true, value: { messageUuid: 'm-send', disposition: 'queued', queueId: 'q' } as never };
@@ -39,7 +38,6 @@ describe('sendToMain', () => {
     parent = index.sessions.upsertFromSummary(summary({ directory: work.path })).record.appId;
     calls = [];
     turn = null;
-    refuse = null;
   });
   afterEach(() => {
     index.close();
@@ -77,11 +75,5 @@ describe('sendToMain', () => {
     } finally {
       elsewhere.dispose();
     }
-  });
-
-  it('passes the host’s refusal on verbatim, and refuses a session it does not know', async () => {
-    refuse = 'session x is not ready (exited)';
-    await expect(sendToMain(s(), dir.path, { appSessionId: parent, anchor, text: 'x', screenshot: null })).rejects.toThrow('session x is not ready (exited)');
-    await expect(sendToMain(s(), dir.path, { appSessionId: '5d1b5a0e-1111-4222-8333-444444444444', anchor, text: 'x', screenshot: null })).rejects.toThrow('no session 5d1b5a0e-1111-4222-8333-444444444444');
   });
 });

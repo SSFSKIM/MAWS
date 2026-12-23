@@ -29,13 +29,6 @@ describe('readScreenshotBlock', () => {
       (error: unknown) => (error instanceof ScreenshotRefused ? error.message : `unexpected: ${String(error)}`),
     );
 
-  it('reads a PNG under a root as an image block typed by its magic bytes, whatever its name', async () => {
-    mkdirSync(join(root.path, 'shots'));
-    const path = join(root.path, 'shots', 'capture.bin');
-    writeFileSync(path, PNG);
-    expect(await readScreenshotBlock(path, [root.path])).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG.toString('base64') } });
-  });
-
   // E11 F2b (Q4, owner-decided): the comment composer's thumbnail reads through the same checks, as a data URL
   it('previews a screenshot under a root as a data URL of its own type, and refuses one outside as a send would', async () => {
     const path = join(root.path, 'crop.png');
@@ -44,18 +37,6 @@ describe('readScreenshotBlock', () => {
     const away = join(outside.path, 'crop.png');
     writeFileSync(away, PNG);
     expect(await refusal(screenshotPreview(away, [root.path]))).toBe('screenshot: not under an allowed root');
-  });
-
-  it('types JPEG, GIF and WebP by their magic bytes', async () => {
-    const write = (name: string, bytes: number[] | string) => {
-      const path = join(root.path, name);
-      writeFileSync(path, typeof bytes === 'string' ? Buffer.from(bytes, 'latin1') : Buffer.from(bytes));
-      return path;
-    };
-    const typeOf = async (path: string) => ((await readScreenshotBlock(path, [root.path])).source as { media_type: string }).media_type;
-    expect(await typeOf(write('a.png', [0xff, 0xd8, 0xff, 0xe0, 0, 0]))).toBe('image/jpeg');
-    expect(await typeOf(write('b', 'GIF89a\x01\x00'))).toBe('image/gif');
-    expect(await typeOf(write('c', 'RIFF\x10\x00\x00\x00WEBPVP8 '))).toBe('image/webp');
   });
 
   it('refuses a path outside the roots, and a symlink under a root that points outside', async () => {

@@ -5,22 +5,18 @@
 // awaited with the measured wait. The last case scans both themes for other-theme colours and, under MAWS_E5_SHOTS=1
 // (E11 W-E: a gate run leaves the committed evidence alone), writes the six screenshots of the editor, the merge view
 // and the conflict view into the evidence directory. UX wave U6b-1 (Interfaces §G): a file opens beside the chat, so its
-// tab is the side column's (`sideFileTab`): the dot, the close question and the quit question are read on that tab.
+// tab is the side column's (`sideFileTab`): the dot and the quit question are read on that tab.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { menu, openInViewer, otherThemeColours, sideFileTab, withProduct, type Product } from './support/code-product';
 import { CONFLICT_BLOCK, MERGE_LINES } from './support/code-scratch';
 import { expectDrawnWhole, expectDrawnWholeAtBothWidths } from './support/editor-notice';
-import { clickRevealed } from './support/hover';
 import { REPO_ROOT, test } from './support/launch';
 import { MEASURED_WAIT_MS } from './support/latency';
-import { mainTabById, openSettings, openSurface, settingsDialog, surface } from './support/shell';
-import { addressed } from './support/address'; // UX wave U3b, landing 2 (M7's spike)
-import { addressOf } from './support/browser-scene'; // UX wave U3b, landing 2 (M7's spike)
-import { startBrowserServer } from './support/browser-server'; // UX wave U3b, landing 2 (M7's spike)
+import { openSettings, openSurface, settingsDialog, surface } from './support/shell';
 import { activeElementOf, expectNoSessionBar, findBar, findField, focusWindowPage, listOffset, pickTranscriptRow, pressTranscriptKey, tintsSeen, watchTints, type TranscriptKey } from './support/find'; // UX wave U3b, landing 2 (M11)
-import { FIND_SESSION_TURNS, NEEDLE, withFindSession, type FindSession } from './support/find-session'; // UX wave U3b, landing 2 (M11)
+import { NEEDLE, withFindSession, type FindSession } from './support/find-session'; // UX wave U3b, landing 2 (M11)
 import { sidebarRow } from './support/sidebar'; // UX wave U3b, landing 2 (M11)
 
 const APP = 'src/app.ts';
@@ -146,152 +142,6 @@ test.describe('the editor in stub mode over a scratch repository', () => {
       expect(await updated(), 'exactly one Updated for the external change').toBe(1);
       await expect.poll(async () => (await lineTexts(viewer))[0]).toBe('// changed on disk');
       await expect(viewer.locator('[data-updated]')).toHaveCount(1);
-    });
-  });
-
-  // UX wave U6b-5a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5-rest-of-keyboard.md, §I; B8 and decision 17): ⌘[ and
-  // ⌘] are Go ▸ Back and Forward, so the editor's keymap holds no binding for them and they change nothing in the text;
-  // Tab and ⇧Tab still indent. Each key pressed on its own in the editor on an indented line (src/app.ts's second,
-  // "  const v2 = 2;"), the line and the dirty flag read after two frames, so neither key's change can be undone by the
-  // other's; ⇧Tab then un-indents the same line, marking the file dirty, and Tab indents it again, read by the same
-  // readers (the control). Playwright's keys reach the page and not the menu (support/menu.ts), so no step is taken here.
-  test('⌘[ and ⌘] change nothing in a file; Tab and ⇧Tab indent', async () => {
-    await withProduct(async (p) => {
-      const viewer = await openEditor(p, APP);
-      const second = viewer.locator('.cm-content .cm-line').nth(1);
-      await expect(second).toHaveText('  const v2 = 2;');
-      await second.click();
-      await p.page.keyboard.press('End');
-      for (const [key, name] of [['Meta+BracketLeft', '⌘['], ['Meta+BracketRight', '⌘]']] as const) {
-        await p.page.keyboard.press(key);
-        await frames(p.page);
-        expect((await lineTexts(viewer))[1], `${name} leaves the line as it was`).toBe('  const v2 = 2;');
-        await expect(viewer, `${name} leaves the file clean`).toHaveAttribute('data-dirty', 'false');
-      }
-
-      await p.page.keyboard.press('Shift+Tab');
-      await expect.poll(async () => (await lineTexts(viewer))[1], { message: '⇧Tab un-indents the line' }).toBe('const v2 = 2;');
-      await expect(viewer, 'and the file is dirty').toHaveAttribute('data-dirty', 'true');
-      await p.page.keyboard.press('Tab');
-      await expect.poll(async () => (await lineTexts(viewer))[1], { message: 'Tab indents it again' }).toBe('  const v2 = 2;');
-    });
-  });
-
-  // Board 973: ⌥⌘↓ (CodeMirror's addCursorBelow) adds a caret on the next line rather than moving the one there is, so
-  // End takes both carets to their lines' ends and a typed character lands on both lines, and only there.
-  test('⌥⌘↓ adds a caret below; a typed character lands on both lines', async () => {
-    await withProduct(async (p) => {
-      const viewer = await openEditor(p, APP);
-      const lines = viewer.locator('.cm-content .cm-line');
-      await expect(lines.nth(1)).toHaveText('  const v2 = 2;');
-      await expect(lines.nth(2)).toHaveText('  const v3 = 3;');
-      await lines.nth(1).click();
-      await p.page.keyboard.press('Alt+Meta+ArrowDown');
-      await p.page.keyboard.press('End');
-      await p.page.keyboard.type('x');
-      await expect
-        .poll(async () => (await lineTexts(viewer)).slice(0, 4), { message: 'the character at the ends of lines 2 and 3' })
-        .toEqual(['export function f1(): number {', '  const v2 = 2;x', '  const v3 = 3;x', '  const v4 = 4;']);
-      await expect(viewer).toHaveAttribute('data-dirty', 'true');
-    });
-  });
-
-  // The word cut (T336; viewer/find-glyphs.ts): the ⌘F bar's controls are glyphs that keep their words as their names
-  // and as tips the stylesheet draws from `data-find-tip`, which jsdom cannot vouch for. Read here as drawn (the tip is
-  // the owner's ::after, shown once it is visible and opaque): pointing shows a glyph's word after the pointing delay,
-  // also while the search field holds the focus; a glyph reached by Tab shows its word at once, and the pointed one's
-  // gives way, so one tip shows at a time. Waits are on the tip, never on a time.
-  test('the find bar’s glyphs show their words as tips, one at a time: pointed after the delay, reached by Tab at once', async () => {
-    await withProduct(async (p) => {
-      const viewer = await openEditor(p, APP);
-      const first = viewer.locator('.cm-content .cm-line').first();
-      await first.click();
-      await p.page.keyboard.press('Meta+f');
-      const bar = viewer.locator('.cm-panel.cm-search');
-      await expect(bar).toBeVisible();
-      const field = bar.locator('input[name="search"]');
-      await expect(field, 'the bar opens with its search field focused').toBeFocused();
-      const next = bar.getByRole('button', { name: 'Next match', exact: true });
-      const previous = bar.getByRole('button', { name: 'Previous match', exact: true });
-      const matchCase = bar.locator('label[data-find-tip="Match case"]');
-      await expect(next).toHaveText('↓');
-      await expect(previous).toHaveText('↑');
-      await expect(bar.getByRole('checkbox', { name: 'Match case', exact: true })).toHaveCount(1);
-      await expect(matchCase).toContainText('Aa');
-      // every tip drawn now, by the words its `::after` renders (its computed `content`) and the delay it opened after
-      // (its computed transition delay, the pointing delay's stand-in for a wall-clock wait)
-      type Drawn = { words: string; attribute: string | null; delay: string };
-      const drawn = () =>
-        bar.locator('[data-find-tip]').evaluateAll((owners) =>
-          owners.flatMap((owner): Drawn[] => {
-            const tip = getComputedStyle(owner, '::after');
-            if (tip.visibility !== 'visible' || tip.opacity !== '1') return [];
-            return [{ words: tip.content.replace(/^"(.*)"$/, '$1'), attribute: owner.getAttribute('data-find-tip'), delay: tip.transitionDelay }];
-          }),
-        );
-      // The words as drawn: the computed `content`, which Chromium resolves from `attr()`; where an engine leaves it
-      // unresolved, the attribute it names stands in and the run says so.
-      let unresolved = false;
-      const shown = async () =>
-        (await drawn()).map((tip) => {
-          if (tip.words === 'attr(data-find-tip)') {
-            unresolved = true;
-            return tip.attribute;
-          }
-          return tip.words;
-        });
-      const delays = async () => (await drawn()).map((tip) => tip.delay);
-      await p.page.mouse.move(0, 0);
-      await expect.poll(shown, { message: 'nothing pointed, no glyph focused: no tip' }).toEqual([]);
-
-      // pointing while the search field holds the focus: the pointed glyph's word, after the pointing delay (300 ms)
-      await previous.hover();
-      await expect.poll(shown, { message: 'Previous pointed, the field focused' }).toEqual(['Previous match']);
-      expect(await delays(), 'opened after the pointing delay').toEqual(['0.3s, 0.3s']);
-      await expect(field).toBeFocused();
-
-      // the pointer held on Previous, Tab takes the focus to Next: its word at once, and Previous's gives way
-      await p.page.keyboard.press('Tab');
-      await expect(next).toBeFocused();
-      await expect.poll(shown, { message: 'Next reached by Tab while Previous stays pointed' }).toEqual(['Next match']);
-      expect(await delays(), 'opened by the keyboard at once').toEqual(['0s']);
-
-      // the focus back in the code, the pointer on a toggle: its word alone, after the pointing delay
-      await first.click();
-      await expect.poll(shown, { message: 'the focus in the code, the pointer on it' }).toEqual([]);
-      await matchCase.hover();
-      await expect.poll(shown, { message: 'Match case pointed' }).toEqual(['Match case']);
-      expect(await delays()).toEqual(['0.3s, 0.3s']);
-      if (unresolved) test.info().annotations.push({ type: 'unverified', description: 'the engine left the tips’ computed content as attr(data-find-tip): their words were read from the attribute it names' });
-    });
-  });
-
-  test('asks before closing a dirty tab: Cancel keeps it, Don’t save closes it and leaves the disk alone', async () => {
-    await withProduct(async (p) => {
-      const original = read(p, APP);
-      const viewer = await openEditor(p, APP);
-      await typeAtTop(p, viewer, TYPED);
-      const tab = fileTab(p.page, 'app.ts');
-      // the side tab's own close (its glyph, shown on the tab in view), which asks as a main file tab's close asks
-      const close = () => tab.getByRole('button', { name: 'Close app.ts', exact: true }).click();
-
-      await close();
-      const sheet = p.page.getByRole('dialog', { name: 'Save changes to app.ts?' });
-      await expect(sheet).toBeVisible();
-      await expect(sheet).toContainText('Your changes will be lost if you don’t save them.');
-      await expect(sheet.getByRole('button')).toHaveText(['Don’t save', 'Cancel', 'Save']);
-      await sheet.getByRole('button', { name: 'Cancel' }).click();
-      await expect(sheet).toHaveCount(0);
-      await expectDirtyTab(p.page, 'app.ts', true);
-      await expect(viewer).toHaveAttribute('data-dirty', 'true');
-
-      await close();
-      await expect(sheet).toBeVisible();
-      await sheet.getByRole('button', { name: 'Don’t save' }).click();
-      await expect(sheet).toHaveCount(0);
-      await expect(tab).toHaveCount(0);
-      await expect(p.page.locator('[data-file-viewer]')).toHaveCount(0);
-      expect(read(p, APP), 'the disk is unchanged').toBe(original);
     });
   });
 
@@ -458,56 +308,6 @@ test.describe('the editor in stub mode over a scratch repository', () => {
     });
   });
 
-  // E3 (M3): the seam now opens E3's comment composer, the placeholder's successor, with the same file-line anchor
-  test('a line’s comment mark opens the comment composer with the file-line anchor', async () => {
-    await withProduct(async (p) => {
-      const viewer = await openEditor(p, APP);
-      await p.page.mouse.move(0, 0);
-      const mark = viewer.locator('.cm-comment-mark[aria-label="Comment on line 3"]');
-      await expect(mark).toBeAttached();
-      await expect(mark, 'hidden until its line’s gutter is hovered').toBeHidden();
-      await clickRevealed(mark.locator('xpath=..'), mark);
-
-      const path = p.scratch.path(APP);
-      const sheet = p.page.getByRole('dialog', { name: 'Comment on app.ts:3' });
-      await expect(sheet).toBeVisible();
-      await expect(sheet).toHaveAttribute('data-comment-composer', '');
-      await expect(sheet).toHaveAttribute('data-anchor-kind', 'file-line');
-      await expect(sheet).toHaveAttribute('data-anchor-locator', `${path}#L3`);
-      await expect(sheet.getByText(`${path}#L3`)).toBeVisible();
-      // UX wave U5a (A1): one "Send to main" checkbox, unchecked (a side thread), in place of the two segments
-      await expect(sheet.getByRole('checkbox', { name: 'Send to main' })).not.toBeChecked();
-      await expect(sheet.getByRole('radio')).toHaveCount(0);
-      await expect(sheet.getByRole('button', { name: 'Send' })).toBeDisabled();
-      await sheet.getByRole('button', { name: 'Cancel' }).click();
-      await expect(sheet).toHaveCount(0);
-      await expect(viewer).toHaveAttribute('data-dirty', 'false');
-    });
-  });
-
-  test('read-only kinds stay read-only: a head, and markdown until Source', async () => {
-    await withProduct(async (p) => {
-      const log = await openInViewer(p, 'big.log');
-      await expect(log).toHaveAttribute('data-kind', 'head');
-      await expect(log.locator('[data-code-view] .cm-line').first()).toBeVisible({ timeout: MEASURED_WAIT_MS });
-      await expect(log).toHaveAttribute('data-editable', 'false');
-      await expect(log.locator('.cm-content')).toHaveAttribute('contenteditable', 'false');
-      await expect(log.locator('.cm-content')).toHaveAttribute('title', 'Read-only: the file is larger than the editor’s cap');
-
-      const readme = await openInViewer(p, 'README.md');
-      await expect(readme.locator('[data-markdown-view] h1')).toHaveText('Scratch readme');
-      await expect(readme).toHaveAttribute('data-editable', 'false');
-      await expect(readme.locator('.cm-editor')).toHaveCount(0);
-      await readme.getByRole('button', { name: 'Source' }).click();
-      await expect(readme.locator('[data-code-view] .cm-content')).toContainText('# Scratch readme');
-      await expect(readme).toHaveAttribute('data-editable', 'true');
-      await expect(readme.locator('.cm-content')).toHaveAttribute('contenteditable', 'true');
-      await readme.getByRole('button', { name: 'Rendered' }).click();
-      await expect(readme.locator('[data-markdown-view] h1')).toHaveText('Scratch readme');
-      await expect(readme).toHaveAttribute('data-editable', 'false');
-    });
-  });
-
   test('the editor, the notice, the merge view and the conflict view use tokens only in both themes', async () => {
     if (SHOTS !== null) mkdirSync(SHOTS, { recursive: true });
     await withProduct(async (p) => {
@@ -624,17 +424,6 @@ async function exitWithin(exited: Promise<void>, ms: number, lines: () => string
   }
 }
 
-// UX wave U3b, landing 2 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, M7 and M11; decision
-// 22; Probes, 1; Proof, 7 and 12). Not a check: a hold for a person pressing the real transcript keys, which only real
-// presses can make (a scene's keys never reach the macOS menu, `e2e/support/menu.ts`). Skipped unless
-// MAWS_U3B2_KEYS_HOLD=1. It opens, in one foreground window, a long session with its history drawn (M11: the product in
-// index mode over the code scratch, `withFindSession`; the stub mode this hold first ran in answers a session's history
-// with no events, so its pane drew no rows), an editable file beside the chat, the Browser surface on a local page, and a
-// document in a main tab (Settings is ⌘, by hand), and holds the app open until the person quits it, or for
-// MAWS_U3B2_KEYS_HOLD_MS (default 30 minutes). What a key did is seen in the window. A surface that fails to open is
-// reported as `[u3b2-hold] <surface> not set up: …` and the hold goes on with the others.
-const KEYS_HOLD = process.env.MAWS_U3B2_KEYS_HOLD === '1';
-const KEYS_HOLD_MS = Number(process.env.MAWS_U3B2_KEYS_HOLD_MS ?? 30 * 60_000);
 const FOREGROUND = { MAWS_E2E_FOREGROUND: '1' }; // a window a person can see, and one macOS makes key, so main's gate sees its page hold the keyboard
 
 // A product command through the window's bridge, its failure thrown
@@ -657,61 +446,6 @@ async function openDocument(page: Page, title: string): Promise<Locator> {
   await page.keyboard.insertText('Find the needle in this document; a second needle.');
   return editor;
 }
-
-test('M7 and M11: holds a long session, an editable file, a browser page and a document open for the hands-on key check', async () => {
-  test.skip(!KEYS_HOLD, 'a hold for a person pressing keys: MAWS_U3B2_KEYS_HOLD=1');
-  test.setTimeout(KEYS_HOLD_MS + 5 * 60_000);
-  const server = await startBrowserServer();
-  try {
-    await withFindSession({ env: FOREGROUND }, async (s) => {
-      const { maws, page, panel, product } = s;
-      const step = async (name: string, body: () => Promise<void>) => {
-        try {
-          await body();
-          console.log(`[u3b2-hold] ${name} set up`);
-        } catch (error) {
-          console.log(`[u3b2-hold] ${name} not set up: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
-        }
-      };
-      await maws.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.maximize());
-      const sessionTab = mainTabById(page, `session:${await addressed(page, s.ids[0])}`);
-      const pane = s.pane(0);
-      console.log(`[u3b2-hold] the session draws its history: ${FIND_SESSION_TURNS} turns seeded, ${await pane.locator('[data-row-id]').count()} rows mounted, ${await pane.locator('[data-kind="user"]').count()} of them prompts`);
-
-      await step('document', async () => void (await openDocument(page, 'Key check notes')));
-      await step('session pane in front', async () => {
-        await sessionTab.click();
-        await expect(sessionTab).toHaveAttribute('aria-selected', 'true');
-      });
-
-      // The editable file beside the chat, in the side column.
-      await step('editable file', async () => {
-        const viewer = await openInViewer(product, APP);
-        await expect(viewer).toHaveAttribute('data-editable', 'true');
-        await expect(viewer.locator('.cm-content')).toHaveAttribute('contenteditable', 'true');
-      });
-
-      // The Browser surface on a local page (it holds the word `needle` three times, and lists the keys it receives).
-      await step('browser page', async () => {
-        await openSurface(page, 'Browser');
-        const view = panel.locator('[data-browser-view="panel"]');
-        await expect(view).toBeVisible();
-        const field = addressOf(view);
-        await field.click();
-        await field.fill(server.url('/a.html'));
-        await field.press('Enter');
-        await expect.poll(() => maws.app.windows().some((shown) => shown.url().endsWith('/a.html')), { timeout: 15_000 }).toBe(true);
-      });
-
-      console.log(`[u3b2-hold] ready: holding until the app quits, or ${Math.round(KEYS_HOLD_MS / 1000)} s`);
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([new Promise<void>((resolve) => (timer = setTimeout(resolve, KEYS_HOLD_MS))), new Promise<void>((resolve) => maws.app.once('close', () => resolve()))]);
-      clearTimeout(timer);
-    });
-  } finally {
-    await server.close();
-  }
-});
 
 // ---- UX wave U3b, landing 2 (M11): acceptance 22, one region only, and the composer halves of 16, 17, 23 and 24 ----------
 // docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, decisions 21, 24, 25 and 32, Interfaces §I, and

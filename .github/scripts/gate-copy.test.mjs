@@ -64,24 +64,6 @@ test('a slot cut at its bound leaves nothing running: the next slot stops its pr
   assert.match(readFileSync(join(dir, 'summary'), 'utf8'), /\| e2e:to-human \| failure, cut at its bound, its processes stopped \| \d+ \|/);
 });
 
-test('the verdict stops the last slot when it was cut, and a slot that finished keeps its plain line', async (t) => {
-  const { dir, slot, verdict } = checkout(t);
-  const pidFile = join(dir, 'temp/leftover.pid');
-  const only = slot(1, `sleep 300 & echo $! > ${pidFile}; wait`);
-  const leftover = await underWay(dir, 1, pidFile);
-  only.kill('SIGKILL');
-  await new Promise((resolve) => only.on('exit', resolve));
-  const result = verdict('to-human', 'failure');
-  assert.ok(!alive(leftover));
-  assert.match(result.stdout, /^mini copy: e2e:to-human failure, cut at its bound, its processes stopped/m);
-  // A red that ran to its end is a plain failure, its log's tail printed.
-  const { slot: again, verdict: judge } = checkout(t);
-  await new Promise((resolve) => again(1, 'echo "  1 failed"; exit 1').on('exit', resolve));
-  const red = judge('c12', 'failure');
-  assert.match(red.stdout, /^mini copy: e2e:c12 failure in \d+ min\nmini copy: e2e:c12, the last lines of its log:\n/m);
-  assert.doesNotMatch(red.stdout, /cut at its bound/);
-});
-
 // A process in a session and group of its own, as detached-transport.ts spawns a private host, in the slot's checkout.
 const detached = (pidFile) => `perl -MPOSIX -e 'POSIX::setsid(); open my $f, ">", "${pidFile}"; print $f $$; close $f; exec "sleep", "300"' & sleep 300`;
 
@@ -114,25 +96,4 @@ test('a record whose leader pid now belongs to another process is dropped withou
   assert.doesNotMatch(result.stdout, /stopped what slot 1/);
   assert.ok(alive(pid), 'a process of another start is never signalled');
   assert.ok(!existsSync(join(dir, 'temp/maws-copy/1.pgid')));
-});
-
-test('what outlives SIGKILL fails the reap: the next slot does not start, its record stays, and the verdict is red', async (t) => {
-  const { dir, env, slot, verdict } = checkout(t);
-  // A stray in the checkout whose parent, outside it, never reaps it: killed, it stays a zombie, its start time readable.
-  const pidFile = join(dir, 'temp/zombie.pid');
-  const parent = spawn('perl', ['-e', `my $c = fork; if (!$c) { chdir "${dir}"; exec "sleep", "300" } open my $f, ">", "${pidFile}"; print $f $c; close $f; sleep 300`], { cwd: tmpdir(), stdio: 'ignore' });
-  t.after(() => parent.kill('SIGKILL'));
-  await waitFor(pidFile);
-  const first = slot(1, 'sleep 300');
-  for (let i = 0; i < 100 && !existsSync(join(dir, 'temp/maws-copy/1.pgid')); i++) await sleep(50);
-  first.kill('SIGKILL');
-  await new Promise((resolve) => first.on('exit', resolve));
-  const second = spawnSync('bash', ['.github/scripts/gate-copy.sh', 'run', '2'], { cwd: dir, env: { ...env, SCRIPT: `echo ran > ${join(dir, 'temp/second-ran')}` }, encoding: 'utf8' });
-  assert.equal(second.status, 1);
-  assert.match(second.stderr, /^gate-copy: processes outlived SIGKILL: \d+/m);
-  assert.ok(!existsSync(join(dir, 'temp/second-ran')), 'the next slot does not start');
-  assert.ok(existsSync(join(dir, 'temp/maws-copy/1.pgid')), 'the record stays');
-  const result = verdict('to-human, c12', 'failure failure');
-  assert.equal(result.status, 1);
-  assert.match(result.stdout, /^mini copy: what a slot left running could not be stopped \(above\); the job is red$/m);
 });

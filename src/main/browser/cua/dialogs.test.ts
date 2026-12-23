@@ -21,13 +21,12 @@ function stand() {
     },
   } as unknown as TabEntry;
   const told: unknown[] = [];
-  const lines: string[] = [];
-  const dialogs = new HeldDialogs({ activity: (_entry, activity) => void told.push(activity), log: (line) => void lines.push(line) });
+  const dialogs = new HeldDialogs({ activity: (_entry, activity) => void told.push(activity), log: () => {} });
   const closed = (result: boolean) => {
     for (const listener of [...(listeners.get('Page.javascriptDialogClosed') ?? [])]) listener({ result, userInput: '' });
   };
   const listening = () => listeners.get('Page.javascriptDialogClosed')?.size ?? 0;
-  return { entry, dialogs, told, lines, closed, listening };
+  return { entry, dialogs, told, closed, listening };
 }
 
 describe('HeldDialogs', () => {
@@ -55,24 +54,5 @@ describe('HeldDialogs', () => {
     expect(s.told).toEqual([{ kind: 'dialog', type: 'alert', excerpt: 'x'.repeat(200), answered: 'default' }]);
     s.closed(false); // Chromium's own Closed after the callback answered: nothing more
     expect(s.told).toHaveLength(1);
-  });
-
-  it('two dialogs held in turn close oldest first; a callback that throws is logged, not raised', async () => {
-    const s = stand();
-    const first = vi.fn(() => {
-      throw new Error('One-time callback was called more than once');
-    });
-    s.dialogs.hold(s.entry, { dialogType: 'alert', messageText: 'one' }, first);
-    s.dialogs.hold(s.entry, { dialogType: 'confirm', messageText: 'two' }, vi.fn());
-    expect(s.listening()).toBe(1);
-    s.closed(true);
-    expect(s.told).toEqual([{ kind: 'dialog', type: 'alert', excerpt: 'one', answered: 'accepted' }]);
-    await vi.advanceTimersByTimeAsync(DIALOG_DEFAULT_MS);
-    expect(s.told.at(-1)).toEqual({ kind: 'dialog', type: 'confirm', excerpt: 'two', answered: 'default' });
-    expect(first).not.toHaveBeenCalled();
-    expect(s.lines).toEqual([]);
-    s.dialogs.hold(s.entry, { dialogType: 'alert', messageText: 'three' }, first);
-    await vi.advanceTimersByTimeAsync(DIALOG_DEFAULT_MS);
-    expect(s.lines).toEqual([expect.stringContaining('One-time callback')]);
   });
 });

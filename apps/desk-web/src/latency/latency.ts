@@ -20,7 +20,7 @@
 // nothing waits for a frame while the page is hidden, and at most `PENDING` samples wait for any one frame.
 
 /** How many samples each path keeps: its last ones. */
-export const RING = 200;
+const RING = 200;
 
 /** Every path the instrument measures, with what its numbers mean. */
 export const PATHS = {
@@ -66,7 +66,7 @@ const PATH_NAMES = Object.keys(PATHS) as LatencyPath[];
 const PATH_INDEX = new Map(PATH_NAMES.map((path, i) => [path, i]));
 
 /** How many raw samples are kept across every path (`samples`): the latest ones. */
-export const LOG = 1000;
+const LOG = 1000;
 
 /** One raw sample: its path, its ms, when it was taken (ms since the epoch), and the id of what it timed, where it has one. */
 export type Sample = { path: LatencyPath; ms: number; at: number; ref?: string };
@@ -85,7 +85,7 @@ export type PathStats = { label: string; n: number; p50: number; p95: number; ma
 export type LatencyReport = { on: boolean; paths: Partial<Record<LatencyPath, PathStats>>; counts: Partial<Record<LatencyCount, number>> };
 
 /** The value at percentile `p` (0–100) of ascending `sorted`, by nearest rank; NaN when empty. */
-export function percentile(sorted: ArrayLike<number>, p: number): number {
+function percentile(sorted: ArrayLike<number>, p: number): number {
   if (sorted.length === 0) return Number.NaN;
   const rank = Math.ceil((p / 100) * sorted.length);
   return sorted[Math.min(sorted.length, Math.max(1, rank)) - 1];
@@ -119,7 +119,7 @@ type Send = { nonce: string; sentPerf: number; sentWall: number; wake: boolean; 
 const REMEMBERED = 64;
 
 /** How many samples wait for one frame at most: those past it are not taken. */
-export const PENDING = 512;
+const PENDING = 512;
 
 const now = () => performance.now();
 /** The page is hidden (a background tab): nothing it draws is painted. Under Node there is no page. */

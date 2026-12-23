@@ -44,7 +44,6 @@ export const STOP_DOUBT_MS = 5000;
 // gives every mounted ticker the new time at once.
 let fixedAt: number | null = null;
 const clockListeners = new Set<() => void>();
-export const wallClock = (): number => fixedAt ?? Date.now();
 export function setAgentsClock(at: number | null): void {
   fixedAt = at;
   clockListeners.forEach((listener) => listener());

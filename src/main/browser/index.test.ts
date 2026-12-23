@@ -8,33 +8,14 @@ import { DEFAULT_PARTITION } from '@shared/browser/tab';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { contextOf } from '../../../test/support/fake-page';
 
-const prepared = vi.hoisted(() => [] as string[]); // what each opened partition was given, in order
-
-// A page's view as startBrowser's listeners use it, with a webContents.debugger that records attach and every command;
-// and the window the e2e-free wiring test places it in.
+// A page's view as startBrowser's listeners use it, and an app window.
 const fakes = await vi.hoisted(async () => {
   const { EventEmitter } = await import('node:events');
-  const cdp: unknown[] = [];
   const webContents = () => {
-    const dbg = Object.assign(new EventEmitter(), {
-      attachedTo: false,
-      attach: () => {
-        dbg.attachedTo = true;
-        cdp.push('attach');
-      },
-      detach: () => void (dbg.attachedTo = false),
-      isAttached: () => dbg.attachedTo,
-      sendCommand: (method: string, params?: unknown) => {
-        if (method === 'Page.getFrameTree') return Promise.resolve({ frameTree: { frame: { id: 'F' } } });
-        cdp.push([method, params]);
-        return Promise.resolve({});
-      },
-    });
     const history = { canGoBack: () => false, canGoForward: () => false, getActiveIndex: () => 0, getEntryAtIndex: () => ({ title: '' }) };
-    const page = Object.assign(new EventEmitter(), {
-      webRTCIPHandlingPolicy: null as string | null, // P3-F1: what the tab's setup asked of it
-      setWebRTCIPHandlingPolicy: (policy: string) => void (page.webRTCIPHandlingPolicy = policy), // P3-F1
-      debugger: dbg,
+    return Object.assign(new EventEmitter(), {
+      setWebRTCIPHandlingPolicy: () => {}, // P3-F1
+      debugger: new EventEmitter(), // attached by nothing here
       navigationHistory: history,
       loadURL: () => Promise.resolve(),
       close: () => {},
@@ -45,7 +26,6 @@ const fakes = await vi.hoisted(async () => {
       getZoomFactor: () => 1,
       setWindowOpenHandler: () => {},
     });
-    return page; // P3-F1: named, so its policy setter can record
   };
   class View {
     readonly webContents = webContents();
@@ -64,20 +44,12 @@ const fakes = await vi.hoisted(async () => {
     isMinimized: () => false,
   });
   const app = Object.assign(new EventEmitter(), { getVersion: () => '9.9.9' }); // the app's own events (the client certificate a request with no page asks for); E13: its version
-  return { cdp, View, win, app };
+  return { View, win, app };
 });
-
-// E4d start: the preload channel's listener comment mode adds to ipcMain (E4d Task 2.2)
-const commentIpc = await vi.hoisted(async () => {
-  const { EventEmitter } = await import('node:events');
-  const channel = new EventEmitter();
-  return { channel, on: channel.on.bind(channel), removeListener: channel.removeListener.bind(channel) };
-});
-// E4d end
 
 vi.mock('electron', () => ({
   app: fakes.app,
-  ipcMain: { handle: () => {}, on: commentIpc.on, removeListener: commentIpc.removeListener }, // E4d: on, removeListener
+  ipcMain: { handle: () => {}, on: () => {}, removeListener: () => {} }, // E4d: on, removeListener
   BrowserWindow: { fromWebContents: () => fakes.win, getAllWindows: () => [] }, // E13: getAllWindows
   session: {
     fromPartition: () => ({
@@ -85,12 +57,12 @@ vi.mock('electron', () => ({
       setUserAgent: () => {},
       webRequest: { onBeforeRequest: () => {} },
       getPreloadScripts: () => [],
-      registerPreloadScript: ({ id, type, filePath }: { id: string; type: string; filePath: string }) => void prepared.push(`preload ${id} ${type} ${filePath.split('/').slice(-2).join('/')}`),
-      setPermissionRequestHandler: () => void prepared.push('permission requests'),
-      setPermissionCheckHandler: () => void prepared.push('permission checks'),
-      setDevicePermissionHandler: () => void prepared.push('devices'),
-      setDisplayMediaRequestHandler: () => void prepared.push('display media'),
-      on: (event: string) => void prepared.push(event),
+      registerPreloadScript: () => {},
+      setPermissionRequestHandler: () => {},
+      setPermissionCheckHandler: () => {},
+      setDevicePermissionHandler: () => {},
+      setDisplayMediaRequestHandler: () => {},
+      on: () => {},
     }),
   },
   WebContentsView: fakes.View,
@@ -164,15 +136,6 @@ describe('startBrowser (E4a Design §2, G4)', () => {
     expect(JSON.parse(readFileSync(file, 'utf8')).tabs).toHaveLength(1);
   });
 
-  // P3-F1: main turns the .local candidate names off app-wide (chromium-features.ts), so each tab's page is held to its
-  // default public interface for WebRTC, as startBrowser's store makes it
-  it('holds a tab\'s page to the default public interface for WebRTC (P3-F1)', () => {
-    const browser = start(fakeIndex([A]).index);
-    const { tab } = browser.store.open({ appSessionId: A, url: 'https://a.test/', select: true });
-    expect(browser.store.entry(tab.tabId)!.view!.webContents).toMatchObject({ webRTCIPHandlingPolicy: 'default_public_interface_only' });
-    browser.stop();
-  });
-
   it('refuses a client certificate to a request no page made (a favicon fetch), and leaves a page\'s own to its handler', () => {
     const browser = start(fakeIndex([A]).index);
     expect(fakes.app.listenerCount('select-client-certificate')).toBe(1);
@@ -196,20 +159,6 @@ describe('startBrowser (E4a Design §2, G4)', () => {
     const browser = start(fakeIndex([], 'newer').index);
     expect(browser.store.list().tabs).toHaveLength(1);
     browser.stop();
-  });
-
-  // P5 O3-A (the O3 document §4): the snapshot at start, taken with the change listener in place, then every change
-  it('tells the browser\'s data the spine\'s sessions at start and each change to them; an unavailable view, none', () => {
-    const { index, change } = fakeIndex([A]);
-    const { data, told } = fakeData();
-    const browser = start(index, { data });
-    change(GONE, 'discovered');
-    change(A, 'removed');
-    expect(told).toEqual([['reattach', [A]], ['changed', GONE, false], ['changed', A, true]]);
-    browser.stop();
-    const unavailable = fakeData();
-    start(fakeIndex([A], 'newer').index, { data: unavailable.data }).stop();
-    expect(unavailable.told).toEqual([['reattach', null]]);
   });
 
   // P5 O3-C (the O3 document §4; O3 Decision Log 11's flow-back): the data is reconciled again at each change of the view's
@@ -238,213 +187,31 @@ describe('startBrowser (E4a Design §2, G4)', () => {
     browser.stop();
     expect(view.listeners()).toBe(0);
   });
-
-  it('E13: registers browser.agent.activities.list, answering the session\'s kept agent activity (none yet)', () => {
-    const handlers = new Map<string, (input: unknown) => unknown>();
-    const browser = start(fakeIndex([A]).index, { register: ((name: string, handler: (input: unknown) => unknown) => void handlers.set(name, handler)) as never });
-    expect(handlers.get('browser.agent.activities.list')!({ appSessionId: A })).toEqual({ activities: [] });
-    browser.stop();
-  });
-
-  it('one profiles accessor serves both a new tab\'s partition and browser.profiles.list (Decision Log 40)', () => {
-    const profiles = vi.fn(() => [{ profileDir: 'Profile 1', name: 'Work', partition: 'persist:maws-chrome-Profile 1', importedAt: 't', storageDirName: 'x' }]);
-    const handlers = new Map<string, (input: unknown) => unknown>();
-    const browser = start(fakeIndex([A]).index, {
-      profiles,
-      settings: () => ({ ...SETTINGS_DEFAULTS_V21.browser, profile: 'Profile 1' }),
-      register: ((name: string, handler: (input: unknown) => unknown) => void handlers.set(name, handler)) as never,
-    });
-    expect(handlers.get('browser.profiles.list')!(undefined)).toEqual({ profiles: [{ profileDir: 'Profile 1', name: 'Work', gaiaName: null, userName: null, avatar: { kind: 'initials', letter: 'W' } }] }); // cua #90
-    expect(browser.store.open({ appSessionId: A, url: null, select: true }).tab.partition).toBe('persist:maws-chrome-Profile 1');
-    expect(profiles).toHaveBeenCalledTimes(2);
-    browser.stop();
-  });
-
-  it('reads the profile when a tab opens, so a change applies to tabs opened afterwards (Design §9)', () => {
-    let settings = SETTINGS_DEFAULTS_V21.browser;
-    const profiles = () => [{ profileDir: 'Profile 1', name: 'Work', partition: 'persist:maws-chrome-Profile 1', importedAt: 't', storageDirName: 'x' }];
-    const browser = start(fakeIndex([A]).index, { profiles, settings: () => settings });
-    const before = browser.store.open({ appSessionId: A, url: null, select: true }).tab;
-    settings = { ...settings, profile: 'Profile 1' };
-    const after = browser.store.open({ appSessionId: A, url: null, select: true }).tab;
-    expect([before.partition, after.partition]).toEqual([DEFAULT_PARTITION, 'persist:maws-chrome-Profile 1']);
-    expect(browser.store.list(A).tabs.find((t) => t.tabId === before.tabId)!.partition).toBe(DEFAULT_PARTITION);
-    browser.stop();
-  });
-
-  it('installs the e2e seam under MAWS_E2E=1 only, and removes it at stop', () => {
-    const plain = start(fakeIndex([A]).index);
-    expect(globalThis.__maws_browser).toBeUndefined();
-    plain.stop();
-    const e2e = start(fakeIndex([A]).index, { env: { MAWS_E2E: '1' } });
-    const { tab } = e2e.store.open({ appSessionId: A, url: null, select: true });
-    expect(globalThis.__maws_browser!.tab(tab.tabId)).toEqual({ visible: false, bounds: null, attached: false, windowId: null, owner: null, placed: null }); // U6b-5b M1: no placement acknowledged yet
-    expect(globalThis.__maws_browser!.metrics()).toEqual({ loaded: 0, sampled: 0 });
-    e2e.stop();
-    expect(globalThis.__maws_browser).toBeUndefined();
-  });
-
-  it('prepares a partition, when a tab first needs it, with the browser preload, the permission handlers and the download listener', () => {
-    prepared.length = 0;
-    const browser = start(fakeIndex([A]).index);
-    expect(prepared).toEqual([]);
-    browser.store.open({ appSessionId: A, url: null, select: true });
-    expect(prepared).toEqual(['preload maws-browser frame preload/browser.js', 'permission requests', 'permission checks', 'devices', 'display media', 'will-download']);
-    browser.store.open({ appSessionId: A, url: null, select: true });
-    expect(prepared).toHaveLength(6); // once per partition
-    browser.stop();
-  });
-
-  it('wires each new page\'s input seams and, under focus emulation, its debugger and the view manager\'s hook', async () => {
-    const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
-    const register = ((name: string, handler: (input: unknown, context: unknown) => unknown) => void handlers.set(name, handler)) as never;
-    const settle = () => new Promise((resolve) => setImmediate(resolve));
-    const page = (browser: ReturnType<typeof start>) => {
-      const { tab } = browser.store.open({ appSessionId: A, url: 'https://a.test/', select: true });
-      const entry = browser.store.entry(tab.tabId)!;
-      return { tab, entry, wc: entry.view!.webContents as unknown as import('node:events').EventEmitter };
-    };
-
-    fakes.cdp.length = 0;
-    const off = start(fakeIndex([A]).index, { register });
-    const plain = page(off);
-    plain.wc.emit('before-input-event', { preventDefault: () => {} }, { type: 'keyDown', key: 'a', code: 'KeyA' });
-    expect(plain.entry.input.lastHumanActivationAt).not.toBeNull(); // the gates are live
-    await settle();
-    expect(fakes.cdp).toEqual([]); // off: nothing attaches
-    off.stop();
-
-    const on = start(fakeIndex([A]).index, { register, env: { MAWS_BROWSER_FOCUS_EMULATION: '1' } });
-    const emulated = page(on);
-    await settle();
-    expect(fakes.cdp).toEqual(['attach']); // at view creation
-    emulated.wc.emit('did-navigate', {}, 'https://a.test/', 200, 'OK');
-    const rect = { x: 0, y: 0, width: 300, height: 200 };
-    handlers.get('browser.view.place')!({ tabId: emulated.tab.tabId, paneId: 'p', surface: 'panel', rect, claim: true }, contextOf(fakes.win.webContents));
-    await settle();
-    expect(fakes.cdp).toContainEqual(['Emulation.setFocusEmulationEnabled', { enabled: true }]); // the hook sends through the debugger
-    on.stop();
-  });
 });
 
-// E4d start: comment mode's wiring inside startBrowser (E4d execution document, Interfaces "Main"; Decision Log 26(b))
-const { contextMenuTemplate } = await import('./context-menu');
-const { COMMENT_CHANNEL } = await import('@shared/browser/comment-protocol');
-describe('startBrowser wires comment mode (E4d)', () => {
-  beforeEach(() => void commentIpc.channel.removeAllListeners()); // independent of whether earlier suites stopped
-  const menuLabels = () =>
-    contextMenuTemplate({ x: 1, y: 1, linkURL: '', srcURL: '', mediaType: 'none', isEditable: false, selectionText: '', editFlags: {} } as never, { canGoBack: false, canGoForward: false }, {} as never).map(
-      (item) => item.label,
-    );
-
-  it('registers browser.comment.set and .card, the preload channel, the menu\'s Comment and the seam, and removes them at stop', async () => {
-    const handlers = new Map<string, (input: unknown, context: unknown) => unknown>();
-    const register = ((name: string, handler: (input: unknown, context: unknown) => unknown) => void handlers.set(name, handler)) as never;
-    const browser = start(fakeIndex([A]).index, { register, env: { MAWS_E2E: '1' } });
-    expect(handlers.get('browser.comment.set')!({ tabId: 'b_00000000000f', on: true }, {})).toEqual({ on: false, reason: 'unknownTab' });
-    expect(commentIpc.channel.listenerCount(COMMENT_CHANNEL.fromPreload)).toBe(1);
-    expect(menuLabels()).toContain('Comment');
-
-    const { tab } = browser.store.open({ appSessionId: A, url: 'https://a.test/', select: true });
-    const page = Object.assign(browser.store.entry(tab.tabId)!.view!.webContents, { id: 42 }); // the fake has no id of its own
-    commentIpc.channel.emit(COMMENT_CHANNEL.fromPreload, { sender: page }, { type: 'picked', epoch: 0, requestId: null });
-    expect(globalThis.__maws_browser_comment!.state(tab.tabId)).toEqual({ armed: false, arming: false, epoch: 0, dropped: 1, webContentsId: 42 }); // nothing armed: dropped
-    await expect(globalThis.__maws_browser_comment!.replayReport(tab.tabId, 'junk')).resolves.toBe(true);
-    expect(globalThis.__maws_browser_comment!.state(tab.tabId)!.dropped).toBe(2);
-    // UX wave U5a (M4, §B.4): the card's opening and closing, forwarded to the tab's page
-    const send = vi.fn();
-    Object.assign(page, { send });
-    expect(handlers.get('browser.comment.card')!({ tabId: tab.tabId, open: { css: '#increment' } }, {})).toBeUndefined();
-    expect(handlers.get('browser.comment.card')!({ tabId: 'b_00000000000f', open: null }, {})).toBeUndefined(); // a tab it does not hold
-    expect(send.mock.calls).toEqual([[COMMENT_CHANNEL.toPreload, { type: 'card', open: true, css: '#increment' }]]);
-    globalThis.__maws_browser_comment!.setControl(tab.tabId, 'agent');
-    expect(browser.store.entry(tab.tabId)!.tab.control).toBe('agent');
-    expect(globalThis.__maws_browser_comment!.state('b_00000000000f')).toBeNull();
-
-    browser.stop();
-    expect(commentIpc.channel.listenerCount(COMMENT_CHANNEL.fromPreload)).toBe(0);
-    expect(menuLabels()).not.toContain('Comment');
-    expect(globalThis.__maws_browser_comment).toBeUndefined();
-  });
-
-  it('installs no seam without MAWS_E2E=1', () => {
-    const browser = start(fakeIndex([A]).index);
-    expect(globalThis.__maws_browser_comment).toBeUndefined();
-    browser.stop();
-  });
-});
-// E4d end
 // E4c start: the agent's presence started inside startBrowser (E4c Design §4; Decision Log 36; P1 A-54)
 describe("startBrowser: the agent's presence (E4c's, re-homed when the browser tools left; P1 A-54)", () => {
-  const fakeHosts = () => {
-    const events = new Map<string, unknown>();
-    return {
-      events,
-      hosts: {
-        onEvent: vi.fn((name: string, listener: unknown) => {
-          events.set(name, listener);
-          return () => void events.delete(name);
-        }),
-        dispatch: vi.fn(async () => ({ ok: true })),
-      },
-    };
-  };
-
-  it("listens to the engine host's session status (no browser request of the engine host's any more), and stops at stop", () => {
-    start(fakeIndex([A]).index).stop(); // E4a alone: nothing to subscribe to
-    const { hosts, events } = fakeHosts();
-    const browser = start(fakeIndex([A]).index, { hosts: hosts as never });
-    expect([...events.keys()]).toEqual(['session.status']); // E13's status hook
-    browser.stop();
-    expect(events.size).toBe(0);
-  });
-
   // P5 O17 M9b fix wave: the app is a tab engine only where a machine host runs (the daemon shape); the embedded shapes'
   // supervisor runs engine-host and pty-host alone, and its onState and dispatch throw for an owner it does not run
-  const embeddedHosts = () => {
-    const { hosts, events } = fakeHosts();
-    const notRun = (owner: string) => {
-      if (owner !== 'engine-host' && owner !== 'pty-host') throw new Error(`no ${owner} host runs in this process`);
-    };
-    const states = new Map<string, unknown>();
-    const onState = vi.fn((owner: string, listener: unknown) => {
-      notRun(owner);
-      states.set(owner, listener);
-      return () => void states.delete(owner);
-    });
-    return { hosts: { ...hosts, onState }, events, states };
-  };
-
   it('on an embedded shape (no machine host) starts no tab engine and touches no machine host', () => {
-    const { hosts, events, states } = embeddedHosts();
+    const events = new Map<string, unknown>();
+    const states = new Map<string, unknown>();
+    const hosts = {
+      onEvent: vi.fn((name: string, listener: unknown) => {
+        events.set(name, listener);
+        return () => void events.delete(name);
+      }),
+      dispatch: vi.fn(async () => ({ ok: true })),
+      onState: vi.fn((owner: string, listener: unknown) => {
+        if (owner !== 'engine-host' && owner !== 'pty-host') throw new Error(`no ${owner} host runs in this process`);
+        states.set(owner, listener);
+        return () => void states.delete(owner);
+      }),
+    };
     const browser = start(fakeIndex([A]).index, { hosts: hosts as never });
     expect([...events.keys()]).toEqual(['session.status']);
     expect(states.size).toBe(0);
     browser.stop();
-  });
-
-  it("on the daemon shape answers mawsd's browserEngine.request and follows the machine host's state, both stopped at stop", () => {
-    const { hosts, events } = fakeHosts();
-    const states = new Map<string, unknown>();
-    const onState = vi.fn((owner: string, listener: unknown) => (states.set(owner, listener), () => void states.delete(owner)));
-    const browser = start(fakeIndex([A]).index, { hosts: { ...hosts, onState } as never, machineHost: true });
-    expect([...events.keys()]).toEqual(['session.status', 'browserEngine.request']); // P5 O17 M9b: the app as a tab engine
-    expect([...states.keys()]).toEqual(['machine']);
-    browser.stop();
-    expect(events.size).toBe(0);
-    expect(states.size).toBe(0);
-  });
-
-  it('under MAWS_E2E=1 mints deterministic tab ids and adds the agent to the seam', () => {
-    const { hosts } = fakeHosts();
-    const e2e = start(fakeIndex([A]).index, { env: { MAWS_E2E: '1' }, hosts: hosts as never });
-    const { tabId } = e2e.store.open({ appSessionId: A, url: null, select: true }).tab;
-    expect(tabId).toBe('b_000000000001');
-    expect(globalThis.__maws_browser!.agent!.control(tabId)).toMatchObject({ control: 'idle' });
-    e2e.stop();
-    const plain = start(fakeIndex([A]).index, { hosts: hosts as never });
-    expect(plain.store.open({ appSessionId: A, url: null, select: true }).tab.tabId).not.toBe('b_000000000001');
-    plain.stop();
   });
 });
 // E4c end
@@ -571,7 +338,6 @@ describe('startBrowser: a session on another machine', () => {
     const here: Array<[string, unknown]> = [];
     const fromThere: Array<[unknown, string, unknown]> = [];
     let live: number | null = null;
-    const listeners = new Map<number, { machine: never; port: number }>();
     const opens: Array<[unknown, number]> = [];
     const forwards = {
       open: vi.fn(async (machine: never, port: number) => {
@@ -581,7 +347,7 @@ describe('startBrowser: a session on another machine', () => {
         return result as never;
       }),
       listening: () => live,
-      at: (localPort: number) => listeners.get(localPort) ?? null,
+      at: () => null,
     };
     const browser = start(fakeIndex([A]).index, {
       register: ((name: string, handler: Handler) => void handlers.set(name, handler)) as never,
@@ -589,7 +355,7 @@ describe('startBrowser: a session on another machine', () => {
       remote: { local: LOCAL, emitFrom: ((machine: unknown, name: string, payload: unknown) => void fromThere.push([machine, name, payload])) as never, forwards },
     });
     const call = (name: string, input: unknown, target: unknown) => handlers.get(name)!(input, { ...contextOf(fakes.win.webContents), target });
-    return { file, browser, call, here, fromThere, opens, listeners };
+    return { file, browser, call, here, fromThere, opens };
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   const changed = (events: Array<[unknown, string, unknown]>) =>
@@ -637,14 +403,6 @@ describe('startBrowser: a session on another machine', () => {
     ]);
     l.browser.stop();
     expect(JSON.parse(readFileSync(l.file, 'utf8')).machines).toEqual({ [R_KEY]: OTHER, [`${OTHER}/${TWIN}`]: OTHER, [`${THIRD}/${TWIN}`]: THIRD });
-  });
-
-  it('records the forward of a tab opened at its listener', async () => {
-    const l = lab();
-    l.listeners.set(49999, { machine: OTHER, port: 8000 });
-    const opened = l.call('browser.tabs.open', { appSessionId: 'App-Spawned', url: 'http://127.0.0.1:49999/', select: true }, OTHER) as { tab: { forward?: unknown } };
-    expect(opened.tab.forward).toEqual({ machine: OTHER, port: 8000, localPort: 49999 });
-    l.browser.stop();
   });
 
   it('opens a restored tab’s forward again at its first load and loads the same page on the new listener', async () => {

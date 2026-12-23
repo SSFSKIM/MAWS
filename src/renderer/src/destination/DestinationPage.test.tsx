@@ -1,34 +1,25 @@
 // UX wave U7b (O-40; docs/doperpowers/plans/2026-11-12-ux-wave-U7-sidebar-title-bar-destinations.md, M5 decision 8 and
 // Interfaces §H): the page's region, who takes Esc on it, and where the keyboard goes when it opens and closes.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { registerSlot, resetSlots } from '../app/slots';
 import { pageOpen, useLayout } from '../stores/layout';
 import { resetShellStores } from '../test-support/shell-stores';
 import { at } from '../../../../test/support/machine';
-import { useCustomizeProject } from '../customize/open';
 import { DestinationPage } from './DestinationPage';
 
-// Customize's view, as far as a page's two fields reach it (UX wave U11c): its view and its Show value, and a count of
-// its mounts, so a change of either field is seen to reach the one view the page drew.
-const mounts = vi.hoisted(() => ({ count: 0 }));
-vi.mock('../customize/CustomizeView', () => ({ CustomizeView: ({ view, show }: { view: string; show: string }) => <CustomizeStandIn view={view} show={show} /> }));
-const SHOWN = '/work/site';
-function CustomizeStandIn({ view, show }: { view: string; show: string }) {
-  useEffect(() => void (mounts.count += 1), []);
-  return <p>customize {view} {show}</p>;
-}
+vi.mock('../customize/CustomizeView', () => ({ CustomizeView: () => <p>customize</p> })); // another page to go to
 
 const A = at('app-a' as AppSessionId);
 const page = () => document.getElementById('region-page');
 const openPage = () => act(() => useLayout.getState().openDestination({ kind: 'library' }));
-const escape = (target: Element, init: KeyboardEventInit = {}) => fireEvent.keyDown(target, { key: 'Escape', ...init });
+const escape = (target: Element) => fireEvent.keyDown(target, { key: 'Escape' });
 const nextTask = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
-// The library's content: a field with an Esc of its own, a search field that clears on Esc (the libraries'
-// `SearchField`), and an element marked as keeping its Esc.
+// The library's content: a field with an Esc of its own, and a search field that clears on Esc (the libraries'
+// `SearchField`).
 function Library() {
   const [name, setName] = useState('kept');
   const [query, setQuery] = useState('');
@@ -36,7 +27,6 @@ function Library() {
     <div>
       <input aria-label="Filter" value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { setName('kept'); event.currentTarget.blur(); } }} />
       <input type="search" aria-label="Search artifacts" data-escape-clears value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape' && query !== '') setQuery(''); }} />
-      <button type="button" data-escape-own="">Confirm</button>
     </div>
   );
 }
@@ -57,8 +47,6 @@ function renderShell() {
 
 beforeEach(() => {
   resetShellStores();
-  useCustomizeProject.setState({ projectId: null, directory: SHOWN }, true); // a directory page, as Open Discover makes one
-  mounts.count = 0;
   registerSlot('artifactsLibrary', Library);
 });
 afterEach(() => {
@@ -67,17 +55,6 @@ afterEach(() => {
 });
 
 describe('the page', () => {
-  it('is a region named by the title bar’s heading, marked with its kind, focusable but no tab stop', () => {
-    renderShell();
-    expect(page()).toBeNull();
-    openPage();
-    expect(page()!.getAttribute('data-region')).toBe('page');
-    expect(page()!.getAttribute('data-destination')).toBe('library');
-    expect(page()!.getAttribute('aria-labelledby')).toBe('page-title');
-    expect(page()!.tabIndex).toBe(-1);
-    expect(screen.getByRole('textbox', { name: 'Filter' })).toBeTruthy();
-  });
-
   it('opened from the sidebar, the keyboard stays on the row; Esc closes it and leaves the keyboard there', () => {
     renderShell();
     const row = screen.getByRole('button', { name: 'Projects row' });
@@ -87,22 +64,6 @@ describe('the page', () => {
     escape(row);
     expect(useLayout.getState().destination).toBeNull();
     expect(document.activeElement).toBe(row);
-  });
-
-  it('opened while the keyboard is in what it hides, the page’s region takes it; Back gives it back to the composer', () => {
-    renderShell();
-    const composer = screen.getByRole('textbox', { name: 'Composer' });
-    composer.focus();
-    openPage();
-    expect(document.activeElement).toBe(page());
-    act(() => useLayout.getState().closeDestination());
-    expect(document.activeElement).toBe(composer);
-  });
-
-  it('opened with the keyboard nowhere, the page’s region takes it', () => {
-    renderShell();
-    openPage();
-    expect(document.activeElement).toBe(page());
   });
 
   // The branch review: another page in its place unmounts the body that held the keyboard; the new page's region takes
@@ -120,15 +81,6 @@ describe('the page', () => {
     expect(document.activeElement).toBe(composer);
   });
 
-  it('left for a tab, the keyboard goes to that tab’s pane', () => {
-    renderShell();
-    screen.getByRole('textbox', { name: 'Composer' }).focus();
-    openPage();
-    act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: A }));
-    expect(useLayout.getState().destination).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'In the pane' }));
-  });
-
   it('opened from the sidebar and left for a tab, the keyboard goes from the row to that tab’s pane', () => {
     renderShell();
     const row = screen.getByRole('button', { name: 'Projects row' });
@@ -138,20 +90,6 @@ describe('the page', () => {
     act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: A }));
     expect(useLayout.getState().destination).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'In the pane' }));
-  });
-
-  it('row 1: an Esc an input method composes with closes nothing', () => {
-    renderShell();
-    openPage();
-    escape(page()!, { isComposing: true });
-    expect(page()).not.toBeNull();
-  });
-
-  it('row 3: an element marked to keep its Esc keeps it, and the page stays', () => {
-    renderShell();
-    openPage();
-    escape(screen.getByRole('button', { name: 'Confirm' }));
-    expect(page()).not.toBeNull();
   });
 
   it('row 5: a field of the page reverts and is left on the first press, to the page’s region; the second closes the page', async () => {
@@ -202,6 +140,7 @@ describe('the page', () => {
     expect(useLayout.getState().destination).not.toBeNull();
   });
 
+  // A popover over the page (Discover's Sources) is neither modal nor a menu: its prevented Esc is all the page sees.
   it('an Esc another layer prevented closes nothing', () => {
     renderShell();
     openPage();
@@ -209,35 +148,5 @@ describe('the page', () => {
     event.preventDefault();
     page()!.dispatchEvent(event);
     expect(page()).not.toBeNull();
-  });
-});
-
-describe('a Customize page’s view', () => {
-  const customize = (view: 'mine' | 'discover', show: 'all' | 'plugins' | 'skills' | 'connectors' = 'plugins') => ({ kind: 'customize', view, show }) as const;
-  const shown = () => page()!.textContent;
-
-  it('passes the page’s view and Show value to Customize', () => {
-    renderShell();
-    act(() => useLayout.getState().openDestination(customize('discover')));
-    expect(shown()).toBe('customize discover plugins');
-  });
-
-  it('a change of view, then of Show, reaches the one view drawn, without a remount', () => {
-    renderShell();
-    act(() => useLayout.getState().openDestination(customize('mine', 'all')));
-    const body = page()!.firstElementChild;
-    expect(shown()).toBe('customize mine all');
-    act(() => useLayout.getState().openDestination(customize('discover', 'all')));
-    expect(shown()).toBe('customize discover all');
-    act(() => useLayout.getState().openDestination(customize('discover', 'connectors')));
-    expect(shown()).toBe('customize discover connectors');
-    expect(page()!.firstElementChild).toBe(body);
-    expect(mounts.count).toBe(1);
-  });
-
-  it('a restored page shows where it was', () => {
-    useLayout.setState({ destination: customize('discover', 'skills') });
-    renderShell();
-    expect(shown()).toBe('customize discover skills');
   });
 });

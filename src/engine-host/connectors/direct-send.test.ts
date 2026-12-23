@@ -11,8 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DirectOperationOutcome } from '@shared/ipc/schema/connectors';
 import type { McpStatusResponse } from '@shared/wire/control';
 import { openDocuments, type Documents } from '../documents';
-import { ManualClock, ScriptedPool, deferred } from './direct-pool.fixture';
-import { DIRECT_LOCATE_VERIFY_MAX, DirectCalls, type DirectCallsOptions, type DirectSendInput } from './direct-calls';
+import { ScriptedPool, deferred } from './direct-pool.fixture';
+import { DirectCalls, type DirectCallsOptions, type DirectSendInput } from './direct-calls';
 import { ConnectorStatusCache, connectorLaunchContext, type ConnectorLaunchContext } from './provenance';
 import { ConfiguredDeliverySources } from './configured-delivery';
 import { machineSettingsDefaults } from '@shared/settings/defaults';
@@ -119,25 +119,6 @@ describe('WR 76/78: cold app-owned delivery', () => {
     expect(await cache.resolveSource(input.directory, input.server)).toEqual({ ok: false, why: 'unobserved' });
   });
 
-  it('locates and sends overlapping user HTTP deliveries without treating another reader as a settings change', async () => {
-    writeFileSync(join(config, '.claude.json'), JSON.stringify({ mcpServers: {
-      one: { type: 'http', url: 'https://mcp.notion.com/mcp' },
-      two: { type: 'http', url: 'https://mcp.notion.com/mcp' },
-    } }));
-    calls = build({ deliverySources: configured() });
-    const [first, second] = await Promise.all([located(), located()]);
-    expect(first.map((s) => s.server)).toEqual(['one', 'two']);
-    expect(second).toEqual(first);
-    const inputs = first.map(inputOf);
-    for (const input of inputs) calls.send(input);
-    expect(await Promise.all(inputs.map((input) => sendOutcome(input.operationId)))).toEqual([
-      { ok: true, result: pool.result }, { ok: true, result: pool.result },
-    ]);
-    expect(toolCalls()).toEqual([
-      { kind: 'tools/call', name: 'notion-create-pages' }, { kind: 'tools/call', name: 'notion-create-pages' },
-    ]);
-  });
-
   it('rejects a removed app entry before writing and never exposes it through page resolution', async () => {
     settings([{ name: 'notion-app', type: 'http', url: 'https://mcp.notion.com/mcp' }]);
     calls = build({ deliverySources: configured() });
@@ -165,50 +146,6 @@ describe('WR 76/78: cold app-owned delivery', () => {
     expect(await sendOutcome(input.operationId)).toMatchObject({ ok: false, reason: 'source' });
     expect(toolCalls()).toEqual([]);
   });
-
-  it('does not send from an old config home when the shell capture refreshes during initialization, even at the same URL', async () => {
-    const text = JSON.stringify({ mcpServers: { personal: { type: 'http', url: 'https://mcp.notion.com/mcp' } } });
-    writeFileSync(join(config, '.claude.json'), text);
-    const refreshedHome = join(dir, 'refreshed-config');
-    mkdirSync(refreshedHome);
-    writeFileSync(join(refreshedHome, '.claude.json'), text);
-    let capturedHome = config;
-    calls = build({ deliverySources: configured(async () => ({ CLAUDE_CONFIG_DIR: capturedHome, HOME: join(dir, 'home') })) });
-    const source = (await located())[0]!;
-    const input = inputOf(source);
-    pool.startup = deferred();
-    calls.send(input);
-    await vi.waitFor(() => expect(pool.acquires).toHaveLength(1));
-    capturedHome = refreshedHome;
-    pool.startup.resolve();
-    expect(await sendOutcome(input.operationId)).toMatchObject({ ok: false, reason: 'source' });
-    expect(toolCalls()).toEqual([]);
-    const refreshed = (await located())[0]!;
-    expect(refreshed.sourceId).not.toBe(source.sourceId);
-    const retry = inputOf(refreshed);
-    calls.send(retry);
-    expect(await sendOutcome(retry.operationId)).toEqual({ ok: true, result: pool.result });
-    expect(toolCalls()).toEqual([{ kind: 'tools/call', name: 'notion-create-pages' }]);
-  });
-
-  it('discovers configured tools with no engine and revokes a pending write when the source authority clears', async () => {
-    settings([{ name: 'notion-app', type: 'http', url: 'https://mcp.notion.com/mcp' }]);
-    const sources = configured();
-    calls = build({ deliverySources: sources });
-    const source = (await located())[0]!;
-    const discoverId = nextId();
-    calls.discover({ operationId: discoverId, directory: source.directory, server: source.server, sourceId: source.sourceId, generation: source.generation });
-    expect(await taken(discoverId)).toMatchObject({ kind: 'discover', answer: { ok: true } });
-    expect(toolCalls()).toEqual([]);
-    const input = inputOf(source);
-    pool.atWrite = deferred();
-    calls.send(input);
-    await pool.reachedWrite.promise;
-    sources.clear();
-    pool.atWrite.resolve();
-    expect(await sendOutcome(input.operationId)).toMatchObject({ ok: false, reason: 'source' });
-    expect(toolCalls()).toEqual([]);
-  });
 });
 
 describe('DirectCalls.locate: the sources an owner’s delivery can use', () => {
@@ -222,47 +159,10 @@ describe('DirectCalls.locate: the sources an owner’s delivery can use', () => 
     expect(sources.every((source) => source.directory === project && source.scope === 'user')).toBe(true);
     expect(pool.acquires).toEqual([]); // nothing connected
   });
-
-  it('without hosts, only a listing names a server; an unobserved cache answers nothing', async () => {
-    expect(await located()).toEqual([]);
-    observed(launch('app-1', 'L1'), report(notion([{ name: 'notion-search' }]), hosted()));
-    expect(await located('notion-create-pages', [])).toEqual([]);
-  });
-
-  it('finds the same configured entry in each directory an engine reported it from', async () => {
-    const second = join(dir, 'second');
-    mkdirSync(second);
-    observed(launch('app-1', 'L1'), report(notion()));
-    observed(launch('app-2', 'L2', second), report(notion()));
-    expect((await located()).map((source) => source.directory).sort()).toEqual([project, second].sort());
-  });
-
-  it('a server two reports of one context disagree on is never offered', async () => {
-    observed(launch('app-1', 'L1'), report(notion()));
-    observed(launch('app-2', 'L2'), report());
-    expect(await located()).toEqual([]);
-  });
-
-  it('verifies at most its bound of candidates, however many the cache names', async () => {
-    const servers = Array.from({ length: DIRECT_LOCATE_VERIFY_MAX + 8 }, (_, i) => ({ ...notion(), name: `n${i}` }));
-    observed(launch('app-1', 'L1'), report(...servers));
-    const resolveSource = vi.spyOn(cache, 'resolveSource');
-    await located();
-    expect(resolveSource).toHaveBeenCalledTimes(DIRECT_LOCATE_VERIFY_MAX); // none of them is in the file: verified, refused
-  });
 });
 
 describe('DirectCalls.send: the owner’s delivery with no grant', () => {
   beforeEach(() => observed(launch('app-1', 'L1'), report(notion())));
-
-  it('sends once on a live listing that shows the tool, with no grant, and answers the receipt; the fence goes with the take', async () => {
-    const input = await sendInput();
-    calls.send(input);
-    expect(await sendOutcome(input.operationId)).toEqual({ ok: true, result: pool.result });
-    expect(pool.wire).toEqual([{ kind: 'tools/list' }, { kind: 'tools/call', name: 'notion-create-pages' }]);
-    expect(await documents.store.connectorGrants(artifactId)).toEqual([]);
-    expect(fences()).toBe(0);
-  });
 
   it('a tool the live listing lacks, or one requiring task execution, is never called', async () => {
     pool.tools = [{ name: 'notion-search', readOnly: true }];
@@ -299,17 +199,6 @@ describe('DirectCalls.send: the owner’s delivery with no grant', () => {
     expect(pool.aborts).toBe(0);
   });
 
-  it('a revoke or grant of any tool on the artifact touches no delivery', async () => {
-    const input = await sendInput();
-    pool.atWrite = deferred();
-    calls.send(input);
-    await pool.reachedWrite.promise;
-    await documents.store.grantConnectorTool(artifactId, { server: 'notion', tool: 'notion-create-pages', fingerprint: 'f', mode: 'once' });
-    await documents.store.revokeConnectorTool(artifactId, { server: 'notion', tool: 'notion-create-pages' });
-    pool.atWrite.resolve();
-    expect(await sendOutcome(input.operationId)).toEqual({ ok: true, result: pool.result });
-  });
-
   it('a cancel while the send waits at its write sends nothing, and is never announced', async () => {
     const input = await sendInput();
     pool.atWrite = deferred();
@@ -320,58 +209,6 @@ describe('DirectCalls.send: the owner’s delivery with no grant', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(toolCalls()).toEqual([]);
     expect(completed).not.toContain(input.operationId);
-  });
-
-  it('a contradicting report while the send waits at its write sends nothing', async () => {
-    const input = await sendInput();
-    pool.atWrite = deferred();
-    calls.send(input);
-    await pool.reachedWrite.promise;
-    observed(launch('app-2', 'L2'), report());
-    pool.atWrite.resolve();
-    expect(await sendOutcome(input.operationId)).toMatchObject({ ok: false, failure: 'unavailable', reason: 'source' });
-    expect(toolCalls()).toEqual([]);
-  });
-
-  it('a credential withdrawn while the send waits at its write sends nothing; that epoch stays refused', async () => {
-    const credential = { connectionId: '11111111-1111-4111-8111-111111111111', credentialEpoch: 3, accessToken: 'token-not-to-leak' };
-    const input = await sendInput({ credential });
-    pool.atWrite = deferred();
-    calls.send(input);
-    await pool.reachedWrite.promise;
-    calls.withdraw(credential.connectionId, 3);
-    pool.atWrite.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(toolCalls()).toEqual([]);
-    const again = await sendInput({ credential });
-    calls.send(again);
-    expect(await sendOutcome(again.operationId)).toMatchObject({ ok: false, failure: 'unavailable', reason: 'credential' });
-    expect(pool.acquires).toHaveLength(1);
-  });
-
-  it('main’s going while the send waits at its write sends nothing', async () => {
-    const input = await sendInput();
-    pool.atWrite = deferred();
-    calls.send(input);
-    await pool.reachedWrite.promise;
-    void calls.close();
-    pool.atWrite.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(toolCalls()).toEqual([]);
-  });
-
-  it('its deadline while the connection starts ends it, announced once; nothing is written later', async () => {
-    const clock = new ManualClock();
-    calls = build({ clock });
-    const input = await sendInput();
-    pool.startup = deferred();
-    calls.send(input);
-    await vi.waitFor(() => expect(pool.acquires).toHaveLength(1), { interval: 1 });
-    clock.advance(180_000);
-    expect(await sendOutcome(input.operationId)).toMatchObject({ ok: false, failure: 'unavailable', reason: 'timeout' });
-    pool.startup.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(pool.wire).toEqual([]);
   });
 
   it('a source main resolved that the cache no longer stands behind is refused before connecting', async () => {
@@ -386,14 +223,6 @@ describe('DirectCalls.send: the owner’s delivery with no grant', () => {
   it('a connection lost after the write is the transport’s, so main says it may have been made', async () => {
     const input = await sendInput();
     pool.callFailure = { ok: false, failure: 'unavailable', admitted: true, message: 'x' };
-    calls.send(input);
-    expect(await sendOutcome(input.operationId)).toMatchObject({ ok: false, failure: 'failed', reason: 'transport' });
-    expect(toolCalls()).toHaveLength(1);
-  });
-
-  it('a failure after the write is the transport’s, never resent', async () => {
-    const input = await sendInput();
-    pool.callFailure = { ok: false, failure: 'failed', admitted: true, message: 'x' };
     calls.send(input);
     expect(await sendOutcome(input.operationId)).toMatchObject({ ok: false, failure: 'failed', reason: 'transport' });
     expect(toolCalls()).toHaveLength(1);

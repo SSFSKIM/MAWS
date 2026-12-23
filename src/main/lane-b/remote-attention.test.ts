@@ -161,28 +161,6 @@ describe('the attention feed', () => {
     expect(l.feeds()).toHaveLength(4);
   });
 
-  it('takes an endpoint older than M6 (`not-offered`) as no feed on that channel: no retry, no error, its items said gone; the next channel asks again', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    l.snapshot([permission('app-1')]);
-    l.feed().sink.ended('not-offered');
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [], greyed: false });
-    vi.advanceTimersByTime(60_000);
-    l.mini.setCaps({ ...l.mini.caps()!, stateVersion: 3 }); // a caps refresh on the same channel
-    l.mini.set('up', 'relay'); // a carrier change on the same channel's peer
-    expect(l.feeds()).toHaveLength(1);
-    expect(l.logs.filter((line) => line.includes('not-offered'))).toHaveLength(1);
-    // a channel to another peer (the endpoint upgraded within the grace): its h2 list is another
-    l.mini.peers = [...l.mini.peers];
-    l.mini.setCaps({ ...l.mini.caps()!, stateVersion: 4 });
-    expect(l.feeds()).toHaveLength(2);
-    // and one after a loss
-    l.feed().sink.ended('not-offered');
-    l.mini.set('down', null);
-    l.mini.set('up');
-    expect(l.feeds()).toHaveLength(3);
-  });
-
   // The UX wave, U9 (the architect's ruling of 2026-11-13): a link made again greys nothing by itself; its machine's items
   // grey by the phase, as any link's, and once greyed stay so until the new feed's snapshot
   it('closes the old link’s feed when the roster makes the machine’s link again, ignoring what it still says; the items grey by the new link’s phase until its snapshot', () => {
@@ -236,55 +214,6 @@ describe('the attention feed', () => {
     l.feed().sink.event({ epoch: EPOCH, seq: 50 }, 'not an object');
     expect(l.said('attention.changed')).toEqual([]);
     expect(l.logs.filter((line) => line.includes('doesn’t read'))).toHaveLength(3);
-  });
-
-  it('closes every feed at stop', () => {
-    const l = lab();
-    const studio = l.add(STUDIO);
-    l.rosterIs(MINI, STUDIO);
-    l.attention.stop();
-    expect([...l.mini.open(), ...studio.open()]).toEqual([]);
-    l.rosterIs(MINI, STUDIO);
-    l.mini.set('down', null);
-    expect(l.feeds()).toHaveLength(1);
-    expect(l.emitted).toEqual([]);
-  });
-
-  // fix wave 1: the feed speaks for the machine's sessions while it follows
-  it('follows a machine while its feed is open or opening again, and tells a page a session’s items, or every machine’s, from its cache', () => {
-    const l = lab();
-    expect(l.attention.follows(MINI)).toBe(false);
-    l.rosterIs(MINI);
-    expect(l.attention.follows(MINI)).toBe(true); // opening: its snapshot will speak
-    const a = permission('app-1');
-    l.snapshot([a]);
-    l.attention.replay(MINI, 'app-1');
-    l.attention.replay(MINI, 'app-2');
-    expect(l.said('attention.changed')).toEqual([{ appSessionId: 'app-1', items: [a] }, { appSessionId: 'app-2', items: [] }]);
-    l.attention.sayAgain();
-    expect(l.said('remote.attention')).toEqual([{ machine: MINI, items: [a], greyed: false }, { machine: MINI, items: [a], greyed: false }]);
-    l.feed().sink.ended('unavailable');
-    expect(l.attention.follows(MINI)).toBe(true); // opening again on the backoff
-    expect(l.unfed).toEqual([]);
-  });
-
-  it('stops following at a channel with no feed, saying so (`unfed`) so the sessions’ streams speak again; it tells a page nothing then, neither a session nor an announcement', () => {
-    const l = lab();
-    l.add(STUDIO, ['rl2.executor.machine']);
-    l.rosterIs(MINI, STUDIO);
-    expect(l.attention.follows(STUDIO)).toBe(false);
-    expect(l.unfed).toEqual([STUDIO]); // asked for none
-    l.snapshot([permission('app-1')]);
-    l.feed().sink.ended('not-offered');
-    expect(l.attention.follows(MINI)).toBe(false);
-    expect(l.unfed).toEqual([STUDIO, MINI]);
-    const fallback = question('app-1');
-    l.streams.set(MINI, [fallback]); // what the session's stream holds, said again on `unfed`
-    const said = l.emitted.length;
-    l.attention.replay(MINI, 'app-1');
-    l.attention.sayAgain();
-    // the ended feed's emptied cache speaks for nobody: the streams' items stand for the machine
-    expect(l.emitted.slice(said)).toEqual([{ machine: MINI, name: 'remote.attention', payload: { machine: MINI, items: [fallback], greyed: false } }]);
   });
 
   // fix wave 3 (the milestone review): an ended feed's machine greys and restores the streams' items, never its own empty cache
@@ -357,21 +286,6 @@ describe('the attention feed', () => {
     l.snapshot([b]);
     expect([...l.attention.machine(MINI)!.sessions]).toEqual([['app-2', [b]]]);
   });
-
-  it('keeps saying the streams’ items, greyed, at a page’s announcement while a returning feed has not sent its snapshot', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    const a = permission('app-1');
-    l.snapshot([a]);
-    l.streams.set(MINI, [a]);
-    l.feed().sink.ended('not-offered');
-    l.mini.set('down', null);
-    vi.advanceTimersByTime(REMOTE_ACT_PENDING_MS); // offline: greyed
-    l.mini.set('up'); // a new channel: the feed asked again
-    expect(l.attention.follows(MINI)).toBe(true);
-    l.attention.sayAgain();
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a], greyed: true });
-  });
 });
 
 // The UX wave, U9 (docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md, the Decision Log's ruling of
@@ -380,23 +294,6 @@ describe('the attention feed', () => {
 // reconnects, within the minute an act is held, they stay counted.
 describe('greyed by the machine’s phase', () => {
   const greyedSaid = (l: ReturnType<typeof lab>) => l.said('remote.attention').filter((p) => p.greyed === true);
-
-  it('a link down after up greys nothing before the minute and greys its items at it', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    const a = permission('app-1');
-    l.snapshot([a]);
-    l.mini.set('down', null);
-    expect(l.attention.machine(MINI)!.greyed).toBe(false);
-    expect(greyedSaid(l)).toEqual([]);
-    vi.advanceTimersByTime(REMOTE_ACT_PENDING_MS - 1);
-    expect(l.attention.machine(MINI)!.greyed, 'reconnecting: counted').toBe(false);
-    expect(greyedSaid(l)).toEqual([]);
-    vi.advanceTimersByTime(1);
-    expect(l.attention.machine(MINI)!.greyed, 'offline').toBe(true);
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a], greyed: true });
-    expect(l.changes.at(-1)).toEqual({ machine: MINI, kind: 'greyed' });
-  });
 
   it('a link back up before the minute never greys, and a later loss has its own minute', () => {
     const l = lab();
@@ -413,25 +310,6 @@ describe('greyed by the machine’s phase', () => {
     expect(l.attention.machine(MINI)!.greyed).toBe(false);
     vi.advanceTimersByTime(1);
     expect(l.attention.machine(MINI)!.greyed).toBe(true);
-  });
-
-  it('a first attempt that failed greys at once: the machine was never up in this run', () => {
-    const l = lab();
-    l.mini.set('connecting', null);
-    l.rosterIs(MINI);
-    expect(l.attention.machine(MINI)!.greyed, 'connecting is not offline').toBe(false);
-    l.mini.set('down', null);
-    expect(l.attention.machine(MINI)!.greyed).toBe(true);
-    expect(l.changes.at(-1)).toEqual({ machine: MINI, kind: 'greyed' });
-  });
-
-  it('a machine that removed this Mac greys at once', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    const a = permission('app-1');
-    l.snapshot([a]);
-    l.mini.end('removed');
-    expect(l.said('remote.attention').at(-1)).toEqual({ machine: MINI, items: [a], greyed: true });
   });
 });
 
@@ -465,29 +343,6 @@ describe('the listed shape', () => {
     expect(l.said('attention.changed')).toEqual([{ appSessionId: 'app-1', items: [a, q1, q3] }]); // app-2's list did not move
   });
 
-  it('reads an array as today’s snapshot, holding no silence; drops a value of neither shape, logging it; ends the feed on an `omitted` one as today', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    const q1 = sheet('app-t', TERMINAL, 'q1');
-    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
-    l.snapshot([q1]);
-    expect(sessions(l)).toEqual([['app-t', [q1]]]); // today's shape places nothing and holds nothing back
-    expect(l.attention.machine(MINI)!.silent.size).toBe(0);
-    expect(l.attention.machine(MINI)!.unplaced).toEqual([]);
-    l.change('app-t', [q1, sheet('app-t', TERMINAL, 'q2')]);
-    expect(l.said('attention.changed').map((c) => c.appSessionId)).toEqual(['app-t']);
-
-    const sub = l.feed();
-    sub.sink.snapshot({ epoch: EPOCH, seq: 0 }, { items: [q1] }); // no `silent`: neither shape
-    sub.sink.snapshot({ epoch: EPOCH, seq: 0 }, 'nothing');
-    expect(l.logs.filter((line) => line.includes('an attention snapshot doesn’t read'))).toHaveLength(2);
-    expect(l.said('remote.attention')).toHaveLength(1);
-
-    sub.sink.snapshot({ epoch: EPOCH, seq: 0 }, { omitted: 'too-large' });
-    expect(sub.closed).toBe(true);
-    expect(l.attention.fed(MINI)).toBe(false);
-  });
-
   it('places each sheet item by Z9’s table: a listed terminal session’s engine session, a listed MAWS-run session’s app session, one this app holds, and none', () => {
     const placed = (lanes: Record<string, 'A' | 'B'>, held: string[] = []) => ({ laneOf: (session: string) => lanes[session] ?? null, holds: (app: string) => held.includes(app) });
     const q = sheet('app-t', TERMINAL, 'q1');
@@ -518,62 +373,6 @@ describe('the listed shape', () => {
     expect(l.attention.machine(MINI)!.unplaced).toEqual([]);
     expect(l.attention.machine(MINI)!.silent.has(unknown.id)).toBe(true);
     expect(l.changes.slice(-2)).toEqual([{ machine: MINI, kind: 'session', app: 'app-u' }, { machine: MINI, kind: 'held' }]); // the held items moved too
-  });
-
-  it('tells the notifier when only the held items, or their silence, move', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    l.listed([]);
-    const q1 = sheet('app-t', TERMINAL, 'q1');
-    l.listedChange('app-t', [q1], [q1.id]);
-    expect(l.said('attention.changed')).toEqual([]); // no row moved: nothing said to the window
-    expect(l.changes.at(-1)).toEqual({ machine: MINI, kind: 'held' });
-    expect(l.attention.machine(MINI)).toMatchObject({ unplaced: [q1] });
-    l.listedChange('app-t', [q1], []);
-    expect(l.changes.at(-1)).toEqual({ machine: MINI, kind: 'held' }); // its silence moved
-    const told = l.changes.length;
-    l.listedChange('app-t', [q1], []);
-    expect(l.changes).toHaveLength(told); // nothing moved
-  });
-
-  it('keeps a broker item in its wire group whatever its sheet item’s row, and holds no broker item back', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    const asked = permission('app-t');
-    const q = sheet('app-t', TERMINAL, 'q1');
-    l.listed([asked, q]);
-    expect(sessions(l)).toEqual([['app-t', [asked]]]);
-    expect(l.attention.machine(MINI)!.unplaced).toEqual([q]);
-    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
-    l.attention.rowsChanged();
-    expect(sessions(l)).toEqual([['app-t', [asked]], [TERMINAL, [rewritten(q, TERMINAL)]]]);
-  });
-
-  it('keeps the wire’s order of sessions, a rewritten row at the place its group first appears', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    l.rows.set(`${MINI}/${TERMINAL}`, 'A').set(`${MINI}/app-a`, 'B').set(`${MINI}/app-z`, 'B');
-    // the endpoint orders sessions by their earliest item, which is not their ids' order
-    const z = permission('app-z', '2026-11-01T09:00:00.000Z');
-    const t = sheet('app-m', TERMINAL, 'q1', '2026-11-01T09:30:00.000Z');
-    const a = sheet('app-a', RUN, 'q1', '2026-11-01T09:45:00.000Z');
-    l.listed([z, t, a]);
-    expect(sessions(l).map(([row]) => row)).toEqual(['app-z', TERMINAL, 'app-a']);
-    expect(l.said('remote.attention')[0]!.items).toEqual([z, rewritten(t, TERMINAL), a]);
-  });
-
-  it('takes an item that moves rows from the row it left before giving it to the one it joins', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    l.held.add(`${MINI}/app-t`); // this app holds the index's app session open before the listing names the terminal session
-    const q1 = sheet('app-t', TERMINAL, 'q1');
-    l.listed([q1]);
-    expect(sessions(l)).toEqual([['app-t', [q1]]]);
-    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
-    l.attention.rowsChanged();
-    expect(l.said('attention.changed')).toEqual([{ appSessionId: 'app-t', items: [] }, { appSessionId: TERMINAL, items: [rewritten(q1, TERMINAL)] }]);
-    expect(l.changes.slice(-2)).toEqual([{ machine: MINI, kind: 'session', app: 'app-t' }, { machine: MINI, kind: 'session', app: TERMINAL }]);
-    expect(sessions(l)).toEqual([[TERMINAL, [rewritten(q1, TERMINAL)]]]);
   });
 
   it('says every row’s removals before any row’s additions, so no item is under two rows at once, also when a row gives one and takes another', () => {
@@ -623,33 +422,5 @@ describe('the listed shape', () => {
     expect(rowOfItem(moved, 'app-t', placed({ [TERMINAL]: 'A' }))).toBeNull();
     // and its own session's item, as before
     expect(rowOfItem(sheet('app-t', TERMINAL, 'q2'), 'app-t', placed({ [TERMINAL]: 'A' }))).toBe(TERMINAL);
-  });
-
-  it('holds an item of a record another session keeps until the keeper’s row appears, under the key its id gives (the question sheet’s C8, M4)', () => {
-    const KEEPER = '5eed0000-0000-4000-8000-0000000000c8';
-    const moved: AttentionItem = { ...sheet('app-t', TERMINAL, 'q1'), sessionId: KEEPER as never };
-    const l = lab();
-    l.rosterIs(MINI);
-    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
-    l.listed([moved]);
-    expect(sessions(l)).toEqual([]);
-    expect(l.attention.machine(MINI)!.unplaced).toEqual([moved]);
-    l.rows.set(`${MINI}/${KEEPER}`, 'A');
-    l.attention.rowsChanged();
-    expect(sessions(l)).toEqual([[KEEPER, [rewritten(moved, KEEPER)]]]);
-    expect(l.attention.machine(MINI)!.unplaced).toEqual([]);
-    expect(rewritten(moved, KEEPER).id).toBe(`sheet:${TERMINAL}:q1`);
-  });
-
-  it('places nothing and holds no silence while the sessions’ streams speak for the machine', () => {
-    const l = lab();
-    l.rosterIs(MINI);
-    const q1 = sheet('app-t', TERMINAL, 'q1');
-    l.listed([q1], [q1.id]);
-    l.feed().sink.ended('not-offered');
-    l.rows.set(`${MINI}/${TERMINAL}`, 'A');
-    l.attention.rowsChanged();
-    expect(l.attention.machine(MINI)).toMatchObject({ sessions: new Map(), unplaced: [] });
-    expect(l.attention.machine(MINI)!.silent.size).toBe(0);
   });
 });

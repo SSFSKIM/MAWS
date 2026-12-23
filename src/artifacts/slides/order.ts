@@ -80,11 +80,6 @@ export function keyAfter(keys: (string | undefined)[], b: Bounds): string {
   const max = keys.filter((k): k is string => within(k, b)).sort().pop() ?? b.lo;
   return generateKeyBetween(max, b.hi);
 }
-/** A key before every key in `keys` (within bounds): "send to back". */
-export function keyBefore(keys: (string | undefined)[], b: Bounds): string {
-  const min = keys.filter((k): k is string => within(k, b)).sort()[0] ?? b.hi;
-  return generateKeyBetween(b.lo, min);
-}
 
 /**
  * The repair for equal keys (two replicas minted the same key between the same neighbours). Deterministic in the

@@ -4,8 +4,7 @@
 // /bin/sh wrapper that names the directory), the host it plays (`host.json`), the Org page's fixture, and the scenario
 // main reads (MAWS_E2E_SSH_ADD, src/main/ssh-add/e2e-scene.ts); a local HTTP server serves this scene's packs (a
 // manifest naming the scene's commit, and an archive of a few bytes the fake host reads whole and never unpacks). Plain
-// Node: e2e/ssh-add.spec.ts, the words rig's add-machine- scenes and the node-level test of the scene
-// (test/ssh-add/e2e-scene.test.ts) all use it. Hosts are made up (build-box, gpu-1, jump-1).
+// Node: e2e/ssh-add.spec.ts and the words rig's add-machine- scenes use it. Hosts are made up (build-box, gpu-1, jump-1).
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
@@ -189,9 +188,9 @@ export const GPU_1_REF = 'gpu1abcdef0123456789xy';
 /**
  * The Org page fixture of the scene (`{status, view}`, page-fixture.ts): the org e2e-org, whose one member is you;
  * `admin` (default true) an admin whose Mac signs, or a member, who may not enroll; the machines listed are this Mac,
- * gpu-1 and, with `buildBox`, build-box; `enrolling` an enrollment already under way (the two windows' walk).
+ * gpu-1 and, with `buildBox`, build-box.
  */
-export function sceneOrg(options: { local: string; admin?: boolean; buildBox?: boolean; enrolling?: unknown } = { local: 'thismac0123456789abcdef' }) {
+export function sceneOrg(options: { local: string; admin?: boolean; buildBox?: boolean } = { local: 'thismac0123456789abcdef' }) {
   const admin = options.admin ?? true;
   const you = 'm0000000000000000000000000000001';
   const device = { id: 'dev0000000000000000001', class: 'native-mac', keyStorage: 'software', root: admin, thisMac: true, fingerprint: 'abcde-fghij' };
@@ -225,7 +224,7 @@ export function sceneOrg(options: { local: string; admin?: boolean; buildBox?: b
     problem: null,
     signer: { root: admin, maySign: admin, fingerprint: device.fingerprint, stepUpKid: 'stepupkid0000000000001', due: false, ageDays: 1, pending: null, offer: null, owing: [], abandoned: [], rekey: null, rekeying: null, oldDevice: null },
     pairing: null,
-    enrolling: options.enrolling ?? null,
+    enrolling: null,
     hubRowsLeft: [],
     delegations: { creating: false, rev: 0 },
   };

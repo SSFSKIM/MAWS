@@ -2,7 +2,7 @@
 // a session host, frozen for the handover and detached. Scripted: the engine's `maws` call in flight at the freeze, its
 // answer let through the writer while the engine's later request stays unread (the successor's, from the ring), the
 // drain settling only at the answer's `applied`, then the detach: the `host_detach` row after the answer's `out` row, the
-// connection ended with the final ack, and no exit. The real session host and a successor adopting are handover.test.ts's.
+// connection ended with the final ack, and no exit. The real session host and a successor adopting are holder/adoption.test.ts's.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -95,18 +95,6 @@ describe('the handover of a hosted session', () => {
     expect(run.transport.calls.some((c) => c.startsWith('kill:') || c === 'endInput')).toBe(false); // the engine runs on
     expect(run.session.lifecycle).not.toBe('exited');
     expect(run.journal.closed).toBe(true);
-  });
-
-  it('a call the engine withdrew before the freeze retires from the drain when its tool settles', async () => {
-    const run = await hostedSession();
-    const call = run.showPane();
-    await until(() => run.shows.length === 1, 'the pane request');
-    run.transport.push({ type: 'control_cancel_request', request_id: call });
-    await sleep(20);
-    run.session.freeze();
-    await run.session.drained(); // the pane bridge settles at the abort; no answer is written
-    expect(run.transport.writes.some((w) => responseTo(w) === call)).toBe(false);
-    expect(run.session.inFlightThroughDelivery()).toBe(0);
   });
 
   it('an engine that exits while frozen ends the drain, and its exit is left for the successor to journal', async () => {

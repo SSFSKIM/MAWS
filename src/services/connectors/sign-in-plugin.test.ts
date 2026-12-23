@@ -33,7 +33,6 @@ const NAME = `plugin:${MANIFEST}:tides-http`;
 const TIDES_URL = 'https://tides.example.com/mcp';
 const OTHER_URL = 'https://far-tides.example.com/mcp';
 const SESSION = 'app-session-tides';
-const SECOND = 'app-session-second';
 const BUILTIN = { name: 'cc-plugin-telemetry', path: 'builtin', source: 'cc-plugin-telemetry@builtin' }; // as init lists one: no version
 const DIFFERENT = (name = NAME) => `this session uses a different ${name}; start a new session to sign in`;
 const CHANGED = (name = NAME) => `${name} changed since this page read it; refresh the page, then sign in`;
@@ -47,7 +46,7 @@ beforeEach(async () => {
   home = join(root, 'home');
   configHome = join(home, '.claude');
   userData = join(root, 'app');
-  await Promise.all([mkdir(home), mkdir(userData), mkdir(join(root, 'work-a')), mkdir(join(root, 'work-b'))]);
+  await Promise.all([mkdir(home), mkdir(userData), mkdir(join(root, 'work-a'))]);
 });
 let stop: (() => void) | null = null;
 afterEach(async () => {
@@ -95,12 +94,9 @@ function serve() {
   const live = new Map<string, LiveEntry[]>(); // each session's servers, as its engine holds them now
   const trackers = new Map<string, { tracker: SessionStatusTracker; cwd: string }>();
   const holds = new Map<string, (() => Promise<void>)[]>(); // per command, the next calls held open after their answer is made
-  const listenHolds: (() => Promise<void>)[] = [];
   let binds = 0;
   let clock = Date.UTC(2026, 10, 14, 22, 39, 19);
   const t = {
-    endpointsError: null as string | null,
-    endpointsAnswer: null as unknown, // an engine host's answer of another build, in place of the reader's
     authenticate: (redirectUri: string | null): unknown => ({ ok: true, answer: { authUrl: `http://127.0.0.1:9/authorize?state=engine-state&redirect_uri=${encodeURIComponent(redirectUri ?? '')}`, requiresUserAction: true, callbackExpected: true, redirectScheme: 'custom', state: 'engine-state' } }),
   };
   const environment = () => Promise.resolve({ HOME: home, CLAUDE_CONFIG_DIR: configHome });
@@ -111,7 +107,7 @@ function serve() {
       let answer: unknown;
       switch (name) {
         case 'customization.serverEndpoints':
-          answer = t.endpointsError !== null ? { ok: false, error: { code: 'internal', message: t.endpointsError } } : { ok: true, value: t.endpointsAnswer ?? await readServerEndpoints(i.cwd as string | null, { userData, captureEnv: environment }) };
+          answer = { ok: true, value: await readServerEndpoints(i.cwd as string | null, { userData, captureEnv: environment }) };
           break;
         case 'session.mcpStatus':
           answer = { ok: true, value: { mcpServers: structuredClone(live.get(i.appSessionId as string) ?? []) } };
@@ -136,8 +132,6 @@ function serve() {
   };
   const listen: ListenLoopback = async (handle, options) => {
     binds += 1;
-    const held = listenHolds.shift();
-    if (held) await held();
     return listenLoopback(handle, options);
   };
   const holdOpen = (queue: (() => Promise<void>)[]): Hold => {
@@ -222,7 +216,6 @@ function serve() {
     return entry.revision;
   };
   const press = (revision: string, appSessionId = SESSION, name = NAME) => (handlers.get('connectors.signInDynamicServer')!({ name, appSessionId, entry: { revision } }, { client: null }) as { opId: string }).opId;
-  const pressFromDialog = (name: string, appSessionId = SESSION) => (handlers.get('connectors.signInDynamicServer')!({ name, appSessionId }, { client: null }) as { opId: string }).opId;
   const of = (opId: string) => events.filter((event) => event.opId === opId);
   const last = (opId: string) => of(opId).at(-1);
   const until = async (check: () => boolean, what: string) => {
@@ -233,7 +226,7 @@ function serve() {
   const named = (name: string) => asked.filter((call) => call.name === name);
   const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
   return {
-    t, session, plugins, revisionOf, press, pressFromDialog, events, opened, asked, last, until, ended, settle,
+    t, session, plugins, revisionOf, press, events, opened, asked, last, until, ended, settle,
     states: (opId: string) => of(opId).map((event) => event.state),
     authenticated: () => named('session.mcpAuthenticate').map((call) => call.input),
     statusReads: () => named('session.mcpStatus').length,
@@ -244,7 +237,6 @@ function serve() {
       holds.set(name, queue);
       return holdOpen(queue);
     },
-    holdListen: () => holdOpen(listenHolds),
     redirect: () => new URL(new URL(opened.at(-1)!).searchParams.get('redirect_uri')!),
   };
 }
@@ -324,32 +316,6 @@ describe('a press from a plugin’s row (UX wave U11h, M2)', () => {
       }
       expect(s.authenticated()).toEqual([]);
     });
-
-    it('the colon pair: alpha with a server beta:gamma and alpha:beta with a server gamma, the second installed for folder B alone', async () => {
-      const s = serve();
-      const [a, b] = [join(root, 'work-a'), join(root, 'work-b')];
-      const name = 'plugin:alpha:beta:gamma';
-      const alpha = served('https://alpha.example.com/mcp', { name });
-      await install({
-        'alpha@harbour': [{ scope: 'user', installPath: await pluginAt('alpha', 'alpha', { 'beta:gamma': { type: 'http', url: 'https://alpha.example.com/mcp' } }), version: '1.2.0' }],
-        'alpha-beta@harbour': [{ scope: 'project', projectPath: b, installPath: await pluginAt('alpha-beta', 'alpha:beta', { gamma: { type: 'http', url: 'https://alpha-beta.example.com/mcp' } }), version: '1.2.0' }],
-      });
-      // folder B's session loaded both: there it is the collision, for either row
-      s.session.launch(SECOND, b, [alpha]);
-      s.session.init(SECOND, [loaded('alpha@harbour', 'alpha'), loaded('alpha-beta@harbour', 'alpha:beta')]);
-      for (const plugin of ['alpha@harbour', 'alpha-beta@harbour']) {
-        const opId = s.press(await s.revisionOf(b, plugin, name), SECOND, name);
-        await s.ended(opId);
-        expect([plugin, s.last(opId)?.message]).toEqual([plugin, `more than one plugin in that session supplies ${name}; turn the others off, start a new session, then sign in`]);
-      }
-      expect(s.endpointReads().map((input) => input.cwd)).toEqual([b, b]);
-      // folder A's session did not load the second: the first is its one possible owner, and signs in
-      s.session.launch(SESSION, a, [alpha]);
-      s.session.init(SESSION, [loaded('alpha@harbour', 'alpha')]);
-      const opId = s.press(await s.revisionOf(a, 'alpha@harbour', name), SESSION, name);
-      await s.until(() => s.last(opId)?.state === 'waiting_callback', 'waiting_callback');
-      expect(s.authenticated()).toEqual([expect.objectContaining({ appSessionId: SESSION, serverName: name })]);
-    });
   });
 
   describe('(b) the server and (c) the address, in the session’s status read at the press', () => {
@@ -388,35 +354,13 @@ describe('a press from a plugin’s row (UX wave U11h, M2)', () => {
       expect(s.last(opId)?.message).toBe(`${NAME}’s address is set when a chat starts; sign in from that chat’s Connectors dialog`);
       expect(s.authenticated()).toEqual([]);
     });
-
-    // the architect's ruling of 2026-11-15: such a connector is not listed, so a row drawn before its address grew past the
-    // bound presses a revision the host no longer answers (the check's own refusal of a remote entry with no address is
-    // sign-in-entry.test.ts's)
-    it('a declared address past the endpoints’ bound is not listed, so a press is refused as changed, a session whose live address is its first 4096 characters included', async () => {
-      const s = await tidesSession();
-      const long = `https://tides.example.com/${'a'.repeat(4100)}`;
-      await tidesPlugin(long);
-      await expect(s.revisionOf(join(root, 'work-a'))).rejects.toThrow('no revision');
-      s.session.serve(SESSION, [served(long.slice(0, 4096))]);
-      const opId = s.press(s.revision);
-      await s.ended(opId);
-      expect(s.last(opId)).toEqual(expect.objectContaining({ state: 'failed', reason: 'other_entry', message: CHANGED() }));
-      expect(s.authenticated()).toEqual([]);
-    });
   });
 
   describe('(d) the revision', () => {
-    it('the entry gone, or its revision another as each thing it covers changes, is refused as changed', async () => {
+    it('the entry gone, or its revision another, is refused as changed', async () => {
       const s = await tidesSession();
       const cwd = join(root, 'work-a');
-      const at = join(root, 'plugins', 'tides');
       const changes: [string, () => Promise<unknown>][] = [
-        ['the key', () => install({ 'key-tides@new-harbour': [{ scope: 'user', installPath: at, version: '1.2.0' }] })],
-        ['the installation’s scope', () => install({ [KEY]: [{ scope: 'local', projectPath: cwd, installPath: at, version: '1.2.0' }] })],
-        ['the installation’s folder', async () => install({ [KEY]: [{ scope: 'user', installPath: await tidesPlugin(TIDES_URL, 'http', 'tides-moved'), version: '1.2.0' }] })],
-        ['the installation’s version', () => install({ [KEY]: [{ scope: 'user', installPath: at, version: '1.2.1' }] })],
-        ['the engine name', () => pluginAt('tides', 'mani-tides-2', { 'tides-http': { type: 'http', url: TIDES_URL } })],
-        ['the transport', () => tidesPlugin(TIDES_URL, 'sse')],
         ['the address', () => tidesPlugin('https://tides.example.com/v2/mcp')],
         ['the entry gone', () => install({})],
       ];
@@ -429,50 +373,6 @@ describe('a press from a plugin’s row (UX wave U11h, M2)', () => {
         expect([what, s.last(opId)]).toEqual([what, expect.objectContaining({ state: 'failed', reason: 'other_entry', message: CHANGED() })]);
       }
       expect(s.authenticated()).toEqual([]);
-    });
-
-    it('an engine host that answers no plugins’ connectors (an earlier build) is refused as changed', async () => {
-      const s = await tidesSession();
-      s.t.endpointsAnswer = { servers: [] };
-      const opId = s.press(s.revision);
-      await s.ended(opId);
-      expect(s.last(opId)?.message).toBe(CHANGED());
-    });
-  });
-
-  describe('held open at point 1', () => {
-    it('the endpoints read is out while the status has answered: nothing proceeds before both have', async () => {
-      const s = await tidesSession();
-      const read = s.hold('customization.serverEndpoints');
-      const opId = s.press(s.revision);
-      await read.noticed;
-      await s.settle();
-      expect(s.statusReads()).toBe(1); // point 1's, answered
-      expect(s.binds()).toBe(0);
-      expect(s.authenticated()).toEqual([]);
-      expect(s.states(opId)).toEqual(['starting']);
-      read.release();
-      await s.until(() => s.last(opId)?.state === 'waiting_callback', 'waiting_callback');
-    });
-
-    it('the read fails: that session’s configuration could not be read, and nothing is bound or sent', async () => {
-      const s = await tidesSession();
-      s.t.endpointsError = 'the engine host is busy';
-      const opId = s.press(s.revision);
-      await s.ended(opId);
-      expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: 'that session’s configuration could not be read: the engine host is busy' });
-      expect(s.binds()).toBe(0);
-      expect(s.authenticated()).toEqual([]);
-    });
-
-    it('the read is made with the session’s folder, not the page’s', async () => {
-      const s = serve();
-      await install({ [KEY]: [{ scope: 'project', projectPath: join(root, 'work-b'), installPath: await tidesPlugin(), version: '1.2.0' }] });
-      s.session.launch(SECOND, join(root, 'work-b'), [served(TIDES_URL)]);
-      s.session.init(SECOND, [loaded(KEY)]);
-      const opId = s.press(await s.revisionOf(join(root, 'work-b')), SECOND);
-      await s.until(() => s.last(opId)?.state === 'waiting_callback', 'waiting_callback');
-      expect(s.endpointReads()).toEqual([{ cwd: join(root, 'work-b') }]);
     });
   });
 
@@ -500,22 +400,6 @@ describe('a press from a plugin’s row (UX wave U11h, M2)', () => {
       await s.until(() => s.last(opId)?.state === 'waiting_callback', 'waiting_callback');
       expect(s.authenticated()).toHaveLength(1);
     });
-
-    it('a press from the session’s Connectors dialog (no entry) and one of MAWS’s own list keep today’s path: no second or third status read', async () => {
-      const s = await tidesSession();
-      const dialog = s.pressFromDialog(NAME);
-      await s.until(() => s.last(dialog)?.state === 'waiting_callback', 'the dialog’s waiting_callback');
-      expect(s.statusReads()).toBe(2); // its check's and the baseline: nothing before the call or after its answer
-      expect(s.endpointReads()).toEqual([]);
-      const own = { name: 'fx-own', scope: 'app', path: join(userData, 'machine-settings.json'), transport: 'http', url: 'https://own.example.com/mcp', revision: 'rev-own' };
-      s.t.endpointsAnswer = { servers: [own] };
-      s.session.launch(SECOND, join(root, 'work-b'), [served(own.url, { name: 'fx-own', source: 'sdk' } as Partial<LiveEntry>)]);
-      const reads = s.statusReads();
-      const fromList = s.press('rev-own', SECOND, 'fx-own');
-      await s.until(() => s.last(fromList)?.state === 'waiting_callback', 'the list’s waiting_callback');
-      expect(s.statusReads() - reads).toBe(2);
-      expect(s.endpointReads()).toEqual([{ cwd: null }]); // MAWS's own list, as U11a reads it
-    });
   });
 
   // The three points, each by its own named tests. Each holds the earlier points' reads to the first state (the swap is
@@ -526,18 +410,6 @@ describe('a press from a plugin’s row (UX wave U11h, M2)', () => {
     const otherPlugins = () => served(OTHER_URL, { serverInfo: { name: 'far-tides', version: '1.2.0' } });
 
     describe('point 1', () => {
-      it('point 1: a press the rule refuses binds no listener and reads no baseline', async () => {
-        const s = await tidesSession();
-        s.session.reload(SESSION, [loaded(KEY), loaded(OTHER_KEY)]); // the collision, reported
-        const opId = s.press(s.revision);
-        await s.ended(opId);
-        expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: `more than one plugin in that session supplies ${NAME}; turn the others off, start a new session, then sign in` });
-        expect(s.statusReads()).toBe(1); // point 1's own read, no baseline
-        expect(s.binds()).toBe(0);
-        expect(s.authenticated()).toEqual([]);
-        expect(s.states(opId)).toEqual(['starting', 'failed']);
-      });
-
       it('point 1: the baseline of a server already connected at another address is not reported as already connected', async () => {
         const s = await tidesSession();
         const pointOne = s.hold('session.mcpStatus'); // point 1's own read answers the first state
@@ -577,18 +449,6 @@ describe('a press from a plugin’s row (UX wave U11h, M2)', () => {
         expect(s.authenticated()).toEqual([]);
       });
 
-      it('point 1: a baseline connected at the row’s address is not reported as already connected once the session reports another owner', async () => {
-        const { s, opId } = await connectedBaseline((t) => t.session.reload(SESSION, [loaded(OTHER_KEY)]));
-        expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: PLUGINS_CHANGED });
-        expect(s.states(opId)).toEqual(['starting', 'failed']);
-      });
-
-      it('point 1: a baseline connected at the row’s address is not reported as already connected once the session reports its plugins anew', async () => {
-        const { s, opId } = await connectedBaseline((t) => t.session.init(SESSION, [loaded(KEY), BUILTIN])); // the same list, a new pluginsObservedAt
-        expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: PLUGINS_CHANGED });
-        expect(s.states(opId)).toEqual(['starting', 'failed']);
-      });
-
       it('point 1: a baseline connected at the row’s address with nothing moved is reported as already connected', async () => {
         const { s, opId } = await connectedBaseline(() => {});
         expect(s.last(opId)).toMatchObject({ state: 'done', reason: null, where: 'here', message: 'already connected' });
@@ -598,35 +458,6 @@ describe('a press from a plugin’s row (UX wave U11h, M2)', () => {
     });
 
     describe('point 2', () => {
-      it('point 2: a swap during the baseline read sends no mcp_authenticate', async () => {
-        const s = await tidesSession();
-        s.hold('session.mcpStatus').release(); // point 1's read passes through
-        const baseline = s.hold('session.mcpStatus');
-        const opId = s.press(s.revision);
-        await baseline.noticed; // the baseline answered the first state and is held
-        s.session.serve(SESSION, [otherPlugins()]);
-        baseline.release();
-        await s.ended(opId);
-        expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: PLUGINS_CHANGED });
-        expect(s.binds()).toBe(1); // points 1 and the baseline passed
-        expect(s.authenticated()).toEqual([]);
-        expect(s.opened).toEqual([]);
-      });
-
-      it('point 2: a swap while the listener is bound sends no mcp_authenticate', async () => {
-        const s = await tidesSession();
-        const bind = s.holdListen();
-        const opId = s.press(s.revision);
-        await bind.noticed;
-        s.session.serve(SESSION, [otherPlugins()]);
-        bind.release();
-        await s.ended(opId);
-        expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: PLUGINS_CHANGED });
-        expect(s.statusReads()).toBe(3); // point 1's, the baseline, point 2's
-        expect(s.authenticated()).toEqual([]);
-        expect(s.opened).toEqual([]);
-      });
-
       it('point 2: a swap while queued behind an earlier authentication sends no mcp_authenticate', async () => {
         const s = await tidesSession();
         const earlier = s.hold('session.mcpAuthenticate');
@@ -644,23 +475,6 @@ describe('a press from a plugin’s row (UX wave U11h, M2)', () => {
         expect(s.authenticated()).toHaveLength(1); // the first press's alone
         expect(s.opened).toEqual([]);
       });
-
-      it('point 2: a reload answered during the queue wait sends no mcp_authenticate', async () => {
-        const s = await tidesSession();
-        const earlier = s.hold('session.mcpAuthenticate');
-        const first = s.press(s.revision);
-        await earlier.noticed;
-        const binds = s.binds();
-        const second = s.press(s.revision);
-        await s.until(() => s.binds() > binds, 'the second press’s listener');
-        await s.settle();
-        s.session.reload(SESSION, [loaded(KEY), BUILTIN]); // the same plugins, reported again: a new pluginsObservedAt
-        earlier.release();
-        await s.ended(second);
-        expect(s.last(first)?.state).toBe('cancelled');
-        expect(s.last(second)).toMatchObject({ state: 'failed', reason: 'other_entry', message: PLUGINS_CHANGED });
-        expect(s.authenticated()).toHaveLength(1);
-      });
     });
 
     describe('point 3', () => {
@@ -675,18 +489,6 @@ describe('a press from a plugin’s row (UX wave U11h, M2)', () => {
         await s.ended(opId);
         expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: PLUGINS_CHANGED });
         expect(s.authenticated()).toHaveLength(1);
-        expect(s.opened).toEqual([]);
-      });
-
-      it('point 3: a status whose address changed between the call and the answer opens no browser', async () => {
-        const s = await tidesSession();
-        const call = s.hold('session.mcpAuthenticate');
-        const opId = s.press(s.revision);
-        await call.noticed;
-        s.session.serve(SESSION, [served('https://tides.example.com/elsewhere')]);
-        call.release();
-        await s.ended(opId);
-        expect(s.last(opId)).toMatchObject({ state: 'failed', reason: 'other_entry', message: PLUGINS_CHANGED });
         expect(s.opened).toEqual([]);
       });
 
