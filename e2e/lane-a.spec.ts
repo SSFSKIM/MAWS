@@ -2548,7 +2548,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       const end = item.querySelector('[role="switch"], button[aria-label^="Remove "]');
       const path = item.querySelector('[data-path-line]');
       return {
-        cut: [...item.querySelectorAll('.font-medium.truncate')].filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent),
+        cut: Array.from(item.querySelectorAll('.font-medium.truncate')).filter((name) => name.scrollWidth > name.clientWidth).map((name) => name.textContent),
         fromTheRight: end === null ? null : Math.round(item.getBoundingClientRect().right - end.getBoundingClientRect().right),
         pathHeight: path === null ? null : Math.round(path.getBoundingClientRect().height),
       };

@@ -13,6 +13,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { SortIcon } from '../../app/IconButton';
 import { ItemImage } from '../../customize/image/ItemImage';
 import { KindWord, NoLastControl, NoMenu } from '../../customize/KindWord';
+import { NarrowRow, useNarrowRow } from '../../customize/narrow';
 import { HOVER_SCOPE, ON_HOVER } from '../../ui/hover-scope';
 import { RowNote, useRowNote } from '../../ui/row-note';
 import { UnavailableButton } from '../../ui/tip';
