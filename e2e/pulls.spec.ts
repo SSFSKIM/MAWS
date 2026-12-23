@@ -148,7 +148,8 @@ test('what it changes is written on a press, by an engine with no tools, kept by
     await page.getByRole('button', { name: 'Read again' }).click();
     await page.waitForTimeout(16_000); // an answer this young serves another look
     view = await openOne(page, 'Fix a typo in the README');
-    if (await view.getByRole('button', { name: 'Show them' }).isVisible()) await view.getByRole('button', { name: 'Show them' }).click();
+    await expect(box()).toContainText('Out of date. New commits arrived: show them to write it again.');
+    await view.getByRole('button', { name: 'Show them' }).click();
     await expect(box()).toContainText(/Out of date\. It tells of commit bad1dea/);
     await expect(box()).toContainText('you see the tabs you left there');
     await box().getByRole('button', { name: 'Write it again' }).click();

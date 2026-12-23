@@ -80,7 +80,7 @@ function Written({ account: { sentence, scenes, same, unread, at }, old }: { acc
     <div className={`[overflow-wrap:anywhere] ${old ? 'text-fg-muted' : ''}`}>
       <p className="mt-1.5 mb-0">{sentence}</p>
       {scenes.map(({ when, before, now }, i) => (
-        <dl key={i} className="mt-2.5 mb-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-0.5 border-t border-border pt-2.5">
+        <dl key={i} className="mt-2.5 mb-0 grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 border-t border-border pt-2.5">
           <Fact name={ACCOUNT.when} words={when} />
           {before !== null && <Fact name={ACCOUNT.before} words={before} quiet />}
           <Fact name={ACCOUNT.now} words={now} />
