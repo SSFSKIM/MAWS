@@ -58,6 +58,7 @@ import { excludeFromBackup } from '@shared/fs/backup-exclusion';
 import { storeLinks } from './store/links'; // the hosted store's H8
 import { registerStoreHandlers } from './store/register'; // the hosted store's H8
 import { createStore } from './store/store'; // the hosted store's H8
+import { orgStanding } from '@shared/org/standing'; // the hosted store's H8
 import { createRegistryFeed } from './org/registry-feed'; // P5 O8 M1
 import { registerOrgHandlers, registerPolicyHandlers, registerProjectsHandlers, registerRowsHandler } from './org/register'; // P5 O8 M1; M2: org.rows; M6b: org.policy.*; the project registry: org.projects, org.removals.*
 import { createProjectRegistry } from './org/project-registry'; // the project registry (M10)
@@ -809,7 +810,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
     standing: () => {
       const status = orgSession?.status();
       if (status === undefined) return session.current() === null ? 'out' : 'in'; // the development session, once loaded
-      return status.state === 'none' ? 'out' : status.state !== 'registered' ? 'unknown' : status.session === 'signed-in' && status.hubAccess !== 'denied' ? 'in' : 'out';
+      return orgStanding(status);
     },
     loaded: (devOrg ?? orgSession!).loaded,
     local,

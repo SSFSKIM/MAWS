@@ -24,7 +24,7 @@ import { isPressLines, isStoreStub, STORE_CLOCK_MS, STORE_KINDS, type PressFate,
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
 import type { StorePress } from '@shared/store-host/host';
 import { StoreClient, StoreRefused } from '@shared/store-client/client';
-import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS } from '@shared/store-client/copy';
+import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS, type CopiedPress } from '@shared/store-client/copy';
 import type { KindStanding } from '@shared/store-client/parts';
 import { pressing, type PressAct, type Pressing } from '@shared/store-client/press';
 import type { StoreChange, StoreConnection, StoreHeld, StorePressed, StoreUntold, WindowMachine } from '@shared/store-client/window';
@@ -97,7 +97,7 @@ type Told = Map<string, string>;
 const at = (machine: string, kind: string) => `${machine}\n${kind}`;
 
 /** What became of an answered act of `kind`: `applied`, `refused`, or `unread`, an answer this build does not read. */
-function endOf(kind: string, act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): 'applied' | 'refused' | 'unread' {
+function endOf(kind: string, act: Pick<KeptAct, 'press' | 'record' | 'lines'>, fate: Extract<PressFate, { state: 'answered' }>): 'applied' | 'refused' | 'unread' {
   if (!('receipt' in fate)) return 'refused';
   if (kind !== STORE_KINDS.task) return 'unread';
   const press: StorePress<BoardActLine> = { key: act.press, record: act.record, recorded: null, lines: act.lines as unknown as BoardActLine[], standing: fate };
@@ -197,6 +197,8 @@ class Run {
     this.copy.subscribe(() => {
       if (this.#over) return;
       this.judge();
+      // A Mac the hub's list does not name has left the org, unless a link to it says the list is behind.
+      if (this.copy.rostered()) file.only(new Set([...this.copy.machines().map((m) => m.ref), ...deps.links.linked()]));
       on.changed();
     });
   }
@@ -413,10 +415,19 @@ class Run {
       const { ref, name, store, heard, silent, indexed } = machine;
       const kinds = machine.kinds.map((entry) => {
         const { kind } = entry;
-        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: this.copy.presses(ref, kind) };
+        return { ...standingOf(entry), status: this.shows(ref, kind) ? entry.status : { ...entry.status, on: false }, loading: !this.copy.read(ref, kind), presses: this.copy.presses(ref, kind).map((press) => this.#given(kind, press)) };
       });
       return [{ ref, name, store, heard, silent, indexed, kinds }];
     });
+  }
+
+  /** A press as a window is given it. An answered act that was not applied has its lines only while it waits to be told:
+   * a window opened after that, or after a take-back, would give its note back again. The window it was told or taken back
+   * in keeps them itself. One applied keeps them, for its card says which act the copy does not show yet. */
+  #given(kind: string, press: CopiedPress): CopiedPress {
+    const { key, record, lines, standing } = press;
+    if (standing.state !== 'answered' || lines === null || this.untold.has(key) || endOf(kind, { press: key, record: record ?? '', lines }, standing) === 'applied') return press;
+    return { ...press, lines: null };
   }
 
   /** The records a window is shown of `kind`: none of a kind the Mac does not send now. */

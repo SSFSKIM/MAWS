@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isPressFate, type PressFate, type StoreRead } from 'org-protocol';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { MachineState } from '@shared/ipc/schema/machines';
+import { OrgStatusSchema, type OrgStatus } from '@shared/ipc/schema/org';
 import type { BoardState } from '@shared/ipc/schema/task-board';
 import type { MachineRef } from '@shared/machine/ref';
 import type { CopiedPress } from '@shared/store-client/copy';
@@ -134,6 +135,9 @@ const chooseMini = (id = 't7') => act(() => openTaskBoard(id, MINI));
 const KEY = '00000000-0000-4000-8000-0000000000aa';
 const doneLine = { v: 1, key: KEY, act: 'done', task: 't7', revision: 2, text: 'Reads well.', wake: null } as const;
 const PRESS = 'press-0000000000000001';
+/** A registered device's status, as main sends one. */
+const registered = (more: Partial<Extract<OrgStatus, { state: 'registered' }>> = {}): OrgStatus =>
+  OrgStatusSchema.parse({ state: 'registered', org: 'org-1', hub: 'https://hub.example.test', member: { id: 'owner', email: 'owner@example.test' }, device: 'mac-1', session: 'signed-in', hubAccess: 'connected', head: null, problem: null, signer: null, pairing: null, enrolling: null, hubRowsLeft: [], delegations: { creating: false, rev: 0 }, ...more });
 const pressAt = (standing: CopiedPress['standing'], lines: CopiedPress['lines'] = [doneLine]): CopiedPress => ({ key: PRESS, record: 't7', recorded: ago(MIN), lines, standing });
 const receipt = (verdict: Record<string, unknown>): Extract<PressFate, { state: 'answered' }> => {
   const fate = { key: PRESS, state: 'answered' as const, at: ago(1_000), receipt: { v: 1, key: KEY, act: 'done', task: 't7', ...verdict }, verdicts: {} };
@@ -395,16 +399,79 @@ describe('a refusal is told once (section 4)', () => {
     expect(told()).toHaveLength(2);
   });
 
-  it('a sign-out leaves nothing of another Mac’s: no part, no notice, no note', async () => {
+  it('while notices are held tells only what its own card shows, and the rest once the hold ends', async () => {
+    await opened(both({ presses: [pressAt(STALE)] }));
+    let release = () => {};
+    act(() => void (release = useNotices.getState().holdToasts()));
+    await changed({ untold: [untoldOf(), untoldOf({ press: 'press-0000000000000002', record: 't5', title: 'Renew the storage plan', lines: [{ ...doneLine, task: 't5' }], fate: receipt({ task: 't5', verdict: 'stale', revision: 3, state: 'open' }) })] });
+    expect(toasts()).toEqual([]);
+    expect(told(), 'nobody has been shown either').toEqual([]);
+    chooseMini();
+    expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
+    expect(told()).toEqual([{ press: PRESS }]);
+    act(() => release());
+    expect(toasts()).toEqual(['Not applied on mini: “Renew the storage plan” changed before your Done arrived.']);
+    expect(told()).toHaveLength(2);
+  });
+
+  it('stays on the card that shows it, its note once closed not given back, when main then gives its lines to no window', async () => {
+    await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
+    await changed({ machines: [mini({ presses: [pressAt(STALE)] })], untold: [untoldOf()] });
+    expect(field().value).toBe('Reads well.');
+    act(() => void fireEvent.change(field(), { target: { value: '' } }));
+    await changed({ machines: [mini({ presses: [pressAt(STALE, null)] })], untold: [] });
+    expect(card()!.querySelector('[data-task-press-note]')!.textContent).toContain('Not applied:');
+    expect(field().value).toBe('');
+  });
+
+  it.each([
+    ['refused and told by another window', () => STALE],
+    ['taken back in another window', () => ({ state: 'answered' as const, key: PRESS, at: ago(1_000), end: 'cancelled' as const })],
+  ])('a window opened after an act was %s draws nothing of it and gives no note', async (_what, standing) => {
+    await opened(both({ presses: [pressAt(standing(), null)] }), { at: { task: 't7', machine: MINI } });
+    expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
+    expect(row('t7').querySelector('[data-task-flag]')).toBeNull();
+    expect(field().value).toBe('');
+    expect(toasts()).toEqual([]);
+  });
+
+  it('an act taken back here gives its note back here, though main gives its lines to no window any more', async () => {
+    await opened(both({ presses: [pressAt({ state: 'waiting' })] }), { at: { task: 't7', machine: MINI } });
+    act(() => fireEvent.click(press('Take back')));
+    await changed({ machines: [mini({ presses: [pressAt({ state: 'answered', key: PRESS, at: ago(1_000), end: 'cancelled' }, null)] })] });
+    expect(field().value).toBe('Reads well.');
+    expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
+    expect(count()).toBe('2');
+  });
+
+  it('only the hub’s sign-in ended: what is told and typed stays', async () => {
+    await opened(both({ presses: [pressAt(STALE)] }, { untold: [untoldOf()] }));
+    chooseMini();
+    await act(async () => fake.event('org.changed', registered({ hubAccess: 'expired' })));
+    expect(toasts()).toHaveLength(1);
+    expect(field().value).toBe('Reads well.');
+  });
+
+  it.each<[string, OrgStatus]>([
+    ['a sign-out', registered({ session: 'signed-out' })],
+    ['a removal', registered({ session: 'removed' })],
+    ['a device the hub no longer admits', registered({ hubAccess: 'denied' })],
+    ['a session given up while it was made', { state: 'none' } as OrgStatus],
+  ])('%s leaves nothing of another Mac’s: no part, no notice, no note, nor at the next sign-in', async (_what, status) => {
     await opened(both({ presses: [pressAt(STALE)] }, { untold: [untoldOf()] }));
     chooseMini();
     expect(useTaskBoard.getState().memory.tasks[`${MINI}/t7`]).toBeDefined();
-    await act(async () => fake.event('org.changed', { state: 'none' }));
+    await act(async () => fake.event('org.changed', status));
     await changed({ connection: { state: 'off' }, machines: [], untold: [] });
     expect(toasts()).toEqual([]);
     expect(card()).toBeNull();
     expect(useOtherMacs.getState()).toMatchObject({ macs: [], counts: null });
     expect(Object.keys(useTaskBoard.getState().memory.tasks).filter((key) => key.includes('/'))).toEqual([]);
+    await act(async () => fake.event('org.changed', registered({ member: { id: 'another', email: 'another@example.test' } })));
+    await changed({ connection: { state: 'up' }, machines: [mini({ presses: [pressAt(STALE, null)] })], records: [{ machine: MINI, kind: 'task', put: [readOf(APPROVE)], drop: [] }] });
+    chooseMini();
+    expect(card()!.querySelector('[data-task-press-note]')).toBeNull();
+    expect(field().value).toBe('');
   });
 });
 
@@ -420,7 +487,7 @@ describe('asleep, hub down, old (section 5)', () => {
   });
 
   it('a link lost for less than a minute is not offline; nor is a Mac awake with nothing to say for hours', async () => {
-    await opened(heldOf([mini({}, { heard: ago(9 * 60 * MIN) })], { [MINI]: [readOf(APPROVE)] }), { machines: roster({ state: 'down', since: ago(20_000) }) });
+    await opened(heldOf([mini({}, { heard: ago(9 * 60 * MIN) })], { [MINI]: [readOf(APPROVE)] }), { machines: roster({ state: 'down', since: new Date(Date.now() - 20_000).toISOString() }) });
     expect(headLines()).toEqual([]);
     act(() => useMachines.getState().applyRoster(roster()));
     expect(headLines()).toEqual([]);
