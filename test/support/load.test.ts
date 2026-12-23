@@ -104,6 +104,12 @@ describe('the run’s switches', () => {
     expect(loadConfig({ MAWS_LOAD_DIAG: '1' }).mode).toBe('diag');
     expect(loadConfig({})).toMatchObject({ mode: null, windows: [] }); // the spec file loads in every e2e group, and skips
   });
+  test('MAWS_LOAD_DIAG_ONLY takes one diagnostic of a diag run: refused in any other run, and when it names none that runs alone', () => {
+    expect(loadConfig({ MAWS_LOAD_DIAG: '1' }).diagOnly).toBeNull();
+    expect(loadConfig({ MAWS_LOAD_DIAG: '1', MAWS_LOAD_DIAG_ONLY: 'terminals' }).diagOnly).toBe('terminals');
+    expect(() => loadConfig({ MAWS_LOAD_DIAG: '1', MAWS_LOAD_DIAG_ONLY: 'cadence' })).toThrow(/names cadence/);
+    expect(() => loadConfig(env({ MAWS_LOAD_DIAG_ONLY: 'terminals' }))).toThrow(/needs MAWS_LOAD_DIAG=1/);
+  });
   test('a counted run is the tested build alone: with an A/B/A it is refused', () => {
     expect(() => loadConfig({ MAWS_LOAD_COUNTS: '1', MAWS_LOAD_AB: '1' })).toThrow(/counted scene .* A\/B\/A/);
     expect(loadConfig({ MAWS_LOAD_COUNTS: '1' }).ab).toBe(false);
