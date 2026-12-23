@@ -1596,7 +1596,11 @@ test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS
     const form = w.page.locator('[data-region="main"] section.transcript-ask').last().locator('.transcript-ask-form [data-hover-ask]');
     await expect(form, 'the ask in its form').toBeVisible({ timeout: TURN_MS });
     const offered = toolNames(mainRequestsOf(w, r)[0]!).filter(isQuestionTool);
-    expect(offered, 'the maws session’s request offers ask').toContain('mcp__maws__ask');
+    expect(offered, 'the maws session’s request offers ask, and no other question tool').toEqual(['mcp__maws__ask']);
+    const inits = initTools(w, r);
+    expect(inits.length, 'an init frame').toBeGreaterThan(0);
+    expect(inits.at(-1), 'its init lists ask').toContain('mcp__maws__ask');
+    expect(inits.at(-1), 'and no sheet').not.toContain(SHEET_TOOL);
     expect(servedOf(w, r), 'its spawn: MAWS’s question tool, and no proof of a sheet').toEqual({ question: 'maws', proof: false });
     await form.getByRole('radio', { name: 'Yes' }).click();
     await form.getByRole('button', { name: 'Submit', exact: true }).click();
@@ -1606,7 +1610,8 @@ test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS
     const result = messagesOf(answeredRequest.body).flatMap((x) => (Array.isArray(x.content) ? (x.content as { type?: string; tool_use_id?: string; content?: unknown }[]) : [])).find((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_s17_ask');
     const resultText = textsOf(result?.content).join('\n');
     expect(resultText, 'the chosen answer reached the model').toMatch(/\bYes\b/);
-    note('ask', { offered, served: servedOf(w, r), askResult: resultText.slice(0, 400), record: hasRecord(w, r) });
+    expect(hasRecord(w, r), 'and it has no sheet record').toBe(false);
+    note('ask', { offered, init: inits.at(-1)!.filter(isQuestionTool), served: servedOf(w, r), askResult: resultText.slice(0, 400), record: hasRecord(w, r) });
   });
 });
 
