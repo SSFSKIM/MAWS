@@ -19,7 +19,7 @@ async function drawn(rows: JsonObject[], metas: SubagentMeta[]): Promise<Row[]> 
   return store.getState().entries.fresh.rows;
 }
 
-const agentRows = (rows: Row[]) => rows.flatMap((row) => (row.kind === 'subagent' ? [[row.agents.map((ref) => ref.name), row.status]] : []));
+const agentRows = (rows: Row[]) => rows.flatMap((row) => (row.kind === 'subagent' ? [[row.agents.map((ref) => ref.name), row.status, row.agents.map((ref) => row.statuses[ref.taskId])]] : []));
 
 describe('a turn that started agents in the background', () => {
   const fanOut = () => {
@@ -33,19 +33,19 @@ describe('a turn that started agents in the background', () => {
   };
   const metas = [backgroundAgent('agent-a', 'toolu_a', 'Branch A'), backgroundAgent('agent-b', 'toolu_b', 'Branch B')];
 
-  it('ended while they work: the row of each call stays in view under the folded turn', async () => {
+  it('ended while they work: their one row stays in view under the folded turn', async () => {
     const rows = await drawn(fanOut().rows, metas);
     const turn = rows.find((row) => row.kind === 'user' && row.text === 'Spawn two subagents.')!.turnId;
     expect(rows.find((row) => row.kind === 'divider' && row.turnId === turn)).toMatchObject({ state: 'completed', expanded: false });
-    expect(agentRows(rows)).toEqual([[['Branch A'], 'started'], [['Branch B'], 'started']]);
+    expect(agentRows(rows)).toEqual([[['Branch A', 'Branch B'], 'started', ['started', 'started']]]); // calls after one another are one row (spec 2026-12-23)
   });
 
-  it('one ended: only the other’s row stays; both ended: both fold with the turn', async () => {
+  it('one ended: the row stays for the other and says how each stands; both ended: it folds with the turn', async () => {
     const c = fanOut();
     c.agentEnded('agent-a', 'toolu_a');
     c.answer('Branch A is done.');
     c.end();
-    expect(agentRows(await drawn(c.rows, metas))).toEqual([[['Branch B'], 'started']]);
+    expect(agentRows(await drawn(c.rows, metas))).toEqual([[['Branch A', 'Branch B'], 'working', ['finished', 'started']]]);
     c.agentEnded('agent-b', 'toolu_b', 'killed');
     c.answer('Branch B was stopped.');
     c.end();

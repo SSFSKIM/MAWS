@@ -57,7 +57,7 @@ What was settled in building it (2026-12-23):
 
 - 2026-12-23: approved. Built on `ux-right-panel` (the cards, the line, the five states) and `ux-pr-changes` (What changes).
 - 2026-12-23: the cards, the line and the five states are built, reviewed once, and looked at beside the picture in both themes.
-- **Open: the failed step in Now** (Binding 3, and the acceptance's "named in Now"). The rule for what counts as a failure is `ux-tool-rows`'s, and a second one here would drift from it. `failuresOf` in `panel/summary/last-turn.ts` reads the field that branch writes, and until it merges a finished turn with a failed step says "Finished" in Now. A failed background command is named in Background, with its last two lines.
+- 2026-12-23: `ux-tool-rows` merged. What still fails is named in Now from the turn's own last line in the conversation, so the card and the line cannot disagree.
 
 ## Outcomes & Retrospective
 

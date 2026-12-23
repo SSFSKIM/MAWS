@@ -97,7 +97,6 @@
   {
     "at": "2026-09-29T08:19:56.195Z",
     "autoDenied": 0,
-    "caption": "Read outside.txt",
     "counts": {
       "added": 0,
       "removed": 0
@@ -110,6 +109,10 @@
     "id": "divider:turn:191267e2-427d-4767-b5df-22a246f51649",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "read outside.txt"
     ],

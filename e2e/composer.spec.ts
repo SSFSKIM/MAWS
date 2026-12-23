@@ -1949,7 +1949,7 @@ test('U1b, a prompt waits at the transcript’s end while the editor takes text:
   const card = pane(page, 0).locator('[data-request-end]').getByRole('group', { name: 'Approval needed' });
   const allow = card.getByRole('button', { name: 'Allow once', exact: true });
   await expect(allow, 'the prompt stands at the transcript’s end').toBeVisible();
-  await expect(pane(page, 0).getByText(/^Waiting for approval: /).first(), 'the call says it waits').toBeVisible();
+  await expect(pane(page, 0).getByText(/^Waiting for your approval: /).first(), 'the call says it waits').toBeVisible();
   await expect(messageIn(page, 0), 'the composer is not replaced').toBeVisible();
   await expect(messageIn(page, 0), 'nothing took the focus from the editor').toBeFocused();
   await expect(control(page, 0), 'Stop is there while the turn runs').toHaveAttribute('data-submit-state', 'stop');
@@ -2007,7 +2007,7 @@ test('U1b, Stop while the main loop’s prompt waits: the interrupt is written, 
   await page.keyboard.press('Enter'); // seq 18; its Bash call then asks (39)
   const card = pane(page, 0).locator('[data-request-end]').getByRole('group', { name: 'Approval needed' });
   await expect(card.getByRole('button', { name: 'Allow once', exact: true }), 'the prompt stands at the transcript’s end').toBeVisible();
-  await expect(pane(page, 0).getByText(/^Waiting for approval: /).first()).toBeVisible();
+  await expect(pane(page, 0).getByText(/^Waiting for your approval: /).first()).toBeVisible();
   await expect(control(page, 0), 'Stop is there while the turn runs').toHaveAttribute('data-submit-state', 'stop');
   const ofSession = (appSessionId: string) => appSessionId === id || appSessionId.endsWith(`/${id}`); // bare, or addressed
   const listed = async () => value(await invoke(page, 'attention.list', undefined)).filter((item) => ofSession(item.appSessionId) && (item.state === 'pending' || item.state === 'delivered'));
@@ -2031,7 +2031,7 @@ test('U1b, Stop while the main loop’s prompt waits: the interrupt is written, 
   expect((await inbound()).filter((f) => f.type === 'control_cancel_request').map((f) => f.request_id)).toEqual([asked.request_id]);
   await expect(card, 'the card leaves on the cancel').toHaveCount(0);
   await expect(pane(page, 0).locator('[data-request-end]')).toHaveCount(0);
-  await expect(pane(page, 0).getByText(/^Waiting for approval: /)).toHaveCount(0);
+  await expect(pane(page, 0).getByText(/^Waiting for your approval: /)).toHaveCount(0);
   expect((await outFrames(page, id)).filter((f) => f.type === 'control_response'), 'no answer was written for it').toEqual([]);
   await expect.poll(async () => (await listed()).length, { message: 'nothing waits' }).toBe(0);
   await expect.poll(async () => (await statusOf(page, id)).turn, { message: 'the turn ended' }).toBeNull();

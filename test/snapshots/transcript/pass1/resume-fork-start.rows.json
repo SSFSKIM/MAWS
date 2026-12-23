@@ -177,11 +177,34 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "files",
     "id": "group:cell:toolu_011PWfSNncXejckNmSaQWjkW",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "verb",
+        "text": "Created"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "target",
+        "text": "zebra.md"
+      },
+      {
+        "as": "plain",
+        "text": " and "
+      },
+      {
+        "as": "target",
+        "text": "MEMORY.md"
+      }
+    ],
     "state": "completed",
-    "summary": "Created 2 files",
+    "summary": "Created zebra.md and MEMORY.md",
     "turnId": "turn:49f5aef7-fe2c-4ee3-aad7-8a75d08ed50b"
   },
   {
@@ -199,7 +222,6 @@
   {
     "at": "2026-09-28T09:22:25.274Z",
     "autoDenied": 0,
-    "caption": "Created 2 files",
     "counts": {
       "added": 12,
       "removed": 0
@@ -227,6 +249,10 @@
     "id": "divider:turn:49f5aef7-fe2c-4ee3-aad7-8a75d08ed50b",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "created 2 files"
     ],

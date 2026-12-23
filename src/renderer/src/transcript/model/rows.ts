@@ -1,6 +1,7 @@
 // X3, the presentation model (charter §13 X3, owned by C6; C6 execution document, Interfaces "X3"). The tree of rows,
 // cells and cell detail that C7's cards and C8's drill-in render; derived from X1 events and never crossing a process,
 // so these are TypeScript types (the snapshot suite's zod schemas join in M2).
+import type { Outcome, TestCount } from './outcome';
 import type * as z from 'zod';
 import type { DenialKind, PLAN_OUTCOMES, SafeguardVerdict } from '@shared/graph/enums';
 import type { ContentBlock, Question, TokenUsage } from '@shared/graph/events';
@@ -17,6 +18,10 @@ import type { BrowserToolName, BrowserWaitReason } from '@shared/maws/browser'; 
 import type { BrowserActivity } from '@shared/browser/activity'; // E13
 import type { Arrival } from '@shared/engine/arrival-schema'; // UX wave U3
 import type { Range } from '@shared/engine/composed-content'; // ticket 733a
+
+// Tool rows (spec 2026-12-23): what a line is made of, its words by what they are and the facts after them
+export interface LinePiece { text: string; as: 'plain' | 'code' | 'verb' | 'target' | 'reason' | 'name' | 'faint' }
+export interface Fact { text: string; tone?: 'good' | 'bad' }
 
 /** UX wave U1c: what a grant names (the U1c document, Interfaces §B); here with the row types, so they need nothing of `blocked.ts`. */
 export interface BlockedCall { kind: 'command' | 'call'; subject: string }
@@ -101,22 +106,25 @@ export type Row = RowBase &
         // the turn, ordered by what changed and capped (`''` while the turn runs and for a turn with no step); every part's
         // text, uncapped (empty while it runs), for the popover; and the lines the main loop's finished edits added and
         // removed, for every turn, a running one included
-        caption: string;
-        fold?: number; // the word cut (T2): the count the caption ends in (`+6`), absent for none
         parts: string[];
         counts: ChangedLines;
+        outcome: TurnOutcome; // tool rows (spec 2026-12-23, binding 10): what came of the turn, in place of a caption that said again what its runs say
       }
     // UX wave U2 (O-29; Interfaces §B): `summary` is the run's caption (caption.ts), `counts` its finished edits' lines
-    | { kind: 'group'; state: 'active' | 'completed'; cells: Cell[]; summary: string; fold?: number /* the word cut (T2): the count `summary` ends in, absent for none */; counts: ChangedLines; icon: ToolCategory; expanded: boolean; activity?: ReadonlyMap<ToolUseId, readonly Extract<Row, { kind: 'browser_activity' }>[]> /* obs23: an opened run's browser activity under its calls, placed by the view (browser-activity.ts) */ }
-    | ({ kind: 'cell'; runExpanded?: boolean /* board ticket 852: present on a run of one (groups.ts `drawsAsRun`), its run's open state */ } & Cell) // a standalone cell
+    | { kind: 'group'; state: 'active' | 'completed'; cells: Cell[]; summary: string; pieces: LinePiece[]; facts: Fact[]; failure?: CellId /* tool rows: the run's words (run-line.ts), whole in `summary`; `failure` the call its red reason is about */; counts: ChangedLines; icon: ToolCategory; expanded: boolean; activity?: ReadonlyMap<ToolUseId, readonly Extract<Row, { kind: 'browser_activity' }>[]> /* obs23: an opened run's browser activity under its calls, placed by the view (browser-activity.ts) */ }
+    | ({ kind: 'cell'; runExpanded?: boolean /* board ticket 852: present on a run of one (groups.ts `aloneInRun`), its run's open state */ } & Cell) // a standalone cell
     | { kind: 'receipt'; files: ChangedFile[]; added: number; removed: number; state: 'applied' | 'undoing' | 'undone' | 'reapplying'; canUndo: boolean; canReapply: boolean }
-    | { kind: 'subagent'; agents: SubagentRef[]; sentence: string; status: SubagentStatus; phases?: Record<string, string>; exited?: true; overflow: number } // overflow: agents beyond the four glyphs; phases (the word cut, T87): each working workflow's phase by its task id, for its glyph's or line's pointing; exited (UX wave U3b, decision 19): every agent it names ended with the session's process, the row stopped
+    // Agents started one after another (spec 2026-12-23). `statuses` is each one's, by its task's id, and `told` what one
+    // that ended said first and how long it took; `phases` (the word cut, T87) each working workflow's phase; `exited`
+    // (UX wave U3b, decision 19): every agent it names ended with the session's process, the row stopped
+    | { kind: 'subagent'; agents: SubagentRef[]; sentence: string; status: SubagentStatus; statuses: Record<string, SubagentStatus>; told?: Record<string, { said: string | null; ms: number | null }>; phases?: Record<string, string>; exited?: true }
     | {
         kind: 'agent_message'; direction: 'to_child' | 'from_child' | 'between'; from: SubagentRef | null; to: SubagentRef | null; text: string;
         // the word cut (T73): whether the message comes in from the party its line names or goes out to it, apart from its
         // routing (a child's send to `main` is routed up, `from_child`, and goes out to main)
         flow: 'in' | 'out';
         peer?: PeerMessage; report?: string; // E7: a message between sessions (`between`); an in-process agent's hand-back report
+        who?: string; // the agent's id, where the transcript has no agent by it
         body?: string; // E7: an in-process agent's whole message; U3 (O-12): of every message to or from a subagent, which its line opens to
       }
     | { kind: 'thinking'; messageUuid: MessageUuid | null; text: string; live: boolean; durationMs: number | null; recordedMs: number | null; clock?: 'wall' } // clock (P5 O7 M10): a terminal session's streamed block (lane A's overlay), its `at` this window's time when first drawn, not an event's
@@ -248,6 +256,20 @@ export interface PeerMessage {
   result: 'pending' | 'sent' | 'failed' | 'unanswered' | null; // E11: 'unanswered', its turn closed with no result
   resultText: string | null;
   summary: string | null;
+  // Tool rows (spec 2026-12-23): a message the sminos plugin's MessageAgent sent, which may name several, and the session
+  // its SpawnThread started, whose brief is the message. `parties` is then everyone it names; absent, the one above is
+  parties?: MessageParty[];
+  started?: { machine: string | null; outcome: 'started' | 'accepted' | 'failed' | 'unknown' };
+  repaired?: true; // it failed, and a later one of the turn got there
+}
+
+/** One a message names: a session MAWS may know by `address`, an agent of this transcript, or neither (a broadcast). */
+export interface MessageParty {
+  name: string;
+  address: string | null;
+  agent?: SubagentRef;
+  delivery: 'sent' | 'held' | 'failed' | 'unknown'; // unknown with no `why`: nothing was said of it, and nothing is drawn
+  why: string | null;
 }
 
 // Whether a message's preview leaves some of its body out (more lines, or a cut first line): then the row offers the
@@ -261,19 +283,12 @@ export function firstLineOf(text: string): string {
   const line = text.trimStart().split('\n')[0]!.trimEnd();
   return line.length > PREVIEW_COLUMNS ? `${line.slice(0, PREVIEW_COLUMNS - 1)}…` : line;
 }
-const LEADING_ADDRESS = /^@\S+\s+/;
+const LEADING_ADDRESS = /^(?:@\S+\s+)+/; // each one of a message to several
 export function previewOf(body: string): string {
   const rest = body.trimStart().replace(LEADING_ADDRESS, '');
   return firstLineOf(rest.trim() === '' ? body : rest);
 }
 
-// UX wave U3 (O-12): what a message's line leaves out, for the markdown copy: a hand-back's report, or the whole message
-// when its line shows only part of it; null when the line holds it all. Opened, the line always shows the whole message.
-export function messageMore(row: Extract<Row, { kind: 'agent_message' }>): string | null {
-  if (row.report !== undefined) return row.report;
-  const body = row.peer?.body ?? row.body;
-  return body !== undefined && previewHidesBody(body, row.peer?.preview ?? previewOf(body)) ? body : null;
-}
 // E7 end
 
 /** What a message's line opens onto: a hand-back's report, else the whole message (the line's words where no caller gave
@@ -361,6 +376,11 @@ export interface Cell {
   // UX wave U2 (decision 13): why a failed call failed, the first line of its error, which its row draws after the label;
   // only on a cell whose status is `error` (a refused call says why in its label, a stopped one did not fail)
   error?: string;
+  // Tool rows (spec 2026-12-23): what the call's result says happened (outcome.ts); absent where it says nothing known.
+  // `error` above is its reason, set too on a call whose exit code hid the failure (its status then still reads `done`)
+  outcome?: Outcome;
+  away?: true; // it works in the background and no end of it has been heard, whether or not its turn closed
+  repaired?: true; // it failed, and a later call of the turn, the same in kind and subject, did not (repair.ts)
   /** UX wave U1c: what a grant for this call names; present only on a call auto mode blocked that has a name. */
   blocked?: BlockedCall;
 }
@@ -376,7 +396,7 @@ export type CellDetail =
   | { kind: 'search'; query: string; scope: string | null; matches: number | null; output: string; truncated: Truncation | null }
   | { kind: 'web'; url: string | null; query: string | null; output: string; truncated: Truncation | null }
   | { kind: 'mcp'; server: string; tool: string; input: unknown; result: string | ContentBlock[]; structured: unknown; spill: Spill | null }
-  | { kind: 'image'; images: { dataUrl: string; mediaType: string; alt: string | null }[]; caption: string | null }
+  | { kind: 'image'; images: { dataUrl: string; mediaType: string; alt: string | null }[]; caption: string | null; title?: string /* the title or description its call gave */ }
   | { kind: 'thinking'; text: string; durationMs: number | null; recordedMs: number | null }
   | { kind: 'generic'; input: unknown; result: string | ContentBlock[]; structured: unknown; isError: boolean; spill: Spill | null; truncated: Truncation | null };
 
@@ -397,6 +417,12 @@ export interface Spill {
   bytes: number | null;
   state: 'not_loaded' | 'loading' | 'loaded' | 'partial' | 'failed'; // partial (M5, additive): only the head was read (fs.readSpill truncated it at the 2 MB the loader reads)
   content: string | null;
+}
+
+export interface TurnOutcome {
+  tests?: TestCount; // its last test run, where that passed
+  pulls: { name: string; state: 'open' | 'merged'; url?: string }[];
+  failed: { cell: CellId | RowId; words: string; reason: string | null }[]; // what still fails, what changed or checked something first
 }
 
 export interface TurnSummary {

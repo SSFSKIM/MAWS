@@ -101,7 +101,6 @@
   {
     "at": "2026-09-28T11:40:00.405Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -114,6 +113,10 @@
     "id": "divider:turn:u-hooks-answer-027",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],

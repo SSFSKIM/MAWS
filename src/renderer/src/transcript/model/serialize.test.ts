@@ -32,10 +32,10 @@ describe('serializeRows', () => {
       '### Today 10:00 AM',
       '**You**',
       'Fix the tests',
-      ['- Read and edited a.ts, ran a command', '  - Thought', '    > Look first.', '  - Read a.ts', '  - Ran `pnpm test` in 0s', '    ```', '    $ pnpm test', '    1 passed', '    ```', '  - Edited /p/a.ts +1 −1'].join('\n'),
+      ['- Edited a.ts, ran pnpm test · 3 steps', '  - Thought', '    > Look first.', '  - Read a.ts', '  - Ran `pnpm test`', '    ```', '    $ pnpm test', '    1 passed', '    ```', '  - Edited a.ts · +1 −1'].join('\n'),
       '- Denied: `rm -rf x` · Denied by rule',
       'Done: **one** edit.\n\n```ts\nconst y = 1;\n```',
-      '*2m 14s · Read and edited a.ts, ran a command +1 −1 · 1 denied*', // UX wave U2: the turn's line (O-15), last since board ticket 789
+      '*2m 14s · 1 file +1 −1 · 1 denied*', // UX wave U2: the turn's line (O-15), last since board ticket 789
     ].join('\n\n'));
   });
 
@@ -61,8 +61,8 @@ describe('serializeRows', () => {
     expect(markdown).toBe(['**Setup** · 1 question · Cancelled, the turn was interrupted', '**Later** · 1 question · Cancelled, the session ended'].join('\n\n'));
   });
 
-  // E7: a listing as its counts (a pending one says so, an unparsed one its notes); a message's whole body under its
-  // line when the line shows only its first; a hand-back's report under its line
+  // E7: a listing as its counts (a pending one says so, an unparsed one its notes); a message's line says who and whether it
+  // got there, its whole body or a hand-back's report under it
   it('renders the listing, the messages between sessions and a hand-back (E7)', () => {
     const b = builder();
     b.turn('u1');
@@ -73,7 +73,7 @@ describe('serializeRows', () => {
     b.toolUse('l3', 'ListAgents', {});
     b.toolUse('s1', 'SendMessage', { to: 'peer-b', message: 'first\nsecond' });
     b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as never, toAgentId: null, text: '[Subagent hand-back] Framed. The report follows:\n  done\n  all of it' });
-    b.toolUse('s2', 'SendMessage', { to: 'peer-c', message: '  padded  \n' }); // whitespace hides nothing: no quote
+    b.toolUse('s2', 'SendMessage', { to: 'peer-c', message: 'padded' });
     b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as never, toAgentId: null, text: 'note\nmore' });
     b.toolUse('s3', 'SendMessage', { to: 'main', message: 'up' }); // a child's send to its parent goes out (task 2 fix round 1)
     b.end(['u1']);
@@ -82,11 +82,11 @@ describe('serializeRows', () => {
       '- Agents: 2 subagents, 0 teammates, 1 peer session',
       '- Agents: Messaging is off.',
       '- Listing the agents was never answered', // its turn ended with no result (scale-review C scalpel-1#1)
-      '- → @peer-b: first\n  > first\n  > second', // U3 (O-12): the message line's words, a peer as @name; the word cut (T73): its arrow
-      '- Report from a1: done\n  > done\n  > all of it', // U3 (O-12): a hand-back's line carries the report's first line
-      '- → @peer-c: padded',
-      '- ← a1: note\n  > note\n  > more',
-      '- → main: up',
+      '- → peer-b · not confirmed: the call was never answered\n  > first\n  > second', // the word cut (T73): its arrow
+      '- ← Report from a1\n  > done\n  > all of it',
+      '- → peer-c · not confirmed: the call was never answered\n  > padded',
+      '- ← a1\n  > note\n  > more',
+      '- → its parent\n  > up',
     ].join('\n\n'));
   });
 
@@ -119,7 +119,7 @@ describe('serializeRows', () => {
     b.text('m2', 0, '<message>Both stages ran.</message>');
     b.end(['u1']);
     const markdown = serializeRows(rows(b.events).filter((row) => row.kind === 'to_human' || row.kind === 'cell' || row.kind === 'assistant_text'));
-    expect(markdown).toBe(['<message>Stage 1 is done.\n\n- **37** labels missing</message>', '- Ran `sh stage.sh 2` in 0s\n  ```\n  $ sh stage.sh 2\n  ok\n  ```', '<message>Both stages ran.</message>'].join('\n\n'));
+    expect(markdown).toBe(['<message>Stage 1 is done.\n\n- **37** labels missing</message>', '- Ran a command\n  ```\n  $ sh stage.sh 2\n  ok\n  ```', '<message>Both stages ran.</message>'].join('\n\n'));
   });
 
   // E4c start

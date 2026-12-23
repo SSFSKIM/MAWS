@@ -339,11 +339,50 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "8 steps"
+      }
+    ],
     "icon": "exploration",
     "id": "group:cell:toolu_synth_x_grep",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Looked for"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "code",
+        "text": "rowsOf"
+      },
+      {
+        "as": "plain",
+        "text": " in src"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "looked for files named"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "code",
+        "text": "src/model/**/*.ts"
+      }
+    ],
     "state": "completed",
-    "summary": "Searched code, searched for files, read 6 files",
+    "summary": "Looked for rowsOf in src, looked for files named src/model/**/*.ts · 8 steps",
     "turnId": "turn:u-exploration-and-web-002"
   },
   {
@@ -385,6 +424,19 @@
         "expanded": true,
         "id": "cell:toolu_synth_x_websearch",
         "label": "Searched the web for tanstack virtual followOnAppend",
+        "outcome": {
+          "found": "1 result",
+          "listing": {
+            "kind": "pages",
+            "pages": [
+              {
+                "title": "Virtualizer | TanStack Virtual Docs",
+                "url": "https://tanstack.com/virtual/latest/docs/api/virtualizer"
+              }
+            ],
+            "said": null
+          }
+        },
         "paths": [],
         "startedAt": "2026-09-28T10:30:01.629Z",
         "status": "done",
@@ -550,12 +602,38 @@
       "removed": 0
     },
     "expanded": true,
-    "fold": 1,
+    "facts": [
+      {
+        "text": "5 steps"
+      }
+    ],
     "icon": "mcp",
     "id": "group:cell:toolu_synth_x_websearch",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Searched in docs"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "searched the web for"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "plain",
+        "text": "“tanstack virtual followOnAppend”"
+      }
+    ],
     "state": "completed",
-    "summary": "Searched the web, fetched a page, ran /test-driven-development, used docs, +1",
+    "summary": "Searched in docs, searched the web for “tanstack virtual followOnAppend” · 5 steps",
     "turnId": "turn:u-exploration-and-web-002"
   },
   {
@@ -573,7 +651,6 @@
   {
     "at": "2026-09-28T10:30:00.045Z",
     "autoDenied": 0,
-    "caption": "Searched code, searched for files, ran /test-driven-development, used docs, +9",
     "counts": {
       "added": 0,
       "removed": 0
@@ -583,19 +660,22 @@
     "expanded": true,
     "files": [],
     "firstDeniedCell": null,
-    "fold": 9,
     "id": "divider:turn:u-exploration-and-web-002",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "searched code",
       "searched for files",
       "read 6 files",
       "searched the web",
       "fetched a page",
-      "ran /test-driven-development",
+      "read the skill test-driven-development",
       "loaded 2 tools",
-      "used docs · search"
+      "searched in docs"
     ],
     "startedAt": "2026-09-28T10:30:00.100Z",
     "state": "completed",

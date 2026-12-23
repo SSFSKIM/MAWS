@@ -3400,18 +3400,18 @@ test('round 2: running agents and shells, the queue, a blocked command, Source c
       await openSession(page, ids.run!);
       await unfoldCards(page);
     });
-    // a working agent's line (transcript/view/rows/Subagent.tsx; `data-status` none of the three ended ones): on M2's
-    // build the running ring named Working before the descriptions (T86); on master's, the lines under it saying what
+    // a working agent's line (transcript/view/rows/Subagent.tsx; `data-status` none of the three ended ones): on
+    // today's build the running ring, named Working, before the agent's name; on master's, the lines under it saying what
     // each agent is doing (`data-agent-detail`)
     const working = () => pane(page).locator('.transcript-subagent:not([data-status="finished"]):not([data-status="finished_with_errors"]):not([data-status="stopped"])').first();
     const agentWorking = async () => {
-      if (await m2Build(page)) await expect(working().locator('.transcript-subagent-ring[role="img"]'), 'a working agent’s ring').toBeAttached({ timeout: 3_000 });
+      if (await m2Build(page)) await expect(working().locator('.transcript-agent-mark[aria-label="Working"]').first(), 'a working agent’s ring').toBeAttached({ timeout: 3_000 });
       else await expect(working().locator('[data-agent-detail]').first(), 'master’s line of what a working agent is doing').toBeAttached({ timeout: 3_000 });
     };
-    // the two agents the recording dispatched, both still at work and in view: their glyphs in the working rows (one row
-    // of two, or a row each; Subagent.tsx's Glyphs on both builds), and on master's build a line of what each is doing
+    // the two agents the recording dispatched, both still at work and in view: their marks in the working rows (one list
+    // of two, open while any works, or a row each), and on master's build a line of what each is doing
     const workingRows = () => pane(page).locator('.transcript-subagent:not([data-status="finished"]):not([data-status="finished_with_errors"]):not([data-status="stopped"])');
-    const workingGlyphs = () => workingRows().locator('.transcript-glyphs > :not(.transcript-glyph-overflow)');
+    const workingGlyphs = () => workingRows().locator('.transcript-agent-mark[aria-label="Working"]');
     const agentsRun = async () => {
       await agentWorking();
       await expect(workingGlyphs(), 'two agents at work').toHaveCount(2, { timeout: 3_000 });
@@ -3424,19 +3424,6 @@ test('round 2: running agents and shells, the queue, a blocked command, Source c
       await unfoldAll(page);
       if ((await workingRows().count()) > 0) await workingRows().first().scrollIntoViewIfNeeded(); // a no-op when it is in view already
     }, { check: agentsRun });
-    // M2 (T87): what a working agent is doing, and for how long, the tooltip of what stands for it: the line of a
-    // one-agent row, a glyph of a grouped row, or the line's words where nothing opens an agent
-    const agentOwner = () => working().locator('button.transcript-subagent-line, button.transcript-glyph, .transcript-subagent-sentence[tabindex="0"]').first();
-    await shot(page, m2({ id: 'm2-run-agent-tip', title: 'The transcript while agents run, a working agent holding the keyboard', how: 'The same session, its turns opened; Tab to a working agent’s line', state: 'The agent’s line focused, its type, its last tool and its time running the tooltip', folders: ['transcript/view', 'tools/agents', 'ui'] }), async () => {
-      need();
-      await openSession(page, ids.run!);
-      await m2Build(page);
-      await unfoldAll(page);
-      await seek(page, working());
-      await letGo(page);
-      await focusTip(page, agentOwner(), working().locator('[data-agent-detail]'), m2Cut);
-    }, { check: checks(agentWorking, tipShown(page, agentOwner(), 'a working agent', working().locator('[data-agent-detail]'), m2Cut)) });
-    await letGo(page);
     // M2 (P578; C17, C18): the + menu's Connectors and Plugins of a running session, whose engine reports no connector
     // and four plugins (the recording's `system/init`, every one of them)
     const ready = async () => expect((await status(ids.run!)).process, 'the session running').toBe('ready');
@@ -8214,7 +8201,7 @@ test('the word cut’s M5: the library’s Spaces, opened artifacts, the documen
 // (the resume chooser's preview); and an empty presentation published through the presentations seam (launch 4's way).
 // ======================================================================================================================
 const T815_LAUNCH = [
-  't815-cards-chord', 't815-location-chip', 't815-peer-line', 't815-files-row', 't815-browser-tab', 't815-back-greyed', 't815-resume-worktree',
+  't815-cards-chord', 't815-location-chip', 't815-files-row', 't815-browser-tab', 't815-back-greyed', 't815-resume-worktree',
   't815-present-greyed', 't815-cards-greyed', 't815-reveal-elsewhere', 't815-request-failure',
 ];
 const T815_DISK = [
@@ -8326,24 +8313,6 @@ test('board 815: tooltips the keyboard reaches', async () => {
       await opened('compact');
       await focused(locationChip());
     }, { check: tipOpen(page, locationChip, 'the location chip') });
-
-    // Another session's message: its address, owners and summary merged into the line's one tip (rows/AgentMessage.tsx,
-    // the line's `data-address`), where the tip has a fact beyond the address. This fixture's sender has none (no owners,
-    // no summary): by the owner's ruling of 2026-11-28 its line, focused, opens no tip
-    const peer = () => pane(page).locator('.transcript-peer[data-peer][data-address]');
-    const peerLine = () => peer().locator('button.transcript-line-words');
-    await shot(page, meta('t815-peer-line', 'A message from another session, its line holding the keyboard', 'The session that listed its peers, every turn and run opened; Tab to the other session’s message', 'The message’s line focused and no tooltip: the sender’s bare address is none (the owner’s ruling of 2026-11-28); owners and a summary, where a frame has them, would be its tip with the address', ['transcript/view/rows', 'ui']), async () => {
-      await opened('listing');
-      await unfoldAll(page);
-      await seek(page, peerLine());
-      await focused(peerLine());
-    }, {
-      check: async () => {
-        await expect(peerLine().first(), 'the message’s line holds the keyboard').toBeFocused({ timeout: 3_000 });
-        await expect(peer().first(), 'a bare address to tell').toHaveAttribute('data-address', /.+/);
-        await expect(page.getByRole('tooltip'), 'no tip for an address alone').toHaveCount(0, { timeout: 3_000 });
-      },
-    });
 
     // Files: every row's whole path is its tip, opened as the arrows reach it (tools/code/files/FilesTool.tsx)
     const filesFocus = () => surface(page, 'files').locator('[role="treeitem"]:focus');

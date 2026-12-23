@@ -57,7 +57,6 @@
   {
     "at": "2026-09-28T19:40:10.635Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -70,6 +69,10 @@
     "id": "divider:turn:e9320a4e-25c8-41f4-98e4-97a4b773ff98",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-09-28T19:40:10.676Z",
     "state": "completed",

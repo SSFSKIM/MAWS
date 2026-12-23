@@ -335,7 +335,7 @@ test("@layout a session's channel on the phone is its session view: its record l
   await expect(page.getByRole('complementary', { name: 'Session depth' })).toHaveCount(0);
 
   // The recorded subagents' row, in the turn that launched them, is a plain row here: their tree is the depth column's,
-  // which stays on a computer, so nothing in it opens one. UX wave U2b: it stays in sight in the to-human view, with
+  // which stays on a computer, so no name in it opens one. UX wave U2b: it stays in sight in the to-human view, with
   // no turn to unfold.
   const launched = view.locator('[data-row-id^="user:"]').filter({ hasText: 'Do these four steps' });
   await revealEarlier(view, launched);
@@ -343,7 +343,7 @@ test("@layout a session's channel on the phone is its session view: its record l
   const subagents = view.locator(`[data-turn-id="${launchTurn}"] .transcript-subagent`);
   await revealEarlier(view, subagents);
   await expect(subagents).toHaveCount(1);
-  await expect(subagents.locator('button')).toHaveCount(0);
+  await expect(subagents.locator('button.transcript-name-link')).toHaveCount(0);
 
   // The added turn: its prompt, one closed record line (its run's three calls, keyed by the run's first call), its
   // message.
@@ -356,16 +356,14 @@ test("@layout a session's channel on the phone is its session view: its record l
   await expect(view).not.toContainText('Ran the phone layout cases in WebKit');
   await fitsTheWidth(page);
 
-  // The record line unfolds to the turn's work, `‹ fold to report` under it: the turn's line (UX wave U2, O-15) says
-  // what the turn did, with no chevron, and the three calls are one run, folded until a tap opens it onto their rows;
+  // The record line unfolds to the turn's work, `‹ fold to report` under it: the turn's line says
+  // what came of the turn, with no chevron, and the three calls are one run, folded until a tap opens it onto their rows;
   // each call's detail stays one tap away.
   await closed.click();
   await expect(opened).toHaveText('‹ fold to report');
   await expect(opened).toHaveAttribute('aria-expanded', 'true');
   const turnLine = view.locator(`[data-row-id="divider:${turn}"]`);
-  await expect(turnLine).toHaveText(/^\d+(?:m \d+)?s · /); // a finished turn's duration alone (the word cut, T1)
-  await expect(turnLine).toContainText('Ran a command');
-  await expect(turnLine).toContainText('searched code');
+  await expect(turnLine).toHaveText(/^\d+(?:m \d+)?s · 2 tests passed/); // a finished turn's duration, then its test run
   await expect(turnLine).not.toContainText('tool call');
   await expect(turnLine.locator('button.transcript-disclosure')).toHaveCount(0);
   const run = view.locator(`[data-turn-id="${turn}"] .transcript-run-line`);

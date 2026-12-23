@@ -11,6 +11,7 @@ import { useSessions } from '../../stores/sessions';
 import { useTranscriptStore, workingDurationMs } from '../../stores/transcript';
 import { formatAgo, formatElapsed } from '../../tools/agents/model/elapsed';
 import { useChecklist } from '../../tools/agents/checklist/TaskChecklist';
+import { failuresNamed, moreFailed } from '../../transcript/model/copy';
 import { SLOW_TICK_MS, useTicker } from '../../tools/agents/subagents/shared';
 import { AGENT_TOOL_IDS } from '../../tools/agents/tool-ids';
 import { AttentionSymbol } from '../../ui/AttentionSymbol';
@@ -25,7 +26,6 @@ import type { Stand, StandKind } from './stand';
 import { useSessionStand } from './use-stand';
 
 const COPY = CARDS_COPY.now;
-const FAILURES = 4; // drawn at once; the rest behind their count
 
 /** The mark of how a session stands; none for one that finished or rests, whose word says it. */
 const MARK: Record<StandKind, RunState | null> = {
@@ -108,7 +108,7 @@ function Quote({ text, when, onOpen }: { text: string; when: string; onOpen?: ()
 
 function Failures({ session, failures }: { session: AppSessionId; failures: readonly Failure[] }) {
   const [all, setAll] = useState(false);
-  const drawn = all || failures.length <= FAILURES + 1 ? failures : failures.slice(0, FAILURES);
+  const drawn = all ? failures : failuresNamed(failures).named; // as many as the turn's own line names
   if (failures.length === 0) return null;
   return (
     <div data-part="failures" className="mt-1 flex flex-col">
@@ -118,7 +118,7 @@ function Failures({ session, failures }: { session: AppSessionId; failures: read
           <span className="min-w-0 wrap-anywhere">{failure.reason === null ? failure.words : `${failure.words}: ${failure.reason}`}</span>
         </button>
       ))}
-      {drawn.length < failures.length && <MoreButton expanded={false} onClick={() => setAll(true)}>{COPY.moreFailed(failures.length - drawn.length)}</MoreButton>}
+      {drawn.length < failures.length && <MoreButton expanded={false} onClick={() => setAll(true)}>{moreFailed(failures.length - drawn.length)}</MoreButton>}
     </div>
   );
 }

@@ -236,11 +236,54 @@
       "removed": 4
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "4 steps"
+      }
+    ],
     "icon": "files",
     "id": "group:cell:toolu_synth_edit_read1",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "verb",
+        "text": "Edited"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "target",
+        "text": "app.ts"
+      },
+      {
+        "as": "plain",
+        "text": " and "
+      },
+      {
+        "as": "target",
+        "text": "store.ts"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "verb",
+        "text": "created"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "target",
+        "text": "rows.ts"
+      }
+    ],
     "state": "completed",
-    "summary": "Read a file, edited 2 files, created a file",
+    "summary": "Edited app.ts and store.ts, created rows.ts · 4 steps",
     "turnId": "turn:u-edit-and-receipt-002"
   },
   {
@@ -287,6 +330,12 @@
     "id": "cell:toolu_synth_edit_bash1",
     "kind": "cell",
     "label": "Ran `pnpm test` in 3s",
+    "outcome": {
+      "tests": {
+        "failed": 0,
+        "passed": 5
+      }
+    },
     "paths": [],
     "runExpanded": true,
     "startedAt": "2026-09-28T10:00:01.573Z",
@@ -310,7 +359,6 @@
   {
     "at": "2026-09-28T10:00:00.045Z",
     "autoDenied": 0,
-    "caption": "Edited 2 files, created a file, +2",
     "counts": {
       "added": 7,
       "removed": 4
@@ -342,10 +390,17 @@
       }
     ],
     "firstDeniedCell": null,
-    "fold": 2,
     "id": "divider:turn:u-edit-and-receipt-002",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": [],
+      "tests": {
+        "failed": 0,
+        "passed": 5
+      }
+    },
     "parts": [
       "edited 2 files",
       "created a file",

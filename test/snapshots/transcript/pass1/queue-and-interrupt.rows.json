@@ -226,17 +226,35 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "4 steps"
+      }
+    ],
     "icon": "commands",
     "id": "group:cell:toolu_01NEnSoUyJwkZC21vfKNA56Z",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Stopped: Count 1"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "stopped: Count 2"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 4 commands (4 stopped)",
+    "summary": "Stopped: Count 1, stopped: Count 2 · 4 steps",
     "turnId": "turn:a5bf8381-f5c0-4394-88a8-4b04c12e4911"
   },
   {
     "at": "2026-09-28T09:22:18.973Z",
     "autoDenied": 0,
-    "caption": "Ran 4 commands (4 stopped)",
     "counts": {
       "added": 0,
       "removed": 0
@@ -249,6 +267,10 @@
     "id": "divider:turn:a5bf8381-f5c0-4394-88a8-4b04c12e4911",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 4 commands (4 stopped)"
     ],
@@ -367,7 +389,6 @@
   {
     "at": "2026-09-28T09:22:23.032Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -380,6 +401,10 @@
     "id": "divider:turn:e88214f8-3ba3-4b4c-8e64-3be1595fcac0",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-09-28T09:22:23.034Z",
     "state": "completed",

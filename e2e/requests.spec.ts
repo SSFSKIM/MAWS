@@ -829,7 +829,7 @@ function resultNeverComes(): string {
 
 // U1a A1: a request stops waiting at its answer. Allowed once, a command whose result never comes leaves nothing to
 // answer anywhere, while the session works on. UX wave U1b: the card stood at the transcript's end and the call's own row
-// read "Waiting for approval"; the composer stood beside it the whole time.
+// read "Waiting for your approval"; the composer stood beside it the whole time.
 test('an allowed command whose result never comes: no card, no "Answered", the composer and Stop there, the session running, out of Needs attention and the badge', async () => {
   const scene = await discoveredShell(['a command that runs on']);
   try {
@@ -845,7 +845,7 @@ test('an allowed command whose result never comes: no card, no "Answered", the c
     await page.keyboard.press('Enter');
     const frame = left.getByRole('group', { name: 'Approval needed' });
     await expect(frame).toBeVisible();
-    await expect(left.getByText(/^Waiting for approval: /).first(), 'the call says it waits, on its row or its run’s line').toBeVisible();
+    await expect(left.getByText(/^Waiting for your approval: /).first(), 'the call says it waits, on its row or its run’s line').toBeVisible();
     await expect(message, 'the composer stands beside the prompt').toBeVisible();
     const badge = () => app.evaluate(({ app }) => app.dock?.getBadge() ?? '');
     await expect.poll(badge, { message: 'the dock badge counts the waiting request' }).not.toBe('');
@@ -858,7 +858,7 @@ test('an allowed command whose result never comes: no card, no "Answered", the c
     await expect(left.locator('[data-request-card]'), 'no card from the click').toHaveCount(0);
     await expect(frame).toHaveCount(0);
     await expect(left.getByText(/^Answered/), 'no "Answered" line in the pane').toHaveCount(0);
-    await expect(left.getByText(/^Waiting for approval: /), 'the call no longer says it waits').toHaveCount(0);
+    await expect(left.getByText(/^Waiting for your approval: /), 'the call no longer says it waits').toHaveCount(0);
     await expect(message, 'the composer is there').toBeVisible();
     await expect(left.locator('[data-composer]').getByRole('button', { name: 'Stop', exact: true }), 'and Stop, the turn running on').toBeVisible();
     expect(value(await invoke(page, 'session.status', { appSessionId: id as never })).turn, 'the command’s result never came').not.toBeNull();

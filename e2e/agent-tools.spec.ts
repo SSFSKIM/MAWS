@@ -239,7 +239,7 @@ test.describe('the #panel harness: the agent tools', () => {
     await expect(card, 'at the child transcript’s end, a group named for its kind').toHaveAttribute('aria-label', 'Approval needed');
     await expect(card.getByRole('button', { name: 'Deny', exact: true })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Allow once', exact: true })).toBeVisible();
-    await expect(h.region.locator('[data-view="agent"]').getByText('Waiting for approval: pnpm test').first(), 'the call’s row, or its run’s line, says it waits').toBeVisible();
+    await expect(h.region.locator('[data-view="agent"]').getByText('Waiting for your approval: run the unit tests').first(), 'the call’s row, or its run’s line, says it waits').toBeVisible();
     h.expectQuietConsole();
   });
 
@@ -1074,10 +1074,9 @@ test.describe('E7: the orchestration views', () => {
     const { address, name, text } = E7_PEER_A;
     const peerRows = () => h.agents('peerRows');
     const expandAll = () => h.page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness!.panel!.transcript('A').expandAll());
-    // UX wave U3 (O-12): one line, `@<name>: <preview>`, its lead an arrow (the word cut, T73: "Message from" and "Sent to"
-    // are its accessible lead alone); the sender reads `@name`
-    const inbound = (preview: string) => ({ kind: 'message', direction: 'inbound', who: `@${name}`, owners: null, address, preview, result: null, resultText: null });
-    const outbound = (to: string, preview: string, result: string) => ({ kind: 'message', direction: 'outbound', who: `@${name}`, address: to, preview, result });
+    // a message's line names whom it came from or went to, its words under it; a message that was sent says nothing of it
+    const inbound = (preview: string) => ({ kind: 'message', direction: 'inbound', who: name, owners: null, address, preview, result: null, resultText: null });
+    const outbound = (to: string, preview: string) => ({ kind: 'message', direction: 'outbound', who: name, address: to, preview, result: null, resultText: null });
     await h.load('A', 'pass3/e7-peer-a', { releaseTo: E7_PEER_A.replyFrom });
     await h.agents('patchStatus', 'A', { turn: null });
 
@@ -1094,7 +1093,7 @@ test.describe('E7: the orchestration views', () => {
       expect(rows[0]).toMatchObject({ kind: 'listing', summary: 'Listed 1 agent', open: true, sections: [{ heading: 'Peer sessions · 1', rows: [{ name, ref: expect.stringMatching(/^[0-9a-f]+$/), extras: expect.stringMatching(/^interactive · idle · started \d+s ago$/) }] }] });
       expect(rows.slice(1)).toEqual([
         { ...inbound('E7 probe: hello from B'), reply: true, line: null, why: null },
-        expect.objectContaining({ ...outbound(name, 'Hello from A — received your probe message.', 'sent'), reply: false, line: null }), // the agent's unasked reply, by B's name
+        expect.objectContaining({ ...outbound(name, 'Hello from A — received your probe message.'), reply: false, line: null }), // the agent's unasked reply, by B's name
       ]);
       const texts = await h.agents('columnTexts');
       expect(texts.some((line) => line.includes('<cross-session-message')), 'no raw envelope bubble').toBe(false);
@@ -1119,16 +1118,16 @@ test.describe('E7: the orchestration views', () => {
       await h.agents('setColumnWidth', width);
     });
 
-    await test.step('a mid-turn message draws as the idle one did; a send to nobody reads Not sent with the engine’s reason', async () => {
+    await test.step('a mid-turn message draws as the idle one did; a send to nobody reads not delivered with the engine’s reason', async () => {
       await h.agents('releaseThrough', 'A', E7_PEER_A.failureResult);
       await expandAll();
       const rows = (await peerRows()).filter((row) => row.kind === 'message');
       expect(rows.map((row) => row.kind === 'message' && [row.direction, row.who, row.preview, row.result])).toEqual([
-        ['inbound', `@${name}`, 'E7 probe: hello from B', null],
-        ['outbound', `@${name}`, 'Hello from A — received your probe message.', 'sent'],
-        ['outbound', `@${name}`, text, 'sent'], // the owner's reply, to the envelope's address
-        ['inbound', `@${name}`, 'E7 probe: second message while you work', null],
-        ['outbound', '@nobody-e7', 'E7 probe: nobody', 'failed'],
+        ['inbound', name, 'E7 probe: hello from B', null],
+        ['outbound', name, 'Hello from A — received your probe message.', null],
+        ['outbound', name, text, null], // the owner's reply, to the envelope's address
+        ['inbound', name, 'E7 probe: second message while you work', null],
+        ['outbound', 'nobody-e7', 'E7 probe: nobody', 'failed'],
       ]);
       expect(rows.at(-1)).toMatchObject({ resultText: "No agent named 'nobody-e7' is reachable.\nUse ListAgents to see everyone you can message." });
     });
@@ -1141,8 +1140,8 @@ test.describe('E7: the orchestration views', () => {
       await expect.poll(async () => (await peerRows()).map((row) => (row.kind === 'message' ? [row.direction, row.preview, row.result, row.reply] : [row.kind, row.sections.map((s) => s.heading)]))).toEqual([
         ['listing', ['Peer sessions · 1']],
         ['inbound', 'E7 probe: hello from B', null, true],
-        ['outbound', 'Hello from A — received your probe message.', 'sent', false],
-        ['outbound', text, 'sent', false],
+        ['outbound', 'Hello from A — received your probe message.', null, false],
+        ['outbound', text, null, false],
         ['inbound', 'E7 probe: second message while you work', null, true],
         ['outbound', 'E7 probe: nobody', 'failed', false],
       ]);
@@ -1162,8 +1161,8 @@ test.describe('E7: the orchestration views', () => {
       await expandAll();
       const inboundOwners = async () => (await peerRows()).flatMap((row) => (row.kind === 'message' && row.direction === 'inbound' ? [[row.who, row.owners, row.preview]] : []));
       await expect.poll(inboundOwners).toEqual([
-        [`@${name}`, E7_PEER_OWNERS.label, 'E7 probe: hello from B'],
-        [`@${name}`, null, 'E7 probe: second message while you work'],
+        [name, E7_PEER_OWNERS.label, 'E7 probe: hello from B'],
+        [name, null, 'E7 probe: second message while you work'],
       ]);
       await h.agents('scrollColumnTo', 'E7 probe: hello from B');
       await bothThemes(h, 'g3-owners', h.page.locator('[data-agents-harness-transcript]'));

@@ -35,9 +35,17 @@
     "at": "2026-09-30T09:14:05.991Z",
     "id": "subagent:ab46b2438028eda01",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "List repo files",
     "status": "finished",
+    "statuses": {
+      "ab46b2438028eda01": "finished"
+    },
+    "told": {
+      "ab46b2438028eda01": {
+        "ms": 4527,
+        "said": "/private/tmp/maws-c12-probe-1790759568/repo-launch-env-fork-ghMJkT/one.txt (the only file; it looks like a placeholder)"
+      }
+    },
     "turnId": "turn:99c0ffdd-c6a6-4e5f-9056-2ed2d88ae05a"
   },
   {
@@ -55,7 +63,6 @@
   {
     "at": "2026-09-30T09:14:02.476Z",
     "autoDenied": 0,
-    "caption": "Ran an agent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -68,6 +75,10 @@
     "id": "divider:turn:99c0ffdd-c6a6-4e5f-9056-2ed2d88ae05a",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent"
     ],

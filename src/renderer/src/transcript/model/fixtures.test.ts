@@ -54,8 +54,8 @@ describe('synthetic journals', () => {
     expect(stopped.map((c) => c.label)).toEqual(['Stopped: `./deploy.sh stage` · auto mode unavailable', 'Stopped: Deploy to production', 'Stopped: Verify the deploy']);
     // `automode-unavailable` stands alone with its diagnostic label; the interrupted and cancelled calls after it are one run
     expect(ofKind(third, 'cell').map((c) => c.classification.denial?.kind)).toEqual(['automode-unavailable']);
-    expect(ofKind(third, 'group').map((g) => [g.summary, g.cells.map((c) => c.classification.denial?.kind)])).toEqual([['Ran 2 commands (2 stopped)', ['interrupted', 'cancelled']]]);
-    expect(dividers.map((d) => d.caption)).toEqual(['', 'Ran a command (1 stopped)', 'Ran 2 commands (2 stopped)']);
+    expect(ofKind(third, 'group').map((g) => [g.summary, g.cells.map((c) => c.classification.denial?.kind)])).toEqual([['Stopped: Deploy to production, stopped: Verify the deploy', ['interrupted', 'cancelled']]]);
+    expect(dividers.map((d) => d.parts)).toEqual([[], ['ran a command (1 stopped)'], ['ran 2 commands (2 stopped)']]);
     expect(dividers[2].firstDeniedCell).toBeNull();
     expect(dividers[2].summary.denials.map((d) => d.disposition)).toEqual(['stopped', 'stopped', 'stopped']);
     for (const cell of [...interrupted, ...stopped]) expect(cell.label.toLowerCase().includes('auto')).toBe(cell.classification.denial?.kind === 'automode-unavailable');
@@ -107,7 +107,8 @@ describe('synthetic journals', () => {
     expect(divider.summary.byCategory).toEqual({ mcp: 0, skills: 0, files: 3, exploration: 4, commands: 5, web: 0, other: 0 });
     const denied = ofKind(rows, 'cell').find((c) => c.id === 'cell:toolu_synth_mock_7')!;
     expect(denied).toMatchObject({ status: 'denied', label: 'Denied: `rm -rf node_modules/.vite` · Permission denied by rule: Bash(rm -rf:*) is denied in this project.' });
-    expect(ofKind(rows, 'group').map((g) => g.summary)).toEqual(['Read 2 files, searched code, searched for files', 'Edited 2 files', 'Ran 4 commands']); // UX wave U2: Desktop's caption
+    expect(ofKind(rows, 'group').map((g) => g.summary)).toEqual(['Read useSidebarDrag.ts and store.ts, looked for setWidth in src · 4 steps', 'Edited useSidebarDrag.ts and store.ts', 'Ran the unit tests, linted · 212 passed · 4 steps']);
+    expect(divider.outcome).toEqual({ tests: { passed: 212, failed: 0 }, pulls: [], failed: [] });
     expect(ofKind(rows, 'assistant_text').map((t) => t.phase)).toEqual(['commentary', 'commentary', 'answer']);
     const files = divider.files!;
     expect(files.map((f) => f.path.split('/').at(-1))).toEqual(['useSidebarDrag.ts', 'store.ts', 'sidebar.css']);
@@ -155,11 +156,10 @@ describe('synthetic journals', () => {
       id: `cell:toolu_synth_x_read${index + 1}`, toolUseId: `toolu_synth_x_read${index + 1}`, paths: [paths[index]], label: `Read ${paths[index].split('/').at(-1)}`,
       detail: { kind: 'read', files: [{ path: paths[index], range: index === 1 ? [10, 49] : null }] },
     }));
-    // UX wave U2 (Interfaces §B): the kinds in the order each first occurred, then the parts of no kind; the word cut
-    // (T2): four parts and more are capped at two, the skill and the connector left out named, then the rest counted
+    // tool rows: two calls in their own words, a server's before what only read, then how many steps there were
     expect(ofKind(rows, 'group').map((g) => g.summary)).toEqual([
-      'Searched code, searched for files, read 6 files',
-      'Searched the web, fetched a page, ran /test-driven-development, used docs, +1',
+      'Looked for rowsOf in src, looked for files named src/model/**/*.ts · 8 steps',
+      'Searched in docs, searched the web for “tanstack virtual followOnAppend” · 5 steps',
     ]);
     expect(cells.find((c) => c.toolName === 'mcp__docs__search')?.detail).toMatchObject({ kind: 'mcp', server: 'docs', tool: 'search' });
     expect(ofKind(rows, 'divider')[0].toolCalls).toBe(13); // Grep, Glob, six Reads, WebSearch, WebFetch, Skill, ToolSearch, one MCP call
@@ -616,11 +616,11 @@ describe('cross-session rows (E7)', () => {
     direction, text, sender: peer?.sender ?? null, recipient: peer?.recipient ?? null, replyTo: peer?.replyTo ?? null, result: peer?.result ?? null, resultText: peer?.resultText ?? null,
   }));
   const EXPECTED = [
-    { direction: 'between', text: '@repo-b-gen1il-79: E7 probe: hello from B', sender: { name: 'repo-b-gen1il-79', address: B, session: null, owners: null }, recipient: null, replyTo: B, result: null, resultText: null },
-    { direction: 'between', text: '@repo-b-gen1il-79: Hello from A — received your probe message.', sender: null, recipient: { name: null, address: 'repo-b-gen1il-79' }, replyTo: null, result: 'sent', resultText: null },
-    { direction: 'between', text: '@repo-b-gen1il-79: E7 probe: reply from A', sender: null, recipient: { name: 'repo-b-gen1il-79', address: B }, replyTo: null, result: 'sent', resultText: null },
-    { direction: 'between', text: '@repo-b-gen1il-79: E7 probe: second message while you work', sender: { name: 'repo-b-gen1il-79', address: B, session: null, owners: null }, recipient: null, replyTo: B, result: null, resultText: null },
-    { direction: 'between', text: '@nobody-e7: E7 probe: nobody', sender: null, recipient: { name: null, address: 'nobody-e7' }, replyTo: null, result: 'failed', resultText: "No agent named 'nobody-e7' is reachable.\nUse ListAgents to see everyone you can message." },
+    { direction: 'between', text: 'repo-b-gen1il-79: E7 probe: hello from B', sender: { name: 'repo-b-gen1il-79', address: B, session: null, owners: null }, recipient: null, replyTo: B, result: null, resultText: null },
+    { direction: 'between', text: 'repo-b-gen1il-79: Hello from A — received your probe message.', sender: null, recipient: { name: null, address: 'repo-b-gen1il-79' }, replyTo: null, result: 'sent', resultText: null },
+    { direction: 'between', text: 'repo-b-gen1il-79: E7 probe: reply from A', sender: null, recipient: { name: 'repo-b-gen1il-79', address: B }, replyTo: null, result: 'sent', resultText: null },
+    { direction: 'between', text: 'repo-b-gen1il-79: E7 probe: second message while you work', sender: { name: 'repo-b-gen1il-79', address: B, session: null, owners: null }, recipient: null, replyTo: B, result: null, resultText: null },
+    { direction: 'between', text: 'nobody-e7: E7 probe: nobody', sender: null, recipient: { name: null, address: 'nobody-e7' }, replyTo: null, result: 'failed', resultText: "No agent named 'nobody-e7' is reachable.\nUse ListAgents to see everyone you can message." },
   ];
   const LISTING = { self: 'repo-h6xooi-51 [804260]', sections: [{ title: 'Peer sessions', count: 1, rows: [{ name: 'repo-b-gen1il-79', ref: '61303a', extras: ['interactive', 'idle', 'started 2s ago'] }] }], notes: [], pending: false };
 
@@ -657,7 +657,7 @@ describe('cross-session rows (E7)', () => {
     follower.stop();
     const rows = rowsFor(events);
     expect(messages(rows)).toEqual([
-      { direction: 'between', text: '@scout: one.txt contains a single line: "ONE" (followed by a trailing newline).', sender: { name: 'scout', address: '', session: null, owners: null }, recipient: null, replyTo: null, result: null, resultText: null },
+      { direction: 'between', text: 'scout: one.txt contains a single line: "ONE" (followed by a trailing newline).', sender: { name: 'scout', address: '', session: null, owners: null }, recipient: null, replyTo: null, result: null, resultText: null },
     ]);
     expect(ofKind(rows, 'user').map((row) => row.text)).toEqual([expect.stringMatching(/^Spawn a general-purpose Agent named "scout"/)]);
     expect(ofKind(rows, 'divider').map((row) => row.origin)).toEqual(['human', 'peer']);

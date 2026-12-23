@@ -84,6 +84,7 @@ export const SUBAGENTS_COPY = {
 // The relay composer (Interfaces *The relay*): its label, its disabled reasons (shown as the placeholder) and the pending
 // line through the three observables.
 export const RELAY_COPY = {
+  unconfirmed: 'Nothing confirmed that it was sent',
   label: (session: string) => `Relay via ${session}`, // for screen readers only (the word cut, T190)
   placeholder: (title: string) => `Message ${title}…`, // a terminal-driven session's box
   placeholderVia: (title: string, session: string) => `Message ${title} via ${session}…`, // the word cut (T190): the label folded in

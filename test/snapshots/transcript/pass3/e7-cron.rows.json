@@ -147,6 +147,9 @@
         "expanded": true,
         "id": "cell:toolu_015d8GrxGZ4yJdT1N1rNLyct",
         "label": "Used CronCreate",
+        "outcome": {
+          "found": "Every 2 minutes"
+        },
         "paths": [],
         "startedAt": "2026-10-06T11:12:20.899Z",
         "status": "done",
@@ -308,11 +311,46 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "3 steps"
+      }
+    ],
     "icon": "other",
     "id": "group:cell:toolu_015d8GrxGZ4yJdT1N1rNLyct",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Scheduled"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "plain",
+        "text": "“E7 cron tick”"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "scheduled"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "plain",
+        "text": "“E7 one-shot”"
+      }
+    ],
     "state": "completed",
-    "summary": "Used CronCreate 2 times, used CronList",
+    "summary": "Scheduled “E7 cron tick”, scheduled “E7 one-shot” · 3 steps",
     "turnId": "turn:386cd114-7010-4342-abb7-eac942bb2812"
   },
   {
@@ -330,7 +368,6 @@
   {
     "at": "2026-10-06T11:12:15.035Z",
     "autoDenied": 0,
-    "caption": "Loaded 2 tools, used CronCreate 2 times, used CronList",
     "counts": {
       "added": 0,
       "removed": 0
@@ -343,10 +380,15 @@
     "id": "divider:turn:386cd114-7010-4342-abb7-eac942bb2812",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "loaded 2 tools",
-      "used CronCreate 2 times",
-      "used CronList"
+      "scheduled “E7 cron tick”",
+      "scheduled “E7 one-shot”",
+      "looked up the schedules"
     ],
     "startedAt": "2026-10-06T11:12:15.042Z",
     "state": "completed",
@@ -614,11 +656,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "other",
     "id": "group:cell:toolu_01C3RJib9kA1n5d1emarjtEy",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Removed a schedule"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "looked up the schedules"
+      }
+    ],
     "state": "completed",
-    "summary": "Used CronDelete, used CronList",
+    "summary": "Removed a schedule, looked up the schedules",
     "turnId": "turn:703e0237-f5f9-48f0-bac9-94cbb17c2692"
   },
   {
@@ -636,7 +693,6 @@
   {
     "at": "2026-10-06T11:16:23.246Z",
     "autoDenied": 0,
-    "caption": "Loaded 1 tool, used CronDelete, used CronList",
     "counts": {
       "added": 0,
       "removed": 0
@@ -649,10 +705,14 @@
     "id": "divider:turn:703e0237-f5f9-48f0-bac9-94cbb17c2692",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "loaded 1 tool",
-      "used CronDelete",
-      "used CronList"
+      "removed a schedule",
+      "looked up the schedules"
     ],
     "startedAt": "2026-10-06T11:16:23.250Z",
     "state": "completed",
@@ -772,6 +832,9 @@
         "expanded": true,
         "id": "cell:toolu_01BuDFh81XgBTkFdrA3jog5x",
         "label": "Used CronCreate",
+        "outcome": {
+          "found": "Every Monday at 9:00 AM"
+        },
         "paths": [],
         "startedAt": "2026-10-06T11:16:48.184Z",
         "status": "done",
@@ -814,6 +877,9 @@
         "expanded": true,
         "id": "cell:toolu_01MsAPejq7jjdf3yfoyUG6Fc",
         "label": "Used CronCreate",
+        "outcome": {
+          "found": "Every day at 3:00 AM"
+        },
         "paths": [],
         "startedAt": "2026-10-06T11:16:48.186Z",
         "status": "done",
@@ -905,11 +971,46 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "3 steps"
+      }
+    ],
     "icon": "other",
     "id": "group:cell:toolu_01BuDFh81XgBTkFdrA3jog5x",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Scheduled"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "plain",
+        "text": "“E7 durable weekly”"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "scheduled"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "plain",
+        "text": "“E7 nightly”"
+      }
+    ],
     "state": "completed",
-    "summary": "Used CronCreate 2 times, used CronList",
+    "summary": "Scheduled “E7 durable weekly”, scheduled “E7 nightly” · 3 steps",
     "turnId": "turn:d3323742-c528-4b10-8297-36c14387b554"
   },
   {
@@ -927,7 +1028,6 @@
   {
     "at": "2026-10-06T11:16:40.388Z",
     "autoDenied": 0,
-    "caption": "Used CronCreate 2 times, used CronList",
     "counts": {
       "added": 0,
       "removed": 0
@@ -940,9 +1040,14 @@
     "id": "divider:turn:d3323742-c528-4b10-8297-36c14387b554",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
-      "used CronCreate 2 times",
-      "used CronList"
+      "scheduled “E7 durable weekly”",
+      "scheduled “E7 nightly”",
+      "looked up the schedules"
     ],
     "startedAt": "2026-10-06T11:16:40.389Z",
     "state": "completed",

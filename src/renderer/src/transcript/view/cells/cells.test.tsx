@@ -8,7 +8,7 @@ import { webFetchCases } from '../../../../../../test/support/web-fetch-recorded
 import { reviewsOf } from '../../../tools/session-info/lane';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { journalToEvents } from '../../dev/journal';
-import { drawsAsRun, runOfOne } from '../../model/groups';
+import { aloneInRun, runOfOne } from '../../model/groups';
 import { cellId } from '../../model/keys';
 import type { Cell, Row } from '../../model/rows';
 import { BASH_RESULT, builder, tool, type Builder } from '../../model/test-events';
@@ -20,14 +20,13 @@ import type { SessionId } from '@shared/graph/ids';
 import { ChainFollower } from '../../../../../engine-host/fs/chain-follower';
 import { FIXTURE_DIR } from '../../../../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../../../../test/support/memory-reader';
-import { shellLabel } from './CellLine';
 
 afterEach(cleanup);
 
 const cellsOf = (rows: Row[]): Cell[] => rows.flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
 // Board ticket 852: a run of one opens straight to its call's detail, so a call that draws as one is read where its own
 // line is drawn, in its run opened
-const asCallRow = (row: Row): Row => (row.kind === 'cell' && drawsAsRun(row) ? { ...runOfOne(row), expanded: true } : row);
+const asCallRow = (row: Row): Row => (row.kind === 'cell' && aloneInRun(row) ? { ...runOfOne(row), expanded: true } : row);
 const rowHolding = (rows: Row[], id: string) => asCallRow(rows.find((row) => row.id === id || (row.kind === 'group' && row.cells.some((cell) => cell.id === id)))!);
 
 // One closed turn from `build`, every turn and group expanded and the named cell's detail open; renders the row that
@@ -103,7 +102,7 @@ describe('a call the engine moved to the background', () => {
 
   it('a foreground shell call that was not moved (u4p2-n-never-1) still reads its description', async () => {
     const line = await lineAt('u4p2-n-never-1', 50, 'toolu_01NSPqqrTjEJuLAnyjw1eDhR');
-    expect(line.textContent).toBe('Ran wait.cjs with arguments nnever1 and 30');
+    expect(line.querySelector('.transcript-cell-label')?.textContent).toBe('Ran wait.cjs with arguments nnever1 and 30');
   });
 });
 
@@ -120,15 +119,14 @@ describe('the shell row', () => {
     const row = rowHolding(store.rows(), 'cell:t1');
     const view = renderRow(row, { storeKey: store.key });
     const cell = view.container.querySelector<HTMLElement>('[data-cell-id="cell:t1"]')!;
-    const model = cellsOf([row]).find((one) => one.id === 'cell:t1')!;
-    return { label: cell.querySelector('.transcript-cell-label')!, code: cell.querySelector('.transcript-cell-label code')?.textContent ?? null, model };
+    return { label: cell.querySelector('.transcript-cell-label')!, code: cell.querySelector('.transcript-cell-label code')?.textContent ?? null };
   };
 
   it('with no description: the verb and the short form, running, done and failed', async () => {
     expect(await lineOf({ command: 'cd /repo && pnpm test --watch' }, 'none')).toMatchObject({ code: 'pnpm test…' });
     expect((await lineOf({ command: 'pnpm test' }, 'none')).label.textContent).toBe('Running pnpm test');
     expect((await lineOf({ command: 'pnpm test' }, 'done')).label.textContent).toBe('Ran pnpm test');
-    expect((await lineOf({ command: 'make build' }, 'error')).label.textContent).toBe('Failed make build Exit code 2');
+    expect((await lineOf({ command: 'make build' }, 'error')).label.textContent).toBe('Run make build no rule to make target');
   });
 
   it('where the rule refuses the command: the verb and `a command`, with no code', async () => {
@@ -137,27 +135,21 @@ describe('the shell row', () => {
       expect([label.textContent, code]).toEqual([words, null]);
     }
     const failed = await lineOf({ command: 'export TOKEN=abc' }, 'error');
-    expect(failed.label.querySelector('.transcript-cell-reason')?.textContent).toBe('Exit code 2');
-    expect(failed.label.textContent).toBe('Failed to run a command Exit code 2');
+    expect(failed.label.querySelector('.transcript-reason')?.textContent).toBe('no rule to make target');
+    expect(failed.label.textContent).toBe('Run a command no rule to make target');
   });
 
-  it('with a description: the description, always, whatever the command', async () => {
-    expect((await lineOf({ command: './deploy.sh production', description: 'Deploy the site' }, 'done')).label.textContent).toBe('Deploy the site');
+  it('with a description: the description, always, whatever the command, in the past once it is done', async () => {
+    expect((await lineOf({ command: './deploy.sh production', description: 'Deploy the site' }, 'done')).label.textContent).toBe('Deployed the site');
     expect((await lineOf({ command: 'pnpm test', description: 'Run the tests' }, 'none')).label.textContent).toBe('Running the tests');
   });
 
-  it('a shell tool with no command line of its own reads the verb and its name', async () => {
-    expect((await lineOf({ bash_id: 'shell-1' }, 'done', 'BashOutput')).label.textContent).toBe('Ran BashOutput');
-  });
-
-  it('the row and its exported label read the same words', async () => {
-    const { label, model } = await lineOf({ command: 'git status --short' }, 'done');
-    expect(shellLabel(model)).toBe('Ran `git status…`');
-    expect(label.textContent).toBe('Ran git status…');
+  it('a shell tool with no command line of its own reads what it does', async () => {
+    expect((await lineOf({ bash_id: 'shell-1' }, 'done', 'BashOutput')).label.textContent).toBe('Read what a background task printed');
   });
 });
 
-// UX wave U2 (decision 13): a failed call carries the first line of its error after its label, muted; a call that did
+// UX wave U2 (decision 13): a failed call carries why it failed after its words, in red; a call that did
 // not fail carries none.
 describe('a failed call’s reason', () => {
   const rendered = async (build: (b: Builder) => void) => {
@@ -176,8 +168,8 @@ describe('a failed call’s reason', () => {
       b.toolUse('t1', 'Read', { file_path: 'src/missing.ts' });
       b.result('t1', '<tool_use_error>File does not exist.</tool_use_error>', { isError: true });
     });
-    const reason = cell.querySelector('.transcript-cell-label > .transcript-cell-reason');
-    expect(reason?.textContent).toBe('File does not exist.');
+    const reason = cell.querySelector('.transcript-cell-label > .transcript-reason');
+    expect(reason?.textContent).toBe('File does not exist');
     expect(cell.getAttribute('data-status')).toBe('error');
   });
 
@@ -186,7 +178,7 @@ describe('a failed call’s reason', () => {
       b.toolUse('t1', 'Read', { file_path: 'src/app.ts' });
       b.result('t1', 'contents');
     });
-    expect(cell.querySelector('.transcript-cell-reason')).toBeNull();
+    expect(cell.querySelector('.transcript-reason')).toBeNull();
   });
 });
 
@@ -323,7 +315,7 @@ describe('shell detail', () => {
       b.toolUse('t1', 'Bash', { command: 'make' });
       b.result('t1', `Exit code 2\n${big}`, { isError: true });
     }, 'cell:t1');
-    expect(cell.textContent).toContain('✕ Exit code 2');
+    expect(cell.querySelector('.transcript-shell-heading > .transcript-shell-exit')?.textContent).toBe('exit 2'); // beside the command
     const output = cell.querySelector('pre')!.textContent!;
     expect(output).not.toContain('MIDDLE');
     expect(output).toMatch(/\d+ KB omitted/);
@@ -398,7 +390,7 @@ describe('search and web detail', () => {
         b.toolUse('t1', call.toolName, call.input);
         b.result('t1', call.result);
       }, 'cell:t1');
-      expect(web.line.textContent, label).toContain('Fetched example.com');
+      expect(web.line.textContent, label).toContain('Read a page on example.com');
       expect(web.cell.querySelector('pre')?.textContent, label).toBe(call.result);
       fireEvent.click(within(web.cell).getByRole('button', { name: 'https://example.com' }));
       expect(web.actions.openExternal, label).toHaveBeenCalledWith('https://example.com', web.store.key);
@@ -408,7 +400,7 @@ describe('search and web detail', () => {
 });
 
 describe('mcp detail', () => {
-  it('renders text blocks as markdown, and Raw shows the JSON', async () => {
+  it('shows its fields and its text as markdown, and the data as sent only once asked for', async () => {
     const { cell } = await expandedCell((b) => {
       b.toolUse('t1', 'mcp__docs__search', { query: 'virtual' });
       b.result('t1', [{ type: 'text', text: 'Found **two** pages' }]);
@@ -416,14 +408,13 @@ describe('mcp detail', () => {
       b.result('t2', 'a', { structured: BASH_RESULT('a') });
     }, 'cell:t1');
     expect(cell.querySelector('[data-streamdown="strong"]')?.textContent).toBe('two');
-    // the word cut (T31): the line above names the server and the tool, so the detail's heading holds only Raw
-    expect(cell.querySelector('.transcript-detail-heading')?.textContent).toBe('Raw');
-    const raw = within(cell).getByRole('button', { name: 'Raw' });
-    expect(raw.getAttribute('aria-pressed')).toBe('false');
+    expect(cell.querySelector('.transcript-field')?.textContent).toBe('Queryvirtual');
+    expect(cell.textContent).not.toContain('"query"');
+    const raw = within(cell).getByRole('button', { name: 'Raw data' });
+    expect(raw.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(raw);
-    expect(raw.getAttribute('aria-pressed')).toBe('true');
-    expect(cell.querySelector('pre')?.textContent).toContain('"query": "virtual"');
-    expect(cell.querySelector('[data-streamdown="strong"]')).toBeNull();
+    expect(raw.getAttribute('aria-expanded')).toBe('true');
+    expect(cell.querySelector('.transcript-raw pre')?.textContent).toContain('"query": "virtual"');
   });
 });
 
@@ -443,7 +434,7 @@ describe('image, thinking and generic detail', () => {
       b.toolUse('t2', 'Bash', { command: 'ls' });
       b.result('t2', 'a', { structured: BASH_RESULT('a') });
     }, 'cell:t1');
-    expect(generic.cell.textContent).toContain('"operation": "hover"');
+    expect([...generic.cell.querySelectorAll('.transcript-field')].map((field) => field.textContent)).toEqual(['Operationhover', 'File/p/a.ts']);
     expect(generic.cell.textContent).toContain('type A = string');
   });
 

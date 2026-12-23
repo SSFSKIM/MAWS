@@ -35,9 +35,17 @@
     "at": "2026-09-29T15:47:23.019Z",
     "id": "subagent:a7aea42f9bed9b3ea",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Loop rounds until stop.txt",
     "status": "finished",
+    "statuses": {
+      "a7aea42f9bed9b3ea": "finished"
+    },
+    "told": {
+      "a7aea42f9bed9b3ea": {
+        "ms": 128819,
+        "said": "FINISHED"
+      }
+    },
     "turnId": "turn:85754b17-c295-4cfd-a516-f72de1de14a1"
   },
   {
@@ -55,7 +63,6 @@
   {
     "at": "2026-09-29T15:47:19.928Z",
     "autoDenied": 0,
-    "caption": "Ran an agent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -68,6 +75,10 @@
     "id": "divider:turn:85754b17-c295-4cfd-a516-f72de1de14a1",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent"
     ],
@@ -206,7 +217,6 @@
   {
     "at": "2026-09-29T15:47:28.851Z",
     "autoDenied": 0,
-    "caption": "Messaged a subagent, loaded 1 tool",
     "counts": {
       "added": 0,
       "removed": 0
@@ -219,6 +229,10 @@
     "id": "divider:turn:2fb7478b-2a11-4ae1-8e85-588fd92bd1d3",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "messaged a subagent",
       "loaded 1 tool"
@@ -362,7 +376,6 @@
   {
     "at": "2026-09-29T15:47:38.988Z",
     "autoDenied": 0,
-    "caption": "Ran a command, messaged a subagent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -375,6 +388,10 @@
     "id": "divider:turn:973fefba-82be-4059-9266-a70593597680",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command",
       "messaged a subagent"
@@ -444,9 +461,17 @@
     "at": "2026-09-29T15:48:54.604Z",
     "id": "subagent:accea5ba03e220b64",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Read file after sleep",
     "status": "finished",
+    "statuses": {
+      "accea5ba03e220b64": "finished"
+    },
+    "told": {
+      "accea5ba03e220b64": {
+        "ms": 25067,
+        "said": "ONE"
+      }
+    },
     "turnId": "turn:2bd7dd49-6474-4c08-9f1f-8659a3ed8fd8"
   },
   {
@@ -498,9 +523,17 @@
     "at": "2026-09-29T15:49:21.222Z",
     "id": "subagent:accea5ba03e220b64",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Read file after sleep",
     "status": "finished",
+    "statuses": {
+      "accea5ba03e220b64": "finished"
+    },
+    "told": {
+      "accea5ba03e220b64": {
+        "ms": 7073,
+        "said": "Done. Added \"PANG\" to the next line in inbox.txt as requested by the coordinator."
+      }
+    },
     "turnId": "turn:2bd7dd49-6474-4c08-9f1f-8659a3ed8fd8"
   },
   {
@@ -518,7 +551,6 @@
   {
     "at": "2026-09-29T15:48:51.711Z",
     "autoDenied": 0,
-    "caption": "Ran an agent, messaged a subagent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -539,6 +571,10 @@
     "id": "divider:turn:2bd7dd49-6474-4c08-9f1f-8659a3ed8fd8",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent",
       "messaged a subagent"

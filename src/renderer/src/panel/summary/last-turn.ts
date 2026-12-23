@@ -3,9 +3,8 @@
 // transcript store's state, and read once per change of it: a batch of streamed words that changed no turn gives the
 // same value. Nothing here reads a store or a clock, and nothing is guessed: what the loaded turns do not hold is null.
 //
-// What the turn's failures are is the tool rows' rule (docs/doperpowers/specs/2026-12-23-tool-rows-design.md, binding 10),
-// which its last line carries as `outcome.failed` from that branch on. Until it is merged no line carries any and none
-// is named here: this file has no rule of its own. The merge replaces `failuresOf` by the typed field.
+// What still fails is the tool rows' rule (docs/doperpowers/specs/2026-12-23-tool-rows-design.md, binding 10), taken from the
+// turn's last line in the conversation, in its words and its order: this file has no rule of its own, so the two agree.
 import { finishedTextOf, messageOfCall } from '@shared/owner/to-human-items';
 import { markFreeText, previewLine } from '@shared/owner/preview';
 import { plainLine } from '@shared/owner/plain-line';
@@ -13,7 +12,7 @@ import { stripAnsi } from '@shared/wire/ansi';
 import { expandedTurnRows, turnRows } from '../../transcript/model/derive';
 import { rowId } from '../../transcript/model/keys';
 import type { TranscriptState, TurnState } from '../../transcript/model/reduce';
-import type { Cell, CellId, Row, RowId, TurnId } from '../../transcript/model/rows';
+import type { Cell, Row, RowId, TurnId, TurnOutcome } from '../../transcript/model/rows';
 
 /** Words the session wrote: a message to the person, or, for a session that writes none, its own last text. */
 export interface Said {
@@ -24,12 +23,8 @@ export interface Said {
   turnId: TurnId;
 }
 
-export interface Failure {
-  cell: CellId | RowId; // the row it goes to
-  turnId: TurnId;
-  words: string;
-  reason: string | null;
-}
+/** A step that still fails: the row it goes to, its words and its reason. */
+export type Failure = TurnOutcome['failed'][number] & { turnId: TurnId };
 
 export interface LastTurn {
   turnId: TurnId;
@@ -93,11 +88,7 @@ type Divider = Extract<Row, { kind: 'divider' }>;
 const dividerOf = (rows: readonly Row[]): Divider | null => rows.findLast((row): row is Divider => row.kind === 'divider') ?? null;
 
 const NO_FAILURES: readonly Failure[] = [];
-type OutcomeFailure = { cell: CellId | RowId; words: string; reason: string | null };
-function failuresOf(line: Divider, turnId: TurnId): readonly Failure[] {
-  const failed = (line as Divider & { outcome?: { failed?: readonly OutcomeFailure[] } }).outcome?.failed;
-  return failed === undefined || failed.length === 0 ? NO_FAILURES : failed.map((one) => ({ ...one, turnId }));
-}
+const failuresOf = ({ outcome }: Divider, turnId: TurnId): readonly Failure[] => (outcome.failed.length === 0 ? NO_FAILURES : outcome.failed.map((one) => ({ ...one, turnId })));
 
 // The call that runs, the newest where several do, in its row's own words; else what the session writes.
 function activityOf(rows: readonly Row[]): string | null {

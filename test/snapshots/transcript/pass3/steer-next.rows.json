@@ -101,11 +101,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_01RCniE7U2i3mWKw6aVZ6Qxs",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Slept one second, print 1"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "slept one second, print 2"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 2 commands",
+    "summary": "Slept one second, print 1, slept one second, print 2",
     "turnId": "turn:fe091b0d-b28b-41a8-aed3-39585769623d"
   },
   {
@@ -359,11 +374,30 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "6 steps"
+      }
+    ],
     "icon": "commands",
     "id": "group:cell:toolu_01PdsHzhosSZt6dDHioT5YjQ",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Slept one second, print 3"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "slept one second, print 4"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 6 commands",
+    "summary": "Slept one second, print 3, slept one second, print 4 · 6 steps",
     "turnId": "turn:fe091b0d-b28b-41a8-aed3-39585769623d"
   },
   {
@@ -381,7 +415,6 @@
   {
     "at": "2026-09-29T02:24:23.644Z",
     "autoDenied": 0,
-    "caption": "Ran 8 commands",
     "counts": {
       "added": 0,
       "removed": 0
@@ -394,6 +427,10 @@
     "id": "divider:turn:fe091b0d-b28b-41a8-aed3-39585769623d",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 8 commands"
     ],

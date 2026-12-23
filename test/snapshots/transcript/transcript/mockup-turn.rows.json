@@ -192,11 +192,58 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "4 steps"
+      }
+    ],
     "icon": "exploration",
     "id": "group:cell:toolu_synth_mock_1",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "verb",
+        "text": "Read"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "target",
+        "text": "useSidebarDrag.ts"
+      },
+      {
+        "as": "plain",
+        "text": " and "
+      },
+      {
+        "as": "target",
+        "text": "store.ts"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "looked for"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "code",
+        "text": "setWidth"
+      },
+      {
+        "as": "plain",
+        "text": " in src"
+      }
+    ],
     "state": "completed",
-    "summary": "Read 2 files, searched code, searched for files",
+    "summary": "Read useSidebarDrag.ts and store.ts, looked for setWidth in src · 4 steps",
     "turnId": "turn:u-mockup-turn-002"
   },
   {
@@ -312,11 +359,34 @@
       "removed": 2
     },
     "expanded": true,
+    "facts": [],
     "icon": "files",
     "id": "group:cell:toolu_synth_mock_5",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "verb",
+        "text": "Edited"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "target",
+        "text": "useSidebarDrag.ts"
+      },
+      {
+        "as": "plain",
+        "text": " and "
+      },
+      {
+        "as": "target",
+        "text": "store.ts"
+      }
+    ],
     "state": "completed",
-    "summary": "Edited 2 files",
+    "summary": "Edited useSidebarDrag.ts and store.ts",
     "turnId": "turn:u-mockup-turn-002"
   },
   {
@@ -458,6 +528,12 @@
         "expanded": true,
         "id": "cell:toolu_synth_mock_9",
         "label": "Ran `pnpm test` in 0s",
+        "outcome": {
+          "tests": {
+            "failed": 0,
+            "passed": 212
+          }
+        },
         "paths": [],
         "startedAt": "2026-09-28T11:20:02.755Z",
         "status": "done",
@@ -578,11 +654,34 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "212 passed",
+        "tone": "good"
+      },
+      {
+        "text": "4 steps"
+      }
+    ],
     "icon": "commands",
     "id": "group:cell:toolu_synth_mock_9",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Ran the unit tests"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "linted"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 4 commands",
+    "summary": "Ran the unit tests, linted · 212 passed · 4 steps",
     "turnId": "turn:u-mockup-turn-002"
   },
   {
@@ -600,7 +699,6 @@
   {
     "at": "2026-09-28T11:20:00.045Z",
     "autoDenied": 0,
-    "caption": "Edited 3 files, read 2 files, +6",
     "counts": {
       "added": 4,
       "removed": 2
@@ -632,10 +730,17 @@
       }
     ],
     "firstDeniedCell": "cell:toolu_synth_mock_7",
-    "fold": 6,
     "id": "divider:turn:u-mockup-turn-002",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": [],
+      "tests": {
+        "failed": 0,
+        "passed": 212
+      }
+    },
     "parts": [
       "edited 3 files",
       "read 2 files",

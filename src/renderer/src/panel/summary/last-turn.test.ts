@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
+import { turnRows } from '../../transcript/model/derive';
 import { rowId, turnId } from '../../transcript/model/keys';
 import { applyEvents, createState } from '../../transcript/model/reduce';
 import { BASH_RESULT, builder, tool, uuid } from '../../transcript/model/test-events';
@@ -20,6 +21,24 @@ describe('what a session said and did last', () => {
     const { said, turn } = saidAndDone(reduce(b.events));
     expect(said).toMatchObject({ text: 'The import works. Planner has the export.', toPerson: true, row: rowId.toHuman(tool('m1')), turnId: TURN('u1') });
     expect(turn).toMatchObject({ turnId: TURN('u1'), state: 'working', activity: 'Run the tests', endedAt: null, failures: [] });
+  });
+
+  it('what still fails is what the turn’s own last line names, in its words, and nothing a later step repaired', () => {
+    const b = builder();
+    b.turn('u1');
+    b.toolUse('t1', 'Bash', { command: 'npm test' });
+    b.result('t1', 'Exit code 1\nTypeError: x is undefined', { isError: true });
+    b.toolUse('t2', 'Bash', { command: 'npm test' });
+    b.result('t2', 'ok', { structured: BASH_RESULT('ok') });
+    b.toolUse('t3', 'Bash', { command: 'npm run sign' });
+    b.result('t3', 'Exit code 1\nerror: the certificate has expired', { isError: true });
+    b.end(['u1']);
+    const state = reduce(b.events);
+    const line = turnRows(state, TURN('u1'))!.findLast((row) => row.kind === 'divider')!;
+    const { failures } = saidAndDone(state).turn!;
+    expect(failures).toEqual(line.kind === 'divider' && line.outcome.failed.map((one) => ({ ...one, turnId: TURN('u1') })));
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.reason).toContain('certificate has expired');
   });
 
   it('a message that was refused told nobody anything', () => {

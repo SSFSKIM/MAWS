@@ -36,9 +36,17 @@
     "at": "2026-09-28T09:59:26.376Z",
     "id": "subagent:wayue3on6",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "Two echo agents in one phase",
     "status": "finished",
+    "statuses": {
+      "wayue3on6": "finished"
+    },
+    "told": {
+      "wayue3on6": {
+        "ms": null,
+        "said": null
+      }
+    },
     "turnId": "turn:a73c314a-b4c1-4d20-9392-aa124d10675c"
   },
   {
@@ -56,7 +64,6 @@
   {
     "at": "2026-09-28T09:59:23.181Z",
     "autoDenied": 0,
-    "caption": "Ran an agent",
     "counts": {
       "added": 0,
       "removed": 0
@@ -69,6 +76,10 @@
     "id": "divider:turn:a73c314a-b4c1-4d20-9392-aa124d10675c",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent"
     ],

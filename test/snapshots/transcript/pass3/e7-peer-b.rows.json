@@ -128,7 +128,7 @@
       "summary": null,
       "toolUseId": "toolu_01G9uwubWgCupz4H7294VaDp"
     },
-    "text": "@repo-h6xooi-51: E7 probe: hello from B",
+    "text": "repo-h6xooi-51: E7 probe: hello from B",
     "to": null,
     "turnId": "turn:3c95b09d-2759-4093-96c8-2b28c1a981eb"
   },
@@ -147,7 +147,6 @@
   {
     "at": "2026-10-06T10:54:21.282Z",
     "autoDenied": 0,
-    "caption": "Messaged another session, loaded 1 tool",
     "counts": {
       "added": 0,
       "removed": 0
@@ -160,6 +159,10 @@
     "id": "divider:turn:3c95b09d-2759-4093-96c8-2b28c1a981eb",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "messaged another session",
       "loaded 1 tool"
@@ -224,7 +227,7 @@
       "summary": null,
       "toolUseId": null
     },
-    "text": "@repo-h6xooi-51: Hello from A — received your probe message.",
+    "text": "repo-h6xooi-51: Hello from A — received your probe message.",
     "to": null,
     "turnId": "turn:ereplay:journal:106:0"
   },
@@ -254,7 +257,6 @@
   {
     "at": "2026-10-06T10:54:30.258Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -268,9 +270,13 @@
     "kind": "divider",
     "opener": {
       "class": "peer",
-      "line": "@repo-h6xooi-51: Hello from A — received your probe message."
+      "line": "repo-h6xooi-51: Hello from A — received your probe message."
     },
     "origin": "peer",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-10-06T10:54:30.258Z",
     "state": "completed",
@@ -332,7 +338,7 @@
       "summary": null,
       "toolUseId": null
     },
-    "text": "@repo-h6xooi-51: E7 probe: reply from A",
+    "text": "repo-h6xooi-51: E7 probe: reply from A",
     "to": null,
     "turnId": "turn:ereplay:journal:142:0"
   },
@@ -362,7 +368,6 @@
   {
     "at": "2026-10-06T10:54:49.710Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -376,9 +381,13 @@
     "kind": "divider",
     "opener": {
       "class": "peer",
-      "line": "@repo-h6xooi-51: E7 probe: reply from A"
+      "line": "repo-h6xooi-51: E7 probe: reply from A"
     },
     "origin": "peer",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-10-06T10:54:49.710Z",
     "state": "completed",
@@ -452,7 +461,7 @@
       "summary": null,
       "toolUseId": "toolu_017StumvJQFvUYHP9Fr1aPuv"
     },
-    "text": "@repo-h6xooi-51: E7 probe: second message while you work",
+    "text": "repo-h6xooi-51: E7 probe: second message while you work",
     "to": null,
     "turnId": "turn:2e2cd9bd-01ae-4320-aff1-460bd117a833"
   },
@@ -471,7 +480,6 @@
   {
     "at": "2026-10-06T10:55:08.877Z",
     "autoDenied": 0,
-    "caption": "Messaged another session",
     "counts": {
       "added": 0,
       "removed": 0
@@ -484,6 +492,10 @@
     "id": "divider:turn:2e2cd9bd-01ae-4320-aff1-460bd117a833",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "messaged another session"
     ],

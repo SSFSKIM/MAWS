@@ -181,11 +181,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_01EbX63xB5YaqCZaUqBKvjXj",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Slept 5 seconds then echoed 2"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "slept 5 seconds then echoed 3"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 2 commands",
+    "summary": "Slept 5 seconds then echoed 2, slept 5 seconds then echoed 3",
     "turnId": "turn:e975eb41-95da-4384-a36e-ccec8893f267"
   },
   {
@@ -203,7 +218,6 @@
   {
     "at": "2026-10-09T12:20:02.738Z",
     "autoDenied": 0,
-    "caption": "Ran 3 commands",
     "counts": {
       "added": 0,
       "removed": 0
@@ -216,6 +230,10 @@
     "id": "divider:turn:e975eb41-95da-4384-a36e-ccec8893f267",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 3 commands"
     ],

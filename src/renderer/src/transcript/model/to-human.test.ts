@@ -193,7 +193,7 @@ describe('a message tool’s call', () => {
 // P4-R7z (the P4 spec's Decision Log 92): the to-human plugin's tool is the one a MAWS session messages through; its
 // calls draw as MAWS's former tool's did, and a recorded session's calls of that tool still do.
 describe('a call of the to-human plugin’s message tool', () => {
-  it('draws as MAWS’s former tool’s did: the message where the call sits, its turn’s summary and caption without it', () => {
+  it('draws as MAWS’s former tool’s did: the message where the call sits, its turn’s summary and parts without it', () => {
     const plugin = reduce(stagesTurn(PLUGIN).events);
     const maws = reduce(stagesTurn(MAWS).events);
     const read = (state: TranscriptState) => expanded(state).map((row) => (row.kind === 'cell' ? `${row.kind}:${row.toolName}` : row.kind === 'to_human' ? `to_human:${row.text}` : row.kind));
@@ -201,7 +201,7 @@ describe('a call of the to-human plugin’s message tool', () => {
     expect(ofKind(expanded(plugin), 'to_human')).toMatchObject([{ toolUseId: 'm1', pending: false }]);
     expect(allCells(expanded(plugin)).map((cell) => cell.toolName)).toEqual(['Bash', 'Bash']);
     expect(turnSummary(plugin.turns.get(T1)!)).toEqual(turnSummary(maws.turns.get(T1)!));
-    const line = (state: TranscriptState) => ofKind(expanded(state), 'divider').map((row) => [row.caption, row.parts, row.counts]); // UX wave U2: the turn's caption
+    const line = (state: TranscriptState) => ofKind(expanded(state), 'divider').map((row) => [row.parts, row.counts]);
     expect(line(plugin)).toEqual(line(maws));
   });
 

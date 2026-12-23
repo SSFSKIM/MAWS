@@ -206,11 +206,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "mcp",
     "id": "group:cell:toolu_01Uw8rwr5JU9WH7anHfE4mEq",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Echoed a file in maws"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "loaded 1 tool"
+      }
+    ],
     "state": "completed",
-    "summary": "Loaded 1 tool, used maws · echo_file",
+    "summary": "Echoed a file in maws, loaded 1 tool",
     "turnId": "turn:e7bcbbba-ef90-4bcd-8a20-732d7cee58ad"
   },
   {
@@ -228,7 +243,6 @@
   {
     "at": "2026-10-06T03:07:28.684Z",
     "autoDenied": 0,
-    "caption": "Loaded 1 tool, used maws · echo_file",
     "counts": {
       "added": 0,
       "removed": 0
@@ -241,9 +255,13 @@
     "id": "divider:turn:e7bcbbba-ef90-4bcd-8a20-732d7cee58ad",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "loaded 1 tool",
-      "used maws · echo_file"
+      "echoed a file in maws"
     ],
     "startedAt": "2026-10-06T03:07:28.691Z",
     "state": "completed",
@@ -481,11 +499,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "mcp",
     "id": "group:cell:toolu_016rCwqxYV7GDfovU92nk8Za",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Echoed an upper in maws"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "loaded 1 tool"
+      }
+    ],
     "state": "completed",
-    "summary": "Loaded 1 tool, used maws · echo_upper",
+    "summary": "Echoed an upper in maws, loaded 1 tool",
     "turnId": "turn:6c078ad4-88df-447c-a13b-ba0417a054d0"
   },
   {
@@ -503,7 +536,6 @@
   {
     "at": "2026-10-06T03:07:33.481Z",
     "autoDenied": 0,
-    "caption": "Loaded 1 tool, used maws · echo_upper",
     "counts": {
       "added": 0,
       "removed": 0
@@ -516,9 +548,13 @@
     "id": "divider:turn:6c078ad4-88df-447c-a13b-ba0417a054d0",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "loaded 1 tool",
-      "used maws · echo_upper"
+      "echoed an upper in maws"
     ],
     "startedAt": "2026-10-06T03:07:33.482Z",
     "state": "completed",
@@ -756,11 +792,38 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "mcp",
     "id": "group:cell:toolu_016eqiy7CSc6umje5Lzdtgoq",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Used"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "plain",
+        "text": "maws2"
+      },
+      {
+        "as": "faint",
+        "text": " · shout"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "loaded 1 tool"
+      }
+    ],
     "state": "completed",
-    "summary": "Loaded 1 tool, used maws2 · shout",
+    "summary": "Used maws2 · shout, loaded 1 tool",
     "turnId": "turn:4b0468ce-8b8f-4460-9d4f-15e67987bf95"
   },
   {
@@ -778,7 +841,6 @@
   {
     "at": "2026-10-06T03:07:37.685Z",
     "autoDenied": 0,
-    "caption": "Loaded 1 tool, used maws2 · shout",
     "counts": {
       "added": 0,
       "removed": 0
@@ -791,6 +853,10 @@
     "id": "divider:turn:4b0468ce-8b8f-4460-9d4f-15e67987bf95",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "loaded 1 tool",
       "used maws2 · shout"

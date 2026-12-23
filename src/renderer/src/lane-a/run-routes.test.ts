@@ -24,11 +24,12 @@ import { restingRows, rowsOf, withAllExpanded } from '../transcript/model/derive
 import { applyEvents, createState, type TranscriptState } from '../transcript/model/reduce';
 import type { Cell, Row } from '../transcript/model/rows';
 import { freshSource, subagentLookupOf } from './plane-transcript';
-import { descriptionLabel, dividerCopy, lineCountsCopy, thinkingLabel } from '../transcript/model/copy';
+import { dividerCopy, lineCountsCopy, thinkingLabel } from '../transcript/model/copy';
 import { captionParts, stepsOfCells } from '../transcript/model/caption';
 import { presentationOf, stoppedMember } from '../transcript/model/classify';
 import { collectCells, runSegments } from '../transcript/model/groups';
-import { shellLabel } from '../transcript/view/cells/CellLine';
+import { doing, past } from '../transcript/model/inflect';
+import { textOf as wordsOf, wordsOfCall } from '../transcript/model/told';
 
 const SESSION = '0f0e0d0c-0000-4000-8000-00000000c0de';
 
@@ -162,24 +163,23 @@ describe('a stopped member of its run is the same row in the same run by every r
   };
 
   it.each([
-    ['a shell call', { id: 'toolu_routes_1', name: 'Bash', input: { command: 'ls build' } }, { id: 'toolu_routes_2', name: 'Bash', input: { command: 'pnpm clean' } }, 'Ran 2 commands (1 stopped)', 'Stopped: `pnpm clean`'],
-    ['an edit', { id: 'toolu_routes_1', name: 'Read', input: { file_path: '/tmp/maws-synth-routes/notes.md' } }, { id: 'toolu_routes_2', name: 'Edit', input: { file_path: '/tmp/maws-synth-routes/todo.md', old_string: 'a', new_string: 'b' } }, 'Read a file, edited a file (1 stopped)', 'Stopped: `/tmp/maws-synth-routes/todo.md`'],
-    ['an MCP call', { id: 'toolu_routes_1', name: 'mcp__notes__list_pages', input: {} }, { id: 'toolu_routes_2', name: 'mcp__notes__create_page', input: { title: 'Plan' } }, null, 'Stopped: `notes · create_page`'],
+    ['a shell call', { id: 'toolu_routes_1', name: 'Bash', input: { command: 'ls build' } }, { id: 'toolu_routes_2', name: 'Bash', input: { command: 'pnpm clean' } }, 'Ran ls build, stopped: pnpm clean', 'Stopped: `pnpm clean`'],
+    ['an edit', { id: 'toolu_routes_1', name: 'Read', input: { file_path: '/tmp/maws-synth-routes/notes.md' } }, { id: 'toolu_routes_2', name: 'Edit', input: { file_path: '/tmp/maws-synth-routes/todo.md', old_string: 'a', new_string: 'b' } }, 'Read notes.md, stopped: /tmp/maws-synth-routes/todo.md', 'Stopped: `/tmp/maws-synth-routes/todo.md`'],
+    ['an MCP call', { id: 'toolu_routes_1', name: 'mcp__notes__list_pages', input: {} }, { id: 'toolu_routes_2', name: 'mcp__notes__create_page', input: { title: 'Plan' } }, 'Listed pages in notes, stopped: notes · create_page', 'Stopped: `notes · create_page`'],
   ] as const)('%s', async (_family, done, cut, caption, label) => {
     const text = transcriptOf(done, cut);
     const routes = { live: drawn(fromJournal(journalOf(done, cut))), file: drawn(await fromFile(text)), link: drawn(await fromRows(text)) };
     const live = reading(routes.live, cut.id);
     expect(live.call).toEqual({ status: 'stopped', label });
     expect(live.run?.calls).toEqual([done.id, cut.id]);
-    if (caption !== null) expect(live.run?.caption).toBe(caption);
-    expect(live.run?.caption).toMatch(/\(1 stopped\)$/);
+    expect(live.run?.caption).toBe(caption);
     expect(reading(routes.file, cut.id), 'the file').toEqual(live);
     expect(reading(routes.link, cut.id), 'the file’s rows').toEqual(live);
   });
 
   // The revision's point 7 (R5): a run of three, one finished and two in flight at the Stop, as the file of a session MAWS
   // ran holds it (the keys the recorded pair's file rows carry: `toolDenialKind`, the interrupt marker; no turn end)
-  it('a run of three with two in flight at the Stop: `Ran 3 commands (2 stopped)` from the file and from its rows', async () => {
+  it('a run of three with two in flight at the Stop: the one that ran, the two stopped, from the file and from its rows', async () => {
     const bash = (n: number, command: string): Call => ({ id: `toolu_routes_3${n}`, name: 'Bash', input: { command } });
     const REJECTED = 'The user doesn’t want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.';
     const text = fileOf([
@@ -194,7 +194,7 @@ describe('a stopped member of its run is the same row in the same run by every r
       prompt('g-9', 'g-8', 60_000, 'Just the first, then.'),
     ]);
     for (const [route, rows] of [['file', drawn(await fromFile(text))], ['link', drawn(await fromRows(text))]] as const) {
-      expect(reading(rows, 'toolu_routes_33').run, route).toEqual({ calls: ['toolu_routes_31', 'toolu_routes_32', 'toolu_routes_33'], caption: 'Ran 3 commands (2 stopped)' });
+      expect(reading(rows, 'toolu_routes_33').run, route).toEqual({ calls: ['toolu_routes_31', 'toolu_routes_32', 'toolu_routes_33'], caption: 'Ran pnpm…, stopped: pnpm… · 3 steps' });
     }
   });
 
@@ -238,8 +238,8 @@ describe('a stopped member of its run is the same row in the same run by every r
       const line = rowsOf(state).find((r): r is Extract<Row, { kind: 'divider' }> => r.kind === 'divider' && r.turnId === send!.turnId)!;
       expect(line.expanded, route).toBe(false);
       expect(rowsOf(state).some((r) => r.id === send!.id), `${route}: the folded turn hides the send's row`).toBe(false);
-      expect({ denied: line.denied, caption: line.caption, firstDeniedCell: line.firstDeniedCell, denials: line.summary.denials.map((d) => [d.kind, d.disposition]) }, route)
-        .toEqual({ denied: 1, caption: '', firstDeniedCell: send!.id, denials: [['permission-rule', 'denied']] });
+      expect({ denied: line.denied, parts: line.parts, firstDeniedCell: line.firstDeniedCell, denials: line.summary.denials.map((d) => [d.kind, d.disposition]) }, route)
+        .toEqual({ denied: 1, parts: [], firstDeniedCell: send!.id, denials: [['permission-rule', 'denied']] });
     }
   });
 });
@@ -326,7 +326,7 @@ describe('what a row reads is the same by every route (M3)', () => {
     const routes = { live: drawn(fromJournal(loadUxwaveJournal('u3-tasks-r1'))), file: drawn(await fromFile(text)), link: drawn(await fromRows(text)) };
     const described = (rows: Row[]) => callsOf(rows).filter((cell) => cell.toolName === 'Bash').map((cell) => {
       const description = cell.detail.kind === 'shell' ? cell.detail.description : null;
-      return { call: cell.toolUseId, description, reads: shellLabel(cell) === descriptionLabel(description ?? '', cell.status) };
+      return { call: cell.toolUseId, description, reads: [(text: string) => text, past, doing].some((form) => wordsOf(wordsOfCall(cell)).startsWith(form(description ?? ''))) };
     });
     const live = described(routes.live);
     expect(live.length).toBeGreaterThan(0);
@@ -365,7 +365,7 @@ describe('what a row reads is the same by every route (M3)', () => {
 // that differs is listed as `route row field: the first route's → this route's`; a row one route draws and another does
 // not is listed by the field `drawn`.
 type Fields = Record<string, string>;
-const callFields = (cell: Cell): Fields => ({ label: cell.detail.kind === 'shell' ? shellLabel(cell) : cell.label, reason: cell.error ?? '', status: cell.status });
+const callFields = (cell: Cell): Fields => ({ label: wordsOf(wordsOfCall(cell)), reason: cell.error ?? '', status: cell.status });
 const NAMED_ALIKE = new Set<Row['kind']>(['assistant_text', 'thinking', 'cell', 'group']);
 
 function drawing(rows: Row[]): Map<string, Fields> {
@@ -446,8 +446,11 @@ const RECORDINGS: Record<string, () => Promise<Record<string, SessionEvent[]>>> 
 // engine's `Continued · …`. Listed row by row, the turns by their first text; the exception ends when the live wire
 // carries the monitor's event.
 const monitorTurns = (...texts: string[]) => ['file', 'link'].flatMap((route) => texts.map((text) => `${route} turn line of text:${text}:0 drawn: no → turn line · completed · engine · Continued · 0s`));
+// Tool rows: `uxw stall` was stopped after the last turn, which the live wire says and the file holds only as a queued
+// notification no turn took, so the file's row still reads as working.
+const stallAway = (route: string) => `${route} cell:toolu_01T5waMtC7wr1qmfSQ4vbaCQ label: uxw stall → uxw stall in the background`;
 const MONITOR_TURN: Record<string, string[]> = {
-  'uxwave/u3-tasks-r1': monitorTurns('msg_011CgyEGFdZPRJDtCKFTFsDV', 'msg_011CgyEGnD5hvk8b2VcZ7Anw', 'msg_011CgyEH889fq8Wpv37JEgAX'),
+  'uxwave/u3-tasks-r1': monitorTurns('msg_011CgyEGFdZPRJDtCKFTFsDV', 'msg_011CgyEGnD5hvk8b2VcZ7Anw', 'msg_011CgyEH889fq8Wpv37JEgAX').flatMap((line, i) => (i % 3 === 0 ? [stallAway(i === 0 ? 'file' : 'link'), line] : [line])),
   'uxwave/u3-tasks-r2': monitorTurns('msg_011CgyF4rjii1Qw8FZtavENQ', 'msg_011CgyF5PZNQZn5q9eeR5ma6', 'msg_011CgyF5xhvBxUobnikmA5JM'),
 };
 

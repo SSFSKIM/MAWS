@@ -107,17 +107,31 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_018tRuD61WcQz8FakAbzkFcE",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Slept 30s then wrote BG_DONE to bg.txt"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "stopped: Sleep for 20 seconds"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 2 commands (1 stopped)",
+    "summary": "Slept 30s then wrote BG_DONE to bg.txt, stopped: Sleep for 20 seconds",
     "turnId": "turn:77244027-54d4-46df-9794-2c1b36b8b601"
   },
   {
     "at": "2026-09-28T10:02:20.696Z",
     "autoDenied": 0,
-    "caption": "Ran 2 commands (1 stopped)",
     "counts": {
       "added": 0,
       "removed": 0
@@ -130,6 +144,10 @@
     "id": "divider:turn:77244027-54d4-46df-9794-2c1b36b8b601",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 2 commands (1 stopped)"
     ],

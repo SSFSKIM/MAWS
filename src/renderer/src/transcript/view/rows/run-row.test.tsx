@@ -11,6 +11,7 @@ import type { AppSessionId, AttentionId, RequestId, ToolUseId } from '@shared/gr
 import { loadUxwaveJournal } from '../../../../../../test/support/fixtures';
 import { useAttention } from '../../../stores/attention';
 import { useTranscriptStore } from '../../../stores/transcript';
+import { fakeTimeouts, realTimeouts } from '../../../test-support/fake-timeouts';
 import { CLOSE_MOTION } from '../../../ui/disclosure';
 import { journalToEvents } from '../../dev/journal';
 import { turnDerivations } from '../../model/derive';
@@ -22,6 +23,7 @@ import { spyActions, storeWith } from './test-support';
 
 afterEach(() => {
   cleanup();
+  realTimeouts();
   useAttention.setState({ bySession: new Map(), version: useAttention.getState().version + 1 });
 });
 
@@ -80,6 +82,8 @@ const thought = (b: Builder, apiId: string, index: number, text: string, ms?: nu
 const delta = (b: Builder, apiId: string, index: number, text: string) => b.emit('assistant.block.delta', {
   apiMessageId: api(apiId), blockIndex: index, blockType: 'thinking', textDelta: null, thinkingDelta: text, inputJsonDelta: null, userMessageUuid: null,
 });
+// What a working run's line says holds two seconds before the next words take its place (Told.tsx, `useSteady`)
+const steady = () => act(() => vi.advanceTimersByTime(2_000));
 const command = (b: Builder, id: string, apiId = `msg-${id}`, index = 0) => {
   b.toolUse(id, 'Bash', { command: `make ${id}` }, apiId, index);
   b.result(id, 'ok', { structured: BASH_RESULT('ok') });
@@ -87,6 +91,7 @@ const command = (b: Builder, id: string, apiId = `msg-${id}`, index = 0) => {
 
 describe('a request on a run of one', () => {
   it('the call starts, its permission waits, the reader opens and closes the run, the answer and the result come: one row and one id throughout', async () => {
+    fakeTimeouts();
     const s = await scene((b) => b.toolUse('t1', 'Bash', { command: 'pnpm test' }));
     const row = s.run();
     expect(s.order()).toEqual(['group group:cell:t1']);
@@ -99,7 +104,7 @@ describe('a request on a run of one', () => {
     attention(s.store.key, [permissionItem('r1', 't1')]);
     expect(s.run()).toBe(row);
     expect(s.order()).toEqual(['group group:cell:t1']); // UX wave U1b: a request makes no row
-    expect(s.line().textContent).toBe('◐Waiting for approval: pnpm test');
+    expect(s.line().textContent).toBe('◐Waiting for your approval: pnpm test');
     expect(s.line().dataset).toMatchObject({ line: 'waiting', tone: 'warning' });
     expect(s.line().querySelector('.transcript-counts')).toBeNull();
 
@@ -117,7 +122,9 @@ describe('a request on a run of one', () => {
     s.step((b) => b.result('t1', 'ok', { structured: BASH_RESULT('ok') }));
     expect(s.run()).toBe(row);
     expect(s.order()).toEqual(['group group:cell:t1']);
-    expect(s.line().textContent).toBe('Ran a command');
+    expect(s.line().textContent).toBe('Running pnpm test'); // held, so a quick call's words can be read
+    steady();
+    expect(s.line().textContent).toBe('Ran pnpm test');
     expect(s.line().dataset.line).toBe('caption');
   });
 });
@@ -131,7 +138,7 @@ describe('a request between two calls of one message', () => {
     attention(s.store.key, [permissionItem('r1', 't1')]);
     s.step((b) => b.toolUse('t2', 'Bash', { command: 'pnpm lint' }, 'm1', 1));
     expect(s.order()).toEqual(['group group:cell:t1']); // UX wave U1b: a request makes no row
-    expect(s.line().textContent).toBe('◐Waiting for approval: pnpm test');
+    expect(s.line().textContent).toBe('◐Waiting for your approval: pnpm test');
     expect(s.blocks()).toEqual(['calls cell:t1,cell:t2']);
     s.step((b) => answered(b, 'r1', 't1'));
     attention(s.store.key, []);
@@ -158,13 +165,15 @@ describe('a request that leaves with no answer', () => {
 });
 
 describe('a permission that names no call of the turn', () => {
-  it('a run whose last call has no result reads its caption, with no spinner; the same item naming an agent leaves the running label', async () => {
+  it('a run whose last call has no result reads what was done, with no spinner; the same item naming an agent leaves the running label', async () => {
+    fakeTimeouts();
     const s = await scene((b) => { command(b, 't1'); b.toolUse('t2', 'Bash', { command: 'pnpm lint' }); });
     expect(s.line().dataset.line).toBe('running');
     attention(s.store.key, [permissionItem('req-terminal', 'req-terminal')]); // a terminal's request with no call id: keyed by its own id
     expect(s.line().dataset.line).toBe('caption');
-    expect(s.line().textContent).toBe('Ran 2 commands');
+    expect(s.line().querySelector('.transcript-run-label')?.textContent).toBe('Ran make t1'); // what was done; the held call is neither running nor done
     attention(s.store.key, [permissionItem('req-terminal', 'req-terminal', 'agent-1')]);
+    steady();
     expect(s.line().dataset.line).toBe('running');
     expect(s.line().textContent).toBe('Running pnpm lint');
   });
@@ -172,6 +181,7 @@ describe('a permission that names no call of the turn', () => {
 
 describe('a call in the background beside a later one (uxwave/u4p2-k-mcp-1 up to seq 55, then one constructed call)', () => {
   it('the line reads the constructed call, never the moved one; with it finished, the caption', async () => {
+    fakeTimeouts();
     const recorded = journalToEvents(loadUxwaveJournal('u4p2-k-mcp-1').filter((row) => row.seq <= 55));
     const later = builder(new Date(Date.parse(recorded.at(-1)!.at) + 1_000).toISOString());
     const store = await storeWith(recorded);
@@ -185,6 +195,7 @@ describe('a call in the background beside a later one (uxwave/u4p2-k-mcp-1 up to
     expect(line().textContent).toBe('Running pnpm lint');
     later.result('t-later', 'ok', { structured: BASH_RESULT('ok') });
     act(() => store.push([{ ...later.events.at(-1)!, sessionId: recorded[0]!.sessionId, seq: 1_010 } as SessionEvent]));
+    steady();
     expect(line().dataset.line).toBe('caption');
   });
 });
@@ -194,7 +205,7 @@ describe('a thought after a run, by prefixes of one turn’s events', () => {
   const begin = async () => {
     const s = await scene(twoCalls);
     const row = s.run();
-    expect(s.line().textContent).toBe('Ran 2 commands');
+    expect(s.line().textContent).toBe('Ran make t1, ran make t2');
     s.step((b) => delta(b, 'm3', 0, ''));
     expect(s.run()).toBe(row);
     expect(s.order()).toEqual(['group group:cell:t1']);

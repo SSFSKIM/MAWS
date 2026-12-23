@@ -110,11 +110,26 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [],
     "icon": "commands",
     "id": "group:cell:toolu_synth_long_1",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Printed the dependency tree"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "printed the build log"
+      }
+    ],
     "state": "completed",
-    "summary": "Ran 2 commands",
+    "summary": "Printed the dependency tree, printed the build log",
     "turnId": "turn:u-long-output-002"
   },
   {
@@ -132,7 +147,6 @@
   {
     "at": "2026-09-28T11:00:00.045Z",
     "autoDenied": 0,
-    "caption": "Ran 2 commands",
     "counts": {
       "added": 0,
       "removed": 0
@@ -145,6 +159,10 @@
     "id": "divider:turn:u-long-output-002",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran 2 commands"
     ],

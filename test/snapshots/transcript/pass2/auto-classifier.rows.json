@@ -52,6 +52,9 @@
     "id": "cell:toolu_01PGaV2Yy3rJAGQwn445u9iH",
     "kind": "cell",
     "label": "Ran `curl -sI https://example.com | head -1` in 3s",
+    "outcome": {
+      "hidden": true
+    },
     "paths": [],
     "runExpanded": true,
     "startedAt": "2026-09-28T09:57:26.177Z",
@@ -75,7 +78,6 @@
   {
     "at": "2026-09-28T09:57:16.408Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -88,6 +90,10 @@
     "id": "divider:turn:812c652e-1da3-4ef6-86b6-a4782f2b00a8",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],
@@ -196,7 +202,6 @@
   {
     "at": "2026-09-28T09:57:31.379Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -209,6 +214,10 @@
     "id": "divider:turn:bb9b64e7-437c-4fe0-ba0b-544ffcf202f2",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],

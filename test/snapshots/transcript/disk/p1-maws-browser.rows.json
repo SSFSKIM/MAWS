@@ -311,7 +311,6 @@
   {
     "at": "2026-10-07T12:09:58.804Z",
     "autoDenied": 0,
-    "caption": "Loaded 4 tools",
     "counts": {
       "added": 0,
       "removed": 0
@@ -324,6 +323,10 @@
     "id": "divider:turn:bdf06f09-8d65-4de0-9359-33d196190398",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "loaded 4 tools"
     ],

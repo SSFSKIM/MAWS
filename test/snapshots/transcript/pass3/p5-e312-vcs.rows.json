@@ -52,6 +52,13 @@
     "id": "cell:toolu_012TiePvdMALxFm41whZBnZj",
     "kind": "cell",
     "label": "Ran `git commit --allow-empty -m e312-probe` in 0s",
+    "outcome": {
+      "landed": {
+        "kind": "commit",
+        "label": "Committed",
+        "name": "e312-probe"
+      }
+    },
     "paths": [],
     "runExpanded": true,
     "startedAt": "2026-10-29T06:55:09.849Z",
@@ -75,7 +82,6 @@
   {
     "at": "2026-10-29T06:55:07.846Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -88,6 +94,10 @@
     "id": "divider:turn:3fd4271d-cde4-42e9-b17d-bfddc8f8f112",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],
@@ -173,6 +183,13 @@
     "id": "cell:toolu_01QaeQi7hhCFWnn22ReNe49H",
     "kind": "cell",
     "label": "Ran `git push -u origin HEAD` in 0s",
+    "outcome": {
+      "landed": {
+        "kind": "push",
+        "label": "Pushed",
+        "name": "master"
+      }
+    },
     "paths": [],
     "runExpanded": true,
     "startedAt": "2026-10-29T06:55:13.535Z",
@@ -196,7 +213,6 @@
   {
     "at": "2026-10-29T06:55:11.508Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -209,6 +225,10 @@
     "id": "divider:turn:539d250a-f8fa-499e-a26c-9b72b28a4ea3",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],
@@ -270,7 +290,7 @@
     "classification": {
       "category": "commands",
       "denial": null,
-      "groupable": true,
+      "groupable": false,
       "humanDecision": true,
       "safeguard": "not_evaluated",
       "startsGroup": false,
@@ -294,8 +314,16 @@
     "id": "cell:toolu_01EywLFdpnfthUvF4AfuZ3DL",
     "kind": "cell",
     "label": "Ran `gh pr create --title e312 --body e312` in 0s",
+    "outcome": {
+      "landed": {
+        "kind": "pr",
+        "label": "Opened pull request",
+        "name": "#7",
+        "rest": "e312",
+        "url": "https://github.com/e312-probe/e312-repo/pull/7"
+      }
+    },
     "paths": [],
-    "runExpanded": true,
     "startedAt": "2026-10-29T06:55:17.528Z",
     "status": "done",
     "toolName": "Bash",
@@ -317,7 +345,6 @@
   {
     "at": "2026-10-29T06:55:15.145Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -330,6 +357,16 @@
     "id": "divider:turn:5522381d-6910-4447-9101-d84ca2a031bd",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": [
+        {
+          "name": "#7",
+          "state": "open",
+          "url": "https://github.com/e312-probe/e312-repo/pull/7"
+        }
+      ]
+    },
     "parts": [
       "ran a command"
     ],

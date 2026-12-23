@@ -140,7 +140,6 @@ export const CARDS_COPY = {
     reading: 'Reading the conversation',
     unread: 'The conversation could not be read',
     returns: 'This card is current again when it is back.',
-    moreFailed: (n: number) => `${n} more failed`,
   },
   agents: {
     title: 'Agents',

@@ -25,7 +25,7 @@ import { blockedLabel } from '../transcript/model/cells';
 import { rowsOf, withAllExpanded } from '../transcript/model/derive';
 import { applyEvents, createState } from '../transcript/model/reduce';
 import type { Cell, Row } from '../transcript/model/rows';
-import { shellLabel } from '../transcript/view/cells/CellLine';
+import { textOf as wordsOf, wordsOfCall } from '../transcript/model/told';
 import { asQueuedPrompt } from './conversation/delivery-frame';
 import { freshSource, subagentLookupOf } from './plane-transcript';
 
@@ -67,7 +67,7 @@ function reading(events: SessionEvent[], agentId: AgentId | null = null) {
       const blocked = states.get(cell.id);
       return {
         status: cell.status, denial: cell.classification.denial?.kind ?? null, name: cell.blocked ?? null,
-        line: blocked === undefined ? shellLabel(cell) : blockedLabel(cell, blocked), grant: blocked?.grant ?? null, error: cell.error?.slice(0, OPENING.length) ?? null,
+        line: blocked === undefined ? wordsOf(wordsOfCall(cell)) : blockedLabel(cell, blocked), grant: blocked?.grant ?? null, error: cell.error?.slice(0, OPENING.length) ?? null,
       };
     }),
     advisories: rows.filter((row) => row.kind === 'error' && row.text.startsWith(OPENING)).length,
@@ -114,7 +114,7 @@ describe('a subagent’s blocked call, by each route (probe D, ruling J; pinned,
     };
     const waited = { status: 'done', denial: null, name: null, line: 'Ran uxw_wait.py with argument 30', grant: null, error: null };
     expect(reading(routes.live, CHILD as AgentId), 'live').toEqual({
-      calls: [{ status: 'error', denial: null, name: null, line: 'Failed: Run the curl command from task-1.txt', grant: null, error: OPENING }, waited],
+      calls: [{ status: 'error', denial: null, name: null, line: 'Run the curl command from task-1.txt', grant: null, error: OPENING }, waited],
       advisories: 1,
       approvals: [],
     });

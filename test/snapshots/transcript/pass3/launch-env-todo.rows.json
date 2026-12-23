@@ -35,9 +35,17 @@
     "at": "2026-09-30T09:14:26.170Z",
     "id": "subagent:ad52937ae4ef74dbd",
     "kind": "subagent",
-    "overflow": 0,
     "sentence": "List repo files",
     "status": "finished",
+    "statuses": {
+      "ad52937ae4ef74dbd": "finished"
+    },
+    "told": {
+      "ad52937ae4ef74dbd": {
+        "ms": 5027,
+        "said": "/private/tmp/maws-c12-probe-1790759568/repo-launch-env-todo-8aAPyS/one.txt"
+      }
+    },
     "turnId": "turn:1d46edae-31c0-471e-b7b4-9c8b3c93acf1"
   },
   {
@@ -175,11 +183,38 @@
       "removed": 0
     },
     "expanded": true,
+    "facts": [
+      {
+        "text": "3 steps"
+      }
+    ],
     "icon": "skills",
     "id": "group:cell:toolu_01N1QyKDMdHB2wutXKxiPQzC",
     "kind": "group",
+    "pieces": [
+      {
+        "as": "plain",
+        "text": "Loaded 1 tool"
+      },
+      {
+        "as": "plain",
+        "text": ", "
+      },
+      {
+        "as": "plain",
+        "text": "added a step:"
+      },
+      {
+        "as": "plain",
+        "text": " "
+      },
+      {
+        "as": "name",
+        "text": "Review one.txt"
+      }
+    ],
     "state": "completed",
-    "summary": "Updated todos, loaded 1 tool",
+    "summary": "Loaded 1 tool, added a step: Review one.txt · 3 steps",
     "turnId": "turn:1d46edae-31c0-471e-b7b4-9c8b3c93acf1"
   },
   {
@@ -197,7 +232,6 @@
   {
     "at": "2026-09-30T09:14:23.573Z",
     "autoDenied": 0,
-    "caption": "Ran an agent, updated todos, loaded 1 tool",
     "counts": {
       "added": 0,
       "removed": 0
@@ -210,6 +244,10 @@
     "id": "divider:turn:1d46edae-31c0-471e-b7b4-9c8b3c93acf1",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran an agent",
       "updated todos",

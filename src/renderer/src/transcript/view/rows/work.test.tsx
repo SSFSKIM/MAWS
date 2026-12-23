@@ -10,7 +10,7 @@ import type { Row, TurnId } from '../../model/rows';
 import { BASH_RESULT, builder, parent, task, tool, uuid } from '../../model/test-events';
 import { NO_ACTIONS } from '../context';
 import { runOfOne } from '../../model/groups';
-import { renderRow, rowOf, spyActions, storeWith } from './test-support';
+import { renderRow, rowOf, storeWith } from './test-support';
 
 afterEach(cleanup);
 
@@ -40,7 +40,7 @@ describe('group row', () => {
     const store = await storeWith(twoCommands());
     useTranscriptStore.getState().toggleTurn(store.key, useTranscriptStore.getState().entries[store.key].state.order[0]);
     const view = renderRow(rowOf(store.rows(), 'group'), { storeKey: store.key });
-    const line = () => screen.getByRole('button', { name: 'Ran 2 commands' });
+    const line = () => screen.getByRole('button', { name: /^Ran pnpm test\s*, ran pnpm lint$/ });
     expect(line().getAttribute('aria-expanded')).toBe('false');
     expect(view.container.querySelectorAll('[data-cell-id]')).toHaveLength(0);
     fireEvent.click(line());
@@ -69,7 +69,7 @@ describe('group row', () => {
       const group = rowOf(store.rows(), 'group');
       expect(group.state).toBe('active');
       const view = renderRow(group, { storeKey: store.key });
-      const line = screen.getByRole('button', { name: 'Wait for the server', expanded: false });
+      const line = screen.getByRole('button', { name: 'Waiting for the server', expanded: false });
       expect(line.dataset.line).toBe('running');
       expect(view.container.textContent).not.toContain('sleep 30');
       fireEvent.click(line);
@@ -92,7 +92,7 @@ describe('standalone cell row', () => {
     expect(ofKind(store.rows(), 'group')).toHaveLength(0);
     const view = renderRow(rowOf(store.rows(), 'cell'), { storeKey: store.key });
     const line = view.container.querySelector('[data-cell-id="cell:t1"][data-run-of-one] > .transcript-cell-line');
-    expect([line?.textContent, line?.getAttribute('aria-expanded')]).toEqual(['Ran a command', 'true']); // no description: the run's words
+    expect([line?.textContent, line?.getAttribute('aria-expanded')]).toEqual(['Ran git status…', 'true']); // no description: the command's short form
     expect(view.container.querySelector('[data-cell-id="cell:t1"] .transcript-cell-detail .transcript-shell-command')?.textContent).toBe('$ git status --short');
     expect(view.container.querySelector('[data-cell-count], .transcript-run-line')).toBeNull();
   });
@@ -139,80 +139,53 @@ describe('subagent row', () => {
     return b;
   }
 
-  // The word cut (T86, T87; the owner's ruling): a spinner and the description its parent gave, nothing else at rest;
-  // what the agent is doing and for how long waits on its line, for the pointer and the keyboard
-  it('reads a spinner, its glyph and its description while it works; what it is doing, and for how long, waits on its line', async () => {
+  // One agent alone is one line: how it stands, the description its parent gave, what it does now and for how long
+  it('reads a spinner, its description, what it does now in its call’s words, its time and its steps', async () => {
     const b = started();
     const store = await storeWith(b.events);
     const view = renderRow(rowOf(store.rows(), 'subagent'), { storeKey: store.key });
-    const line = screen.getByRole('button', { name: 'Working Survey' });
-    expect(view.container.querySelector('.transcript-subagent-sentence')!.textContent).toBe('Survey');
-    expect(view.container.textContent).not.toContain('started working');
-    expect(view.container.querySelector('[data-glyphs]')?.textContent?.trim()).toHaveLength(1);
-    expect(view.container.querySelector('[data-agent-detail]')).toBeNull(); // no line per agent under it
+    expect(screen.getByRole('img', { name: 'Working' }).querySelector('.transcript-subagent-ring')).not.toBeNull();
+    expect(line(view.container)).toMatchObject({ name: 'Survey', says: '' });
+    expect(view.container.querySelector('.transcript-run-line')).toBeNull(); // no count over a single agent
     const child = b.emit('tool.use', { toolUseId: tool('c1'), toolName: 'Read', input: { file_path: '/p/one.txt' }, apiMessageId: 'mc' as never, messageUuid: null }, { parentToolUseId: parent('a1') });
     act(() => store.push([child]));
     view.rerenderRow(rowOf(store.rows(), 'subagent'));
-    expect(described(line)).toMatch(/^Survey · Read · \d+s$/);
-    act(() => line.focus());
-    expect(screen.getByRole('tooltip').textContent).toMatch(/^Survey · Read · \d+s$/);
+    expect(line(view.container)).toEqual({ name: 'Survey', says: 'Reading one.txt', fact: expect.stringMatching(/^\d+s · 1 step$/) });
   });
 
-  it('once finished reads its description alone, with no spinner and nothing waiting', async () => {
+  it('once finished reads the first line of its report and its time, with no spinner', async () => {
     const b = started();
+    b.tick(12_000);
     b.emit('subagent.finished', { taskId: task('k1'), status: 'completed', summary: null, outputFile: null, reason: null });
+    b.result('a1', [{ type: 'text', text: 'Two parsers share one table.\n\nThe rest is detail.' }], { structured: { status: 'completed', totalDurationMs: 12_000 } });
     const store = await storeWith(b.events);
     const view = renderRow(rowOf(store.rows(), 'subagent'), { storeKey: store.key });
-    expect(view.container.querySelector('.transcript-subagent-sentence')!.textContent).toBe('Survey');
     expect(screen.queryByRole('img', { name: 'Working' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Survey' }).hasAttribute('aria-describedby')).toBe(false);
+    expect(screen.getByRole('img', { name: 'Finished' })).toBeTruthy();
+    expect(line(view.container)).toEqual({ name: 'Survey', says: 'Two parsers share one table.', fact: '12s' });
+    expect(view.container.textContent).not.toContain('The rest is detail.');
   });
 
-  it('is a button calling openSubagent when the action is supplied, and otherwise plain text whose words take the keyboard while what waits on them does', async () => {
-    const b = started();
-    b.emit('tool.use', { toolUseId: tool('c1'), toolName: 'Read', input: { file_path: '/p/one.txt' }, apiMessageId: 'mc' as never, messageUuid: null }, { parentToolUseId: parent('a1') });
-    const store = await storeWith(b.events);
+  it('its name opens it where the action is supplied, and is plain words where it is not', async () => {
+    const store = await storeWith(started().events);
     const row = rowOf(store.rows(), 'subagent');
-    const actions = spyActions();
-    const view = renderRow(row, { storeKey: store.key, actions });
-    fireEvent.click(screen.getByRole('button', { name: 'Working Survey' }));
+    const { actions, unmount } = renderRow(row, { storeKey: store.key });
+    fireEvent.click(screen.getByRole('button', { name: 'Survey' }));
     expect(actions.openSubagent).toHaveBeenCalledWith(row.agents[0]);
-    view.unmount();
+    unmount();
     const plain = renderRow(row, { storeKey: store.key, actions: { ...NO_ACTIONS } });
     expect(screen.queryByRole('button')).toBeNull();
-    const words = plain.container.querySelector<HTMLElement>('.transcript-subagent-sentence')!;
-    expect(words.tabIndex).toBe(0);
-    act(() => words.focus());
-    expect(screen.getByRole('tooltip').textContent).toMatch(/^Survey · Read · \d+s$/);
-  });
-
-  // The touch rule (ticket 830): where nothing points, what each working agent is doing stands under the line, whichever
-  // owner carries it (the line, the words, a glyph), drawn by the stylesheet alone (ui/touch-fact.test.tsx) and hidden from
-  // assistive technology, which hears it as that owner's description; an ended agent has none
-  it('stands what it is doing under its line for a screen that cannot point, hidden from assistive technology', async () => {
-    const b = started();
-    b.emit('tool.use', { toolUseId: tool('c1'), toolName: 'Read', input: { file_path: '/p/one.txt' }, apiMessageId: 'mc' as never, messageUuid: null }, { parentToolUseId: parent('a1') });
-    const store = await storeWith(b.events);
-    const row = rowOf(store.rows(), 'subagent');
-    const fact = (root: Element) => root.querySelector<HTMLElement>('.transcript-subagent > [data-touch-fact="block"]');
-    const view = renderRow(row, { storeKey: store.key });
-    expect(fact(view.container)!.textContent).toMatch(/^Survey · Read · \d+s$/);
-    expect(fact(view.container)!.textContent).toBe(described(screen.getByRole('button', { name: 'Working Survey' })));
-    expect(fact(view.container)!.getAttribute('aria-hidden')).toBe('true');
-    view.unmount();
-    const plain = renderRow(row, { storeKey: store.key, actions: { ...NO_ACTIONS } });
-    expect(fact(plain.container)!.textContent).toBe(described(plain.container.querySelector('.transcript-subagent-sentence')!));
-    plain.unmount();
-    b.emit('subagent.finished', { taskId: task('k1'), status: 'completed', summary: null, outputFile: null, reason: null });
-    const ended = await storeWith(b.events);
-    expect(fact(renderRow(rowOf(ended.rows(), 'subagent'), { storeKey: ended.key }).container)).toBeNull();
+    expect(line(plain.container)).toMatchObject({ name: 'Survey' });
   });
 });
 
-// The texts an element's `aria-describedby` names, joined.
-const described = (element: Element) => (element.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
+// An agent's line, by its parts
+const line = (root: ParentNode, at = 0) => {
+  const drawn = root.querySelectorAll('.transcript-list-line')[at]!;
+  return { name: drawn.querySelector('.transcript-list-name')!.textContent, says: drawn.querySelector('.transcript-list-says')!.textContent, fact: drawn.querySelector('.transcript-list-fact')?.textContent ?? null };
+};
 
-describe('grouped subagent rows', () => {
+describe('several agents in one row', () => {
   // `n` Agent calls of one assistant message, each started.
   function agents(names: string[]) {
     const b = builder();
@@ -228,29 +201,26 @@ describe('grouped subagent rows', () => {
     beforeEach(() => vi.useFakeTimers({ now: Date.parse('2026-09-28T10:00:05.000Z'), toFake: ['Date', 'setInterval', 'clearInterval'] }));
     afterEach(() => vi.useRealTimers());
 
-    it('one child failed while another still works: the row keeps working and what the working child does keeps ticking on its glyph', async () => {
+    it('one failed while another still works: the row counts both and stands open, and the working one’s time keeps ticking', async () => {
       const b = agents(['Tester', 'Reviewer']);
-      b.emit('subagent.progress', { taskId: task('k1'), description: 'Reviewer', usage: { totalTokens: 1, toolUses: 1, durationMs: 1 }, lastToolName: 'Read', summary: null });
+      b.emit('subagent.progress', { taskId: task('k1'), description: 'Reviewer', usage: { totalTokens: 1, toolUses: 2, durationMs: 1 }, lastToolName: 'Read', summary: null });
       b.emit('subagent.finished', { taskId: task('k0'), status: 'failed', summary: null, outputFile: null, reason: 'boom' });
       const store = await storeWith(b.events);
-      renderRow(rowOf(store.rows(), 'subagent'), { storeKey: store.key });
-      expect(screen.getByRole('img', { name: 'Working' })).toBeTruthy();
-      const reviewer = screen.getByRole('button', { name: 'Open Reviewer' });
-      expect(described(reviewer)).toMatch(/^Reviewer · Read · \d+s$/);
-      expect(screen.getByRole('button', { name: 'Open Tester' }).hasAttribute('aria-describedby')).toBe(false); // it has ended
-      // the touch rule (ticket 830): where nothing points, the working children's details stand under the line
-      expect(document.querySelector('.transcript-subagent > [data-touch-fact="block"]')!.textContent).toBe(described(reviewer));
-      act(() => reviewer.focus());
-      const tip = () => screen.getByRole('tooltip').textContent ?? '';
-      expect(tip()).toMatch(/^Reviewer · Read · \d+s$/);
-      const seconds = () => Number(/(\d+)s$/.exec(tip())![1]);
+      const { container } = renderRow(rowOf(store.rows(), 'subagent'), { storeKey: store.key });
+      const head = container.querySelector<HTMLElement>('.transcript-run-line')!;
+      expect(head.getAttribute('aria-expanded')).toBe('true');
+      expect(head.querySelector('.transcript-run-label')?.textContent).toBe('Started 2 agents');
+      expect([...head.querySelectorAll<HTMLElement>('.transcript-fact')].map((fact) => [fact.textContent, fact.dataset.tone])).toEqual([['1 still working', undefined], ['1 failed', 'bad']]);
+      expect(screen.getAllByRole('img', { name: /Working|Failed/ }).map((mark) => mark.getAttribute('aria-label'))).toEqual(['Failed', 'Working']);
+      expect(line(container, 1)).toMatchObject({ name: 'Reviewer', says: 'Read' }); // its last tool, where none of its calls are heard
+      const seconds = () => Number(/^(\d+)s · 2 steps$/.exec(line(container, 1).fact!)![1]);
       const before = seconds();
       act(() => vi.advanceTimersByTime(3000));
       expect(seconds()).toBe(before + 3);
     });
 
     // Fix wave (scalpel-1#1): a workflow and an agent of one message share the row; the phase is the workflow's alone
-    it('a workflow’s phase waits on the workflow’s glyph alone; the agent beside it shows its own last tool', async () => {
+    it('a workflow’s phase is on the workflow’s line alone; the agent beside it shows its own last tool', async () => {
       const b = builder();
       b.turn('u1');
       b.toolUse('w0', 'Workflow', { description: 'Echo twice' }, 'm1', 0);
@@ -260,44 +230,27 @@ describe('grouped subagent rows', () => {
       b.emit('workflow.progress', { taskId: task('wf'), workflowName: 'echo', progress: [{ type: 'workflow_phase', index: 0, title: 'Echo', status: 'running' }] });
       b.emit('subagent.progress', { taskId: task('k1'), description: 'Reviewer', usage: { totalTokens: 1, toolUses: 1, durationMs: 1 }, lastToolName: 'Read', summary: null });
       const store = await storeWith(b.events);
-      renderRow(rowOf(store.rows(), 'subagent'), { storeKey: store.key });
-      expect(described(screen.getByRole('button', { name: 'Open Echo twice' }))).toMatch(/^Echo twice · Echo · \d+s$/);
-      expect(described(screen.getByRole('button', { name: 'Open Reviewer' }))).toMatch(/^Reviewer · Read · \d+s$/);
+      const { container } = renderRow(rowOf(store.rows(), 'subagent'), { storeKey: store.key });
+      expect([line(container, 0), line(container, 1)]).toMatchObject([{ name: 'Echo twice', says: 'Echo' }, { name: 'Reviewer', says: 'Read' }]);
     });
   });
 
-  // The touch rule (ticket 830; task 1 fix round 1): the block under the line carries the details of the agents whose
-  // glyphs are drawn, each of which owns its detail; past four, the rest join it when `+N` opens them, as their glyphs do
-  it('stands under the line the details of the agents whose glyphs are drawn, the rest once `+N` opens them', async () => {
-    const store = await storeWith(agents(['A', 'B', 'C', 'D', 'E', 'F']).events);
+  it('all finished, it is closed and mounts no line; opened, each has its report’s first line, and its name opens it', async () => {
+    const b = agents(['Parser', 'Table']);
+    for (const [i, report] of [[0, 'The parser drops empty rows.\nMore.'], [1, 'The table is fine.']] as const) {
+      b.emit('subagent.finished', { taskId: task(`k${i}`), status: 'completed', summary: null, outputFile: null, reason: null });
+      b.result(`a${i}`, [{ type: 'text', text: report }], { structured: { status: 'completed', totalDurationMs: 4_000 } });
+    }
+    b.text('m2', 0, 'Both are back.');
+    const store = await storeWith(b.events);
     const row = rowOf(store.rows(), 'subagent');
-    const view = renderRow(row, { storeKey: store.key, actions: spyActions() });
-    const fact = () => view.container.querySelector('.transcript-subagent > [data-touch-fact="block"]')!.textContent!.split('\n');
-    const owners = () => ['A', 'B', 'C', 'D', 'E', 'F'].flatMap((name) => screen.queryByRole('button', { name: `Open ${name}` }) ?? []).map(described);
-    expect(fact().map((line) => line.split(' · ')[0])).toEqual(['A', 'B', 'C', 'D']);
-    expect(fact()).toEqual(owners());
-    fireEvent.click(screen.getByRole('button', { name: /\+2/ }));
-    expect(fact().map((line) => line.split(' · ')[0])).toEqual(['A', 'B', 'C', 'D', 'E', 'F']);
-    expect(fact()).toEqual(owners());
-    view.unmount();
-    // nothing opens an agent: the words own every detail, so the block carries them all
-    const plain = renderRow(row, { storeKey: store.key, actions: { ...NO_ACTIONS } });
-    expect(plain.container.querySelector('.transcript-subagent > [data-touch-fact="block"]')!.textContent).toBe(described(plain.container.querySelector('.transcript-subagent-sentence')!));
-    expect(plain.container.querySelector('.transcript-subagent > [data-touch-fact="block"]')!.textContent!.split('\n')).toHaveLength(6);
-  });
-
-  it('with five agents the overflow reveals the rest, and the fifth opens through openSubagent', async () => {
-    const store = await storeWith(agents(['A', 'B', 'C', 'D', 'E']).events);
-    const row = rowOf(store.rows(), 'subagent');
-    expect(row.overflow).toBe(1);
-    const actions = spyActions();
-    renderRow(row, { storeKey: store.key, actions });
-    expect(screen.queryByRole('button', { name: 'Open E' })).toBeNull();
-    const more = screen.getByRole('button', { name: /\+1/ });
-    expect(more.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(more);
-    fireEvent.click(screen.getByRole('button', { name: 'Open E' }));
-    expect(actions.openSubagent).toHaveBeenCalledWith(row.agents[4]);
+    const { container, actions } = renderRow(row, { storeKey: store.key });
+    const head = screen.getByRole('button', { name: 'Started 2 agents', expanded: false });
+    expect(container.querySelector('.transcript-list')).toBeNull();
+    fireEvent.click(head);
+    expect([line(container, 0), line(container, 1)]).toEqual([{ name: 'Parser', says: 'The parser drops empty rows.', fact: '4s' }, { name: 'Table', says: 'The table is fine.', fact: '4s' }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(actions.openSubagent).toHaveBeenCalledWith(row.agents[1]);
   });
 });
 
@@ -323,10 +276,11 @@ describe('the 64 KB DOM cap on every output branch', () => {
 });
 
 describe('agent message and bash rows', () => {
-  it('an agent message reads its sentence', async () => {
+  it('an agent message reads whom it went to and what it says', async () => {
     const store = await expanded(journalToEvents(loadSyntheticJournal('agents-and-messages')));
     const { container } = renderRow(rowOf(store.rows(), 'agent_message'));
-    expect(container.textContent).toContain('Sent to Survey src for TODOs'); // UX wave U3 (O-12): the message line's words
+    expect(container.querySelector('.transcript-peer-who')?.textContent).toBe('Survey src for TODOs');
+    expect(container.querySelector('[data-gutter="out"]')).not.toBeNull();
     expect(container.textContent).toContain('Skip node_modules entirely.');
   });
 

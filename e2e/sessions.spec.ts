@@ -878,8 +878,8 @@ test.describe('sessions', () => {
     const main = page.locator('[data-region="main"]');
     await expect(main.getByRole('note').getByText('Live in Terminal · read-only', { exact: true }), 'the word cut (C128): its pid its description').toHaveAccessibleDescription(`pid ${pid}`, { timeout: 10_000 });
     const agentRow = main.locator('.transcript-subagent', { hasText: agent.description });
-    // the word cut (T86): a working agent's line is the running ring, named Working, and the description its parent gave
-    await expect(agentRow.locator('.transcript-subagent-sentence'), 'the turn ended while its agent works: the call stays in view').toHaveText(agent.description, { timeout: 15_000 });
+    // an agent alone is one line: the running ring, named Working, and the description its parent gave, as its name
+    await expect(agentRow.locator('.transcript-list-name'), 'the turn ended while its agent works: the call stays in view').toHaveText(agent.description, { timeout: 15_000 });
     await expect(agentRow.getByRole('img', { name: 'Working', exact: true })).toBeVisible();
 
     await store.removeRegistryRecord(pid);
@@ -1795,7 +1795,7 @@ test.describe('sessions', () => {
       const main = page.locator('[data-region="main"]');
       await expect(main.locator('[data-transcript-scroller]').getByText('It is working in the background.').first(), 'the session’s transcript drawn').toBeVisible({ timeout: 20_000 });
 
-      // the agent's row, under its turn's line unfolded (the line is unfolded only where it was folded); its row opens the
+      // the agent's row, under its turn's line unfolded (the line is unfolded only where it was folded); its name opens the
       // drill-in, which draws the child's own transcript
       const turnLine = main.locator('.transcript-row[data-kind="divider"] button.transcript-disclosure').first(); // the one turn's
       await expect(turnLine, 'the turn’s line').toBeVisible({ timeout: 20_000 });
@@ -1803,7 +1803,7 @@ test.describe('sessions', () => {
       await expect(turnLine).toHaveAttribute('aria-expanded', 'true');
       const agentRow = main.locator('.transcript-subagent', { hasText: agent.description });
       await expect(agentRow, 'the agent’s row in the session’s transcript').toBeVisible({ timeout: 15_000 });
-      await agentRow.locator('button.transcript-subagent-line').click();
+      await agentRow.locator('button.transcript-name-link').click();
       const drillIn = surface(page, 'subagents').locator('[data-view="agent"]');
       const link = drillIn.locator(`[data-chip="path"][data-path="${byAgent}"]`);
       await expect(link, 'the drill-in draws the child’s answer with its link').toBeVisible({ timeout: 20_000 });

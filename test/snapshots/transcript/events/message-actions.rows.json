@@ -101,7 +101,6 @@
   {
     "at": "2026-11-15T11:00:00.400Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -114,6 +113,10 @@
     "id": "divider:turn:u-msg-1",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],

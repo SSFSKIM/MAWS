@@ -97,7 +97,6 @@
   {
     "at": "2026-09-28T09:21:49.996Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -110,6 +109,10 @@
     "id": "divider:turn:6ffe2781-e332-43ac-b218-09fb29e670de",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],
@@ -244,7 +247,6 @@
   {
     "at": "2026-09-28T09:21:53.436Z",
     "autoDenied": 0,
-    "caption": "",
     "counts": {
       "added": 0,
       "removed": 0
@@ -257,6 +259,10 @@
     "id": "divider:turn:bfb5b35a-a854-4ee2-84e6-4da03b4d8442",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [],
     "startedAt": "2026-09-28T09:21:53.438Z",
     "state": "completed",
@@ -392,7 +398,6 @@
   {
     "at": "2026-09-28T09:21:56.005Z",
     "autoDenied": 0,
-    "caption": "Ran a command",
     "counts": {
       "added": 0,
       "removed": 0
@@ -405,6 +410,10 @@
     "id": "divider:turn:7c9e7143-c066-41a4-bef7-e28aee59c6eb",
     "kind": "divider",
     "origin": "human",
+    "outcome": {
+      "failed": [],
+      "pulls": []
+    },
     "parts": [
       "ran a command"
     ],
