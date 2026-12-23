@@ -1,6 +1,6 @@
 // The subagents of a terminal session this Mac drives, as main derives them (src/services/lane-a/jobs.ts, by DX4's
 // rules) and a watch carries them to the window (UX wave U8d, Interfaces §A and §B).
-import type { SubagentStatusFacts } from 'desk-hub/protocol';
+import type { Job, SubagentStatusFacts } from 'desk-hub/protocol';
 import type { SessionRecord } from '@shared/graph/session';
 
 /** One listed agent: its id and its sidecar meta ({} when the meta cannot be read). */
@@ -9,8 +9,14 @@ export interface AgentMeta { agentId: string; meta: Record<string, unknown> }
 /** The bridge's record of one agent as folded: its spawn's keys, and `running`. */
 export type BridgeAgent = { agentId: string; running: boolean } & Record<string, unknown>;
 
-/** DX4's entry as this Mac derives it: every fact but `file`. */
-export type DerivedAgent = AgentMeta & Omit<SubagentStatusFacts, 'file'>;
+/** What an agent whose turn is over waits on before it goes on: its own commands and agents, by their descriptions; none where it is not known. */
+export interface AgentWaits { on: string[] }
+
+/** DX4's entry as this Mac derives it: every fact but `file`; and, on a `running` one that waits, `waiting`, which DX4 lacks. */
+export type DerivedAgent = AgentMeta & Omit<SubagentStatusFacts, 'file'> & { waiting?: AgentWaits };
+
+/** A job as this Mac lists it: one that an agent waits on names the agent that started it, and one of the main loop's none. */
+export type AgentJob = Job & { agentId?: string };
 
 /** What a watch of this Mac carries: DX4's entry and, beside it, when the agent's call was made (§B). */
 export type LaneAAgent = DerivedAgent & { startedAt?: string };

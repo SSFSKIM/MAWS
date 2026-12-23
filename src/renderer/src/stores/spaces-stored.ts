@@ -7,7 +7,7 @@ import {
   type OlderChanges, type SpaceKey, type StoredSpace, type StoredSpaces,
 } from '@shared/layout/spaces';
 import {
-  EMPTY_STRIP, LAYOUT_DEFAULTS, NO_PROJECT, tabId, type LayoutKey, type LayoutRegions, type PaneState, type PanelTabRef, type StoredPanelTabRef, type Strip, type TabRef,
+  EMPTY_STRIP, LAYOUT_DEFAULTS, NO_PROJECT, NO_SESSION_SCOPE, tabId, type LayoutKey, type LayoutRegions, type PaneState, type PanelTabRef, type StoredPanelTabRef, type Strip, type TabRef,
 } from '@shared/ipc/schema/layout';
 import { machineOf } from '@shared/machine/address';
 import { scopeValues, surfaceRefs } from '../panel/surface-model';
@@ -197,12 +197,15 @@ const opened = (state: Held, session: AppSessionId): Held =>
  * for, so a space without that float has it open. No tab is dropped.
  */
 export function firstStart(strip: Strip, side: Held, remembered: AppSessionId | null, known: (session: AppSessionId) => boolean): Held {
+  // A session whose side tabs were all closed has no list left, only what its column last showed, which its space keeps
+  // (hidden, for one).
+  const left = Object.keys(side.panelSurfaces.stacks).filter((scope) => scope !== NO_SESSION_SCOPE) as AppSessionId[];
   const ownerOf = (tab: TabRef) => ownerAmong(tab, known);
   const inFront = model.activeTab(strip);
   const others = model.allTabs(strip).map(ownerOf);
   const front = spaceKeyOf((inFront === null ? null : ownerOf(inFront)) ?? model.sessionsInView(strip).find(known) ?? (others.includes(remembered) ? remembered : null) ?? others.find((owner) => owner !== null) ?? null);
   const ownerKey = (tab: TabRef): SpaceKey => (ownerOf(tab) === null ? front : spaceKeyOf(ownerOf(tab)));
-  const keys = [...new Set<SpaceKey>([front, ...model.allTabs(strip).map(ownerKey), ...side.panelBySession.keys()])];
+  const keys = [...new Set<SpaceKey>([front, ...model.allTabs(strip).map(ownerKey), ...side.panelBySession.keys(), ...left.filter(known)])];
   const { panel } = side.regions;
   let state = atHome(side);
   for (const key of keys) {

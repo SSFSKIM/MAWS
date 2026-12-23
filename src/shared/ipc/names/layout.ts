@@ -11,8 +11,10 @@ export const commands = [
   'layout.openFile', // UX wave U6e: Open File…
   'layout.frameFile', 'layout.releaseFrame', // UX wave U6b-2
   'layout.sealedFrame', // the Task Board's B7: a sealed frame
+  'layout.codeFrame', // the mod client repair's U5: a mod's live drawing
   'layout.openInApps', 'layout.openIn', // UX wave U6b-4a: Open in
   'layout.zoom', // UX wave U6b-5b
+  'layout.ground', // mod client repair, U6
 ] as const;
 
 export const events = [

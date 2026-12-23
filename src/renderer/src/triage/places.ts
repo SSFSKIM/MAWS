@@ -18,7 +18,7 @@ import type { Covers, Triage } from '@shared/triage/state';
 import type { ReadableStore } from '../app/shown';
 import { ipc } from '../ipc/client';
 import { issuedAt, lastActivity, seenAt } from '../overview/derive';
-import { listedStateOf } from '../sessions/listed-state';
+import { isInBackground, listedStateOf } from '../sessions/listed-state';
 import { useAttention } from '../stores/attention';
 import { isCheckout, machineOfRow, rowOfListed, rowOfRecord, selectOrgIndex, type OrgIndex, type RowKey } from '../stores/org-projects';
 import { useSessions, type ListedSession, type SessionsState } from '../stores/sessions';
@@ -125,7 +125,7 @@ export function runs(state: Pick<SessionsState, 'digests' | 'listed' | 'engine'>
       return held === undefined || held.state === 'unknown' ? null : held.state !== 'idle';
     }
     default:
-      return (digest?.childAgents.active ?? 0) > 0 || (state.engine.get(record.appId)?.backgroundTasks.some((task) => !task.ambient) ?? false);
+      return digest?.background !== undefined || (digest?.childAgents.active ?? 0) > 0 || (state.engine.get(record.appId)?.backgroundTasks.some((task) => !task.ambient) ?? false);
   }
 }
 
@@ -146,8 +146,11 @@ const NO_ITEMS: readonly AttentionItem[] = [];
 function inputOfRecord({ sessions, attention, triage, shown }: Stores, record: SessionRecord): PlaceInput {
   const id = record.appId;
   const hold = shown.holds.get(id);
+  // A terminal's own status is one word, `busy`, for its turn and for the agents the turn left running. Its bridge knows
+  // the turn: with that over, what the session said is its answer, and is not held back while they run.
+  const held = isInBackground(sessions.digests.get(id)) && record.held?.state === 'busy' ? { held: { ...record.held, state: 'shell' as const } } : {};
   const sources = {
-    record: { ...record, lastSeen: { at: later(record.lastSeen.at, shown.left.get(id), hold?.leftAt == null ? null : new Date(hold.leftAt).toISOString()) } },
+    record: { ...record, ...held, lastSeen: { at: later(record.lastSeen.at, shown.left.get(id), hold?.leftAt == null ? null : new Date(hold.leftAt).toISOString()) } },
     items: attention.bySession.get(id) ?? NO_ITEMS,
     running: runs(sessions, record),
     activeAt: finite(lastActivity(record, sessions.digests.get(id), seenAt(sessions.listed.get(id), sessions.turnsSeen.get(id)))),
@@ -158,8 +161,8 @@ function inputOfRecord({ sessions, attention, triage, shown }: Stores, record: S
   const listed = sessions.listed.get(id);
   const said = listed === undefined ? [] : asItem(listed, listedStateOf(sessions.digests.get(id), listed));
   const input = read.waits.length > 0 || said.length === 0 ? read : { ...read, waits: said };
-  const held = heldAs(hold, input.addressedAt);
-  return held === undefined ? input : { ...input, shown: held };
+  const kept = heldAs(hold, input.addressedAt);
+  return kept === undefined ? input : { ...input, shown: kept };
 }
 
 // Another machine's session that is only listed here: its machine's attention feed, else the listing's own word

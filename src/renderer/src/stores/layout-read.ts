@@ -25,6 +25,13 @@ import type { LayoutState, TitleOf } from './layout';
 
 export interface ReadOptions {
   settle?: () => void;
+  /**
+   * Whether a session that is not known may exist all the same. A list leaves out a session that is archived, whose space
+   * is kept, so such a one is read as existing, and `settleMachine` drops it once it is known to be gone: a start waits
+   * for no answer about it. Without it, one that is not known is gone.
+   */
+  mayExist?: (session: AppSessionId) => boolean;
+  archived?: (session: AppSessionId) => boolean; // not gone to when the space shown goes
   rekeyOf?: model.RekeyOf;
   titleOf?: TitleOf;
   multiInstance?: (toolId: string) => boolean | undefined;
@@ -33,6 +40,7 @@ export interface ReadOptions {
 export interface LayoutRead {
   held: Held;
   whole: boolean; // no value that holds tabs was one this build cannot read, so `held` has every tab the file has
+  divided: boolean; // `held` is the older build's one strip divided among the sessions (the first start)
   cardsOpen: CardId[];
   destination: Destination | null;
   /** Writes what the hydrated state holds and the file does not. `left` is told of what the file does not hold after it. */
@@ -70,7 +78,7 @@ async function answered<T>(what: string, ask: () => Promise<{ ok: true; value: T
 // The home space's selection of a stored pin, or none.
 const heldSelection = (pins: readonly { id: string }[], id: string | null) => (id !== null && pins.some((pin) => pin.id === id) ? id : null);
 
-export async function readLayout(client: MawsBridge, known: (appSessionId: AppSessionId) => boolean, opts: ReadOptions & { rekey: (r: LayoutRegions) => LayoutRegions }): Promise<LayoutRead> {
+export async function readLayout(client: MawsBridge, knows: (appSessionId: AppSessionId) => boolean, opts: ReadOptions & { rekey: (r: LayoutRegions) => LayoutRegions }): Promise<LayoutRead> {
   const readAs = new Map<LayoutKey, unknown>(); // each key read as a valid value, as layout.json holds it
   const unread = new Map<LayoutKey, unknown>(); // keys that hold a value this build cannot read (a later build's), with what it took instead
   const read = async <T>(key: LayoutKey, schema: z.ZodType<T>, fallback: T): Promise<T> => {
@@ -123,6 +131,7 @@ export async function readLayout(client: MawsBridge, known: (appSessionId: AppSe
     Promise.all(spaceKeys.map(async ({ key, space }): Promise<[SpaceKey, unknown]> => [space, await read(key, RAW, null)])),
   ]);
   opts.settle?.();
+  const known = (id: AppSessionId) => knows(id) || opts.mayExist?.(id) === true;
   const persistedRegions = opts.rekey(storedRegions);
   const panelBySession = new Map<AppSessionId, PanelSessionState>();
   // Keys that go: a session's list under its id alone, from before O6, read once; and all that a session which is gone
@@ -186,7 +195,7 @@ export async function readLayout(client: MawsBridge, known: (appSessionId: AppSe
   const stored = pageAtStart({ rawMain: readAs.get('main.tabs'), canonical: stripOf(persistedMain).canonical && readAs.has('main.tabs'), stored: storedPage?.destination ?? null });
   const destination: Destination | null = stored?.kind === 'projects' && storedProject !== null ? { kind: 'projects', project: storedProject.project } : stored;
   return {
-    held, whole: ![...unread.keys()].some((key) => HOLDS_TABS.test(key)), cardsOpen: storedCards.open, destination,
+    held, divided: !ours, whole: ![...unread.keys()].some((key) => HOLDS_TABS.test(key)), cardsOpen: storedCards.open, destination,
     write(state, left) {
       const values = storedLayout(state);
       // No default is written over a value this build cannot read, nor a space or the list of them: a later build's stays until the next change of it.

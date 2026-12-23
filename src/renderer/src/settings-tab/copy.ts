@@ -336,6 +336,25 @@ export const APPEARANCE = {
   transcriptWidth: 'Transcript width',
   transcriptWidths: { 768: 'Narrow', 960: 'Medium', 1280: 'Wide' },
   transcriptWidthNotes: { default: {} }, // the word cut (G22)
+  // Mod client repair, U6: the looks mods give a session. `off`'s line stands: it says what the choice does not do.
+  looks: 'Looks by mods',
+  looksAllOn: 'All on',
+  looksOff: (mod: string) => `${mod} · off`,
+  looksTurnOn: 'Turn on',
+  looksTurnOnName: (mod: string) => `Turn on the look by ${mod}`,
+  looksNotes: {
+    default: { note: 'A mod can change the colors, backdrop, type and sound of a session. Undo, under the message box, turns its look off in every session' },
+    off: { line: 'Off here means its colors, backdrop, type and sound. A clip the mod plays itself is played by Claude Code and still sounds; to stop it, turn the mod off in Plugins' },
+  },
+  lookSound: 'Sound of a look',
+  lookSoundOn: 'Play the sound of a mod’s look',
+  lookAmbience: 'Ambience',
+  lookVolume: 'Volume of a look',
+  lookVolumes: { low: 'Low', medium: 'Medium', high: 'High' },
+  lookSoundNotes: {
+    default: { note: 'Heard only from the session in front of you, while you are in this window' },
+    muted: { line: 'MAWS’s sounds are off in Notifications, so a look is silent too', state: true as const },
+  },
   // U+E0A0 (branch) and U+E0B0 (right arrow): the powerline glyphs a prompt draws
   preview: 'main  ~/project  $',
 };

@@ -718,6 +718,18 @@ describe('insertText separated', () => {
     expect(handle.current!.serialize().display).toBe(expected.trimEnd()); // the display drops the label's trailing space
   });
 
+  // What another page puts into a session's box (pull requests in the app) follows all of a draft, wherever its caret is
+  it.each([
+    ['a draft', [paragraph(textNode('First this.')), paragraph(textNode('Then that.'))], 'First this.\nThen that.\n\nabout #7\n> as written'],
+    ['an empty one', [paragraph()], 'about #7\n> as written'],
+  ])('goes to the end, apart from it, after %s', async (_, content, expected) => {
+    const handle = createRef<EditorHandle>();
+    render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={drafts({ doc: docOf(content), attachments: [], updatedAt: '2026-12-22T00:00:00.000Z' }).port} client={client} handle={handle} />);
+    await act(async () => {});
+    act(() => handle.current!.insertText('about #7\n> as written', { end: true }));
+    expect(handle.current!.serialize().display).toBe(expected);
+  });
+
   it('leaves text inserted without the option as it was (C11’s insertComposerText)', async () => {
     const handle = createRef<EditorHandle>();
     render(<Editor appSessionId={APP} cwd="/repo" sessionId="s" drafts={drafts({ doc: docOf([paragraph(textNode('one'))]), attachments: [], updatedAt: '2026-10-13T00:00:00.000Z' }).port} client={client} handle={handle} />);

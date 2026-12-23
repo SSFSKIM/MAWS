@@ -91,7 +91,7 @@ function useToolLabel(tab: PanelTabRef | null): TabLabel {
   const file = tab?.toolId === FILES_TOOL_ID ? fileOfTab(params) : null;
   const dirty = useViewer((s) => file !== null && (s.entries.get(fileKey(machineFor(session), file.file))?.dirty ?? false));
   if (file !== null) return { title: basename(file.file), secondary: null, glyph: null, file: true, path: file.file, tool: true, preview: file.preview === true, dirty };
-  if (named !== undefined) return { title: named.title, secondary: null, by: named.by, short: named.short, glyph: null, file: false, icon: tool?.icon, tool: true };
+  if (named !== undefined) return { title: named.title, secondary: null, by: named.by, short: named.short, glyph: null, file: false, icon: named.icon ?? tool?.icon, tool: true };
   const title = tool?.title ?? tab?.toolId ?? '';
   return { title: several && number !== undefined && tool?.menu !== false ? `${title} ${number}` : title, secondary: suffix, glyph: null, file: false, icon: tool?.icon, tool: true };
 }

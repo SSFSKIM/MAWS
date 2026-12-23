@@ -7,9 +7,9 @@ import { at } from '../../../../test/support/machine';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
-import { applyComplete, applySnooze, CompleteWidget, NOTHING_CHANGED, SnoozeWidget } from './TriageWidgets';
+import { applyArchive, applyComplete, ArchiveWidget, applySnooze, CompleteWidget, NOTHING_CHANGED, SnoozeWidget } from './TriageWidgets';
 
-const acts = vi.hoisted(() => ({ complete: vi.fn(), snooze: vi.fn() }));
+const acts = vi.hoisted(() => ({ archive: vi.fn(), complete: vi.fn(), snooze: vi.fn() }));
 vi.mock('../triage/acts', () => acts);
 
 const ID = at('one' as AppSessionId);
@@ -23,7 +23,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('picked, or typed bare', () => {
-  it.each([[CompleteWidget, () => expect(acts.complete).toHaveBeenCalledExactlyOnceWith(ID)], [SnoozeWidget, () => expect(acts.snooze).toHaveBeenCalledExactlyOnceWith(ID, null)]])('acts once and closes', (Widget, acted) => {
+  it.each([[CompleteWidget, () => expect(acts.complete).toHaveBeenCalledExactlyOnceWith(ID)], [SnoozeWidget, () => expect(acts.snooze).toHaveBeenCalledExactlyOnceWith(ID, null)], [ArchiveWidget, () => expect(acts.archive).toHaveBeenCalledExactlyOnceWith(ID)]])('acts once and closes', (Widget, acted) => {
     const close = vi.fn();
     const { rerender, container } = render(<Widget appSessionId={ID} args="" close={close} />);
     rerender(<Widget appSessionId={ID} args="" close={close} />);
@@ -52,6 +52,12 @@ describe('typed with words', () => {
     await applyComplete(ID, 'the tests first');
     expect(acts.complete).not.toHaveBeenCalled();
     expect(told()).toEqual([NOTHING_CHANGED.completeTakesNothing]);
+  });
+
+  it('archives nothing when words follow', async () => {
+    await applyArchive(ID, 'the old notes');
+    expect(acts.archive).not.toHaveBeenCalled();
+    expect(told()).toEqual([NOTHING_CHANGED.archiveTakesNothing]);
   });
 
   it('applies nothing once the editor stopped waiting', async () => {

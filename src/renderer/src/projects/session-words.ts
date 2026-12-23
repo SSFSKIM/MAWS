@@ -2,11 +2,13 @@
 // the last thing it said. Each reads its own session, so one that streams draws its own line and no more.
 import type { AppSessionId } from '@shared/graph/ids';
 import { isActionable } from '@shared/attention/kinds';
+import { plainLine } from '@shared/owner/plain-line';
 import { previewLine } from '@shared/owner/preview';
 import { dateFormats } from '@shared/app/date-format';
 import { readable, useWhileShown } from '../app/shown';
 import { nowClock } from '../app/use-now';
 import { heldLine, waitingItem } from '../attention/derive';
+import { agentsOf } from '../overview/derive';
 import { displayTitle, listedTitle, NEW_CHAT } from '../sessions/title';
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
@@ -43,7 +45,7 @@ export function useLine({ id, placed, running }: Listing): string | null {
   });
   const waits = placed.place === 'attention' && (placed.why === 'blocked' || placed.why === 'error');
   const line = (waits ? asked : null) ?? said;
-  if (line !== null) return previewLine(line, LINE_MAX) ?? line;
+  if (line !== null) return plainLine(previewLine(line, LINE_MAX) ?? line);
   return waits ? (placed.why === 'error' ? 'Stopped on an error' : 'Waits for your answer') : null;
 }
 
@@ -55,4 +57,4 @@ export const useWhen = ({ placed, activeAt }: Listing): string =>
     return at === 0 ? '' : dateFormats().age(Math.max(0, now - at));
   });
 
-export const useAgents = (id: AppSessionId): number => useWhileShown(sessionsStore, (s) => s.digests.get(id)?.childAgents.active ?? 0);
+export const useAgents = (id: AppSessionId): number => useWhileShown(sessionsStore, (s) => agentsOf(s.digests.get(id)));

@@ -27,6 +27,7 @@ import { parseJournalRow } from '@shared/wire/journal';
 import { EXITED_RING } from './budget'; // C12
 import { JournalReader } from './journal';
 import { Normalizer, type NormalizerState } from './normalizer';
+import type { SurfacePush } from './surface';
 
 export const RING_SIZE = 5_000;
 export const BATCH_MS = 16;
@@ -199,6 +200,12 @@ export class SessionStream {
     this.opts.emit('session.catalogChanged', { appSessionId: this.opts.appSessionId, launchId: this.opts.launchId, catalog });
   }
   // C7 end
+
+  // The mod client repair's U2: a push to the surface as its own event, after the events before it.
+  surface({ name, payload }: SurfacePush): void {
+    this.flush();
+    this.opts.emit(name, { appSessionId: this.opts.appSessionId, ...payload } as never);
+  }
 
   brokerItems(items: AttentionItem[]): void {
     this.flush();

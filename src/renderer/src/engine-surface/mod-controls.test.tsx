@@ -44,7 +44,7 @@ it('a control brightens from anywhere in its keyed row without inverting, and ke
   expect(screen.getByRole('button', { name: 'working record' })).toBe(button);
   expect(document.activeElement).toBe(button);
   fireEvent.mouseLeave(screen.getByText('Record ·').closest('[data-surface="box"]')!);
-  expect(button.style.color).toBe('');
+  expect(button.style.color).toBe('var(--fg-muted)');
 });
 
 it('keeps Markdown as a single authored body and resolves the engine’s claude theme colour through tokens', () => {

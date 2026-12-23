@@ -5,7 +5,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { useSessions } from '../stores/sessions';
-import { invalidateSession, resetSurfaceRegistry } from './registry';
+import { OwnPart } from '../ui/own-look';
+import { invalidateSession, resetSurfaceRegistry, restSession } from './registry';
 import { SurfaceRow } from './SurfaceRow';
 
 const ID = 'r3-rows' as AppSessionId;
@@ -23,6 +24,55 @@ const reply = (value: unknown) => act(() => fake.reply('session.ui.render', valu
 function Row({ id = 'a', text = 'native', enabled = true }: { id?: string; text?: string; enabled?: boolean }) {
   return <SurfaceRow appSessionId={ID} component="AssistantMessage" instanceId={id} props={{ ...props, text }} enabled={enabled} client={fake.client}>{(p) => <button>{p.text}</button>}</SurfaceRow>;
 }
+
+// Mod client repair, U3
+describe('a row of a session at rest', () => {
+  const leave = () => act(() => { useSessions.setState({ engine: new Map() }); restSession(ID); });
+  it('keeps the mod’s mark, though it was scrolled away before or after, and draws a row never marked as its own at once', async () => {
+    const view = render(<><Row /><Row id="b" text="second" /></>);
+    await reply(answer({ type: 'Box', children: [native, { type: 'Text', children: ['mark a'] }] }));
+    await reply(answer({ type: 'Box', children: [native, { type: 'Text', children: ['mark b'] }] }));
+    view.rerender(<Row />); // b scrolled away while it ran
+    leave();
+    expect(screen.getByText('mark a')).toBeTruthy();
+    view.rerender(<><Row /><Row id="b" text="second" /><Row id="c" text="third" /></>);
+    expect(screen.getByText('mark b')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'third' }).closest('[inert]')).toBeNull();
+    expect(fake.pending('session.ui.render')).toBe(0);
+  });
+});
+
+describe('a row at rest whose text went on after its last answer', () => {
+  it('shows its text as it is, not as the mod last had it', async () => {
+    const view = render(<Row text="half" />);
+    await reply(answer(native, { rewritten: true, props: { ...props, text: 'half' } }));
+    view.unmount();
+    act(() => { useSessions.setState({ engine: new Map() }); restSession(ID); });
+    render(<Row text="half and the rest" />);
+    expect(screen.getByRole('button', { name: 'half and the rest' })).toBeTruthy();
+  });
+});
+
+describe('a row whose own drawing holds a card of MAWS’s', () => {
+  const Card = ({ card }: { card: boolean }) => (
+    <SurfaceRow appSessionId={ID} component="ToolGroup" instanceId="run" props={{ calls: [], isActive: false, isExpanded: true }} client={fake.client}>
+      {() => <SurfaceRow appSessionId={null} component="ToolUse" instanceId="call" props={{ tool: 'Bash', input: {}, output: null, isErrored: false, isRunning: false } as never}>{() => (card ? <OwnPart>Approve</OwnPart> : <p>a call</p>)}</SurfaceRow>}
+    </SurfaceRow>
+  );
+  const over = { type: 'Box', props: { position: 'absolute', top: 0, backgroundColor: 'claude' }, children: ['over it'] };
+  it('is drawn on by its mod as the question card is, while the card stands there', async () => {
+    const view = render(<Card card={false} />);
+    await reply({ tree: { type: 'Box', children: [native, over] }, props: {}, hooked: true, rewritten: false });
+    const box = () => screen.getByText('over it').closest<HTMLElement>('[data-surface="box"]')!;
+    expect(box().style.position).toBe('absolute');
+    view.rerender(<Card card />);
+    expect(box().style.position).toBe('');
+    expect(box().closest('[data-beside-card]')).toBeTruthy();
+    expect(screen.getByText('Approve').closest('[data-beside-card]')).toBeNull();
+    view.rerender(<Card card={false} />);
+    expect(box().style.position).toBe('absolute');
+  });
+});
 
 describe('SurfaceRow outcomes', () => {
   it('draws native before hook knowledge, while disabled, and when no plugin hooks the component', async () => {
@@ -212,7 +262,7 @@ describe('SurfaceRow outcomes', () => {
     expect(screen.getByText('native control').getAttribute('data-shortcuts')).toBe('off');
   });
 
-  it('a later Client fallback cannot steal the persistent native host from its engine slot', async () => {
+  it('a live drawing beside the engine slot leaves the persistent native host in it', async () => {
     render(<Row />);
     const client = { type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } };
     await reply(answer({ type: 'Box', children: [
@@ -222,10 +272,10 @@ describe('SurfaceRow outcomes', () => {
     expect(screen.getByRole('button', { name: 'native' }).closest('[data-surface="box"]')?.textContent).toBe('engine placementnative');
   });
 
-  it('Client falls back to native, not a feature-unavailable note', async () => {
+  it('a row drawn as a live drawing alone replaces the native one', async () => {
     render(<Row />);
     await reply(answer({ type: 'Client', props: { key: 'board', module: 'board.js' }, client: { plugin: 'probe' } }));
-    expect(screen.getByRole('button', { name: 'native' })).toBeTruthy();
-    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'native' })).toBeNull();
+    expect(document.querySelector('[data-surface="client"]')).toBeTruthy();
   });
 });

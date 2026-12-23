@@ -31,7 +31,7 @@ export async function otherThemeColours(page: Page, { paintedOnly = false }: { p
   return page.evaluate(({ names, paintedOnly }) => {
     const resolve = (theme: string) => {
       const host = document.createElement('div');
-      host.setAttribute('data-theme', theme);
+      host.setAttribute('data-own-look', theme);
       const probe = document.createElement('span');
       host.append(probe);
       document.body.append(host);

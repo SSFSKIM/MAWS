@@ -344,6 +344,9 @@ export const ADDED_COLUMNS: readonly AddedColumn[] = [
   // transcript's facts of the person (`PersonFacts`, JSON), stamped with the size and mtime the same write stores and
   // believed only while they are the row's, as `launch_folder` is: a build from before moves those and never writes this
   { table: 'sessions', column: 'person_facts', definition: 'TEXT' },
+  // The pull requests the session created (docs/doperpowers/specs/2026-12-22-pull-requests-design.md, Binding 7): JSON,
+  // the record's `pullRequests`, only ever added to. A build from before never writes it
+  { table: 'sessions', column: 'pull_requests', definition: 'TEXT' },
 ];
 
 // A table added without moving `user_version` (P5 O8 M7b; the spec's Decision Log, the architect's rulings on M7b Task

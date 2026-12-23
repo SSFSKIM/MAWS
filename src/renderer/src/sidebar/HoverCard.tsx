@@ -34,6 +34,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import { formatAgo } from '@shared/app/date-format';
+import { plainLine } from '@shared/owner/plain-line';
 import { removedWords, useMachineMark, type MachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
 import { useNow } from '../app/use-now';
@@ -48,6 +49,7 @@ import { selectPendingOf, useAttention } from '../stores/attention';
 import { selectSeenAt, useSessions } from '../stores/sessions';
 import { listedTitle, rowBranch, sessionAge } from './derive';
 import { ownerEntries, ownersLabel } from './owners'; // P5 O8 M5
+import { PullLine } from '../pulls/marks';
 import { ReachLine } from './ReachMark'; // P5 O8 M6b
 import { displayTitle } from '../sessions/title';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
@@ -331,6 +333,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
       </WhereLine>
       <Owners appId={appSessionId} />
       <ReachLine address={appSessionId} />
+      <PullLine session={appSessionId} />
       {place &&
         (place.title === null || atRest ? (
           <>
@@ -363,7 +366,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
       )}
       {digest?.lastAssistantLine && (
         <p data-testid="hover-answer" className="m-0 line-clamp-3 break-words">
-          {digest.lastAssistantLine}
+          {plainLine(digest.lastAssistantLine)}
         </p>
       )}
       {waiting === null && <Wants appId={appSessionId} words={digest?.lastAssistantLine ?? null} />}

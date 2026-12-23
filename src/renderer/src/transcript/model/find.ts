@@ -170,7 +170,7 @@ export function findPartsOf(row: Row, lineOf: CallLineOf): FindPart[] {
     // error and a row the view places are MAWS's own lines, not what was said
     case 'time': case 'divider': case 'thinking': case 'plan': case 'question': case 'sheet': case 'request_slot': case 'ask': case 'error': case 'gap':
     case 'boundary': case 'bash': case 'receipt': case 'subagent': case 'delivery': case 'side_thread': case 'agent_list': case 'artifact':
-    case 'browser_action': case 'browser_activity': case 'activity': case 'record_fold':
+    case 'browser_action': case 'browser_activity': case 'activity': case 'record_fold': case 'mod_row':
       return [];
   }
 }

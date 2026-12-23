@@ -20,10 +20,13 @@ import { banner, toast, useNotices } from '../stores/notices';
 import { BannerHost } from '../app/BannerHost';
 import { ToastHost } from '../app/ToastHost';
 import { A, panelOf, resetPanelStores, TestHost } from '../test-support/panel';
-import { connectPluginPanes, resetPaneRosters } from './panes';
+import { connectPluginPanes, PANES_BACK_MS, resetPaneRosters } from './panes';
 import { PANE_COPY } from './copy';
 import { pluginPaneTool } from './PaneTool';
-import { resetSurfaceRegistry } from './registry';
+import { requestCloseTab } from '../keymap/actions-runtime';
+import { connectEngineSurface } from './site';
+import { invalidateSession, isResting, resetSurfaceRegistry, restSession, siteKey } from './registry';
+import { useWaking } from './wake';
 import { usePaneRosters } from './pane-roster';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { remoteRow } from '../../../../test/support/builders';
@@ -247,6 +250,68 @@ describe('plugin panes as panel tabs (R2)', () => {
     expect(fake.invoked('session.ui.close')).toEqual([]);
   });
 
+  it('keeps the pane’s last drawing in its tab at rest, until the person closes the tab', async () => {
+    connect({ 'session.ui.panes': roster([pane('mods-probe-pane', 'Probe pane')]), 'session.ui.render': PANE_ANSWER });
+    render(<TestHost />);
+    attach();
+    const drawn = 'MODS_PROBE_PANE picked=one focused=false placement=dock';
+    await screen.findByText(drawn);
+    act(() => {
+      restSession(A); // as App's connection to the surface does when the engine goes
+      useSessions.getState().applyStatus({ appSessionId: A, status: status(A, { process: 'exited' }) }, TEST_MACHINE);
+    });
+    expect(screen.getByText(drawn)).toBeTruthy();
+    expect(screen.queryByText(PANE_COPY.resting)).toBeNull();
+    const address = { appSessionId: A, component: 'Pane', instanceId: 'mods-probe-pane' } as const;
+    expect(isResting(address)).toBe(true);
+    await act(() => requestCloseTab(paneTabs()[0]!.id));
+    expect(paneTabs()).toEqual([]);
+    expect(isResting(address)).toBe(false);
+  });
+
+  it('keeps the drawing when the stopping engine calls it stale and can no longer be asked', async () => {
+    connect({ 'session.ui.panes': roster([pane('mods-probe-pane', 'Probe pane')]) });
+    const off = connectEngineSurface(fake.client);
+    render(<TestHost />);
+    attach();
+    const drawn = 'MODS_PROBE_PANE picked=one focused=false placement=dock';
+    await waitFor(() => expect(fake.pending('session.ui.render')).toBe(1));
+    await act(() => fake.reply('session.ui.render', PANE_ANSWER));
+    expect(await screen.findByText(drawn)).toBeTruthy();
+    act(() => invalidateSession(A, [{ component: 'Pane', instanceId: 'mods-probe-pane' }]));
+    while (fake.pending('session.ui.render') > 0) await act(() => fake.fail('session.ui.render', 'the engine closed its input'));
+    expect(screen.getByText(drawn)).toBeTruthy();
+    act(() => useSessions.getState().applyStatus({ appSessionId: A, status: status(A, { process: 'exited' }) }, TEST_MACHINE));
+    expect(screen.getByText(drawn)).toBeTruthy();
+    off();
+  });
+
+  it('keeps the field a person types in, its words and the keyboard, as the engine goes and comes back', async () => {
+    let handle = 0;
+    const field = () => {
+      handle += 1;
+      return { tree: { type: 'Input', props: { key: 'name', label: 'Name', value: '' }, press: { plugin: 'mods-probe', handle } }, props: {}, rewritten: false, hooked: true };
+    };
+    connect({ 'session.ui.panes': roster([pane('mods-probe-pane', 'Probe pane')]), 'session.ui.render': field, 'session.ui.input': { handled: true, element: 'input', value: null } });
+    render(<TestHost />);
+    attach();
+    const input = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Name' });
+    await userEvent.type(input, 'ab');
+    act(() => {
+      restSession(A);
+      useSessions.getState().applyStatus({ appSessionId: A, status: status(A, { process: 'exited' }) }, TEST_MACHINE);
+    });
+    const same = () => [screen.getByRole('textbox', { name: 'Name' }) === input, document.activeElement === input, input.value];
+    expect(same()).toEqual([true, true, 'ab']);
+    await userEvent.type(input, 'c');
+    act(() => useSessions.getState().applyStatus({ appSessionId: A, status: status(A, { process: 'initializing' }) }, TEST_MACHINE));
+    push(fake, roster([pane('mods-probe-pane', 'Probe pane')]), 9);
+    attach();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(same()).toEqual([true, true, 'abc']);
+    expect(fake.invoked('session.ui.paneFocus').at(-1)).toEqual({ appSessionId: A, id: 'mods-probe-pane' }); // no focus event says so again
+  });
+
   it.each(['exiting', 'exited'] as const)('clears a roster received during initialization when the session becomes %s', async (process) => {
     connect({ 'session.ui.render': PANE_ANSWER });
     render(<TestHost />);
@@ -461,7 +526,7 @@ describe('a pane’s tab while its session rests', () => {
     stop();
     held = roster([pane('two', 'Two')]);
     attach();
-    await waitFor(() => expect(mainIds()).not.toContain(one));
+    await waitFor(() => expect(mainIds()).not.toContain(one), { timeout: PANES_BACK_MS + 2_000 });
     expect(paneTabs().map((tab) => tab.id)).toEqual([two]);
     push(fake, roster([pane('two', 'Two'), pane('one', 'One')], 'two'), 7);
     await waitFor(() => expect(mainIds()).toHaveLength(2));
@@ -469,6 +534,40 @@ describe('a pane’s tab while its session rests', () => {
     expect(usePanelHost.getState().names[back!]).toMatchObject({ title: 'One' });
     expect(useLayout.getState().main.panes[0].activeTabId).toBe(back);
   });
+
+  it('waits where it is while an engine just awake still opens its panes', async () => {
+    const [one, two] = await inBothPlaces();
+    stop();
+    held = roster([], null);
+    attach();
+    await quiet();
+    expect([mainIds()[0], paneTabs().map((tab) => tab.id)]).toEqual([one, [two]]);
+    push(fake, roster([pane('two', 'Two'), pane('one', 'One')], 'two'), 7);
+    await quiet();
+    expect([mainIds()[0], paneTabs().map((tab) => tab.id)], 'the same tabs').toEqual([one, [two]]);
+    expect(useLayout.getState().main.panes[0].activeTabId).toBe(one);
+  });
+
+  it('keeps in front the pane pressed at rest, whatever the starting mods show; one opened later comes to the front', async () => {
+    held = roster([pane('two', 'Two'), pane('one', 'One')], 'one');
+    connect({ 'session.ui.panes': () => held, 'session.ui.render': PANE_ANSWER, 'session.acquire': { status: 'ready' } });
+    render(<TestHost />);
+    attach();
+    await waitFor(() => expect(tabs()).toEqual([['Two', false], ['One', true]]));
+    stop();
+    act(() => useWaking.setState(new Set([siteKey({ appSessionId: A, component: 'Pane', instanceId: 'one' })]), true)); // pressed
+    start();
+    push(fake, roster([], null), 5);
+    held = roster([pane('two', 'Two')], 'two');
+    push(fake, held, 6);
+    attach();
+    await act(() => new Promise((resolve) => setTimeout(resolve, PANES_BACK_MS + 200)));
+    expect(tabs()).toEqual([['Two', false], ['One', true]]);
+    act(() => useWaking.setState(new Set(), true)); // given up: its mod did not open it again
+    await waitFor(() => expect(tabs()).toEqual([['Two', true]]));
+    push(fake, roster([pane('two', 'Two'), pane('one', 'One')], 'one'), 7);
+    await waitFor(() => expect(tabs().find(([title]) => title === 'One')).toEqual(['One', true]));
+  }, 15_000);
 
   it('closes at the person’s word, asking no engine', async () => {
     const [one, two] = await inBothPlaces();

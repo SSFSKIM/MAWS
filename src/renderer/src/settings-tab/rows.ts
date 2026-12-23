@@ -34,6 +34,8 @@ const GATEWAY_WORDS = ['relay', 'account', 'direct'] as const;
 
 export const SETTINGS_ROWS: readonly SettingsRow[] = [
   { id: 'appearance.theme', section: 'appearance', label: APPEARANCE.theme, states: NO_NOTE, keywords: ['dark', 'light'] },
+  { id: 'appearance.looks', section: 'appearance', label: APPEARANCE.looks, states: APPEARANCE.looksNotes, keywords: ['mod', 'plugin', 'undo', 'backdrop'] },
+  { id: 'appearance.lookSound', section: 'appearance', label: APPEARANCE.lookSound, states: APPEARANCE.lookSoundNotes, keywords: ['ambience', 'volume', 'mute'] },
   { id: 'appearance.transcriptWidth', section: 'appearance', label: APPEARANCE.transcriptWidth, states: APPEARANCE.transcriptWidthNotes },
   { id: 'appearance.monoFont', section: 'appearance', label: APPEARANCE.monoFont, states: APPEARANCE.monoFontNotes },
 

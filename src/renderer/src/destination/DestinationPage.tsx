@@ -17,6 +17,7 @@ import { CustomizeView } from '../customize/CustomizeView';
 import { focusPaneElement, paneDomId } from '../main/pane-dom';
 import { leavePage } from '../projects/open';
 import { ProjectsView } from '../projects/ProjectsView';
+import { PullsPage } from '../pulls/PullsPage';
 import { TaskBoardPage } from '../task-board-app/TaskBoardPage'; // the Task Board's B3 M2
 import { useLayout } from '../stores/layout';
 import { currentSet } from '../stores/layout-model';
@@ -113,6 +114,8 @@ function PageBody({ destination }: { destination: Destination }) {
       return <CustomizeView view={destination.view} show={destination.show} />;
     case 'projects':
       return <ProjectsView project={destination.project} />;
+    case 'pulls':
+      return <PullsPage />;
     case 'library':
       // eslint-disable-next-line react-hooks/static-components -- registered once at composition, not created in render
       return <Library />;

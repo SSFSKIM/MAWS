@@ -225,7 +225,8 @@ export function mapSystemFrame(frame: SystemFrame, tasks: TaskRegistry): SystemM
     }
     case 'ui_invalidate': { // R1: carried for R2's surface, which re-asks the trees it drew
       const f = frame as SystemUiInvalidateFrame;
-      return one({ kind: 'plugin.invalidate', event: f.event ?? null });
+      const instances = f.instances?.filter(({ surface }) => surface === 'desktop').map(({ component, instance_id }) => ({ component, instanceId: instance_id }));
+      return one({ kind: 'plugin.invalidate', event: f.event ?? null, ...(instances && { instances }) });
     }
     case 'ui_panes': { // R2: the roster changed
       return one({ kind: 'plugin.panes', ...rosterOf(frame as SystemUiPanesFrame) });
@@ -255,7 +256,10 @@ export function mapSystemFrame(frame: SystemFrame, tasks: TaskRegistry): SystemM
     // P5 E337 (findings-p5-e337-engine.txt)
     case 'session_writes_lost': // the run's last word, after its result: nothing else tells the person the disk lost the writes
       return one({ kind: 'notice.posted', level: 'warning', text: writesLostText(frame as SystemSessionWritesLostFrame), key: 'session_writes_lost' });
-    case 'ui_placed': // journaled, no event: no surface draws a mod's placed rows (`$.ui.place`)
+    // journaled, no graph event: each reaches a surface as an event of its own (`SurfacePush`, surface.ts)
+    case 'ui_placed':
+    case 'ui_notify':
+    case 'ui_notify_cancel':
       return none;
     // Journaled, no event, no consumer in P0 (the process table reads status and peer holds from the frames themselves).
     case 'status':

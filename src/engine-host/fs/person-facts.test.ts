@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PersonFacts } from '@shared/triage/facts';
 import { HEAD_TAIL_BYTES } from './summarize';
 import { PersonFactsReader } from './person-facts';
+import { pullTell } from '@shared/engine/pull-tell';
 
 // Rows in the shapes the engine writes them, as the recorded transcripts have them (test/fixtures/transcripts,
 // spikes/protocol-probe/fixtures/uxwave). The recorded files themselves are read at the end.
@@ -82,6 +83,13 @@ describe('who a turn addresses', () => {
 
   it('counts no end while a tool is still to run', async () => {
     expect((await read([typed('Fix the build'), calls('Bash', { command: 'make' }, 't1'), result('t1')])).addressed).toBeNull();
+  });
+
+  it('takes what MAWS tells it of a pull request for nobody’s prompt, as a turn’s opener and as a steer', async () => {
+    const tell = pullTell('o/r#7', 'https://github.com/o/r/pull/7', 'its checks finished and all passed');
+    const rows = [typed('Deploy'), said('Asked.'), typed(tell), said('Noted.')];
+    expect(await read(rows)).toMatchObject({ promptAt: rows[0]!.timestamp, addressed: { at: rows[1]!.timestamp } });
+    expect((await read([peer('Go'), calls('Bash', { command: 'make' }, 't1'), result('t1'), steer(tell), said('Done.')])).promptAt).toBeNull();
   });
 
   it.each([['a peer', peer], ['a teammate with no origin', teammate]])('says nothing of a turn %s opened that ended without a message', async (_, opens) => {

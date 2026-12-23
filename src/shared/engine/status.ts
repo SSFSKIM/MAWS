@@ -3,6 +3,7 @@
 // `toSessionRecordPatch`, what C4's index applies from a status. Strict: an app shape.
 import * as z from 'zod';
 import { AUTO_MODE_REFUSAL_CODES, ExitCauseSchema, PermissionModeSchema } from '../graph/enums';
+import { CreatedPullSchema } from '../graph/pull-request';
 import { AppSessionIdSchema, EventIdSchema, MessageUuidSchema, SessionIdSchema, TaskIdSchema } from '../graph/ids';
 import type { SessionRecord } from '../graph/session';
 import { EffortSchema } from './launch-spec';
@@ -57,7 +58,9 @@ export const EngineSessionStatusSchema = z.strictObject({
   // P2-A end
   // The UX wave's U8b (M5): `parentTaskId` is the subagent that started the task, as the engine's listing names it; absent
   // for the main loop's, and from a host before wire minor 40
-  backgroundTasks: z.array(z.strictObject({ taskId: TaskIdSchema, taskType: z.string(), description: z.string(), ambient: z.boolean(), parentTaskId: TaskIdSchema.optional() })),
+  // `waiting`: an agent whose turn is over while work it started goes on, which the engine starts again when that ends
+  // (src/engine-host/waiting-agents.ts); never on a task that runs, and from no host before wire minor 95
+  backgroundTasks: z.array(z.strictObject({ taskId: TaskIdSchema, taskType: z.string(), description: z.string(), ambient: z.boolean(), parentTaskId: TaskIdSchema.optional(), waiting: z.literal(true).optional() })),
   grants: z.array(z.string()), // the snapshot's rule strings
   mcpServers: z.array(z.strictObject({ name: z.string(), status: z.string(), source: z.string().nullable() })),
   heldPeerMessages: z.array(z.strictObject({ messageUuid: z.string().nullable(), from: z.string(), fromName: z.string().nullable(), lane: z.string(), heldAt: z.string(), expiresAt: z.string() })),
@@ -80,7 +83,9 @@ export const EngineSessionStatusSchema = z.strictObject({
   // R2 (additive X6): present while MAWS is attached to the engine as the remote surface "desktop" (`ui_attach`
   // answered, until `ui_detach` or the exit), naming the client it attached as; absent otherwise, and on an engine
   // without `ui_surface_v1`. The renderer asks the render sites only while it is present.
-  uiSurface: z.strictObject({ clientId: z.string() }).optional(),
+  // The mod client repair's U2, both absent from an earlier host: `places`, the components `session.ui.renderSite` asks
+  // there; `textWithheld`, that it keeps none of the text a person types into a mod's field or the message box, or selects.
+  uiSurface: z.strictObject({ clientId: z.string(), places: z.array(z.string()).optional(), textWithheld: z.literal(true).optional() }).optional(),
   // P5 O2 M2 start (additive X6): the background work the process holds beyond `backgroundTasks`, as the engine host reads
   // it (src/engine-host/work-state.ts): the session's crons as its last Stop listed them with its durable ones (the
   // project's scheduled-tasks file, P5 Decision Log 46), and why its work cannot be read
@@ -109,6 +114,9 @@ export const EngineSessionStatusSchema = z.strictObject({
   // (unverified), the verb, and when. It moves no ref the git watcher sees, so the PR row re-asks gh when `at` moves
   // rather than at its next poll. Absent before the first, and from an older host.
   published: z.strictObject({ url: z.string(), action: z.string().nullable(), at: z.string() }).optional(),
+  // Every pull request this process's session created, oldest first: `published` keeps only the latest change, of any
+  // verb. The index keeps them for good (the record's `pullRequests`). Absent before the first, and from an older host.
+  created: z.array(CreatedPullSchema).min(1).optional(),
   // O16 M5 (additive): the idle and budget releases' reap (src/engine-host/holder/reap.ts) and the gate's observer of this
   // process (holder/gate.ts): `absent` while none was ever seen on it, `unhealthy` once one was seen and went silent or
   // away. Absent from an older host.

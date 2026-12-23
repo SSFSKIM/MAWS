@@ -20,6 +20,7 @@ import type { ClientPort, PickAnswer } from '@shared/client/port';
 import { OUTSIDE_ACTS } from '@shared/files/outside';
 import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
+import { commands as pulls } from '@shared/ipc/names/pulls';
 import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
 import type { OpenFileOutput } from '@shared/ipc/schema/layout';
 import { atAppOrigin } from '../ipc/app-origin';
@@ -39,7 +40,7 @@ export function isAppPage(client: ClientRef, appUrl: string): boolean {
  * U6b-4a's Open in, U11's skill file, and (UX wave U6b-4c, R1) the follow of a link, which writes an admission a save may
  * use. The follow is not among `OUTSIDE_ACTS`, the list offered to another machine under a claim: no machine is offered it.
  */
-export const APP_PAGE_ONLY: readonly CommandName[] = [...OUTSIDE_ACTS, 'layout.openFile', 'layout.openIn' /* UX wave U6b-4a: Open in */, 'customization.skillFile' /* UX wave U11: a skill's Open in */, 'files.follow' /* UX wave U6b-4c */];
+export const APP_PAGE_ONLY: readonly CommandName[] = [...OUTSIDE_ACTS, 'layout.openFile', 'layout.openIn' /* UX wave U6b-4a: Open in */, 'customization.skillFile' /* UX wave U11: a skill's Open in */, 'files.follow' /* UX wave U6b-4c */, ...pulls /* pull requests, reading included */];
 
 export const appPageOnly =
   (appUrl: string): CommandGuard =>

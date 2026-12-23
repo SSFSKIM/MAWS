@@ -137,8 +137,8 @@ const ACT_OF: Partial<Record<ControlKey, { control: string; target?: string }>> 
 };
 type BridgeEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'; // the bridge's efforts (`model` op)
 // The widgets a lane A read or op backs in O9 (M5): the model selector's three names, compact, MCP and the side question;
-// and MAWS's own two acts on where a session is listed, which ask nothing of the terminal.
-const BACKED_WIDGETS = new Set(['model', 'effort', 'fast', 'compact', 'mcp', 'btw', 'complete', 'snooze']);
+// and MAWS's own three acts on where a session is listed, which ask nothing of the terminal.
+const BACKED_WIDGETS = new Set(['model', 'effort', 'fast', 'compact', 'mcp', 'btw', 'complete', 'snooze', 'archive']);
 const OP_OF: Partial<Record<ControlKey, string>> = { send: 'deliver', interrupt: 'interrupt', command: 'command', 'stop-task': 'stop' };
 const CONTROLLED = new Set<ControlKey>(['decide', 'decide.scope', 'decide.interrupt', 'decide.addDirectory', 'model', 'btw', 'compact', 'mcp.enable', 'mcp.disable', 'mcp.reconnect', 'stop-agent', 'tell', 'media', 'forget', 'rewind-files', 'elicitation.answer']);
 // A gap MAWS words itself, whatever the bridge says (Q2).

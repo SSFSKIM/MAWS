@@ -33,6 +33,7 @@ import { holdCover } from '../tools/browser/covering';
 import { ShownProvider } from './shown'; // perf-under-load M7
 import { useDragAccepted } from '../shell/transfer';
 import { SideDropEdge } from '../shell/SideDropEdge';
+import { PullMarks } from '../pulls/marks';
 import { TabBodies } from '../shell/tab-bodies';
 
 export const SIDEBAR_REGION_ID = 'region-sidebar';
@@ -67,7 +68,7 @@ export function Shell() {
         {geometry.sidebarAside && overlay && <button aria-label="Close sidebar overlay" onClick={() => useShellView.setState({ sidebarOverlay: false })} className="absolute inset-0 top-(--toolbar-h) z-30 bg-scrim" />}
         <SidebarRegion />
         <section id={MAIN_REGION_ID} data-region="main" aria-label="Main" inert={!page && (geometry.mainHidden || geometry.sheet)} className="relative col-start-2 row-start-3 flex min-h-0 min-w-0 flex-col overflow-hidden">
-          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={placed && !yieldCards && room >= CARD_COLUMN_ROOM ? { paddingRight: 304 } : undefined}>
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" style={placed && !yieldCards && room >= CARD_COLUMN_ROOM ? { paddingRight: 296 /* the card column's own width: a mod's backdrop runs to its edge */ } : undefined}>
             <div data-behind-page inert={page} className={`relative flex min-h-0 min-w-0 flex-1 flex-col ${page ? 'invisible' : ''}`}>
               {/* perf-under-load M7 (board 951): main is on screen as mainAreaOnScreen says: no page over it, and the side
                   column neither maximized nor floating over it (zero-width) nor a sheet over it. The panel's floating card
@@ -109,6 +110,7 @@ function SidebarRegion() {
       onKeyDown={(event) => { if (floating && event.key === 'Escape') { event.stopPropagation(); useShellView.setState({ sidebarOverlay: false }); } }}
       className={`${floating ? 'absolute inset-y-0 top-(--toolbar-h) left-0 z-40 shadow-float' : 'relative col-start-1 row-start-3'} flex min-h-0 min-w-0 bg-rail ${hidden ? 'overflow-hidden' : 'border-r border-border'}`} style={floating ? { width } : undefined}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"><Sidebar /></div>
+      <ShownProvider shown={!hidden}><PullMarks /></ShownProvider>
       {!hidden && !floating && <Resizer label="Resize sidebar" controls={SIDEBAR_REGION_ID} value={width} min={SIDEBAR_BOUNDS.min} max={SIDEBAR_BOUNDS.max} defaultValue={240} collapseThreshold={COLLAPSE_THRESHOLD_PX} restoreValue={persisted}
         onChange={(next) => setSidebar({ width: next })} onCollapse={(restore) => setSidebar({ collapsed: true, width: restore })} className="absolute inset-y-0 -right-0.75" />}
     </section>

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import type { AppSessionId, SessionId, TaskId } from '@shared/graph/ids';
 import type { SessionEvent } from '@shared/graph/events';
 import { parseJournalRow } from '@shared/wire/journal'; // P4-R7
 import { parseTranscriptRecord } from '@shared/wire/transcript';
@@ -464,6 +464,29 @@ describe('a budget exit reads idle with the released mark', () => {
   });
 });
 // C12 end
+
+// What goes on after a turn: a digest with it reads as running wherever the session is listed
+describe('work in the background', () => {
+  const task = (taskId: string, more = {}) => ({ taskId: taskId as TaskId, taskType: 'local_agent', description: 'Check the build', ambient: false, ...more });
+
+  it('follows the process’s task list, the agents that wait counted, and ends with it', () => {
+    const idle = applyStatusToDigest(emptyDigest(APP), status(APP, { process: 'ready', engineState: 'idle' }));
+    expect(idle.background).toBeUndefined();
+    const waits = applyStatusToDigest(idle, { ...status(APP, { process: 'ready', engineState: 'idle' }), backgroundTasks: [task('b1', { taskType: 'local_bash', parentTaskId: 'a1' }), task('a1', { waiting: true })] });
+    expect(waits).toMatchObject({ phase: 'idle', background: { waiting: 1 } });
+    expect(applyStatusToDigest(waits, { ...status(APP, { process: 'ready', engineState: 'idle' }), backgroundTasks: [task('m1', { ambient: true })] })).not.toHaveProperty('background');
+    expect(foldDigest(waits, ev('process.exited', { reason: 'stop' }))).not.toHaveProperty('background');
+    expect(applyStatusToDigest(waits, { ...status(APP, { process: 'exited', exit: { reason: 'stop' } }), backgroundTasks: [task('a1')] })).not.toHaveProperty('background');
+  });
+
+  it('of a session a terminal runs, follows the engine’s record of the process once the main turn is over', () => {
+    const over = { running: false, pending: 0, tool: null };
+    const held = (state: 'busy' | 'shell' | 'idle' | 'unknown') => ({ state, since: null, what: null });
+    for (const state of ['busy', 'shell'] as const) expect(bridgedDigest(over, held(state))).toEqual({ phase: 'idle', activity: null, pendingRequests: 0, background: { waiting: 0 } });
+    for (const state of ['idle', 'unknown'] as const) expect(bridgedDigest(over, held(state))).not.toHaveProperty('background');
+    expect(bridgedDigest({ ...over, running: true }, held('busy'))).not.toHaveProperty('background');
+  });
+});
 
 // P5 O9 M6: a session a terminal holds whose bridge MAWS drives reads its live phase from the bridge
 describe('a bridged foreign session’s phase', () => {

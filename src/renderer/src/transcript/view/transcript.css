@@ -15,6 +15,15 @@
 /* The scroller is the query container a wide block measures the pane by */
 [data-transcript-scroller] { container-type: inline-size; }
 .transcript-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Mod client repair, U4: where a mod's own drawing is what stands at a row's top or foot (engine-surface/edges.ts), the
+   row gives it the room MAWS's own drawing of that kind has there, so it keeps the rhythm of the rows around it; an
+   answer's actions, which stand 12 px up in the answer's bottom padding, then stand under the mod's last line. */
+.transcript-row { --mod-head: 4px; --mod-foot: 8px; }
+.transcript-row:is([data-kind="user"], [data-kind="local_command"]) { --mod-head: 0px; --mod-foot: 16px; }
+.transcript-row:is([data-kind="assistant_text"], [data-kind="to_human"]) { --mod-head: 10px; --mod-foot: 16px; }
+.transcript-row:is([data-kind="divider"], [data-kind="question"], [data-kind="mod_row"]) { --mod-foot: 16px; }
+.transcript-row > [data-mod-head]::before { content: ''; display: block; height: var(--mod-head); }
+.transcript-row > [data-mod-foot]::after { content: ''; display: block; height: var(--mod-foot); }
 
 .transcript-disclosure {
   display: inline-flex;

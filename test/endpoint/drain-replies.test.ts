@@ -15,6 +15,7 @@ const EXCLUDED: Record<string, string> = {
   'session.pendingRequest': 'a read of what a session asks, which settles nothing',
   'session.answer': 'a human’s answer to a permission or elicitation; the drain does not wait for it, and the successor’s fold raises the request again',
   'session.ui.answer': 'an answer to the engine’s own UI request; the drain does not wait for it, and the successor raises it again',
+  'session.ui.reply': 'as `session.ui.answer`: a selection or a view the engine asked for', // the mod client repair's U2
   'maws.ask.answer': 'the drain waits for every tool call but `ask` (session-maws.ts): the successor holds the ask and takes its answer',
 };
 
