@@ -216,14 +216,10 @@ describe('the stack laid out', { timeout: SUITE_TIMEOUT }, () => {
 
   it('draws only the bodies within two viewports of the scroll position, at the top, in the middle and at the last file', async () => {
     const files = Array.from({ length: 40 }, (_, i) => made(i, 1, 6));
-    prepared.diffs = 0;
     await mount(files);
     const atTop = drawnBodies().length;
     expect(atTop).toBeGreaterThan(0);
     expect(atTop).toBeLessThan(20);
-    // The branch panel's ninth finding: a section that draws no diff prepares none. Each body the band drew on its way to
-    // rest prepares its own once (some drawn under an estimate, before their measure moved the band).
-    expect(prepared.diffs).toBeLessThanOrEqual(2 * atTop);
     expectBand();
     const first = sectionOf(files[0].path);
     const measured = page.height(first.querySelector('[data-review-body]')!);
@@ -267,6 +263,25 @@ describe('the stack laid out', { timeout: SUITE_TIMEOUT }, () => {
     expect(read.length).toBeLessThan(50);
     expect(read).toContain(files[0].path);
     expect(read).not.toContain(files[60].path);
+  });
+
+  // The branch panel's ninth finding: a section that draws no diff prepares none. Counts of
+  // preparations, over two hundred files.
+  it('prepares the diff data of the bodies it draws and of no other file: of two hundred, those near the scroll position', async () => {
+    const files = Array.from({ length: 200 }, (_, i) => made(i, 1, 6));
+    prepared.diffs = 0;
+    await mount(files);
+    // The bodies the band drew on its way to rest, each once: those drawn under an estimate before their measure moved
+    // the band, and those it draws at rest; at most twice the latter, and nothing like the scope's 200.
+    const drawn = drawnBodies().length;
+    expect(drawn).toBeGreaterThan(0);
+    expect(prepared.diffs).toBeGreaterThanOrEqual(drawn);
+    expect(prepared.diffs).toBeLessThanOrEqual(2 * drawn);
+    prepared.diffs = 0;
+    page.scrollTo(Math.round(scroller().scrollHeight / 2));
+    await page.settle();
+    expect(prepared.diffs).toBeGreaterThan(0); // the bodies that came into the band
+    expect(prepared.diffs).toBeLessThanOrEqual(2 * drawnBodies().length);
   });
 
   // The branch's task review: each mounted stack makes its own sections, from its own folds, marks and hold, so another

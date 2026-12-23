@@ -20,6 +20,7 @@ import { resetShellStores } from '../test-support/shell-stores';
 import { SETTLED_MS } from '../lane-a/race';
 import { followSessionsLeaving, followSettlements, followSettling } from './receipts';
 import { fixtureRequest, itemFor, permission } from './test-requests';
+import './RequestCard'; // connects the answer port the store delivers through
 
 const HERE = at('eng-here' as AppSessionId);
 const THERE = addressOf(OTHER_MACHINE, 'eng-here' as AppSessionId); // one engine session on two machines

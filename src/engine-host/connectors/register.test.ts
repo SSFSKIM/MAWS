@@ -38,7 +38,7 @@ function scriptedClient(): ControlClient {
     write: (frame) => {
       if (frame.type === 'control_request') {
         const { subtype } = frame.request as { subtype: string };
-        const response = subtype === 'mcp_status' ? { mcpServers: SERVERS } : null;
+        const response = subtype === 'mcp_status' ? { mcpServers: SERVERS } : subtype === 'mcp_call' ? { content: 'rows 107' } : null; // mcp_call: the compatibility probe's
         if (response) queueMicrotask(() => client.observe({ type: 'control_response', response: { subtype: 'success', request_id: frame.request_id, response } } as never));
       }
       return Promise.resolve();
