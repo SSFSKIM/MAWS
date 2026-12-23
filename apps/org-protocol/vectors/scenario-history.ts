@@ -39,7 +39,7 @@ const SESSION = '0c5f3c86-5d2e-4b8f-9a61-3e2a1b0c9d8e';
 const SESSION_2 = '7a1b2c3d-4e5f-4061-8a9b-0c1d2e3f4a5b';
 
 /** The case names, each of which a case below must carry (`add`'s type). */
-type HistoryCase =
+type HistoryCaseName =
   | 'a machine attests its own writer'
   | 'an event changed after the attestation'
   | 'an event dropped inside the attested prefix'
@@ -137,7 +137,7 @@ export async function buildHistoryScenario(k: Keys): Promise<HistoryVectors> {
   };
 
   const cases: HistoryCase[] = [];
-  const add = (name: HistoryCase, r: Signed<HistoryAttestation>, events: string, expect: HistoryVerdict, more: { head?: string; certificates?: string; at?: { project: string; writer: string } } = {}) =>
+  const add = (name: HistoryCaseName, r: Signed<HistoryAttestation>, events: string, expect: HistoryVerdict, more: { head?: string; certificates?: string; at?: { project: string; writer: string } } = {}) =>
     cases.push({ name, record: r, events, head: more.head ?? 'head', certificates: more.certificates ?? 'both VMs', at: more.at ?? { project: r.body.project, writer: r.body.writer }, now: NOW, expect });
   const byMini: HistoryVerdict = { ok: true, by: { ref: REF_MINI, name: 'mini' } };
 
