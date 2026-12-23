@@ -77,16 +77,20 @@ export const STORE_REFUSALS = {
 } as const;
 export type StoreRefused = { error: keyof typeof STORE_REFUSALS; message?: string };
 
-/** How many records of private sessions wait for one set of owners, with the ids of their notices and no line: a
- * member is told of no record that is not theirs, and of a private one only that it is there. */
+/** How many records of private sessions waited for one set of owners, as a machine of before sent them in the records'
+ * place. No machine makes one now (a private session's records are sent to its owners like any other's), and the hub
+ * takes one from a machine of before and shows it to no one. */
 export type StorePrivate = { owners: MemberId[]; count: number; notices: string[] };
-/** How many things of a kind wait on one set of owners now, sent and private alike. `count` is 1 or more: a set with
+/** How many things of a kind wait on one set of owners now. `count` is 1 or more: a set with
  * nothing waiting is not listed. */
 export type StoreWaits = { owners: MemberId[]; count: number };
 /**
  * A kind as it stands on the machine, on every list: whether it is on there, whether the machine is read-only, the
- * version of the kind's published set its door takes (null where the kind has none), and the private counts. A kind
- * that is off sends an empty list with `on: false`.
+ * version of the kind's published set its door takes (null where the kind has none). A kind that is off sends an empty
+ * list with `on: false`.
+ *
+ * `private` is always `[]` from a machine of now. The member stays because every hub deployed so far refuses a status
+ * without it, and its guard still takes a count, since refusing one would refuse a machine of before its whole list.
  *
  * `waits` (H5): absent, the machine does not say, and the hub cannot tell what waits there; else at most
  * `STORE_WAITS_MAX` entries, no owner set twice, `[]` where nothing waits. A machine sends it only to a hub whose

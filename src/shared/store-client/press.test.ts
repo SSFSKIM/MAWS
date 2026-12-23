@@ -6,13 +6,12 @@
 // stand-in that the clock and the failures are scripted against; the real hub's answers are test/session.test.ts's.
 import { describe, expect, it } from 'vitest';
 import { generateSigningKey, STORE_CLOCK_MS, type CertifiedKey, type StorePressView } from 'org-protocol';
-import type { FleetSession } from '../session/sign-in';
 import { StoreRefused, StoreUnreachable, type StoreClient } from './client';
-import { PressUnknown, pressing, RESEND_MS } from './press';
+import { PressUnknown, pressing, RESEND_MS, type PressSession } from './press';
 
 const MACHINE = 'm-0123456789abcdef';
 const certified = { certificate: { v: 1, org: 'org-fleet', member: '0a1b2c3d4e5f60718293a4b5c6d7e8f9', key: 'k', from: '', until: '' }, assertion: {} } as unknown as CertifiedKey;
-const session = async (): Promise<FleetSession> => ({ member: certified.certificate.member, device: 'phone', until: '', key: await generateSigningKey(false), certified });
+const session = async (): Promise<PressSession> => ({ member: certified.certificate.member, device: 'phone', key: await generateSigningKey(false), certified });
 const act = { machine: MACHINE, kind: 'task', record: 't-1', bound: null, lines: [{ key: 'line-0001', act: 'done' }], bytes: [] };
 
 /** A clock the waits move, and a client whose `press` fails as `posting` says and whose `fate` answers `fate`. */

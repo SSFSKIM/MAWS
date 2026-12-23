@@ -30,8 +30,8 @@ export const HostEntrySchema = z.strictObject({
 export type HostEntry = z.infer<typeof HostEntrySchema>;
 // The question sheet's C5 (F25, §Z): a sheet question's entry and its outcome's, whichever lane tells it first and
 // whoever holds the session (lane B from the live call and the record, lane A from sminos's `sheet:<session>:<id>`):
-// `<project>/sheet/<engine session>/<id>` and `…/answered`, each part URI-encoded as lane B's anchors are, so the
-// journal's unique `src` keeps the first arrival of each.
+// `<project>/sheet/<engine session>/<id>` and `…/answered`, the engine session the record's storage session (C8), each
+// part URI-encoded as lane B's anchors are, so the journal's unique `src` keeps the first arrival of each.
 export const sheetSrc = (project: string, engineSessionId: string, id: string, kind: 'question' | 'answered'): string =>
   [project, 'sheet', engineSessionId, id, ...(kind === 'answered' ? ['answered'] : [])].map(encodeURIComponent).join('/');
 

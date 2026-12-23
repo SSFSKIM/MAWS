@@ -367,6 +367,21 @@ export function servingReads(lines: readonly ReleaseLine[], session: string, fro
   return { serving: inSpan.filter(serves), other: inSpan.filter((r) => !serves(r)) };
 }
 
+/** `session`'s complete eventsSnapshot reads for `page` that began at or after `since`, oldest first. */
+export function completeReadsSince(lines: readonly ReleaseLine[], session: string, since: number, page: ReadEntry['page']): ReadEntry[] {
+  return hostEntries(lines, 'reads').map(({ entry }) => entry).filter((r) => r.session === session && r.read === 'eventsSnapshot' && r.page === page && r.outcome === 'complete' && r.at >= since);
+}
+
+/**
+ * The offsets a list goes through to reach its top by a real scroll: `room` is how far it can scroll, `view` its height.
+ * One already at its top goes away first (a view's height, or half of a shorter room, so never its end), since setting
+ * the offset it has fires no scroll event. Null when it has no room to go away and back.
+ */
+export function movesToTop(at: { top: number; room: number; view: number }): number[] | null {
+  if (at.room < 2) return null;
+  return at.top > 0 ? [0] : [Math.min(at.view, Math.floor(at.room / 2)), 0];
+}
+
 /**
  * The session's newest-window reads outside a seam that began before `before`: `eventsSnapshot`'s first pages, which the
  * engine host serves a session with no live process (its tab opened while it was disk-only, as a launch is built). One

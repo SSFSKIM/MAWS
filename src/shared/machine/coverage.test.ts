@@ -147,6 +147,7 @@ const MACHINES_SEEN = 'a machine ref (the machine itself, not an address under o
 // Board ticket 934 (Add machine over SSH, Interfaces 6): a run's failure values, §12's placeholders by name
 const SSH_FAILURE_VALUES = "a failure's placeholder name (§12's {name}, {host}, {org}, …) → its text; no id";
 const REVIEWED_STRING_RECORDS: Readonly<Record<string, string>> = {
+  'commands.org.store.press.input.bound': "what the owner was shown of the record an act is on, the record kind's own fields (the hosted store's H8, main-only)",
   'commands.artifacts.datasetRefreshRequest.output.request.args': TOOL_ARGUMENTS,
   'commands.artifacts.setDefaults.input.spaces': SPACE_SYSTEMS,
   'commands.artifacts.testWrite.input.ops[]<op=setAttr>.value': JSON_OBJECT,

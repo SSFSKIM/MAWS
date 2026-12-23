@@ -2,7 +2,7 @@
 // composite's D12, R6): every Mac's sessions in the copy, live and stopped, searched in the browser by text over alias,
 // project, works-on line and summary, with filters for state, project, machine and channel. With a channel it adds to it;
 // without, a chosen thread joins a channel or starts one. A session that is no thread (lane B) is listed and not offered,
-// with the reason; private sessions are a count.
+// with the reason.
 import { useState, type ReactNode } from 'react';
 import { actLine, takesThreadActs } from '@shared/fleet/lines';
 import type { FleetPress } from '@shared/fleet/parts';
@@ -101,11 +101,6 @@ export function Picker({ channel: channelId }: { channel: string | null }) {
           <PickerRow key={`${session.machine.ref}\n${session.session}`} session={session} query={query} channel={channelId === null ? null : { id: channelId, name: channel?.name ?? channelId }} />
         ))}
       </ul>
-      {fleet.privates.map(({ machine: m, count }) => (
-        <p key={m.ref} className="m-0 px-4 pt-2 text-ui-sm text-fg-muted">
-          {FLEET.privateSessions(count, m.name)}
-        </p>
-      ))}
     </section>
   );
 }

@@ -62,7 +62,7 @@ export class TaskMachine {
     const knob = (variable: string, file: string) => `${variable}=${shellQuoted(join(knobs, file))}`;
     writeFileSync(
       launcher,
-      `#!/bin/sh\n${knob('FAKE_SMINOS_BOARD_HEARD', 'heard.jsonl')} ${knob('FAKE_SMINOS_TARGETS', 'targets.json')} ${knob('FAKE_SMINOS_BOARD_SHIFT', 'shift')} ${knob('FAKE_SMINOS_BOARD_HOLD', 'hold')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS_BOARD)} "$@"\n`,
+      `#!/bin/sh\n${knob('FAKE_SMINOS_BOARD_HEARD', 'heard.jsonl')} ${knob('FAKE_SMINOS_TARGETS', 'targets.json')} ${knob('FAKE_SMINOS_BOARD_SHIFT', 'shift')} ${knob('FAKE_SMINOS_BOARD_HOLD', 'hold')} ${knob('FAKE_SMINOS_BOARD_RECEIPTS', 'receipts.json')} exec ${shellQuoted(process.execPath)} ${shellQuoted(FAKE_SMINOS_BOARD)} "$@"\n`,
     );
     chmodSync(launcher, 0o755);
     copyFileSync(join(TASK_BOARD_SET, 'MANIFEST.json'), join(knobs, 'types', 'tasks', 'MANIFEST.json')); // the door's version: the pin's
@@ -120,6 +120,19 @@ export class TaskMachine {
     const id = createHash('sha256').update(bytes).digest('hex');
     writeFileSync(join(this.home, 'tasks', 'files', `${id}.linked`), bytes, { mode: 0o600 });
     return { path, id, kind, bytes: bytes.length, at };
+  }
+
+  /**
+   * H8 (T1): sminos's receipt that the notice of the outcome `key` reached `session` in `project`, its file replaced whole
+   * as sminos replaces it, nothing of the board's store written; the stand-in's reader prints the delivery from then on.
+   */
+  receipt(project: string, session: string, key: string, at: string): void {
+    const shift = Number(readFileSync(join(this.knobs, 'shift'), 'utf8')); // the reader moves every time it prints
+    writeFileSync(join(this.knobs, 'receipts.json'), JSON.stringify({ [key]: { state: 'delivered', at: new Date(Date.parse(at) - shift).toISOString(), answer: 'sent' } }));
+    const delivered = join(this.home, 'projects', project, 'delivered');
+    mkdirSync(delivered, { recursive: true });
+    writeFileSync(join(delivered, '.tmp-receipt'), `${JSON.stringify({ v: 1, notices: { writer: { '1': { outcome: 'sent', at } } } })}\n`, { mode: 0o600 });
+    renameSync(join(delivered, '.tmp-receipt'), join(delivered, `${session}.notices.json`));
   }
 
   /** Every time the stand-in's readers print moved by `ms`. */

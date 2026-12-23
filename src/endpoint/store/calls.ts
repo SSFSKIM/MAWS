@@ -47,7 +47,7 @@ export async function storeCall(deps: HubDeps, target: HubTarget, path: string, 
  * A file's upload: what the hub answered; `local` when the file could not be opened here (gone since the kind named it,
  * say), or `size` when it is not `size` bytes long. Neither sends anything: each is this machine's, not the call's.
  * `fence` is asked once the file is open and its size checked, immediately before the PUT, since opening it awaits and
- * its record may have turned private meanwhile: false sends nothing, and answers `fenced`.
+ * its record's owners may have narrowed meanwhile: false sends nothing, and answers `fenced`.
  */
 export async function putFile(deps: HubDeps, target: HubTarget, file: { sha256: Hex64; size: number; path: string }, stallMs: number, fence: () => Promise<boolean>): Promise<CallResult | { ok: false; local: string } | { ok: false; size: number } | { ok: false; fenced: true }> {
   let blob: Blob;

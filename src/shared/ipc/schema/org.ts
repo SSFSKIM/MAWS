@@ -9,6 +9,7 @@ import { ProjectIdSchema } from '../../graph/ids';
 import { OrgKeySchema } from '../../machine/org-key';
 import { MachineRefSchema } from '../../machine/ref';
 import type { CommandSpec } from './common';
+import * as store from './org-store'; // the hosted store's H8
 import { RecordAccessSchema, RecordPolicyEntrySchema } from './endpoint';
 
 /**
@@ -960,6 +961,7 @@ export const commands = {
   'org.removals.cancel': { input: z.strictObject({ id: z.string().min(1) }), output: z.void(), owner: 'main' }, // §I
   'org.projectActs': { input: z.void(), output: ProjectActAsksSchema, owner: 'main' }, // M12 (§K): the requests waiting for the person
   'org.projectActs.decide': { input: z.strictObject({ id: z.string().min(1), confirm: z.boolean() }), output: z.void(), owner: 'main' }, // M12: the sheet's Confirm or dismissal
+  ...store.commands, // the hosted store's H8
 } as const satisfies Record<`org.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 
 export const events = {
@@ -970,4 +972,5 @@ export const events = {
   'org.grants.changed': z.strictObject({ ref: z.string() }), // M4b: a machine's grants moved (a delivery's outcome, a ledger read): read org.grants.view again
   'org.projects.changed': OrgProjectsSchema, // the project registry (§I): coalesced, the whole value
   'org.projectActs.changed': ProjectActAsksSchema, // M12 (§K): the whole list, at each request taken or decided
+  ...store.events, // the hosted store's H8
 } as const satisfies Record<`org.${string}`, z.ZodType>;

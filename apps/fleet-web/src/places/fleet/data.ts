@@ -13,9 +13,9 @@ import { boardCounts } from '@shared/task-board/counts';
 import { isDeferred, type BoardTask } from '@shared/task-board/model';
 import { awaited } from '@shared/task-board/presses';
 import { summaryOf } from '@shared/sheet/store';
-import type { MachineCopy, StoreCopy } from '../../store/copy';
-import { boardPresses, copiedBoard } from '../hosts/board';
-import { partCopyOf } from '../parts';
+import type { MachineCopy, StoreCopy } from '@shared/store-client/copy';
+import { boardPresses, copiedBoard } from '@shared/store-client/hosts/board';
+import { partCopyOf } from '@shared/store-client/parts';
 import { copiedSheets } from '../questions/sheets';
 
 type Copy = Pick<StoreCopy, 'records' | 'presses'>;
