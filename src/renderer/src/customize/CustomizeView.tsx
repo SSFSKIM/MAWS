@@ -1,26 +1,26 @@
 // D6 / UX2-K: one app destination, with disk configuration independent of session lifetime.
 // UX wave U11c (docs/doperpowers/plans/2026-11-14-ux-wave-U11c-customize.md, §D; the child's O-14): My items | Discover
 // outside and the kind as a filter inside, "Show: All · Plugins · Skills · Connectors". Where the page is, its view and
-// its Show value, is U7b's `destination`, which `DestinationPage` passes here and which every press writes through
-// `openDestination`: a change of view keeps Show, a change of Show keeps the view. Under the head (./CustomizeHead.tsx)
+// its Show value, is U7b's `destination`, which `DestinationPage` passes here and which every press writes in the
+// place the page is drawn in (`pages/place.ts`): a change of view keeps Show, a change of Show keeps the view. Under the head (./CustomizeHead.tsx)
 // each kind's body is drawn as its section drew it (./bodies.tsx), and what a person started is held by the page's one
 // place (./place.tsx) for the place the page is about.
 import { useEffect, useMemo, useState } from 'react';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import { ipc } from '../ipc/client';
 import { useCurrentRow } from '../keymap/actions-runtime';
-import { useLayout } from '../stores/layout';
+import { usePagePlace } from '../pages/place';
 import { useSessions } from '../stores/sessions';
 import { projectLabels } from '../sidebar/project-labels';
 import { displayTitle } from '../sessions/title';
 import { homeAbbreviated } from '../tools/session-info/model';
 import { focusSearch } from '../widgets/WidgetFrame';
-import { useCustomizeProject } from './open';
+import { useCustomizeProject, useCustomizeProjectHere } from './open';
 import { machineOf } from '@shared/machine/address';
 import { customizePlace } from '../destination/discover'; // UX wave U7b
 import { CustomizeBody } from './bodies';
 import { CustomizeHead, type PageView } from './CustomizeHead';
-import { dropOpenRequest, useOpenRequest, type CustomizeShow } from './page';
+import { dropOpenRequest, useOpenRequestHere, type CustomizeShow } from './page';
 import { CustomizePlace } from './place';
 
 const DIRECTORY_PAGE = '\0directory'; // the selector's value for a directory page: no project id or '' can equal it
@@ -35,6 +35,9 @@ export function CustomizeView({ view, show }: { view: PageView; show: CustomizeS
   const records = useSessions((s) => s.records);
   const engine = useSessions((s) => s.engine);
   const current = useCurrentRow(); // U13a: the current project
+  const { go: goTo } = usePagePlace();
+  const about = useCustomizeProjectHere();
+  const requests = useOpenRequestHere();
   const chosen = useCustomizeProject((s) => s.projectId);
   // a directory no project has as its own (Discover plugins from a session there, Decision Log 10): the page is that directory
   const directory = useCustomizeProject((s) => s.directory);
@@ -49,14 +52,14 @@ export function CustomizeView({ view, show }: { view: PageView; show: CustomizeS
   const attached = live.find((status) => status.appSessionId === pickedSession) ?? live[0] ?? null;
   const setProject = (value: string) => {
     if (value === DIRECTORY_PAGE) return;
-    useCustomizeProject.setState({ projectId: value === '' ? null : value as ProjectId }, true);
+    about.setState({ projectId: value === '' ? null : value as ProjectId }, true);
     setPickedSession(null);
   };
 
   // A plugin's or a skill's detail is open (no tools); pressing the view shown or a Show value returns it to its list.
   const [inDetail, setInDetail] = useState(false);
   const [toList, setToList] = useState(0);
-  const go = (next: { view?: PageView; show?: CustomizeShow }) => useLayout.getState().openDestination({ kind: 'customize', view: next.view ?? view, show: next.show ?? show });
+  const go = (next: { view?: PageView; show?: CustomizeShow }) => goTo({ kind: 'customize', view: next.view ?? view, show: next.show ?? show });
   const onView = (next: PageView) => {
     if (next === view) setToList((n) => n + 1);
     else go({ view: next });
@@ -67,11 +70,11 @@ export function CustomizeView({ view, show }: { view: PageView; show: CustomizeS
   };
   // `openMine`'s request for a plugin's detail ends when the page is elsewhere: another view, Show value or place
   useEffect(() => {
-    const request = useOpenRequest.getState().request;
-    if (request !== null && (view !== 'mine' || request.show !== show || request.place !== cwd)) dropOpenRequest();
-  }, [view, show, cwd]);
+    const { request } = requests.getState();
+    if (request !== null && (view !== 'mine' || request.show !== show || request.place !== cwd)) dropOpenRequest(requests);
+  }, [view, show, cwd, requests]);
   // and with the page: a request left when Customize closes is not opened by a later way in (the branch panel's finding)
-  useEffect(() => dropOpenRequest, []);
+  useEffect(() => () => dropOpenRequest(requests), [requests]);
 
   const projectSelect = (
     <label className="flex min-w-0 max-w-full items-center gap-2 text-ui-sm text-fg-muted @max-sm/customize:w-full">

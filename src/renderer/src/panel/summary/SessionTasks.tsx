@@ -1,12 +1,14 @@
 // The card of the session's open tasks for the person, of every class: its number, its title and its class, blocking
 // first, four and then "N more". Drawn only while the session has one that the "Waiting for you" card above it does not
-// already show. A line opens its task on the Tasks page. Which tasks are the session's: task-board-app/session-tasks.ts.
+// already show. A line opens its task beside the chat, in the session's tab of the board. Which tasks are the session's:
+// task-board-app/session-tasks.ts.
 import { useShallow } from 'zustand/react/shallow';
 import { localTaskOf } from '@shared/attention/board-item';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useHoldsWhileShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { openTaskBoard } from '../../main/task-board';
+import { openPageTab } from '../../pages/open';
 import { selectWaitingRequests, useAttention } from '../../stores/attention';
 import { useSessions } from '../../stores/sessions';
 import { boardOnOf, taskBoard, useTaskBoard } from '../../stores/task-board';
@@ -19,6 +21,10 @@ import { SUMMARY_COPY } from '../copy';
 import { CARD_ROWS } from './RunningCard';
 
 const LINE = 'flex h-7 w-full min-w-0 items-center gap-1.5 px-3 text-left text-ui-sm outline-accent hover:bg-bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2';
+
+function openTask(task: string): void {
+  if (!openPageTab('taskBoard', { at: { kind: 'taskBoard', task } })) openTaskBoard(task);
+}
 
 export function SessionTasksCard({ appSessionId }: { appSessionId: AppSessionId }) {
   useHoldsWhileShown(['board'], () => taskBoard.watch());
@@ -37,7 +43,7 @@ export function SessionTasksCard({ appSessionId }: { appSessionId: AppSessionId 
       <div className="flex min-w-0 flex-col pb-1">
         {tasks.slice(0, CARD_ROWS).map((task) => (
           <Tip key={task.id} content={task.title}>
-            <button type="button" className={`${LINE} text-fg`} onClick={() => openTaskBoard(task.id)}>
+            <button type="button" className={`${LINE} text-fg`} onClick={() => openTask(task.id)}>
               <span className="shrink-0 text-fg-muted tabular-nums">{task.id}</span>{' '}
               <span className="min-w-0 flex-1 truncate">{task.title}</span>{' '}
               <span className={`shrink-0 ${task.class === 'blocking' ? 'text-warning' : 'text-fg-muted'}`}>{BOARD_WORDS.classes[task.class]}</span>

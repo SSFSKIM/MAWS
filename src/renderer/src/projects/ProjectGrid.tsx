@@ -3,6 +3,7 @@
 // while the pointer or the keyboard is on them. Several are removed at once from here.
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { readable, useWhileShown, type ReadableStore } from '../app/shown';
+import { useKept, usePagePlace } from '../pages/place';
 import { QUIET, SECONDARY, PRIMARY } from '../sessions/ui';
 import { removeProjects } from '../sessions/actions';
 import { runAddProject, useAddProjectEnabled } from '../sidebar/project-actions';
@@ -20,7 +21,7 @@ import { PROJECTS } from './copy';
 import { gridOf, heldGrid, isProject, leftOutOf, leftOutWords, removedOf, steadyGrid, type Card, type Grid } from './grid';
 import { LeftOut } from './LeftOut';
 import { useFolders, useShortPath } from './names';
-import { openProjectList } from './open';
+import { listOf } from './open';
 import { PageMenu } from './PageMenu';
 import { ProjectCard } from './ProjectCard';
 import { useBackAt } from './use-back-at';
@@ -59,7 +60,8 @@ export function ProjectGrid({ from }: { from: GroupKey | null }) {
   const loaded = useWhileShown(sessionsStore, (s) => s.loaded);
   const gone = useWhileShown(triageStore, (s) => s.gone);
   const canAdd = useAddProjectEnabled();
-  const [query, setQuery] = useState('');
+  const { go } = usePagePlace();
+  const [query, setQuery] = useKept('query', '');
   const [picks, setPicks] = useState<ReadonlySet<RowKey> | null>(null);
   const [at, setAt] = useState<GroupKey | null>(from);
   const scroller = useRef<HTMLDivElement>(null);
@@ -86,7 +88,7 @@ export function ProjectGrid({ from }: { from: GroupKey | null }) {
 
   const press = (key: GroupKey) => {
     setAt(key);
-    if (picks === null) openProjectList(key);
+    if (picks === null) go(listOf(key));
     else if (isProject(key)) {
       const next = new Set(picks);
       if (!next.delete(key)) next.add(key);

@@ -19,7 +19,6 @@
 // beneath it; Back returns to the list with its scroll and the keyboard on the row it was opened from.
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNow } from '../app/use-now';
-import { useLayout } from '../stores/layout';
 import { LIBRARY as L } from '../widgets/copy';
 import { useBuiltInMods } from '../widgets/plugins/builtin-mods';
 import { BuiltInModRow, modsMatching, ModsUnavailable } from '../widgets/plugins/BuiltInMods';
@@ -40,12 +39,12 @@ import { PAGE } from './copy';
 import { usePluginIcons } from './discover/read';
 import { DISCOVER } from './discover/copy';
 import { InventoryState } from './InventoryState';
-import { useCustomizePage } from './page';
+import { usePagePlace } from '../pages/place';
+import { useClearSearch, useCustomizePage } from './page';
 import { usePlace, WithoutReload } from './place';
 
 const SECONDARY = 'rounded-md border border-border px-3 py-1 text-ui text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
 const byName = (a: string, b: string) => a.localeCompare(b, 'en', { sensitivity: 'base' });
-const clearSearch = () => useCustomizePage.setState({ search: '' });
 
 function Centered({ children, role }: { children: ReactNode; role?: 'status' | 'alert' }) {
   return (
@@ -70,6 +69,8 @@ export function MineAll({ onDetail, toList }: { onDetail(open: boolean): void; t
   const marketplaces = library.marketplaces.data?.marketplaces;
   const mods = useBuiltInMods(session?.appSessionId ?? null);
   const search = useCustomizePage((s) => s.search);
+  const clearSearch = useClearSearch();
+  const { go } = usePagePlace();
   const now = useNow();
   const icons = usePluginIcons(identities, marketplaces);
 
@@ -176,7 +177,7 @@ export function MineAll({ onDetail, toList }: { onDetail(open: boolean): void; t
               <Centered>
                 <p className="m-0 text-ui font-medium text-fg">{PAGE.emptyTitle}</p>
                 <p className="m-0 max-w-sm text-ui-sm text-fg-muted">{PAGE.emptyBody}</p>
-                <button type="button" className={SECONDARY} onClick={() => useLayout.getState().openDestination({ kind: 'customize', view: 'discover', show: 'all' })}>
+                <button type="button" className={SECONDARY} onClick={() => go({ kind: 'customize', view: 'discover', show: 'all' })}>
                   {DISCOVER.openDiscover}
                 </button>
               </Centered>

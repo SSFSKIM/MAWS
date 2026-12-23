@@ -29,6 +29,7 @@ import { calmWaiting, waitingTone } from '../attention/derive';
 import { ipc } from '../ipc/client';
 import { NEW_CHAT, newChat, runAction, useActionEnabled, useSessionCreatorRegistered } from '../keymap/actions-runtime';
 import { openArtifacts } from '../main/artifacts'; // P3-G
+import { PageRowMenu, pageRowPress } from '../pages/ways';
 import { seenActivity, type SidebarSort } from '../overview/derive';
 import { openConversationSearch, openPalette } from '../palette/CommandPalette';
 import { ResumeChooserHost } from '../resume/host'; // P2-D
@@ -686,11 +687,11 @@ const PAGES = {
 function DestinationRow({ kind }: { kind: keyof typeof PAGES }) {
   const current = useLayout((s) => isCurrent(s, kind));
   const { open, Icon } = PAGES[kind];
-  return <button type="button" aria-current={current ? 'page' : undefined} onClick={() => open()}
+  return <PageRowMenu kind={kind}><button type="button" aria-current={current ? 'page' : undefined} {...pageRowPress(kind, () => open())}
     className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none focus-visible:outline-2 ${current ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}>
     <Icon />
     <span className="min-w-0 flex-1 truncate text-left">{DESTINATION.names[kind]}</span>
-  </button>;
+  </button></PageRowMenu>;
 }
 
 // Board ticket 815: greyed, it keeps Tab and its reason is its tip; otherwise it has none, its shortcut drawn in the row
@@ -724,15 +725,17 @@ const NOT_HERE = 'Not available here'; // a greyed control's reason, its tip and
 function ArtifactsRow() {
   const current = useLayout((s) => isCurrent(s, 'library'));
   return (
-    <button
-      type="button"
-      aria-current={current ? 'page' : undefined}
-      onClick={openArtifacts}
-      className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none focus-visible:outline-2 ${current ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}
-    >
-      <ArtifactsIcon />
-      <span className="min-w-0 flex-1 truncate text-left">Artifacts</span>
-    </button>
+    <PageRowMenu kind="library">
+      <button
+        type="button"
+        aria-current={current ? 'page' : undefined}
+        {...pageRowPress('library', openArtifacts)}
+        className={`flex h-(--row-h) w-full cursor-default items-center gap-2 rounded-sm pr-1 pl-2 text-ui text-fg outline-focus select-none focus-visible:outline-2 ${current ? 'bg-bg-active font-medium' : 'hover:bg-bg-hover'}`}
+      >
+        <ArtifactsIcon />
+        <span className="min-w-0 flex-1 truncate text-left">Artifacts</span>
+      </button>
+    </PageRowMenu>
   );
 }
 

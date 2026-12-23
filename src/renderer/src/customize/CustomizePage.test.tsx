@@ -4,7 +4,7 @@
 // a person started is held by the page for its place, so an install, a removal and a sign-in outlive a change of view,
 // of Show and of project; the ways in; U11g's action in the head. Every name here is invented.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CommandName, EventName, PreloadBridge } from '@shared/ipc/schema';
 import type { CatalogHome, CatalogItem, CatalogQueryInput } from '@shared/ipc/schema/catalog';
@@ -28,7 +28,7 @@ import { resetCatalogStore } from '../stores/catalog';
 import { heard, resetSignIns } from './connectors/sign-in';
 import { NO_CHOICES, useDiscoverStore } from './discover/store';
 import { item } from './discover/test-items';
-import { openCustomize, openDiscover, openMine, useCustomizeProject } from './open';
+import { openCustomize, openDiscover, useCustomizeProject, useOpenMine } from './open';
 import { useCustomizePage } from './page';
 import { showing } from '../test-support/spaces';
 
@@ -208,6 +208,10 @@ const attachLive = () => {
 };
 const NOT_REFLECTED = { sessions: [{ appSessionId: 'quay-live', outcome: 'not_reflected', error: null }] };
 const cardIn = (tab: 'plugins' | 'skills', entry: CatalogItem) => found(`[data-discover="${tab}"] [data-shelf] [data-catalog-card="${CSS.escape(entry.id)}"]`);
+
+// a Discover card's way to My items, as the page beside the sidebar has it
+let openMine: ReturnType<typeof useOpenMine>;
+beforeEach(() => void (openMine = renderHook(() => useOpenMine()).result.current));
 
 describe('the head', () => {
   it('has two rows: the view switch with Showing, then Show: and its four choices with the tools; no section tab is left', async () => {

@@ -30,6 +30,7 @@ import { NamedGlyph } from '../ui/glyph';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { DESTINATION } from '../destination/copy';
 import { PAGE_TITLE_ID } from '../destination/DestinationPage';
+import { PageAsTab } from '../pages/ways';
 import { ProjectTitle } from '../projects/ProjectTitle';
 import type { GroupKey } from '../triage/places';
 import { useShellGeometry, useShellView } from './shell-view';
@@ -166,6 +167,7 @@ export function Toolbar() {
         <div data-chrome-slot="1" className="contents" />
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1 px-2">
+        {destination !== null && <PageAsTab destination={destination} />}
         {destination === null && <SurfaceRow maxIcons={surfaceIcons} overflowControls={<>
           {appSessionId && <SessionMenuOverflow appSessionId={appSessionId} />}
         </>} />}

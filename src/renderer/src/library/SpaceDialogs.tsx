@@ -20,7 +20,7 @@ import { closeLibraryDialog, openLibraryDialog, toastFailure, useLibraryDialog, 
 import { MoreIcon } from './icons';
 import { MENU, MENU_ITEM } from './LibraryHeader';
 import { useSpaceInstructions, useSpaceInstructionsRead } from './store';
-import { showSpace, useLibraryView } from './view';
+import { useLibraryView, useShowSpace } from './view';
 
 const SPACE_NAME_MAX = 200;
 const INSTRUCTIONS_COUNTED_FROM = 7500; // the limit's line shows from here (§E.2)
@@ -49,6 +49,7 @@ async function unlinkFolder(space: LibrarySpace): Promise<void> {
 
 // P5 O7 M5a: a Space of another machine's library is only narrowed to here; its management is this Mac's commands.
 export function SpaceMenu({ space, narrowed = false }: { space: LibrarySpace; narrowed?: boolean }) {
+  const showSpace = useShowSpace();
   const remote = useLibraryView((s) => s.machine !== null);
   if (remote && narrowed) return null;
   return (
