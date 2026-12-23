@@ -12,7 +12,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AppSessionId, TaskId } from '@shared/graph/ids';
 import type { Peer } from '@shared/peers/model';
 import { machineOf } from '@shared/machine/address';
-import { readable, useHoldsWhileShown, useShown, useWhileShown } from '../../app/shown';
+import { readable, useHoldsWhileShown, useSameWhileShown, useShown, useWhileShown } from '../../app/shown';
 import { ipc } from '../../ipc/client';
 import { useDrivenJobs } from '../../lane-a/jobs/lane-jobs';
 import { stopSessionTask, useSessionControls } from '../../session/controls/controls-for';
@@ -127,7 +127,7 @@ const NO_PEERS: readonly Peer[] = [];
 export function useBackground(appSessionId: AppSessionId): BackgroundList {
   const graph = useBackgroundGraph(appSessionId);
   useHoldsWhileShown([appSessionId], (key) => showPeers(key as AppSessionId));
-  const peers = useWhileShown(peersStore, (s) => {
+  const peers = useSameWhileShown(peersStore, (s) => {
     const read = s.answers.get(appSessionId);
     return read?.ok ? read.spawned : NO_PEERS;
   });

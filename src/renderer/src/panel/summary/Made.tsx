@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react';
 import { formatClock, formatShortDate } from '@shared/app/date-format';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useMachineMark } from '../../app/machine-mark';
-import { readable, useHoldsWhileShown, useWhileShown } from '../../app/shown';
+import { readable, useHoldsWhileShown, useSameWhileShown, useWhileShown } from '../../app/shown';
 import { isRemoteLaneA } from '../../lane-a/remote-session';
 import { useHeldRecord } from '../../lane-a/terminal-records';
 import { KindIcon } from '../../library/icons';
@@ -32,20 +32,22 @@ export function MadeCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const listed = record !== null || !isRemoteLaneA(appSessionId);
   const filter = useMemo(() => ({ appSessionId, lineage: true }), [appSessionId]);
   useHoldsWhileShown(listed && !offline ? [appSessionId] : [], (key) => watchLibraryList({ appSessionId: key as AppSessionId, lineage: true }));
-  const read = useWhileShown(libraryStore, (s) => libraryList(s, filter));
+  const rows = useSameWhileShown(libraryStore, (s) => libraryList(s, filter).value?.rows ?? NO_ROWS);
+  // why there is no list; it stays while the list is asked for again
+  const unread = useWhileShown(libraryStore, (s) => (libraryList(s, filter).value === undefined ? libraryList(s, filter).error : null));
   const files = useWhileShown(transcripts, (s) => filesMade(s.entries[appSessionId]?.state));
-  const all = useMemo(() => madeOf(read.value?.rows ?? NO_ROWS, files), [read.value, files]);
+  const all = useMemo(() => madeOf(rows, files), [rows, files]);
   const [inside, setInside] = useState(false);
   const made = useHeldWhile(all, inside);
   const more = useCardChoice(appSessionId, 'made-all', false);
-  const failed = listed && !offline && read.status === 'error' && read.value === undefined;
+  const failed = listed && !offline && unread !== null;
   if (made.length === 0 && !failed) return null; // nothing made, or not read yet: no card is drawn for either
   const over = made.length > ROWS + 1 ? made.length - ROWS : 0;
   return (
     <CardFrame title={COPY.title} right={made.length > 0 ? made.length : null} onInside={setInside}>
       {(more.open || over === 0 ? made : made.slice(0, ROWS)).map((one) => <MadeRow key={one.id} appSessionId={appSessionId} made={one} />)}
       {over > 0 && !more.open && <MoreButton expanded={false} onClick={more.onToggle}>{COPY.earlier(over)}</MoreButton>}
-      {failed && <Standing inCard className="px-1.5! pb-1!" state={{ kind: 'failed', title: COPY.couldNot, reason: read.error, retry: () => refreshLibrary() }} />}
+      {failed && <Standing inCard className="px-1.5! pb-1!" state={{ kind: 'failed', title: COPY.couldNot, reason: unread, retry: () => refreshLibrary() }} />}
     </CardFrame>
   );
 }

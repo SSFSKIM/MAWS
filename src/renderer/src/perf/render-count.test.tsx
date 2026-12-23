@@ -403,6 +403,12 @@ beforeAll(async () => {
   }
   await act(async () => void (await panelHost.closeTab(files)));
   await pass(1_000);
+  // the hidden case left A's activity changed: published as its stream has it, so the cards' cases start from what they send
+  for (const frame of main.frames(SESSIONS.a, 10, { shell: true })) {
+    await act(async () => void frame.forEach(({ name, payload }) => main.send(name, payload)));
+    await pass(FRAME_MS);
+  }
+  await pass(1_000);
   facts.cards = sceneFacts();
   for (const name of RENDER_CASES) {
     const run = await runCase(main, name, 'cards');
