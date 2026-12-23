@@ -34,13 +34,13 @@ const tabsOf = (...sessions: string[]) => {
   return { version: 3, current: NO_PROJECT, sets: { [NO_PROJECT]: { panes: tabs.length === 0 ? [] : [{ tabs, activeTabId: tabs[0].id }], focusedPane: 0, splitRatio: 0.5 } }, closedTabs: [] };
 };
 
-function lab({ peers = SERVES, tabs = [E] as string[] } = {}) {
+/** `reply`: the machine's first answer to the record's ask, which goes out as the lab is made. */
+function lab({ peers = SERVES, tabs = [E] as string[], reply = { ok: true, output: theirs() } as { ok: true; output: unknown } | { ok: false; error: { code: string } } } = {}) {
   let link: FakeLink = new FakeLink();
   link.peers = peers;
-  let answer: unknown = theirs();
   const serve = (to: FakeLink) => {
-    to.answers.set('session.terminalRecord', () => ({ ok: true, output: answer }));
-    to.answers.set('session.get', () => ({ ok: true, output: answer }));
+    to.answers.set('session.terminalRecord', () => reply);
+    to.answers.set('session.get', () => reply);
   };
   serve(link);
   let open = tabsOf(...tabs);
@@ -71,7 +71,7 @@ function lab({ peers = SERVES, tabs = [E] as string[] } = {}) {
     get link() {
       return link;
     },
-    answers: (output: unknown) => void (answer = output),
+    answers: (output: unknown) => void (reply = { ok: true, output }),
     cmd: (name: string, input: unknown) => route(MINI, name as CommandName, input, ctx),
     setTabs(...next: string[]) {
       open = tabsOf(...next);
@@ -143,8 +143,7 @@ describe('a terminal session’s record from its machine', () => {
   });
 
   it('says a refusal as no access, and asks no more by itself', async () => {
-    const l = lab();
-    l.link.answers.set('session.terminalRecord', () => ({ ok: false, error: { code: 'grade' } }));
+    const l = lab({ reply: { ok: false, error: { code: 'grade' } } });
     await settled();
     expect(l.words().at(-1)).toEqual({ appSessionId: E, standing: 'no-access', record: null });
     await vi.advanceTimersByTimeAsync(600_000);
@@ -152,8 +151,7 @@ describe('a terminal session’s record from its machine', () => {
   });
 
   it('asks again, ever slower, while its machine has no record of it or the read fails, and holds it once it answers', async () => {
-    const l = lab();
-    l.answers(null);
+    const l = lab({ reply: { ok: true, output: null } });
     await settled();
     expect(l.words().at(-1)).toMatchObject({ standing: 'not-known', record: null });
     await vi.advanceTimersByTimeAsync(2_000);
