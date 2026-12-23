@@ -149,8 +149,11 @@ async function ask(key: string): Promise<void> {
     }
   } else {
     console.warn(`[engine-surface] ${component} ${instanceId} not drawn: ${result.error.message}`);
-    // A failed/timed-out ask is settled, not still pending. Keep hook knowledge so a later invalidate retries.
-    if (current() && propsKey === entry.propsKey) store(key, { tree: null, hooked: true, props, rewritten: false, failed: result.error.message });
+    // A failed/timed-out ask is settled, not still pending. Keep hook knowledge so a later invalidate retries. What the
+    // place shows of a mod's stays: an engine told to stop says once more that its drawings are stale, and the ask that
+    // follows finds it gone, with the person looking at the drawing, or typing in it.
+    const shown = useSurfaceAnswers.getState().answers.get(key);
+    if (current() && propsKey === entry.propsKey && !(shown !== undefined && worthKeeping(shown))) store(key, { tree: null, hooked: true, props, rewritten: false, failed: result.error.message });
   }
   if (entry.again) void ask(key);
 }

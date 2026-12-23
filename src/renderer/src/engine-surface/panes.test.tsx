@@ -24,7 +24,8 @@ import { connectPluginPanes, PANES_BACK_MS, resetPaneRosters } from './panes';
 import { PANE_COPY } from './copy';
 import { pluginPaneTool } from './PaneTool';
 import { requestCloseTab } from '../keymap/actions-runtime';
-import { isResting, resetSurfaceRegistry, restSession, siteKey } from './registry';
+import { connectEngineSurface } from './site';
+import { invalidateSession, isResting, resetSurfaceRegistry, restSession, siteKey } from './registry';
 import { useWaking } from './wake';
 import { usePaneRosters } from './pane-roster';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
@@ -266,6 +267,23 @@ describe('plugin panes as panel tabs (R2)', () => {
     await act(() => requestCloseTab(paneTabs()[0]!.id));
     expect(paneTabs()).toEqual([]);
     expect(isResting(address)).toBe(false);
+  });
+
+  it('keeps the drawing when the stopping engine calls it stale and can no longer be asked', async () => {
+    connect({ 'session.ui.panes': roster([pane('mods-probe-pane', 'Probe pane')]) });
+    const off = connectEngineSurface(fake.client);
+    render(<TestHost />);
+    attach();
+    const drawn = 'MODS_PROBE_PANE picked=one focused=false placement=dock';
+    await waitFor(() => expect(fake.pending('session.ui.render')).toBe(1));
+    await act(() => fake.reply('session.ui.render', PANE_ANSWER));
+    expect(await screen.findByText(drawn)).toBeTruthy();
+    act(() => invalidateSession(A, [{ component: 'Pane', instanceId: 'mods-probe-pane' }]));
+    while (fake.pending('session.ui.render') > 0) await act(() => fake.fail('session.ui.render', 'the engine closed its input'));
+    expect(screen.getByText(drawn)).toBeTruthy();
+    act(() => useSessions.getState().applyStatus({ appSessionId: A, status: status(A, { process: 'exited' }) }, TEST_MACHINE));
+    expect(screen.getByText(drawn)).toBeTruthy();
+    off();
   });
 
   it('keeps the field a person types in, its words and the keyboard, as the engine goes and comes back', async () => {
