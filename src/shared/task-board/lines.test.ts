@@ -162,6 +162,18 @@ describe('a defer and an undefer', () => {
     expect(readLine(undefer)).toEqual({ v: 1, key: KEY, act: 'undefer', task: 't9' });
   });
 
+  // The hosted store's H8 (T7): the set's version 12
+  it('name the deferral shown, or null for none, last; one that names nothing is the line it was', () => {
+    expect(lineText(deferLine({ deferral: 't9.1', wake: null, until: '2026-12-10', text: 'after the release', revision: 2, task: 't9', key: KEY }))).toBe(`${defer.slice(0, -1)},"deferral":"t9.1"}`);
+    expect(lineText(undeferLine({ deferral: null, task: 't9', key: KEY }))).toBe(`${undefer.slice(0, -1)},"deferral":null}`);
+    expect(lineText(undeferLine({ deferral: undefined, task: 't9', key: KEY }))).toBe(undefer);
+    for (const line of [defer, undefer]) {
+      for (const deferral of ['"t9.1"', 'null']) expect(readLine(`${line.slice(0, -1)},"deferral":${deferral}}`), deferral).toMatchObject({ deferral: JSON.parse(deferral) });
+      for (const deferral of ['"t9"', '""', '1', '{}']) expect(readLine(`${line.slice(0, -1)},"deferral":${deferral}}`), deferral).toBeNull();
+    }
+    expect(readLine(`{"v":1,"key":"${KEY}","act":"seen","task":"t9","seq":1,"deferral":null}`)).toBeNull();
+  });
+
   it('take a day long past, which is the door’s to refuse, and refuse a day the calendar does not have or one not written YYYY-MM-DD', () => {
     expect(readLine(defer.replace('2026-12-10', '2020-01-01'))).not.toBeNull();
     expect(readLine(defer.replace('2026-12-10', '2028-02-29'))).not.toBeNull(); // a leap day

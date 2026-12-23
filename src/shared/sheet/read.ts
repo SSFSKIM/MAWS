@@ -9,7 +9,9 @@ import { boundQuestion } from './bind';
 import {
   isSheetSession,
   StoredVideoSchema,
+  waitingQuestions,
   type SheetBy,
+  type SheetMark,
   type SheetModel,
   type SheetOutcome,
   type SheetQuestion,
@@ -361,9 +363,9 @@ export function modelOf(state: SheetState, tail: Uint8Array, changedOf: (file: S
 export const isWireSent = (entry: SheetSent): entry is SheetWireSent => !(entry.state === 'stale' && entry.kind === 'dismiss');
 export const wireModel = (model: SheetModel): SheetWireModel => ({ ...model, sent: model.sent.filter(isWireSent) });
 
-/** A record's summary: its counts from the model, and what the app's index knows of its session. */
-export function summaryOf(model: SheetModel, facts: Pick<SheetSummary, 'appSessionId' | 'title' | 'live'>): SheetSummary {
-  const waiting = model.open.filter((question) => question.queued === undefined);
+/** A record's summary: its counts from the model, what the app's index knows of its session, and the `mark` of the read that made the model (null: none). */
+export function summaryOf(model: SheetModel, facts: Pick<SheetSummary, 'appSessionId' | 'title' | 'live'>, mark: SheetMark | null = null): SheetSummary {
+  const waiting = waitingQuestions(model);
   const asked = waiting.map((question) => question.askedAt).sort();
   const notDelivered = model.pending.filter((outcome) => outcome.notDelivered !== undefined).length;
   return {
@@ -381,6 +383,8 @@ export function summaryOf(model: SheetModel, facts: Pick<SheetSummary, 'appSessi
     ...(model.keeper !== undefined && isSheetSession(model.keeper) ? { keeper: model.keeper } : {}), // C8 (N19)
     ...(notDelivered > 0 ? { notDelivered } : {}), // C8 (N23): not delivered, which is not pending
     ...(model.fallback !== undefined && isSheetSession(model.fallback.successor) ? { movedTo: model.fallback.successor } : {}),
+    ...(mark === null ? {} : { mark }), // the hosted store's H8
+    openIds: waiting.map((question) => question.id),
   };
 }
 

@@ -72,10 +72,11 @@ export interface WindowOpenDeps {
 export function attachWindowOpen(entry: TabEntry, { store, linkTarget, seam, childPreferences, now = Date.now }: WindowOpenDeps): void {
   // `createWindow`'s answer must be Chromium's child itself. A child that could not become a tab (its view could not be
   // made or wired) is handed back and closed on the next tick, once Electron has taken it back, so it never lingers as
-  // an invisible page. A link opened with a modifier (⌘-click, ⇧-click) comes through Electron's `-new-window` path,
-  // where Chromium creates no child and `createWindow` is to open the page itself (the answer is then unused): it opens
-  // as a new tab of the opener's session in the opener's partition, as the context menu's "Open link in new tab" does,
-  // with the request's referrer and post body (E11).
+  // an invisible page. A link opened with a modifier (⌘-click, ⇧-click) brings a child too since Electron 44.9.0
+  // (electron/electron#55048), which then navigates it with the request's referrer and post body. Before that it brought
+  // none and `createWindow` was to open the page itself: with no child, the page still opens as a new tab of the opener's
+  // session in the opener's partition, as the context menu's "Open link in new tab" does, with the referrer and post
+  // body (E11).
   const adoptChild = (opener: TabEntry, url: string, select: boolean, child: WebContents | undefined, load: LoadURLOptions): WebContents => {
     if (!child) {
       const { appSessionId, partition } = opener.tab;

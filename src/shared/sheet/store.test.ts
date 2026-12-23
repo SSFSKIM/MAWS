@@ -2,11 +2,15 @@
 // the notice and its line, the newest question asked, the files a record names and its
 // body, each held to the envelope's guard where the envelope carries it.
 import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { isStoreBytes, isStoreNotice } from 'org-protocol';
-import { readerModel } from '../../../test/support/sheet-records';
+import { SHEET_FIXTURES, readerModel } from '../../../test/support/sheet-records';
 import { sha256Bytes } from '@shared/composer/sha256';
-import { SheetModelSchema, type SheetModel, type SheetQuestion } from './model';
+import type { AppSessionId } from '../graph/ids';
+import { questionOfItem, sheetItemsOf } from '../attention/sheet-item';
+import { SheetModelSchema, SheetSummarySchema, waitingQuestions, type SheetModel, type SheetQuestion } from './model';
+import { summaryOf } from './read';
 import type { Press } from 'org-protocol';
 import { byOf } from '../../services/sheet/remote';
 import { newestQuestion, pressBy, pressUploadHash, pressUploadName, QuestionBodySchema, questionBody, questionBytes, questionLine, questionNotice, questionPressError } from './store';
@@ -136,6 +140,45 @@ describe('questionBody (QS5)', () => {
   it('refuses a body out of shape, and takes the unreadable one', () => {
     expect(QuestionBodySchema.safeParse({ v: 1, session: SESSION, keeper: SESSION, keeperGen: 0, unreadable: true }).success).toBe(true);
     expect(QuestionBodySchema.safeParse({ v: 1, session: SESSION, keeper: SESSION, keeperGen: 0, unreadable: true, items: [] }).success).toBe(false);
+  });
+});
+
+// The hosted store's H8 (Q1): both roads name the questions `sheetItemsOf` makes an item of, and no other
+describe('the open questions, by either road', () => {
+  it('are the attention items’ own, on every record of the set: the summary’s, the count’s and the body’s', () => {
+    let told = 0;
+    for (const name of readdirSync(SHEET_FIXTURES)) {
+      for (const side of ['before', 'after'] as const) {
+        const raw = readerModel(name, side);
+        const parsed = SheetModelSchema.safeParse(raw);
+        if (!parsed.success) continue; // `null`, or a record that is not one
+        const m = parsed.data;
+        const items = sheetItemsOf('app' as AppSessionId, m).map((item) => questionOfItem(item.id)!.questionId);
+        const summary = summaryOf(m, { appSessionId: null, title: null, live: null });
+        expect(summary.openIds, `${name} ${side}`).toEqual(items);
+        expect(summary.open).toBe(items.length);
+        const body = questionBody(m, m.keeper ?? m.session, Object.fromEntries(m.open.map((q) => [q.id, 'a'.repeat(64)])));
+        const open = 'items' in body ? body.items.flatMap((item) => (item.part === 'open' ? [item.question] : [])) : [];
+        expect(waitingQuestions({ open }).map((q) => q.id), `${name} ${side}`).toEqual(items);
+        if (m.open.length > items.length || m.hidden.length > 0) told += 1;
+      }
+    }
+    expect(told).toBeGreaterThan(0); // records with a queued answer or dismissal are among them
+  });
+});
+
+describe('the body’s words beside its questions (H8)', () => {
+  it('are each there only where there is one, and an installed reader of the summary passes its new members over', () => {
+    const m = model('references', 'before');
+    const digests = Object.fromEntries(m.open.map((q) => [q.id, 'a'.repeat(64)]));
+    const mark = { nonce: 'a'.repeat(32), seq: m.seq, bytes: 10 };
+    const plain = questionBody(m, m.session, digests);
+    expect(Object.keys(plain)).toEqual(['v', 'session', 'keeper', 'keeperGen', 'formerKeepers', 'seq', 'items', 'digests']);
+    expect(questionBody(m, m.session, digests, { mark, appSessionId: 'app-1', archived: true })).toEqual({ ...plain, mark, appSessionId: 'app-1', archived: true });
+    const before = SheetSummarySchema.omit({ mark: true, openIds: true });
+    const summary = summaryOf(m, { appSessionId: null, title: null, live: null }, mark);
+    expect(summary).toMatchObject({ mark, openIds: ['q1'] }); // the other's answer is queued;
+    expect(before.parse(summary)).not.toHaveProperty('mark');
   });
 });
 

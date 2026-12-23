@@ -160,7 +160,7 @@ describe('the hosted store on the hub link', () => {
   // The hosted store's H4 switch (QS2; acceptance 16): unset, as at landing, the endpoint is today's
   it('with MAWS_QUESTION_STORE unset, builds no store engine and says in its hello what it said before', async () => {
     const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
-    const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, async () => null, {}, () => {}) });
+    const { hub, endpoint, storeCalls } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, { home: async () => null, profile: scratch(closers as Array<() => void>) }, {}, () => {}) });
     expect(endpoint.store).toBeNull();
     expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers']);
     hub.current.send(JSON.stringify({ t: 'store-ask', link: 1, lists: true, presses: true, sites: [] }));
@@ -172,7 +172,7 @@ describe('the hosted store on the hub link', () => {
   it('with MAWS_QUESTION_STORE at 1 or 0, builds the store engine with the question kind, and says `store`', async () => {
     const spine = { ensure: () => Promise.reject(new Error('no spine in this suite')) };
     for (const value of ['1', '0']) {
-      const { hub, endpoint } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, async () => null, { MAWS_QUESTION_STORE: value }, () => {}) });
+      const { hub, endpoint } = await world({ store: false, welcome: ['audience', 'store'], extras: questionExtras(spine, { home: async () => null, profile: scratch(closers as Array<() => void>) }, { MAWS_QUESTION_STORE: value }, () => {}) });
       expect(endpoint.store).not.toBeNull();
       expect(hub.frames('hello')[0].frame.capabilities).toEqual(['audience', 'peers', 'store']);
     }

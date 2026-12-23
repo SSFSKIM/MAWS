@@ -16,7 +16,7 @@ describe('the memory-pool option of a launch', () => {
   });
 
   it('knows Electron’s runtime by process.versions.electron, which this suite’s plain Node lacks', () => {
-    expect(isElectronRuntime({ electron: '44.4.5' })).toBe(true);
+    expect(isElectronRuntime({ electron: '44.13.3' })).toBe(true);
     expect(isElectronRuntime({})).toBe(false);
     expect(isElectronRuntime()).toBe(false);
   });

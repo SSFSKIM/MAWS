@@ -17,7 +17,8 @@
 // webContents it was given (`GetView()`, shell/browser/osr/osr_web_contents_view.cc:206-211). The view Electron makes for
 // a `window.open` child is never given it (`MaybeOverrideCreateParamsForNewWindow` and `AddNewContents`,
 // shell/browser/api/electron_api_web_contents.cc:1433-1514, call no `SetWebContents`, which the other two offscreen paths
-// do at :986 and :1009). Chromium makes the child's widget in `CreateNewWindow` (content/browser/web_contents/
+// do at :986 and :1009; line numbers of 44.4.5, and still no such call at 44.13.3, read 2026-12-22).
+// Chromium makes the child's widget in `CreateNewWindow` (content/browser/web_contents/
 // web_contents_impl.cc:5668), before `createWindow` runs and while that view has no window: at 0×0. So placing the child
 // in the sizing window moves nothing, and the page reads 0×0 until something else creates a new widget for it. Chromium's
 // own resize of that widget, `WebContentsImpl::SetDeviceEmulationSize` (web_contents_impl.cc:11978), is reached by CDP's
