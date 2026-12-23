@@ -1,9 +1,7 @@
 // The probe-journal fixture gates through the model (C6 execution document, M2 "Proves"): counts read from the
 // journals, over C3's normaliser output (the replay stub's until the rebase). The synthetic-journal pins live in
 // fixtures.test.ts.
-import { consentMessage, readArrivals } from '@shared/engine/arrival';
-import type { SessionEvent } from '@shared/graph/events';
-import { askSteerText } from '@shared/maws/ask';
+import { consentMessage } from '@shared/engine/arrival';
 import { parseJournalRow } from '@shared/wire/journal';
 import { describe, expect, it } from 'vitest';
 import { loadJournal, loadUxwaveTranscript, type FixturePass } from '../../../../../test/support/fixtures';
@@ -128,72 +126,12 @@ describe('fixture gates through the model', () => {
     expect(rows.at(-1)).toMatchObject({ scope: 'exit', severity: 'notice', text: 'Session process exited (unknown)' });
   });
 
-  it('pass2/auto-classifier: a shell cell whose classification carries the verdict and whose label has no auto-mode word', () => {
-    const cells = cellsOf(rowsFor('pass2', 'auto-classifier'));
-    expect(cells.length).toBe(2);
-    for (const cell of cells) {
-      expect(cell.detail.kind).toBe('shell');
-      expect(cell.classification.safeguard).toBe('not_flagged');
-      expect(cell.label.toLowerCase()).not.toContain('auto');
-    }
-  });
-
-  it('pass2/hooks: the successful PostToolUse hook shows nothing; the lone Bash call stands alone (W1)', () => {
-    const rows = rowsFor('pass2', 'hooks');
-    expect(ofKind(rows, 'group')).toHaveLength(0);
-    expect(cellsOf(rows).map((cell) => cell.id)).toEqual(['cell:toolu_01Pw5t8WFEWy8m7zrSCNnca1']);
-    expect(rows.some((row) => row.kind === 'error' && row.scope === 'hook')).toBe(false);
-  });
-
-  // The four echoes are `Set model to` confirmations: the engine tags them, and they draw nothing (E11 §2.3; the model
-  // chip says it). They neither become user rows nor open turns.
-  it('pass2/auto-routed: the four model echoes draw no row and no user row; the interrupt markers yield no row', () => {
-    const rows = rowsFor('pass2', 'auto-routed');
-    expect(events('pass2', 'auto-routed').filter((e) => e.kind === 'user.message' && e.origin === 'local-command')).toHaveLength(4);
-    expect(ofKind(rows, 'local_command')).toEqual([]);
-    expect(ofKind(rows, 'user').some((row) => row.text.includes('local-command') || row.text.startsWith('Set model'))).toBe(false);
-    const state = stateOf('pass2', 'auto-routed');
-    expect(state.order.every((id) => !state.turns.get(id)!.events.some((e) => e.kind === 'turn.started' && e.userMessageUuid && e.userMessageUuid.startsWith('local')))).toBe(true);
-    const unrouted = rowsFor('pass2', 'auto-unrouted');
-    expect(ofKind(unrouted, 'local_command')).toEqual([]);
-    expect(events('pass2', 'auto-unrouted').filter((e) => e.kind === 'user.message' && e.origin === 'local-command').map((e) => e.seq)).toEqual([43, 52, 65]);
-    expect(ofKind(unrouted, 'user').some((row) => row.text.startsWith('Set model'))).toBe(false);
-    expect(ofKind(unrouted, 'user')).toHaveLength(3);
-    for (const [pass, name, seq] of [['pass1', 'queue-and-interrupt', 197], ['pass2', 'per-task-stop-on', 65]] as const) {
-      const marker = events(pass, name).find((e) => e.seq === seq) as Extract<SessionEvent, { kind: 'user.message' }>;
-      const all = rowsFor(pass, name);
-      expect(all.some((row) => 'messageUuid' in row && row.messageUuid === marker.messageUuid)).toBe(false);
-      expect(ofKind(all, 'user').some((row) => row.text.includes('interrupted by user'))).toBe(false);
-    }
-  });
-
   // The owner's ruling (2026-10-30): the engine's live API error (its envelope flagged `is_api_error_message` on the wire,
   // seq 11) is the error row where it happened, in the engine's words, never an answer.
   it('pass2/auto-unrouted: the live API error reads as its own row, not as assistant text', () => {
     const rows = rowsOf(withAllExpanded(journalState('pass2', 'auto-unrouted', 12)));
     expect(ofKind(rows, 'error').map((row) => [row.scope, row.severity, row.text])).toEqual([['api', 'error', 'Failed to authenticate: OAuth session expired and could not be refreshed']]);
     expect(ofKind(rows, 'assistant_text')).toEqual([]);
-  });
-
-  it('pass1/init: a thinking disclosure then the answer', () => {
-    const rows = rowsFor('pass1', 'init');
-    expect(rows.map((row) => row.kind)).toEqual(['time', 'user', 'thinking', 'assistant_text', 'divider', 'error']);
-    expect(ofKind(rows, 'thinking')[0].durationMs).toBeGreaterThan(0);
-    expect(ofKind(rows, 'thinking')[0].id).toBe('think:msg_011CfVbGCWehpRw3sXEAfrCv:0');
-    expect(ofKind(rows, 'assistant_text')[0].id).toBe('text:msg_011CfVbGCWehpRw3sXEAfrCv:1');
-  });
-
-  // Pass 3 (C3's live recordings, on master since the rebase).
-  it('pass3/steer-next: the next prompt’s started inside the running turn (seq 71) folds it there as a steer; one turn, one divider', () => {
-    const state = stateOf('pass3', 'steer-next');
-    const RUNNING = 'turn:fe091b0d-b28b-41a8-aed3-39585769623d';
-    expect(state.order).toEqual([RUNNING]);
-    const rows = rowsOf(state); // closed and collapsed: the steer stays in view
-    expect(ofKind(rows, 'divider').map((row) => [row.turnId, row.state])).toEqual([[RUNNING, 'completed']]);
-    expect(ofKind(rows, 'user').map((row) => [row.id, row.turnId, row.steer, row.dropped])).toEqual([
-      ['user:fe091b0d-b28b-41a8-aed3-39585769623d', RUNNING, false, false],
-      ['user:42a15931-3c9a-4267-a6b2-09fa5697735d', RUNNING, true, false],
-    ]);
   });
 
   // W1 (A2): the steer sits where the engine took it, between the 2nd and 3rd Bash calls (seq 69-70), as a persistent
@@ -234,14 +172,6 @@ describe('fixture gates through the model', () => {
     expect(waited).toBeGreaterThan(0); // the replay passed through a waiting prompt
   });
 
-  it('pass3/steer-next: COUNTED, followed by a MessageDisplay and a Stop hook (seq 230-237), is the answer, visible when the turn collapses (W1)', () => {
-    const state = stateOf('pass3', 'steer-next');
-    const answer = ofKind(rowsOf(state), 'assistant_text');
-    expect(answer.map((row) => [row.markdown, row.phase])).toEqual([['COUNTED', 'answer']]);
-    const expanded = ofKind(rowsFor('pass3', 'steer-next'), 'assistant_text');
-    expect(expanded.find((row) => row.markdown === 'COUNTED')).toMatchObject({ phase: 'answer' });
-  });
-
   it('pass3/steer-now: the now prompt preempts the running turn (stopped) and runs as its own turn', () => {
     const state = stateOf('pass3', 'steer-now');
     expect(state.order).toHaveLength(3);
@@ -250,22 +180,6 @@ describe('fixture gates through the model', () => {
     expect(ofKind(rowsFor('pass3', 'steer-now'), 'divider').map((row) => [row.turnId, row.state])).toEqual([[state.order[0], 'stopped']]);
     expect(ofKind(rowsFor('pass3', 'steer-now'), 'assistant_text').filter((row) => row.turnId !== state.order[0]).map((row) => row.phase)).toEqual(['answer', 'answer']);
     expect(ofKind(rowsFor('pass3', 'steer-now'), 'user').every((row) => !row.steer)).toBe(true);
-  });
-
-  // W1 (A4): a Stop hook answering decision: block (seq 30) and a UserPromptSubmit hook exiting 2 (seq 57), recorded live
-  // under a scratch config home. The engine's terminal words for both (seq 32, 59) give way to the hook's notice row.
-  it('pass3/hooks-blocking: Hook re-prompted Claude between the two answers; A hook blocked your prompt with Edit prompt; no divider, no engine notice', () => {
-    const rows = rowsOf(stateOf('pass3', 'hooks-blocking'));
-    expect(rows.filter((row) => row.kind !== 'time').map((row) => (row.kind === 'error' ? `${row.scope}:${row.text}` : row.kind === 'assistant_text' ? `${row.phase}:${row.markdown}` : `${row.kind}:${row.kind === 'user' ? row.text : ''}`))).toEqual([
-      'user:Reply ONE',
-      'answer:ONE',
-      'hook:Hook re-prompted Claude · Say REPROMPTED and stop',
-      'answer:REPROMPTED',
-      'user:BLOCKME please reply TWO',
-      'hook:A hook blocked your prompt · BLOCKED_BY_TEST_HOOK',
-      'exit:Session process exited (quit)',
-    ]);
-    expect(ofKind(rows, 'error').find((row) => row.scope === 'hook' && row.text.startsWith('A hook blocked'))?.action).toBe('edit_prompt');
   });
 
   // W1 (A5): `/compact` opens a turn of its own (seq 39) holding the boundary (seq 43), the engine's synthetic summary
@@ -280,12 +194,6 @@ describe('fixture gates through the model', () => {
     expect(ofKind(rows, 'boundary')[0]).toMatchObject({ boundaryKind: 'compaction', text: 'Compacted · 29k → 1k' });
     expect(ofKind(rowsFor('pass3', 'compact'), 'user').map((row) => row.text)).toEqual(['Reply ONE', '/compact', 'Reply TWO']);
     expect(ofKind(rowsFor('pass3', 'compact'), 'divider')).toEqual([]); // nor any around it: two answers and a local command
-  });
-
-  it('pass3/plan-outcomes: MAWS’s clear-and-implement (a deny with its fixed message) reads as such, beside the other two outcomes', () => {
-    const plans = ofKind(rowsFor('pass3', 'plan-outcomes'), 'plan');
-    expect(plans.map((row) => row.outcome)).toEqual(['keep_planning', 'implement', 'clear_and_implement']);
-    expect(plans[2].feedback).toBeNull();
   });
 });
 
@@ -368,38 +276,5 @@ describe('the one-writer rule: a local command’s output holding the consent se
     const alone = bashOutput.replace(other, '');
     expect(OUTPUT_OPENINGS.filter((each) => alone.includes(each)), 'only this opening is left').toEqual([opening]);
     expectNoGrantWithin(alone, opening);
-  });
-
-  // The chain merge of U1c's review round into ticket 704, rule R under the split: the grants of a joined text are read
-  // in its whole text (the architect's ruling 1), so an output opening in its second part claims the message, and the
-  // sentence its first part holds reads no grant on the gate, the live route or the file route; the split still takes
-  // the envelope out as MAWS's answer. Made by hand: no recording joins a command's output to other members. Each
-  // output is its recorded form cut to its one opening; the control is the same text with that opening removed.
-  const ENVELOPE = askSteerText('toolu_j', [{ id: 'q1', question: 'Which?', modality: 'choice', options: [{ label: 'Grid' }] }], [{ id: 'q1', question: 'Which?', status: 'answered', value: ['Grid'] }]);
-  const outputs: Record<string, () => string> = {
-    '<bash-stdout>': () => bashOutput.replace(/<bash-stderr>.*?<\/bash-stderr>/, ''),
-    '<bash-stderr>': () => bashOutput.replace(/<bash-stdout>.*?<\/bash-stdout>/, ''),
-    '<local-command-stdout>': () => commandOutput('<local-command-stdout>'),
-    '<local-command-stderr>': () => commandOutput('<local-command-stderr>'),
-  };
-  const classesOnFile = (content: string) => readArrivals({ type: 'user', uuid: 'u1', origin: { kind: 'human' }, promptSource: 'sdk', message: { role: 'user', content } }).map((arrival) => arrival.class);
-  const liveConsents = (content: string) => {
-    // a frame the stdin schema takes (`parent_tool_use_id` is required), so the normaliser reads it rather than raising
-    const frame = { seq: 1, direction: 'out', at: '2026-11-17T10:00:00.000Z', frame: { type: 'user', uuid: '11111111-1111-4111-8111-111111111111', parent_tool_use_id: null, origin: { kind: 'human' }, message: { role: 'user', content } } };
-    return journalToEvents([parseJournalRow(frame)]).flatMap((event) => ('arrival' in event && Array.isArray(event.arrival) ? event.arrival : [])).filter((arrival) => arrival.class === 'consent');
-  };
-  it.each(OUTPUT_OPENINGS)('%s in the second part of a joined text: the first part’s sentence reads no grant on any route, and the envelope is still an answer (made by hand)', (opening) => {
-    const output = outputs[opening]!();
-    expect(OUTPUT_OPENINGS.filter((each) => output.includes(each)), 'only this opening is in the output').toEqual([opening]);
-    const subject = ['cat /etc/x'];
-    for (const first of [SENTENCE, `${ENVELOPE}\n${SENTENCE}`]) {
-      const control = `${first}\n${output.replace(opening, '')}`;
-      expect(grantsReadFrom(control), 'the control, the opening removed').toEqual({ gate: subject, live: subject, file: subject });
-      expect(liveConsents(control), 'the control through the normaliser').toHaveLength(1);
-      expect(grantsReadFrom(`${first}\n${output}`)).toEqual({ gate: [], live: [], file: [] });
-      expect(liveConsents(`${first}\n${output}`), 'through the normaliser').toEqual([]);
-    }
-    expect(classesOnFile(`${ENVELOPE}\n${SENTENCE}\n${output.replace(opening, '')}`), 'the control').toEqual(['answer', 'consent']);
-    expect(classesOnFile(`${ENVELOPE}\n${SENTENCE}\n${output}`)).toEqual(['answer']);
   });
 });

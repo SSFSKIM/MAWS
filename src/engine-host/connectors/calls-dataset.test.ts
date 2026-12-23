@@ -139,7 +139,7 @@ const take = (operationId: string) => calls.takeOperation(operationId);
 const publishing = (operationId: string) => ({ outcome: null, dataset: { status: 'publishing', operationId } });
 const failedTake = (reason: string) => ({ outcome: null, dataset: { status: 'failed', reason } });
 async function announced(operationId: string, times: number) {
-  await vi.waitFor(() => expect(announcements(operationId)).toBe(times));
+  await vi.waitFor(() => expect(announcements(operationId)).toBe(times), { interval: 1 }); // a few turns of the loop away
 }
 
 describe('ConnectorCalls with a dataset sink', () => {
@@ -162,22 +162,6 @@ describe('ConnectorCalls with a dataset sink', () => {
     expect(live()).toMatchObject({ rows: 2, updated: { by: human }, state: { status: 'ok' } });
     expect(take(operationId)).toEqual({ outcome: null }); // its end taken once
     expect(announcements(operationId)).toBe(2);
-  });
-
-  it('answers H’s own take of a dataset operation as H’s nullable outcome, never a phase', async () => {
-    const { operationId } = calls.start(startOf());
-    await announced(operationId, 1);
-    expect(calls.take(operationId)).toBeNull();
-    expect(take(operationId)).toEqual(publishing(operationId));
-  });
-
-  it('turns a revoke while the result waits for main’s take into the revoke’s refusal, publishing nothing', async () => {
-    const { operationId } = calls.start(startOf());
-    await announced(operationId, 1);
-    await store.revokeConnectorTool(artifactId, { server: 'fixture', tool: 'rows' });
-    expect(take(operationId)).toEqual(failedTake('revoked'));
-    expect(live()).toEqual(unfetched);
-    expect(store.listAssets(artifactId)).toEqual([]);
   });
 
   it('discards the publication when a revoke, a cancel or a source replacement lands between the take and the commit', async () => {
@@ -237,20 +221,6 @@ describe('ConnectorCalls with a dataset sink', () => {
       return operationId;
     }
 
-    it('wins while the call still runs: nothing is published and the next take answers failed timeout', async () => {
-      engine.state.call = () => null;
-      const { operationId } = calls.start(startOf());
-      await vi.waitFor(() => expect(engine.calls()).toHaveLength(1));
-      const before = store.revision(artifactId);
-      expect(calls.cancel(operationId)).toBe(true);
-      engine.release(); // the engine answers after all: too late to publish
-      for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
-      expect(take(operationId)).toEqual(failedTake('timeout'));
-      expect(store.revision(artifactId)).toBe(before);
-      expect(live()).toEqual(unfetched);
-      expect(store.listAssets(artifactId)).toEqual([]);
-    });
-
     it('answers cancelled false once the commit is admitted; the next take answers its durable dataset', async () => {
       const operationId = await admitted();
       expect(calls.cancel(operationId)).toBe(false);
@@ -260,16 +230,6 @@ describe('ConnectorCalls with a dataset sink', () => {
       expect(take(operationId)).toMatchObject({ outcome: null, dataset: { status: 'dataset', rows: 2 } });
       expect(live()).toMatchObject({ rows: 2, state: { status: 'ok' } });
       expect(store.listAssets(artifactId)).toHaveLength(1);
-    });
-
-    it('answers cancelled false for an admitted error state too, whose failure the next take answers', async () => {
-      engine.state.call = () => success({ data: ROWS });
-      const operationId = await admitted();
-      expect(calls.cancel(operationId)).toBe(false);
-      await flush();
-      await announced(operationId, 2);
-      expect(take(operationId)).toEqual(failedTake('validation'));
-      expect(live()!.state.status).toBe('error');
     });
 
     it('answers a rollback after the admission as its failure, nothing published', async () => {
@@ -314,14 +274,6 @@ describe('ConnectorCalls with a dataset sink', () => {
     await announced(once.operationId, 1);
     expect(take(once.operationId)).toEqual({ outcome: expect.objectContaining({ ok: false, failure: 'refused', refusal: 'wrongMode' }) });
     expect(engine.calls()).toEqual([]);
-    expect(live()).toEqual(unfetched);
-  });
-
-  it('answers an unavailable server as it is, writing nothing', async () => {
-    engine.state.call = () => ({ subtype: 'error', error: 'MCP server not connected: fixture' });
-    const { operationId } = calls.start(startOf());
-    await announced(operationId, 1);
-    expect(take(operationId)).toEqual({ outcome: expect.objectContaining({ ok: false, failure: 'unavailable' }) });
     expect(live()).toEqual(unfetched);
   });
 

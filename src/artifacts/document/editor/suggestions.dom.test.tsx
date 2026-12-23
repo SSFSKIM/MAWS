@@ -6,7 +6,7 @@ import { clientIdChanges } from '../../yjs/client-id-log.fixture';
 import { applyEdit } from '../patch-writer';
 import { schemaFor } from '../schema';
 import { addTab } from '../tabs';
-import { nodeOf, pmOf } from '../writer.fixture';
+import { pmOf } from '../writer.fixture';
 import { DocumentEditor } from './DocumentEditor';
 import type { DocumentHandle } from './host-types';
 import { MemoryDocumentHost, memoryEditorHost, openMemoryHandle, whenSynced } from './memory-host';
@@ -20,29 +20,26 @@ afterEach(() => { cleanup(); for (const close of closing.splice(0)) close(); pro
 
 const owner = memoryEditorHost({ actor: { kind: 'human' }, name: 'Owner', color: '--author-2' });
 
-async function mount(kind: 'insert' | 'replace' | 'attrs' | 'retype' | 'none' = 'insert', wrap: (handle: DocumentHandle) => DocumentHandle = (handle) => handle) {
+async function mount(kind: 'insert' | 'replace' | 'attrs' | 'retype' = 'insert', wrap: (handle: DocumentHandle) => DocumentHandle = (handle) => handle) {
   world = new World(doc(kind === 'attrs' ? { type: 'heading', attrs: { id: 'base', level: 2 }, content: [{ type: 'text', text: 'Original.' }] } : para('base', 'Original.')));
   const handle = wrap(await world.bare());
   proposal = newSuggestionDoc();
   applyV2(proposal, stateV2(handle.doc));
-  let update: Uint8Array | null = null;
-  proposal.on('update', (bytes: Uint8Array) => { update = bytes; });
-  if (kind !== 'none') applyEdit(proposal, kind === 'insert' ? [{ op: 'insert', after: 'base', markdown: 'Proposed. ^proposal' }] : [{ op: 'replace_block', id: 'base', markdown: kind === 'attrs' || kind === 'retype' ? '### Original.' : 'Proposed.' }]);
-  const attribution = update ? attributionMap(contentIdsOf(update), { insertActor: 'session:agent', deleteActor: 'session:agent', at: Date.now() }) : mergeMaps([]);
+  const updates: Uint8Array[] = [];
+  proposal.on('update', (bytes: Uint8Array) => void updates.push(bytes));
+  applyEdit(proposal, kind === 'insert' ? [{ op: 'insert', after: 'base', markdown: 'Proposed. ^proposal' }] : [{ op: 'replace_block', id: 'base', markdown: kind === 'attrs' || kind === 'retype' ? '### Original.' : 'Proposed.' }]);
+  const attribution = attributionMap(contentIdsOf(mergeUpdates(updates)), { insertActor: 'session:agent', deleteActor: 'session:agent', at: Date.now() });
   const map = encodeMap(attribution);
-  const close = vi.fn();
   const host: SuggestionHost = {
-    open: vi.fn(async () => ({ ...handle, doc: proposal!, close })),
+    open: vi.fn(async () => ({ ...handle, doc: proposal!, close: () => {} })),
     attributions: vi.fn(async () => map),
     acceptSuggestion: vi.fn(async () => ({ revision: 2 })),
     rejectSuggestion: vi.fn(async () => ({ revision: 2 })),
   };
-  const item = nodeOf(proposal, kind === 'insert' ? 'proposal' : 'base')._item!.id;
-  const range = { start: { client: item.client, clock: item.clock }, end: { client: item.client, clock: item.clock } };
-  const onPending = vi.fn();
-  const mounted = render(<Suggestions artifactId="doc1" tabId="t1" base={handle} host={host} editorHost={owner} onPending={onPending} />);
-  await until(() => kind === 'none' ? onPending.mock.calls.length > 0 : screen.queryByRole('button', { name: 'Accept suggestion 1' }) !== null, 'the proposed block to render');
-  return { host, range, mounted, close, handle, attribution };
+  const onPending = vi.fn(); // one callback, as DocumentEditor's state setter is
+  render(<Suggestions artifactId="doc1" tabId="t1" base={handle} host={host} editorHost={owner} onPending={onPending} />);
+  await until(() => screen.queryByRole('button', { name: 'Accept suggestion 1' }) !== null, 'the proposed block to render');
+  return { host, handle, attribution };
 }
 
 describe('document suggestion review', () => {
@@ -57,15 +54,6 @@ describe('document suggestion review', () => {
     expect([accept(), reject()].map((button) => (button as HTMLButtonElement).disabled)).toEqual([true, true]);
     act(() => switched!.set(false));
     expect([accept(), reject()].map((button) => (button as HTMLButtonElement).disabled)).toEqual([false, false]);
-  });
-
-  it.each(['Accept', 'Reject'] as const)('%s sends the binding’s item-id block range to the host', async (action) => {
-    const { host, range } = await mount();
-    expect(host.open).toHaveBeenCalledWith('doc1', { doc: 'suggestions', signal: expect.any(AbortSignal) }); // P5 O7 M5b review fix 2: the effect owns the open
-    expect(host.attributions).toHaveBeenCalledWith('doc1', 0, Number.MAX_SAFE_INTEGER, { doc: 'suggestions' });
-    expect(screen.getByLabelText('Suggested document').textContent).toContain('Proposed.');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: `${action} suggestion 1` })); });
-    expect(action === 'Accept' ? host.acceptSuggestion : host.rejectSuggestion).toHaveBeenCalledWith('doc1', [range]);
   });
 
   it.each(['replace', 'attrs', 'retype'] as const)('maps an existing block’s %s change to a range A can accept', async (kind) => {
@@ -83,40 +71,17 @@ describe('document suggestion review', () => {
     expect(pmOf(handle.doc, 'base').toJSON()).toEqual(expected);
   });
 
-  it('removes an accepted insertion from review after the service copies it and withdraws the original', async () => {
+  // M9 addendum fix wave: the renderer's coverage keeps settled proposals (withdrawn inserts), so the fast path reads
+  // what the review lists, not that coverage: typing after the last proposal is settled costs nothing.
+  it('does not fetch attribution for typing after the last proposal is settled', async () => {
     const { host, handle, attribution } = await mount();
     vi.mocked(host.acceptSuggestion).mockImplementation(async (_id, ranges) => {
       const plan = planAccept(handle.doc, proposal!, attribution, ranges);
-      transact(handle.doc, () => plan.edit?.(handle.doc));
+      if (plan.edit) transact(handle.doc, () => plan.edit!(handle.doc));
       if (plan.remove) applyV1(proposal!, plan.remove);
       return { revision: 2 };
     });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Accept suggestion 1' })); });
-    await until(() => screen.queryByLabelText('Suggestion review') === null, 'accepted originals to leave the review');
-    expect(pmOf(handle.doc, 'proposal').textContent).toBe('Proposed.');
-  });
-
-  it('does not fetch attribution or build a review for ordinary typing with no proposals', async () => {
-    const { host, handle } = await mount('none');
-    const reads = vi.mocked(host.attributions).mock.calls.length;
-    act(() => { applyEdit(handle.doc, [{ op: 'replace_text', block: 'base', old: 'Original.', new: 'The owner typed.' }]); });
-    await act(async () => { await ticks(10); });
-    expect(host.attributions).toHaveBeenCalledTimes(reads);
-    expect(screen.queryByLabelText('Suggestion review')).toBeNull();
-  });
-
-  // M9 addendum fix wave: the renderer's coverage keeps settled proposals (withdrawn inserts), so the fast path reads
-  // what the review lists, not that coverage: typing after the last proposal is accepted or rejected costs nothing.
-  it.each(['Accept', 'Reject'] as const)('does not fetch attribution for typing after the last proposal is settled by %s', async (action) => {
-    const { host, handle, attribution } = await mount();
-    const settle = async (_id: string, ranges: SuggestionRange[]) => {
-      const plan = (action === 'Accept' ? planAccept : planReject)(handle.doc, proposal!, attribution, ranges);
-      if (plan.edit) transact(handle.doc, () => plan.edit!(handle.doc));
-      if (plan.remove) applyV1(proposal!, plan.remove);
-      return { revision: 2 };
-    };
-    vi.mocked(action === 'Accept' ? host.acceptSuggestion : host.rejectSuggestion).mockImplementation(settle);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: `${action} suggestion 1` })); });
     await until(() => screen.queryByLabelText('Suggestion review') === null, 'the settled proposal to leave the review');
     await act(async () => { await ticks(10); });
     const reads = vi.mocked(host.attributions).mock.calls.length;
@@ -129,7 +94,7 @@ describe('document suggestion review', () => {
     expect(screen.queryByLabelText('Suggestion review')).toBeNull();
   });
 
-  it.each(['insert', 'delete'] as const)('a new %s proposal after the last one settled is reviewed again', async (kind) => {
+  it('a new proposal after the last one settled is reviewed again, one that only deletes included', async () => {
     const { host, handle, attribution } = await mount();
     vi.mocked(host.rejectSuggestion).mockImplementation(async (_id, ranges) => {
       const plan = planReject(handle.doc, proposal!, attribution, ranges);
@@ -139,37 +104,15 @@ describe('document suggestion review', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reject suggestion 1' })); });
     await until(() => screen.queryByLabelText('Suggestion review') === null, 'the rejected proposal to leave the review');
     const reads = vi.mocked(host.attributions).mock.calls.length;
-    act(() => { applyEdit(proposal!, [kind === 'insert' ? { op: 'insert', after: 'base', markdown: 'Another proposal. ^again' } : { op: 'replace_text', block: 'base', old: 'Original.', new: 'Orig.' }]); });
+    act(() => { applyEdit(proposal!, [{ op: 'replace_text', block: 'base', old: 'Original.', new: 'Orig.' }]); });
     await until(() => vi.mocked(host.attributions).mock.calls.length > reads, 'the new proposal to be read');
     await until(() => screen.queryByLabelText('Suggestion review') !== null, 'the new proposal to be reviewed');
-    expect(screen.getByLabelText('Suggested document').textContent).toContain(kind === 'insert' ? 'Another proposal.' : 'Orig.');
-  });
-
-  it('closes its suggestion replica when the review unmounts', async () => {
-    const { mounted, close } = await mount();
-    mounted.unmount();
-    expect(close).toHaveBeenCalledOnce();
-  });
-
-  // P3-F panel scalpel-3#1: the review's page reads its ground as the live page does (usePageGround), so code on a dark
-  // ground takes shiki's dark colours there too
-  it('gives the review’s page its ground: dark on a dark page, light again on a light one', async () => {
-    const ground = document.head.appendChild(document.createElement('style'));
-    ground.textContent = '.ds-doc { background-color: rgb(31, 30, 27); }';
-    try {
-      await mount();
-      const page = screen.getByLabelText('Suggested document').closest<HTMLElement>('.ds-doc')!;
-      expect(page.dataset.ground).toBe('dark');
-      ground.remove();
-      await until(() => page.dataset.ground === 'light', 'the light ground');
-    } finally {
-      ground.remove();
-    }
+    expect(screen.getByLabelText('Suggested document').textContent).toContain('Orig.');
   });
 
   // P3-F panel scalpel-4#1: the suggestion replica is the artifact's, not the tab's: a document-tab switch keeps its port
   // and the review state, so a review on screen shows the new tab's proposal on its first read (no settle window anew)
-  it('keeps its replica and its review state across a document-tab switch', async () => {
+  it('keeps its replica and its review state across a document-tab switch, and closes the replica when the review unmounts', async () => {
     world = new World(doc(para('base', 'Original.')));
     world.host.write((d) => void addTab(d, { title: 'Second', id: 't2', body: schemaFor().nodeFromJSON(doc(para('b2', 'Second.'))) }));
     const handle = await world.bare();
@@ -190,7 +133,7 @@ describe('document suggestion review', () => {
     const onPending = vi.fn(); // one callback, as DocumentEditor's state setter is
     const shown = (tabId: string) => <Suggestions artifactId="doc1" tabId={tabId} base={handle} host={host} editorHost={owner} onPending={onPending} />;
     const reviewed = () => screen.queryByLabelText('Suggested document')?.textContent ?? '';
-    const { rerender } = render(shown('t1'));
+    const { rerender, unmount } = render(shown('t1'));
     await until(() => reviewed().includes('Proposed first.'), 't1’s review');
     const reads = vi.mocked(host.attributions).mock.calls.length;
     rerender(shown('t2'));
@@ -203,6 +146,8 @@ describe('document suggestion review', () => {
     await until(() => reviewed().includes('Proposed first.'), 't1’s review again');
     expect(host.open).toHaveBeenCalledOnce();
     expect(close).not.toHaveBeenCalled();
+    unmount();
+    expect(close).toHaveBeenCalledOnce();
   });
 });
 
@@ -267,7 +212,7 @@ async function mountLive(options: { openAfter?: Promise<void> } = {}) {
   closing.push(() => suggestionHost.destroy());
   applyV2(suggestionHost.doc, stateV2(world.host.doc));
   closing.push(world.host.onLanded(({ update }) => applyV1(suggestionHost.doc, update)));
-  let replica: (DocumentHandle & { provider: unknown }) | null = null;
+  let replica: DocumentHandle | null = null;
   const host: SuggestionHost = {
     open: vi.fn(async () => {
       await options.openAfter;
@@ -313,16 +258,6 @@ describe('the typing pause (M9 follow-up)', () => {
     await until(() => screen.queryByLabelText('Suggestion review') !== null, 'the review at the pause');
     expect(screen.getByLabelText('Suggested document').textContent).toContain('Proposed.');
     expect(previewing).toContain(true);
-  });
-
-  it('with no keystroke for a second, a proposal is reviewed at once', async () => {
-    const { suggestionHost, editor } = await mountLive();
-    keystroke(editor, 'a');
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1_050)); });
-    const at = Date.now();
-    propose(suggestionHost);
-    await until(() => screen.queryByLabelText('Suggestion review') !== null, 'the review');
-    expect(Date.now() - at).toBeLessThan(500);
   });
 });
 

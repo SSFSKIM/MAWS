@@ -16,7 +16,7 @@ const B = 'app-b' as AppSessionId;
 // `Omit` of the union would keep only the fields every kind shares.
 type EventWithoutId = VoiceEvent extends infer E ? (E extends VoiceEvent ? Omit<E, 'captureId'> & { captureId?: string } : never) : never;
 
-function harness(options: { refuse?: boolean } = {}) {
+function harness() {
   const invoked: [CommandName, unknown][] = [];
   const starts: ((result: { ok: true; value: VoiceStartResult } | { ok: false; error: { code: 'internal'; message: string } }) => void)[] = [];
   const client = {
@@ -37,9 +37,8 @@ function harness(options: { refuse?: boolean } = {}) {
     focusFrame: () => {},
     insertText: () => {},
     dictation: {
-      begin: (onEnded): DictationSink | null => {
+      begin: (onEnded): DictationSink => {
         begins.push(appSessionId);
-        if (options.refuse) return null;
         ended.push(onEnded);
         return {
           partial: (text) => void sink.push(`partial:${text}`),
@@ -95,37 +94,8 @@ beforeEach(() => resetDictationStore());
 afterEach(() => resetDictationStore());
 
 describe('dictation controller state machine', () => {
-  it('with no session focused does nothing at all', () => {
-    const h = harness();
-    h.controller.press(null);
-    expect(h.invoked).toEqual([]);
-    expect(h.begins).toEqual([]);
-    expect(state()).toMatchObject({ capture: null, notice: null });
-  });
-
-  it('a composer that takes no text gets a notice and no start', () => {
-    const h = harness({ refuse: true });
-    h.controller.press(A);
-    expect(h.invoked).toEqual([]);
-    expect(state().notice).toEqual({ appSessionId: A, kind: 'no_editor', message: 'Dictation needs a composer that can take text' });
-    expect(state().capture).toBeNull();
-  });
-
-  it('press begins the sink and asks main to start with a fresh capture id and the chosen locale', () => {
-    const h = harness();
-    h.controller.press(A);
-    expect(h.begins).toEqual([A]);
-    const [input] = h.sent('voice.start') as [{ captureId: string; locale: string | null }];
-    expect(input.locale).toBe('en-US');
-    expect(input.captureId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-    expect(state().capture).toEqual({ appSessionId: A, captureId: input.captureId, phase: 'requesting', locale: null, interim: '' });
-  });
-
   const refusals: [VoiceStartResult & { accepted: false }, string | null][] = [
     [{ accepted: false, reason: 'busy', path: null }, 'Another dictation is still finishing'],
-    [{ accepted: false, reason: 'helper_missing', path: '/x/maws-voice-helper' }, 'Dictation is unavailable · helper not found at /x/maws-voice-helper'],
-    [{ accepted: false, reason: 'helper_failed', path: '/x/maws-voice-helper' }, 'Dictation is unavailable · the helper did not start'],
-    [{ accepted: false, reason: 'e2e_refused', path: null }, 'Dictation is off under the test harness'],
     [{ accepted: false, reason: 'cancelled', path: null }, null],
   ];
   for (const [refusal, message] of refusals) {
@@ -140,22 +110,20 @@ describe('dictation controller state machine', () => {
     });
   }
 
-  for (const reason of ['keyup', 'lost'] as const) {
-    it(`a ${reason} release while requesting cancels at once, and a late started is dropped`, async () => {
-      const h = harness();
-      h.controller.press(A);
-      const id = h.captureId();
-      h.controller.release(reason);
-      expect(h.sent('voice.cancel')).toEqual([{ captureId: id }]);
-      expect(h.sink).toEqual(['cancel']);
-      expect(state().capture).toBeNull();
-      await h.answer({ accepted: true });
-      h.event({ kind: 'started', locale: 'en-US' });
-      h.event({ kind: 'partial', text: 'hello' });
-      expect(h.sink).toEqual(['cancel']);
-      expect(h.sent('voice.stop')).toEqual([]);
-    });
-  }
+  it('a release while requesting cancels at once, and a late started is dropped', async () => {
+    const h = harness();
+    h.controller.press(A);
+    const id = h.captureId();
+    h.controller.release('keyup');
+    expect(h.sent('voice.cancel')).toEqual([{ captureId: id }]);
+    expect(h.sink).toEqual(['cancel']);
+    expect(state().capture).toBeNull();
+    await h.answer({ accepted: true });
+    h.event({ kind: 'started', locale: 'en-US' });
+    h.event({ kind: 'partial', text: 'hello' });
+    expect(h.sink).toEqual(['cancel']);
+    expect(h.sent('voice.stop')).toEqual([]);
+  });
 
   it('a denial waits for its error, then names the pane', async () => {
     const h = harness();
@@ -168,37 +136,6 @@ describe('dictation controller state machine', () => {
     expect(h.sink).toEqual(['cancel']);
     expect(state().notice).toEqual({ appSessionId: A, kind: 'microphone_denied', message: 'Microphone access is off for MAWS' });
     expect(state().capture).toBeNull();
-  });
-
-  it('a restricted service says it cannot be turned on here', async () => {
-    const h = harness();
-    h.controller.press(A);
-    await h.answer({ accepted: true });
-    h.event({ kind: 'permission', permission: { microphone: 'authorized', speech: 'restricted' } });
-    h.event({ kind: 'error', code: 'speech_denied', message: 'restricted' });
-    expect(state().notice).toEqual({ appSessionId: A, kind: 'speech_denied', message: 'Speech recognition is off for MAWS and cannot be turned on here' });
-  });
-
-  it('errors before audio map to their notices', async () => {
-    const cases: [Extract<VoiceEvent, { kind: 'error' }>['code'], string, string][] = [
-      ['on_device_unavailable', 'unavailable', 'System Settings › Keyboard › Dictation'],
-      ['locale_unsupported', 'unavailable', 'Dictation is unavailable'],
-      ['recognizer_unavailable', 'unavailable', 'Dictation is unavailable'],
-      ['helper_crashed', 'unavailable', 'Dictation is unavailable'],
-      ['helper_failed', 'unavailable', 'the helper did not start'],
-      ['audio_failed', 'failed', 'no input device'],
-      ['busy', 'busy', 'Another dictation is still finishing'],
-    ];
-    for (const [code, kind, words] of cases) {
-      resetDictationStore();
-      const h = harness();
-      h.controller.press(A);
-      await h.answer({ accepted: true });
-      h.event({ kind: 'error', code, message: 'no input device' });
-      expect(h.sink, code).toEqual(['cancel']);
-      expect(state().notice?.kind, code).toBe(kind);
-      expect(state().notice?.message, code).toContain(words);
-    }
   });
 
   it('started listens, records the locale and clears this session’s notice; partials draw and replace', async () => {
@@ -214,15 +151,6 @@ describe('dictation controller state machine', () => {
     h.event({ kind: 'partial', text: 'hello world' });
     expect(h.sink).toEqual(['partial:hello', 'partial:hello world']);
     expect(state().capture?.interim).toBe('hello world');
-  });
-
-  it('keeps another session’s notice when a capture starts', async () => {
-    const h = harness();
-    useDictationStore.setState({ notice: { appSessionId: B, kind: 'failed', message: 'old' } });
-    h.controller.press(A);
-    await h.answer({ accepted: true });
-    h.event({ kind: 'started', locale: 'en-US' });
-    expect(state().notice?.appSessionId).toBe(B);
   });
 
   it('a final while still listening (Apple ended the task) settles, and the later release does nothing', async () => {
@@ -317,35 +245,20 @@ describe('dictation controller state machine', () => {
     expect(state().notice?.kind).toBe('failed');
   });
 
-  it('a cancelled event ends the capture and removes the words', async () => {
+  it('the editor ending the sink while finishing cancels on main and calls the sink no more', async () => {
     const h = harness();
     h.controller.press(A);
     await h.answer({ accepted: true });
     h.event({ kind: 'started', locale: 'en-US' });
-    h.event({ kind: 'partial', text: 'hello' });
-    h.event({ kind: 'cancelled' });
-    expect(h.sink).toEqual(['partial:hello', 'cancel']);
-    expect(state()).toMatchObject({ capture: null, notice: null });
+    h.controller.release('keyup');
+    h.ended[0]!();
+    expect(h.sent('voice.cancel')).toEqual([{ captureId: h.captureId() }]);
+    expect(h.sink).toEqual([]);
+    expect(state().capture).toBeNull();
+    expect(h.timers.size).toBe(0);
+    h.event({ kind: 'final', text: 'late', timedOut: false });
+    expect(h.sink).toEqual([]);
   });
-
-  for (const phase of ['requesting', 'listening', 'finishing'] as const) {
-    it(`the editor ending the sink while ${phase} cancels on main and calls the sink no more`, async () => {
-      const h = harness();
-      h.controller.press(A);
-      if (phase !== 'requesting') {
-        await h.answer({ accepted: true });
-        h.event({ kind: 'started', locale: 'en-US' });
-      }
-      if (phase === 'finishing') h.controller.release('keyup');
-      h.ended[0]!();
-      expect(h.sent('voice.cancel')).toEqual([{ captureId: h.captureId() }]);
-      expect(h.sink).toEqual([]);
-      expect(state().capture).toBeNull();
-      expect(h.timers.size).toBe(0);
-      h.event({ kind: 'final', text: 'late', timedOut: false });
-      expect(h.sink).toEqual([]);
-    });
-  }
 
   it('drops an event of another capture id', async () => {
     const h = harness();

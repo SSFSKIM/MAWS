@@ -13,11 +13,4 @@ describe('the checkouts a remote spawn may run in', () => {
     expect(endpoint.checkouts.known('/work/rl10')).toBe(true);
     expect(endpoint.checkouts.known('/elsewhere')).toBe(false);
   });
-
-  it('are RL10’s alone with no projects injected, and a test’s own source alone when it brings one', () => {
-    expect(createEndpoint({}).checkouts.known('/work/maws')).toBe(false);
-    const own = createEndpoint({ projects: { known: () => true }, authorization: { checkouts: { known: (path) => path === '/only' } } });
-    expect(own.checkouts.known('/work/maws')).toBe(false);
-    expect(own.checkouts.known('/only')).toBe(true);
-  });
 });

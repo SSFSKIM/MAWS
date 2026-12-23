@@ -2,7 +2,7 @@
 // M2's "Proves" for this file; acceptance 1's main half and acceptance 5): the endpoint's own harness
 // (test/endpoint/sub-harness.ts) on its direct listener at loopback, with its fake engine host and fake spine; O7's
 // `createRemoteLink` driven by the profile's real device keys as a device of the machine's owner
-// (test/machines/remote-link.test.ts's pattern); and the adapter reached as the router reaches it, `routeLaneB` over the
+// (test/machines/remote-link.local.test.ts's pattern); and the adapter reached as the router reaches it, `routeLaneB` over the
 // manager's path, which here is `dispatchOverLink` on the same link (how the pane's reads reach the machine). The tabs
 // are a `main.tabs` value the suite moves.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';

@@ -42,11 +42,7 @@
 // kept for the link's ready and sent there if the row still waits; the link's end drops it (the next link's first
 // snapshot asks again), so the idle release's "asked" stays true to what was sent.
 //
-// The first snapshot on each link is logged with how many sessions it holds. M8's scene 6 stages both arrival orders of an
-// adoption and the snapshot at e2e with two holds read under MAWS_E2E=1 alone (`e2eHoldFor`): one on a snapshot's
-// application (here), one on the start's adoptions (index.ts).
-import { existsSync } from 'node:fs';
-import { setTimeout as sleep } from 'node:timers/promises';
+// The first snapshot on each link is logged with how many sessions it holds.
 import type { AppSessionId } from '@shared/graph/ids';
 import { namesClient } from '@shared/host/client-refs';
 import { HostCommandError, type HostClientHooks, type HostEmit, type HostOn } from '@shared/host/runtime';
@@ -60,7 +56,6 @@ export type BrowserWorkSessions = Pick<ProcessTable, 'list' | 'onReserved' | 'on
 
 export interface BrowserWorkOptions {
   log?: (line: string) => void;
-  hold?: () => Promise<void>; // the e2e's hold on a snapshot's application (MAWS_E2E_BROWSER_WORK_HOLD)
   spawnedByMawsd?: boolean; // fix 4: this host's own launch named `mawsd` as its spawner (spawner.ts)
   processes?: { isAlive(pid: number): boolean; procStartOf(pid: number): string | null }; // the landing fix wave: the producer's reads
   spawner?: { pid: number; procStart: string } | null; // the landing fix wave: the first producer, `mawsd` as this host's parent (spawner.ts)
@@ -146,7 +141,6 @@ export function registerBrowserWork(on: HostOn, emit: HostEmit, client: Pick<Hos
 
   on('host.browserWork', async ({ held }, ctx) => {
     if (!tells() || namesClient(ctx.client)) throw new HostCommandError(ipcError('internal', 'host.browserWork from a client whose hello did not list host.attachment and host.browserWork, or for another client: nothing changed'));
-    if (opts.hold) await opts.hold();
     const connection = ctx.client;
     const fresh = applied !== connection;
     if (fresh) {
@@ -176,28 +170,4 @@ export function registerBrowserWork(on: HostOn, emit: HostEmit, client: Pick<Hos
     if (!tells() || emit('host.browserIdle', { appSessionId })) return;
     if (applied !== null && tells()) (pendingNotices ??= new Set()).add(appSessionId);
   });
-}
-
-// M8's scene 6 (e2e only): armed only under MAWS_E2E=1 with `key` naming a file, read once where the host starts; then
-// a wait while that file exists (read every 100 ms, at most E2E_HOLD_MAX_MS), as the tool server's hold
-// (tool-server/e2e-hold.ts). Unarmed it is undefined, and nothing of it is made. Waits end in the order they began: two
-// snapshots held together (`mawsd` sends the next once the first's forward has timed out) apply in the order they came,
-// as without the hold.
-export const E2E_HOLD_MAX_MS = 120_000;
-export interface E2eHoldDeps {
-  exists(path: string): boolean;
-  sleep(ms: number): Promise<unknown>;
-  now(): number;
-}
-export function e2eHoldFor(env: NodeJS.ProcessEnv, key: 'MAWS_E2E_BROWSER_WORK_HOLD' | 'MAWS_E2E_ADOPTION_HOLD', deps?: E2eHoldDeps): (() => Promise<void>) | undefined {
-  if (env.MAWS_E2E !== '1') return undefined;
-  const path = env[key];
-  if (!path) return undefined;
-  const { exists, sleep: wait, now } = deps ?? { exists: existsSync, sleep: (ms: number) => sleep(ms), now: Date.now };
-  const held = async () => {
-    const until = now() + E2E_HOLD_MAX_MS;
-    while (exists(path) && now() < until) await wait(100);
-  };
-  let last: Promise<void> = Promise.resolve();
-  return () => (last = last.then(held));
 }

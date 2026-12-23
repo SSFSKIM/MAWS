@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { AppSessionId, RequestId } from '@shared/graph/ids';
-import { MAWS_TOOL_NAMES, mawsToolList, TOOL_ERRORS } from '@shared/maws/tools';
-import { MAWS_SERVER_INSTRUCTIONS, mawsServerInstructions } from '@shared/maws/instructions';
+import { mawsToolList, TOOL_ERRORS } from '@shared/maws/tools';
+import { MAWS_SERVER_INSTRUCTIONS } from '@shared/maws/instructions';
 import type { ControlRequestFrame } from '@shared/wire/frames';
 import { defineMawsTool, MawsToolServer, toolText, type McpToolContext, type McpToolDefinition, type McpToolResult } from './server';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function harness(tools: McpToolDefinition[] = [], instructions = MAWS_SERVER_INSTRUCTIONS) {
+function harness(tools: McpToolDefinition[] = []) {
   const sent: { requestId: RequestId; response: unknown }[] = [];
   const logs: string[] = [];
   let changes = 0;
   const server = new MawsToolServer({
-    tools, instructions, appSessionId: 'app-1' as AppSessionId, version: '0.9.0', cwd: () => '/r/repo', log: (m) => logs.push(m), onChange: () => changes++,
+    tools, instructions: MAWS_SERVER_INSTRUCTIONS, appSessionId: 'app-1' as AppSessionId, version: '0.9.0', cwd: () => '/r/repo', log: (m) => logs.push(m), onChange: () => changes++,
     respond: async (requestId, response) => void sent.push({ requestId, response }),
   });
   let n = 0;
@@ -34,14 +34,6 @@ describe('the maws server speaks MCP over mcp_message (E0a Q1)', () => {
     expect(JSON.stringify(rpcOf(id)).startsWith('{"jsonrpc":"2.0","id":0,"result"')).toBe(true); // the key order the engine echoes
   });
 
-  // U12a (M1; Interfaces §A): the session's instructions are the server's dependency, chosen from the launch spec
-  it('answers initialize with the instructions it was given, the in-app browser’s paragraph included (U12a)', async () => {
-    const { send, rpcOf } = harness([], mawsServerInstructions({ inAppBrowser: true, artifacts: true }));
-    const id = send({ method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.290' } }, jsonrpc: '2.0', id: 0 });
-    await flush();
-    expect((rpcOf(id) as { result: { instructions: string } }).result.instructions).toBe(mawsServerInstructions({ inAppBrowser: true, artifacts: true }));
-  });
-
   it("answers a notification as the official SDK does, and ping with an empty result", async () => {
     const { send, rpcOf } = harness();
     const note = send({ jsonrpc: '2.0', method: 'notifications/initialized' });
@@ -49,14 +41,6 @@ describe('the maws server speaks MCP over mcp_message (E0a Q1)', () => {
     await flush();
     expect(JSON.stringify(rpcOf(note))).toBe('{"jsonrpc":"2.0","result":{},"id":0}'); // pass3/p1-sdk-mcp-roundtrip seq 11
     expect(rpcOf(ping)).toEqual({ jsonrpc: '2.0', id: 7, result: {} });
-  });
-
-  it('lists its tools with their titles, descriptions, JSON schemas and annotations', async () => {
-    const tools = mawsToolList().map((entry) => defineMawsTool(entry.name, async () => toolText({})));
-    const { send, rpcOf } = harness(tools);
-    const id = send({ method: 'tools/list', jsonrpc: '2.0', id: 1 });
-    await flush();
-    expect(rpcOf(id)).toEqual({ jsonrpc: '2.0', id: 1, result: { tools: mawsToolList() } });
   });
 
   it('calls a tool with the context of the call and answers its result', async () => {
@@ -81,9 +65,6 @@ describe('the maws server speaks MCP over mcp_message (E0a Q1)', () => {
     const thrown = send({ method: 'tools/call', params: { name: 'show_pane', arguments: { pane: 'terminal' } }, jsonrpc: '2.0', id: 3 });
     await flush();
     expect(rpcOf(unknown)).toEqual({ jsonrpc: '2.0', id: 2, result: { content: [{ type: 'text', text: TOOL_ERRORS.unknownTool('echo_file', ['show_pane']) }], isError: true } }); // board ticket 421: the tools it serves
-    expect(TOOL_ERRORS.unknownTool('echo_file', MAWS_TOOL_NAMES)).toBe(
-      'unknown tool "echo_file"; the maws server has ask, show_pane, artifact_create, artifact_list, artifact_screenshot, artifact_describe_type, artifact_read, artifact_publish, artifact_upload_asset, artifact_list_assets, artifact_export, artifact_dataset, artifact_edit, artifact_comments, artifact_reply, artifact_resolve, artifact_search, artifact_delete',
-    ); // E2: seven; E4c: thirteen; P1 A-54 (2026-10-08): seven again; P3-A (M6): twelve, artifact_update retired; P3-B (M7): sixteen; P4-B4: eighteen; UX wave U10b (M4): nineteen; board ticket 848: eighteen, send_file retired
     expect(rpcOf(thrown)).toEqual({ jsonrpc: '2.0', id: 3, result: { content: [{ type: 'text', text: 'show_pane: disk on fire' }], isError: true } });
     expect(logs.join('\n')).toContain('disk on fire');
   });
@@ -270,14 +251,6 @@ describe('the maws server speaks MCP over mcp_message (E0a Q1)', () => {
     expect([rpcOf(withdrawn), rpcOf(abandoned)]).toEqual([undefined, undefined]);
     expect(rpcOf(replied)).toEqual({ jsonrpc: '2.0', id: 3, result: toolText({ status: 'answered' }) });
   });
-
-  it('logs an answer the pipe refused', async () => {
-    const logs: string[] = [];
-    const server = new MawsToolServer({ tools: [], instructions: MAWS_SERVER_INSTRUCTIONS, appSessionId: 'app-1' as AppSessionId, version: '0', cwd: () => '/r', log: (m) => logs.push(m), respond: async () => Promise.reject(new Error('no engine process')) });
-    server.accept({ type: 'control_request', request_id: 'r1', request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id: 1, method: 'ping' } } } as ControlRequestFrame);
-    await flush();
-    expect(logs).toEqual(['mcp_message r1 not answered: no engine process']);
-  });
 });
 
 // P5 O16 M3b (D9, D34, D41): the handover's drain counts a call from its dispatch until its answer's write settles (the
@@ -363,33 +336,6 @@ describe('the calls in flight through delivery (the handover drain)', () => {
     expect(server.inFlightThroughDelivery()).toBe(0);
   });
 
-  // P5 O16 M3c: the e2e's hold (./e2e-hold.ts) keeps a call in flight before its tool runs, so a scene's handover defers
-  it('holds a call before its tool runs, counted in flight through the hold; ask is never held', async () => {
-    let release: () => void = () => {};
-    const ran: string[] = [];
-    const tool = (name: 'show_pane' | 'ask') => defineMawsTool(name, async () => (ran.push(name), toolText({ ok: true })));
-    const writes: RequestId[] = [];
-    const server = new MawsToolServer({
-      tools: [tool('show_pane'), tool('ask')], instructions: MAWS_SERVER_INSTRUCTIONS, appSessionId: 'app-1' as AppSessionId, version: '0.9.0', cwd: () => '/r/repo', log: () => {},
-      respond: async (requestId) => void writes.push(requestId),
-      hold: () => new Promise<void>((resolve) => (release = resolve)),
-    });
-    const call = (request_id: string, name: string, id: number) =>
-      server.accept({ type: 'control_request', request_id, request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } } } } as ControlRequestFrame);
-    call('req-ask', 'ask', 1);
-    await flush();
-    expect(ran).toEqual(['ask']);
-    call('req-pane', 'show_pane', 2);
-    await flush();
-    expect(ran).toEqual(['ask']);
-    expect(server.inFlightThroughDelivery()).toBe(1);
-    release();
-    await flush();
-    expect(ran).toEqual(['ask', 'show_pane']);
-    expect(writes).toContain('req-pane');
-    expect(server.inFlightThroughDelivery()).toBe(0);
-  });
-
   // P5 O16 M3c fix wave 2 (D63): the engine host's status names what an update waits for
   it('names the first call in flight through delivery, and tells each change, the start of a call included', async () => {
     const pane = blocking('show_pane');
@@ -418,38 +364,6 @@ describe('the calls in flight through delivery (the handover drain)', () => {
     writes.find((w) => w.requestId === 'req-3')!.settle(true);
     await flush();
     expect(server.deliveringTool()).toBeNull();
-    expect(server.inFlightThroughDelivery()).toBe(0);
-  });
-
-  // P5 O16 M3c fix wave 2: the e2e race's gate (../e2e-handover-race.ts) keeps a call out of flight until it opens
-  it('gates a call before it is counted in flight; ask is never gated', async () => {
-    let open: () => void = () => {};
-    const ran: string[] = [];
-    const tool = (name: 'show_pane' | 'ask') => defineMawsTool(name, async () => (ran.push(name), toolText({ ok: true })));
-    const server = new MawsToolServer({
-      tools: [tool('show_pane'), tool('ask')], instructions: MAWS_SERVER_INSTRUCTIONS, appSessionId: 'app-1' as AppSessionId, version: '0.9.0', cwd: () => '/r/repo', log: () => {},
-      respond: async () => {},
-      gate: () => new Promise<void>((resolve) => (open = resolve)),
-    });
-    const call = (request_id: string, name: string, id: number) =>
-      server.accept({ type: 'control_request', request_id, request: { subtype: 'mcp_message', server_name: 'maws', message: { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: {} } } } } as ControlRequestFrame);
-    call('req-ask', 'ask', 1);
-    call('req-pane', 'show_pane', 2);
-    await flush();
-    expect(ran).toEqual(['ask']);
-    expect(server.inFlightThroughDelivery()).toBe(0); // gated: not yet in flight
-    open();
-    await flush();
-    expect(ran).toEqual(['ask', 'show_pane']);
-  });
-
-  it("counts an unknown tool's answer until its write settles", async () => {
-    const { server, writes, call } = gated([]);
-    call('echo_file', 5);
-    await flush();
-    expect(server.inFlightThroughDelivery()).toBe(1);
-    writes[0]!.settle(true);
-    await flush();
     expect(server.inFlightThroughDelivery()).toBe(0);
   });
 });

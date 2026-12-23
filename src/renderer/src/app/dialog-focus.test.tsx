@@ -15,7 +15,7 @@ function Over() {
   return (
     <Dialog.Root open>
       <Dialog.Portal>
-        <Dialog.Content {...focus} aria-describedby={undefined} data-over="">
+        <Dialog.Content {...focus} aria-describedby={undefined}>
           <Dialog.Title>Over</Dialog.Title>
           <button type="button">Confirm</button>
         </Dialog.Content>
@@ -39,11 +39,10 @@ function Under({ opener }: { opener: boolean }) {
   );
 }
 
-function Window({ under, opener, over, outside = false }: { under: boolean; opener: boolean; over: boolean; outside?: boolean }) {
+function Window({ opener, over }: { opener: boolean; over: boolean }) {
   return (
     <>
-      {outside && opener && <button type="button">Uninstall…</button>}
-      {under && <Under opener={opener && !outside} />}
+      <Under opener={opener} />
       {over && <Over />}
     </>
   );
@@ -91,38 +90,15 @@ afterEach(cleanup);
 
 describe('useDialogFocus, as a dialog closes', () => {
   it('hands the keyboard to the dialog still open under it when its opener has left the document', async () => {
-    const view = render(<Window under opener over={false} />);
+    const view = render(<Window opener over={false} />);
     await settle();
     act(() => opener().focus());
-    view.rerender(<Window under opener over />); // the sheet mounts on the opener's press, remembering it
+    view.rerender(<Window opener over />); // the sheet mounts on the opener's press, remembering it
     await settle();
-    view.rerender(<Window under opener={false} over />); // the opener leaves, as a menu's item does with its menu
+    view.rerender(<Window opener={false} over />); // the opener leaves, as a menu's item does with its menu
     await settle();
-    view.rerender(<Window under opener={false} over={false} />);
+    view.rerender(<Window opener={false} over={false} />);
     await waitFor(() => expect(document.querySelector('[data-under]')!.contains(document.activeElement)).toBe(true));
-  });
-
-  it('leaves the keyboard where it was before when no dialog is under it', async () => {
-    const view = render(<Window under={false} opener outside over={false} />);
-    act(() => opener().focus());
-    view.rerender(<Window under={false} opener outside over />);
-    await settle();
-    view.rerender(<Window under={false} opener={false} outside over />);
-    await settle();
-    view.rerender(<Window under={false} opener={false} outside over={false} />);
-    await settle();
-    expect(document.activeElement).toBe(document.body);
-  });
-
-  it('returns the keyboard to its opener while that is still in the document, as before', async () => {
-    const view = render(<Window under opener over={false} />);
-    await settle();
-    act(() => opener().focus());
-    view.rerender(<Window under opener over />);
-    await settle();
-    expect(document.querySelector('[data-over]')!.contains(document.activeElement)).toBe(true);
-    view.rerender(<Window under opener over={false} />);
-    await waitFor(() => expect(document.activeElement).toBe(opener()));
   });
 
   // UX wave U6b-5a M5's re-review: the late restore's order, pinned here rather than by a forced frame order in

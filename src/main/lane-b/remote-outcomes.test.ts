@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import { CONTROL_KEYS } from '@shared/ipc/schema/remote';
 import { record } from '../../../test/support/builders';
-import { controlsOverlay, outcomeAsResult, pendingResult, REMOTE_GAPS, remoteLinkView, sessionReason } from './remote-outcomes';
+import { controlsOverlay, outcomeAsResult, REMOTE_GAPS, sessionReason } from './remote-outcomes';
 import type { RemoteSessionState } from './remote-session';
 
 const MINI = 'MiniMachineRef00000000' as MachineRef;
@@ -51,20 +51,9 @@ describe('outcomeAsResult', () => {
     // the control: another failure of the same act loses its issues and takes the act's words
     expect(outcomeAsResult('files.readOutside', 'mini', { state: 'failed', error: { code: 'internal', message: 'not found: /srv/x', issues: { refusal: 'other' } } })).toEqual({ ok: false, error: { code: 'internal', message: 'Not opened: not found: /srv/x' } });
   });
-
-  it('words the pending bound', () => {
-    expect(pendingResult('session.send', 'mini')).toEqual({ ok: false, error: { code: 'timeout', message: 'mini took the message but hasn’t confirmed it; check the transcript' } });
-    expect(pendingResult('session.interrupt', 'mini')).toMatchObject({ ok: false, error: { code: 'timeout', message: 'mini took the request but hasn’t confirmed it' } });
-  });
 });
 
 describe('the link and the overlay', () => {
-  it('reads the link: its state, carrier, refusal, this member and its machine rights', () => {
-    const link = { state: () => 'up' as const, carrier: () => 'relay' as const, refusal: () => null, caps: () => ({ member: 'm-a', device: 'd', clientClass: 'native-mac', machine: { grades: ['spawn', 'other'] }, stateVersion: 3 }) };
-    expect(remoteLinkView(link as never)).toEqual({ state: 'up', carrier: 'relay', refusal: null, member: 'm-a', rights: ['spawn'] });
-    expect(remoteLinkView({ state: () => 'connecting', carrier: () => null, refusal: () => null, caps: () => null } as never)).toEqual({ state: 'connecting', carrier: null, refusal: null, member: null, rights: [] });
-  });
-
   it('closes every control while a reason stands: the device refused, the link closed, the session not placed', () => {
     expect(sessionReason(state(), up, 'mini')).toBeNull();
     expect(sessionReason(state(), { ...up, state: 'down', refusal: 'removed' }, 'mini')).toBe('This Mac is no longer allowed on mini');

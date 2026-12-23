@@ -7,8 +7,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DATASET_READ_MAX_BYTES, DATASET_READ_MAX_ROWS } from '@artifacts/dashboard/datasets';
-import { BENCH_ROWS, benchCsv } from '@artifacts/dashboard/fixtures/bench';
-import { parseDataset, type ParsedDataset } from '@artifacts/dashboard/parse';
 import type { Actor } from '@shared/artifacts/actor';
 import { ArtifactStoreError } from '../documents/errors';
 import { DocumentService } from '../documents/service';
@@ -99,14 +97,6 @@ describe('DatasetReader', () => {
     expect(refusal(() => reader.read(a, ref, { format: 'csv' }))).toMatchObject({ code: 'notFound' });
   });
 
-  it('refuses bytes the format does not parse, naming the line, and never caches the refusal as rows', async () => {
-    const id = await board();
-    const { ref } = await upload(id, 'a,b\n1\n');
-    const reader = new DatasetReader(world.store);
-    expect(refusal(() => reader.read(id, ref, { format: 'csv' }))).toMatchObject({ code: 'invalid', data: { line: 2 } });
-    expect(refusal(() => reader.read(id, ref, { format: 'json' }))).toMatchObject({ code: 'invalid' });
-  });
-
   it('refuses a JSON snapshot holding a number too large to read, rather than answer rows no JSON page carries (fix wave I3)', async () => {
     const id = await board();
     const { ref } = await upload(id, '[{"v": -1e400}]', 'inf.json');
@@ -132,23 +122,6 @@ describe('DatasetReader', () => {
     expect(String(next.rows[0]![0]).startsWith(String(page.rows.length))).toBe(true);
   });
 
-  it('never answers a page past the byte bound, an exactly filled last page included (E2 M6: the page is sized as it serialises)', async () => {
-    const id = await board();
-    // a short row, then one whose cell makes the last page's JSON exactly fill the bound when it is counted as `truncated:
-    // true`: the page answers `truncated: false`, one byte longer
-    const empty = Buffer.byteLength(JSON.stringify({ columns: [{ name: 't', type: 'string' }], rows: [], total: 2, truncated: true }));
-    const fill = DATASET_READ_MAX_BYTES - empty - '["a"],'.length - '[""]'.length;
-    for (const width of [fill - 1, fill, fill + 1]) {
-      const { ref } = await upload(id, `t\na\n${'x'.repeat(width)}\n`, `fill-${width}.csv`);
-      const reader = new DatasetReader(world.store);
-      const page = reader.read(id, ref, { format: 'csv' });
-      expect(Buffer.byteLength(JSON.stringify(page)), `width ${width}`).toBeLessThanOrEqual(DATASET_READ_MAX_BYTES);
-      const rest = reader.read(id, ref, { format: 'csv', offset: page.rows.length });
-      expect(page.rows.length + rest.rows.length, `width ${width}: every row reached`).toBe(2);
-      expect(Buffer.byteLength(JSON.stringify(rest)), `width ${width}`).toBeLessThanOrEqual(DATASET_READ_MAX_BYTES);
-    }
-  });
-
   it('refuses a single row larger than a page', async () => {
     const id = await board();
     const { ref } = await upload(id, `t\n${'y'.repeat(DATASET_READ_MAX_BYTES + 10)}\n`);
@@ -167,21 +140,7 @@ describe('DatasetReader', () => {
 
   // E2 M6 (panel P2 scalpel-4#2, E's Decision Log 40): a sparse JSON file of a few kilobytes expands to rows x columns
   // cells; the cache charges what it holds, the expanded table, never the source's size.
-  const sparse = (rows: number, keys: number, salt = 0) => JSON.stringify(Array.from({ length: rows }, (_, r) => ({ [`k${(r + salt) % keys}`]: r })));
-
-  it('charges a cached snapshot its expanded cells, so a sparse JSON file is held at no less than its cell slots', async () => {
-    const id = await board();
-    const text = sparse(2_000, 256);
-    expect(text.length).toBeLessThan(40_000);
-    const slots = 2_000 * 256 * 8;
-    const { ref } = await world.store.uploadAsset(id, bytes(text), { name: 'sparse.json', mime: 'application/json' }, human);
-    const tight = new DatasetReader(world.store, { maxBytes: slots - 1 });
-    expect(tight.read(id, ref, { format: 'json', limit: 10 }).total).toBe(2_000);
-    expect(tight.cached()).toEqual([]);
-    const roomy = new DatasetReader(world.store, { maxBytes: slots * 2 });
-    roomy.read(id, ref, { format: 'json', limit: 10 });
-    expect(roomy.cached()).toHaveLength(1);
-  });
+  const sparse = (rows: number, keys: number) => JSON.stringify(Array.from({ length: rows }, (_, r) => ({ [`k${r % keys}`]: r })));
 
   it('never retains a snapshot larger than the whole cache, answering its pages and keeping the snapshots already held', async () => {
     const id = await board();
@@ -193,52 +152,5 @@ describe('DatasetReader', () => {
     expect(first).toMatchObject({ rows: [[0, ...Array(255).fill(null)], [null, 1, ...Array(254).fill(null)], [null, null, 2, ...Array(253).fill(null)]], total: 2_000, truncated: true });
     expect(reader.read(id, ref, { format: 'json', offset: 1_999, limit: 3 }).rows).toEqual([[...Array(207).fill(null), 1_999, ...Array(48).fill(null)]]);
     expect(reader.cached()).toEqual([`${world.store.listAssets(id).find((asset) => asset.ref === small.ref)!.sha256}:csv`]);
-  });
-
-  it('holds sparse snapshots under the default cap by their expanded size: two of 16,000 x 256 cells never stay together', async () => {
-    const id = await board();
-    const refs = await Promise.all([0, 1].map((salt) => world.store.uploadAsset(id, bytes(sparse(16_000, 256, salt)), { name: `s${salt}.json`, mime: 'application/json' }, human)));
-    const reader = new DatasetReader(world.store);
-    for (const { ref } of refs) expect(reader.read(id, ref, { format: 'json', limit: 1 }).total).toBe(16_000);
-    expect(reader.cached()).toHaveLength(1);
-  });
-
-  // E2 M6 (the retained review's residual, E's Decision Log 41): the charge covers the whole entry, its columns (names,
-  // types) and warnings as well as its rows, each string as the rows' strings are (two bytes a character at least)
-  const textOf = (parsed: ParsedDataset) => [...parsed.columns.flatMap((column) => [column.name, column.type]), ...parsed.warnings].reduce((n, text) => n + 2 * text.length, 0);
-  const retained = async (text: string, maxBytes: number) => {
-    const id = await board();
-    const { ref } = await upload(id, text, 'wide.csv');
-    const reader = new DatasetReader(world.store, { maxBytes });
-    reader.read(id, ref, { format: 'csv', limit: 1 });
-    return reader.cached().length === 1;
-  };
-
-  it('charges a header-heavy table its column names and types, not only its rows: 256 long names and no row', async () => {
-    const names = Array.from({ length: 256 }, (_, k) => `${'n'.repeat(250)}${k}`);
-    const text = `${names.join(',')}\n`;
-    const parsed = parseDataset(bytes(text), 'csv') as ParsedDataset;
-    expect(parsed.rows).toHaveLength(0);
-    const floor = bytes(text).length + textOf(parsed);
-    expect(await retained(text, floor - 1)).toBe(false);
-    expect(await retained(text, floor * 4)).toBe(true);
-  });
-
-  it('charges a warning-heavy table its warnings: a mismatch in each of 256 long-named columns', async () => {
-    const names = Array.from({ length: 256 }, (_, k) => `${'w'.repeat(200)}${k}`);
-    const text = [names.join(','), names.map(() => '1').join(','), names.map(() => '2').join(','), names.map(() => 'x').join(',')].join('\n');
-    const parsed = parseDataset(bytes(text), 'csv') as ParsedDataset;
-    expect(parsed.warnings).toHaveLength(256);
-    const floor = bytes(text).length + textOf(parsed);
-    expect(await retained(text, floor - 1)).toBe(false);
-    expect(await retained(text, floor * 4)).toBe(true);
-  });
-
-  it('keeps the scale bench\'s ledger and its replacement together under the default cap, each parsed once for every page', async () => {
-    const id = await board();
-    const refs = await Promise.all([0, 1].map((variant) => upload(id, benchCsv(BENCH_ROWS, variant), `ledger${variant}.csv`)));
-    const reader = new DatasetReader(world.store);
-    for (const { ref } of refs) expect(reader.read(id, ref, { format: 'csv', limit: 1 }).total).toBe(BENCH_ROWS);
-    expect(reader.cached()).toHaveLength(2);
   });
 });

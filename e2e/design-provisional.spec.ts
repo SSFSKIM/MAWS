@@ -11,12 +11,12 @@
 // naming its file, its changed element drawn over the veiled live one before the call); a new board is drawn whole as a
 // ghost at its frame once `canvas.json`'s entry for it is whole, and is swapped for the real board at the commit; the
 // element swaps with no sample showing neither and none showing both; a stale publish is seen, refused and withdrawn
-// without trace, the revision and the board unchanged; on the active board an ARMED element is never covered while the
-// agent streams into it and a neighbour (the protection is the active board's: an inactive board's element is drawn).
-import { expect, test, type Locator } from '@playwright/test';
+// without trace, the revision and the board unchanged. That an ARMED element of the active board is never covered is
+// src/artifacts/design/editor/provisional.dom.test.tsx's.
+import { expect, test } from '@playwright/test';
 import { pieces } from './support/document-provisional';
-import { boardOf, filesOf, plain, seamInstalled, seed, editDesign, tabsOf } from './support/design';
-import { boxDisturbed, brief, entrySwapOffenders, isVeiled, layerOf, nothingDrawn, ok, openFromLibrary, recordSlides, revisionOf, shownOf, slideSwapOffenders, startWithSeam, type SeamApp, type SlideSample } from './support/slides-provisional';
+import { filesOf, seamInstalled, seed, editDesign } from './support/design';
+import { brief, entrySwapOffenders, isVeiled, layerOf, nothingDrawn, ok, openFromLibrary, recordSlides, revisionOf, shownOf, slideSwapOffenders, startWithSeam, type SeamApp, type SlideSample } from './support/slides-provisional';
 
 let app: SeamApp | null = null;
 test.afterEach(async () => {
@@ -66,10 +66,9 @@ async function designWithRead(a: SeamApp): Promise<{ id: string; read: Read }> {
   return { id: artifact.id, read: read.result! };
 }
 
-async function openDesign(a: SeamApp, id: string): Promise<Locator> {
-  const tab = await openFromLibrary(a.page, TITLE, id, '[data-design-editor]');
+async function openDesign(a: SeamApp, id: string): Promise<void> {
+  await openFromLibrary(a.page, TITLE, id, '[data-design-editor]');
   await expect(a.page.locator(`${ROOT(id)} ${LIVE.lede}`)).toHaveText(LEDE, { timeout: 15_000 });
-  return tab;
 }
 
 const last = async (seen: () => Promise<SlideSample[]>) => (await seen()).at(-1)!;
@@ -155,54 +154,5 @@ test('a publish drawn on the board it writes and a new board at its frame, as th
   await expect.poll(async () => nothingDrawn(await last(seen)), { timeout: 10_000, message: 'the refused layer withdrawn' }).toBe(true);
   expect(await revisionOf(page, id), 'the revision is unchanged').toBe(revisionBefore);
   expect(await filesOf(page, id), 'the design is unchanged').toEqual(filesBefore);
-  expect(app.launch.consoleErrors(), 'the console stays free of errors').toEqual([]);
-});
-
-test('on the active board an ARMED element is never covered while the agent streams into it and a neighbour; an inactive board’s element is drawn; the element drawn once let go', async () => {
-  test.setTimeout(150_000);
-  app = await startWithSeam('design-provisional-armed');
-  const { page, seam } = app;
-  const { id, read } = await designWithRead(app);
-  const tab = await openDesign(app, id);
-  // the phone zoomed to and made the active board, then its heading pressed: ARMED, its box focused (P4-B2 T1)
-  await tab.getByRole('button', { name: 'Board Phone options' }).click();
-  await page.getByRole('menuitem', { name: 'Zoom to board' }).click();
-  await tab.getByRole('button', { name: /^Phone, / }).click();
-  await expect.poll(async () => (await tabsOf(page, id)).find((v) => v.surface === 'main')?.currentBoard).toBe('phone');
-  const heading = (await page.locator(`${ROOT(id)} ${LIVE.title}`).boundingBox())!;
-  await page.mouse.click(heading.x + Math.min(20, heading.width / 2), heading.y + heading.height / 2);
-  const box = tab.locator(`${LIVE.title} .deck-textbox`);
-  await expect(box).toBeFocused();
-  await expect(tab.locator('[data-design-world][data-armed]')).toHaveCount(1);
-  const seen = await recordSlides(page, ROOT(id), LIVE);
-
-  const toolUseId = 'toolu_design_provisional_armed';
-  const args = publishArgs(id, read.revision, {
-    [boardPath('phone')]: read.files[boardPath('phone')]!.replace('Launch', 'Lift-off').replace(LEDE, LEDE_NEW),
-    [boardPath('tablet')]: read.files[boardPath('tablet')]!.replace('Dashboard', 'Dashboard, live'),
-  });
-  const t0 = Date.now();
-  await seam.stream(AGENT, toolUseId, 'artifact_publish', pieces(JSON.stringify(args)), 15);
-  await expect.poll(async () => shownOf(await last(seen), 'phone', 'lede')?.text, { timeout: 10_000, message: 'the neighbour drawn' }).toBe(LEDE_NEW);
-  await expect.poll(async () => shownOf(await last(seen), 'tablet', 'head')?.text, { timeout: 10_000, message: 'the inactive board’s element drawn' }).toBe('Dashboard, live');
-  await test.step('the armed element held back with its box, focus and text exact; the neighbour and the other board drawn', async () => {
-    const samples = await seen();
-    const covered = samples.filter((s) => boxDisturbed(s, 'phone', 'title', 'Launch')); // the box alone, its text exact, nothing of the layer over it
-    expect(covered.map((s) => brief(s, t0)), 'the armed element covered or its box disturbed').toEqual([]);
-    expect(layerOf(samples.at(-1)!, 'phone')?.held).toContain('title');
-    expect(layerOf(samples.at(-1)!, 'tablet')?.held ?? [], 'nothing held on an inactive board').toEqual([]);
-    await expect(box).toBeFocused();
-    expect((await tabsOf(page, id)).find((v) => v.surface === 'main')?.selection).toEqual(['title']);
-  });
-  // let go: ARMED, then nothing selected (P4-B2's Escapes); the agent's heading is drawn at the next state change
-  await page.keyboard.press('Escape');
-  await expect.poll(async () => (await tabsOf(page, id)).find((v) => v.surface === 'main')?.selection).toEqual([]);
-  await expect(box).toHaveCount(0);
-  await expect.poll(async () => shownOf(await last(seen), 'phone', 'title')?.text, { timeout: 10_000, message: 'the heading drawn once let go' }).toBe('Lift-off');
-  // the call is abandoned: the layer goes without trace
-  await seam.drop(AGENT, toolUseId);
-  await expect.poll(async () => nothingDrawn(await last(seen)), { timeout: 5_000 }).toBe(true);
-  expect((await last(seen)).live).toEqual(expect.objectContaining({ title: 'Launch', lede: LEDE, head: 'Dashboard' }));
-  expect(plain((await boardOf(page, id, 'phone')).children.find((c) => c.id === 'title'))).toBe('Launch');
   expect(app.launch.consoleErrors(), 'the console stays free of errors').toEqual([]);
 });

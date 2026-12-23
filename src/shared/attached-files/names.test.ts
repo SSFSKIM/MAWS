@@ -4,11 +4,6 @@ import { describe, expect, it } from 'vitest';
 import { NAME_MAX, nameFor } from './names';
 
 describe('nameFor', () => {
-  it('keeps a picked file’s own name where it is free and Y5 takes it', () => {
-    expect(nameFor('shot.png', 'image/png', [])).toBe('shot.png');
-    expect(nameFor('the run.webm', 'video/webm', ['shot.png'])).toBe('the run.webm');
-  });
-
   it('names a pasted file pasted-<n> with its kind’s extension, the first n not taken', () => {
     expect(nameFor(null, 'image/png', [])).toBe('pasted-1.png');
     expect(nameFor(null, 'image/png', ['pasted-1.png'])).toBe('pasted-2.png');

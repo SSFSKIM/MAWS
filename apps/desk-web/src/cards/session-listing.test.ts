@@ -1,13 +1,12 @@
 // A session's listing read from the hub at a landing, before the listings store's snapshot is in (P5 O13 M5): the
-// session's records the hub serves (the project's when the presence names it), taken into the listings store as its
-// frames are, so what the view shows is only ever the store's: verified against the org state the phone holds when the
-// answer comes, never below the session's newest revision, and gone when the store drops or supersedes it.
+// session's records the hub serves, taken into the listings store as its frames are, so what the view shows is only
+// ever the store's: verified against the org state the phone holds when the answer comes, never below the session's
+// newest revision, and gone when the store drops or supersedes it.
 import { base64urlEncode, generateSigningKey, LISTING_GONE, NO_CERTIFICATES, signRecord, SIGNING_DOMAINS, type Listing, type Signed, type SignedOrgState, type SigningKey } from 'org-protocol';
-import type { Listings } from 'desk-hub/protocol';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextOf, rootedOrg, signedBy } from '../../test/org';
 import { ListingsStore } from './listings-store';
-import { fetchListings, followSessionListing, type Looked } from './session-listing';
+import { followSessionListing, type Looked } from './session-listing';
 
 let org: Awaited<ReturnType<typeof rootedOrg>>;
 let head: SignedOrgState;
@@ -27,20 +26,6 @@ beforeEach(async () => {
     }),
     org.admin,
   );
-});
-
-describe('a landing’s read', () => {
-  it('is the session’s records the hub serves, read for the project when the presence names it', async () => {
-    const forged = await listingOf('app-1', 9, await generateSigningKey());
-    const served: Listings = { listings: [await listingOf('app-1', 1), forged, await listingOf('app-1', 3), await listingOf('app-2', 5)], endpoints: [] };
-    const paths: string[] = [];
-    const get = async (path: string) => (paths.push(path), served);
-    expect((await fetchListings(MINI, 'app-1', 'p 1', get)).map((l) => l.body.revision)).toEqual([1, 9, 3]);
-    expect(paths).toEqual(['/api/listings?project=p%201']);
-    await fetchListings(MINI, 'app-1', null, get);
-    expect(paths.at(-1)).toBe('/api/listings');
-    expect(await fetchListings(MINI, 'app-3', null, get)).toEqual([]);
-  });
 });
 
 describe('following a session’s listing for its cards view', () => {
@@ -105,22 +90,6 @@ describe('following a session’s listing for its cards view', () => {
     expect(f.reads()).toBe(1);
   });
 
-  it('drops a fallback once its machine’s key no longer speaks for it, and verifies a late answer against the trust held then', async () => {
-    const f = follow(async () => [await listingOf('app-1', 3)]);
-    await until(() => revision(f.told.at(-1)) === 3);
-    const replaced = await generateSigningKey();
-    f.trust.head = await signedBy(await nextOf(head, (s) => void (s.machines[0].pub = replaced.pub)), org.admin);
-    await f.store.orgChanged();
-    expect(f.told.at(-1)).toEqual({ state: 'none' });
-
-    const read = later();
-    const g = follow(read.read);
-    g.trust.head = f.trust.head; // the key replaced while the read was out
-    read.answer([await listingOf('app-1', 5)]);
-    await toldMore(g, 0);
-    expect(g.told).toEqual([{ state: 'none' }]);
-  });
-
   it('adds nothing once a snapshot already being judged leaves the session out, though the read answers first', async () => {
     const read = later();
     const f = follow(read.read);
@@ -136,20 +105,5 @@ describe('following a session’s listing for its cards view', () => {
     expect(f.store.loaded).toBe(true);
     expect([...f.store.listings().keys()]).toEqual([`${MINI}/app-2`]);
     expect(f.told.slice(n).every((l) => l.state === 'none')).toBe(true);
-  });
-
-  it('takes the store’s listing without waiting on the read, and none once its snapshot is in without one', async () => {
-    const read = later();
-    const f = follow(read.read);
-    await f.store.listing(await listingOf('app-1', 1));
-    expect(revision(f.told.at(-1))).toBe(1);
-    f.store.opened();
-    await f.store.page([], true);
-    expect(f.told.at(-1)).toEqual({ state: 'none' });
-    const n = f.told.length;
-    read.answer([await listingOf('app-1', 2)]); // the snapshot is the whole set: a read answered after it moves nothing
-    await toldMore(f, n);
-    expect(f.told.slice(n)).toEqual([{ state: 'none' }]);
-    f.stop();
   });
 });

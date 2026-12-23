@@ -157,11 +157,6 @@ export class TestReader implements FileReader {
     for (const resolve of this.held.splice(0)) resolve(true);
   }
 
-  // the oldest read held goes on; the rest stay held, and reads begun from now are held still
-  releaseOne(): void {
-    this.held.shift()?.();
-  }
-
   get waiting(): number {
     return this.held.length;
   }

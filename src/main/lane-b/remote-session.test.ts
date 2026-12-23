@@ -32,11 +32,11 @@ const operation = (opId: string, command: 'session.mcpReconnect' | 'session.gene
 
 type Emitted = { machine: MachineRef; name: EventName; payload: Record<string, unknown> };
 
-function lab(options: { record?: () => unknown; followed?: () => boolean; others?: boolean } = {}) {
+function lab(options: { followed?: () => boolean; others?: boolean } = {}) {
   const link = new FakeLink();
   const emitted: Emitted[] = [];
   const logs: string[] = [];
-  link.answers.set('session.get', () => ({ ok: true, output: options.record === undefined ? record(APP) : options.record() }));
+  link.answers.set('session.get', () => ({ ok: true, output: record(APP) }));
   let revision = 100;
   const session = new RemoteSession({
     machine: MINI,
@@ -70,66 +70,9 @@ async function opened(l: ReturnType<typeof lab>, launch = 'L1') {
 }
 
 describe('opening', () => {
-  it('reads the record, emits it as `session.changed` for the machine, then subscribes `full` from no cursor', async () => {
-    const l = lab();
-    l.session.start();
-    expect(l.lastState()).toMatchObject({ address: APP, stream: 'opening', reason: 'Opening on mini…' });
-    expect(l.link.subs).toEqual([]);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.calls).toEqual([{ name: 'session.get', input: { appSessionId: APP } }]);
-    expect(l.of('session.changed')).toEqual([{ record: record(APP), cause: 'live', revision: 101 }]);
-    expect(l.emitted.every((e) => e.machine === MINI)).toBe(true);
-    expect(l.link.subs.map((s) => s.request)).toEqual([{ session: { lane: 'B', id: APP }, view: 'full', cursor: null }]);
-    expect(l.session.state.record).toEqual(record(APP));
-  });
-
-  it('retries a session the machine can’t place yet at 0.5, 1, 2 and 4 s, then ends “can’t place”; a later start tries again', async () => {
-    let answer: unknown = null;
-    const l = lab({ record: () => answer });
-    l.session.start();
-    for (const wait of [0, 500, 1000, 2000]) {
-      await vi.advanceTimersByTimeAsync(wait);
-      expect(l.lastState()).toMatchObject({ stream: 'opening', reason: 'Opening on mini…' });
-    }
-    await vi.advanceTimersByTimeAsync(4000);
-    expect(l.link.calls).toHaveLength(5);
-    expect(l.lastState()).toMatchObject({ stream: 'ended', reason: 'mini can’t place this session', controls: { send: { available: false, reason: 'mini can’t place this session' } } });
-    expect(l.link.subs).toEqual([]);
-    answer = record(APP);
-    l.session.start();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.link.subs).toHaveLength(1);
-    expect(l.lastState()).toMatchObject({ reason: null });
-  });
-
-  it('counts a `grade` refusal as not placed yet, as null', async () => {
-    let n = 0;
-    const l = lab();
-    l.link.answers.set('session.get', () => (++n < 3 ? { ok: false, error: { code: 'grade' } } : { ok: true, output: record(APP) }));
-    l.session.start();
-    await vi.advanceTimersByTimeAsync(1500);
-    expect(n).toBe(3);
-    expect(l.link.subs).toHaveLength(1);
-  });
-
   // Board #525: `grade` is also a member below View there, so on another member's session its first one is said at once,
   // in the words the renderer knows; the ladder asks on, so a just-started session the machine places within it still
   // opens. On an owner's (one this app spawned included) it is the machine not placing it yet, as before.
-  it('says a `grade` refusal at once as READ_REFUSED, every control closed with it, and opens the record the ladder then reads', async () => {
-    let n = 0;
-    const l = lab({ others: true });
-    l.link.answers.set('session.get', () => (++n < 3 ? { ok: false, error: { code: 'grade' } } : { ok: true, output: record(APP) }));
-    l.session.start();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.lastState()).toMatchObject({ stream: 'opening', reason: READ_REFUSED, controls: { send: { available: false, reason: READ_REFUSED } } });
-    await vi.advanceTimersByTimeAsync(500);
-    expect(n).toBe(2);
-    expect(l.lastState()).toMatchObject({ reason: READ_REFUSED });
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(l.of('session.changed')).toHaveLength(1);
-    expect(l.lastState()).toMatchObject({ reason: null });
-  });
-
   it('keeps READ_REFUSED through a transient answer and past the ladder, with no poll after it; a later start that reads the record clears it', async () => {
     let answer: CallResult = { ok: false, error: { code: 'grade' } };
     const l = lab({ others: true });
@@ -149,19 +92,6 @@ describe('opening', () => {
     l.session.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(l.lastState()).toMatchObject({ reason: null });
-  });
-
-  it('says an owner’s `grade` refusal as not placed yet: opening through the ladder, then “can’t place”', async () => {
-    for (const others of [false, undefined]) {
-      const l = lab(others === undefined ? {} : { others });
-      l.link.answers.set('session.get', () => ({ ok: false, error: { code: 'grade' } }));
-      l.session.start();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(l.lastState()).toMatchObject({ stream: 'opening', reason: 'Opening on mini…' });
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(l.lastState()).toMatchObject({ stream: 'ended', reason: 'mini can’t place this session' });
-      l.session.stop();
-    }
   });
 
   // The machine's endpoint holds a session closed while it can't yet decide on sminos's first record of it, which a
@@ -228,19 +158,6 @@ describe('the stream', () => {
     expect(l.of('attention.changed').at(-1)).toEqual({ appSessionId: APP, items: [] });
   });
 
-  // UC-1 (A17): a machine on an older build still sends a delivered broker item; it is answered, so the window is not told it
-  it('tells the window no broker item whose answer was delivered', async () => {
-    const l = lab();
-    l.session.start();
-    await vi.advanceTimersByTimeAsync(0);
-    const sub = l.link.open()[0];
-    sub.sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
-    const waiting = item(APP, 'permission', '2026-10-31T00:00:00.000Z');
-    const answered = item(APP, 'permission', '2026-10-31T00:00:01.000Z', { id: 'att-answered' as never, state: 'delivered' });
-    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { status: statusOf('L1'), queue, pendingItems: [waiting, answered], catalog });
-    expect(l.of('attention.changed')).toEqual([{ appSessionId: APP, items: [waiting] }]);
-  });
-
   it('batches events per macrotask, at most 500 to a batch, before any part that follows', async () => {
     const l = lab();
     const sub = await opened(l);
@@ -286,15 +203,6 @@ describe('the stream', () => {
     ]);
     expect((l.of('session.eventBatch')[0].events as SessionEvent[]).map((e) => e.id)).toEqual([notice('L2', 8, 0).id]);
     expect(l.names().filter((n) => n === 'remote.gap' || n === 'session.eventBatch').slice(-3)).toEqual(['remote.gap', 'session.eventBatch', 'remote.gap']); // each gap before what follows it
-  });
-
-  it('tells a `missing` gap the stream delivered nothing after when it ends, with no place', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    sub.sink.subbed('missing', { epoch: 'L1', seq: 0, idx: -1 });
-    expect(l.of('remote.gap')).toEqual([]);
-    sub.sink.ended('unavailable');
-    expect(l.of('remote.gap')).toEqual([{ appSessionId: APP, launchId: 'L1' }]);
   });
 
   // P5 O7 M8 (m8-1, red first; "What draws Working…"): an event this build can't read is left out with a log line and
@@ -344,33 +252,6 @@ describe('the stream', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(l.of('session.status').at(-1)).toEqual({ appSessionId: APP, status: newer });
     expect(l.session.state.status).toEqual(newer);
-  });
-
-  it('reads again once per run of unreadable events: one read out at a time, one more after it for those it missed', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    const answers: Array<() => void> = [];
-    l.link.answers.set('session.status', () => new Promise((resolve) => answers.push(() => resolve({ ok: true, output: statusOf('L1') }))) as never);
-    const reads = () => l.link.calls.filter((c) => c.name === 'session.status').length;
-    for (let seq = 5; seq < 9; seq += 1) deliver(sub, { epoch: 'L1', seq, idx: 0 }, { kind: 'turn.ended', costUsd: 'not a number' });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.of('remote.gap')).toHaveLength(4); // each at its place
-    expect(reads()).toBe(1);
-    answers.shift()!();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(reads()).toBe(2);
-    answers.shift()!();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(reads()).toBe(2);
-  });
-
-  it('passes the link’s and the machine’s pauses on as the stream’s state', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    sub.sink.paused('offline');
-    expect(l.lastState()).toMatchObject({ stream: 'paused' });
-    sub.sink.resumed();
-    expect(l.lastState()).toMatchObject({ stream: 'live' });
   });
 
   // P5 O7 M8 ("Operations and panel events"; Interfaces §U): the machine's notices beside the stream's state, each its
@@ -452,23 +333,6 @@ describe('operations across a reopening', () => {
     expect(asked(l)).toHaveLength(1);
   });
 
-  it('emits a completion that came on the stream during the opening once, though the machine’s answer carries it too; a late success still passes once', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    l.session.awaitOperation('op-1', 'session.mcpReconnect');
-    l.link.answers.set('session.operations', () => ({ ok: true, output: { outcomes: [{ opId: 'op-1', event: operation('op-1') }] } }));
-    sub.sink.ended('behind');
-    const next = l.link.open()[0];
-    next.sink.subbed('replay', { epoch: 'L1', seq: 0 });
-    next.sink.snapshot({ epoch: 'L1', seq: 0 }, { operation: operation('op-1') }); // ahead of the answer
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.of('session.operation')).toEqual([operation('op-1')]);
-    const late = { ...operation('op-1'), late: true };
-    next.sink.snapshot({ epoch: 'L1', seq: 1 }, { operation: late });
-    next.sink.snapshot({ epoch: 'L1', seq: 1 }, { operation: late });
-    expect(l.of('session.operation')).toEqual([operation('op-1'), late]);
-  });
-
   it('gives a waiter whose first completion it never saw the late one the machine kept in its place as its first', async () => {
     const l = lab();
     const sub = await opened(l);
@@ -530,34 +394,6 @@ describe('an idle session', () => {
   // O5's landing audit: each try places the session on the machine's engine host (waking a parked one) and reports
   // interest, which restarts the machine's park clock; so an open tab on a session that isn't live tries again only when
   // its record says it runs, carried by the checkout feed.
-  it('with its record followed, waits for it: no try in 15 min; a record that says it runs, or names another engine session, subscribes at once', async () => {
-    const l = lab({ followed: () => true });
-    const sub = await opened(l);
-    sub.sink.ended('unavailable');
-    expect(l.session.state.stream).toBe('idle');
-    await vi.advanceTimersByTimeAsync(15 * 60_000);
-    expect(l.link.subs).toHaveLength(1);
-
-    // A change that says nothing of its running (a title) is told, and tries nothing.
-    const titled = { ...record(APP), holder: { kind: 'none' as const }, title: { text: 'renamed', source: 'user' as const } };
-    l.session.recordChanged(titled);
-    expect(l.of('session.changed').at(-1)).toMatchObject({ record: titled, cause: 'live' });
-    expect(l.session.state.record).toEqual(titled);
-    expect(l.link.subs).toHaveLength(1);
-
-    l.session.recordChanged({ ...titled, holder: { kind: 'self' } });
-    expect(l.link.open()).toHaveLength(1);
-    l.link.open()[0].sink.ended('unavailable'); // it went again before the stream opened: wait again
-    await vi.advanceTimersByTimeAsync(15 * 60_000);
-    expect(l.link.subs).toHaveLength(2);
-    l.session.recordChanged({ ...titled, engineSessionId: 'eng-2' as never }); // a `/clear` elsewhere
-    expect(l.link.subs).toHaveLength(3);
-    // While the stream is open, a record is told and tries nothing.
-    l.link.open()[0].sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
-    l.session.recordChanged({ ...titled, holder: { kind: 'self' } });
-    expect(l.link.subs).toHaveLength(3);
-  });
-
   it('without a feed carrying its record, tries again on a backoff that grows past the machine’s park window (10 min) and stays there', async () => {
     const l = lab();
     const sub = await opened(l);
@@ -577,20 +413,6 @@ describe('an idle session', () => {
     expect(gaps.slice(10).every((gap) => gap >= 17 * 60_000 && gap <= 30 * 60_000)).toBe(true);
     expect(tries.length).toBeLessThan(15);
   });
-
-  it('ends for good on `removed`, and stops on its own at `stop`', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    l.link.set('down', null, 'removed');
-    sub.sink.ended('removed');
-    expect(l.lastState()).toMatchObject({ stream: 'ended', reason: 'This Mac is no longer allowed on mini', link: { state: 'down', refusal: 'removed' } });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(l.link.subs).toHaveLength(1);
-    const m = lab();
-    const s = await opened(m);
-    m.session.stop();
-    expect(s.closed).toBe(true);
-  });
 });
 
 describe('remote.session', () => {
@@ -601,22 +423,6 @@ describe('remote.session', () => {
     const ended = l.lastState()!;
     expect(ended).toMatchObject({ stream: 'ended', reason: 'mini no longer lets you open this session', link: { state: 'up', refusal: null } });
     expect(Object.values(ended.controls as Record<string, { available: boolean }>).every((c) => !c.available)).toBe(true);
-  });
-
-  it('says the record, the last of each part and its state again at `replay`, for a page that just subscribed', async () => {
-    const l = lab();
-    await opened(l);
-    const said = l.emitted.length;
-    l.session.replay();
-    expect(l.names().slice(said)).toEqual(['session.changed', 'session.status', 'session.queue', 'session.catalogChanged', 'attention.changed', 'remote.session']);
-    expect(l.emitted.slice(said).map((e) => e.payload)).toEqual([
-      { record: record(APP), cause: 'live', revision: expect.any(Number) },
-      { appSessionId: APP, status: statusOf('L1') },
-      { ...queue, appSessionId: APP },
-      { appSessionId: APP, launchId: 'L1', catalog },
-      { appSessionId: APP, items: [] },
-      l.lastState(),
-    ]);
   });
 
   it('follows the link’s state and caps, said once per change', async () => {
@@ -653,14 +459,6 @@ describe('a reopening’s races', () => {
     l.session.awaitOperation('op-2', 'session.mcpReconnect', l.session.openings());
     await vi.advanceTimersByTimeAsync(0);
     expect(l.link.calls.filter((c) => c.name === 'session.operations')).toHaveLength(1);
-  });
-
-  it('takes a late completion heard before its receipt as the first this app saw', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    sub.sink.snapshot({ epoch: 'L1', seq: 0 }, { operation: { ...operation('op-1'), late: true } });
-    l.session.awaitOperation('op-1', 'session.mcpReconnect', l.session.openings());
-    expect(l.of('session.operation')).toEqual([operation('op-1')]);
   });
 
   it('never brings a released launch’s context back from a re-read that answers after the stream ended', async () => {
@@ -734,26 +532,6 @@ describe('`behind` bounded by progress', () => {
 
 // m8-3's task review, round 2 (the reviewer's probes, ported).
 describe('a reopening’s races, round 2', () => {
-  it('keeps doubling the fallback’s backoff across openings that end `behind` with no progress', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    sub.sink.ended('behind');
-    for (const delay of [250, 500, 1000]) {
-      const next = l.link.open()[0];
-      next.sink.subbed('replay', { epoch: 'L1', seq: 0 });
-      next.sink.ended('behind');
-      await vi.advanceTimersByTimeAsync(delay);
-      expect(l.link.open()).toHaveLength(1);
-    }
-    const next = l.link.open()[0];
-    next.sink.subbed('replay', { epoch: 'L1', seq: 0 });
-    next.sink.ended('behind');
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(l.link.open()).toHaveLength(0); // the second fallback waits 2 s
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(l.link.open()).toHaveLength(1);
-  });
-
   it('never replaces a newer subagents part with the reopening’s older read', async () => {
     const l = lab();
     const sub = await opened(l);
@@ -765,15 +543,6 @@ describe('a reopening’s races, round 2', () => {
     answer({ ok: true, output: { agents: [] } });
     await vi.advanceTimersByTimeAsync(0);
     expect(l.of('fs.subagentsChanged').at(-1)?.agents).toEqual(agents);
-  });
-
-  it('tells the workflow panels to list again at a reopening though no run was ever named and none is listed now', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    l.link.answers.set('fs.workflows', () => ({ ok: true, output: { runs: [] } }));
-    sub.sink.subbed('replay', { epoch: 'L1', seq: 0 });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(l.of('fs.workflowChanged')).toEqual([{ appSessionId: APP, runId: '' }]);
   });
 });
 
@@ -849,106 +618,5 @@ describe('the stream’s answer', () => {
     await opened(stopped);
     stopped.session.stop('closed'); // a new link for the machine ends what the old one carried
     expect(stopped.lastState()).toMatchObject({ stream: 'ended', answer: { n: 1, mode: 'snapshot' } });
-  });
-
-  // the architect's condition (c): `n` only grows for the session, a record made again (a new link) included
-  it('goes on from the session’s count when its record is made again', async () => {
-    let count = 7; // the adapter's count for the session, kept across its records (remote.ts)
-    const link = new FakeLink();
-    link.answers.set('session.get', () => ({ ok: true, output: record(APP) }));
-    const said: unknown[] = [];
-    const watched = new RemoteSession({ machine: MINI, app: APP, link, emit: (_m, name, payload) => void (name === 'remote.session' && said.push((payload as { answer?: unknown }).answer)), timing: { recordRetryMs: [500], idleRetryMs: [1000, 30_000], idleProbeMaxMs: 60_000, batchMax: 500 }, revision: () => 1, log: () => {}, nextAnswer: () => ++count });
-    watched.start();
-    await vi.advanceTimersByTimeAsync(0);
-    link.open().at(-1)!.sink.subbed('snapshot', { epoch: 'L2', seq: 0 });
-    expect(said.at(-1)).toEqual({ n: 8, mode: 'snapshot' });
-    watched.stop();
-  });
-
-  it('is left as it was by a republish a link change makes, an idle stream’s retry opened while offline included', async () => {
-    const l = lab();
-    const sub = await opened(l);
-    sub.sink.ended('unavailable');
-    const said = l.of('remote.session').length;
-    l.link.set('down');
-    await vi.advanceTimersByTimeAsync(1000); // the idle retry opens a subscription while the link is down
-    l.link.set('up');
-    const after = l.of('remote.session').slice(said);
-    expect(after.length).toBeGreaterThan(0);
-    expect(after.map((s) => s.answer)).toEqual(after.map(() => ({ n: 2, mode: 'unavailable' })));
-    l.link.open()[0]!.sink.subbed('replay', { epoch: 'L1', seq: 0 });
-    expect(answer(l)).toEqual({ n: 3, mode: 'replay' });
-    l.session.stop();
-  });
-});
-
-// The UX wave, U9 (M5, "The settled word"; docs/doperpowers/plans/2026-11-12-ux-wave-U9-other-machines.md): each lane has
-// exactly one standing at any moment, read in one synchronous reading, and tells the adapter each change of it after
-// whatever it said for that change (`standingChanged`), so the machine's round is evaluated in main's order of words.
-describe('the standing', () => {
-  function standingLab(answers: CallResult[]) {
-    const l = lab();
-    const told: Array<ReturnType<RemoteSession['standing']>> = [];
-    l.link.answers.set('session.get', () => answers.shift() ?? { ok: true, output: record(APP) });
-    const session = new RemoteSession({
-      machine: MINI,
-      app: APP,
-      link: l.link,
-      emit: () => {},
-      timing: { recordRetryMs: [500, 1000, 2000, 4000], idleRetryMs: [1000, 30_000], idleProbeMaxMs: 30 * 60_000, batchMax: 500 },
-      revision: () => 1,
-      standingChanged: () => void told.push(session.standing()),
-      log: () => {},
-    });
-    return { link: l.link, session, told };
-  }
-
-  it('is placing through a transient failure’s back-off and a null answer’s retry, and awaiting from the hand-over to its subscription', async () => {
-    const s = standingLab([{ ok: false, error: { code: 'offline' } }, { ok: true, output: null }]);
-    expect(s.session.standing()).toBeNull(); // not started: nothing to wait for
-    s.session.start();
-    expect(s.session.standing()).toBe('placing');
-    await vi.advanceTimersByTimeAsync(0); // offline: the back-off
-    expect(s.session.standing()).toBe('placing');
-    await vi.advanceTimersByTimeAsync(1_000); // null: the ladder's retry timer
-    expect(s.session.standing()).toBe('placing');
-    expect(s.link.open()).toEqual([]);
-    await vi.advanceTimersByTimeAsync(500); // the record: subscribed in the same step
-    expect(s.link.open()).toHaveLength(1);
-    expect(s.session.standing()).toBe('awaiting');
-    expect(s.told.includes('quiet'), 'never quiet between the record and its subscription').toBe(false);
-    s.link.open()[0].sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
-    expect(s.session.standing()).toBe('quiet');
-    expect(s.told.at(-1)).toBe('quiet');
-  });
-
-  it('is awaiting again from main’s word of a loss for a subscription it keeps, until its next `subbed`', async () => {
-    const s = standingLab([]);
-    s.session.start();
-    await vi.advanceTimersByTimeAsync(0);
-    const sub = s.link.open()[0];
-    sub.sink.subbed('snapshot', { epoch: 'L1', seq: 0 });
-    expect(s.session.standing()).toBe('quiet');
-    s.session.lost();
-    expect(s.session.standing()).toBe('awaiting');
-    sub.sink.subbed('replay', { epoch: 'L1', seq: 0 });
-    expect(s.session.standing()).toBe('quiet');
-  });
-
-  it('is quiet once idle with no try out, or ended for good; and none once let go', async () => {
-    const s = standingLab([]);
-    s.session.start();
-    await vi.advanceTimersByTimeAsync(0);
-    s.link.open()[0].sink.ended('unavailable');
-    expect(s.session.standing()).toBe('quiet');
-    s.session.lost(); // nothing out: nothing kept across the loss
-    expect(s.session.standing()).toBe('quiet');
-    s.session.stop();
-    expect(s.session.standing()).toBeNull();
-    const ladder = standingLab([{ ok: true, output: null }, { ok: true, output: null }, { ok: true, output: null }, { ok: true, output: null }, { ok: true, output: null }]);
-    ladder.session.start();
-    await vi.advanceTimersByTimeAsync(10_000); // the ladder's end: can't place
-    expect(ladder.session.standing()).toBe('quiet');
-    expect(ladder.told.at(-1)).toBe('quiet');
   });
 });

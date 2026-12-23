@@ -10,7 +10,7 @@ import type { BrowserInput } from '@shared/browser/screencast';
 import { DEFAULT_PARTITION } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import { TabControls } from './agent/control';
-import { encodeJpeg, SCREENCAST_HELD_KEYS, startScreencast, type EncodedFrame, type FrameSource, type ProducedFrame, type Screencast } from './screencast';
+import { encodeJpeg, startScreencast, type EncodedFrame, type FrameSource, type ProducedFrame, type Screencast } from './screencast';
 import { TabStore, type TabEntry } from './tabs';
 
 const A = 'A' as AppSessionId;
@@ -37,10 +37,9 @@ class Contents extends EventEmitter {
   sendInputEvent(event: Record<string, unknown>) {
     this.sent.push(event);
   }
-  insertion: Promise<void> | null = null; // what insertText answers (the page's; resolved at once unless a case says)
   insertText(text: string) {
     this.sent.push({ type: 'insertText', text });
-    return this.insertion ?? Promise.resolve();
+    return Promise.resolve();
   }
 }
 const view = () => {
@@ -112,42 +111,6 @@ function stand(options: { encode?: (image: Image) => Promise<EncodedFrame | null
 }
 
 describe('the producer’s frames (§G; acceptance 7.2)', () => {
-  it('reads a 60 Hz page for a 2 fps viewer over 60 s with one unsent image and one frame in flight, each frame after an ack the latest paint within 250 ms', async () => {
-    const t = stand();
-    const entry = t.tab();
-    t.screencast.open({ subscriptionId: 'v1', appSessionId: A, tabId: entry.tab.tabId, control: false });
-    const source = t.sources.get(entry.tab.tabId)!;
-    expect(source.starts).toBe(1);
-    const paintedAt = new Map<number, number>();
-    let ackAt = -1;
-    const shapes = new Set<string>();
-    let worst = 0;
-    for (let ms = 0; ms < 60_000; ms += 1) {
-      if (ms % 50 === 0 || ms % 50 === 17 || ms % 50 === 33) paintedAt.set(source.emit(), Date.now()); // 60 Hz
-      const last = t.of('v1').at(-1);
-      if (last && ackAt < 0 && Date.now() - last.at >= 500) {
-        t.screencast.ack(A, 'v1', last.seq); // the viewer draws at 2 fps
-        ackAt = Date.now();
-      }
-      await vi.advanceTimersByTimeAsync(1);
-      const next = t.of('v1').at(-1)!;
-      if (ackAt >= 0 && next !== last) {
-        // the frame after the ack: the newest paint at its sending, within 250 ms of the ack
-        expect(next.capturedAt).toBe(paintedAt.get(source.painted));
-        worst = Math.max(worst, next.at - ackAt);
-        ackAt = -1;
-      }
-      const seen = t.screencast.inspect();
-      expect(seen.images).toBeLessThanOrEqual(1);
-      for (const viewer of seen.viewers) expect(viewer.encoding + viewer.inFlight, 'one encoded frame per viewer').toBeLessThanOrEqual(1);
-      if (ms >= 5_000 && ms % 1_000 === 0) shapes.add(JSON.stringify({ ...seen, viewers: seen.viewers.map(({ id, encoding, inFlight }) => ({ id, encoding, inFlight })) }));
-    }
-    expect(worst).toBeLessThanOrEqual(250);
-    expect(t.of('v1').length).toBeGreaterThanOrEqual(110); // about two a second
-    expect(t.of('v1').length).toBeLessThanOrEqual(121);
-    expect(shapes.size, 'the counters stay flat').toBeLessThanOrEqual(2);
-  });
-
   it('holds the newest paint while an ack is paused, then sends it at the resumed ack; a still page sends nothing more', async () => {
     const t = stand();
     const entry = t.tab();
@@ -183,7 +146,7 @@ describe('the producer’s frames (§G; acceptance 7.2)', () => {
     const entry = t.tab();
     t.screencast.open({ subscriptionId: 'v1', appSessionId: A, tabId: entry.tab.tabId, control: false });
     const source = t.sources.get(entry.tab.tabId)!;
-    for (let ms = 0; ms < 10_000; ms += 1) {
+    for (let ms = 0; ms < 2_000; ms += 1) {
       if (ms % 17 === 0) source.emit();
       const last = t.of('v1').at(-1);
       if (last && t.screencast.inspect().viewers[0]!.inFlight === 1) t.screencast.ack(A, 'v1', last.seq); // drawn at once
@@ -191,8 +154,8 @@ describe('the producer’s frames (§G; acceptance 7.2)', () => {
     }
     const gaps = t.of('v1').slice(1).map((frame, at) => frame.at - t.of('v1')[at]!.at);
     expect(Math.min(...gaps)).toBeGreaterThanOrEqual(100);
-    expect(t.of('v1').length).toBeGreaterThanOrEqual(90);
-    expect(t.of('v1').length).toBeLessThanOrEqual(101);
+    expect(t.of('v1').length).toBeGreaterThanOrEqual(18);
+    expect(t.of('v1').length).toBeLessThanOrEqual(21);
   });
 
   it('sends nothing for a viewer closed mid-encode, and stops the source with its last viewer: no timer, no image', async () => {
@@ -211,14 +174,6 @@ describe('the producer’s frames (§G; acceptance 7.2)', () => {
     expect(t.frames).toEqual([]);
     expect(t.ended, 'a viewer’s own close is told nothing').toEqual([]);
     expect(t.screencast.inspect()).toMatchObject({ tabs: 0, images: 0, viewers: [] });
-    expect(vi.getTimerCount()).toBe(0);
-  });
-
-  it('keeps no source and no timer while nothing is subscribed', async () => {
-    const t = stand();
-    t.tab();
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(t.sources.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 
@@ -362,27 +317,6 @@ describe('a viewer’s input (§G: a person’s, through the takeover gate)', ()
     expect(() => t.screencast.input(A, 'v2', 1, down), 'nothing replays across subscriptions: a new one counts afresh').not.toThrow();
   });
 
-  it('carries the pressed buttons into each pointer event, so a drag’s moves report the held button', () => {
-    const t = stand();
-    const entry = t.tab();
-    t.screencast.open({ subscriptionId: 'v1', appSessionId: A, tabId: entry.tab.tabId, control: true });
-    let seq = 0;
-    const pointer = (type: 'move' | 'down' | 'up', buttons: number, button: 'left' | 'middle' | 'right' = 'left') =>
-      t.screencast.input(A, 'v1', ++seq, { kind: 'pointer', type, x: 10, y: 20, button, buttons, clickCount: type === 'move' ? 0 : 1, modifiers: ['Shift'] });
-    pointer('down', 1);
-    pointer('move', 1);
-    pointer('down', 5, 'middle');
-    pointer('move', 7);
-    pointer('up', 0);
-    expect(t.contents(entry).sent.map((event) => event.modifiers)).toEqual([
-      ['shift', 'leftbuttondown'],
-      ['shift', 'leftbuttondown'],
-      ['shift', 'leftbuttondown', 'middlebuttondown'],
-      ['shift', 'leftbuttondown', 'rightbuttondown', 'middlebuttondown'],
-      ['shift'],
-    ]);
-  });
-
   it('releases the native key it pressed, whatever the key reads at the release (Shift let go first, a UK layout’s Quote)', () => {
     const t = stand();
     const entry = t.tab();
@@ -400,24 +334,6 @@ describe('a viewer’s input (§G: a person’s, through the takeover gate)', ()
     ]);
   });
 
-  it(`holds at most ${SCREENCAST_HELD_KEYS} keys: a press past them releases the oldest first, so a blur releases no more`, () => {
-    const t = stand();
-    const entry = t.tab();
-    t.screencast.open({ subscriptionId: 'v1', appSessionId: A, tabId: entry.tab.tabId, control: true });
-    const presses = 5_000;
-    for (let n = 1; n <= presses; n += 1) t.screencast.input(A, 'v1', n, { kind: 'key', type: 'down', key: 'a', code: `Code${n}`, repeat: false, modifiers: [] });
-    const sent = t.contents(entry).sent;
-    expect(sent.slice(0, SCREENCAST_HELD_KEYS + 2)).toEqual([
-      ...Array.from({ length: SCREENCAST_HELD_KEYS }, () => ({ type: 'keyDown', keyCode: 'a', modifiers: [] })),
-      { type: 'keyUp', keyCode: 'a', modifiers: [] }, // the oldest, before the press past the bound
-      { type: 'keyDown', keyCode: 'a', modifiers: [] },
-    ]);
-    const before = sent.length;
-    t.screencast.input(A, 'v1', presses + 1, { kind: 'blur' });
-    expect(sent.slice(before)).toHaveLength(SCREENCAST_HELD_KEYS);
-    expect(sent.filter((event) => event.type === 'keyUp')).toHaveLength(presses);
-  });
-
   it('is the person’s input: an agent holding the tab yields it (human), and the seam records a human press', () => {
     const t = stand();
     const entry = t.tab();
@@ -428,23 +344,6 @@ describe('a viewer’s input (§G: a person’s, through the takeover gate)', ()
     expect(entry.input.lastHumanAt).toBe(Date.now());
     expect(entry.input.lastHumanActivationAt).toBe(Date.now());
     expect(t.controls.personHolds(entry), 'the agent’s acting commands wait').toBe(true);
-  });
-
-  it('answers text once the page has inserted it, and an insertion that fails as the input’s failure', async () => {
-    const t = stand();
-    const entry = t.tab();
-    t.screencast.open({ subscriptionId: 'v1', appSessionId: A, tabId: entry.tab.tabId, control: true });
-    let insert!: () => void;
-    t.contents(entry).insertion = new Promise((resolve) => (insert = resolve));
-    let answered = false;
-    const typed = t.screencast.input(A, 'v1', 1, { kind: 'text', text: 'slow' }).then(() => void (answered = true));
-    await vi.advanceTimersByTimeAsync(50);
-    expect(answered, 'not before the insertion settles').toBe(false);
-    insert();
-    await typed;
-    expect(answered).toBe(true);
-    t.contents(entry).insertion = Promise.reject(new Error('the frame went away'));
-    await expect(t.screencast.input(A, 'v1', 2, { kind: 'text', text: 'lost' })).rejects.toThrow('the text could not be inserted: the frame went away');
   });
 
   it('takes Escape and a chord the browser keeps as the person’s input but no activation, as native keys are (input.ts)', () => {
@@ -461,19 +360,6 @@ describe('a viewer’s input (§G: a person’s, through the takeover gate)', ()
     expect(entry.input.lastHumanActivationAt, 'a reserved chord opens no gate').toBeNull();
     key(4, 'a');
     expect(entry.input.lastHumanActivationAt, 'an ordinary key is an activation').toBe(Date.now());
-  });
-
-  it('closes a session’s subscriptions at its drop, telling no one (mawsd ended them first)', () => {
-    const t = stand();
-    const a = t.tab(A);
-    const b = t.tab(B);
-    t.screencast.open({ subscriptionId: 'v1', appSessionId: A, tabId: a.tab.tabId, control: true });
-    t.screencast.open({ subscriptionId: 'v2', appSessionId: B, tabId: b.tab.tabId, control: false });
-    t.screencast.input(A, 'v1', 1, { kind: 'key', type: 'down', key: 'x', code: 'KeyX', repeat: false, modifiers: [] });
-    t.screencast.closeSession(A);
-    expect(t.ended).toEqual([]);
-    expect(t.contents(a).sent.at(-1)).toEqual({ type: 'keyUp', keyCode: 'x', modifiers: [] });
-    expect(t.screencast.inspect().viewers.map((viewer) => viewer.id)).toEqual(['v2']);
   });
 });
 

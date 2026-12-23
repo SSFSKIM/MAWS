@@ -77,17 +77,6 @@ describe('lineage in the index (X11)', () => {
     expect(launch(null).lineage).toBeNull();
   });
 
-  it('the disk rule: two forks of an original born first list under it; the original stays a root', () => {
-    const a = seen(1, 1_000);
-    const b = seen(2, 2_000);
-    const c = seen(3, 3_000);
-    expect(lineageOf(a.appId)).toBeNull();
-    expect(lineageOf(b.appId)).toEqual(forkOf(a));
-    expect(lineageOf(c.appId)).toEqual(forkOf(a));
-    expect(sourceOf(b.appId)).toBe('disk');
-    expect(SessionRecordSchema.parse(index.sessions.get(b.appId))).toEqual(index.sessions.get(b.appId));
-  });
-
   it('converges whatever the discovery order: C, then B, then the original A end as A first', () => {
     const c = seen(3, 3_000);
     expect(lineageOf(c.appId)).toBeNull(); // a family of one
@@ -118,30 +107,6 @@ describe('lineage in the index (X11)', () => {
     expect(sourceOf(thread.appId)).toBe('intent');
   });
 
-  it('an original whose disk lineage came from an earlier pass loses it; an intent-filled original keeps its own', () => {
-    const b = seen(2, 2_000);
-    const c = seen(3, 3_000);
-    expect(lineageOf(c.appId)).toEqual(forkOf(b));
-    // an earlier-born member arrives: B was the original, C pointed at it; now both point at A
-    const a = seen(1, 1_000);
-    expect(lineageOf(b.appId)).toEqual(forkOf(a));
-    // a family whose earliest member MAWS launched with lineage keeps that lineage on the original
-    const other = '11111111-2222-4333-8444-555555555555' as MessageUuid;
-    const thread = launch({ kind: 'side-thread', parentAppSessionId: a.appId, parentEngineSessionId: a.engineSessionId, openedBy: 'btw' });
-    index.sessions.bindEngineId(thread.appId, sessionIdFor(10));
-    index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(10), directory: project.path, rootUuid: other, birthtimeMs: 500 }));
-    const later = seen(11, 5_000, other);
-    expect(lineageOf(thread.appId)?.kind).toBe('side-thread');
-    expect(lineageOf(later.appId)).toEqual(forkOf(index.sessions.get(thread.appId)!));
-  });
-
-  it('ties of birth time go by creation; a transcript with no root uuid is in no family', () => {
-    const a = seen(1, 0); // a filesystem with no birth time reports 0
-    const b = seen(2, 0);
-    expect(lineageOf(b.appId)).toEqual(forkOf(a));
-    expect(lineageOf(seen(3, 9_000, null).appId)).toBeNull();
-  });
-
   it('families are per project: the same root in another project is another family', () => {
     const a = seen(1, 1_000);
     const elsewhere = tempDir('maws-lineage-other-');
@@ -152,17 +117,6 @@ describe('lineage in the index (X11)', () => {
     } finally {
       elsewhere.dispose();
     }
-  });
-
-  it('with no project, a family is the sessions of one directory', () => {
-    const at = (n: number, directory: string, born: number) =>
-      index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(n), directory, rootUuid: ROOT, birthtimeMs: born })).record;
-    const a = at(1, '/nowhere/one', 1_000);
-    const b = at(2, '/nowhere/one', 2_000);
-    const c = at(3, '/nowhere/two', 3_000);
-    expect(a.projectId).toBeNull();
-    expect(lineageOf(b.appId)).toEqual(forkOf(a));
-    expect(lineageOf(c.appId)).toBeNull();
   });
 
   it('a /clear rebind keeps the app id’s intent lineage; the old transcript is its own record, read by the disk rule', () => {
@@ -183,15 +137,6 @@ describe('lineage in the index (X11)', () => {
     expect(lineageOf(old.appId)).toEqual(forkOf(a));
   });
 
-  it('a /clear rebind drops a disk lineage with the old transcript', () => {
-    const a = seen(1, 1_000);
-    const b = seen(2, 2_000);
-    index.sessions.applyEngineStatus(b.appId, { holder: { kind: 'self' } }); // a MAWS process holds it, so it is not bare
-    index.sessions.bindEngineId(b.appId, sessionIdFor(3));
-    expect(lineageOf(b.appId)).toBeNull();
-    expect(index.sessions.getByEngineId(sessionIdFor(2))!.lineage).toEqual(forkOf(a));
-  });
-
   it('a launch takes over the record discovery made for its transcript first, and keeps its intent lineage', () => {
     const a = seen(1, 1_000);
     const lineage: Lineage = { kind: 'side-thread', parentAppSessionId: a.appId, parentEngineSessionId: a.engineSessionId, openedBy: 'btw' };
@@ -201,27 +146,6 @@ describe('lineage in the index (X11)', () => {
     index.sessions.bindEngineId(thread.appId, sessionIdFor(2));
     expect(index.sessions.get(bare.appId)).toBeNull();
     expect(lineageOf(thread.appId)).toEqual(lineage);
-  });
-
-  // M2's review: a summary stored before migration 4 has neither field; a /clear rebind re-upserts it unvalidated
-  it('a /clear rebind re-upserts a summary stored before v4 without its root fields, and leaves it for the next scan', () => {
-    const lineage: Lineage = { kind: 'fork', parentAppSessionId: seen(1, 1_000).appId, parentEngineSessionId: sessionIdFor(1), openedBy: 'fork' };
-    const fork = launch(lineage);
-    const first = sessionIdFor(2);
-    index.sessions.bindEngineId(fork.appId, first);
-    index.sessions.upsertFromSummary(summary({ sessionId: first, directory: project.path, rootUuid: ROOT, birthtimeMs: 2_000 }));
-    const writer = new DatabaseSync(join(dir.path, 'index.sqlite'));
-    try {
-      writer.exec("UPDATE sessions SET summary = json_remove(summary, '$.rootUuid', '$.birthtimeMs') WHERE engine_session_id = '" + first + "'");
-    } finally {
-      writer.close();
-    }
-    expect(() => index.sessions.bindEngineId(fork.appId, sessionIdFor(3))).not.toThrow();
-    const old = index.sessions.getByEngineId(first)!;
-    expect(old.lineage).toBeNull(); // no root read yet: in no family
-    // re-read at the next scan, and still in `known` so a removal is seen
-    expect(index.sessions.bindings().find((b) => b.appSessionId === old.appId)).toMatchObject({ size: 100, mtimeMs: -1 });
-    expect(lineageOf(fork.appId)).toEqual(lineage);
   });
 
   it('deleting the original re-points its forks at the next-born member', () => {

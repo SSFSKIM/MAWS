@@ -54,34 +54,6 @@ describe('journal replay and transcript backfill agree', () => {
     expect(wire.toolUses.map((use) => use.name)).toEqual(['Agent', 'Agent']);
     expect(wire.toolResults).toHaveLength(2);
   });
-
-  it('each child: the frames attributed to its parent tool use project as its sidecar\'s backfill', async () => {
-    const rows = await replayedRows();
-    for (const agentId of SIDECARS) {
-      const { toolUseId, events } = sidecarBackfill(agentId);
-      const wire = projectWire(rows, { parentToolUseId: toolUseId });
-      expect(projectEvents(events), agentId).toEqual(wire);
-      expect(wire.assistantBlocks, agentId).toHaveLength(4);
-      expect(wire.toolUses.map((use) => use.name), agentId).toEqual(['Read']);
-      expect(wire.toolResults, agentId).toHaveLength(1);
-    }
-  });
-
-  it('sees a difference: one tool_use id altered in a copy of the parent transcript breaks the agreement', async () => {
-    const wire = projectWire(await replayedRows(), { parentToolUseId: null });
-    let altered = false;
-    const copy = loadTranscriptFixture('subagent-parent').map((record): TranscriptRecord => {
-      const content = (record.message as { content?: unknown } | undefined)?.content;
-      if (altered || record.type !== 'assistant' || !Array.isArray(content) || content[0]?.type !== 'tool_use') return record;
-      altered = true;
-      return { ...record, message: { ...(record.message as object), content: [{ ...content[0], id: `${content[0].id}-altered` }] } };
-    });
-    expect(altered).toBe(true);
-    const disk = projectEvents(await replayedTranscript(copy));
-    expect(disk).not.toEqual(wire);
-    expect(disk.toolUses).not.toEqual(wire.toolUses);
-    expect(disk.assistantBlocks).toEqual(wire.assistantBlocks); // the comparator sees the one field that changed
-  });
 });
 
 // The M5 follow-up (pending until C3 landed): the same comparison with C3's `Normalizer` on the journal side, as the

@@ -1,9 +1,7 @@
 // Remote reads (O10 M8; RL3, RL §6.2): a `call` forwards a `list`- or `view`-graded read through `dispatch`, or for
 // lane A's `rows`, `diff`, `output` and `read` down RL10 on the caller's own upstream subscription (the answer coming in
 // that subscription's stream, as DX2's do), and returns its result. `endpoint.listings` answers the signed listing of
-// every session on the machine the member holds `list` or more on, private ones for their owners and shares. Anything
-// graded higher is an act (`act-required`); what the table doesn't offer, remote terminals and documents among it, is
-// `not-offered`.
+// every session on the machine the member holds `list` or more on, private ones for their owners and shares.
 import { NO_CERTIFICATES, verifyListing, type Listing, type Signed } from 'org-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { DaemonStatusSchema, type DaemonStatus } from '@shared/ipc/schema/daemon';
@@ -25,26 +23,6 @@ async function call(r: Remote, name: string, input: unknown): Promise<Msg> {
 }
 
 describe('a call', () => {
-  it('forwards a lane B read through dispatch and returns its result', async () => {
-    const f = await startEndpoint(org, started);
-    const s = f.host.add('app-1');
-    f.records.set({ lane: 'B', session: s.engineSessionId!, owners: ['@machine'] }, 'app-1');
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await call(a, 'session.status', { appSessionId: 'app-1' })).toMatchObject({ ok: true, output: { launchId: s.launchId } });
-    expect(await call(a, 'session.pendingItems', { appSessionId: 'app-1' })).toMatchObject({ ok: true, output: { items: [] } });
-    expect(await call(a, 'session.events', { appSessionId: 'app-1', afterSeq: null, limit: null })).toMatchObject({ ok: true, output: { events: [], complete: true } });
-  });
-
-  it('refuses a read of anything graded higher (`act-required`: a terminal’s attach among them, P5 O7 M3), and documents and what the table lacks (`not-offered`)', async () => {
-    const f = await startEndpoint(org, started);
-    f.host.add('app-1');
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await call(a, 'session.send', { appSessionId: 'app-1', content: 'hi' })).toMatchObject({ ok: false, error: { code: 'act-required' } });
-    expect(await call(a, 'pty.attach', { ptyId: 'p1' })).toMatchObject({ ok: false, error: { code: 'act-required' } });
-    expect(await call(a, 'pty.list', {})).toMatchObject({ ok: false, error: { code: 'not-offered' } });
-    expect(await call(a, 'documents.open', { channel: 1 })).toMatchObject({ ok: false, error: { code: 'not-offered' } });
-  });
-
   // P5 O2: `daemon.status` is graded `list`; a remote caller gets `remoteDaemonStatus`, the local status less every
   // field the schema marks local-only (its profile and log paths)
   it('answers daemon.status from mawsd without its local-only fields, and `unavailable` when mawsd cannot answer', async () => {

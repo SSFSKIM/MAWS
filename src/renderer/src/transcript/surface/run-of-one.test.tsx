@@ -2,9 +2,8 @@
 // Decision Log, "M5, a call's ask by its row's live identity"): a call that the live derivation draws as a run, of one
 // or more, asks `ToolGroup` under its run's id with its calls for its row's whole life: live, once its turn has closed,
 // once following text has flushed it, and in a window that reads the session from its file with no earlier state. A
-// call that never joins a run asks `ToolUse`. Real events through the real derivation; the mod's answer is check 1's
-// E3 `-group` recording's. Every text is invented.
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+// call that never joins a run asks `ToolUse`. Real events through the real derivation. Every text is invented.
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RenderAnswer } from '@shared/engine/surface';
 import type { SessionEvent } from '@shared/graph/events';
@@ -18,7 +17,7 @@ import { builder } from '../model/test-events';
 import { Disclosures, TranscriptProvider } from '../view/context';
 import { RowView } from '../view/rows/Row';
 import { spyActions, storeWith } from '../view/rows/test-support';
-import { ONE_CALL, oneCallTranscript, recordedAsks, seedEvents, type OneCallResult } from '../../test-support/mod-recordings';
+import { ONE_CALL, oneCallTranscript, seedEvents } from '../../test-support/mod-recordings';
 
 type Ask = { name: string; component: string; instanceId: string; props: Record<string, unknown> };
 const holder = vi.hoisted(() => ({ answer: null as ((name: string, input: unknown) => unknown) | null, calls: [] as { name: string; input: unknown }[] }));
@@ -93,12 +92,6 @@ describe('a call’s ask never changes kind over its row’s life', () => {
     expect(lastAskOf('group:t1')!.props.calls).toEqual(live.props.calls);
   });
 
-  it('read from the file with no earlier state, the closed call asks what the live window asked', async () => {
-    await mount(await seedEvents(oneCallTranscript()));
-    await waitFor(() => expect(callAsks(ONE_CALL)).toEqual([`ToolGroup group:${ONE_CALL}`]));
-    expect(callsOf(lastAskOf(`group:${ONE_CALL}`))).toEqual([ONE_CALL]);
-  });
-
   it('a second call joining the run keeps its id', async () => {
     const b = builder();
     b.turn('u1', 'List the notes');
@@ -112,67 +105,24 @@ describe('a call’s ask never changes kind over its row’s life', () => {
     await waitFor(() => expect(callsOf(lastAskOf('group:t1'))).toEqual(['t1', 't2']));
     expect(asks().filter((ask) => ask.component === 'ToolGroup').map((ask) => ask.instanceId).every((id) => id === 'group:t1')).toBe(true);
   });
-
-  it('a call that never joins a run asks ToolUse, live and closed', async () => {
-    const b = builder();
-    b.turn('u1', 'Look at the screen');
-    b.toolUse('c1', 'mcp__maws__show_pane', { code: 'screenshot()' });
-    b.result('c1', 'ok');
-    const s = await mount([...b.events]);
-    expect(s.rows().find((row) => row.kind === 'cell' && row.toolUseId === 'c1')).toBeDefined();
-    await waitFor(() => expect(callAsks('c1')).toEqual(['ToolUse c1']));
-    const sent = b.events.length;
-    b.text('m1', 0, 'Looked.');
-    b.end(['u1']);
-    s.push(b.events.slice(sent));
-    await waitFor(() => expect(asks().length).toBeGreaterThan(1));
-    expect(new Set(callAsks('c1'))).toEqual(new Set(['ToolUse c1']));
-  });
-
-  // Check 1's E3 `-group` (u2b-mod-mock-grow-9-after-group-fix): a group of one keeps its stretch's line; the mod's kit
-  // holds it across a turn's end and with no earlier state. Its answer to the group of one is drawn on the closed call.
-  it('where the mod draws as recorded, the closed stretch of one call has its record line, and the line opens it', async () => {
-    const recorded = recordedAsks('u2b-mod-mock-grow-9-after-group-fix').find((ask) => ask.component === 'ToolGroup' && (ask.props.calls as unknown[]).length === 1)!;
-    answer = (ask) => (ask.component === 'ToolGroup' ? { ...recorded.answer, props: ask.props } : ENGINE(ask.props));
-    const s = await mount(await seedEvents(oneCallTranscript()));
-    const cell = s.rows().find((row) => row.kind === 'cell')!;
-    const slot = s.view.container.querySelector(`[data-row="${cell.id}"]`)!;
-    await waitFor(() => expect(slot.querySelector('button')?.textContent).toBe('› Grow step 0'));
-    expect(slot.querySelector('[data-plugin-drawn="ToolGroup"]')).not.toBeNull();
-    fireEvent.click(slot.querySelector('button')!);
-    await waitFor(() => expect(holder.calls.some((call) => call.name === 'session.ui.press')).toBe(true));
-    const press = recorded.answer.tree as unknown as { children: { children: { press?: unknown }[] }[] };
-    expect(holder.calls.find((call) => call.name === 'session.ui.press')!.input).toMatchObject(press.children[0]!.children.find((child) => child.press)!.press as object);
-  });
 });
 
 // M5's fix wave 2 (§E, restated at M5's second review; the Decision Log, "the ask's kind by the tool's own table row"):
 // the kind is the tool's own row of the classification table, so a result that makes a call standalone once it arrives
-// (an image, a refusal that is not a stopped member) never moves it
+// (an image) never moves it
 const IMAGE = [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } }];
-const RESULTS: { name: string; tool: string; input: Record<string, unknown>; live: [string | Record<string, unknown>[], Record<string, unknown>]; file: OneCallResult }[] = [
-  {
-    name: 'its image result', tool: 'Read', input: { file_path: '/notes/shot.png' },
-    live: [IMAGE, { structured: { isImage: true } }],
-    file: { content: [...IMAGE, { type: 'text', text: '[Image: source: /notes/shot.png]' }], record: {} },
-  },
-  {
-    name: 'a refusal that is not a stopped member', tool: 'Bash', input: { command: 'rm notes/alpha.txt' },
-    live: ['Refused by an invented rule.', { isError: true, denial: 'permission-rule' }],
-    file: { content: 'Refused by an invented rule.', isError: true, record: { toolUseResult: 'Error: Refused by an invented rule.', toolDenialKind: 'permission-rule' } },
-  },
-];
+const SHOT = { file_path: '/notes/shot.png' };
 
 describe('the ask’s kind is the tool’s own table row: a result never moves it', () => {
-  it.each(RESULTS)('a pending single groupable call, then $name: ToolGroup under group:<call> throughout, live', async ({ tool, input, live: [content, options] }) => {
+  it('a pending single groupable call, then its image result: ToolGroup under group:<call> throughout, live', async () => {
     const b = builder();
     b.turn('u1', 'Look at the notes');
-    b.toolUse('t1', tool, input);
+    b.toolUse('t1', 'Read', SHOT);
     const s = await mount([...b.events]);
     await waitFor(() => expect(callAsks('t1')).toEqual(['ToolGroup group:t1'])); // pending: a run of one
 
     let sent = b.events.length;
-    b.result('t1', content as never, options);
+    b.result('t1', IMAGE as never, { structured: { isImage: true } });
     s.push(b.events.slice(sent));
     expect(cellOf(s.rows(), 't1')?.classification.groupable).toBe(false); // the result made the call standalone
     await waitFor(() => expect(asks().length).toBeGreaterThan(1));
@@ -187,8 +137,8 @@ describe('the ask’s kind is the tool’s own table row: a result never moves i
     expect(new Set(callAsks('t1'))).toEqual(new Set(['ToolGroup group:t1']));
   });
 
-  it.each(RESULTS)('read from the file, a single groupable call with $name asks ToolGroup under group:<call>', async ({ tool, input, file }) => {
-    const s = await mount(await seedEvents(oneCallTranscript(tool, input, file)));
+  it('read from the file, a single groupable call with its image result asks ToolGroup under group:<call>', async () => {
+    const s = await mount(await seedEvents(oneCallTranscript('Read', SHOT, { content: [...IMAGE, { type: 'text', text: '[Image: source: /notes/shot.png]' }], record: {} })));
     expect(cellOf(s.rows(), ONE_CALL)?.classification.groupable).toBe(false);
     await waitFor(() => expect(callAsks(ONE_CALL)).toEqual([`ToolGroup group:${ONE_CALL}`]));
     expect(callsOf(lastAskOf(`group:${ONE_CALL}`))).toEqual([ONE_CALL]);

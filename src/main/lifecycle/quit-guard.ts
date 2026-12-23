@@ -110,7 +110,7 @@ function unsavedDetail(paths: readonly string[], reasons: ReadonlyMap<string, st
 
 // E5: the question names the unsaved files and its buttons are theirs: Save all, or go on without saving. P5 O15 M2: it
 // is the only question a quit asks, so it names nothing else.
-export function quitQuestion(
+function quitQuestion(
   unsavedFiles: readonly string[],
   verb: 'Quit' | 'Restart',
   reasons: ReadonlyMap<string, string> = new Map(), // E5

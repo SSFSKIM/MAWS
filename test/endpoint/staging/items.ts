@@ -417,7 +417,7 @@ export async function runItems(w: StagingWorld, report: Report, print: (line: st
     if (offered.length > 0 || other) throw new Error(`verbs not refused as moved: ${offered.join(', ') || 'none'}; a machine not cut over read moved: ${other}`);
     return `${names.length} cut-over machine(s) in staging's head, ${w.machine} among them (matched case-blind); every verb (${VERBS.length}) can: false, '${MOVED_TO_MAWS}'; a machine not cut over unaffected`;
   });
-  report.note('freeze-seam', "the drawn view (the composer disabled with the reason, no DX6 request sent) stands on M6b's e2e-hub/cards-landing.spec.ts: a cut-over machine sends no DX2 session lane, so staging's frozen views draw none of this machine's sessions");
+  report.note('freeze-seam', "the drawn view (the composer disabled with the reason, no DX6 request sent) is not checked here: a cut-over machine sends no DX2 session lane, so staging's frozen views draw none of this machine's sessions");
 }
 
 /** The second device answering `requests` on `session` in the phone's place: a question its first options, a permission `decision`. */

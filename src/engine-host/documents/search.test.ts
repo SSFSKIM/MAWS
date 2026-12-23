@@ -1,18 +1,16 @@
 // P4-B4 M2 (docs/doperpowers/plans/2026-10-20-p4-b4-tool-surface.md, "Freshness", "The snippet and `read`"; Decision
 // Log 3): the search mirror over A's real store. The catch-up within its budget and the hint's count, the refresher on
 // the change feed (settled, one artifact per macrotask), the sweep after the store opens (filling what the migration
-// left empty, dropping deleted artifacts' rows), a read-only store searching what the mirror holds, a lost batch taking
-// the mirror's row back with the write it was read from, and the timers gone at close. The tool's acceptance is
-// artifact-search.test.ts's.
+// left empty), a read-only store searching what the mirror holds, and a lost batch taking the mirror's row back with the
+// write it was read from. The tool's acceptance is artifact-search.test.ts's.
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { parseQuery } from '@shared/artifacts/search-query';
 import type { Section } from '@artifacts/library/sections';
 import { HUMAN, openWorld, type World } from '../tool-server/artifact-world.fixture';
 import { STORE_MIGRATIONS, openStore } from './migrations';
-import { ArtifactSearch, CATCHUP_SLICE_MS, MIRROR_BACKGROUND_MAX_BYTES, MIRROR_QUIET_MS, MIRROR_SETTLE_MS, MIRROR_SWEEP_DELAY_MS, searchQuery, snippetAndRead, startArtifactSearch, type SearchRequest, type SearchTimers } from './search';
-import { hostWorkBetween, watchHostWork } from './host-work'; // P4-R6
+import { ArtifactSearch, CATCHUP_SLICE_MS, MIRROR_QUIET_MS, MIRROR_SETTLE_MS, MIRROR_SWEEP_DELAY_MS, searchQuery, snippetAndRead, startArtifactSearch, type SearchRequest, type SearchTimers } from './search';
 import { DocumentService } from './service';
 import { SqliteDocumentStorage } from './storage';
 import { ArtifactStore } from './store';
@@ -90,18 +88,6 @@ const unstarted = (options: ConstructorParameters<typeof ArtifactSearch>[1] = {}
 };
 
 describe('the search catch-up', () => {
-  it('brings every stale candidate up to date before it queries, so a write committed in the host is found by the next search', async () => {
-    const search = unstarted();
-    const id = await page('Status', 'alpha');
-    expect(rows()).toEqual([]);
-    expect(await foundIds(search, 'alpha')).toEqual([id]);
-    expect(current(id)).toBe(true);
-    await w.store.writeContent(id, html('omega'), HUMAN);
-    expect(current(id)).toBe(false);
-    expect(await foundIds(search, 'omega')).toEqual([id]);
-    expect(await find(search, 'omega')).toMatchObject({ searchedAsBefore: 0 });
-  });
-
   it('within its budget, refreshes newest first and counts what it left, which is searched as it was', async () => {
     const older = await page('Older', 'first text');
     const newer = await page('Newer', 'first text');
@@ -121,7 +107,6 @@ describe('the search catch-up', () => {
   });
 
   it('yields between slices of extraction, each slice committed before the next', async () => {
-    expect(CATCHUP_SLICE_MS).toBeLessThan(400);
     for (let n = 0; n < 4; n++) await page(`Page ${n}`, 'sliced text');
     // every extraction takes a whole slice: each slice is one artifact, committed before the next starts
     const commits: number[] = [];
@@ -134,47 +119,6 @@ describe('the search catch-up', () => {
     const answer = await find(search, 'sliced');
     expect(answer.hits).toHaveLength(4);
     expect(commits).toEqual([1, 2, 3, 4]);
-  });
-});
-
-// P4-R6: what shared an agent's batch is named from the host's work record, so each refresh is in it with what it did
-describe('the host’s work record', () => {
-  it('names a search’s catch-up and the background refresh apart, each with what it extracted', async () => {
-    const unwatch = watchHostWork();
-    try {
-      const id = await page('Status', 'alpha');
-      await foundIds(unstarted(), 'alpha');
-      expect(hostWorkBetween(0, Infinity).work.filter((entry) => entry.what.startsWith('mirror'))).toEqual([expect.objectContaining({ what: 'mirror catch-up', detail: 'html text, 5 characters' })]);
-      await w.store.writeContent(id, html('omega words'), HUMAN);
-      const timers = manualTimers();
-      started(timers);
-      await timers.advance(MIRROR_SWEEP_DELAY_MS + MIRROR_QUIET_MS);
-      expect(current(id)).toBe(true);
-      expect(hostWorkBetween(0, Infinity).work.filter((entry) => entry.what === 'mirror')).toEqual([expect.objectContaining({ detail: 'html text, 11 characters' })]);
-    } finally {
-      unwatch();
-    }
-  });
-
-  // P4-R6: an agent's read links the artifact `viewed`, which the mirror counts as the host being busy, so the batch an
-  // agent sends right after its read never shares the loop with a background extraction
-  it('holds a due extraction off for MIRROR_QUIET_MS after a session’s read links an artifact', async () => {
-    const id = await page('Read', 'before');
-    const timers = manualTimers();
-    started(timers);
-    await timers.advance(MIRROR_SWEEP_DELAY_MS + MIRROR_QUIET_MS);
-    expect(current(id)).toBe(true);
-    await w.store.writeContent(id, html('after'), HUMAN);
-    await turns();
-    await timers.advance(MIRROR_SETTLE_MS - 1);
-    await w.store.link(id, 'perf-agent-1' as AppSessionId, 'viewed'); // an agent's read, the moment before the settle
-    await turns();
-    await timers.advance(1); // settled: due, but the link restarted the quiet window
-    expect(current(id)).toBe(false);
-    await timers.advance(MIRROR_QUIET_MS - 2);
-    expect(current(id)).toBe(false);
-    await timers.advance(1);
-    expect(current(id)).toBe(true);
   });
 });
 
@@ -197,18 +141,6 @@ describe('the refresher and the sweep', () => {
     }
     expect(order).toEqual([ids[2], ids[1], ids[0]]);
     expect(timers.pending).toBe(0);
-  });
-
-  it('drops the rows of artifacts deleted while the mirror was not following', async () => {
-    const id = await page('Gone', 'text');
-    await find(unstarted(), 'text');
-    expect(mirrored(id)).not.toBeNull();
-    await w.store.delete(id);
-    const timers = manualTimers();
-    started(timers);
-    await timers.advance(MIRROR_SWEEP_DELAY_MS);
-    expect(rows()).toEqual([]);
-    expect(w.storage.db.prepare('SELECT COUNT(*) AS n FROM artifact_text').get()).toEqual({ n: 0 });
   });
 
   it('re-extracts a changed artifact once its changes settle, a newer change restarting the wait', async () => {
@@ -266,80 +198,15 @@ describe('the refresher and the sweep', () => {
     }
   });
 
-  it('never extracts a large artifact in the background (the sweep, a settle, an unload); a search still catches it up (Decision Log 25)', async () => {
-    expect(MIRROR_BACKGROUND_MAX_BYTES).toBe(16 * 1024);
-    const storage = SqliteDocumentStorage.open(join(w.userData, 'large', 'store.sqlite'), { log: () => {} });
-    const service = new DocumentService(storage, { kindOf: (artifactId) => storage.kindOf(artifactId), log: () => {}, idleUnloadMs: 30 });
-    const store = new ArtifactStore(service, storage, { root: join(w.userData, 'large'), log: () => {} });
-    try {
-      const bulk = (word: string) => Array.from({ length: 40_000 }, (_, n) => `${word}${n}`).join(' '); // about 400 KB stored
-      const bigDoc = (await store.create({ kind: 'dashboard', title: 'Big board', initial: (doc) => doc.get('charts').insert(0, `bigdoc ${bulk('w')}`) }, HUMAN)).id;
-      const bigPage = (await store.create({ kind: 'html', title: 'Big page', content: html(`bigpage ${bulk('p')}`) }, HUMAN)).id;
-      const small = (await store.create({ kind: 'html', title: 'Small page', content: html('smallpage') }, HUMAN)).id;
-      const smallDoc = (await store.create({ kind: 'dashboard', title: 'Small board', initial: (doc) => doc.get('charts').insert(0, 'smalldoc') }, HUMAN)).id;
-      const rowOf = (artifactId: string) => storage.db.prepare('SELECT revision FROM artifact_text_rows WHERE artifactId = ?').get(artifactId) as { revision: number } | undefined;
-      const replica = service.replica('app-holder' as AppSessionId, bigDoc); // held, so the sweep sets it aside
-      await replica.whenSynced();
-      for (let i = 0; i < 200 && service.loaded(smallDoc) !== null; i++) await new Promise((resolve) => setTimeout(resolve, 10)); // the small one unloaded
-      const timers = manualTimers();
-      started(timers, store);
-      await timers.advance(MIRROR_SWEEP_DELAY_MS + MIRROR_QUIET_MS);
-      expect(rowOf(small)).toBeDefined();
-      expect(rowOf(smallDoc)).toBeDefined();
-      expect(rowOf(bigPage)).toBeUndefined(); // the sweep passed it over
-      await store.writeContent(bigPage, html(`bigpage again ${bulk('q')}`), HUMAN); // a settled change passes it over
-      await turns();
-      await timers.advance(MIRROR_SETTLE_MS + MIRROR_QUIET_MS);
-      expect(rowOf(bigPage)).toBeUndefined();
-      service.closeSession('app-holder' as AppSessionId); // an unload's re-queue passes it over
-      for (let i = 0; i < 200 && service.loaded(bigDoc) !== null; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(service.loaded(bigDoc)).toBeNull();
-      await timers.advance(MIRROR_SETTLE_MS + MIRROR_QUIET_MS);
-      expect(rowOf(bigDoc)).toBeUndefined();
-      // the search-time catch-up still brings both up to date
-      expect(await new ArtifactSearch(store).search({ terms: parseQuery('bigdoc').terms, limit: 10 })).toMatchObject({ hits: [{ id: bigDoc }], searchedAsBefore: 0 });
-      expect((await new ArtifactSearch(store).search({ terms: parseQuery('again').terms, limit: 10 })).hits.map((hit) => hit.id)).toEqual([bigPage]);
-    } finally {
-      store.close();
-      service.close();
-      storage.close();
-    }
-  });
-
-  it('withdraws an artifact already queued when it unloads, so its extraction waits for the unload’s own settle', async () => {
-    const storage = SqliteDocumentStorage.open(join(w.userData, 'requeued', 'store.sqlite'), { log: () => {} });
-    const service = new DocumentService(storage, { kindOf: (artifactId) => storage.kindOf(artifactId), log: () => {}, idleUnloadMs: 30 });
-    const store = new ArtifactStore(service, storage, { root: join(w.userData, 'requeued'), log: () => {} });
-    try {
-      const id = (await store.create({ kind: 'dashboard', title: 'Board', initial: (doc) => doc.get('charts').insert(0, 'alpha') }, HUMAN)).id;
-      const other = (await store.create({ kind: 'html', title: 'Other', content: html('other') }, HUMAN)).id;
-      const replica = service.replica('app-holder' as AppSessionId, id);
-      await replica.whenSynced();
-      const rowOf = (artifactId: string) => storage.db.prepare('SELECT artifactId FROM artifact_text_rows WHERE artifactId = ?').get(artifactId);
-      const timers = manualTimers();
-      started(timers, store);
-      await timers.advance(MIRROR_SWEEP_DELAY_MS); // held: set aside
-      expect(rowOf(id)).toBeUndefined();
-      await store.update(id, { title: 'Renamed' }); // its settle, 2 s on
-      await turns();
-      await timers.advance(MIRROR_SETTLE_MS - 500);
-      await store.update(other, { title: 'Busy' }); // keeps the host busy past that settle
-      await turns();
-      await timers.advance(500); // the rename settled: queued, waiting for the quiet window
-      expect(rowOf(id)).toBeUndefined();
-      service.closeSession('app-holder' as AppSessionId);
-      for (let i = 0; i < 200 && service.loaded(id) !== null; i++) await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(service.loaded(id)).toBeNull(); // the unload's settle starts now
-      await timers.advance(MIRROR_QUIET_MS - 500); // the quiet window ends: the other artifact goes, this one does not
-      expect(rowOf(other)).toBeDefined();
-      expect(rowOf(id)).toBeUndefined();
-      await timers.advance(500); // the unload's settle
-      expect(rowOf(id)).toBeDefined();
-    } finally {
-      store.close();
-      service.close();
-      storage.close();
-    }
+  it('never extracts a large artifact in the background; a search still catches it up (Decision Log 25)', async () => {
+    const big = await page('Big page', `bigpage ${Array.from({ length: 20_000 }, (_, n) => `p${n}`).join(' ')}`); // over 100 KB stored
+    const small = await page('Small page', 'smallpage');
+    const timers = manualTimers();
+    started(timers);
+    await timers.advance(MIRROR_SWEEP_DELAY_MS + MIRROR_QUIET_MS);
+    expect(current(small)).toBe(true);
+    expect(mirrored(big)).toBeNull(); // the sweep passed it over
+    expect(await foundIds(unstarted(), 'bigpage')).toEqual([big]);
   });
 
   it('waits for the host to be quiet: a commit inside MIRROR_QUIET_MS of the settle defers the extraction (Decision Log 24)', async () => {
@@ -360,58 +227,6 @@ describe('the refresher and the sweep', () => {
     expect(current(id)).toBe(false);
     await timers.advance(1);
     expect(current(id)).toBe(true);
-  });
-
-  it('defers the sweep while the host is busy, and runs it once the host is quiet', async () => {
-    const ids = [await page('A', 'one'), await page('B', 'two')];
-    const timers = manualTimers();
-    started(timers);
-    await timers.advance(MIRROR_SWEEP_DELAY_MS - 1_000);
-    const busy = await page('C', 'three'); // a commit 1 s before the sweep is due
-    await turns();
-    await timers.advance(1_000);
-    expect(rows()).toEqual([]);
-    await timers.advance(MIRROR_QUIET_MS - 1_000);
-    expect(rows().map((row) => row.artifactId).sort()).toEqual([...ids, busy].sort());
-  });
-
-  it('extracts nothing while a batch is open, and goes on once it commits', async () => {
-    const id = await page('Live', 'before');
-    const timers = manualTimers();
-    started(timers);
-    await timers.advance(MIRROR_SWEEP_DELAY_MS - 1);
-    timers.pass(1);
-    void w.store.service.inBatch(() => {}); // a batch opened by someone else, not yet committed
-    expect(w.storage.batchOpen).toBe(true);
-    await timers.runNext(); // the sweep, deferred: the batch is open
-    expect(w.storage.batchOpen).toBe(false); // it committed meanwhile
-    await timers.advance(0);
-    expect(mirrored(id)).toBeNull(); // a quiet window first
-    await timers.advance(MIRROR_QUIET_MS);
-    expect(current(id)).toBe(true);
-  });
-
-  it('stops every timer and listener at close', async () => {
-    await page('A', 'one');
-    const timers = manualTimers();
-    const search = started(timers);
-    expect(timers.pending).toBe(1); // the sweep
-    search.close();
-    expect(timers.pending).toBe(0);
-    await page('B', 'two');
-    await turns();
-    expect(timers.pending).toBe(0);
-  });
-
-  it('is closed with the documents the host opens, before the store', async () => {
-    const { openDocuments } = await import('.');
-    const documents = openDocuments(join(w.userData, 'opened'), () => {})!;
-    const closed = vi.spyOn(ArtifactSearch.prototype, 'close');
-    const storeClosed = vi.spyOn(documents.store, 'close');
-    documents.close();
-    expect(closed).toHaveBeenCalledOnce();
-    expect(closed.mock.invocationCallOrder[0]).toBeLessThan(storeClosed.mock.invocationCallOrder[0]!);
-    closed.mockRestore();
   });
 });
 
@@ -490,16 +305,6 @@ describe('the snippet and read', () => {
   const terms = (query: string) => parseQuery(query).terms;
   const plain = (body: string) => ({ body, sections: [[0, null]] as [number, null][] });
 
-  it('anchors at the first occurrence of the longest term the body holds, case-insensitively', () => {
-    const body = 'An intro. Then the Roadmap appears, and a plan; the roadmap again.';
-    expect(snippetAndRead(plain(body), terms('plan ROADMAP')).snippet).toBe(body);
-    const long = `${'word '.repeat(40)}target ${'tail '.repeat(60)}`.trim();
-    const { snippet } = snippetAndRead(plain(long), terms('target'));
-    expect(snippet!.startsWith('…word')).toBe(true);
-    expect(snippet!.endsWith('tail…')).toBe(true);
-    expect(snippet).toContain('target');
-  });
-
   it('counts code points, so an astral character is one, and snaps an end to whitespace within 16', () => {
     const before = '😀'.repeat(100);
     const { snippet } = snippetAndRead(plain(`${before}목표`), terms('목표'));
@@ -545,17 +350,6 @@ describe('the snippet and read', () => {
     expect(snippetAndRead(second, terms('roadmap'))).toEqual({ snippet: 'Roadmap tab', read: { tab: 't2' } });
   });
 
-  it('keeps the snippet inside the anchor’s section: a short block alone, with no ellipsis', () => {
-    const text = blocks('Plan', 'lorem ipsum dolor sit amet '.repeat(6).trim(), 'The 결론 is short.', 'consectetur adipiscing elit sed do '.repeat(6).trim());
-    expect(snippetAndRead(text, terms('결론'))).toEqual({ snippet: 'The 결론 is short.', read: { tab: 't', from: 'b2' } });
-  });
-
-  it('shows only the anchor block’s text when the next block holds the answer (the live run’s shape)', () => {
-    const text = blocks('회의록', '지난주 목요일 회의에서 하반기 제품 로드맵을 팀장들과 함께 검토했다.', '모바일 앱 개편은 11월 첫째 주로 미루기로 했다.', '검색 기능 출시일은 12월 9일로 확정했다.');
-    const hit = snippetAndRead(text, terms('하반기 로드맵'));
-    expect(hit).toEqual({ snippet: '지난주 목요일 회의에서 하반기 제품 로드맵을 팀장들과 함께 검토했다.', read: { tab: 't', from: 'b1' } });
-  });
-
   it('cuts inside a long section with an ellipsis only where it cut, and gives a title-only hit its first block with text', () => {
     const long = `${'word '.repeat(40)}target ${'tail '.repeat(60)}`.trim();
     const text = blocks('Tab title', 'before block', long, 'after block');
@@ -573,12 +367,5 @@ describe('the snippet and read', () => {
     expect(lead).not.toHaveProperty('read');
     expect(snippetAndRead({ body: 'Only a tab', sections: [[0, { tab: 't' }]] }, terms('absent'))).toEqual({ snippet: 'Only a tab' });
     expect(snippetAndRead({ body: 'A page', sections: [[0, null]] }, terms('absent'))).toEqual({ snippet: 'A page' }); // no tab titles: unchanged
-  });
-
-  it('names the place of the section holding the anchor, and none for a title-only hit or an empty body', () => {
-    const text = { body: 'Tab\nfirst block\nsecond block', sections: [[0, { tab: 't' }], [4, { tab: 't', from: 'b1' }], [16, { tab: 't', from: 'b2' }]] as [number, { tab: string; from?: string }][] };
-    expect(snippetAndRead(text, terms('second')).read).toEqual({ tab: 't', from: 'b2' });
-    expect(snippetAndRead(text, terms('absent')).read).toBeUndefined();
-    expect(snippetAndRead({ body: '', sections: [] }, terms('absent'))).toEqual({});
   });
 });

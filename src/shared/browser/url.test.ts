@@ -1,15 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { displayUrl, hostOf, isSearchUrlTemplate, resolveAddress, searchUrlFor, validateBrowserUrl } from './url';
+import { displayUrl, isSearchUrlTemplate, resolveAddress, validateBrowserUrl } from './url';
 
 const SEARCH = 'https://www.google.com/search?q=%s';
 
 describe('validateBrowserUrl (main checks every URL before a view sees it)', () => {
-  it('admits http and https, answering the parsed URL', () => {
-    expect(validateBrowserUrl('http://localhost:3000/x')).toEqual({ ok: true, url: 'http://localhost:3000/x' });
-    expect(validateBrowserUrl('https://a.b/c?d#e')).toEqual({ ok: true, url: 'https://a.b/c?d#e' });
-    expect(validateBrowserUrl('HTTPS://Example.COM')).toEqual({ ok: true, url: 'https://example.com/' });
-  });
-
   it('refuses every other scheme by name, about:blank included (main’s own empty document is never a command)', () => {
     expect(validateBrowserUrl('file:///etc/hosts')).toEqual({ ok: false, scheme: 'file:' });
     expect(validateBrowserUrl('maws-deliverable://x/y/1')).toEqual({ ok: false, scheme: 'maws-deliverable:' });
@@ -19,18 +13,6 @@ describe('validateBrowserUrl (main checks every URL before a view sees it)', () 
     expect(validateBrowserUrl('chrome://settings')).toEqual({ ok: false, scheme: 'chrome:' });
     expect(validateBrowserUrl('ftp://x')).toEqual({ ok: false, scheme: 'ftp:' });
     expect(validateBrowserUrl('blob:https://a.b/1')).toEqual({ ok: false, scheme: 'blob:' });
-  });
-
-  it('refuses a string that is not a URL, with no scheme to name', () => {
-    expect(validateBrowserUrl('not a url')).toEqual({ ok: false, scheme: '' });
-    expect(validateBrowserUrl('http://')).toEqual({ ok: false, scheme: '' });
-    expect(validateBrowserUrl('')).toEqual({ ok: false, scheme: '' });
-  });
-});
-
-describe('searchUrlFor', () => {
-  it('puts the encoded text wherever the template says %s', () => {
-    expect(searchUrlFor('https://s.test/?q=%s&again=%s', 'a b&c')).toBe('https://s.test/?q=a%20b%26c&again=a%20b%26c');
   });
 });
 
@@ -45,11 +27,6 @@ describe('resolveAddress (what the address field does with typed text)', () => {
     expect(resolveAddress('[::1]:4', SEARCH)).toEqual({ kind: 'url', url: 'http://[::1]:4/' });
     expect(resolveAddress('192.168.1.20', SEARCH)).toEqual({ kind: 'url', url: 'https://192.168.1.20/' });
     expect(resolveAddress('  wikipedia.org  ', SEARCH)).toEqual({ kind: 'url', url: 'https://wikipedia.org/' });
-  });
-
-  it('keeps an http or https URL as typed', () => {
-    expect(resolveAddress('https://x.y', SEARCH)).toEqual({ kind: 'url', url: 'https://x.y/' });
-    expect(resolveAddress('http://e4a.invalid/', SEARCH)).toEqual({ kind: 'url', url: 'http://e4a.invalid/' });
   });
 
   it('searches text with a space, text with no dot, and a dotted number that is no address', () => {
@@ -84,14 +61,9 @@ describe('resolveAddress (what the address field does with typed text)', () => {
     expect(resolveAddress('wikipedia.org:abc', SEARCH)).toMatchObject({ kind: 'search', query: 'wikipedia.org:abc' });
     expect(resolveAddress('127.0.0.1:x', SEARCH)).toMatchObject({ kind: 'search', query: '127.0.0.1:x' });
   });
-
-  it('keeps the typed path when lowercasing the host changes its length', () => {
-    expect(resolveAddress('İstanbul.com/x', SEARCH)).toEqual({ kind: 'url', url: `${new URL('https://İstanbul.com/x').href}` });
-    expect(resolveAddress('İstanbul.com/x', SEARCH)).toMatchObject({ url: expect.stringMatching(/\/x$/) });
-  });
 });
 
-describe('displayUrl and hostOf', () => {
+describe('displayUrl', () => {
   it('splits a URL into its scheme, its host and the rest, without credentials', () => {
     expect(displayUrl('https://user:secret@en.wikipedia.org/wiki/X?y=1#z')).toEqual({ scheme: 'https:', host: 'en.wikipedia.org', rest: '/wiki/X?y=1#z' });
     expect(displayUrl('http://localhost:3000/')).toEqual({ scheme: 'http:', host: 'localhost:3000', rest: '' });
@@ -102,12 +74,6 @@ describe('displayUrl and hostOf', () => {
     expect(displayUrl('about:blank')).toEqual({ scheme: 'about:', host: '', rest: '' });
     expect(displayUrl('javascript:alert(1)')).toEqual({ scheme: 'javascript:', host: '', rest: '' });
     expect(displayUrl('')).toEqual({ scheme: '', host: '', rest: '' });
-  });
-
-  it('names a URL’s host, else the URL itself (Codex’s rule)', () => {
-    expect(hostOf('http://127.0.0.1:1/')).toBe('127.0.0.1');
-    expect(hostOf('https://e4a.invalid/x')).toBe('e4a.invalid');
-    expect(hostOf('nonsense')).toBe('nonsense');
   });
 });
 

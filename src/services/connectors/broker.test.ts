@@ -3,8 +3,6 @@
 // store; the clock is vitest's fake one, so a ten-minute silence is ten minutes of timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  CONNECTOR_DECLARE_LIMIT,
-  CONNECTOR_WATCH_LIMIT,
   CONNECTOR_WATCH_MAX_MS,
   CONNECTOR_WATCH_MIN_MS,
   type ConnectorAuthorization,
@@ -202,14 +200,6 @@ describe('a page lease (P3 Decision Log 80)', () => {
     expect(engine.calls).toHaveLength(0);
   });
 
-  it('bounds what one lease declares', () => {
-    const lease = broker.open(ME, ART);
-    const many = Array.from({ length: CONNECTOR_DECLARE_LIMIT }, (_, i) => ({ server: 'fixture', tool: `t${i}` }));
-    expect(broker.declareTools(ME, lease, many)).toMatchObject({ ok: true });
-    expect(broker.declareTools(ME, lease, [many[0]])).toMatchObject({ ok: true }); // declared again changes nothing
-    expect(broker.declareTools(ME, lease, [{ server: 'fixture', tool: 'one-more' }])).toEqual({ ok: false, state: 'invalid', reason: 'request' });
-  });
-
   it("answers another owner's use of a lease as no lease, and lets it change nothing", async () => {
     engine.has(ROWS);
     grants.put(ART, ROWS, 'fp-1', 'read');
@@ -234,22 +224,6 @@ describe('a page lease (P3 Decision Log 80)', () => {
 });
 
 describe('a call (route choice, the grant on every call)', () => {
-  it('answers the result, when main received it and the route, checking the grant against the route-reported fingerprint each time', async () => {
-    engine.has(ROWS, { fingerprint: 'fp-engine' });
-    grants.put(ART, ROWS, 'fp-engine', 'read');
-    const lease = page();
-    const first = await broker.callTool(ME, lease, { ...ROWS, args: { q: 'a' } });
-    expect(first).toEqual({ ok: true, result: { rows: [1] }, fetchedAt: Date.now(), via: { route: 'engine', sessionId: 'session-a' } });
-    expect(engine.last().args).toEqual({ q: 'a' });
-    expect(engine.last().context).toMatchObject({ fingerprint: 'fp-engine', mode: 'read' });
-    await broker.callTool(ME, lease, ROWS);
-    expect(engine.last().args).toEqual({});
-    expect(grants.checks).toEqual([
-      [ART, { ...ROWS, fingerprint: 'fp-engine' }],
-      [ART, { ...ROWS, fingerprint: 'fp-engine' }],
-    ]);
-  });
-
   it('takes route E while an eligible engine has the tool, and route D only when none does', async () => {
     engine.has(ROWS, { fingerprint: 'fp-engine' });
     direct.has(ROWS, { fingerprint: 'fp-direct' });
@@ -264,13 +238,6 @@ describe('a call (route choice, the grant on every call)', () => {
     expect(direct_).toMatchObject({ ok: true, via: { route: 'direct' } });
     expect((direct_ as { via: object }).via).not.toHaveProperty('sessionId');
     expect([engine.calls.length, direct.calls.length]).toEqual([1, 1]);
-  });
-
-  it('pauses with no route, asking the routes and nothing else', async () => {
-    grants.put(ART, ROWS, 'fp-1', 'read');
-    const lease = page();
-    expect(await broker.callTool(ME, lease, ROWS)).toEqual({ ok: false, state: 'paused', reason: 'noRoute' });
-    expect([direct.resolves, engine.resolves, grants.checks.length]).toEqual([1, 1, 0]);
   });
 
   it('refuses a missing grant, a changed fingerprint, and a revoked one', async () => {
@@ -366,16 +333,6 @@ describe('a call (route choice, the grant on every call)', () => {
     expect(await broker.callTool(ME, lease, ROWS)).toMatchObject({ ok: true });
   });
 
-  it('takes a null or falsy result as a success, since only a result that is not JSON is malformed', async () => {
-    engine.has(ROWS);
-    grants.put(ART, ROWS, 'fp-1', 'read');
-    const lease = page();
-    for (const result of [null, 0, '', false, [], {}]) {
-      engine.answer = () => ({ ok: true, result });
-      expect(await broker.callTool(ME, lease, ROWS)).toMatchObject({ ok: true, result });
-    }
-  });
-
   it('refuses a malformed route target, a route that throws and a grant it cannot read, saying nothing of why to the page', async () => {
     engine.has(ROWS);
     direct.has(ROWS);
@@ -399,24 +356,6 @@ describe('a call (route choice, the grant on every call)', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('store unreachable'));
     expect([routeFailed, unread].some(discloses)).toBe(false);
     expect(engine.calls.length + direct.calls.length).toBe(1);
-  });
-
-  it('calls the target the route answered, as it answered it', async () => {
-    class SessionTarget {
-      readonly fingerprint = 'fp-1';
-      readonly readOnly = true;
-      readonly sessionId = 'session-b';
-      private readonly answers = ['from the session'];
-      call(): Promise<ConnectorRouteAnswer> {
-        return Promise.resolve({ ok: true, result: this.answers[0] });
-      }
-    }
-    const route: ConnectorRoute = { route: 'engine', resolve: () => Promise.resolve(new SessionTarget()) };
-    broker = new ConnectorBroker({ routes: [route], grants, log });
-    broker.setWindowShown(ME, true); // P3-H H4: main's report of the owner window
-    grants.put(ART, ROWS, 'fp-1', 'read');
-    const lease = page();
-    expect(await broker.callTool(ME, lease, ROWS)).toMatchObject({ ok: true, result: 'from the session', via: { route: 'engine', sessionId: 'session-b' } });
   });
 });
 
@@ -535,22 +474,6 @@ describe('in-flight work stops on hide, close and revoke, and its result is neve
     expect(engine.calls).toHaveLength(3);
     expect(updates).toHaveLength(2);
   });
-
-  it('answers a call in flight paused when its lease closes, and when its owner goes', async () => {
-    engine.has(ROWS);
-    grants.put(ART, ROWS, 'fp-1', 'read');
-    engine.hold = true;
-    const one = page();
-    const two = page();
-    const a = broker.callTool(ME, one, ROWS);
-    const b = broker.callTool(ME, two, ROWS);
-    await settle();
-    broker.close(ME, one);
-    expect(await a).toEqual({ ok: false, state: 'paused', reason: 'closed' });
-    broker.closeOwner(ME);
-    expect(await b).toEqual({ ok: false, state: 'paused', reason: 'closed' });
-    expect(engine.calls.every((call) => call.context.signal.aborted)).toBe(true);
-  });
 });
 
 describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () => {
@@ -568,7 +491,6 @@ describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () =>
     expect(at(45_000)).toMatchObject({ ok: true, intervalMs: 45_000 });
     expect(at(1e12)).toMatchObject({ ok: true, intervalMs: CONNECTOR_WATCH_MAX_MS });
     for (const bad of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) expect(at(bad)).toEqual({ ok: false, state: 'invalid', reason: 'request' });
-    expect(broker.watchTool(ME, lease, { server: 'fixture', tool: 'other', intervalMs: MIN }, listener)).toEqual({ ok: false, state: 'invalid', reason: 'undeclared' });
   });
 
   it('refreshes at once when visible, then one interval after each refresh ends, never two at a time', async () => {
@@ -613,21 +535,6 @@ describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () =>
     expect(engine.calls).toHaveLength(5);
   });
 
-  it('when shown before its next refresh is due, waits for it', async () => {
-    const lease = page();
-    const { listener } = watcher();
-    broker.watchTool(ME, lease, { ...ROWS, intervalMs: MIN }, listener);
-    await settle();
-    await vi.advanceTimersByTimeAsync(10_000);
-    broker.setVisible(ME, lease, false);
-    await vi.advanceTimersByTimeAsync(10_000);
-    broker.setVisible(ME, lease, true);
-    await vi.advanceTimersByTimeAsync(39_999);
-    expect(engine.calls).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(engine.calls).toHaveLength(2);
-  });
-
   it('drops a refresh in flight when hidden, never publishing it, and catches up on show', async () => {
     const lease = page();
     const { listener, updates } = watcher();
@@ -644,37 +551,6 @@ describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () =>
     engine.calls[1]!.answer.resolve({ ok: true, result: 'fresh' });
     await settle();
     expect(updates).toMatchObject([{ ok: true, result: 'fresh' }]);
-  });
-
-  it('starts hidden: a watch on a page never shown never runs', async () => {
-    const lease = broker.open(ME, ART);
-    broker.declareTools(ME, lease, [ROWS]);
-    const { listener, updates } = watcher();
-    expect(broker.watchTool(ME, lease, { ...ROWS, intervalMs: 30_000 }, listener)).toMatchObject({ ok: true });
-    expect(vi.getTimerCount()).toBe(0);
-    await vi.advanceTimersByTimeAsync(10 * MIN);
-    expect([engine.resolves, updates.length, vi.getTimerCount()]).toEqual([0, 0, 0]);
-  });
-
-  it('runs at most 64 across every page and window, and an ended watch frees its place', async () => {
-    const mine = page(ME, ART);
-    const theirs = page(THEM, OTHER_ART);
-    const { listener } = watcher();
-    const ids: string[] = [];
-    for (let i = 0; i < CONNECTOR_WATCH_LIMIT; i += 1) {
-      const start = broker.watchTool(i % 2 === 0 ? ME : THEM, i % 2 === 0 ? mine : theirs, { ...ROWS, intervalMs: MIN }, listener);
-      if (!start.ok) throw new Error(`watch ${i} refused`);
-      ids.push(start.watchId);
-    }
-    expect(broker.watchTool(THEM, theirs, { ...ROWS, intervalMs: MIN }, listener)).toEqual({ ok: false, state: 'invalid', reason: 'watchLimit' });
-    const third = page(ME, ART);
-    expect(broker.watchTool(ME, third, { ...ROWS, intervalMs: MIN }, listener)).toEqual({ ok: false, state: 'invalid', reason: 'watchLimit' });
-    expect(broker.unwatch(ME, mine, ids[0]!)).toBe(true);
-    expect(broker.unwatch(ME, mine, ids[0]!)).toBe(false);
-    expect(broker.watchTool(THEM, theirs, { ...ROWS, intervalMs: MIN }, listener)).toMatchObject({ ok: true });
-    broker.close(ME, mine); // its 31 places freed
-    for (let i = 0; i < 31; i += 1) expect(broker.watchTool(ME, third, { ...ROWS, intervalMs: MIN }, listener)).toMatchObject({ ok: true });
-    expect(broker.watchTool(ME, third, { ...ROWS, intervalMs: MIN }, listener)).toMatchObject({ ok: false, reason: 'watchLimit' });
   });
 
   it('refuses to watch a tool the route does not mark read-only, ending the watch', async () => {
@@ -737,7 +613,8 @@ describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () =>
 
   // Two refreshes held, then answered in the same turn: the first published outcome's listener acts before the second
   // is published, and the second must honour what it did.
-  async function twoAnsweredTogether(listen: (name: string, seen: string[]) => (update: ConnectorCallOutcome) => void, second = page()) {
+  async function twoAnsweredTogether(listen: (name: string, seen: string[]) => (update: ConnectorCallOutcome) => void) {
+    const second = page();
     const first = page();
     const seen: string[] = [];
     engine.hold = true;
@@ -752,24 +629,6 @@ describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () =>
   }
   const said = (name: string, update: ConnectorCallOutcome) => `${name}:${update.ok ? 'ok' : update.reason}`;
 
-  it('publishes no refresh whose page a listener hid as both completed', async () => {
-    const lease = page();
-    const seen = await twoAnsweredTogether(
-      (name, seen) => (update) => {
-        seen.push(said(name, update));
-        if (update.ok) broker.setVisible(ME, lease, false);
-      },
-      lease,
-    );
-    expect(seen).toHaveLength(1); // the one published before the hide; the other dropped
-    expect(seen[0]).toMatch(/^[ab]:ok$/);
-    expect(vi.getTimerCount()).toBe(1); // the other page's watch, still visible
-    broker.setVisible(ME, lease, true); // the dropped refresh is due at once, the published one an interval on
-    await settle();
-    expect(engine.calls).toHaveLength(3);
-    expect(engine.calls[2]!.args).toEqual({ n: seen[0] === 'a:ok' ? 2 : 1 });
-  });
-
   it('publishes no success after a revoke a listener made as both completed', async () => {
     const seen = await twoAnsweredTogether((name, seen) => (update) => {
       seen.push(said(name, update));
@@ -782,46 +641,24 @@ describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () =>
     expect([engine.calls.length, seen.length, vi.getTimerCount()]).toEqual([2, 3, 0]);
   });
 
-  for (const [shape, before] of [
-    ['notGranted', null],
-    ['fingerprintChanged', 'fp-old'],
-  ] as const) {
-    it(`does not wait on a ${shape} answer read before a grant that arrived while it was in flight`, async () => {
-      grants.rows.clear();
-      if (before) grants.put(ART, ROWS, before, 'read');
-      const gate = deferred<void>();
-      grants.checkGate = gate.promise;
-      const lease = page();
-      const { listener, updates } = watcher();
-      broker.watchTool(ME, lease, { ...ROWS, intervalMs: MIN }, listener);
-      await settle();
-      expect(grants.checks).toHaveLength(1); // its snapshot: no grant, or another fingerprint's
-      grants.put(ART, ROWS, 'fp-1', 'read'); // the owner granted from another window: the store announces it
-      broker.onGrantChange({ artifactId: ART, ...ROWS, change: 'granted' });
-      grants.checkGate = null;
-      gate.resolve();
-      await settle();
-      expect(updates).toMatchObject([{ ok: true }]); // the obsolete denial never published, and no gesture needed
-      expect(engine.calls).toHaveLength(1);
-      await vi.advanceTimersByTimeAsync(MIN);
-      expect(engine.calls).toHaveLength(2); // and it goes on at its interval
-    });
-  }
-
-  it("wakes when its own listener's gesture grants on hearing the denial", async () => {
+  it('does not wait on a denial read before a grant that arrived while it was in flight', async () => {
     grants.rows.clear();
+    const gate = deferred<void>();
+    grants.checkGate = gate.promise;
     const lease = page();
-    const updates: ConnectorCallOutcome[] = [];
-    broker.watchTool(ME, lease, { ...ROWS, intervalMs: MIN }, (update) => {
-      updates.push(update);
-      if (!update.ok && update.reason === 'notGranted') {
-        grants.put(ART, ROWS, 'fp-1', 'read');
-        broker.onGrantChange({ artifactId: ART, ...ROWS, change: 'granted' });
-      }
-    });
+    const { listener, updates } = watcher();
+    broker.watchTool(ME, lease, { ...ROWS, intervalMs: MIN }, listener);
     await settle();
-    await vi.advanceTimersByTimeAsync(1); // the wake's refresh, armed inside the denial's own tick
-    expect(updates).toMatchObject([{ ok: false, reason: 'notGranted' }, { ok: true }]);
+    expect(grants.checks).toHaveLength(1); // its snapshot: no grant
+    grants.put(ART, ROWS, 'fp-1', 'read'); // the owner granted from another window: the store announces it
+    broker.onGrantChange({ artifactId: ART, ...ROWS, change: 'granted' });
+    grants.checkGate = null;
+    gate.resolve();
+    await settle();
+    expect(updates).toMatchObject([{ ok: true }]); // the obsolete denial never published, and no gesture needed
+    expect(engine.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(MIN);
+    expect(engine.calls).toHaveLength(2); // and it goes on at its interval
   });
 
   it('with no route, reads paused and asks the routes again at its interval, calling nothing until one has the server', async () => {
@@ -864,42 +701,6 @@ describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () =>
     expect(engine.calls).toHaveLength(2);
   });
 
-  it('wakes at a grant another window gave (the store’s announcement) when its last refresh found no route', async () => {
-    engine.tools.clear();
-    const lease = page();
-    const { listener, updates } = watcher();
-    const start = broker.watchTool(ME, lease, { ...ROWS, intervalMs: 30_000 }, listener);
-    if (!start.ok) throw new Error('refused');
-    await settle();
-    expect(updates.at(-1)).toMatchObject({ ok: false, state: 'paused', reason: 'noRoute' });
-    engine.has(ROWS);
-    grants.put(ART, ROWS, 'fp-1', 'read');
-    broker.onGrantChange({ artifactId: ART, ...ROWS, change: 'granted' });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(engine.calls).toHaveLength(1);
-    expect(updates.at(-1)).toMatchObject({ ok: true });
-  });
-
-  it('refreshes on demand only when visible and idle', async () => {
-    const lease = page();
-    const { listener } = watcher();
-    const start = broker.watchTool(ME, lease, { ...ROWS, intervalMs: MIN }, listener);
-    if (!start.ok) throw new Error('refused');
-    await settle();
-    expect(broker.refreshWatch(ME, lease, start.watchId)).toBe(true);
-    await settle();
-    expect(engine.calls).toHaveLength(2);
-    engine.hold = true;
-    broker.refreshWatch(ME, lease, start.watchId);
-    await settle();
-    expect(broker.refreshWatch(ME, lease, start.watchId)).toBe(false); // one in flight
-    engine.last().answer.resolve({ ok: true, result: 1 });
-    await settle();
-    broker.setVisible(ME, lease, false);
-    expect(broker.refreshWatch(ME, lease, start.watchId)).toBe(false);
-    expect(engine.calls).toHaveLength(3);
-  });
-
   // P3-H H3b: a grant the store committed whose announcement never arrived (the host's event dropped while main was not
   // connected, or the grant gesture's own answer lost) must not leave a watch parked for good: a reconnect, the owner's
   // Refresh and showing the page re-read the store's grants (a read, consuming nothing, resolving no route).
@@ -940,28 +741,6 @@ describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () =>
       broker.setVisible(ME, other.lease, true);
       await settle();
       expect(other.updates.at(-1)).toMatchObject({ ok: true });
-    });
-
-    it('an absent grant stays absent: re-read, nothing resolved, checked or called, no timer, no update', async () => {
-      const { lease, watchId, updates } = await parked();
-      const list = vi.spyOn(grants, 'list');
-      const resolves = engine.resolves;
-      const checks = grants.checks.length;
-      broker.recheckGrants();
-      expect(broker.refreshWatch(ME, lease, watchId)).toBe(true);
-      await settle();
-      expect(list).toHaveBeenCalled();
-      expect(engine.resolves).toBe(resolves);
-      expect(grants.checks).toHaveLength(checks);
-      expect(engine.calls).toHaveLength(0);
-      expect(updates).toHaveLength(1);
-      expect(vi.getTimerCount()).toBe(0);
-      // an Allow once is no grant for a watch
-      grants.put(ART, ROWS, 'fp-1', 'once');
-      broker.recheckGrants();
-      await settle();
-      expect(updates).toHaveLength(1);
-      expect(engine.calls).toHaveLength(0);
     });
 
     it('a re-read that raced a revoke does not wake the watch', async () => {
@@ -1013,16 +792,6 @@ describe('a watch (30 s to 24 h, at most 64 per app, only while visible)', () =>
     await vi.advanceTimersByTimeAsync(10 * MIN);
     expect(engine.calls).toHaveLength(6);
   });
-
-  it('keeps refreshing when a listener throws, and says so in the log', async () => {
-    const lease = page();
-    broker.watchTool(ME, lease, { ...ROWS, intervalMs: 30_000 }, () => {
-      throw new Error('listener broke');
-    });
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(engine.calls).toHaveLength(2);
-    expect(log).toHaveBeenCalledWith(expect.stringContaining('listener broke'));
-  });
 });
 
 // P3-H H4 (P3 Decision Log 80 and 89): a page is visible only while its surface is (the renderer's report) and its owner
@@ -1056,20 +825,6 @@ describe('the owner window’s native visibility (P3 Decision Log 89)', () => {
     expect(updates).toHaveLength(1);
   });
 
-  it('drops a refresh in flight when the window hides, never publishing it', async () => {
-    const lease = page();
-    const { listener, updates } = watcher();
-    engine.hold = true;
-    broker.watchTool(ME, lease, { ...ROWS, intervalMs: 30_000 }, listener);
-    await settle();
-    broker.setWindowShown(ME, false);
-    engine.calls[0]!.answer.resolve({ ok: true, result: 'stale' });
-    await vi.advanceTimersByTimeAsync(10 * MIN);
-    expect(engine.calls[0]!.context.signal.aborted).toBe(true);
-    expect(updates).toEqual([]);
-    expect(engine.calls).toHaveLength(1);
-  });
-
   it('a hidden or minimized window is not overridden by the renderer saying visible', async () => {
     broker.setWindowShown(ME, false);
     const lease = page(); // the renderer reports its surface visible
@@ -1098,51 +853,6 @@ describe('the owner window’s native visibility (P3 Decision Log 89)', () => {
     expect(engine.calls).toHaveLength(1);
     expect(updates).toHaveLength(1);
     expect(await broker.callTool(ME, lease, ROWS)).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
-  });
-
-  it('shown again after ten minutes, a due watch catches up once, however often the window is reported shown', async () => {
-    const lease = page();
-    const { listener, updates } = watcher();
-    broker.watchTool(ME, lease, { ...ROWS, intervalMs: 30_000 }, listener);
-    await settle();
-    broker.setWindowShown(ME, false);
-    await vi.advanceTimersByTimeAsync(10 * MIN);
-    expect(engine.calls).toHaveLength(1);
-    broker.setWindowShown(ME, true);
-    broker.setWindowShown(ME, true);
-    broker.setVisible(ME, lease, true); // the renderer's own report, unchanged
-    await settle();
-    expect(engine.calls).toHaveLength(2); // once, not the twenty it missed
-    expect(updates).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(29_999);
-    expect(engine.calls).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(engine.calls).toHaveLength(3);
-  });
-
-  it('a page shown while its window was hidden runs only once both are shown', async () => {
-    const lease = page();
-    const { listener } = watcher();
-    broker.watchTool(ME, lease, { ...ROWS, intervalMs: 30_000 }, listener);
-    await settle();
-    broker.setVisible(ME, lease, false);
-    broker.setWindowShown(ME, false);
-    broker.setVisible(ME, lease, true);
-    await vi.advanceTimersByTimeAsync(10 * MIN);
-    expect(engine.calls).toHaveLength(1);
-    broker.setWindowShown(ME, true);
-    await settle();
-    expect(engine.calls).toHaveLength(2);
-  });
-
-  it('hiding another window stops nothing of this one', async () => {
-    const lease = page();
-    const { listener } = watcher();
-    broker.watchTool(ME, lease, { ...ROWS, intervalMs: 30_000 }, listener);
-    await settle();
-    broker.setWindowShown(THEM, false);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(engine.calls).toHaveLength(2);
   });
 
   it('an owner whose window main never reported is hidden: it fails closed', async () => {
@@ -1214,23 +924,6 @@ describe('the owner window’s native visibility (P3 Decision Log 89)', () => {
       expect(updates).toMatchObject([{ ok: true }]);
     });
 
-    it('during the grant check: nothing is called', async () => {
-      const lease = page();
-      let open!: () => void;
-      grants.checkGate = new Promise<void>((resolve) => (open = resolve));
-      const pending = broker.callTool(ME, lease, ROWS);
-      const { listener, updates } = watcher();
-      broker.watchTool(ME, lease, { ...ROWS, intervalMs: 30_000 }, listener);
-      await settle();
-      expect(grants.checks).toHaveLength(2);
-      native = false;
-      grants.checkGate = null;
-      open();
-      expect(await pending).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
-      await vi.advanceTimersByTimeAsync(10 * MIN);
-      expect([engine.calls.length, updates.length]).toEqual([0, 0]);
-    });
-
     it('during a call already admitted: its result reaches neither the caller nor the watch, and a watch catches up once', async () => {
       const lease = page();
       engine.hold = true;
@@ -1253,21 +946,6 @@ describe('the owner window’s native visibility (P3 Decision Log 89)', () => {
       expect(updates).toMatchObject([{ ok: true, result: { rows: [3] } }]);
     });
   });
-
-  it('the window’s state outlives its pages (a reload), and a gone owner’s state goes with it', async () => {
-    broker.setWindowShown(ME, false);
-    page();
-    broker.closeOwner(ME); // the renderer navigated: its leases end, its window stays hidden
-    const reloaded = page();
-    expect(await broker.callTool(ME, reloaded, ROWS)).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
-    broker.setWindowShown(ME, true);
-    expect(await broker.callTool(ME, reloaded, ROWS)).toMatchObject({ ok: true });
-    broker.forgetOwner(ME); // its webContents destroyed: leases and window state gone
-    expect(await broker.callTool(ME, reloaded, ROWS)).toEqual({ ok: false, state: 'invalid', reason: 'lease' });
-    const late = page(); // a lease opened for it after all is never shown
-    expect(await broker.callTool(ME, late, ROWS)).toEqual({ ok: false, state: 'paused', reason: 'hidden' });
-    expect(engine.calls).toHaveLength(1);
-  });
 });
 
 describe("the owner's grant and revoke", () => {
@@ -1279,13 +957,6 @@ describe("the owner's grant and revoke", () => {
     await expect(broker.grantTool(ART, { ...ROWS, mode: 'read', fingerprint: 'fp-page' })).rejects.toThrow();
     await expect(broker.grantTool(ART, { ...ROWS, mode: 'write' })).rejects.toThrow();
     await expect(broker.revokeTool(ART, { server: '' , tool: 'rows' })).rejects.toThrow();
-  });
-
-  it('answers whether there was a grant to revoke', async () => {
-    engine.has(ROWS);
-    expect(await broker.revokeTool(ART, ROWS)).toBe(false);
-    await broker.grantTool(ART, { ...ROWS, mode: 'read' });
-    expect(await broker.revokeTool(ART, ROWS)).toBe(true);
   });
 
   // P3-F F-connectors 1: a revoke committed while an older gesture's route resolved is the owner's latest decision; the

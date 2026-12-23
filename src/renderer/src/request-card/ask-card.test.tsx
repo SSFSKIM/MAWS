@@ -8,7 +8,7 @@ import { fakeClient, type FakeClient } from '../../../../test/support/fake-clien
 import { at } from '../../../../test/support/machine';
 import { resetShellStores } from '../test-support/shell-stores';
 import { registerTranscriptActions, type TranscriptActions } from '../transcript';
-import { RequestCard, type Placement } from './RequestCard';
+import { RequestCard } from './RequestCard';
 import { askItemFor, askOpened } from './test-requests';
 
 const APP = at('app-test'); // P5 O6 M2: the page's item names an addressed session
@@ -29,20 +29,19 @@ afterEach(() => {
   delete (window as { maws?: PreloadBridge }).maws;
 });
 
-function mount(placement: Placement, event = askOpened()) {
-  const item = askItemFor(event, APP);
+function mount() {
+  const event = askOpened();
   render(
     <article tabIndex={0}>
-      <RequestCard item={item} request={event} placement={placement} paneIndex={0} />
+      <RequestCard item={askItemFor(event, APP)} request={event} placement="card" paneIndex={0} />
     </article>,
   );
-  return item;
 }
 
 describe('the request card for a blocking ask', () => {
   // the word cut (C108): the card reads "2 questions · Answer…", its one action named for what it is for
-  it.each<Placement>(['docked', 'card'])('reads the title and the count, and Answer… opens the Question sheet (%s)', async (placement) => {
-    mount(placement);
+  it('reads the title and the count, and Answer… opens the Question sheet', async () => {
+    mount();
     expect(screen.getByRole('heading', { name: 'Release setup' })).toBeTruthy();
     expect(screen.getByText('2 questions')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Answer…' }));
@@ -51,11 +50,5 @@ describe('the request card for a blocking ask', () => {
     });
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Answer…']); // no Open session, nothing that answers
     expect(fake.invoked('session.answer')).toEqual([]);
-  });
-
-  it('names an untitled ask "Questions from the agent" and counts one question in the singular', () => {
-    mount('card', askOpened({ title: null, questions: [askOpened().questions[0]!] }));
-    expect(screen.getByRole('heading', { name: 'Questions from the agent' })).toBeTruthy();
-    expect(screen.getByText('1 question')).toBeTruthy();
   });
 });

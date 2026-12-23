@@ -20,7 +20,7 @@ import { workflowEnv } from './ci-gate-alerts.mjs';
 export { importGraph, discoverGroups };
 const words = (text) => text.split(/[\s,]+/).filter(Boolean);
 const wholeSet = (gates) => gates === 'all' || words(gates).length === 0;
-export function checkCoverage({ root, ts, gates, changed }) {
+function checkCoverage({ root, ts, gates, changed }) {
   if (wholeSet(gates) || changed.length === 0) return { missing: [], notes: [] };
   if (!ts) return { missing: [], notes: ['skipped import coverage: TypeScript unavailable (no dependencies installed)'] };
   const { groups, notes } = discoverGroups(root, ts);
@@ -87,7 +87,7 @@ export function coverageAt({ gitDir, sha, gates }) {
 
 // Mini copies (gate-plan.mjs): of the e2e groups `groups` names, those whose specs reach a changed path under e2e/
 // (a spec or e2e/support), each with those paths. A group whose specs cannot be read is named in the notes.
-export function miniCopies({ root, ts, groups, changed }) {
+function miniCopies({ root, ts, groups, changed }) {
   if (groups.length === 0 || changed.length === 0) return { copies: [], notes: [] };
   if (!ts) throw new Error('TypeScript unavailable (no dependencies installed)');
   const discovered = discoverGroups(root, ts);
@@ -121,7 +121,7 @@ export function miniCopyAt({ gitDir, sha, gates }) {
 // never cut, so the plan copies every one: at most three paths follow it, `(+n more)` for the rest, a path with a space
 // or a markup character quoted, and the line is cut at 508 bytes as advisoryTrailers cuts. One line per e2e group of the
 // run (CLASS1_E2E's 43 on 2026-11-13: under 22 KiB) stays far within commit-tree's 128 KiB argument.
-export function miniCopyTrailers(copies) {
+function miniCopyTrailers(copies) {
   return copies.map(({ group, paths }) => {
     const shown = paths.slice(0, 3).map((path) => (/[\s`<>]/.test(path) ? JSON.stringify(path) : path)).join(', ');
     const line = Buffer.from(`MiniCopy: ${group} ${shown}${paths.length > 3 ? ` (+${paths.length - 3} more)` : ''}`.replace(/[\r\n]+/g, ' '));
@@ -134,7 +134,7 @@ export function miniCopyTrailers(copies) {
 
 // commit-tree receives these in one -m argument (Linux caps each argument at 128 KiB). Budget the complete UTF-8
 // trailer block, including prefixes/newlines and its truncation note, before the shell captures it. Stderr stays full.
-export function advisoryTrailers(lines) {
+function advisoryTrailers(lines) {
   const note = 'E2E-Coverage: note: advice truncated; see pre-push stderr for the full list\n';
   const budget = 4096 - Buffer.byteLength(note);
   let output = '';

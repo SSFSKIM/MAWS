@@ -1,6 +1,6 @@
 // The browser-made presses replayed (store-browser.json): each is in a press's shape, its signature verifies under the
 // key the page made, and the canonical text this runtime writes for it is the text the page signed. The package's
-// suites run it under Node and again in workerd, which is what shows a browser's signature verifying unchanged in both.
+// suite runs it under Node (test/store-browser.test.ts).
 import { canonicalize } from '../src/canonical.ts';
 import { keyId, verifyInput } from '../src/keys.ts';
 import { isPress, pressSigningInput, type Press } from '../src/store-press.ts';

@@ -753,11 +753,6 @@ export class TranscriptIndex implements DeliveryRecorder {
     this.codec.forgetLine();
   }
 
-  // Whether the codec still holds a parse (a test's view of endBatch)
-  get holdsRecord(): boolean {
-    return this.codec.holdsLine;
-  }
-
   /**
    * Gives back the slack that growing by doubling leaves (columns, arenas, the source columns), so the index holds what
    * it reports and no more. M2 calls it when a follow goes dormant; it is safe at any point, and the index grows again

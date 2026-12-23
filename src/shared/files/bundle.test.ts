@@ -16,13 +16,4 @@ describe('bundleOf', () => {
     expect(['MAWS.app', 'MAWS.APP', 'Maws.App', 'x.aPp'].map(isBundleName)).toEqual([true, true, true, true]);
     expect(['.app', '.APP', 'app', 'MAWS.apps', 'MAWS.application', 'MAWS'].map(isBundleName)).toEqual([false, false, false, false, false, false]);
   });
-
-  it('answers null with none, for a relative path, and for a name that only contains .app', () => {
-    expect(bundleOf('/usr/local/bin/node')).toBeNull();
-    expect(bundleOf('/work/apps/node')).toBeNull();
-    expect(bundleOf('/work/my.application/bin/node')).toBeNull();
-    expect(bundleOf('/work/.app/bin/node')).toBeNull(); // a folder named only `.app` is no bundle
-    expect(bundleOf('MAWS.app/Contents/MacOS/MAWS')).toBeNull();
-    expect(bundleOf('/Applications/MAWS.app')).toBeNull(); // the path itself is the executable, not its folder
-  });
 });

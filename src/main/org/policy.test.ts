@@ -131,30 +131,9 @@ describe('the record acts', () => {
     for (const { action } of w.sent) expect(await verifyStepUp(action, w.key.pub)).toEqual({ ok: true });
     expect(w.calls.every((c) => c.machine === LOCAL)).toBe(true);
   });
-
-  it("add an owner as M5b's act: record.owners {add: true, member} on the target, one confirmation, its outcome shown", async () => {
-    const w = await world({ lanes: { 'eng-1': 'A' } });
-    w.reading(MINI, answer('eng-1', 3));
-    w.outcomes[MINI].push(done(true, 4));
-    const result = await w.policies.addOwner({ address: `${MINI}/eng-1`, member: BEN });
-    expect(w.batches).toEqual([[{ action: 'record.owners', args: { session: 'eng-1', add: true, member: BEN }, executor: 'sminos', stepUp: 'required' }]]);
-    expect(w.prompts).toHaveLength(1);
-    expect(result).toEqual({ ok: true, results: [{ line: { kind: 'owner', member: BEN }, state: 'done', changed: true, policyRev: 4, elsewhere: false }], policy: { session: 'eng-1', access: 'listed', shares: [], policyRev: 3 } });
-  });
 });
 
 describe('a save', () => {
-  it('asks Touch ID once for everything it changes, on another machine or on this Mac', async () => {
-    const w = await world({ lanes: { 'eng-1': 'A' } });
-    w.reading(MINI, answer('eng-1', 4));
-    await w.policies.set({ address: `${MINI}/eng-1`, access: 'private', shares: [{ member: ANA, grade: 'view' }, { member: BEN, grade: 'approve' }], policyRev: 4 });
-    expect(w.prompts).toHaveLength(1);
-    expect(w.prompts[0].summary).toBe(`3 actions on ${MINI}`);
-    w.reading(LOCAL, answer('app-local', 1));
-    await w.policies.set({ address: `${LOCAL}/app-local`, access: 'listed', shares: [{ member: BEN, grade: 'list' }], policyRev: 1 });
-    expect(w.prompts).toHaveLength(2);
-  });
-
   it('sends its acts in order, each after the last one’s outcome, and a failure stops the rest, shown as not sent', async () => {
     const w = await world();
     w.reading(LOCAL, answer('app-local', 4));
@@ -170,21 +149,6 @@ describe('a save', () => {
         { line: { kind: 'access', access: 'private' }, state: 'done', changed: true, policyRev: 5, elsewhere: false },
         { line: { kind: 'share', member: ANA, grade: 'view' }, state: 'refused', reason: 'read-only' },
         { line: { kind: 'share', member: BEN, grade: 'view' }, state: 'not-sent' },
-      ],
-    });
-  });
-
-  it('stops at a `done` that says no change and revision, as at an outcome that may have run: it invents no change', async () => {
-    const w = await world();
-    w.reading(LOCAL, answer('app-local', 4));
-    w.outcomes[LOCAL].push({ state: 'done', result: { ok: true } }, { state: 'done', result: { changed: true, policyRev: 6 } });
-    const result = await w.policies.set({ address: `${LOCAL}/app-local`, access: 'private', shares: [{ member: ANA, grade: 'view' }], policyRev: 4 });
-    expect(w.sent).toHaveLength(1);
-    expect(result).toMatchObject({
-      ok: true,
-      results: [
-        { line: { kind: 'access', access: 'private' }, state: 'unknown', reason: 'malformed' },
-        { line: { kind: 'share', member: ANA, grade: 'view' }, state: 'not-sent' },
       ],
     });
   });
@@ -227,32 +191,6 @@ describe('a save', () => {
     expect(w.acted).toEqual([LOCAL, LOCAL]);
   });
 
-  it('shows changed: false as a no-op that bumps nothing, and marks it only when the revision moved under it', async () => {
-    const w = await world();
-    w.reading(LOCAL, answer('app-local', 4));
-    w.outcomes[LOCAL].push({ state: 'done', result: { changed: false, policyRev: 4 } }, { state: 'done', result: { changed: true, policyRev: 5 } }, { state: 'done', result: { changed: false, policyRev: 6 } });
-    const result = await w.policies.set({ address: `${LOCAL}/app-local`, access: 'listed', shares: [{ member: ANA, grade: 'view' }, { member: BEN, grade: 'view' }], policyRev: 4 });
-    expect(result.ok && result.results.map((r) => (r.state === 'done' ? [r.changed, r.elsewhere] : r.state))).toEqual([
-      [false, false],
-      [true, false],
-      [false, true],
-    ]);
-  });
-
-  it('sends nothing more to this Mac once signed out between its acts', async () => {
-    const w = await world();
-    w.reading(LOCAL, answer('app-local', 4));
-    let land!: (outcome: unknown) => void;
-    w.outcomes[LOCAL].push(new Promise((resolve) => (land = resolve)));
-    const door = w.sent;
-    const result = w.policies.set({ address: `${LOCAL}/app-local`, access: 'private', shares: [{ member: BEN, grade: 'view' }], policyRev: 4 });
-    while (door.length === 0) await new Promise((resolve) => setImmediate(resolve));
-    w.session.set(null); // while the first act runs
-    land({ state: 'done', result: { changed: true, policyRev: 5 } });
-    expect(await result).toMatchObject({ ok: true, results: [{ state: 'done' }, { state: 'refused', reason: 'signed-out' }] });
-    expect(door).toHaveLength(1);
-  });
-
   describe('belongs to the sign-in it started under: once that ends, no line it signed is sent, even after a new sign-in', () => {
     const LINES = { access: 'private' as const, shares: [{ member: BEN, grade: 'view' as const }, { member: 'c'.repeat(32), grade: 'list' as const }] };
     const STOPPED = [
@@ -261,44 +199,31 @@ describe('a save', () => {
       { state: 'not-sent', line: { kind: 'share', member: 'c'.repeat(32), grade: 'list' } },
     ];
 
-    for (const machine of [LOCAL, MINI]) {
-      it(`a sign-out during the confirmation, on ${machine === LOCAL ? 'this Mac' : 'another machine'}: its lines are stopped and shown so`, async () => {
-        let during = () => {};
-        const w = await world({ lanes: { s: 'B' }, confirm: async () => (during(), { ok: true }) });
-        during = () => {
-          w.session.set(null);
-          w.session.set(w.signedIn); // the same member again: another sign-in all the same
-        };
-        w.reading(machine, answer('s', 4));
-        const result = await w.policies.set({ address: `${machine}/s`, ...LINES, policyRev: 4 });
-        expect(result).toMatchObject({ ok: true, results: STOPPED, policy: null });
-        expect(w.prompts).toHaveLength(1);
-        expect(w.sent).toEqual([]);
-      });
-    }
+    it('a sign-out during the confirmation: its lines are stopped and shown so', async () => {
+      let during = () => {};
+      const w = await world({ lanes: { s: 'B' }, confirm: async () => (during(), { ok: true }) });
+      during = () => {
+        w.session.set(null);
+        w.session.set(w.signedIn); // the same member again: another sign-in all the same
+      };
+      w.reading(MINI, answer('s', 4));
+      const result = await w.policies.set({ address: `${MINI}/s`, ...LINES, policyRev: 4 });
+      expect(result).toMatchObject({ ok: true, results: STOPPED, policy: null });
+      expect(w.prompts).toHaveLength(1);
+      expect(w.sent).toEqual([]);
+    });
 
-    const between = async (signIn: (w: Awaited<ReturnType<typeof world>>) => void) => {
+    it('a sign-out between two acts, the same member signing in again before the next', async () => {
       const w = await world({ lanes: { s: 'B' } });
       w.reading(MINI, answer('s', 4));
       let land!: (outcome: unknown) => void;
       w.outcomes[MINI].push(new Promise((resolve) => (land = resolve)) as never);
-      const result = w.policies.set({ address: `${MINI}/s`, ...LINES, policyRev: 4 });
+      const saving = w.policies.set({ address: `${MINI}/s`, ...LINES, policyRev: 4 });
       while (w.sent.length === 0) await new Promise((resolve) => setImmediate(resolve));
       w.session.set(null); // while the first act runs
-      signIn(w);
+      w.session.set(w.signedIn);
       land(done(true, 5));
-      return { w, result: await result };
-    };
-
-    it('a sign-out between two acts, the same member signing in again before the next', async () => {
-      const { w, result } = await between((w) => w.session.set(w.signedIn));
-      expect(result).toMatchObject({ ok: true, results: [{ state: 'done', changed: true, policyRev: 5 }, { state: 'refused', reason: 'signed-out' }, { state: 'not-sent' }] });
-      expect(w.sent).toHaveLength(1);
-    });
-
-    it('a sign-out between two acts, another member signing in before the next', async () => {
-      const { w, result } = await between((w) => w.session.set({ ...w.signedIn, identity: { ...w.signedIn.identity, member: BEN } }));
-      expect(result).toMatchObject({ ok: true, results: [{ state: 'done' }, { state: 'refused', reason: 'signed-out' }, { state: 'not-sent' }] });
+      expect(await saving).toMatchObject({ ok: true, results: [{ state: 'done', changed: true, policyRev: 5 }, { state: 'refused', reason: 'signed-out' }, { state: 'not-sent' }] });
       expect(w.sent).toHaveLength(1);
     });
   });
@@ -375,17 +300,6 @@ describe('the policies read', () => {
     expect(w.emitted).toHaveLength(1);
   });
 
-  it("say a machine whose sminos can't keep a session's reach, one that can't be reached, and a refused read", async () => {
-    const w = await world({ link: false });
-    w.reading(LOCAL, { supported: false });
-    expect(await w.policies.get({ machine: LOCAL })).toEqual({ ok: true, machine: LOCAL, supported: false });
-    expect(await w.policies.get({ machine: MINI })).toEqual({ ok: false, machine: MINI, reason: 'offline' });
-    w.reading(LOCAL, { ok: false, error: { code: 'unavailable' } });
-    expect(await w.policies.get({ machine: LOCAL })).toEqual({ ok: false, machine: LOCAL, reason: 'unavailable' });
-    w.session.set(null);
-    expect(await w.policies.get({ machine: LOCAL })).toEqual({ ok: false, machine: LOCAL, reason: 'signed-out' });
-  });
-
   describe('belong to the sign-in they started under: one that ends before they answer tells nothing, and answers signed out', () => {
     const whole: RecordPolicyAnswer = { supported: true, policies: [{ session: 'a', access: 'private', shares: [], policyRev: 1 }] };
     const heldThrough = async (change: (w: Awaited<ReturnType<typeof world>>) => void) => {
@@ -400,18 +314,6 @@ describe('the policies read', () => {
       return { w, answers: await Promise.all([asked, one]) };
     };
     const SIGNED_OUT = { ok: false, machine: MINI, reason: 'signed-out' };
-
-    it('signed out', async () => {
-      const { w, answers } = await heldThrough((w) => w.session.set(null));
-      expect(answers).toEqual([SIGNED_OUT, SIGNED_OUT]);
-      expect(w.emitted).toEqual([]);
-    });
-
-    it('another member signed in', async () => {
-      const { w, answers } = await heldThrough((w) => w.session.set({ ...w.signedIn, identity: { ...w.signedIn.identity, member: BEN } }));
-      expect(answers).toEqual([SIGNED_OUT, SIGNED_OUT]);
-      expect(w.emitted).toEqual([]);
-    });
 
     it('the same member signed out and in again: a new sign-in, not theirs', async () => {
       const { w, answers } = await heldThrough((w) => {

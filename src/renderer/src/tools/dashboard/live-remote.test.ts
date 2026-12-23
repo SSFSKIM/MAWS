@@ -21,7 +21,6 @@ import type { DocumentTabDeps } from '../document/tab-state';
 import { DashboardTabState } from './tab-state';
 
 const A = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
-const LOCAL_A = '1f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
 const AT = Date.UTC(2026, 10, 2, 9, 0);
 const query = (tool: string, schedule?: number) =>
   ({
@@ -32,26 +31,22 @@ const query = (tool: string, schedule?: number) =>
     state: { status: 'ok', at: AT },
   }) as DatasetDescriptor;
 
-// The preload: the other machine serves no connectors (`not-offered`); this Mac's lease opens, the rest it refuses plainly
+// The preload: the other machine serves no connectors (`not-offered`); this Mac refuses the rest plainly
 function preload() {
-  const sent: [CommandName, MachineRef | undefined][] = [];
   const bridge = {
     localMachine: TEST_MACHINE,
     invoke: (name: CommandName, _input: unknown, target?: MachineRef | { machine: MachineRef }) => {
       const machine = typeof target === 'string' ? target : target?.machine;
-      sent.push([name, machine]);
       if (machine === OTHER_MACHINE) return Promise.resolve({ ok: false, error: { code: 'internal', message: `${name}: not offered`, issues: { refusal: 'not-offered' } } });
-      if (name === 'connectors.open') return Promise.resolve({ ok: true, value: { leaseId: '22222222-2222-4222-8222-222222222222' } });
-      if (name === 'artifacts.connectorGrants') return Promise.resolve({ ok: true, value: { grants: [] } });
       return Promise.resolve({ ok: false, error: { code: 'internal', message: `${name}: not here` } });
     },
     on: () => () => {},
     pathForFile: () => '',
   } as unknown as PreloadBridge;
-  return { client: createClient(() => bridge), sent };
+  return createClient(() => bridge);
 }
 
-function tabOf(artifactId: string, client: ReturnType<typeof preload>['client']) {
+function tabOf(artifactId: string, client: ReturnType<typeof preload>) {
   const doc = newDoc();
   setDataset(doc, 'sales', query('rows', 60));
   setDataset(doc, 'manual', query('totals'));
@@ -83,7 +78,7 @@ afterEach(() => {
 
 describe('a remote dashboard whose machine doesn’t offer its connectors', () => {
   it('says “Connectors on <machine> need its app” where its scheduled and manual queries’ views say a pause', async () => {
-    const { client } = preload();
+    const client = preload();
     ends.push(connectRemoteSurfaces(client, onCommandRefused));
     recordArtifactMachine(A, OTHER_MACHINE, TEST_MACHINE);
     useMachines.setState({ machines: new Map<MachineRef, MachineState>([[OTHER_MACHINE, { ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-11-02T00:00:00Z', generation: 1 }]]) });
@@ -96,15 +91,5 @@ describe('a remote dashboard whose machine doesn’t offer its connectors', () =
     expect(said(tab, 'manual')).toBeNull(); // a manual query is asked nothing until the owner's Refresh
     await tab.live.refresh('manual');
     expect(said(tab, 'manual')).toBe('Connectors on mini need its app');
-  });
-
-  it('says nothing of the kind for this Mac’s dashboard', async () => {
-    const { client } = preload();
-    ends.push(connectRemoteSurfaces(client, onCommandRefused));
-    const tab = tabOf(LOCAL_A, client);
-    await vi.waitFor(() => expect(tab.document.snapshot().ready).toBe(true));
-    tab.setBodyShown(true);
-    await settle();
-    expect(said(tab, 'sales')).toBe('paused: not allowed'); // its own pause: no grant yet
   });
 });

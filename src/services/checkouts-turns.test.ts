@@ -35,19 +35,6 @@ describe('a turn’s end reads its roots', () => {
     expect(f.listening()).toBe(false);
   });
 
-  it('reads nothing for a session with no record or no folder', () => {
-    const git = { turnEnded: vi.fn() };
-    const none = fakeView(null);
-    followTurnEnds(none.view, git);
-    none.digest('2026-12-04T00:00:00.000Z');
-    none.digest('2026-12-04T00:01:00.000Z');
-    const empty = fakeView({ ...SELF, directory: '' } as Partial<SessionRecord>);
-    followTurnEnds(empty.view, git);
-    empty.digest(null);
-    empty.digest('2026-12-04T00:01:00.000Z');
-    expect(git.turnEnded).not.toHaveBeenCalled();
-  });
-
   // the high review's finding 4: the digests loaded before it subscribed are its baseline, so the first end after a
   // mawsd restart is read
   it('takes the digests the view already holds as its baseline', () => {

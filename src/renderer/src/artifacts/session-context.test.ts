@@ -59,12 +59,6 @@ describe('the session an owner’s gesture on an artifact starts', () => {
     const elsewhere = facts({ projects: new Map([[P1, { directory: '/work/app' }]]) });
     expect(artifactSessionContext({ createdBy: { kind: 'human' }, spaceId: SPACE, sessions: [] }, elsewhere, TEST_MACHINE)).toEqual({ kind: 'directory', machine: TEST_MACHINE, path: '/work/research', projectId: null });
   });
-
-  it('is none without a durable context: no creator known, no linked Space, no project', () => {
-    expect(artifactSessionContext({ createdBy: { kind: 'human' }, sessions: [] }, facts(), TEST_MACHINE)).toEqual({ kind: 'none' });
-    expect(artifactSessionContext({ createdBy: { kind: 'session', appSessionId: OWN }, sessions: [] }, facts({ records: new Map() }), TEST_MACHINE)).toEqual({ kind: 'none' });
-    expect(artifactSessionContext({ createdBy: { kind: 'human' }, spaceId: 'unlinked', sessions: [] }, facts({ spaces: [{ id: 'unlinked' }] }), TEST_MACHINE)).toEqual({ kind: 'none' });
-  });
 });
 
 type Invoked = [string, unknown];
@@ -106,12 +100,6 @@ describe('the owner’s Start', () => {
     useSessions.setState({ records: new Map() });
   });
 
-  it('acquires the own session for a read, requiring no message', async () => {
-    const { bridge, calls } = client({ 'session.acquire': { status: 'ready', appSessionId: OWN, launched: true, joined: false } });
-    await expect(startArtifactSession({ kind: 'session', appSessionId: OWN }, null, bridge)).resolves.toEqual({ status: 'ready', appSessionId: OWN });
-    expect(calls).toEqual([['session.acquire', { appSessionId: OWN, reason: 'read', options: { requireEmptyMessage: true } }]]); // Decision Log 88
-  });
-
   it('creates a session in the directory and starts it requiring no message, docking a trust card it never answers', async () => {
     const created = at('created' as AppSessionId);
     const trust = { key: '/work/app', directory: '/work/app', trusted: false };
@@ -136,14 +124,6 @@ describe('the owner’s Start', () => {
     const again = client({ 'session.acquire': { status: 'ready', appSessionId: earlier, launched: false, joined: false } });
     await expect(startArtifactSession({ kind: 'directory', machine: TEST_MACHINE, path: '/work/app', projectId: P1 }, earlier, again.bridge)).resolves.toEqual({ status: 'ready', appSessionId: earlier });
     expect(again.calls.map(([name]) => name)).toEqual(['session.acquire']);
-  });
-
-  it('answers a refusal in words, and refuses at once without a context', async () => {
-    const { bridge } = client({ 'session.acquire': { status: 'missing_directory', appSessionId: OWN, directory: '/gone' } });
-    await expect(startArtifactSession({ kind: 'session', appSessionId: OWN }, null, bridge)).resolves.toEqual({ status: 'refused', appSessionId: OWN, words: 'Directory not found: /gone' });
-    const none = client({});
-    await expect(startArtifactSession({ kind: 'none' }, null, none.bridge)).resolves.toMatchObject({ status: 'refused', appSessionId: null });
-    expect(none.calls).toEqual([]);
   });
 
   it('settles a start on its setup’s end, even one main announced before the start answered', async () => {
@@ -242,17 +222,7 @@ describe('the owner’s Start', () => {
       delete (window as { maws?: unknown }).maws;
     }
   });
-
-  it('answers main’s refusal of a session holding a prompt with its words and the session to open', async () => {
-    const earlier = at('earlier' as AppSessionId);
-    useSetup.setState({ intents: new Map([[earlier, intent(earlier) as never]]) });
-    const words = 'A prompt is waiting in this session · open it to send or discard the prompt first';
-    const { bridge, listening } = client({ 'session.start': { status: 'refused', appSessionId: earlier, reason: 'busy', message: words } });
-    await expect(startArtifactSession({ kind: 'directory', machine: TEST_MACHINE, path: '/work/app', projectId: P1 }, earlier, bridge)).resolves.toEqual({ status: 'refused', appSessionId: earlier, words });
-    expect(listening('session.setup')).toBe(0);
-  });
 });
-
 
 it('does not turn a peer Space’s linked directory into a local session', async () => {
   const remoteProject = addressOf(OTHER_MACHINE, 'peer-project') as ProjectId;

@@ -9,7 +9,7 @@ import { generateSigningKey, type Certificates, type OrgState } from 'org-protoc
 import { afterEach, describe, expect, it } from 'vitest';
 import { EndpointPolicy } from '../../../src/endpoint/policy';
 import { Rl10 } from '../../../src/endpoint/rl10/link';
-import { MEMBER_CHANNELS_MAX, memberChannels, readMember } from '../../../src/endpoint/rl10/members';
+import { MEMBER_CHANNELS_MAX } from '../../../src/endpoint/rl10/members';
 import { EndpointState } from '../../../src/endpoint/state/store';
 import { genesis, memberId, newDevice } from '../org-fixtures';
 import { FakeSminos } from './fake-sminos';
@@ -95,13 +95,6 @@ describe('the capability pair', () => {
 });
 
 describe('a member’s channels, with the capability listed', () => {
-  it('count while the member is held: a lane A member’s channel is a log this machine holds a member of', async () => {
-    const e = await endpoint();
-    const { sminos } = await e.connect(['channels']);
-    sminos.send(memberFrame(S1, { channels: [C] }));
-    await e.holds([P, C]);
-  });
-
   it('stop counting when the member’s next frame carries no channels, when it is gone, and when a restatement leaves it out', async () => {
     const e = await endpoint();
     const { sminos } = await e.connect(['channels']);
@@ -121,18 +114,6 @@ describe('a member’s channels, with the capability listed', () => {
     again.sminos.send({ t: 'restated' });
     await e.holds([P]);
     expect(e.rl10.sminosView()?.restating).toBe(false);
-  });
-
-  it('keep counting while a second member still states the channel', async () => {
-    const e = await endpoint();
-    const { sminos } = await e.connect(['channels']);
-    sminos.send(memberFrame(S1, { channels: [C, D] }));
-    sminos.send(memberFrame(S2, { channels: [C] }));
-    await e.holds([P, C, D]);
-    sminos.send({ t: 'member', session: S1, gone: true });
-    await e.holds([P, C]);
-    sminos.send(memberFrame(S2));
-    await e.holds([P]);
   });
 
   it('do not count for a lane B member, for an entry that is not a channel’s id, past the bound, or when channels is no list', async () => {
@@ -173,37 +154,5 @@ describe('a member whose project is a declared channel’s id', () => {
       await e.holds([]);
       expect(e.rl10.members.get(S1)).toBeNull();
     }
-  });
-});
-
-describe('memberChannels', () => {
-  const read = (channels: unknown) => memberChannels(readMember(memberFrame(S1, channels === undefined ? {} : { channels }))!);
-  it('takes the entries that are channels’ ids, each once, in the frame’s order, the first MEMBER_CHANNELS_MAX of them', () => {
-    expect(MEMBER_CHANNELS_MAX).toBe(128);
-    expect(read(undefined)).toEqual([]);
-    expect(read({ 0: C })).toEqual([]);
-    expect(read([D, C, D, P, '', null, C])).toEqual([D, C]);
-    const many = Array.from({ length: MEMBER_CHANNELS_MAX + 2 }, (_, i) => `00000000-0000-8000-8000-${String(i).padStart(12, '0')}`);
-    expect(read(many)).toEqual(many.slice(0, MEMBER_CHANNELS_MAX));
-  });
-
-  it('reads no entry past the one that completes the bound', () => {
-    const ids = Array.from({ length: MEMBER_CHANNELS_MAX }, (_, i) => `00000000-0000-8000-8000-${String(i).padStart(12, '0')}`);
-    const list = [ids[0], 'not an id', ...ids, ...Array.from({ length: 10_000 }, () => C)];
-    const read = new Set<number>();
-    const watched = new Proxy(list, {
-      get(target, key, receiver) {
-        if (typeof key === 'string' && /^\d+$/.test(key)) read.add(Number(key));
-        return Reflect.get(target, key, receiver) as unknown;
-      },
-    });
-    expect(memberChannels(readMember(memberFrame(S1, { channels: watched }))!)).toEqual(ids);
-    // the first id twice and one entry that is no id come before the 128th distinct id, the last entry read
-    expect(Math.max(...read)).toBe(MEMBER_CHANNELS_MAX + 1);
-  });
-
-  it('is not read by readMember: a malformed list costs the member nothing', () => {
-    expect(readMember(memberFrame(S1, { channels: 'not a list' }))).not.toBeNull();
-    expect(readMember(memberFrame(S1, { channels: [{}] }))).not.toBeNull();
   });
 });

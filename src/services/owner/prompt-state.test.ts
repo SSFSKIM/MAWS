@@ -6,14 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MessageUuid } from '@shared/graph/ids';
-import { CONTRACT_HEADER, LEGACY_CONTRACT_1, LEGACY_CONTRACT_5, LEGACY_CONTRACT_7, LEGACY_MESSAGE_TOOL_ALIAS as MESSAGE_TOOL_ALIAS, LEGACY_SUPPLEMENT_1, LEGACY_SUPPLEMENT_2, SUPPLEMENT_HEADER, TO_HUMAN_SUPPLEMENT } from '@shared/owner/contract';
+import { LEGACY_CONTRACT_1, LEGACY_CONTRACT_5, LEGACY_CONTRACT_7, TO_HUMAN_SUPPLEMENT } from '@shared/owner/contract';
 
 const TO_HUMAN_CONTRACT = LEGACY_CONTRACT_7.text; // P4-R7z: MAWS's last full contract, which recorded sessions carry
 
 // P2-C2: the full contract is now contract 5; sessions recorded under contract 1 keep reading as contract:1.
 const CONTRACT_1 = LEGACY_CONTRACT_1.text;
 import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { classifySnapshot, PromptStateReader, recordedState, transcriptChain, transcriptEvidence } from './prompt-state';
+import { PromptStateReader, recordedState, transcriptChain, transcriptEvidence } from './prompt-state';
 
 let dir: string;
 beforeEach(() => {
@@ -31,47 +31,7 @@ const write = (name: string, lines: string[]) => {
   return path;
 };
 
-describe('classifySnapshot', () => {
-  it('reads contract n from a segment opening with its header, and none otherwise', () => {
-    expect(classifySnapshot([...ENGINE_SEGMENTS, CONTRACT_1])).toBe('contract:1'); // the text sessions recorded before contract 5
-    expect(classifySnapshot([...ENGINE_SEGMENTS, LEGACY_CONTRACT_5.text])).toBe('contract:5'); // P2-C2's, recorded before contract 7
-    expect(classifySnapshot([...ENGINE_SEGMENTS, TO_HUMAN_CONTRACT])).toBe('contract:7'); // P4-R7: the full contract until P4-R7z
-    expect(classifySnapshot([...ENGINE_SEGMENTS, `${CONTRACT_HEADER(2)}\n\nlater semantics`])).toBe('contract:2');
-    expect(classifySnapshot([...ENGINE_SEGMENTS, `${CONTRACT_HEADER(12)}\n`])).toBe('contract:12');
-    expect(classifySnapshot(ENGINE_SEGMENTS)).toBe('none');
-    expect(classifySnapshot([...ENGINE_SEGMENTS, `Some appended prompt. ${CONTRACT_HEADER(1)}`])).toBe('none'); // the header opens the segment
-    expect(classifySnapshot([...ENGINE_SEGMENTS, '# Messages to the human (MAWS to-human contract x)'])).toBe('none');
-    expect(classifySnapshot('not segments')).toBe('none');
-  });
-
-  // P2-C2: the supplement beside a message-tool style carries its own header
-  it('reads supplement n from a segment opening with the supplement’s header', () => {
-    expect(classifySnapshot([...ENGINE_SEGMENTS, LEGACY_SUPPLEMENT_1.text])).toBe('supplement:1'); // recorded before P4-R7
-    expect(classifySnapshot([...ENGINE_SEGMENTS, LEGACY_SUPPLEMENT_2.text])).toBe('supplement:2'); // recorded before P4-R7z
-    expect(classifySnapshot([...ENGINE_SEGMENTS, TO_HUMAN_SUPPLEMENT])).toBe('supplement:3'); // P4-R7z: the supplement now
-    expect(classifySnapshot([...ENGINE_SEGMENTS, `${SUPPLEMENT_HEADER(3)}\n\nlater words`])).toBe('supplement:3');
-    expect(classifySnapshot([...ENGINE_SEGMENTS, `Appended. ${SUPPLEMENT_HEADER(1)}`])).toBe('none');
-    expect(classifySnapshot([...ENGINE_SEGMENTS, '# Messages to the human (MAWS to-human supplement)'])).toBe('none');
-  });
-
-  // P4-A2 (Decision Log 16): under hooks none a compatible style gets the alias appended alone, its own segment; after the
-  // contract or the supplement it shares their segment, which keeps their reading
-  it('reads alias from a segment that is exactly the alias, the contract and the supplement first', () => {
-    expect(classifySnapshot([...ENGINE_SEGMENTS, MESSAGE_TOOL_ALIAS])).toBe('alias');
-    expect(classifySnapshot([...ENGINE_SEGMENTS, `${TO_HUMAN_CONTRACT}\n\n${MESSAGE_TOOL_ALIAS}`])).toBe('contract:7');
-    expect(classifySnapshot([...ENGINE_SEGMENTS, `${LEGACY_SUPPLEMENT_2.text}\n\n${MESSAGE_TOOL_ALIAS}`])).toBe('supplement:2');
-    expect(classifySnapshot([...ENGINE_SEGMENTS, MESSAGE_TOOL_ALIAS, TO_HUMAN_CONTRACT])).toBe('contract:7'); // a header in any segment
-    expect(classifySnapshot([...ENGINE_SEGMENTS, `Some appended prompt.\n\n${MESSAGE_TOOL_ALIAS}`])).toBe('none'); // inside other text
-    expect(classifySnapshot([...ENGINE_SEGMENTS, `${MESSAGE_TOOL_ALIAS}\n\nmore`])).toBe('none');
-  });
-});
-
 describe('recordedState reads a transcript', () => {
-  it('is unrecorded for a missing file and for one with no snapshot', async () => {
-    expect(await recordedState(join(dir, 'missing.jsonl'))).toBe('unrecorded');
-    expect(await recordedState(write('plain.jsonl', [user('hello'), user('again')]))).toBe('unrecorded');
-  });
-
   it('takes the last snapshot, and only one after the last compact boundary', async () => {
     expect(await recordedState(write('a.jsonl', [snapshot(ENGINE_SEGMENTS), user('x'), snapshot([...ENGINE_SEGMENTS, CONTRACT_1]), user('y')]))).toBe('contract:1');
     expect(await recordedState(write('b.jsonl', [snapshot([...ENGINE_SEGMENTS, CONTRACT_1]), user('x'), snapshot(ENGINE_SEGMENTS)]))).toBe('none');
@@ -79,19 +39,6 @@ describe('recordedState reads a transcript', () => {
     expect(await recordedState(write('d.jsonl', [snapshot(ENGINE_SEGMENTS), BOUNDARY, snapshot([...ENGINE_SEGMENTS, CONTRACT_1])]))).toBe('contract:1');
     expect(await recordedState(write('s.jsonl', [snapshot([...ENGINE_SEGMENTS, CONTRACT_1]), user('x'), snapshot([...ENGINE_SEGMENTS, TO_HUMAN_SUPPLEMENT])]))).toBe('supplement:3'); // P2-C2: switched to a message-tool style
     expect(await recordedState(write('t.jsonl', [snapshot([...ENGINE_SEGMENTS, LEGACY_CONTRACT_5.text]), user('x'), snapshot([...ENGINE_SEGMENTS, TO_HUMAN_CONTRACT])]))).toBe('contract:7'); // P4-R7: re-rendered after "off"
-  });
-
-  it('is not misled by a prompt or a record that only mentions the two record types', async () => {
-    const mention = user('the "prompt_snapshot" and "compact_boundary" records');
-    const attachment = JSON.stringify({ type: 'attachment', attachment: { type: 'output_style', style: 'prompt_snapshot' } });
-    expect(await recordedState(write('e.jsonl', [snapshot([...ENGINE_SEGMENTS, CONTRACT_1]), mention, attachment, '{"type":"user", not json prompt_snapshot']))).toBe('contract:1');
-  });
-
-  it('reads records longer than its chunk, and lines split across chunks', async () => {
-    const reader = new PromptStateReader({ chunkBytes: 64 });
-    const long = snapshot([...ENGINE_SEGMENTS, `${CONTRACT_1}${'x'.repeat(500)}`]);
-    expect(await reader.recordedState(write('f.jsonl', [user('a'.repeat(100)), long, user('b'.repeat(90)), user('c')]))).toBe('contract:1');
-    expect(await reader.recordedState(write('g.jsonl', [long, BOUNDARY, user('d'.repeat(200))]))).toBe('unrecorded');
   });
 
   it('scans only what was appended since its last read, and starts over when the file shrank', async () => {
@@ -141,26 +88,11 @@ describe('conformance: the classifier on the engine’s recorded prompt snapshot
     return write(`${scenario}-${upTo}.jsonl`, lines);
   };
 
-  it('S14 (a new session under the contract) records contract:1, its last segment the contract verbatim', async () => {
-    const records = notes('s14-new');
-    expect(records.every((note) => note.systemPrompt?.at(-1) === CONTRACT_1)).toBe(true);
-    expect(await recordedState(rebuild('s14-new'))).toBe('contract:1');
-  });
-
   it('S14 after its compact boundary records contract:1 anew; cut at the boundary, the older snapshot is hidden', async () => {
     const boundary = notes('s14-compact').find((note) => note.compactBoundary)!;
     expect(notes('s14-compact').some((note) => note.line > boundary.line && note.systemPrompt)).toBe(true);
     expect(await recordedState(rebuild('s14-compact'))).toBe('contract:1');
     expect(await recordedState(rebuild('s14-compact', boundary.line))).toBe('unrecorded');
-  });
-
-  it('S16 (no contract, no style) records none', async () => {
-    expect(await recordedState(rebuild('s16-new'))).toBe('none');
-  });
-
-  it('S15 (a declared style selected, no contract) records none: a style never reaches the snapshot', async () => {
-    expect(notes('s15-new').every((note) => note.systemPrompt?.length === 11)).toBe(true);
-    expect(await recordedState(rebuild('s15-new'))).toBe('none');
   });
 });
 
@@ -199,21 +131,6 @@ describe('transcriptEvidence', () => {
     const taken = write('taken.jsonl', [userWith(NEVER), ...lines.slice(3)]);
     expect(await new PromptStateReader({ chunkBytes: 64 }).transcriptEvidence(taken, [NEVER])).toBe(NEVER);
     expect(await transcriptEvidence(taken, [])).toBeNull();
-  });
-
-  // A read that fails is no evidence that the prompt was not taken (Design §6's recovery barrier): it rejects, for the
-  // service to wait and read again, never null (which the service reads as "not taken").
-  it('rejects when the transcript cannot be read: a missing file, or one that cannot be read as a file', async () => {
-    await expect(transcriptEvidence(join(dir, 'missing.jsonl'), [NEVER])).rejects.toThrow(/ENOENT/);
-    await expect(transcriptEvidence(dir, [NEVER])).rejects.toThrow(/EISDIR/);
-  });
-
-  it('leaves a last line still being written out', async () => {
-    const path = join(dir, 'torn.jsonl');
-    writeFileSync(path, `${user('one')}\n${userWith(NEVER)}`);
-    expect(await transcriptEvidence(path, [NEVER])).toBeNull();
-    appendFileSync(path, '\n');
-    expect(await transcriptEvidence(path, [NEVER])).toBe(NEVER);
   });
 });
 

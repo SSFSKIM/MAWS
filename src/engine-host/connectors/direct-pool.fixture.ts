@@ -21,7 +21,6 @@ export class ScriptedPool {
   atWrite: Deferred | null = null;
   afterWrite: Deferred | null = null; // holds the answer of a call already written
   onAnswer: (() => void) | null = null; // runs as a written call's answer settles, before its awaiting caller resumes
-  listAttempts = 0; // tools/list asked for, written or not
   reachedWrite = deferred();
   tools: DirectTool[] = [{ name: 'rows', readOnly: true }, { name: 'send', readOnly: false }];
   result: unknown = { content: [{ type: 'text', text: 'rows 107' }] };
@@ -55,7 +54,6 @@ export class ScriptedPool {
   private lease(spec: DirectConnectionSpec): DirectLease {
     return {
       listTools: async () => {
-        this.listAttempts += 1;
         if (!spec.fence()) return { ok: false, failure: 'unavailable', admitted: false, message: SECRET_SERVER_TEXT };
         this.wire.push({ kind: 'tools/list' });
         return { ok: true, tools: this.tools };

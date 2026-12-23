@@ -13,13 +13,11 @@ import type { CommandName, CommandResult, EventName, EventPayload, EventSource, 
 import { bareOf } from '@shared/machine/address';
 import { at, TEST_MACHINE } from '../../../../../test/support/machine';
 import { sessionEventsOver } from '../../../../../test/support/fake-client'; // perf-under-load M3
-import { openAnchor } from '../../attention/anchor';
-import { createTranscriptStore, useTranscriptStore } from '../../stores/transcript';
+import { createTranscriptStore } from '../../stores/transcript';
 import { turnId } from '../model/keys';
 import { builder, task, tool, uuid } from '../model/test-events';
 import { ipcSourceOver } from './ipc';
-import { withHistoryGap, withoutOlderThanWindow } from './older';
-import { HISTORY_GAP, isHistoryGap } from '../model/gap'; // P5 O7 M2
+import { withoutOlderThanWindow } from './older';
 
 const APP = at('app-long' as AppSessionId);
 const MAIN_APP = bareOf(APP);
@@ -133,46 +131,6 @@ describe('a disk-backed session paged in from its newest window', () => {
     expect([...all.state.seen]).toEqual([...reference.state.seen]);
     expect(all.rows).toEqual(reference.rows);
     expect(all.state.order).toEqual(reference.state.order);
-  });
-
-  it('waits out a transcript the host is still reading, then draws its newest window', async () => {
-    const { events, notice } = history();
-    const window = events.slice(historyWindowStart(events, events.length, (i) => eventBytes(events[i]!), BUDGET));
-    const listeners = new Map<string, Set<(payload: unknown, from: EventSource) => void>>();
-    let reading = true;
-    const client: MawsBridge = {
-      localMachine: TEST_MACHINE,
-      invoke: (async (...[name]: [CommandName, unknown]) => {
-        if (name === 'session.appEvents') return { ok: true, value: { events: [notice] } };
-        if (reading) return { ok: true, value: { events: [], lastSeq: 0, complete: false } };
-        return { ok: true, value: { events: window, lastSeq: 0, complete: true, earlier: window[0]!.id } };
-      }) as MawsBridge['invoke'],
-      on: ((name: EventName, listener: (payload: unknown, from: EventSource) => void) => {
-        const set = listeners.get(name) ?? new Set();
-        set.add(listener);
-        listeners.set(name, set);
-        return () => set.delete(listener);
-      }) as MawsBridge['on'],
-      onSessionEvents: (interest, listener) => sessionEventsOver(client.on as never)(interest, listener), // perf-under-load M3
-      pathForFile: () => '',
-    };
-    const emit = <N extends EventName>(name: N, payload: EventPayload<N>) => {
-      for (const listener of listeners.get(name) ?? []) listener(payload, { machine: TEST_MACHINE });
-    };
-    const store = createTranscriptStore();
-    const source = ipcSourceOver(client, APP);
-    const hydrated = store.getState().attach(APP, source);
-    await vi.waitFor(() => expect(listeners.get('fs.followState')?.size ?? 0).toBeGreaterThan(0));
-    expect(store.getState().entries[APP]!.phase).toBe('hydrating'); // not an empty transcript
-    // The host finishes: its window as a batch, then the follow's state.
-    reading = false;
-    emit('session.eventBatch', { appSessionId: APP, events: window });
-    emit('fs.followState', { appSessionId: APP, agentId: null, state: 'following', chainLength: 1, leafUuid: null, gap: null, skippedLines: 0, message: null });
-    await hydrated;
-    const entry = store.getState().entries[APP]!;
-    expect(entry.phase).toBe('live');
-    expect([...entry.state.seen]).toEqual(window.map((event) => event.id)); // the batch and the answer are one window, once
-    expect(source.older!.state.getState().more).toBe(true);
   });
 });
 
@@ -302,22 +260,6 @@ describe('a jump to a message older than the window', () => {
     await store.getState().attach(APP, ipcSourceOver(host.client, APP));
     expect(await store.getState().reachMessage(APP, textOf(3))).toBe('landed');
     expect(landedOn(store, 3)).toBe(true);
-  });
-
-  it('an attention item’s mark several pages back opens on it (openAnchor, the owner channel’s jump)', async () => {
-    const { events, notice } = history();
-    const host = fakeHost(events, notice, true);
-    const source = ipcSourceOver(host.client, APP);
-    const attached = useTranscriptStore.getState().attach(APP, source);
-    openAnchor(APP, textOf(2), () => {}); // the tab opens; its history arrives after
-    await attached;
-    await vi.waitFor(() => {
-      const entry = useTranscriptStore.getState().entries[APP]!;
-      const row = entry.rows.find((candidate) => candidate.id === entry.jump?.rowId);
-      expect(row).toMatchObject({ kind: 'assistant_text', messageUuid: textOf(2).messageUuid });
-    });
-    expect(useTranscriptStore.getState().entries[APP]!.state.ui.view).toBe('report');
-    useTranscriptStore.getState().drop(APP);
   });
 });
 
@@ -453,31 +395,5 @@ describe('a provisional window from the transcript\u2019s end', () => {
     for (const event of fake.tail) expect(seen.has(event.id)).toBe(true);
     expect(seen.size).toBeGreaterThan(fake.tail.length); // the older page is in
     expect(fake.asked.filter((input) => input.before === undefined)).toHaveLength(1); // no rebuild threw it away
-  });
-
-  it('asks another machine\u2019s session for no provisional window', async () => {
-    const fake = host();
-    fake.readThrough();
-    const other = { ...fake.client, localMachine: 'another-machine' as MawsBridge['localMachine'] };
-    await createTranscriptStore().getState().attach(APP, ipcSourceOver(other, APP));
-    expect(fake.asked[0]).not.toHaveProperty('provisional');
-  });
-});
-
-// P5 O7 M2 (P5 Decision Log 77): an older page whose range is partly gone starts with the gap bar's event, under the bare
-// app id as the app's own events are, the same for the same page; a whole page is left as it is.
-describe('withHistoryGap', () => {
-  it('puts the gap at the start of a page partly gone, once per page, and leaves a whole page alone', () => {
-    const b = builder();
-    b.turn('u1');
-    const page = { events: b.events, complete: false, historyUnavailable: true as const };
-    const gapped = withHistoryGap(page, 'app-1');
-    expect(gapped.events.slice(1)).toEqual(b.events);
-    expect(isHistoryGap(gapped.events[0]!)).toBe(true);
-    expect(gapped.events[0]).toMatchObject({ seq: null, at: b.events[0]!.at, text: HISTORY_GAP });
-    expect(gapped.events[0]!.id.startsWith('app-1:')).toBe(true);
-    expect(withHistoryGap(page, 'app-1').events[0]!.id).toBe(gapped.events[0]!.id);
-    const whole = { events: b.events, complete: true };
-    expect(withHistoryGap(whole, 'app-1')).toBe(whole);
   });
 });

@@ -128,8 +128,6 @@ function compareOf(sort: OpenSort | ClosedSort): Compare {
   }
 }
 
-const sorted = (tasks: readonly BoardTask[], sort: OpenSort | ClosedSort): BoardTask[] => [...tasks].sort(compareOf(sort));
-
 /** The sort a tab draws: "Recently updated" reads as the board's order over a sminos older than the set's version 6 (W18). */
 export const openSortOf = (sort: OpenSort, set: number | undefined): OpenSort => (sort === 'updated' && !setTakesReopen(set) ? 'board' : sort);
 
@@ -183,13 +181,6 @@ export function laterCompare(sort: OpenSort, set: number | undefined): Compare {
 
 /** The Closed tab's order of two tasks. */
 export const closedCompare = (sort: ClosedSort): Compare => compareOf(sort);
-
-/** The Closed tab's rows in its sort, how many are shown, and how many closed tasks the filters and the search hide. */
-export function closedRows(tasks: readonly BoardTask[], view: BoardView['closed'], search: string): { rows: BoardTask[]; shown: number; hidden: number } {
-  const closed = tasks.filter((task) => task.state !== 'open');
-  const rows = sorted(filtered(closed, view.filters, search), view.sort);
-  return { rows, shown: rows.length, hidden: closed.length - rows.length };
-}
 
 /** What the project and tag filters offer (K21): the names the tab's rows draw and their tags, each once and sorted, before any filter. */
 export function optionsOf(tasks: readonly BoardTask[]): { projects: string[]; tags: string[] } {

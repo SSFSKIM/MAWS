@@ -16,7 +16,7 @@ export const COMPONENT_CANVASES = [
 export type ComponentCanvas = (typeof COMPONENT_CANVASES)[number];
 const [SMALL, MIDDLE, LARGE] = COMPONENT_CANVASES;
 
-export const CANVAS_SPARE = 8; // px a component must leave free on the canvas it is given
+const CANVAS_SPARE = 8; // px a component must leave free on the canvas it is given
 export const insetOf = (canvas: { width: number }) => canvas.width / 15; // 64 px at 960
 
 // The table, by bundled system (its directory under src/artifacts/types/design_system/defaults/) and component path.

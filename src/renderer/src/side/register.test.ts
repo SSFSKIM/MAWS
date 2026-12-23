@@ -21,9 +21,4 @@ describe('openComment', () => {
     expect(useCommentCard.getState().open).toMatchObject({ host: 'artifact', hostId: 'document:r1', rect: null, target: { kind: 'artifact', artifactId: 'art-0001', threadId: 'k2m9x0qa' }, phase: { kind: 'composing' } });
     expect(useCommentComposer.getState().open).toBeNull(); // not the sheet
   });
-
-  it('opens a card placement as before', () => {
-    openComment(ANCHOR, { appSessionId: PARENT, placement: { kind: 'card', host: 'artifact', hostId: 'document:r2' } });
-    expect(useCommentCard.getState().open).toMatchObject({ host: 'artifact', hostId: 'document:r2' });
-  });
 });

@@ -3,8 +3,7 @@
 // dismissed (`fixtures/uxwave/u1b-askwait-stop-{answer,dismiss}-r2`, the runs whose record holds the bridge's lists).
 // What `e2e:lane-a` stages from the record: the bridge's events (the turn's start, the question raised, the turn's end
 // `aborted`, the settlement), its answer to the interrupt, and the conversation rows the session's file holds before the
-// Stop, after it, and after the answer. Pure (it reads the two files and nothing else), so `test/support/stop-record.test.ts`
-// checks the staging on both records; every piece it looks for that a record lacks fails naming what is missing.
+// Stop, after it, and after the answer. Pure (it reads the two files and nothing else); every piece it looks for that a record lacks fails naming what is missing.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FakeRaised } from '../../test/support/fake-bridge';

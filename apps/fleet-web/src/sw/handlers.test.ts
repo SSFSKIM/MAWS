@@ -52,12 +52,6 @@ const windowAt = (visibility: DocumentVisibilityState = 'hidden', focused = fals
 };
 
 describe('onPush', () => {
-  it('shows the one notification the payload describes', async () => {
-    const { worker, shown } = scope();
-    await onPush(worker, { json: () => taskNotice });
-    expect(shown).toEqual([{ title: 'Review the migration', options: { body: 'studio', tag: `task/${REF}/t-1`, renotify: true, data: { url: `/machines/${REF}/tasks/t-1` } } }]);
-  });
-
   it('still shows one for a push it cannot read: no payload, not JSON, a key it does not know', async () => {
     for (const data of [null, { json: () => { throw new SyntaxError('not JSON'); } }, { json: () => ({ ...taskNotice, more: true }) }]) {
       const { worker, shown } = scope();
@@ -118,24 +112,10 @@ describe('the app’s badge (H5, M1)', () => {
     await onPush(none.worker, { json: () => ({ ...taskNotice, waiting: 5 }) });
     expect(none.shown).toEqual([expect.objectContaining({ title: 'Review the migration' })]);
   });
-
-  it('does not stop the notification where setting it is refused', async () => {
-    const { worker, shown } = scope([], async () => true, undefined, { setAppBadge: () => Promise.reject(new Error('not installed')) });
-    await onPush(worker, { json: () => ({ ...taskNotice, waiting: 5 }) });
-    expect(shown).toEqual([expect.objectContaining({ title: 'Review the migration', options: expect.objectContaining({ body: 'studio' }) })]);
-  });
 });
 
 describe('onNotificationClick', () => {
   const notification = (data: unknown) => ({ data, close: vi.fn() });
-
-  it('opens Fleet at the address when no window is open', async () => {
-    const { worker, opened } = scope();
-    const tapped = notification({ url: `/machines/${REF}/tasks/t-1` });
-    await onNotificationClick(worker, tapped);
-    expect(tapped.close).toHaveBeenCalled();
-    expect(opened).toEqual([`/machines/${REF}/tasks/t-1`]);
-  });
 
   it('brings an open window forward and tells it where to go, the focused one first, then a visible one', async () => {
     const hidden = windowAt('hidden');

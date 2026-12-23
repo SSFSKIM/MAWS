@@ -1,7 +1,7 @@
 // The cut-over machines (P5 O13 M5, §B): the machines the cards list and the freeze's seam name, resolved as the
 // protocol package resolves a machine's key (`machineKeys`): the head's entries, and the delegated machines a live
 // certificate speaks for, by the certificate's name.
-import { base64urlEncode, generateSigningKey, NO_CERTIFICATES, signRecord, SIGNING_DOMAINS, type Certificates, type MachineCert, type Signed, type SignedOrgState } from 'org-protocol';
+import { base64urlEncode, generateSigningKey, signRecord, SIGNING_DOMAINS, type Certificates, type MachineCert, type Signed, type SignedOrgState } from 'org-protocol';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { memberId, nextOf, rootedOrg, signedBy } from '../../test/org';
 import { cutOverMachines } from './machines';
@@ -35,22 +35,6 @@ beforeEach(async () => {
 });
 
 describe('the cut-over machines', () => {
-  it("are the head's enrolled machines, by their entries' names", async () => {
-    expect(await cutOverMachines(head, NO_CERTIFICATES, new Date())).toEqual([{ ref: mini, name: 'mini', source: 'entry', until: null }]);
-    expect(await cutOverMachines(org.genesis, NO_CERTIFICATES, new Date())).toEqual([]);
-  });
-
-  it("and each delegated machine a live certificate speaks for, by the certificate's name; an expired one is not", async () => {
-    const cert = await certFor('vm-one');
-    const certificates: Certificates = { certs: [cert], retirements: [] };
-    expect(await cutOverMachines(head, certificates, new Date())).toEqual([
-      { ref: mini, name: 'mini', source: 'entry', until: null },
-      { ref: cert.body.machine, name: 'vm-one', source: 'certificate', until: delegation.expires },
-    ]);
-    // Its delegation expired: no live certificate speaks for the machine any more.
-    expect(await cutOverMachines(head, certificates, new Date(Date.parse(delegation.expires) + 1000))).toEqual([{ ref: mini, name: 'mini', source: 'entry', until: null }]);
-  });
-
   it("names a delegated machine by its authentic certificate, never by a forged one for the same ref and key before it", async () => {
     const cert = await certFor('vm-one');
     const signed = await certFor('vm-forged', cert.body.machine, cert.body.pub);

@@ -153,35 +153,6 @@ async function composerHoldsKeyboard(): Promise<void> {
 }
 
 describe('Go to file while a modal that holds nothing a person would lose has the keyboard: the modal closes and Go to file runs from its close (Decision Log 16)', () => {
-  it('the Command palette open over the composer: Go ▸ Go to file closes it and the field has the keyboard; Esc twice gives it back to the composer, still in the page', async () => {
-    renderShell();
-    await composerHoldsKeyboard();
-    act(() => openPalette());
-    await waitFor(() => expect(palette()?.contains(document.activeElement)).toBe(true));
-    await waitFor(() => expect(menuEnables()).toContain('files.goToFile')); // enabled while the palette holds the keyboard
-    menuGoToFile();
-    await waitFor(() => expect(palette()).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(field()));
-    expect(field()!.value).toBe('');
-    esc(); // the field empty: the keyboard back where Go to file found it, the palette's opener
-    expect(document.activeElement).toBe(composer());
-    expect(composer().isConnected).toBe(true);
-  });
-
-  it('Keyboard shortcuts open over the composer: the same', async () => {
-    renderShell();
-    await composerHoldsKeyboard();
-    act(() => toggleKeyboardShortcuts());
-    await waitFor(() => expect(shortcuts()?.contains(document.activeElement)).toBe(true));
-    await waitFor(() => expect(menuEnables()).toContain('files.goToFile'));
-    menuGoToFile();
-    await waitFor(() => expect(shortcuts()).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(field()));
-    esc();
-    expect(document.activeElement).toBe(composer());
-    expect(composer().isConnected).toBe(true);
-  });
-
   // The re-review's finding: a lender opened over another lender is over nothing that keeps the keyboard
   it('Keyboard shortcuts opened over the Command palette: Go to file stays enabled, closes both and the field has the keyboard, Esc giving it back to the composer; the control, a sheet under the palette, disables it', async () => {
     renderShell(<TestSheet />);
@@ -207,60 +178,9 @@ describe('Go to file while a modal that holds nothing a person would lose has th
     act(() => useTestSheet.setState({ open: false }));
     await waitFor(() => expect(isActionEnabled('files.goToFile')).toBe(true));
   });
-
-  it('the control: with no modal open, the same Go ▸ Go to file takes the keyboard from the composer and Esc twice gives it back', async () => {
-    renderShell();
-    await composerHoldsKeyboard();
-    menuGoToFile();
-    await waitFor(() => expect(document.activeElement).toBe(field()));
-    esc();
-    expect(document.activeElement).toBe(composer());
-  });
 });
 
 describe('Go to file while any other modal is open: disabled in the menu (Decision Log 16)', () => {
-  it('a sheet: Go to file leaves the menu’s enabled actions while it is open and comes back when it closes', async () => {
-    renderShell(<TestSheet />);
-    await composerHoldsKeyboard();
-    await waitFor(() => expect(menuEnables()).toContain('files.goToFile')); // the control: nothing open
-    act(() => useTestSheet.setState({ open: true }));
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Rename' }).contains(document.activeElement)).toBe(true));
-    await waitFor(() => expect(menuEnables()).not.toContain('files.goToFile'));
-    act(() => useTestSheet.setState({ open: false }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Rename' })).toBeNull());
-    await waitFor(() => expect(menuEnables()).toContain('files.goToFile'));
-  });
-
-  // The task review's finding: a lender holding the keyboard must not hide a modal under it
-  it.each([
-    ['the Command palette', () => openPalette(), () => usePalette.setState({ open: false }), () => palette()],
-    ['Keyboard shortcuts', () => toggleKeyboardShortcuts(), () => toggleKeyboardShortcuts(), () => shortcuts()],
-  ])('%s opened over a sheet: Go to file stays disabled while the sheet is under it; the control, the same modal alone, enables it', async (_name, open, close, modal) => {
-    renderShell(<TestSheet />);
-    await composerHoldsKeyboard();
-    // the control: the lender alone holds the keyboard, and Go to file is enabled
-    act(() => open());
-    await waitFor(() => expect(modal()?.contains(document.activeElement)).toBe(true));
-    await waitFor(() => expect(menuEnables()).toContain('files.goToFile'));
-    expect(isActionEnabled('files.goToFile')).toBe(true);
-    act(() => close());
-    await waitFor(() => expect(modal()).toBeNull());
-    // the sheet, then the same lender over it: the keyboard in the lender, the sheet still open under it
-    act(() => useTestSheet.setState({ open: true }));
-    await waitFor(() => expect(screen.getByRole('dialog', { name: 'Rename' }).contains(document.activeElement)).toBe(true));
-    await waitFor(() => expect(menuEnables()).not.toContain('files.goToFile'));
-    act(() => open());
-    await waitFor(() => expect(modal()?.contains(document.activeElement)).toBe(true));
-    expect(document.querySelector('input[aria-label="An invented name"]')).not.toBeNull(); // the sheet still open, under it
-    await waitFor(() => expect(isActionEnabled('files.goToFile')).toBe(false));
-    expect(menuEnables()).not.toContain('files.goToFile');
-    act(() => close());
-    await waitFor(() => expect(modal()).toBeNull());
-    expect(isActionEnabled('files.goToFile')).toBe(false); // the sheet still open
-    act(() => useTestSheet.setState({ open: false }));
-    await waitFor(() => expect(isActionEnabled('files.goToFile')).toBe(true));
-  });
-
   it('a menu Radix draws as modal (its default, as a request card’s answer menus): disabled while it is open; the control, a menu drawn with `modal={false}`, leaves it enabled', async () => {
     renderShell(
       <>

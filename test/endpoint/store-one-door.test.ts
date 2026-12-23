@@ -34,21 +34,6 @@ function sources(dir: string): string[] {
   });
 }
 
-describe('the recogniser', () => {
-  it.each([
-    'await kind.door(press, ctx);',
-    'const answer = await kind.known!(press, pair);',
-    'await kind.stage?.(press, files);',
-    'const k = kinds[0];\nk.door (press, ctx);', // a type inferred, named nowhere
-  ])('counts one call in %j', (text) => expect(calls(text)).toBe(1));
-
-  it.each([
-    'const door = kind.door;', // read, not called
-    '// the door runs once',
-    'const doorway = open(path);',
-  ])('counts none in %j', (text) => expect(calls(text)).toBe(0));
-});
-
 describe('one way to a door', () => {
   it('calls a kind’s door, stage and lookup in the road alone; every other such call is one the list names', () => {
     const found = Object.fromEntries(

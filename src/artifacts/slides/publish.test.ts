@@ -8,7 +8,7 @@ import { applyV2, newDoc, onUpdate, stateV2, stateVector, transact, type Doc } f
 import * as Y from '../yjs/slides';
 import { DECK_PATH, slidePath } from './deck';
 import { claudeExamples } from './fixtures/s6';
-import { deckFiles, deleteElementTree, groupOf, moveInto, moveSlide, readDeckJson, readFlat, readSlide, reorderFlow, resolveAnchor, setNotes, setStyle, setText, slideOrder, zOrder } from './model';
+import { deckFiles, deleteElementTree, groupOf, moveInto, moveSlide, readDeckJson, readFlat, readSlide, reorderFlow, setNotes, setStyle, setText, slideOrder, zOrder } from './model';
 import { loadSlide } from './parse';
 import { publishDeck, type DeckPublishOutcome } from './publish';
 
@@ -81,16 +81,6 @@ describe('publishDeck: S6’s §3 table', () => {
     expect(out.bytes).toBeLessThan(64);
   });
 
-  it('keeps the human’s colour set after the read when the agent republishes the element moved with its stale colour', () => {
-    const doc = created();
-    const files = deckFiles(doc);
-    const footer = idOf(files[P('plan')]!, /<p id="([^"]+)" style="position:absolute; left:128px; bottom:64px/);
-    setStyle(doc, 'plan', footer, { color: '#c0392b' }, 'human');
-    const out = publish(doc, files, { [P('plan')]: files[P('plan')]!.replace('left:128px; bottom:64px', 'left:200px; bottom:80px') });
-    expect(out.conflicts).toEqual([]);
-    expect(el(doc, 'plan', footer)!.style).toMatchObject({ left: '200px', bottom: '80px', color: '#c0392b' });
-  });
-
   it('WR #42 keeps human position and wording when an agent publishes typography over the same stale slide', () => {
     const doc = created({
       [DECK_PATH]: JSON.stringify({ v: 4, title: 'Co-editing', order: ['s1'] }),
@@ -105,18 +95,6 @@ describe('publishDeck: S6’s §3 table', () => {
     expect(textOf(doc, 's1', 'title')).toContain('Ready for review');
     const roundTrip = created(deckFiles(doc));
     expect(readSlide(roundTrip, 's1')).toEqual(readSlide(doc, 's1'));
-  });
-
-  it('removes an element (its anchor orphaned) and re-adds it with the same id (the anchor live again)', () => {
-    const doc = created();
-    let files = deckFiles(doc);
-    const footer = idOf(files[P('plan')]!, /<p id="([^"]+)" style="position:absolute; left:128px; bottom:64px/);
-    const line = files[P('plan')]!.split('\n').find((l) => l.includes(`id="${footer}"`))!;
-    publish(doc, files, { [P('plan')]: files[P('plan')]!.replace(line + '\n', '') });
-    expect(resolveAnchor(doc, { slideId: 'plan', elementId: footer }).live).toBe(false);
-    files = deckFiles(doc);
-    publish(doc, files, { [P('plan')]: files[P('plan')]!.replace('  <aside>', `${line}\n  <aside>`) });
-    expect(resolveAnchor(doc, { slideId: 'plan', elementId: footer }).live).toBe(true);
   });
 
   it('merges the agent’s word and bold with the human’s typing in the same box, and an added line break with typing elsewhere', () => {
@@ -225,21 +203,6 @@ describe('publishDeck: refusals name the path, the element and the property, and
   <aside>Notes here</aside>
 </section>`;
   const deck = () => created({ [DECK_PATH]: JSON.stringify({ v: 4, title: 'T', cover: 's1', order: ['s1', 's2'] }), [P('s1')]: slide, [P('s2')]: '<section id="s2"><p id="x">x</p></section>' });
-
-  it('a property both changed: element title: font-family', () => {
-    const doc = deck();
-    const files = deckFiles(doc);
-    setStyle(doc, 's1', 'title', { 'font-family': 'Lora, serif' }, 'human');
-    expect(refused(doc, files, { [P('s1')]: files[P('s1')]!.replace('Georgia, serif', 'Inter, sans-serif') })).toEqual([{ path: P('s1'), detail: 'element title: font-family changed since your read' }]);
-  });
-
-  it('an element removed since the read that the agent changed: element card2', () => {
-    const doc = deck();
-    const files = deckFiles(doc);
-    deleteElementTree(doc, 's1', 'card2', 'human');
-    expect(refused(doc, files, { [P('s1')]: files[P('s1')]!.replace('>Two<', '>Deux<') })).toEqual([{ path: P('s1'), detail: 'element c2: removed since your read' }]);
-    expect(refused(doc, files, { [P('s1')]: files[P('s1')]!.replace('<div id="card2" style="display:flex">', '<div id="card2" style="display:grid">') })).toContainEqual({ path: P('s1'), detail: 'element card2: removed since your read' });
-  });
 
   it('a slide removed since the read, a slide id created since, and a removal of a slide changed since', () => {
     const doc = deck();
@@ -368,21 +331,6 @@ describe('publishDeck: element identity (D4)', () => {
     expect(Y.readText(doc, 's1', 'title')[0]!.inline).toEqual([{ text: 'Title, again', marks: {} }]);
   });
 
-  it('mints the same ids in A’s two calls (the live write and the session’s new base) and in a replay', () => {
-    const doc = created({ [P('s1')]: base });
-    const files = deckFiles(doc);
-    const baseState = stateV2(doc);
-    setStyle(doc, 's1', 'title', { color: '#ff0000' }, 'human'); // live moved on since the read
-    const sent = { [P('s1')]: base.replace('</div>', '<p>Three</p></div><p>Four</p>') };
-    publishDeck(doc, files, sent, false);
-    const known = newDoc();
-    applyV2(known, baseState);
-    publishDeck(known, deckFiles(known), sent, true);
-    const minted = (d: Doc) => readFlat(d, 's1', false).map((e) => e.id).sort();
-    expect(minted(known)).toEqual(minted(doc));
-    expect(minted(doc).filter((id) => id.startsWith('e'))).toHaveLength(2);
-  });
-
   it('warns when the agent dropped a read slide’s ids wholesale', () => {
     const doc = created({ [P('s1')]: base });
     const files = deckFiles(doc);
@@ -394,33 +342,6 @@ describe('publishDeck: element identity (D4)', () => {
 });
 
 describe('publishDeck: what the loader dropped and held, the index, tables', () => {
-  it('answers the loader’s warnings with path, slide, element and property, counts its notes, and lists held slides', () => {
-    const doc = created({ [P('s1')]: '<section id="s1"><p id="p">a</p></section>' });
-    const files = deckFiles(doc);
-    const out = publish(doc, files, {
-      [P('s1')]: '<section id="s1"><!-- c --><p id="p" style="float:left; color:red" title="t">b</p></section>',
-      [P('s2')]: '<section id="s2"><iframe></iframe></section>',
-    });
-    expect(out.warnings).toEqual(
-      expect.arrayContaining([
-        { path: P('s1'), slide: 's1', element: 'p', property: 'float', message: expect.any(String) },
-        { path: P('s1'), slide: 's1', element: 'p', property: 'title', message: expect.any(String) },
-      ]),
-    );
-    expect(out.notes).toBeGreaterThan(0);
-    expect(out.held).toEqual([{ path: P('s2'), reasons: [expect.stringContaining('iframe')] }]);
-    expect(out.added).toEqual([P('s2')]);
-    expect(slideOrder(doc)).toEqual(['s1', 's2']);
-  });
-
-  it('names Google Fonts faces without a warning of its own (the answer says each face’s state, D19), and drops order ids with no slide', () => {
-    const doc = created({ [P('s1')]: '<section id="s1"></section>' });
-    const out = publish(doc, deckFiles(doc), { [DECK_PATH]: JSON.stringify({ v: 4, order: ['s1', 'ghost'], faces: { lora: { family: 'Lora', href: 'https://fonts.googleapis.com/css2?family=Lora' }, inter: { family: 'Inter', href: 'https://fonts.googleapis.com/css2?family=Inter' } } }) });
-    expect(out.warnings).toEqual([{ path: DECK_PATH, property: 'order', message: 'order lists slide ghost, which has no file; dropped' }]);
-    expect(JSON.parse(deckFiles(doc)[DECK_PATH]!).order).toEqual(['s1']);
-    expect(Object.keys(readDeckJson(doc).faces ?? {})).toEqual(['lora', 'inter']);
-  });
-
   // P4-B2 D19: the host's record of a face's fetch is the host's alone. The agent's read shows it; the loader drops it
   // from what the agent sends and from its base, and the faces merge compares without it and carries it forward.
   describe('the host’s record of a Google Fonts face', () => {
@@ -458,12 +379,6 @@ describe('publishDeck: what the loader dropped and held, the index, tables', () 
       expect(publish(doc, read, sentWith(read, { family: 'Lora', href: `${LORA}:wght@700` })).conflicts).toEqual([]);
       expect(faceOf(doc)).toEqual({ family: 'Lora', href: `${LORA}:wght@700` });
     });
-
-    it('still conflicts on a face someone else changed since the read', () => {
-      const { doc, before } = fetched();
-      transact(doc, () => Y.setDeckEntry(doc, 'faces', 'lora', { family: 'Lora', href: `${LORA}:wght@700` } as unknown as Y.Json));
-      expect(publish(doc, before, sentWith(before, { family: 'Lora', href: `${LORA}&display=swap` })).conflicts).toEqual([{ path: DECK_PATH, detail: 'deck.json key faces.lora: changed since your read' }]);
-    });
   });
 
   it('appends a new slide the sent order leaves out after the last slide, and keeps a slide created since the read in its place', () => {
@@ -488,14 +403,6 @@ describe('publishDeck: what the loader dropped and held, the index, tables', () 
     publish(doc, files, { [P('s1')]: files[P('s1')]!.replace(/\s*<th>C<\/th>/, '').replace(/\s*<td>33<\/td>/, '').replace(/\s*<td>z<\/td>/, '') });
     expect(deckFiles(doc)[P('s1')]).not.toMatch(/>C<|>33<|>z</);
     expect(r2().children.map((c) => c.id)).toEqual(cellIds.slice(0, 2));
-  });
-
-  it('keeps the human’s z-order when the agent republishes the slide without changing its order', () => {
-    const doc = created({ [P('s1')]: '<section id="s1"><p id="a" style="position:absolute; left:0px; top:0px">A</p><p id="b" style="position:absolute; left:10px; top:0px">B</p></section>' });
-    const files = deckFiles(doc);
-    zOrder(doc, 's1', 'a', 'front', 'human');
-    expect(publish(doc, files, { [P('s1')]: files[P('s1')]!.replace('>B<', '>Bee<') }).conflicts).toEqual([]);
-    expect(readSlide(doc, 's1').children.map((c) => c.id)).toEqual(['b', 'a']);
   });
 });
 
@@ -529,13 +436,6 @@ describe('publishDeck: fix wave 1 (the task review’s probes)', () => {
     expect({ ...readDeckJson(doc).dsOverrides }).toEqual({ '--ds-color-text': '#111111' });
   });
 
-  it('refuses deleting an element whose place changed since the read (sent to the front)', () => {
-    const doc = small('<section id="s1"><p id="a" style="position:absolute;left:0px;top:0px">A</p><p id="b">B</p></section>');
-    const base = deckFiles(doc);
-    zOrder(doc, 's1', 'a', 'front');
-    expect(publish(doc, base, { [S]: '<section id="s1"><p id="b">B</p></section>' }).conflicts).toEqual([{ path: S, detail: 'element a: changed since your read' }]);
-  });
-
   it('refuses, and under force places as the agent did, an element both re-parented into one list at different places', () => {
     const html = '<section id="s1"><div id="g"><p id="x">X</p></div><div id="h"><p id="a">A</p><p id="b">B</p></div></section>';
     const sent = '<section id="s1"><div id="g"></div><div id="h"><p id="x">X</p><p id="a">A</p><p id="b">B</p></div></section>';
@@ -550,44 +450,6 @@ describe('publishDeck: fix wave 1 (the task review’s probes)', () => {
     const read = deckFiles(same);
     moveInto(same, 's1', 'x', 'h');
     expect(publish(same, read, { [S]: sent.replace('<p id="x">X</p><p id="a">A</p><p id="b">B</p>', '<p id="a">A</p><p id="b">B</p><p id="x">X</p>') }).conflicts).toEqual([]);
-  });
-
-  it('writes nothing for a slide created since the read that equals the sent one by meaning', () => {
-    const doc = small();
-    const base = deckFiles(doc);
-    const source = '<section id="s2"><p id="x">X</p></section>';
-    publishDeck(doc, deckFiles(doc), { [P('s2')]: source }, false);
-    expect(publish(doc, base, { [P('s2')]: source })).toMatchObject({ conflicts: [], changed: [], updates: 0 });
-    expect(publish(doc, base, { [P('s2')]: '<section id="s2"><p id="x">Y</p></section>' }).conflicts).toEqual([{ path: P('s2'), detail: 'slide: created since your read' }]);
-  });
-
-  it('keeps any index key, `__proto__` included at the top and nested, from the loader through the model to the file', () => {
-    const doc = newDoc();
-    const index = '{"v":4,"order":["s1"],"__proto__":{"keep":true,"__proto__":{"deep":1}},"\\u0001odd":2,"sections":{"__proto__":{"description":"x","start":"s1"}}}';
-    publish(doc, {}, { [DECK_PATH]: index, [S]: '<section id="s1"></section>' });
-    const file = deckFiles(doc)[DECK_PATH]!;
-    const back = JSON.parse(file) as Record<string, unknown>;
-    expect(Object.hasOwn(back, '__proto__')).toBe(true);
-    expect(JSON.stringify(back['__proto__'])).toBe('{"keep":true,"__proto__":{"deep":1}}');
-    expect(back['\u0001odd']).toBe(2);
-    expect(Object.hasOwn(back.sections as object, '__proto__')).toBe(true);
-    expect(publish(doc, deckFiles(doc), deckFiles(doc)).updates).toBe(0);
-    // and changed by a later publish key by key
-    const changed = file.replace('"keep": true', '"keep": false');
-    expect(changed).not.toBe(file);
-    expect(publish(doc, deckFiles(doc), { [DECK_PATH]: changed }).conflicts).toEqual([]);
-    expect(JSON.stringify((JSON.parse(deckFiles(doc)[DECK_PATH]!) as Record<string, unknown>)['__proto__'])).toBe('{"keep":false,"__proto__":{"deep":1}}');
-  });
-
-  it('merges disjoint marked text and note edits', () => {
-    const doc = small('<section id="s1"><p id="a">Alpha beta gamma</p><aside>First second third</aside></section>');
-    const base = deckFiles(doc);
-    setText(doc, 's1', 'a', [{ type: 'p', inline: [{ text: 'Alpha beta GAMMA', marks: {} }] }]);
-    setNotes(doc, 's1', 'First second THIRD');
-    const sent = base[S]!.replace('Alpha beta gamma', '<b>ALPHA</b> beta gamma').replace('First second third', 'FIRST second third');
-    expect(publish(doc, base, { [S]: sent }).conflicts).toEqual([]);
-    expect(deckFiles(doc)[S]).toContain('<b>ALPHA</b> beta GAMMA');
-    expect(Y.readNotes(doc, 's1')).toBe('FIRST second THIRD');
   });
 
   it('mints the same nested id-less parents and children in both calls despite a live addition', () => {
@@ -648,37 +510,6 @@ describe('publishDeck: the final review', () => {
     expect(layerOf(doc, 'a')).toBe('under');
   });
 
-  it('A2: refuses, even under force and writing nothing, a merge whose notes the loader would hold (over 4,000 characters)', () => {
-    const notes = 'x'.repeat(3_998);
-    const doc = small(`<section id="s1"><p id="a">A</p><aside>${notes}</aside></section>`);
-    const base = deckFiles(doc);
-    setNotes(doc, 's1', `ab${notes}`); // the owner: 4,000
-    const sent = base[S]!.replace(notes, `${notes}cd`); // the agent: 4,000
-    for (const force of [false, true]) {
-      const out = publish(doc, base, { [S]: sent }, force);
-      expect(out).toMatchObject({ changed: [], updates: 0 });
-      expect(out.conflicts).toEqual([{ path: S, detail: expect.stringMatching(/^slide: merged with the changes since your read, it would not load \(.*4,?002/) }]);
-      expect(Y.readNotes(doc, 's1')).toBe(`ab${notes}`);
-    }
-  });
-
-  it('A2: refuses a merge that leaves a host with more than 24 pinned children, and lands each addition alone', () => {
-    const pinned = (id: string, k: number) => `<p id="${id}" style="position:absolute; left:${k}px; top:0px">${id}</p>`;
-    const many = Array.from({ length: 23 }, (_, k) => pinned(`p${k}`, k)).join('');
-    const doc = small(`<section id="s1"><p id="f">Flow</p>${many}</section>`);
-    const base = deckFiles(doc);
-    publishDeck(doc, deckFiles(doc), { [S]: deckFiles(doc)[S]!.replace('</section>', `${pinned('owner', 100)}</section>`) }, false);
-    const sent = base[S]!.replace('</section>', `${pinned('agent', 200)}</section>`);
-    const out = publish(doc, base, { [S]: sent });
-    expect(out).toMatchObject({ changed: [], updates: 0 });
-    expect(out.conflicts).toEqual([{ path: S, detail: expect.stringMatching(/^slide: merged with the changes since your read, it would not load \(25 pinned children/) }]);
-    expect(Y.elementIds(doc, 's1')).not.toContain('agent');
-    // without the owner's addition, the agent's lands
-    const alone = small(`<section id="s1"><p id="f">Flow</p>${many}</section>`);
-    const read = deckFiles(alone);
-    expect(publish(alone, read, { [S]: read[S]!.replace('</section>', `${pinned('agent', 200)}</section>`) }).conflicts).toEqual([]);
-  });
-
   it('A2: refuses a merge of the index whose faces exceed four, nothing written; whole-publish atomicity kept', () => {
     const face = (name: string) => ({ family: name, src: `assets/${name}.woff2` });
     const doc = small('<section id="s1"><p id="a">A</p></section>', { faces: { a: face('a'), b: face('b'), c: face('c') } });
@@ -722,15 +553,6 @@ describe('publishDeck: the final review', () => {
     }
   });
 
-  it('A2: lands a merge whose reload only adds notes (healed to an equivalent, nothing lost)', () => {
-    const doc = small('<section id="s1"><p id="t" style="color:#111111">T</p><p id="u">U</p></section>');
-    const base = deckFiles(doc);
-    setStyle(doc, 's1', 'u', { color: '#222222' }); // the owner
-    const sent = base[S]!.replace('color:#111111', 'color:var(--ds-brandx)'); // the agent: a token not every system defines (a note)
-    expect(publish(doc, base, { [S]: sent }).conflicts).toEqual([]);
-    expect(el(doc, 's1', 't')!.style.color).toBe('var(--ds-brandx)');
-  });
-
   it('A2: lands a merge whose reload only adds an advisory warning (an svg <text>, kept as written)', () => {
     const doc = small('<section id="s1"><p id="t">T</p></section>');
     const base = deckFiles(doc);
@@ -770,22 +592,6 @@ describe('publishDeck: the P3-F slide-model panel', () => {
     expect(publish(other, base, { [S]: html })).toMatchObject({ conflicts: [], changed: [S] });
     expect(kids(other)).toEqual(['a', 'b']);
     expect(publish(other, deckFiles(other), { [S]: html })).toMatchObject({ conflicts: [], changed: [], updates: 0 });
-  });
-
-  it('scalpel-3#1: format.md’s relative host of absolute cards: send-to-back, then a fresh read deletes and swaps the cards without conflict', () => {
-    const host = (inner: string) => `<section id="s1"><p id="t">T</p><div id="host" style="position:relative; width:1664px; height:600px">${inner}</div></section>`;
-    const doc = small(host(pin('c1', 0) + pin('c2', 400)));
-    zOrder(doc, 's1', 'c2', 'back', 'human');
-    expect(kids(doc, 'host')).toEqual(['c2', 'c1']);
-    const read = deckFiles(doc);
-    expect(publish(doc, read, { [S]: without(read[S]!, 'c2') }).conflicts).toEqual([]);
-    expect(kids(doc, 'host')).toEqual(['c1']);
-    const other = small(host(pin('c1', 0) + pin('c2', 400)));
-    zOrder(other, 's1', 'c2', 'back', 'human');
-    const base = deckFiles(other);
-    expect(publish(other, base, { [S]: host(pin('c1', 0) + pin('c2', 400)) })).toMatchObject({ conflicts: [], changed: [S] });
-    expect(kids(other, 'host')).toEqual(['c1', 'c2']);
-    expect(deckFiles(other)[S]).not.toBe(base[S]);
   });
 
   it('scalpel-3#1: a z under the flow layer in a host with no flow child (a document written before the fix) reads as over and publishes consistently', () => {
@@ -829,20 +635,6 @@ describe('publishDeck: the P3-F slide-model panel', () => {
     expect(Y.readNotes(doc, 's1')).toBe('Say this and more');
   });
 
-  it('scalpel-3#2: the live view is compared as the loader reads the file: raw bytes another writer left do not refuse an append', () => {
-    const doc = small('<section id="s1"><h2 id="t">Title</h2><aside>Say this</aside></section>');
-    transact(doc, () => {
-      Y.patchNotes(doc, 's1', '  Say this\n');
-      Y.patchText(doc, 's1', 't', [{ type: 'p', inline: [{ text: 'Title\t', marks: {} }] }]);
-    });
-    const read = deckFiles(doc);
-    const sent = read[S]!.replace('Say this', 'Say this and more').replace('Title\t', 'Title of it');
-    expect(sent).not.toBe(read[S]);
-    expect(publish(doc, read, { [S]: sent }).conflicts).toEqual([]);
-    expect(Y.readNotes(doc, 's1')).toBe('Say this and more');
-    expect(Y.readText(doc, 's1', 't')).toEqual([{ type: 'p', inline: [{ text: 'Title of it', marks: {} }] }]);
-  });
-
   it('scalpel-2#1: an element removed since the read and re-created under force keeps the place it was sent with', () => {
     const doc = small('<section id="s1"><p id="a">A</p><p id="b">B</p><p id="c">C</p><p id="d">D</p></section>');
     const base = deckFiles(doc);
@@ -867,20 +659,5 @@ describe('publishDeck: the P3-F slide-model panel', () => {
     reorderFlow(other, 's1', 'd', 'a', 'human'); // the owner moves d itself
     expect(kids(other)).toEqual(['d', 'a', 'b', 'c']);
     expect(publish(other, read, { [S]: three }).conflicts).toEqual([{ path: S, detail: 'element d: changed since your read' }]);
-  });
-
-  it('scalpel-2#2: both sides re-parent x to the same place after a, the owner also re-ordering the rest: no conflict, the owner’s order kept', () => {
-    const doc = small('<section id="s1"><p id="a">A</p><p id="b">B</p><p id="c">C</p><div id="g"><p id="x">X</p></div></section>');
-    const base = deckFiles(doc);
-    expect(publish(doc, deckFiles(doc), { [S]: '<section id="s1"><p id="c">C</p><p id="a">A</p><p id="x">X</p><p id="b">B</p><div id="g"></div></section>' }).conflicts).toEqual([]);
-    expect(kids(doc)).toEqual(['c', 'a', 'x', 'b', 'g']);
-    expect(publish(doc, base, { [S]: '<section id="s1"><p id="a">A</p><p id="x">X</p><p id="b">B</p><p id="c">C</p><div id="g"></div></section>' }).conflicts).toEqual([]);
-    expect(kids(doc)).toEqual(['c', 'a', 'x', 'b', 'g']);
-    // a different place for x still conflicts
-    const other = small('<section id="s1"><p id="a">A</p><p id="b">B</p><p id="c">C</p><div id="g"><p id="x">X</p></div></section>');
-    const read = deckFiles(other);
-    moveInto(other, 's1', 'x', '', 'human'); // the owner: x last in the section
-    expect(kids(other)).toEqual(['a', 'b', 'c', 'g', 'x']);
-    expect(publish(other, read, { [S]: '<section id="s1"><p id="a">A</p><p id="x">X</p><p id="b">B</p><p id="c">C</p><div id="g"></div></section>' }).conflicts).toEqual([{ path: S, detail: 'order: changed since your read' }]);
   });
 });

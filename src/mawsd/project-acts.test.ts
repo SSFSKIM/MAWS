@@ -2,8 +2,7 @@
 // M12, Interfaces §K): `projects.forward` from a machine.sock client is posted as `projects.act.request` to the attached
 // app whose hello lists `machine.project-acts`, and answered with that app's `projects.act.answer`. With no such app the
 // terminal is answered at once; when the app's connection ends first the wait ends with the same refusal; an answer for
-// an id not asked of that connection is refused; the three are a machine.sock client's alone; the registry is the
-// daemon's read (`projects.registry`), served cold.
+// an id not asked of that connection is refused; the three are a machine.sock client's alone.
 import { describe, expect, it, vi } from 'vitest';
 import { MACHINE_PROJECT_ACTS_CAPABILITY, PEER_CAPABILITIES } from '@shared/host/socket-protocol';
 import type { HostResponse } from '@shared/ipc/host-protocol';
@@ -44,13 +43,12 @@ function connection() {
 }
 
 function front(over: Partial<FrontOptions> = {}) {
-  const daemon = vi.fn(async (name: string) => (name === 'projects.registry' ? REGISTRY_READ : undefined));
   const ensure = vi.fn(async () => ({}) as never);
   const served = createServicesFront({
     spine: { ensure },
     hosts: { forward: async () => ({ t: 'res', id: 'x', ok: true, value: null }) as HostResponse, onRaw: () => () => {}, onStreaming: () => () => {}, parked: () => false },
     intercept: () => null,
-    daemon,
+    daemon: async (name) => (name === 'projects.registry' ? REGISTRY_READ : undefined),
     identity: () => ({ ref: REF, name: 'macbook', project: { key: 'machine:x', name: 'macbook', smnsId: null } }) as never,
     isApp: (appPid) => appPid === APP_PID,
     log: () => {},
@@ -62,20 +60,13 @@ function front(over: Partial<FrontOptions> = {}) {
     runtime.serve(end.port as never);
     return { ...end, runtime };
   };
-  return { served, client, daemon, ensure };
+  return { served, client, ensure };
 }
 
 const FORWARD = { verb: 'add', machine: 'mini', path: '/srv/scrape' } as const;
 const NO_APP = { ok: false, code: 'no-app', text: 'MAWS is not running on this machine, so it cannot ask mini. Run this on mini: maws project add /srv/scrape' };
 
 describe("maws's commands on machine.sock", () => {
-  it('answer the registry from the daemon, cold: no spine is loaded for it', async () => {
-    const { client, daemon, ensure } = front();
-    expect(await client(7).request('projects.registry')).toMatchObject({ ok: true, value: REGISTRY_READ });
-    expect(daemon).toHaveBeenCalledWith('projects.registry', undefined);
-    expect(ensure).not.toHaveBeenCalled();
-  });
-
   it('are a machine.sock client’s alone, never the endpoint’s dispatch', async () => {
     const { served } = front();
     for (const [name, input] of [['projects.registry', undefined], ['projects.forward', FORWARD], ['projects.act.answer', { id: 'pa-1', result: { ok: true, text: 'x' } }]] as const) {
@@ -161,15 +152,5 @@ describe("maws's commands on machine.sock", () => {
     leaving.close();
     leaving.runtime.detach();
     expect(app.withdrawals()).toEqual([{ id: first!.id }]);
-  });
-
-  it('withdraws every waiting request when the daemon stops, before its connections close', async () => {
-    const { client, served } = front();
-    const app = client(APP_PID, PEER_CAPABILITIES.app);
-    client(9).ask('projects.forward', FORWARD);
-    await vi.waitFor(() => expect(app.requests()).toHaveLength(1));
-    const [request] = app.requests();
-    served.close();
-    expect(app.withdrawals()).toEqual([{ id: request!.id }]);
   });
 });

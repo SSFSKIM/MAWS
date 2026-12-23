@@ -3,7 +3,7 @@
 // alone, and the model loads its definition with the engine's ToolSearch, whose answer is a tool result of
 // `tool_reference` blocks naming what it loaded (P4-R7's probe, `p4/p4-r7-loss-dialog`). Since board ticket 420
 // every `maws` tool but `ask` is deferred, so a session's first edit goes through a search first; a tool listed up front
-// is called with none. Held to recordings of both in test/support/tool-search.test.ts.
+// is called with none.
 import type { JournalRow } from '@shared/wire/journal';
 
 type Block = { type?: string; tool_name?: string; content?: unknown };

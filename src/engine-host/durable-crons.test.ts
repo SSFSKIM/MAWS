@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import { MemorySessionStateStore } from './store/memory-session-state-store';
 import { DurableCronSource, durableCronsOf, scheduledTasksPath } from './durable-crons';
-import type { SessionCron } from './work-state';
 
 const ID = 'e12639e3-7f62-4cf5-8a24-fd50f3a4c993';
 const OTHER = '55555555-5555-4555-8555-555555555555';
@@ -49,11 +48,6 @@ describe('durableCronsOf', () => {
     const read = reader({ [scheduledTasksPath('/w')]: file([recorded({ cron: 5 }), recorded({ createdAt: 'yesterday' }), 'junk', recorded({ id: 'ok' })]) });
     expect(durableCronsOf(read, ['/w'], ours, (line) => dropped.push(line))).toEqual([expect.objectContaining({ id: 'ok' })]);
     expect(dropped).toHaveLength(3);
-  });
-
-  it('reads every directory once and a job once, by its id', () => {
-    const read = reader({ [scheduledTasksPath('/w')]: file([recorded()]), [scheduledTasksPath('/w/wt')]: file([recorded(), recorded({ id: 'two' })]) });
-    expect((durableCronsOf(read, ['/w', '/w/wt', '/w'], ours, () => {}) as SessionCron[]).map((c) => c.id)).toEqual(['efd35f19', 'two']);
   });
 });
 

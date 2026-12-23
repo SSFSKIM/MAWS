@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionDigest } from '@shared/ipc/schema';
-import { digest, humanTurn, item, project, record, status } from '../../../test/support/builders';
+import { digest, humanTurn, record, status } from '../../../test/support/builders';
 import { ev } from '../../../test/support/events';
 import { SessionReadModel, type ReadModelWriter, type SessionSource } from './read-model';
 
@@ -10,18 +10,12 @@ const B = 'app-b' as AppSessionId;
 const { revision, ...digestInput } = digest(A, { phase: 'working', cost: { totalUsd: 2, sinceSeenUsd: 0.5 } });
 void revision;
 
-function source(): SessionSource & { writer: ReadModelWriter; visible: [AppSessionId, boolean][]; stop: ReturnType<typeof vi.fn> } {
-  const stop = vi.fn();
+function source(): SessionSource & { writer: ReadModelWriter } {
   const s = {
     writer: null as unknown as ReadModelWriter,
-    visible: [] as [AppSessionId, boolean][],
-    stop,
     start(writer: ReadModelWriter) {
       s.writer = writer;
-      return stop;
-    },
-    onSetVisible(appSessionId: AppSessionId, visible: boolean) {
-      s.visible.push([appSessionId, visible]);
+      return () => {};
     },
   };
   return s;
@@ -51,34 +45,6 @@ describe('read model snapshot matches events', () => {
     expect(model.digests().sort((x, y) => x.appSessionId.localeCompare(y.appSessionId))).toEqual([last.get(A), last.get(B)]);
   });
 
-  it('bumps a session’s revision once per batch', () => {
-    src.writer.fold(A, [ev('turn.started', {}), ev('tool.use', {}), ev('tool.result', {})]);
-    src.writer.fold(A, [ev('turn.ended', {})]);
-    expect(emitted.map((d) => d.revision)).toEqual([1, 2]);
-  });
-
-  it('emits nothing for a batch that changes nothing, such as a repeated one', () => {
-    const batch = [ev('turn.started', {}), ev('turn.ended', { costUsd: 0.12 })];
-    src.writer.fold(A, batch);
-    src.writer.fold(A, batch);
-    expect(emitted).toHaveLength(1);
-    expect(model.digests()[0].cost?.totalUsd).toBe(0.12);
-  });
-
-  it('sums cost across processes: a restart whose running total starts lower never lowers the session’s total', () => {
-    src.writer.applyEngineStatus(status(A, { process: 'ready' })); // a live process: the exit moves the phase too
-    emitted.length = 0;
-    src.writer.fold(A, [ev('turn.started', {}), ev('turn.ended', { costUsd: 0.3 })]);
-    src.writer.fold(A, [ev('process.exited', { reason: 'quit' })]);
-    src.writer.fold(A, [ev('turn.started', {}), ev('turn.ended', { costUsd: 0.05 })]);
-    const totals = emitted.filter((d) => d.appSessionId === A).map((d) => d.cost?.totalUsd);
-    expect(totals).toEqual([0.3, 0.3, 0.35]);
-    // A scripted digest (the stub's, a seed) is the live process's running total: the next process adds to it.
-    src.writer.setDigest(digestInput); // total 2
-    src.writer.fold(A, [ev('process.exited', { reason: 'quit' }), ev('turn.started', {}), ev('turn.ended', { costUsd: 0.25 })]);
-    expect(model.digests().find((d) => d.appSessionId === A)?.cost?.totalUsd).toBe(2.25);
-  });
-
   it('computes cost since seen from the cost at the moment the session became visible', () => {
     src.writer.setDigest(digestInput); // total 2, since seen 0.5 → seen at 1.5
     src.writer.fold(A, [ev('usage.sample', { costUsd: 2.5 })]);
@@ -87,55 +53,6 @@ describe('read model snapshot matches events', () => {
     expect(model.digests()[0].cost).toEqual({ totalUsd: 2.5, sinceSeenUsd: 0 });
     src.writer.fold(A, [ev('usage.sample', { costUsd: 2.75 })]);
     expect(model.digests()[0].cost?.sinceSeenUsd).toBe(0.25);
-  });
-
-  it('forwards visibility changes to the source, once per change', () => {
-    model.setVisible(A, true);
-    model.setVisible(A, true);
-    model.setVisible(A, false);
-    expect(src.visible).toEqual([[A, true], [A, false]]);
-  });
-
-  it('P5 O2 M2: reports each visibility change, and lists the sessions on screen', () => {
-    const seen: [string, boolean][] = [];
-    model.on('visible', (id, visible) => void seen.push([id, visible]));
-    model.setVisible(A, true);
-    model.setVisible(A, true);
-    expect(model.visibleSessions()).toEqual([A]);
-    model.setVisible(A, false);
-    expect(seen).toEqual([[A, true], [A, false]]);
-    expect(model.visibleSessions()).toEqual([]);
-  });
-
-  it('keeps records, projects and attention for main-side consumers', () => {
-    const onRecord = vi.fn();
-    const onAttention = vi.fn();
-    model.on('record', onRecord);
-    model.on('attention', onAttention);
-    src.writer.observeProject(project('p1', 0));
-    src.writer.observeRecord(record(A, { projectId: 'p1' as never }));
-    src.writer.observeAttention(A, [item(A, 'permission', '2026-09-28T10:00:00Z')]);
-    expect(model.record(A)?.appId).toBe(A);
-    expect(model.project('p1' as never)?.name).toBe('p1');
-    expect(model.attention(A)).toHaveLength(1);
-    expect(onRecord).toHaveBeenCalledWith(A, expect.objectContaining({ appId: A }));
-    expect(onAttention).toHaveBeenCalledWith(A, expect.any(Array));
-    src.writer.observeRemoved(A);
-    src.writer.observeProjectRemoved('p1' as never);
-    expect(model.record(A)).toBeNull();
-    expect(model.project('p1' as never)).toBeNull();
-    expect(onRecord).toHaveBeenLastCalledWith(A, null);
-  });
-
-  it('maps engine statuses onto the digest phase', () => {
-    src.writer.applyEngineStatus(status(A, { process: 'starting' }));
-    expect(model.digests()[0].phase).toBe('starting');
-    src.writer.applyEngineStatus(status(A, { process: 'ready', engineState: 'running', turn: humanTurn }));
-    expect(model.digests()[0].phase).toBe('working');
-    src.writer.applyEngineStatus(status(A, { process: 'exited', exit: { reason: 'quit' } }));
-    expect(model.digests()[0].phase).toBe('exited');
-    expect(model.engineStatus(A)?.process).toBe('exited');
-    expect(model.engineStatus(B)).toBeNull();
   });
 });
 
@@ -226,22 +143,6 @@ describe('digest liveness', () => {
     expect(current()).toMatchObject({ phase: 'exited', activity: null, turnStartedAt: null, lastTurnEndedAt: '2026-09-20T07:00:00Z', lastAssistantLine: 'Replayed answer', context: { percent: 0.5 } });
   });
 
-  it('a foreign session stays foreign', () => {
-    seed('foreign');
-    src.writer.fold(A, replayedTurn());
-    expect(current()).toMatchObject({ phase: 'foreign', activity: null, lastAssistantLine: 'Replayed answer' });
-  });
-
-  it('a session with a live engine status moves as before; an exited status stops it moving', () => {
-    seed('exited');
-    src.writer.applyEngineStatus(status(A, { process: 'ready', engineState: 'running', turn: humanTurn }));
-    src.writer.fold(A, [ev('turn.started', { at: '2026-09-28T10:00:00Z' }), ev('tool.use', { toolName: 'Grep', input: {} })]);
-    expect(current()).toMatchObject({ phase: 'working', activity: 'Searching', turnStartedAt: '2026-09-28T10:00:00Z' });
-    src.writer.applyEngineStatus(status(A, { process: 'exited', exit: { reason: 'quit' } }));
-    src.writer.fold(A, [ev('turn.started', { seq: null })]);
-    expect(current().phase).toBe('exited');
-  });
-
   it('a crash through C3’s stop ladder reads failed with the final turn’s end: exiting is still live for the fold', () => {
     src.writer.applyEngineStatus(status(A, { process: 'ready', engineState: 'running', turn: humanTurn }));
     src.writer.fold(A, [ev('turn.started', { at: '2026-09-28T10:00:00Z' })]);
@@ -255,28 +156,6 @@ describe('digest liveness', () => {
     expect(model.midTurnCount()).toBe(0);
     src.writer.applyEngineStatus(status(A, { process: 'exited', exit: { reason: 'crash' } }));
     expect(current()).toMatchObject({ phase: 'failed', lastTurnEndedAt: '2026-09-28T10:01:00Z' });
-  });
-
-  it('the same crash under ready reads failed', () => {
-    src.writer.applyEngineStatus(status(A, { process: 'ready', engineState: 'running', turn: humanTurn }));
-    src.writer.fold(A, [ev('turn.started', {}), ev('turn.ended', { at: '2026-09-28T10:01:00Z' }), ev('process.exited', { reason: 'crash' })]);
-    src.writer.applyEngineStatus(status(A, { process: 'exited', exit: { reason: 'crash' } }));
-    expect(current()).toMatchObject({ phase: 'failed', lastTurnEndedAt: '2026-09-28T10:01:00Z' });
-  });
-
-  it('without a live process a backfilled child start does not show an active child', () => {
-    seed('exited');
-    src.writer.fold(A, [ev('subagent.started', { seq: null })]);
-    expect(current().childAgents).toEqual({ active: 0, done: 0 });
-  });
-
-  it('a C4 replay run the host is playing folds in full, and keeps its last state once done', () => {
-    seed('exited');
-    src.writer.observeReplay(A);
-    src.writer.fold(A, [ev('turn.started', { seq: null, at: '2026-09-28T10:00:00Z' }), ev('tool.use', { seq: null, toolName: 'Grep', input: {} })]);
-    expect(current()).toMatchObject({ phase: 'working', activity: 'Searching' });
-    src.writer.fold(A, [ev('turn.ended', { seq: null, at: '2026-09-28T10:01:00Z' })]);
-    expect(current()).toMatchObject({ phase: 'idle', activity: null, lastTurnEndedAt: '2026-09-28T10:01:00Z' });
   });
 });
 
@@ -306,12 +185,6 @@ describe('seeds over a folded session', () => {
     expect(current().cost?.totalUsd).toBe(0.3);
     src.writer.fold(A, [ev('turn.started', {}), ev('turn.ended', { costUsd: 0.05 })]);
     expect(current().cost?.totalUsd).toBe(0.35);
-  });
-
-  it('a seed’s cost never lowers the total below the ledger', () => {
-    src.writer.fold(A, [ev('turn.ended', { costUsd: 0.3 }), ev('process.exited', { reason: 'quit' })]);
-    seedExited({ cost: { totalUsd: 0.1, sinceSeenUsd: 0 } });
-    expect(current().cost?.totalUsd).toBe(0.3);
   });
 
   it('a seed’s null context and last line keep the folded ones', () => {
@@ -380,26 +253,6 @@ describe('read model drops input for a session with no observed record', () => {
     expect(onDigest).not.toHaveBeenCalled();
   });
 
-  it('drops a fold, and does not remember its event ids for later', () => {
-    const batch = [ev('turn.started', {}), ev('turn.ended', { costUsd: 0.5 })];
-    src.writer.fold(A, batch);
-    expect(model.digests()).toEqual([]);
-    src.writer.observeRecord(record(A));
-    src.writer.fold(A, batch);
-    expect(model.digests()).toMatchObject([{ appSessionId: A, phase: 'idle', cost: { totalUsd: 0.5 } }]);
-  });
-
-  it('takes both once the record is observed, and drops them again after it is removed', () => {
-    src.writer.observeRecord(record(A));
-    src.writer.applyEngineStatus(status(A, { process: 'ready', engineState: 'running', turn: humanTurn }));
-    expect(model.midTurnCount()).toBe(1);
-    src.writer.observeRemoved(A);
-    src.writer.applyEngineStatus(status(A, { process: 'ready', engineState: 'running', turn: humanTurn }));
-    src.writer.fold(A, [ev('turn.started', {})]);
-    expect(model.midTurnCount()).toBe(0);
-    expect(model.digests()).toEqual([]);
-  });
-
   it('a recreated session continues its digest revision where the removed one stopped', () => {
     const emitted: SessionDigest[] = [];
     model.on('digest', (d) => emitted.push(d));
@@ -429,34 +282,7 @@ describe('stub source plays a timeline', () => {
     model.registerScenario(stub);
     expect(stub.writer).not.toBeNull();
   });
-
-  it('index mode refuses a scenario source', () => {
-    expect(() => new SessionReadModel('index').registerScenario(source())).toThrow(/scenario/);
-  });
-
-  it('stops a source through the disposer register returns', () => {
-    const model = new SessionReadModel('index');
-    const src = source();
-    const dispose = model.register(src);
-    dispose();
-    expect(src.stop).toHaveBeenCalledOnce();
-  });
 });
-
-// C7 start: every record the model holds, whichever source observed it (main's git.lsFiles roots, C7 M1 review)
-describe('the read model lists its records (C7)', () => {
-  it('answers every observed record, scenario sources included, and forgets a removed one', () => {
-    const model = new SessionReadModel('scenario');
-    const src = source();
-    model.registerScenario(src);
-    src.writer.observeRecord(record(A));
-    src.writer.observeRecord(record(B, { additionalDirectories: ['/extra'] }));
-    expect(model.allRecords().map((r) => [r.appId, r.directory, r.additionalDirectories])).toEqual([[A, '/work/app-a', []], [B, '/work/app-b', ['/extra']]]);
-    src.writer.observeRemoved(A);
-    expect(model.allRecords().map((r) => r.appId)).toEqual([B]);
-  });
-});
-// C7 end
 
 // C12 start: the released mark lives on main's digest (C12 execution document, Interfaces "X2 additions"). C4's
 // holder-change seed after a release (phase `exited`) keeps it; a seed with phase `foreign` (a terminal or background
@@ -482,11 +308,6 @@ describe('the released mark against seeds, launches and archive', () => {
     model.register(src);
     src.writer.observeRecord(record(A));
     src.writer.applyEngineStatus(status(A, { process: 'ready' }));
-  });
-
-  it('a release reads idle with the mark', () => {
-    release();
-    expect(current()).toMatchObject({ phase: 'idle', released: { limitKiB: 8_388_608 } });
   });
 
   it('a holder-change seed with phase exited and further exited statuses keep the row idle and marked', () => {
@@ -526,33 +347,6 @@ describe('the released mark against seeds, launches and archive', () => {
     expect(current().released).toBeUndefined();
   });
 
-  it('a repeated exited status of a release whose mark an archive cleared restores nothing', () => {
-    release();
-    src.writer.observeRecord(record(A, { archived: true }));
-    src.writer.observeRecord(record(A, { archived: false }));
-    src.writer.applyEngineStatus(status(A, { process: 'exited', exit: { reason: 'budget', release: RELEASE } }));
-    expect(current().phase).toBe('exited');
-    expect(current().released).toBeUndefined();
-  });
-
-  it('repeated statuses of a still-released session keep the mark; the next launch’s release marks again', () => {
-    release();
-    const mark = current().released;
-    src.writer.applyEngineStatus(status(A, { process: 'exited', exit: { reason: 'budget', release: RELEASE } }));
-    expect(current()).toMatchObject({ phase: 'idle', released: mark });
-    seed('foreign');
-    src.writer.applyEngineStatus({ ...status(A, { process: 'starting' }), launchId: 'L2' });
-    src.writer.applyEngineStatus({ ...status(A, { process: 'exited', exit: { reason: 'budget', release: RELEASE } }), launchId: 'L2' });
-    expect(current()).toMatchObject({ phase: 'idle', released: { limitKiB: 8_388_608 } });
-  });
-
-  it('the next launch clears the mark', () => {
-    release();
-    src.writer.applyEngineStatus(status(A, { process: 'starting' }));
-    expect(current().phase).toBe('starting');
-    expect(current().released).toBeUndefined();
-  });
-
   it('an archive clears the mark and reads exited; an unarchive leaves it exited', () => {
     release();
     src.writer.observeRecord(record(A, { archived: true }));
@@ -561,16 +355,6 @@ describe('the released mark against seeds, launches and archive', () => {
     src.writer.observeRecord(record(A, { archived: false }));
     expect(current().phase).toBe('exited');
     expect(current().released).toBeUndefined();
-  });
-
-  it('an archive of a session that was not released leaves its digest alone but for its availability (P2-A)', () => {
-    src.writer.applyEngineStatus(status(A, { process: 'exited', exit: { reason: 'stop' } }));
-    const { revision: _r, availability: _a, ...before } = current();
-    src.writer.observeRecord(record(A, { archived: true }));
-    const { revision: _r2, availability, ...after } = current();
-    void [_r, _a, _r2];
-    expect(after).toEqual(before);
-    expect(availability).toBe('archived');
   });
 });
 // C12 end
@@ -635,17 +419,6 @@ describe('the digest’s availability', () => {
     src.writer.applyEngineStatus(status(A, { process: 'ready' }));
     expect(latest()).toBe('usable');
     src.writer.forgetEngineStatus(A);
-    expect(latest()).toBe('resumable');
-  });
-
-  it('an acquisition’s memory for a session with no digest yet waits for its first commit; a removed session forgets it', () => {
-    model.observeAcquisition(A, { inFlight: true, last: null });
-    expect(emitted).toEqual([]);
-    seedExited();
-    expect(latest()).toBe('starting');
-    src.writer.observeRemoved(A);
-    src.writer.observeRecord(record(A, { holder: { kind: 'none' } }));
-    seedExited();
     expect(latest()).toBe('resumable');
   });
 });

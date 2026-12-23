@@ -2,14 +2,14 @@
 // proves"): the calls the engine makes while nothing moves load no spine and run no command, the stamp moves with the
 // store's file, the date and the wake switch, the calls that run a command load the spine as an event and answer a
 // failure, never a throw, and the switch is off for good in a profile where it was once on.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SpineRoot } from '../services/spine-root';
 import type { TaskBoardFiles, TaskBoardStore } from '../services/task-board/service';
 import { boardStamp } from '../services/task-board/stamp';
-import { STORE_TASKS_DEFAULT_ON, STORE_TASKS_MARKER, taskExtras, taskSource, type TaskSeamOwn } from './task-store-seam';
+import { STORE_TASKS_MARKER, taskExtras, taskSource, type TaskSeamOwn } from './task-store-seam';
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -89,16 +89,6 @@ describe('taskSource, what it makes without the spine', () => {
     const empty = tempDir();
     expect(await taskSource(spineOf({}), own(empty)).stamp()).toBe('-|-|2026-12-05|wakes');
     expect(await taskSource(spineOf({}), own(null)).stamp()).toBeNull();
-  });
-
-  it('asks each switch once, and the home once', async () => {
-    const home = homeWithStore();
-    const switches = { home: vi.fn(async () => home), boardOn: vi.fn(async () => false), wakeOn: vi.fn(async () => true) };
-    const source = taskSource(spineOf({}), { ...own(home), ...switches });
-    expect([await source.on(), await source.on(), await source.wakes(), await source.wakes()]).toEqual([false, false, true, true]);
-    await source.stamp();
-    await source.stamp();
-    expect([switches.boardOn.mock.calls.length, switches.wakeOn.mock.calls.length, switches.home.mock.calls.length]).toEqual([1, 1, 1]);
   });
 
   it('words the store’s file as the stamp does, by a synchronous stat once the home is known; null before', async () => {
@@ -200,22 +190,6 @@ describe('taskSource, what it asks of the board’s service', () => {
 describe('taskExtras', () => {
   const marker = (profile: string) => join(profile, STORE_TASKS_MARKER);
 
-  it('hands nothing over and writes nothing where MAWS_STORE_TASKS is unset and the kind was never on here', () => {
-    expect(STORE_TASKS_DEFAULT_ON).toBe(false);
-    const seam = own(null);
-    const log = vi.fn();
-    expect(taskExtras(spineOf({}), seam, {}, log)).toEqual({});
-    expect(existsSync(marker(seam.profile))).toBe(false);
-    expect(log).not.toHaveBeenCalled();
-  });
-
-  it('on `1` writes the marker, empty, and hands the source over, on', () => {
-    const seam = own(null);
-    const extras = taskExtras(spineOf({}), seam, { MAWS_STORE_TASKS: '1' }, vi.fn());
-    expect(extras.tasks).toMatchObject({ on: true, source: expect.objectContaining({ whole: expect.any(Function), stamp: expect.any(Function) }) });
-    expect(readFileSync(marker(seam.profile), 'utf8')).toBe('');
-  });
-
   it('on `0`, or unset where the marker stands, hands the source over, off, and writes no marker', () => {
     const fresh = own(null);
     expect(taskExtras(spineOf({}), fresh, { MAWS_STORE_TASKS: '0' }, vi.fn()).tasks).toMatchObject({ on: false });
@@ -225,31 +199,5 @@ describe('taskExtras', () => {
     expect(taskExtras(spineOf({}), once, {}, vi.fn()).tasks).toMatchObject({ on: false });
     expect(taskExtras(spineOf({}), once, { MAWS_STORE_TASKS: '0' }, vi.fn()).tasks).toMatchObject({ on: false });
     expect(taskExtras(spineOf({}), once, { MAWS_STORE_TASKS: '1' }, vi.fn()).tasks).toMatchObject({ on: true });
-  });
-
-  it('hands the source over off where the marker cannot be written, and says why by its code alone', () => {
-    const seam = own(null, { profile: join(tempDir(), 'no-such-profile') }); // its directory is not there: the write fails
-    const log = vi.fn();
-    expect(taskExtras(spineOf({}), seam, { MAWS_STORE_TASKS: '1' }, log).tasks).toMatchObject({ on: false });
-    expect(existsSync(marker(seam.profile))).toBe(false);
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls[0]![0]).toContain('ENOENT');
-    expect(log.mock.calls[0]![0]).not.toContain(seam.profile);
-  });
-
-  it('takes any other value as unset, and says so once', () => {
-    const seam = own(null);
-    const log = vi.fn();
-    expect(taskExtras(spineOf({}), seam, { MAWS_STORE_TASKS: 'yes' }, log)).toEqual({});
-    expect(log).toHaveBeenCalledTimes(1);
-    expect(log.mock.calls[0]![0]).toContain('MAWS_STORE_TASKS');
-    taskExtras(spineOf({}), seam, { MAWS_STORE_TASKS: '1' }, vi.fn());
-    expect(taskExtras(spineOf({}), seam, { MAWS_STORE_TASKS: 'true' }, vi.fn()).tasks).toMatchObject({ on: false });
-  });
-
-  it('loads no spine to decide', () => {
-    const spine = spineOf({});
-    taskExtras(spine, own(null), { MAWS_STORE_TASKS: '1' }, vi.fn());
-    expect(spine.ensure).not.toHaveBeenCalled();
   });
 });

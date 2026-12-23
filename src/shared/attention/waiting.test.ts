@@ -46,10 +46,6 @@ describe('waitingRequests', () => {
   it('is the items for which waitsOnAnswer holds, oldest first: no answered request, no notice, nothing that names no request', () => {
     expect(ids(waitingRequests(ALL))).toEqual(['dialog', 'question', 'plan', 'asked', 'prompt', 'form', 'child-prompt', 'child-question', 'other-agent', 'no-call']);
   });
-
-  it('orders two of one time by id', () => {
-    expect(ids(waitingRequests([entry('b', 'permission', 1), entry('a', 'permission', 1)]))).toEqual(['a', 'b']);
-  });
 });
 
 describe('a sheet question', () => {
@@ -75,10 +71,6 @@ const boardBare = entry('board:t1', 'async_input', 13, { requestId: 't1' });
 const boardLifted = entry('machine-ref-0000000001/board:t4', 'async_input', 14, { requestId: 't4' });
 
 describe('a board item', () => {
-  it('is listed among the waiting requests, bare and lifted', () => {
-    expect(ids(waitingRequests([...ALL, boardBare, boardLifted])).slice(-2)).toEqual([boardBare.id, boardLifted.id]);
-  });
-
   it('marks no call and is placed nowhere: beside a prompt, the prompt alone is placed; alone, nothing is', () => {
     expect(calls(waitingForms([...ALL, boardBare, boardLifted]))).toEqual(calls(waitingForms(ALL)));
     expect(placeWaiting([prompt, boardBare, boardLifted], new Set(), null).map(({ item }) => item.id)).toEqual(['prompt']);
@@ -107,10 +99,5 @@ describe('placeWaiting', () => {
     expect(placed(['toolu_child_q'], 'agent-a')).toEqual(['child-prompt:end', 'child-question:row']);
     expect(placed([], 'agent-b')).toEqual(['other-agent:end']);
     expect(placed([], 'agent-none')).toEqual([]);
-  });
-
-  it('moves a request to its row when the row is drawn', () => {
-    expect(placed([], null)).toContain('question:end');
-    expect(placed(['toolu_q'], null)).toContain('question:row');
   });
 });

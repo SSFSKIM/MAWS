@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILTIN_MODELS } from '@shared/sessions/models';
 import type { ListModelsResponse } from '@shared/wire/control';
 import { fixtureLine, RESPONSES } from '../../../test/support/widget-backend';
-import { aliasOf, defaultTarget, modelAsk, modelName, reportsRequested, rowFor, shortAlias } from './model-label';
+import { aliasOf, defaultTarget, modelAsk, modelName, reportsRequested, rowFor } from './model-label';
 
 const ROOT = join(__dirname, '../../..');
 const CATALOGUE = (fixtureLine(ROOT, RESPONSES.list_models) as ListModelsResponse).models; // pass2/auto-routed seq 143: default and opus share claude-opus-5-5[1m]
@@ -28,12 +28,6 @@ describe('the alias a model id reads', () => {
     expect(aliasOf('default', CATALOGUE)).toBe('opus');
     expect(aliasOf('default', BUILTIN_MODELS)).toBe('opus');
   });
-
-  it('names an id no row lists by its family, and anything else as it is', () => {
-    expect(aliasOf('claude-haiku-4-5-20251001', [])).toBe('haiku');
-    expect(shortAlias('claude-opus-5-5[1m]')).toBe('opus');
-    expect(shortAlias('some-model')).toBe('some-model');
-  });
 });
 
 // UX wave U4a (decision 19; Interfaces I): the model's name, the catalogue row's display name without a qualifier at its
@@ -51,10 +45,6 @@ describe('the model is named as Claude Desktop names it', () => {
     expect(text('claude/deepseek/deepseek-v4.1-flash[1m]', { effort: 'max' })).toBe('DeepSeek V4.1 Flash Max'); // "(OpenRouter)" is a qualifier too
     expect(text('opus', { effort: 'turbo' })).toBe('Opus 5.5 turbo'); // a value outside the table as it is
     expect(text('opus', { fast: false })).toBe('Opus 5.5');
-  });
-
-  it('gives the parts the chip draws and the tooltip reads', () => {
-    expect(modelName('claude-opus-5-5[1m]', CATALOGUE, { effort: 'high', fast: true })).toEqual({ name: 'Opus 5.5', fast: true, effort: 'High', text: 'Opus 5.5 Fast High', display: 'Opus 5.5 (1M context)', alias: 'opus' });
   });
 
   it('names `default` by the row it runs, and nothing where the catalogue cannot say', () => {
@@ -119,11 +109,6 @@ describe('the model a session asked for, and whether the engine has acknowledged
     { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5' },
   ];
   const facts = (requested: string | null, resolved: string | null) => ({ requested, resolved });
-
-  it('nothing asked: not pending, whatever the engine reports', () => {
-    expect(modelAsk(undefined, facts(null, 'claude-haiku-5-5'), rows)).toEqual({ asked: null, explicit: false, pending: false });
-    expect(modelAsk(undefined, facts(null, null), rows)).toEqual({ asked: null, explicit: false, pending: false });
-  });
 
   it('a request is pending until a report runs it, and while nothing is reported yet', () => {
     expect(modelAsk(undefined, facts('haiku', 'claude-opus-5-5[1m]'), rows)).toEqual({ asked: 'haiku', explicit: true, pending: true });

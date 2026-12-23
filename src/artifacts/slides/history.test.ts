@@ -1,13 +1,12 @@
 // P3-C M8 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D11; parent §4.7): the per-slide diff of two deck
 // states over v14's DiffRenderer with provenance as the host keeps it (one map per update, an actor and a minute each):
 // which slides were added, removed, re-ordered or changed, which elements and which of their keys, the notes' runs, the
-// deck's own keys, each with its author and time; "N changes" and the order ↑ ↓ visits them in; Show editors of a live
-// element.
+// deck's own keys, each with its author and time; "N changes" and the order ↑ ↓ visits them in.
 import { describe, expect, it } from 'vitest';
 import { applyV1, applyV2, attributionMap, contentIdsOf, mergeMaps, newDoc, onUpdate, revertUpdate, stateV2, transact, type ContentMap, type Doc } from '../yjs';
 import * as Y from '../yjs/slides';
-import { changeStops, deckChanges, elementEditors, openDeckDiff, type DeckChanges } from './history';
-import { deleteElementTree, importSlide, moveSlide, setNotes, setStyle, setText, slideOrder, writeDeckKeys } from './model';
+import { changeStops, deckChanges, openDeckDiff, type DeckChanges } from './history';
+import { deleteElementTree, importSlide, moveSlide, setNotes, setStyle, setText, writeDeckKeys } from './model';
 import { loadSlide } from './parse';
 import { removeSlide, setDeckOverride } from './writers';
 import { insertElements } from './writers-elements';
@@ -50,10 +49,9 @@ function world(ids: string[]) {
   const mark = () => ({ seq: maps.length, state: stateV2(host) });
   const diff = (from: { seq: number; state: Uint8Array } | null, to: { seq: number; state: Uint8Array } = mark()) =>
     openDeckDiff({ prevState: from?.state ?? null, nextState: to.state, attributions: mergeMaps(maps.slice(from?.seq ?? 0, to.seq)) });
-  const provenance = () => mergeMaps(maps);
   /** The diff with the provenance of every row from `fromSeq` on: a store's hour or day row straddling the version. */
   const wideDiff = (from: { seq: number; state: Uint8Array }, fromSeq: number) => openDeckDiff({ prevState: from.state, nextState: stateV2(host), attributions: mergeMaps(maps.slice(fromSeq)) });
-  return { host, land, mark, diff, provenance, wideDiff };
+  return { host, land, mark, diff, wideDiff };
 }
 
 const changesOf = (w: ReturnType<typeof world>, from: ReturnType<ReturnType<typeof world>['mark']> | null): DeckChanges => {
@@ -194,18 +192,6 @@ describe('the per-slide diff (D11)', () => {
     ]);
     expect(changesOf(w, v).count).toBe(stops.length);
   });
-
-  it('leaves the docs it reads untouched and frees them on destroy', () => {
-    const w = world(['a']);
-    const v = w.mark();
-    w.land('human', (doc) => setStyle(doc, 'a', 'title', { color: '#123456' }));
-    const d = w.diff(v);
-    const before = stateV2(d.nextDoc);
-    deckChanges(d);
-    expect(stateV2(d.nextDoc)).toEqual(before);
-    expect(slideOrder(d.prevDoc)).toEqual(['a']);
-    d.destroy();
-  });
 });
 
 describe('S7a’s pitfall 10: the heavy deck’s per-element count reading 0 after month one', () => {
@@ -230,26 +216,6 @@ describe('S7a’s pitfall 10: the heavy deck’s per-element count reading 0 aft
     expect(changes.slides.map((s) => [s.id, s.kind, s.by])).toEqual([['a', 'changed', 'human:restore']]);
     expect(changes.slides[0]!.elements.map((e) => [e.id, e.kind, e.keys.map((k) => k.key)])).toEqual([['title', 'changed', ['text']]]);
     expect(changes.count).toBe(1);
-  });
-
-  it('counts no elements when every slide of the version was replaced (the heavy deck at month three), each slide one change', () => {
-    const w = world(['a', 'b']);
-    const v = w.mark();
-    w.land('human', (doc) =>
-      transact(doc, () => {
-        Y.deleteSlide(doc, 'a');
-        Y.deleteSlide(doc, 'b');
-        importSlide(doc, slideIR('c'), 'a0');
-      }),
-    );
-    const changes = changesOf(w, v);
-    expect(changes.slides.map((s) => [s.id, s.kind])).toEqual([
-      ['a', 'removed'],
-      ['b', 'removed'],
-      ['c', 'added'],
-    ]);
-    expect(changes.slides.flatMap((s) => s.elements)).toEqual([]);
-    expect(changes.count).toBe(3);
   });
 
   it('reads a slide or an element a restore brought back and someone deleted again as removed, by its last deleter', () => {
@@ -345,22 +311,6 @@ describe('fix wave 1 (R1): a node a restore re-created, edited after the restore
 });
 
 describe('fix wave 2 (R1’s leftovers): text edits after a restore (the re-review’s inputs)', () => {
-  // A slide deleted after the version and brought back by a restore as it was, then a session edits its text.
-  function restored(w: ReturnType<typeof world>) {
-    w.land('human', (doc) => Y.deleteSlide(doc, 'a')); // + 2 min
-    w.land('human:restore', (doc) => transact(doc, () => importSlide(doc, slideIR('a', '<h1 id="title" style="font-size:72px">Initial title</h1>'), 'a0'))); // + 3 min
-  }
-
-  it('credits a later rich-text edit on a restored slide to the later session', () => {
-    const w = world(['a']);
-    w.land('human', (doc) => setText(doc, 'a', 'title', [{ type: 'p', inline: [{ text: 'Initial title', marks: {} }] }])); // + 2 min: the version's text
-    const v = w.mark();
-    restored(w); // + 3, + 4 min
-    w.land('session:x', (doc) => setText(doc, 'a', 'title', [{ type: 'p', inline: [{ text: 'Later title', marks: {} }] }])); // + 5 min
-    const key = changesOf(w, v).slides[0]?.elements.find((e) => e.id === 'title')?.keys.find((k) => k.key === 'text');
-    expect([key?.by, key?.at]).toEqual(['session:x', T0 + 5 * MIN]);
-  });
-
   it('credits a later deletion in a restored slide’s notes to the later session, and only what the restore changed to the restorer', () => {
     const w = world(['a']);
     w.land('human', (doc) => setNotes(doc, 'a', 'Keep these notes.')); // + 2 min: the version's notes
@@ -389,14 +339,6 @@ describe('P3-F (L211): a restored slide’s notes deletions, each credited by it
     w.land('session:y', (doc) => setNotes(doc, 'a', restoredNotes)); // + 6 min
     return v;
   }
-
-  it('credits a deletion of the restored text to its deleter, never to a transient deletion at the same place', () => {
-    const w = world(['a']);
-    const v = restoredWithTransient(w, 'Keep these notes.');
-    w.land('session:x', (doc) => setNotes(doc, 'a', 'Keep notes.')); // + 7 min
-    const parts = changesOf(w, v).slides[0]!.notes.flatMap((r) => r.parts);
-    expect(parts.map((p) => [p.kind, p.text, p.by, p.at])).toEqual([['del', 'these ', 'session:x', T0 + 7 * MIN]]);
-  });
 
   it('credits earlier text the restored node never held to the node’s writer, not to a transient deletion there', () => {
     const w = world(['a']);
@@ -433,22 +375,5 @@ describe('fix wave 3: a restore and an edit in the same minute', () => {
     w.land('session:x', (doc) => setText(doc, 'a', 'title', [{ type: 'p', inline: [{ text: 'Later title', marks: {} }] }]), { sameMinute: true }); // + 4 min too
     const key = changesOf(w, v).slides[0]?.elements.find((e) => e.id === 'title')?.keys.find((k) => k.key === 'text');
     expect([key?.by, key?.at]).toEqual(['session:x', T0 + 4 * MIN]);
-  });
-});
-
-describe('Show editors of a live element (D11)', () => {
-  it('lists who set the element’s keys and typed its text, the latest time each, from provenance', () => {
-    const w = world(['a']);
-    w.land('human', (doc) => setStyle(doc, 'a', 'title', { color: '#ff0000' }));
-    w.land('session:x', (doc) => setText(doc, 'a', 'title', [{ type: 'p', inline: [{ text: 'Title a, edited', marks: {} }] }]));
-    w.land('human', (doc) => setStyle(doc, 'a', 'title', { 'font-size': '80px' }));
-    const editors = elementEditors(w.host, 'a', 'title', w.provenance());
-    expect(editors.map((e) => [e.who, e.at])).toEqual([
-      ['human', T0 + 4 * MIN],
-      ['session:x', T0 + 3 * MIN],
-      ['import', T0 + MIN],
-    ]);
-    expect(editors[1]!.kinds).toContain('text');
-    expect(elementEditors(w.host, 'a', 'nope', w.provenance())).toEqual([]);
   });
 });

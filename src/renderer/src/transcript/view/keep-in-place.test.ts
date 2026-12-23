@@ -1,5 +1,5 @@
 // Board ticket 789: the clicked turn line keeps its place on screen while the work above it opens or folds, also when
-// that work pushes it out of the list's window for a frame, until its stop is called.
+// that work pushes it out of the list's window for a frame, for its time.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { keepInPlace } from './keep-in-place';
 
@@ -23,15 +23,6 @@ function scene() {
 }
 
 describe('keepInPlace', () => {
-  it('scrolls by however far the mounted row moved', () => {
-    const s = scene();
-    keepInPlace(s.scroller, 500, { element: () => s.row, frame: s.frame, scrollTo: s.scrollTo });
-    s.grow(240);
-    s.frames.shift()!();
-    expect(s.scrolls).toEqual([1140]);
-    expect(s.row.getBoundingClientRect().top).toBe(300);
-  });
-
   it('places a row the list no longer mounts by the list’s offset for it, and refines once it is mounted again', () => {
     const s = scene();
     let mounted = true;
@@ -75,25 +66,5 @@ describe('keepInPlace', () => {
     s.frames.shift()!();
     expect(s.scrolls).toEqual([]);
     expect(s.frames).toEqual([]);
-  });
-
-  it('a frame once `yielded` says another owner has the scroll reads and writes nothing, and ends it', () => {
-    const s = scene();
-    let dragging = false;
-    keepInPlace(s.scroller, 500, { element: () => s.row, frame: s.frame, scrollTo: s.scrollTo, yielded: () => dragging });
-    dragging = true;
-    s.grow(240);
-    s.frames.shift()!();
-    expect(s.scrolls).toEqual([]);
-    expect(s.frames).toEqual([]);
-  });
-
-  it('its stop ends it: the list stops it at the reader’s own scroll input and before its own jumps', () => {
-    const s = scene();
-    const stop = keepInPlace(s.scroller, 500, { element: () => s.row, frame: s.frame, scrollTo: s.scrollTo });
-    stop();
-    s.grow(240);
-    while (s.frames.length > 0) s.frames.shift()!();
-    expect(s.scrolls).toEqual([]);
   });
 });

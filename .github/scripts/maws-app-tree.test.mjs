@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import process from 'node:process';
@@ -35,7 +35,7 @@ const run = (gitDir, sha, out) => spawnSync('bash', [filter, gitDir, sha, out], 
 function exported(gitDir, sha, out) {
   const r = run(gitDir, sha, out);
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.equal(r.stdout, 'v2\n');
+  assert.equal(r.stdout, 'v3\n');
   return out;
 }
 
@@ -51,20 +51,6 @@ function files(dir) {
   };
   walk(dir);
   return found.sort();
-}
-
-// The tree id a request of dir would carry: the whole directory, ignored paths included (MAWS tracks files its own
-// .gitignore matches, and the filter keeps them), as the waiter and the architect's recompute add it.
-function treeId(t, dir) {
-  const gitDir = scratch(t, 'maws-app-tree-git-');
-  const env = { ...process.env, GIT_DIR: gitDir, GIT_WORK_TREE: dir };
-  const r = (...args) => spawnSync('git', ['-c', 'core.autocrlf=false', ...args], { env, encoding: 'utf8' });
-  assert.equal(r('init', '-q').status, 0);
-  const add = r('add', '-A', '--force', '.');
-  assert.equal(add.status, 0, add.stderr);
-  const tree = r('write-tree');
-  assert.equal(tree.status, 0, tree.stderr);
-  return tree.stdout.trim();
 }
 
 // A repository with one of each kind of path: what the filter removes, the one evidence file it keeps, the overlay, the
@@ -87,8 +73,6 @@ function fixtureRepo(t) {
   put('.github/ci-kit.yml', 'version: 1\n');
   put('.github/ci-setup.sh', '#!/usr/bin/env bash\n', 0o755);
   put('research/p3-bundle.md', 'quoted\n');
-  put('docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt', 'probe\n');
-  put('docs/doperpowers/evidence/p1-e8/other.txt', 'other\n');
   put('docs/doperpowers/evidence/c12/shot.png', 'png');
   put('spikes/p4-parity-bench/record-1/sitting.json', '{}\n');
   put('spikes/p4-parity-bench/recorder.ts', 'export {};\n');
@@ -107,7 +91,7 @@ function fixtureRepo(t) {
   return { dir, gitDir: join(dir, '.git'), sha: git(dir, 'rev-parse', 'HEAD') };
 }
 
-test('the fixture: removes the denied paths, keeps the probe, writes the overlay to its places and nothing else', (t) => {
+test('the fixture: removes the denied paths, writes the overlay to its places and nothing else', (t) => {
   const { gitDir, sha } = fixtureRepo(t);
   const out = exported(gitDir, sha, scratch(t, 'maws-app-tree-out-'));
   assert.deepEqual(files(out), [
@@ -117,7 +101,6 @@ test('the fixture: removes the denied paths, keeps the probe, writes the overlay
     '.gitignore',
     'README.md',
     'docs/charter.md',
-    'docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt',
     'fixtures/blob.bin',
     'mockups/desk/index.html',
     'out/kept.txt',
@@ -126,7 +109,6 @@ test('the fixture: removes the denied paths, keeps the probe, writes the overlay
   ]);
   assert.equal(readFileSync(join(out, 'README.md'), 'utf8'), '# maws-app\n\nThe overlay.\n');
   assert.equal(readFileSync(join(out, '.github/workflows/hosted-mac.yml'), 'utf8'), 'name: hosted-mac\n');
-  assert.equal(readFileSync(join(out, 'docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt'), 'utf8'), 'probe\n');
   assert.ok(statSync(join(out, 'scripts/run.sh')).mode & 0o100, 'the executable bit is kept');
   assert.ok(!existsSync(join(out, '.github/maws-app')));
 });
@@ -139,28 +121,6 @@ test('the fixture: the four addresses become placeholders, in text with its CRLF
     'owner owner@example.com\r\nicloud owner@example.com\r\ntests test-account-1@example.com, test-account-2@example.com\r\n',
   );
   assert.deepEqual(readFileSync(join(out, 'fixtures/blob.bin')), Buffer.concat([Buffer.from([0, 0xff, 0xfe]), Buffer.from(' owner@example.com '), Buffer.from([0])]));
-});
-
-test('the fixture: two exports of one sha are byte-identical, the same tree id', (t) => {
-  const { gitDir, sha } = fixtureRepo(t);
-  const a = exported(gitDir, sha, scratch(t, 'maws-app-tree-a-'));
-  const b = exported(gitDir, sha, join(scratch(t, 'maws-app-tree-b-'), 'not-yet-made'));
-  assert.equal(treeId(t, a), treeId(t, b));
-});
-
-test('refuses an output directory that is not empty, and a commit without the overlay', (t) => {
-  const { dir, gitDir, sha } = fixtureRepo(t);
-  const full = scratch(t, 'maws-app-tree-full-');
-  writeFileSync(join(full, 'x'), '');
-  const refused = run(gitDir, sha, full);
-  assert.equal(refused.status, 2);
-  assert.match(refused.stderr, /must be an empty directory/);
-
-  git(dir, 'rm', '-q', '-r', '.github/maws-app');
-  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'no overlay');
-  const bare = run(gitDir, 'HEAD', scratch(t, 'maws-app-tree-out-'));
-  assert.notEqual(bare.status, 0);
-  assert.match(bare.stderr, /no overlay/);
 });
 
 const commitAll = (dir, message) => {
@@ -201,23 +161,8 @@ test('a symlinked overlay file, or a symlink at a directory the filter enters, i
   assert.equal(readFileSync(join(outside, 'c12/kept.txt'), 'utf8'), `outside ${ADDRESSES[1]}\n`);
 });
 
-test('a symlink elsewhere in the tree is published as the link, and nothing reads or rewrites through it', (t) => {
-  const { dir, gitDir } = fixtureRepo(t);
-  const outside = hostDir(t);
-  mkdirSync(join(dir, 'links'));
-  symlinkSync(join(outside, 'host.txt'), join(dir, 'links/host-file'));
-  symlinkSync(join(outside, 'c12'), join(dir, 'links/host-dir'));
-  const sha = commitAll(dir, 'links out of the tree');
-  const out = exported(gitDir, sha, scratch(t, 'maws-app-tree-out-'));
-  assert.ok(lstatSync(join(out, 'links/host-file')).isSymbolicLink());
-  assert.equal(readlinkSync(join(out, 'links/host-file')), join(outside, 'host.txt'));
-  assert.ok(lstatSync(join(out, 'links/host-dir')).isSymbolicLink());
-  assert.equal(readFileSync(join(outside, 'host.txt'), 'utf8'), `a host file ${ADDRESSES[0]}\n`);
-  assert.equal(readFileSync(join(outside, 'c12/kept.txt'), 'utf8'), `outside ${ADDRESSES[1]}\n`);
-});
-
 // The sweep step of the overlay's workflow, run as GitHub runs a `shell: bash` step (bash -eo pipefail), against a `gh`
-// that answers from files: the listing (or a failure), each commit's age, and the deletions it was asked for.
+// that answers from files: the listing, each commit's age, and the deletions it was asked for.
 function sweep(t, { listing, ages = {} }) {
   const yml = readFileSync(join(root, '.github/maws-app/hosted-mac.yml'), 'utf8').split('\n');
   const step = yml.indexOf('      - name: sweep');
@@ -228,13 +173,13 @@ function sweep(t, { listing, ages = {} }) {
   const dir = scratch(t, 'maws-app-sweep-');
   const now = Math.floor(Date.now() / 1000);
   writeFileSync(join(dir, 'ages'), Object.entries(ages).map(([sha, hours]) => `${sha} ${now - hours * 3600}\n`).join(''));
-  if (listing !== null) writeFileSync(join(dir, 'listing'), listing.map(([ref, sha]) => `${ref} ${sha}\n`).join(''));
+  writeFileSync(join(dir, 'listing'), listing.map(([ref, sha]) => `${ref} ${sha}\n`).join(''));
   writeFileSync(join(dir, 'deleted'), '');
   mkdirSync(join(dir, 'bin'));
   const gh = [
     '#!/usr/bin/env bash',
     'case "$*" in',
-    "  *--paginate*matching-refs*) [[ -f $FAKE/listing ]] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }; cat \"$FAKE/listing\" ;;",
+    "  *--paginate*matching-refs*) cat \"$FAKE/listing\" ;;",
     '  *git/commits/*) sha=${2##*/}; awk -v s="$sha" \'$1 == s { print $2 }\' "$FAKE/ages" ;;',
     '  api\\ -X\\ DELETE\\ *) echo "$4" >>"$FAKE/deleted" ;;',
     '  *) echo "unexpected gh $*" >&2; exit 1 ;;',
@@ -260,20 +205,6 @@ test("the overlay's sweep deletes the ci/hosted/ and ci/result/ refs older than 
   assert.match(r.stdout, /hosted: sweep deleted 2 refs, kept 1\n$/);
 });
 
-test("the overlay's sweep is red when the listing fails, not an empty green", (t) => {
-  const r = sweep(t, { listing: null });
-  assert.notEqual(r.status, 0, r.stdout + r.stderr);
-  assert.doesNotMatch(r.stdout, /hosted: sweep deleted/);
-  assert.match(r.stdout, /could not list the ci\/ refs/);
-  assert.deepEqual(r.deleted, []);
-});
-
-test("the overlay's sweep with no ci/ refs deletes nothing, green", (t) => {
-  const r = sweep(t, { listing: [] });
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /hosted: sweep deleted 0 refs, kept 0\n$/);
-});
-
 // This checkout's HEAD: the tree its requests would publish (acceptance 6).
 test("HEAD: what a request of this commit publishes", (t) => {
   const gitDir = git(root, 'rev-parse', '--absolute-git-dir');
@@ -281,10 +212,9 @@ test("HEAD: what a request of this commit publishes", (t) => {
   const out = exported(gitDir, sha, scratch(t, 'maws-app-tree-head-'));
   const all = files(out);
 
-  for (const denied of ['research/', '.smns', 'mockups/shots/', 'spikes/p4-parity-bench/record-', '.github/maws-app/']) {
+  for (const denied of ['research/', '.smns', 'mockups/shots/', 'spikes/p4-parity-bench/record-', 'docs/doperpowers/evidence/', '.github/maws-app/']) {
     assert.deepEqual(all.filter((f) => f.startsWith(denied)), [], denied);
   }
-  assert.deepEqual(all.filter((f) => f.startsWith('docs/doperpowers/evidence/')), ['docs/doperpowers/evidence/p1-e8/g0-cli-probe.txt']);
   assert.deepEqual(all.filter((f) => f.startsWith('mockups/desk/') && /\.png$/i.test(f)), []);
   assert.deepEqual(all.filter((f) => f.startsWith('.github/workflows/')), ['.github/workflows/hosted-mac.yml']);
 
@@ -299,7 +229,4 @@ test("HEAD: what a request of this commit publishes", (t) => {
     return needles.some((n) => bytes.includes(n));
   });
   assert.deepEqual(leaks, []);
-
-  const again = exported(gitDir, sha, scratch(t, 'maws-app-tree-head-'));
-  assert.equal(treeId(t, out), treeId(t, again), 'two exports of HEAD are byte-identical');
 });

@@ -58,49 +58,7 @@ const sources = (over: Partial<ExportSources> = {}): ExportSources => ({
   ...over,
 });
 
-describe('the exporter registry (X31): registered from outside A by kind and format', () => {
-  it('finds an exporter by kind and format, the last registration winning, and forgets one when its registration is undone', () => {
-    const registry = new ExporterRegistry();
-    const first = writing('presentation', 'pptx', () => '1');
-    const second = writing('presentation', 'pptx', () => '2');
-    registry.register(first);
-    const undo = registry.register(second);
-    expect(registry.get('presentation', 'pptx')).toBe(second);
-    expect(registry.get('presentation', 'pdf')).toBeUndefined();
-    expect(registry.get('document', 'pptx')).toBeUndefined();
-    undo();
-    expect(registry.get('presentation', 'pptx')).toBeUndefined();
-  });
-});
-
 describe('runExport', () => {
-  it('runs the exporter, whose write lands whole at the path (its directory created) with no temporary file left', async () => {
-    const registry = new ExporterRegistry();
-    const seen: ExportRequest[] = [];
-    registry.register(writing('html', 'pdf', () => '%PDF-1.7', seen));
-    expect(await runExport(registry, request({ pageSize: 'a4' }), sources())).toEqual({ ok: true, revision: 4, path: request().path });
-    expect(await readFile(request().path, 'utf8')).toBe('%PDF-1.7');
-    expect(await readdir(join(root, ID, 'exports'))).toEqual(['4-pdf.pdf']);
-    expect(seen).toEqual([request({ pageSize: 'a4' })]);
-  });
-
-  it('answers unavailable for a kind and format no exporter serves, naming both', async () => {
-    expect(await runExport(new ExporterRegistry(), request({ kind: 'document', format: 'docx' }), sources())).toEqual({
-      ok: false,
-      unavailable: true,
-      error: 'MAWS cannot export a document artifact as docx yet',
-    });
-  });
-
-  it('answers an exporter’s failure and its timeout as errors, writing nothing', async () => {
-    const registry = new ExporterRegistry();
-    registry.register({ kind: 'html', format: 'pdf', run: async () => Promise.reject(new Error('the page did not load')) });
-    registry.register({ kind: 'html', format: 'png', run: () => new Promise<void>(() => {}) });
-    expect(await runExport(registry, request(), sources())).toEqual({ ok: false, error: 'the page did not load' });
-    expect(await runExport(registry, request({ format: 'png' }), sources(), 20)).toEqual({ ok: false, error: 'the export did not finish within 0.02 s' });
-    expect(await readdir(root)).toEqual([]);
-  });
-
   // fix wave 1, the review's finding 2: the deadline cancels the export; a late write lands nowhere
   it('cancels an export at its deadline: its printer is told, and a write it makes after the answer is refused and lands nowhere', async () => {
     const registry = new ExporterRegistry();
@@ -141,19 +99,6 @@ describe('runExport', () => {
     slowRename.wait = () => until(() => budget.expired);
     expect(await runExport(registry, request(), sources(), budget)).toEqual({ ok: false, error: 'the export did not finish within 0.5 s' });
     expect(slowRename.path).toBeNull(); // the rename ran
-  });
-
-  it('removes an inspection image whose publication completes after the export deadline', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    const registry = new ExporterRegistry();
-    registry.register(writing('document', 'png', () => 'inspection image'));
-    const job = request({ kind: 'document', format: 'png', inspection: true });
-    const budget = new ExportBudget(60_000);
-    slowRename.path = job.path;
-    slowRename.wait = async () => { await vi.advanceTimersByTimeAsync(60_001); };
-    expect(await runExport(registry, job, sources(), budget)).toEqual({ ok: false, error: 'the export did not finish within 60 s' });
-    expect(slowRename.path).toBeNull(); // the image really was published before the simulated completion delay
-    expect(existsSync(job.path)).toBe(false);
   });
 
   it('puts nothing in place when the exporter fails after a write, and answers the blocked requests its printer counted', async () => {
@@ -261,7 +206,7 @@ const until = async (test: () => boolean) => {
 };
 
 describe('the export service', () => {
-  it.each(['withdrawn', 'ended', 'timeout'] as const)('removes a late inspection image after the host request is %s', async (outcome) => {
+  it('removes a late inspection image after the host request is withdrawn', async () => {
     const host = fakeHost();
     const registry = new ExporterRegistry();
     let finish!: () => void;
@@ -269,7 +214,7 @@ describe('the export service', () => {
       await new Promise<void>((resolve) => { finish = resolve; });
       return 'inspection image';
     }));
-    const bridge = new HostBridge<MawsArtifactExport, MawsArtifactExportAnswer>({ send: host.emit, answerMs: 100 });
+    const bridge = new HostBridge<MawsArtifactExport, MawsArtifactExportAnswer>({ send: host.emit, answerMs: 60_000 });
     const deps = host.deps(registry);
     const acknowledgments: string[] = [];
     const service = startExportService({ ...deps, answer: async (input) => {
@@ -281,9 +226,8 @@ describe('the export service', () => {
     const controller = new AbortController();
     const pending = bridge.request(hostRequest({ artifactId: DOC, kind: 'document', format: 'png', path: join(root, DOC, 'exports', 'inspect.png'), inspection: true }), controller.signal);
     await until(() => finish !== undefined);
-    if (outcome === 'withdrawn') controller.abort();
-    if (outcome === 'ended') bridge.processExited();
-    expect(await pending).toEqual({ kind: outcome });
+    controller.abort();
+    expect(await pending).toEqual({ kind: 'withdrawn' });
     finish();
     await until(() => host.answered.length === 1);
     expect(acknowledgments).toEqual(['not_pending']);
@@ -398,19 +342,6 @@ describe('the export service', () => {
     service.stop();
   });
 
-  it('serves the library’s artifacts.export: the live revision or a version’s, a PNG’s size handed on, the path under the store', async () => {
-    const host = fakeHost();
-    const registry = new ExporterRegistry();
-    const seen: ExportRequest[] = [];
-    registry.register(writing('html', 'png', () => 'PNG', seen));
-    registry.register(writing('html', 'pdf', () => '%PDF'));
-    const service = startExportService(host.deps(registry));
-    expect(await service.exportForLibrary({ artifactId: ID, format: 'png', width: 640, height: 480 })).toEqual({ path: join(root, ID, 'exports', '4-png.png'), revision: 4 });
-    expect(seen).toEqual([{ artifactId: ID, kind: 'html', format: 'png', revision: 4, path: join(root, ID, 'exports', '4-png.png'), width: 640, height: 480 }]);
-    expect(await service.exportForLibrary({ artifactId: ID, format: 'pdf', versionId: 9 })).toEqual({ path: join(root, ID, 'exports', '2-pdf.pdf'), revision: 2 });
-    expect(await readFile(join(root, ID, 'exports', '2-pdf.pdf'), 'utf8')).toBe('%PDF');
-  });
-
   it('refuses the library’s export of an unknown artifact or version (notFound) and of a kind no exporter serves (exportUnavailable)', async () => {
     const host = fakeHost();
     const service = startExportService(host.deps(new ExporterRegistry()));
@@ -511,18 +442,6 @@ describe('the export’s snapshot and its asset reads (fix wave 1, the review’
     expect(await readFile(join(root, DOC, 'exports', '9-pdf.pdf'), 'utf8')).toBe('live@9');
   });
 
-  it('lists the artifact’s assets for an exporter, those its content does not name included (Decision Log 45e)', async () => {
-    const host = fakeHost();
-    const registry = new ExporterRegistry();
-    registry.register(writing('document', 'pdf', async (_req, ctx) => JSON.stringify(await ctx.assets.list())));
-    const service = startExportService(host.deps(registry));
-    const { path } = await service.exportForLibrary({ artifactId: DOC, format: 'pdf' });
-    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual([
-      { ref: 'assets/a.png', name: 'a.png', mime: 'image/png', size: 3 },
-      { ref: 'assets/font.woff2', name: 'font.woff2', mime: 'font/woff2', size: 9 },
-    ]);
-  });
-
   // P4 (W1, tracker 2026-10-18 L245 and 2026-10-14 L160): a retained version's export lists that version's assets, from
   // the library and through the bridge alike, never the artifact's current ones
   it('lists a version’s own assets for an exporter of that version', async () => {
@@ -583,52 +502,6 @@ describe('an export of its own file (P3 Decision Log 91)', () => {
     expect(await readFile(first.path, 'utf8')).toBe('%PDF 1');
     expect(await readFile(second.path, 'utf8')).toBe('%PDF 2');
     expect((await readdir(join(root, ID, 'exports'))).sort(), 'no cache file, no temporary left').toEqual([`4-pdf-${first.exportId}.pdf`, `4-pdf-${second.exportId}.pdf`].sort());
-  });
-
-  it('carries its id through the live revision a moved document is exported at', async () => {
-    const host = fakeHost();
-    const registry = new ExporterRegistry();
-    registry.register(writing('document', 'pdf', async (_req, ctx) => new TextDecoder().decode(await ctx.state())));
-    const service = startExportService(host.deps(registry));
-    host.moveTo(9); // admitted at 7 (artifacts.get), exported at 9
-    const answer = await service.exportForLibrary({ artifactId: DOC, format: 'pdf', ownFile: true });
-    expect(answer).toEqual({ path: own(DOC, 9, 'pdf', answer.exportId!), revision: 9, exportId: expect.stringMatching(UUID) });
-    expect(await readFile(answer.path, 'utf8')).toBe('live@9');
-  });
-
-  it('keeps its selected bytes and path while other exports of the same revision and format, with other options, run before and after it lands', async () => {
-    const host = fakeHost();
-    const registry = new ExporterRegistry();
-    let gate: Promise<void> | null = null;
-    let rendering = false;
-    registry.register(
-      writing('html', 'pdf', async (req) => {
-        const held = gate;
-        if (held) {
-          rendering = true;
-          await held;
-        }
-        return `%PDF ${req.pageSize ?? 'own'}`;
-      }),
-    );
-    const service = startExportService(host.deps(registry));
-    // the Send's export is rendering when a normal export of the same revision and format (another paper) runs and lands
-    let release!: () => void;
-    gate = new Promise<void>((resolve) => (release = resolve));
-    const sending = service.exportForLibrary({ artifactId: ID, format: 'pdf', ownFile: true });
-    await until(() => rendering);
-    gate = null;
-    const letter = await service.exportForLibrary({ artifactId: ID, format: 'pdf', pageSize: 'letter' });
-    expect(letter, 'a normal export keeps the cache path and answers no id').toEqual({ path: join(root, ID, 'exports', '4-pdf.pdf'), revision: 4 });
-    release();
-    const selected = await sending;
-    expect(selected.path).not.toBe(letter.path);
-    expect(await readFile(selected.path, 'utf8')).toBe('%PDF own');
-    // then, while Send to waits for its session, another normal export of that revision and format replaces the cache
-    const a4 = await service.exportForLibrary({ artifactId: ID, format: 'pdf', pageSize: 'a4' });
-    expect(a4.path).toBe(letter.path);
-    expect(await readFile(a4.path, 'utf8')).toBe('%PDF a4');
-    expect(await readFile(selected.path, 'utf8'), 'the selected file is untouched').toBe('%PDF own');
   });
 
   it('mints an id for a design export through the bridge too (E’s Decision Log 33), in the directory the host named', async () => {

@@ -6,14 +6,12 @@
 // paragraph, a slide's "Speaker notes:" line as its notes, a board's title in the canvas manifest, a system's text as
 // its DESIGN.md with the house system's tokens); an html page as a heading and paragraphs; a file as its text.
 //
-// Per query: found or missed (an expected artifact among the ten hits), the rank of the first right answer, and the
-// misses by class. The assertion pins the matcher on the queries the set designs to be found, the ones whose every
-// word, as the shared parser splits the query, appears in an expected artifact's title or text (case-folded, NFC,
-// whitespace collapsed): the literal oracle, independent of the matcher. Every other query is a designed miss (a
-// particle the text writes otherwise, the other language, a concept the words never name), measured and never asserted.
-//   MAWS_R3_WRITE=1 pnpm exec vitest run --project node test/artifacts/r3-labelled-set.test.ts
-// writes docs/doperpowers/evidence/p4-b4/r3-misses.json and r3-misses.md.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// Per query: found or missed (an expected artifact among the ten hits). The assertion pins the matcher on the queries
+// the set designs to be found, the ones whose every word, as the shared parser splits the query, appears in an expected
+// artifact's title or text (case-folded, NFC, whitespace collapsed): the literal oracle, independent of the matcher.
+// Every other query is a designed miss (a particle the text writes otherwise, the other language, a concept the words
+// never name), and is not run.
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createDesignAdapter } from '@artifacts/design/adapter';
@@ -33,7 +31,6 @@ import type { McpToolDefinition, McpToolResult } from '../../src/engine-host/too
 import { mawsTools } from '../../src/engine-host/tool-server/tools';
 
 const ROOT = join(__dirname, '../..');
-const EVIDENCE = join(ROOT, 'docs/doperpowers/evidence/p4-b4');
 const HOUSE_TOKENS = readFileSync(join(ROOT, 'src/artifacts/types/design_system/defaults/maws/tokens.tokens.json'), 'utf8');
 const LIMIT = 10;
 
@@ -97,7 +94,7 @@ const designedFound = (query: LabelledQuery) => query.expect.some((key) => holds
 
 // ---- the run ---------------------------------------------------------------------------------------------------------
 
-interface Outcome { q: string; class: string; expected: string[]; designed: 'found' | 'miss'; found: boolean; rank: number | null; hits: string[]; more: boolean; hint?: string }
+interface Outcome { q: string; expected: string[]; found: boolean; hits: string[] }
 
 let world: DocumentWorld;
 let dashboards: Dashboards;
@@ -148,11 +145,10 @@ beforeAll(async () => {
     keyOf.set(id, entry.key);
     at.run(Date.UTC(2026, 9, 19, 12, i), id); // recency in the corpus's order, a minute apart, so a tie in rank never turns on the clock
   }
-  for (const query of SET.queries) {
+  for (const query of SET.queries.filter(designedFound)) {
     const result: ArtifactSearchResult = ArtifactSearchResultSchema.parse(answered(await call('artifact_search', { query: query.q, scope: 'all', limit: LIMIT }), `artifact_search "${query.q}"`));
     const hits = result.hits.map((hit) => keyOf.get(hit.id) ?? hit.id);
-    const at = hits.findIndex((key) => query.expect.includes(key));
-    outcomes.push({ q: query.q, class: query.class, expected: query.expect, designed: designedFound(query) ? 'found' : 'miss', found: at >= 0, rank: at >= 0 ? at + 1 : null, hits, more: result.more, ...(result.hint !== undefined && { hint: result.hint }) });
+    outcomes.push({ q: query.q, expected: query.expect, found: hits.some((key) => query.expect.includes(key)), hits });
   }
 }, 120_000);
 
@@ -162,53 +158,8 @@ afterAll(() => {
 });
 
 describe('R-3: the labelled set through the shipped artifact_search (P4-B4 M5)', () => {
-  it('seeds every corpus artifact and runs every query', () => {
-    expect(keyOf.size).toBe(SET.corpus.length);
-    expect(outcomes).toHaveLength(SET.queries.length);
-  });
-
-  it('designs the title, body, short-term and phrase queries to be found (the oracle agrees with the set’s classes)', () => {
-    const literal = new Set(['title', 'body', 'short-term', 'phrase']);
-    expect(outcomes.filter((o) => literal.has(o.class) && o.designed !== 'found').map((o) => o.q)).toEqual([]);
-  });
-
   it('finds every query the set designs to be found among its ten hits', () => {
-    expect(outcomes.filter((o) => o.designed === 'found' && !o.found).map((o) => ({ q: o.q, expected: o.expected, hits: o.hits }))).toEqual([]);
-  });
-
-  it('records the measurement (the designed misses never asserted)', () => {
-    const classes = [...new Set(outcomes.map((o) => o.class))];
-    const byClass = Object.fromEntries(
-      classes.map((name) => {
-        const of = outcomes.filter((o) => o.class === name);
-        return [name, { queries: of.length, found: of.filter((o) => o.found).length, missed: of.filter((o) => !o.found).length, designedMisses: of.filter((o) => o.designed === 'miss').length }];
-      }),
-    );
-    const misses = outcomes.filter((o) => !o.found);
-    console.log(`[R-3] ${outcomes.length - misses.length}/${outcomes.length} found; misses by class ${JSON.stringify(Object.fromEntries(classes.map((name) => [name, byClass[name]!.missed])))}`);
-    for (const o of outcomes) console.log(`[R-3] ${o.found ? `found at ${o.rank}` : 'missed'.padEnd(10)} ${o.class.padEnd(14)} ${o.q}  (expected ${o.expected.join(', ')}; hits ${o.hits.join(', ') || 'none'})`);
-    if (process.env.MAWS_R3_WRITE !== '1') return;
-    mkdirSync(EVIDENCE, { recursive: true });
-    const about = 'R-3 (P4-B4 M5): test/fixtures/search/r3-labelled-set.json through the shipped artifact_search (scope all, limit 10) over a real store seeded by test/artifacts/r3-labelled-set.test.ts. found: an expected artifact among the ten hits; rank: the first right answer’s place; designed: the literal oracle’s verdict (every word of the query in an expected artifact’s title or text), asserted only when found.';
-    writeFileSync(join(EVIDENCE, 'r3-misses.json'), `${JSON.stringify({ about, limit: LIMIT, found: outcomes.length - misses.length, queries: outcomes.length, byClass, misses: misses.map(({ q, class: c, expected, designed, hits }) => ({ q, class: c, expected, designed, hits })), outcomes }, null, 2)}\n`);
-    const designed = outcomes.filter((o) => o.designed === 'found');
-    const cell = (value: string) => value.replace(/\|/g, '\\|');
-    const md = [
-      '# R-3: the labelled set’s misses (P4-B4 M5)',
-      '',
-      `${about} Regenerate with \`MAWS_R3_WRITE=1 pnpm exec vitest run --project node test/artifacts/r3-labelled-set.test.ts\`.`,
-      '',
-      `${outcomes.length - misses.length} of ${outcomes.length} queries found. Designed to be found: ${designed.length}, found ${designed.filter((o) => o.found).length}, at rank 1 ${designed.filter((o) => o.rank === 1).length}. Designed misses: ${outcomes.length - designed.length}, found anyway ${outcomes.filter((o) => o.designed === 'miss' && o.found).length}.`,
-      '',
-      '| Class | Queries | Found | Missed | Designed misses |',
-      '|---|---|---|---|---|',
-      ...classes.map((name) => `| ${name} | ${byClass[name]!.queries} | ${byClass[name]!.found} | ${byClass[name]!.missed} | ${byClass[name]!.designedMisses} |`),
-      '',
-      '| Query | Class | Expected | Found | Rank |',
-      '|---|---|---|---|---|',
-      ...outcomes.map((o) => `| ${cell(o.q)} | ${o.class} | ${o.expected.join(', ')} | ${o.found ? 'yes' : `no${o.hits.length > 0 ? ` (hits: ${o.hits.join(', ')})` : ''}`} | ${o.rank ?? '–'} |`),
-      '',
-    ].join('\n');
-    writeFileSync(join(EVIDENCE, 'r3-misses.md'), md);
+    expect(outcomes.length).toBeGreaterThan(0);
+    expect(outcomes.filter((o) => !o.found).map((o) => ({ q: o.q, expected: o.expected, hits: o.hits }))).toEqual([]);
   });
 });

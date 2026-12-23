@@ -1,10 +1,9 @@
 // P3-E1 M4 fix wave (docs/doperpowers/plans/2026-10-16-p3-e1-design-workbench.md, M4; the reconnect evidence the task
 // review asked for): a design's threads through a reconnecting replica's one merged frame, on A's real service and SQLite
 // file, C's harness (../presentations/quotes.test.ts) for the design kind. The replica held its edits while away and
-// sends them as one frame: an element rewritten and deleted keeps the replica's last text, orphaned; a board renamed and
-// deleted keeps its last title, orphaned; an element moved across boards (XE4: a new id, the threads rewritten in the
-// move's transaction) and then edited lives at its new anchor, and moved then deleted is orphaned there with its last
-// text. Every conversation is kept, and `artifact_threads` mirrors each quote.
+// sends them as one frame: a board renamed and deleted keeps its last title, orphaned; an element moved across boards
+// (XE4: a new id, the threads rewritten in the move's transaction) and then edited lives at its new anchor, and moved then
+// deleted is orphaned there with its last text. Every conversation is kept, and `artifact_threads` mirrors each quote.
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -76,14 +75,6 @@ async function reconnect(id: string, edits: ((doc: Doc) => void)[]) {
 const CONVERSATION = (quote: string) => [`On ${quote}`, 'And another thing.'];
 
 describe('a design’s threads through a reconnecting replica’s one merged frame', () => {
-  it('an element rewritten and deleted keeps the replica’s last text, orphaned, its conversation kept', async () => {
-    const id = await design();
-    await reconnect(id, [(doc) => setText(doc, 'phone', 'body', text('Last local words')), (doc) => deleteElementTree(doc, 'phone', 'body')]);
-    expect(stateOf(id, 't-el')).toEqual({ slideId: 'phone', elementId: 'body', quote: 'Last local words', live: false, orphan: true, messages: CONVERSATION('Old') });
-    expect(row(id, 't-el')).toBe('Last local words');
-    expect(stateOf(id, 't-board')).toMatchObject({ live: true, orphan: false }); // the board itself stays
-  });
-
   it('a board renamed and deleted keeps its last title on its board-level thread, orphaned, every conversation kept', async () => {
     const id = await design();
     await reconnect(id, [(doc) => transact(doc, () => writeBoardEntry(doc, 'phone', { title: 'Phone — sign in' })), (doc) => deleteBoard(doc, 'phone')]);

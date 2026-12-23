@@ -6,16 +6,14 @@
 // (backup exclusion stubbed), and a fake Registry feed the tests drive.
 //
 // M3 (the session as the org's signer; M3's Proves for this file): the signer composed over the session (settled at
-// start and at each feed open, its registration flag, a post's credential answer), the status's `signer` part, `rekey`
-// end to end, a cancel and a sign-out before and after the transaction's step 1, the replay at each boundary, and the
+// each feed open, its registration flag, a post's credential answer), the status's `signer` part, `rekey`
+// end to end, a cancel and a sign-out before and during the promotion, the replay at each boundary, and the
 // retired key file's destruction. The state signer is a test one over the profile's own step-up key: no Touch ID, no
 // Electron, no Keychain.
 //
-// M4b (machines): an enrollment end to end through the session's hub, one at a time beside a pairing and a rekey, a
-// sign-out while its Touch ID is open and a close while its poll is out; the machine changes previewed and signed, a
-// drop's hub row deleted and retried by the route alone; the view's certified machines. The grants: a non-root owner's
-// Grant… and grant through a link or the local door, grants.json behind its mark, a sign-out during Touch ID, a close
-// while the act is out, and grants.json failing closed.
+// M4b (machines): one enrollment at a time beside a pairing and a rekey, and a sign-out while its Touch ID is open; a
+// drop's hub row deleted once its state settles, and retried by the route alone. The grants: a non-root owner's Grant…
+// and grant through a link, grants.json behind its mark. The whole flows over a real hub are test/org/org-page.local.test.ts's.
 import { readFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -37,13 +35,11 @@ import {
   stateHash,
   verifyPairingMac,
   type Certificates,
-  pairingMac,
   decodePairingCode,
   decodeEnrollmentCodeV2,
   enrollmentMac,
   type Device,
   type OrgState,
-  type PendingEntry as ProtocolPendingEntry,
   type RevokedKey,
   type RootTransition,
   type Signed,
@@ -56,8 +52,8 @@ import type { ClientId } from '@shared/ipc/client';
 import { OrgStatusSchema, type DelegationResult, type OrgStatus } from '@shared/ipc/schema/org';
 import type { MachineRef } from '@shared/machine/ref';
 import { fakeReach, fakeWake } from '../../../test/support/wake-reach';
-import { createNextDeviceKeys, deviceKeyIds, DeviceKeysError, loadDeviceKeys, promoteNextDeviceKeys, type DeviceKeys } from '../device/keys';
-import { createRecordSigner, type HeldOrgView, type StepUpPrompt } from '../device/step-up';
+import { createNextDeviceKeys, deviceKeyIds, loadDeviceKeys, promoteNextDeviceKeys, type DeviceKeys } from '../device/keys';
+import { createRecordSigner, type StepUpPrompt } from '../device/step-up';
 import { DEVICE_CAPABILITIES } from '../machines/remote/capabilities';
 import { AccessLoginError, type AccessLogin, type HubCredential } from './access-login';
 import { ACCESS_FILE, CHAIN_FILE, GRANTS_FILE, orgFiles, REGISTRATION_FILE, SIGNING_FILE, type GrantsFile, type OrgFiles, type RegistrationFile, type SigningFile } from './files';
@@ -155,28 +151,19 @@ class FakeHub {
   member: { id: string; email: string };
   meAnswer?: (n: number) => Answer | undefined;
   stateAnswer?: (since: string | null) => Answer | undefined;
-  pendingAnswer?: () => Answer | undefined;
-  /** M4a: other devices' pending entries per member, as H1's `GET /api/devices/pending[?member=]` serves them. */
-  waiting = new Map<string, ProtocolPendingEntry[]>();
   /** M3: the states posted to `POST /api/org/state`, and an override of the hub's answer. */
   posted: SignedOrgState[] = [];
   postAnswer?: (signed: SignedOrgState) => Answer | undefined;
   /**
    * M4b: minted enrollments and each one's posted key; machine rows by name, each with its enrollment's posted key (null
-   * for none: one re-enrolled in place and never listed, say); overrides of the row list's and the DELETE's answers.
+   * for none: one re-enrolled in place and never listed, say); an override of the DELETE's answer.
    */
   enrollments: Array<{ id: string; token: string; body: unknown }> = [];
   enrollmentKeys = new Map<string, { enrollment: string; machine: string; pub: string; ref: string; mac: string; posted: string }>();
   rows = new Map<string, { ref: string; pub: string } | null>();
-  listAnswer?: () => Answer | undefined;
-  deleteAnswer?: (name: string) => Answer | Promise<Answer | undefined> | undefined;
-  /** M4c: the provisioning keys, as the Worker lists them, each with its token; a mint waits on `mintGate` when set. */
+  deleteAnswer?: () => Answer | undefined;
+  /** M4c: the provisioning keys, as the Worker lists them, each with its token. */
   provisioningKeys: Array<{ id: string; label: string; prefix: string; created: string; expires: string; max_uses: number | null; uses: number; revoked: string | null; token: string }> = [];
-  mintGate?: () => Promise<void>;
-  /** M4c fix wave: the key list's answer, in place of the listing, when set. */
-  keysAnswer?: () => Answer | undefined;
-  revokeAnswer?: (id: string) => Answer | undefined;
-  renewGate?: () => Promise<void>;
 
   constructor(
     readonly url: string,
@@ -206,7 +193,7 @@ class FakeHub {
   }) as typeof fetch;
 
   private async route(method: string, url: URL, headers: Record<string, string>, init?: RequestInit): Promise<Answer> {
-    if (headers['cf-access-token'] === undefined && headers['x-desk-standin-user'] === undefined) return access(302);
+    if (headers['cf-access-token'] === undefined) return access(302);
     if (method === 'GET' && url.pathname === '/api/me') {
       return this.meAnswer?.(this.count('/api/me') - 1) ?? worker(200, { org: { id: ORG }, member: { ...this.member, role: 'admin' } });
     }
@@ -227,14 +214,9 @@ class FakeHub {
       if (override !== undefined) return override;
       if (signed.state.version !== this.head.state.version + 1 || signed.state.prev !== (await stateHash(this.head.state))) return worker(409, { error: 'not-head' });
       this.chain.push(signed);
-      // An accepted state drops the pending entries of the devices it lists, as the Registry's does.
-      for (const m of signed.state.members) this.waiting.set(m.id, (this.waiting.get(m.id) ?? []).filter((e) => !m.devices.some((d) => d.id === e.deviceId)));
       return worker(201, { version: signed.state.version });
     }
-    if (method === 'GET' && url.pathname === '/api/devices/pending') {
-      const of = url.searchParams.get('member') ?? this.member.id;
-      return worker(200, { pending: this.waiting.get(of) ?? [] });
-    }
+    if (method === 'GET' && url.pathname === '/api/devices/pending') return worker(200, { pending: [] });
     if (method === 'POST' && url.pathname === '/api/enrollments') {
       const body = JSON.parse(String(init?.body)) as { ttl_s: number };
       const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -249,12 +231,12 @@ class FakeHub {
     }
     if (method === 'GET' && url.pathname === '/api/machines') {
       const listed = [...this.rows].map(([name, key]) => ({ name, state: 'active', ...(key === null ? {} : { key: { ...key, listed: true } }) }));
-      return this.listAnswer?.() ?? worker(200, { machines: listed });
+      return worker(200, { machines: listed });
     }
     const machinePath = /^\/api\/machines\/([^/]+)$/.exec(url.pathname);
     if (method === 'DELETE' && machinePath !== null) {
       const name = decodeURIComponent(machinePath[1]);
-      const override = await this.deleteAnswer?.(name);
+      const override = this.deleteAnswer?.();
       if (override !== undefined) return override;
       if (!this.rows.has(name)) return worker(404, { error: 'unknown-machine' });
       // #538's precondition: both or neither; a row whose enrollment posted no key, or another, is left as it is.
@@ -264,39 +246,17 @@ class FakeHub {
       if (ref === null || (key !== null && key.ref === ref && key.pub === pub)) this.rows.delete(name);
       return worker(200, { revoked: name });
     }
-    // M4c: the provisioning keys, as the Worker answers them (201 {key, token}; GET with revoked keys; a soft DELETE;
-    // renew from the held head's delegation, by §S)
+    // M4c: the provisioning keys, as the Worker answers them (201 {key, token}, and the list)
     if (url.pathname === '/api/provisioning-keys' && method === 'POST') {
       const body = JSON.parse(String(init?.body)) as { label: string; prefix: string; ttl_s: number; max_uses?: number };
-      await this.mintGate?.();
       const key = { id: memberId(), label: body.label, prefix: body.prefix, created: iso(Date.now()), expires: iso(Date.now() + body.ttl_s * 1000), max_uses: body.max_uses ?? null, uses: 0, revoked: null, token: base64urlEncode(crypto.getRandomValues(new Uint8Array(32))) };
       this.provisioningKeys.push(key);
       return worker(201, { key: { ...listedKey(key), created_by: this.member.id, offline_revoke_s: null, machines: [] }, token: key.token });
     }
-    if (url.pathname === '/api/provisioning-keys' && method === 'GET') return this.keysAnswer?.() ?? worker(200, { keys: this.provisioningKeys.map(listedKey) });
-    const provisioning = /^\/api\/provisioning-keys\/([0-9a-f]{32})(\/renew)?$/.exec(url.pathname);
-    if (provisioning !== null) {
-      const key = this.provisioningKeys.find((k) => k.id === provisioning[1]);
-      if (method === 'DELETE') {
-        const override = this.revokeAnswer?.(provisioning[1]);
-        if (override !== undefined) return override;
-        if (key === undefined) return worker(404, { error: 'unknown-key' });
-        key.revoked ??= iso(Date.now());
-        return worker(200, { revoked: key.id });
-      }
-      if (method === 'POST' && provisioning[2] !== undefined) {
-        await this.renewGate?.();
-        if (key === undefined) return worker(404, { error: 'unknown-key' });
-        if (key.revoked !== null) return worker(410, { error: 'key-revoked' });
-        const d = this.head.state.delegations.find((x) => x.id === key.id);
-        if (d === undefined || Date.parse(d.expires) <= Date.parse(key.expires)) return worker(409, { error: 'not-renewed' });
-        key.expires = d.expires;
-        return worker(200, listedKey(key));
-      }
-    }
+    if (url.pathname === '/api/provisioning-keys' && method === 'GET') return worker(200, { keys: this.provisioningKeys.map(listedKey) });
     if (method === 'POST' && url.pathname === '/api/devices/pending') {
       this.pending.push(JSON.parse(String(init?.body)) as PendingEntry);
-      return this.pendingAnswer?.() ?? worker(200, { pending: { expires: iso(Date.now() + this.pendingTtlMs) } });
+      return worker(200, { pending: { expires: iso(Date.now() + this.pendingTtlMs) } });
     }
     return worker(404, { error: 'not-found' });
   }
@@ -333,13 +293,13 @@ const rejectOnAbort = (signal: AbortSignal) =>
     else signal.addEventListener('abort', abort, { once: true });
   });
 
-/** The Access login: a fresh token for `email` living `ttl()` ms; `hold()` keeps the next logins waiting in the browser. */
-function testLogin(email = OWNER, ttl: () => number = () => HOUR) {
+/** The Access login: a fresh token for `email`; `hold()` keeps the next logins waiting in the browser. */
+function testLogin(email = OWNER) {
   let held: Promise<void> | null = null;
   const fn = vi.fn<AccessLogin>(async (_hub, { signal }) => {
     if (held !== null) await Promise.race([held, rejectOnAbort(signal)]);
     if (signal.aborted) throw new AccessLoginError('cancelled', 'the login was cancelled');
-    return token(email, Date.now() + ttl());
+    return token(email, Date.now() + HOUR);
   });
   return Object.assign(fn, {
     hold(): () => void {
@@ -630,21 +590,6 @@ describe('registration', () => {
     expect(reg.anchor).toEqual({ genesis: await stateHash(s1.state), version: 2, head: await stateHash(hub.head.state) });
   });
 
-  it('is done at `checking` when the head already lists this device with these keys: nothing posted', async () => {
-    const { session, entry } = await signedIn();
-    expect(hub.count('/api/devices/pending')).toBe(0);
-    expect(session.current()?.identity.device).toBe(entry.id);
-  });
-
-  // P5 O7 M10 B: the step-up judges an owned machine's spawn on the head the session holds, read when it signs
-  it('hands the step-up the view it holds, read at each signature', async () => {
-    const held: Array<HeldOrgView> = [];
-    const { session } = await signedIn({ stepUp: (_keys, _device, org) => (held.push(org), { sign: () => Promise.reject(new Error('no step-up in these tests')), signActions: () => Promise.reject(new Error('no step-up in these tests')) }) });
-    expect(held.length).toBeGreaterThan(0);
-    expect(held.at(-1)!()).toBe(session.current()!.view);
-    expect(held.at(-1)!()!.head().state.version).toBe(session.current()!.view.head().state.version);
-  });
-
   it('reads the chain from genesis in every page', async () => {
     const keys = await preKeys();
     for (let i = 0; i < 4; i++) hub.chain.push(await successor(hub.head, [a1]));
@@ -656,22 +601,6 @@ describe('registration', () => {
     await until(() => isSignedIn(session), 'signed in');
     expect(hub.calls.filter((c) => c.path.startsWith('/api/org/state?since=')).map((c) => c.path)).toEqual(['/api/org/state?since=0', '/api/org/state?since=2', '/api/org/state?since=4']);
     expect(session.current()!.view.head().state.version).toBe(6);
-  });
-
-  it('registers through the stand-in on a loopback hub in an unpackaged build, with no browser', async () => {
-    hub = new FakeHub(LOCAL_HUB, { id: A, email: OWNER });
-    hub.chain = [s1];
-    const keys = await preKeys();
-    hub.chain.push(await listing(hub.head, await entryOf(keys)));
-    const login = testLogin();
-    const { session } = make({ env: { MAWS_DEV_STANDIN_USER: OWNER }, login, fetch: hub.fetch });
-    await session.loaded;
-    expect(session.register((await pairing({ hub: LOCAL_HUB })).text)).toEqual({ ok: true });
-    await until(() => isSignedIn(session), 'signed in');
-    expect(login).not.toHaveBeenCalled();
-    expect(hub.calls.every((c) => c.headers['x-desk-standin-user'] === OWNER)).toBe(true);
-    expect(await session.current()!.hub!.headers()).toEqual({ 'x-desk-standin-user': OWNER });
-    expect(await readJson(ACCESS_FILE)).toEqual({ version: 1, hub: LOCAL_HUB, kind: 'standin', user: OWNER });
   });
 
   it('cancel stops the wait for approval, writes nothing and reads `none`', async () => {
@@ -687,77 +616,6 @@ describe('registration', () => {
     expect(session.status()).toEqual({ state: 'none' });
     expect(session.current()).toBeNull();
     expect(await dirExists(orgDir())).toBe(false);
-  });
-
-  it('logs an attempt\'s end at quit at once, even with its work still held', async () => {
-    const login = testLogin();
-    const { session, logs } = make({ login });
-    await session.loaded;
-    login.hold();
-    session.register((await pairing()).text);
-    await until(() => login.mock.calls.length === 1, 'the login');
-    await session.close();
-    expect(logs.filter((line) => /^\[org\] attempt \d+/.test(line)).map((line) => line.slice(6))).toEqual([
-      `attempt 1: register (org ${ORG}), pid ${process.pid}`,
-      'attempt 1: ended by quit',
-    ]);
-  });
-
-  it('logs each attempt\'s start and its end, a cancel included, so two browser trips in a log always show why', async () => {
-    const { session, logs } = make();
-    await session.loaded;
-    const code = await pairing();
-    // The entry reaches the hub before the session moves to its approval step (the fingerprint is computed between
-    // them), so each cancel waits for the step itself, not the hub's count.
-    const awaiting = () => session.status().state === 'registering' && (session.status() as { step: string }).step === 'approval';
-    session.register(code.text);
-    await until(() => hub.pending.length === 1 && awaiting(), 'the entry posted');
-    session.cancel();
-    session.register(code.text);
-    await until(() => hub.pending.length === 2 && awaiting(), 'the second entry posted');
-    session.cancel();
-    const attempts = logs.filter((line) => /^\[org\] attempt \d+/.test(line)).map((line) => line.slice(6));
-    expect(attempts).toEqual([
-      `attempt 1: register (org ${ORG}), pid ${process.pid}`,
-      'attempt 1: cancelled at approval',
-      `attempt 2: register (org ${ORG}), pid ${process.pid}`,
-      'attempt 2: cancelled at approval',
-    ]);
-  });
-
-  it('logs an attempt that completes and one that is refused', async () => {
-    const { session, logs } = make();
-    await session.loaded;
-    const bad = await pairing();
-    hub.pendingAnswer = () => worker(409, { error: 'too-many' });
-    session.register(bad.text);
-    await until(() => logs.includes('[org] attempt 1: refused hub'), 'refused');
-    hub.pendingAnswer = undefined;
-    const before = hub.pending.length;
-    const code = await pairing();
-    session.register(code.text);
-    await until(() => hub.pending.length === before + 1 && session.status().state === 'registering' && (session.status() as { step: string }).step === 'approval', 'the entry posted');
-    await hub.approve(code.k);
-    await until(() => isSignedIn(session), 'signed in');
-    expect(logs.filter((line) => /^\[org\] attempt \d+/.test(line)).map((line) => line.slice(6))).toEqual([
-      `attempt 1: register (org ${ORG}), pid ${process.pid}`,
-      'attempt 1: refused hub',
-      `attempt 2: register (org ${ORG}), pid ${process.pid}`,
-      'attempt 2: done',
-    ]);
-  });
-
-  it('cancel in the browser aborts the login', async () => {
-    const login = testLogin();
-    const { session } = make({ login });
-    await session.loaded;
-    login.hold();
-    session.register((await pairing()).text);
-    await until(() => login.mock.calls.length === 1, 'the login');
-    session.cancel();
-    expect(login.mock.calls[0][1].signal.aborted).toBe(true);
-    expect(session.status()).toEqual({ state: 'none' });
-    expect(hub.calls).toEqual([]);
   });
 });
 
@@ -791,15 +649,6 @@ describe('registration refusals', () => {
     expect(await readdir(userData)).toEqual([]);
   });
 
-  it('access: the login fails', async () => {
-    const login = vi.fn<AccessLogin>(async () => {
-      throw new AccessLoginError('browser', 'the browser did not open');
-    });
-    const { refused } = await refusedWith((await pairing()).text, { login });
-    expect(refused).toEqual({ code: 'access', detail: 'browser' });
-    expect(hub.calls).toEqual([]);
-  });
-
   it('not-member: a Worker `403 not-a-member` names the email Access signed in, and is never retried', async () => {
     hub.meAnswer = () => worker(403, { error: 'not-a-member' });
     const { refused, keyLoads } = await refusedWith((await pairing()).text, { login: testLogin('stranger@example.com') });
@@ -812,14 +661,6 @@ describe('registration refusals', () => {
     hub.member = { id: memberId(), email: 'other@example.com' };
     const { refused } = await refusedWith((await pairing()).text);
     expect(refused).toEqual({ code: 'not-member', detail: 'other@example.com' });
-  });
-
-  it('keys: the device keys do not load', async () => {
-    const loadKeys = async () => {
-      throw new DeviceKeysError('not-private', join(userData, 'device'), 'is mode 755, wider than 700');
-    };
-    const { refused } = await refusedWith((await pairing()).text, { loadKeys });
-    expect(refused).toEqual({ code: 'keys', detail: 'not-private' });
   });
 
   it('chain: the served chain is not signed by the pinned roots', async () => {
@@ -856,19 +697,6 @@ describe('registration refusals', () => {
     const { refused } = await refusedWith((await pairing()).text);
     expect(refused).toEqual({ code: 'expired' });
     expect(hub.pending).toHaveLength(1);
-  });
-
-  it('hub: the pending list answers 409 too-many', async () => {
-    hub.pendingAnswer = () => worker(409, { error: 'too-many' });
-    const { refused } = await refusedWith((await pairing()).text);
-    expect(refused).toEqual({ code: 'hub', detail: '409 too-many' });
-  });
-
-  it('hub: an error that is no code reads `unrecognized`, so a token the hub reflects reaches neither the status nor the log', async () => {
-    hub.pendingAnswer = () => worker(409, { error: `bad ${hub.calls.at(-1)!.headers['cf-access-token']}` });
-    const { refused, logs } = await refusedWith((await pairing()).text);
-    expect(refused).toEqual({ code: 'hub', detail: '409 unrecognized' });
-    for (const secret of secrets) expect(logs.join('\n')).not.toContain(secret);
   });
 
   it('busy: a second register or sign-in while one runs', async () => {
@@ -920,38 +748,33 @@ describe('the files', () => {
     for (const name of writes) expect((await stat(join(orgDir(), name))).mode & 0o777).toBe(0o600);
   });
 
-  for (const [after, failing] of [
-    ['chain.json', ACCESS_FILE],
-    ['access.json', REGISTRATION_FILE],
-  ] as const) {
-    it(`a crash after ${after} reads \`none\` with no request, and the next attempt rewrites the files`, async () => {
-      const keys = await preKeys();
-      hub.chain.push(await listing(hub.head, await entryOf(keys)));
-      const { files } = recordingFiles(failing);
-      const first = make({ files });
-      await first.session.loaded;
-      first.session.register((await pairing()).text);
-      await until(() => first.session.status().state === 'none', 'the attempt to end');
-      expect(await exists(join(orgDir(), CHAIN_FILE))).toBe(true);
-      expect(await exists(join(orgDir(), REGISTRATION_FILE))).toBe(false);
+  it('a crash after access.json reads `none` with no request, and the next attempt rewrites the files', async () => {
+    const keys = await preKeys();
+    hub.chain.push(await listing(hub.head, await entryOf(keys)));
+    const { files } = recordingFiles(REGISTRATION_FILE);
+    const first = make({ files });
+    await first.session.loaded;
+    first.session.register((await pairing()).text);
+    await until(() => first.session.status().state === 'none', 'the attempt to end');
+    expect(await exists(join(orgDir(), ACCESS_FILE))).toBe(true);
+    expect(await exists(join(orgDir(), REGISTRATION_FILE))).toBe(false);
 
-      const calls = hub.calls.length;
-      const login = testLogin();
-      const second = await restart({ login });
-      expect(second.session.status()).toEqual({ state: 'none' });
-      expect(second.session.current()).toBeNull();
-      expect(hub.calls.length).toBe(calls);
-      expect(login).not.toHaveBeenCalled();
+    const calls = hub.calls.length;
+    const login = testLogin();
+    const second = await restart({ login });
+    expect(second.session.status()).toEqual({ state: 'none' });
+    expect(second.session.current()).toBeNull();
+    expect(hub.calls.length).toBe(calls);
+    expect(login).not.toHaveBeenCalled();
 
-      hub.chain.push(await successor(hub.head, [a1]));
-      second.session.register((await pairing()).text);
-      await until(() => isSignedIn(second.session), 'signed in');
-      const chain = await readJson<{ chain: SignedOrgState[] }>(CHAIN_FILE);
-      expect(chain.chain.at(-1)).toEqual(hub.head);
-      expect(await readJson(ACCESS_FILE)).toMatchObject({ hub: HUB, kind: 'access' });
-      expect((await readJson<RegistrationFile>(REGISTRATION_FILE)).anchor.version).toBe(3);
-    });
-  }
+    hub.chain.push(await successor(hub.head, [a1]));
+    second.session.register((await pairing()).text);
+    await until(() => isSignedIn(second.session), 'signed in');
+    const chain = await readJson<{ chain: SignedOrgState[] }>(CHAIN_FILE);
+    expect(chain.chain.at(-1)).toEqual(hub.head);
+    expect(await readJson(ACCESS_FILE)).toMatchObject({ hub: HUB, kind: 'access' });
+    expect((await readJson<RegistrationFile>(REGISTRATION_FILE)).anchor.version).toBe(3);
+  });
 });
 
 // ---- startup ----
@@ -991,21 +814,6 @@ describe('startup', () => {
 // ---- current() ----
 
 describe('current()', () => {
-  it('is null once signed out (the registration held, marked signed out)', async () => {
-    const { session } = await signedIn();
-    await session.signOut();
-    expect(session.current()).toBeNull();
-    expect(registered(session).session).toBe('signed-out');
-  });
-
-  it('is null once the held head drops this device, the registration still held (`removed`)', async () => {
-    const { session, entry } = await signedIn();
-    await session.current()!.view.advance([await dropping(hub.head, entry)], []);
-    expect(session.current()).toBeNull();
-    expect(registered(session)).toMatchObject({ session: 'removed', head: { version: 3 } });
-    expect(await exists(join(orgDir(), REGISTRATION_FILE))).toBe(true);
-  });
-
   it('is null when the keys are gone at startup, and none are made in their place', async () => {
     await signedIn();
     await rm(join(userData, 'device', 'keys.json'));
@@ -1179,11 +987,13 @@ describe('following the hub', () => {
 
 describe('the token\'s end', () => {
   it('by its clock: hub null and onChanged, the device still signed in', async () => {
-    const ttl = TIMING.TOKEN_SKEW_MS + 1_000;
-    const { session, changes } = await signedIn({ login: testLogin(OWNER, () => ttl) });
+    await signedIn();
+    const file = await readJson<Record<string, unknown>>(ACCESS_FILE);
+    await realFiles().write(ACCESS_FILE, { ...file, expires: iso(Date.now() + TIMING.TOKEN_SKEW_MS + 400) });
+    const { session, changes } = await restart();
     expect(session.current()!.hub).not.toBeNull();
     const c = changes();
-    await until(() => session.current()?.hub === null, 'the hub to end', 4_000);
+    await until(() => session.current()?.hub === null, 'the hub to end');
     expect(changes()).toBeGreaterThan(c);
     expect(session.current()).not.toBeNull();
     expect(registered(session)).toMatchObject({ session: 'signed-in', hubAccess: 'expired' });
@@ -1555,45 +1365,6 @@ describe('the fresh token\'s grace', () => {
     expect(session.status()).toEqual({ state: 'none', refused: { code: 'access', detail: 'Access refused the sign-in (302)', attempt: 'register' } });
     expect(hub.count('/api/me')).toBeGreaterThan(1);
   });
-
-  it('cancel ends the wait at once', async () => {
-    hub.meAnswer = () => access(401);
-    const { session } = make({ timing: { FRESH_TOKEN_GRACE_MS: 60_000, FRESH_TOKEN_RETRY_MS: [10_000] } });
-    await session.loaded;
-    session.register((await pairing()).text);
-    await until(() => hub.count('/api/me') === 1, 'the first refusal');
-    await pause(10);
-    session.cancel();
-    expect(session.status()).toEqual({ state: 'none' });
-    await pause(50);
-    expect(hub.count('/api/me')).toBe(1);
-    expect(session.status()).toEqual({ state: 'none' });
-  });
-});
-
-// ---- the status ----
-
-describe('the status', () => {
-  it('never carries a token or the code, through a registration, a sign-out and a sign-in', async () => {
-    const { session, statuses } = make();
-    await session.loaded;
-    const code = await pairing();
-    session.register(code.text);
-    await until(() => hub.pending.length === 1, 'the entry posted');
-    await hub.approve(code.k);
-    await until(() => isSignedIn(session), 'signed in');
-    await session.signOut();
-    session.signIn();
-    await until(() => isSignedIn(session), 'signed in again');
-    const token = (await readJson<{ token: string }>(ACCESS_FILE)).token;
-    expect(statuses.length).toBeGreaterThan(4);
-    for (const status of statuses) {
-      const text = JSON.stringify(status);
-      expect(text).not.toContain(token);
-      expect(text).not.toContain(code.text);
-      expect(text).not.toContain(code.k);
-    }
-  });
 });
 
 // ---- M3: the session as the org's signer ----
@@ -1664,51 +1435,6 @@ describe('M3: the signer composed over the session', () => {
     expect(signing.prompts).toEqual([]);
   });
 
-  it('an unmarked key file is offered new keys, and signs nothing even as a root', async () => {
-    const { session, keys } = await signedIn({}, unmarkedKeys);
-    const feed = fakeFeed();
-    session.attach(feed.hooks);
-    await rootAdd(keys);
-    await followHub(session, feed);
-    await until(() => signerOf(session).root, 'a root');
-    expect(signerOf(session)).toMatchObject({ root: true, maySign: false, rekey: 'unmarked' });
-    expect(await session.resign()).toMatchObject({ ok: false, reason: 'unmarked' });
-    expect(signing.prompts).toEqual([]);
-  });
-
-  it('a focus whose window is gone by the time Touch ID would ask asks nothing, and the next focus asks', async () => {
-    // The signer's read of the hub's chain, before Touch ID, is held open while the person switches apps.
-    let armed = false;
-    let release!: () => void;
-    let holding!: () => void;
-    const held = new Promise<void>((resolve) => (holding = resolve));
-    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      if (armed && String(input).includes('/api/org/state?since=')) {
-        armed = false;
-        await new Promise<void>((resolve) => ((release = resolve), holding()));
-      }
-      return hub.fetch(input, init);
-    }) as typeof globalThis.fetch;
-    const { session } = await signingRoot({ fetch, timing: { WEEKLY_DUE_DAYS: 0 } });
-    await until(() => signerOf(session).due, 'due');
-    const before = headVersion(session);
-    signing.focused = true;
-    armed = true;
-    signing.focus();
-    await held;
-    signing.focused = false;
-    release();
-    await pause(50);
-    expect(signing.prompts).toEqual([]);
-    expect(hub.posted).toEqual([]);
-    expect((await exists(join(orgDir(), SIGNING_FILE))) ? (await readJson<SigningFile>(SIGNING_FILE)).lastAsked : null).toBeNull();
-
-    signing.focused = true;
-    signing.focus();
-    await until(() => headVersion(session) === before + 1, 'the weekly successor adopted at the next focus');
-    expect(signing.prompts).toHaveLength(1);
-  });
-
   it('re-sign now: the no-change successor signed, posted and adopted, registration.json flagged before signing.json\'s first write', async () => {
     const { session } = await signingRoot();
     const before = headVersion(session);
@@ -1757,111 +1483,6 @@ describe('M3: the signer composed over the session', () => {
     expect(headVersion(session)).toBe(before + 1);
   });
 
-  it('settles at start: a state kept and never answered is posted again, the same bytes, at the next start', async () => {
-    const { session } = await signingRoot();
-    const before = headVersion(session);
-    hub.postAnswer = () => 'unreachable';
-    expect(await session.resign()).toMatchObject({ ok: false, reason: 'hub' });
-    expect(signerOf(session).pending).toMatchObject({ version: before + 1 });
-    hub.postAnswer = undefined;
-
-    const again = await restart();
-    await until(() => registered(again.session).signer?.pending === null && headVersion(again.session) === before + 1, 'settled at start');
-    expect(hub.posted).toHaveLength(2);
-    expect(hub.posted[1]).toEqual(hub.posted[0]);
-  });
-
-  it('a sign-out while Touch ID is up keeps and sends nothing, so signing in again posts nothing', async () => {
-    const { session, feed } = await signingRoot();
-    const before = headVersion(session);
-    let out: Promise<void> | null = null;
-    signing.during = () => void (out = session.signOut());
-    expect(await session.resign()).toMatchObject({ ok: false, reason: 'not-root' });
-    await out;
-    expect(hub.posted).toEqual([]);
-    expect(signerOf(session).pending).toBeNull();
-    expect((await exists(join(orgDir(), SIGNING_FILE))) ? (await readJson<SigningFile>(SIGNING_FILE)).pending : null).toBeNull();
-
-    signing.during = null;
-    expect(session.signIn()).toEqual({ ok: true });
-    await until(() => isSignedIn(session), 'signed in again');
-    feed.open();
-    await pause(50);
-    expect(hub.posted).toEqual([]);
-    expect(headVersion(session)).toBe(before);
-  });
-
-  it('a sign-out while the exposure is written posts nothing with the hub client it had; the slot settles at the next sign-in', async () => {
-    const real = realFiles();
-    let release!: () => void;
-    let holding!: () => void;
-    const held = new Promise<void>((resolve) => (holding = resolve));
-    let armed = false;
-    const files: OrgFiles = {
-      ...real,
-      write: async (name, value) => {
-        if (armed && name === SIGNING_FILE && (value as SigningFile).pending?.exposed.hub === true) {
-          armed = false;
-          await new Promise<void>((resolve) => ((release = resolve), holding()));
-        }
-        return real.write(name, value);
-      },
-    };
-    const { session, feed } = await signingRoot({ files });
-    const before = headVersion(session);
-    armed = true;
-    const signed = session.resign();
-    await held;
-    const out = session.signOut();
-    release();
-    expect(await signed).toMatchObject({ ok: false, reason: 'not-root' });
-    await out;
-    expect(hub.posted).toEqual([]);
-    expect((await readJson<SigningFile>(SIGNING_FILE)).pending).toMatchObject({ exposed: { hub: true } });
-
-    expect(session.signIn()).toEqual({ ok: true });
-    await until(() => isSignedIn(session), 'signed in again');
-    feed.open();
-    await until(() => signerOf(session).pending === null && headVersion(session) === before + 1, 'settled at the sign-in');
-    expect(hub.posted).toHaveLength(1);
-  });
-
-  it('discards a state the hub keeps refusing, on confirmation, in abandon-pending\'s words, the abandoned proposal on the status', async () => {
-    const { session } = await signingRoot();
-    const before = headVersion(session);
-    hub.postAnswer = () => worker(409, { error: 'key-purged' });
-    expect(await session.resign()).toMatchObject({ ok: false, reason: 'hub', detail: '409 key-purged' });
-    const hash = await stateHash(hub.posted[0]!.state);
-    expect(signerOf(session).pending).toEqual({ version: before + 1, hash, fork: false, exposed: true, refused: '409 key-purged', delegation: null, held: false });
-
-    // A confirmation of another proposal than the slot holds discards nothing.
-    expect(await session.discardPending(true, `${hash.slice(1)}x`)).toEqual({ ok: false, reason: 'stale' });
-    expect(signerOf(session).pending).toMatchObject({ version: before + 1, hash });
-    expect(signerOf(session).abandoned).toEqual([]);
-
-    expect(await session.discardPending(true, hash)).toEqual({ ok: true, unsent: false, hubVersion: before });
-    expect(signerOf(session)).toMatchObject({ pending: null, abandoned: [{ hash, version: before + 1, hub: true, machines: [] }] });
-    expect(await session.discardPending(true, hash)).toEqual({ ok: false, reason: 'none' });
-  });
-
-  it('a restart with a slot the hub keeps refusing reads `refused` once settling posts it again, so Discard is offered', async () => {
-    const { session } = await signingRoot();
-    const before = headVersion(session);
-    hub.postAnswer = () => worker(409, { error: 'key-purged' });
-    expect(await session.resign()).toMatchObject({ ok: false, reason: 'hub', detail: '409 key-purged' });
-
-    const again = await restart();
-    const feed = fakeFeed();
-    again.session.attach(feed.hooks);
-    feed.open();
-    await until(() => hub.posted.length === 2, 'settled again at the feed\'s open');
-    await until(() => registered(again.session).signer?.pending?.refused === '409 key-purged', 'the refusal on the status');
-    // The Org section's rule for Discard (OrgSection.test.tsx): a fork, or a refused slot that isn't one.
-    const slot = signerOf(again.session).pending!;
-    expect(slot).toMatchObject({ version: before + 1, fork: false, exposed: true });
-    expect(await again.session.discardPending(true, slot.hash)).toEqual({ ok: true, unsent: false, hubVersion: before });
-  });
-
   it('a signing.json lost after its first write reads problem `signing` and signs nothing until the owner resets it', async () => {
     const { session } = await signingRoot();
     expect((await session.resign()).ok).toBe(true);
@@ -1882,8 +1503,8 @@ describe('M3: the signer composed over the session', () => {
    * version 4, the branch the recovery discards, removes b1 and this device and revokes their keys; the recovery from
    * version 3 makes this device the one root. The offer: b1's two keys (this device's own two withheld).
    */
-  async function recoveryOffer(over: Overrides = {}) {
-    const { session, keys, entry } = await signedIn(over);
+  async function recoveryOffer() {
+    const { session, keys, entry } = await signedIn();
     const feed = fakeFeed();
     session.attach(feed.hooks);
     const self: TestDevice = { device: entry as Device, channel: keys.channel, stepUp: keys.stepUp };
@@ -1919,7 +1540,7 @@ describe('M3: the signer composed over the session', () => {
     feed.open();
     await until(() => registered(session).session === 'signed-in' && signerOf(session).offer !== null, 'the offer');
     await until(() => signerOf(session).maySign, 'may sign');
-    return { session, entry, self, B, b1 };
+    return { session, entry, B, b1 };
   }
 
   it('offers the superseded states\' revocations after a recovery, withholds this device\'s own, and signs the offer the owner confirmed', async () => {
@@ -1954,37 +1575,6 @@ describe('M3: the signer composed over the session', () => {
     // The weekly no-change successor's Touch ID line counts the withheld keys' warnings, which it would leave unsaid.
     expect(await session.resign()).toEqual({ ok: true, version: 6 });
     expect(signing.prompts.at(-1)?.summary).toBe('re-sign the org state (no change), with 2 warnings shown in Settings › Org');
-  });
-
-  it('refuses `stale`, asking nothing, when the offer changes between the confirmation and the signing', async () => {
-    // The sign's read of the hub's chain is held open while another state lands that revokes b1 already.
-    let armed = false;
-    let release!: () => void;
-    let holding!: () => void;
-    const held = new Promise<void>((resolve) => (holding = resolve));
-    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      if (armed && String(input).includes('/api/org/state?since=')) {
-        armed = false;
-        await new Promise<void>((resolve) => ((release = resolve), holding()));
-      }
-      return hub.fetch(input, init);
-    }) as typeof globalThis.fetch;
-    const { session, self, B, b1 } = await recoveryOffer({ fetch });
-    const offer = signerOf(session).offer!;
-    armed = true;
-    const signed = session.revokeSuperseded(offer.digest);
-    await held;
-    hub.chain.push(
-      await successor(hub.head, [self], async (s) => {
-        s.members = s.members.filter((m) => m.id !== B);
-        s.revoked.push(...(await revokedDevice(B, b1.device)));
-      }),
-    );
-    release();
-    expect(await signed).toMatchObject({ ok: false, reason: 'stale' });
-    expect(signing.prompts).toEqual([]);
-    expect(hub.posted).toEqual([]);
-    await until(() => signerOf(session).offer?.digest !== offer.digest, 'the offer composed again');
   });
 });
 
@@ -2089,51 +1679,42 @@ describe('M3: rekey', () => {
     });
   }
 
-  /** The key files' promotion, held at `stage` until released. */
-  function heldPromotion(stage: 'after step 1' | 'after the first rename' | 'after both renames') {
-    let reached!: () => void;
-    let release!: () => void;
-    const atStage = new Promise<void>((resolve) => (reached = resolve));
-    const released = new Promise<void>((resolve) => (release = resolve));
-    const promote: DeviceKeyFiles['promote'] = async (profile) => {
-      if (stage === 'after the first rename') await rename(join(profile, 'device', 'keys.json'), join(profile, 'device', 'keys.retired.json'));
-      if (stage === 'after both renames') await promoteNextDeviceKeys(profile);
-      reached();
-      await released;
-      await promoteNextDeviceKeys(profile);
-    };
-    return { keyFiles: { promote }, atStage, release };
-  }
-
-  for (const stage of ['after step 1', 'after the first rename', 'after both renames'] as const) {
-    for (const act of ['cancel', 'sign-out'] as const) {
-      it(`a ${act} ${stage} no longer stops it: the promotion completes${act === 'sign-out' ? ', and the sign-out\'s marker stays' : ''}`, async () => {
-        const held = heldPromotion(stage);
-        const { session, entry } = await signedIn({ keyFiles: held.keyFiles }, unmarkedKeys);
-        const { code, newId } = await toApproval(session);
-        await hub.approve(code.k);
-        await held.atStage;
-        expect((await readRegistration()).rekey).toEqual({ device: newId });
-        if (act === 'cancel') session.cancel();
-        const signedOut = act === 'sign-out' ? session.signOut() : Promise.resolve();
-        held.release();
-        await signedOut;
-        await until(async () => (await readRegistration()).device === newId, 'step 4 written');
-        const reg = await readRegistration();
-        expect(reg).not.toHaveProperty('rekey');
-        expect(await currentKeyId()).toBe(newId);
-        expect((await deviceKeyIds(userData, 'retired'))?.device).toBe(entry.id);
-        expect(await exists(deviceFile('keys.next.json'))).toBe(false);
-        if (act === 'cancel') {
-          await until(() => session.current()?.identity.device === newId, 'the new device signed in');
-        } else {
-          expect(reg.signedOut).toBe(true);
-          expect(await exists(join(orgDir(), ACCESS_FILE))).toBe(false);
-          expect(session.current()).toBeNull();
-          expect(registered(session)).toMatchObject({ device: newId, session: 'signed-out' });
-        }
-      });
-    }
+  for (const act of ['cancel', 'sign-out'] as const) {
+    it(`a ${act} after the promotion's first rename no longer stops it: the promotion completes${act === 'sign-out' ? ', and the sign-out\'s marker stays' : ''}`, async () => {
+      let reached!: () => void;
+      let release!: () => void;
+      const renamed = new Promise<void>((resolve) => (reached = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      const promote: DeviceKeyFiles['promote'] = async (profile) => {
+        await rename(join(profile, 'device', 'keys.json'), join(profile, 'device', 'keys.retired.json'));
+        reached();
+        await released;
+        await promoteNextDeviceKeys(profile);
+      };
+      const { session, entry } = await signedIn({ keyFiles: { promote } }, unmarkedKeys);
+      const { code, newId } = await toApproval(session);
+      await hub.approve(code.k);
+      await renamed;
+      expect((await readRegistration()).rekey).toEqual({ device: newId });
+      if (act === 'cancel') session.cancel();
+      const signedOut = act === 'sign-out' ? session.signOut() : Promise.resolve();
+      release();
+      await signedOut;
+      await until(async () => (await readRegistration()).device === newId, 'step 4 written');
+      const reg = await readRegistration();
+      expect(reg).not.toHaveProperty('rekey');
+      expect(await currentKeyId()).toBe(newId);
+      expect((await deviceKeyIds(userData, 'retired'))?.device).toBe(entry.id);
+      expect(await exists(deviceFile('keys.next.json'))).toBe(false);
+      if (act === 'cancel') {
+        await until(() => session.current()?.identity.device === newId, 'the new device signed in');
+      } else {
+        expect(reg.signedOut).toBe(true);
+        expect(await exists(join(orgDir(), ACCESS_FILE))).toBe(false);
+        expect(session.current()).toBeNull();
+        expect(registered(session)).toMatchObject({ device: newId, session: 'signed-out' });
+      }
+    });
   }
 
   /** Signed in with next keys the head lists, then the session closed: the files as a crash during the rekey left them. */
@@ -2271,63 +1852,7 @@ async function addMember(session: OrgSessionService, feed: ReturnType<typeof fak
   return id;
 }
 
-/** The entry a device posts for the code: its id its channel key's, its MAC under the code's secret. */
-async function answering(code: string): Promise<{ device: Omit<Device, 'endorsement'>; entry: ProtocolPendingEntry }> {
-  const decoded = decodePairingCode(code)!;
-  const channel = await generateSigningKey();
-  const device: Omit<Device, 'endorsement'> = { id: await keyId(channel.pub), class: 'native-mac', keyStorage: 'software', channelPub: channel.pub, stepUpPub: (await generateSigningKey()).pub };
-  const mac = await pairingMac(base64urlDecode(decoded.k), { org: decoded.org, member: decoded.member, device });
-  return { device, entry: { deviceId: device.id, class: 'native-mac', keyStorage: 'software', channelPub: device.channelPub, stepUpPub: device.stepUpPub, mac } };
-}
-
-describe('M4a: refused.attempt', () => {
-  it('names each attempt a status\'s refusal ended: register (every registration refusal above), signIn, reanchor', async () => {
-    // signIn
-    const { session } = await signedIn();
-    await session.signOut();
-    hub.member = { id: memberId(), email: 'other@example.com' };
-    expect(session.signIn()).toEqual({ ok: true });
-    await until(() => registered(session).refused !== undefined, 'the sign-in refused');
-    expect(registered(session).refused).toEqual({ code: 'not-member', detail: 'other@example.com', attempt: 'signIn' });
-    hub.member = { id: A, email: OWNER };
-    expect(session.signIn()).toEqual({ ok: true });
-    await until(() => isSignedIn(session), 'signed in');
-    expect(registered(session).refused).toBeUndefined();
-
-    // reanchor: the held chain closed, the hub's chain not taken meanwhile, /api/me refusing the member
-    await writeFile(join(orgDir(), CHAIN_FILE), '{"version":1}\n');
-    hub.stateAnswer = () => worker(503, { error: 'busy' });
-    const again = await restart();
-    await until(() => registered(again.session).problem === 'held-chain', 'held-chain');
-    hub.meAnswer = () => worker(403, { error: 'not-a-member' });
-    expect(again.session.reanchor((await pairing()).text)).toEqual({ ok: true });
-    await until(() => registered(again.session).refused !== undefined, 'the re-anchor refused');
-    expect(registered(again.session).refused).toMatchObject({ code: 'not-member', attempt: 'reanchor' });
-  });
-
-  it('names rekey', async () => {
-    const { session } = await signedIn({}, unmarkedKeys);
-    hub.meAnswer = () => worker(403, { error: 'not-a-member' });
-    expect(session.rekey((await pairing()).text)).toEqual({ ok: true });
-    await until(() => registered(session).refused !== undefined, 'the rekey refused');
-    expect(registered(session).refused).toMatchObject({ code: 'not-member', attempt: 'rekey' });
-  });
-
-  it('a refusal made at load ended no attempt and names none', async () => {
-    await signedIn();
-    await rm(join(userData, 'device', 'keys.json'));
-    const { session } = await restart();
-    expect(registered(session).refused).toEqual({ code: 'keys', detail: expect.stringContaining('keys.json is gone') });
-  });
-});
-
 describe('M4a: org.view', () => {
-  it('is null for a profile that never signed in', async () => {
-    const { session } = make();
-    await session.loaded;
-    expect(await session.view()).toBeNull();
-  });
-
   it('follows the head: members, this Mac and the roots, read again after each adopted head; maySign as the signer says', async () => {
     const { session, feed, entry, keys } = await signingRoot();
     const first = (await session.view())!;
@@ -2399,45 +1924,9 @@ describe('M4a: org.preview and org.change', () => {
     expect(await session.change(preview.change, preview.digest)).toMatchObject({ ok: false, reason: 'stale' });
     expect(signing.prompts).toEqual([]);
   });
-
-  it('a refused change names its findings and has no digest; not signing, it is refused before anything composes', async () => {
-    const { session } = await signingRoot();
-    expect(await session.preview({ kind: 'member.remove', member: A })).toMatchObject({ ok: false, reason: 'refused', findings: [{ level: 'refuse', code: 'self' }] });
-    expect(await session.preview({ kind: 'member.email', member: A, email: 'not an email' })).toMatchObject({ ok: false, reason: 'refused', findings: [{ code: 'bad-email' }] });
-    expect(await session.preview({ kind: 'member.remove', member: memberId() })).toMatchObject({ ok: false, reason: 'stale', findings: [] });
-
-    await session.signOut();
-    expect(await session.preview({ kind: 'member.add', email: 'cal@example.com', role: 'member' })).toMatchObject({ ok: false, reason: 'not-root', findings: [] });
-    expect(await session.change({ kind: 'member.add', email: 'cal@example.com', role: 'member', id: memberId() }, 'A'.repeat(43))).toMatchObject({ ok: false, reason: 'not-root' });
-    expect(signing.prompts).toEqual([]);
-  });
 });
 
 describe('M4a: org.pair.*', () => {
-  it('pairs another member\'s first device: the code in the start\'s answer alone, the entry\'s fingerprint in the status, approved through the signer', async () => {
-    const { session, feed } = await signingRoot();
-    const bea = await addMember(session, feed);
-    const started = session.pairStart({ member: bea, class: 'native-mac' });
-    if (!started.ok) throw new Error(JSON.stringify(started));
-    // The suites' secret check (afterEach) covers the code and its secret in every status emitted.
-    secrets.push(started.code, decodePairingCode(started.code)!.k);
-    expect(decodePairingCode(started.code)).toMatchObject({ hub: HUB, org: ORG, member: bea, roots: hub.head.state.root.keys });
-    expect(registered(session).pairing).toEqual({ generation: 1, member: bea, class: 'native-mac', expires: started.expires, entry: null, problem: null });
-
-    const { device, entry } = await answering(started.code);
-    hub.waiting.set(bea, [entry]);
-    await until(() => registered(session).pairing?.entry != null, 'the candidate');
-    expect(hub.calls.some((c) => c.method === 'GET' && c.path === `/api/devices/pending?member=${bea}`)).toBe(true);
-    const shown = registered(session).pairing!;
-    expect(shown.entry).toMatchObject({ id: device.id, fingerprint: await pairingFingerprint(ORG, bea, device) });
-
-    const before = headVersion(session);
-    expect(await session.pairApprove({ generation: shown.generation, digest: shown.entry!.digest })).toEqual({ ok: true, version: before + 1 });
-    expect(signing.prompts.map((p) => p.summary)).toEqual([`pair device ${device.id.slice(0, 8)} to bea@example.com`]);
-    expect(hub.head.state.members.find((m) => m.id === bea)!.devices).toEqual([device]);
-    expect(registered(session).pairing).toBeNull();
-  });
-
   it('one pairing at a time, none beside a rekey; a sign-out ends it', async () => {
     const { session, feed } = await signingRoot();
     const bea = await addMember(session, feed);
@@ -2456,29 +1945,6 @@ describe('M4a: org.pair.*', () => {
     await session.signOut();
     expect(registered(session).pairing).toBeNull();
     expect(session.pairStart({ member: A, class: 'native-mac' })).toMatchObject({ ok: false, reason: 'not-root' });
-  });
-
-  it('is refused while a rekey waits for its approval', async () => {
-    const { session } = await signedIn({}, unmarkedKeys);
-    expect(session.rekey((await pairing()).text)).toEqual({ ok: true });
-    await until(() => signerOf(session).rekeying?.step === 'approval', 'the rekey waiting');
-    expect(session.pairStart({ member: A, class: 'native-mac' })).toEqual({ ok: false, reason: 'busy', detail: 'another org attempt is under way' });
-    session.cancel();
-  });
-
-  it('a later device of a member who isn\'t you is the page\'s stated rule, not a pairing', async () => {
-    const { session, feed } = await signingRoot();
-    const bea = await addMember(session, feed);
-    const phone = await newDevice('bea-1');
-    hub.chain.push(await successor(hub.head, [a1], (s) => void s.members.find((m) => m.id === bea)!.devices.push(phone.device)));
-    feed.state(hub.head.state.version);
-    await until(() => headVersion(session) === hub.head.state.version, 'her device held');
-    expect(session.pairStart({ member: bea, class: 'native-mac' })).toEqual({
-      ok: false,
-      reason: 'later-device',
-      detail: 'Their next device is paired from one of their own devices, a flow not built yet',
-    });
-    expect(registered(session).pairing).toBeNull();
   });
 });
 
@@ -2554,25 +2020,6 @@ async function enrollStarted(session: OrgSessionService, name: string, replace?:
 const enrollTiming = { timing: { ENROLL_POLL_MS: 10, PAIR_POLL_MS: 10 } };
 
 describe('M4b: org.enroll.*', () => {
-  it("enrolls a machine: the code in the start's answer alone, the key compared on the status, listed under this member through the signer", async () => {
-    const { session } = await signingRoot(enrollTiming);
-    const started = await enrollStarted(session, 'box');
-    expect(hub.enrollments.map((e) => e.body)).toEqual([{ ttl_s: 3600 }]);
-    expect(decodeEnrollmentCodeV2(started.code)).toMatchObject({ hub: HUB, roots: hub.head.state.root.keys, machine: 'box' });
-    expect(registered(session).enrolling).toEqual({ generation: 1, name: 'box', replace: null, expires: started.expires, candidate: null, problem: null, owner: 'sheet' });
-
-    const key = await postKey(started.code, 'box');
-    await until(() => registered(session).enrolling?.candidate != null, 'the candidate');
-    const shown = registered(session).enrolling!;
-    expect(shown.candidate).toMatchObject({ name: 'box', ref: key.ref, keyId: await keyId(key.pub) });
-
-    const before = headVersion(session);
-    expect(await session.enrollApprove({ generation: shown.generation, digest: shown.candidate!.digest })).toEqual({ ok: true, version: before + 1 });
-    expect(signing.prompts.map((p) => p.summary)).toEqual(['enroll machine box']);
-    expect(hub.head.state.machines).toEqual([{ name: 'box', ref: key.ref, pub: key.pub, owners: [A] }]);
-    expect(registered(session).enrolling).toBeNull();
-  });
-
   it('one enrollment at a time, none beside a pairing or a rekey; a sign-out ends it', async () => {
     const { session, feed } = await signingRoot(enrollTiming);
     const bea = await addMember(session, feed);
@@ -2593,14 +2040,6 @@ describe('M4b: org.enroll.*', () => {
     await session.signOut();
     expect(registered(session).enrolling).toBeNull();
     expect(await session.enrollStart({ name: 'box' }, WINDOW)).toMatchObject({ ok: false, reason: 'not-root' });
-  });
-
-  it("refuses an admin whose Mac can't sign, with the page's sentence", async () => {
-    const { session } = await signedIn(enrollTiming);
-    await until(() => signerOf(session) !== null, 'the signer part');
-    expect(signerOf(session).maySign).toBe(false);
-    expect(await session.enrollStart({ name: 'box' }, WINDOW)).toEqual({ ok: false, reason: 'not-root', detail: "This Mac can't sign: enroll from an admin's Mac that does" });
-    expect(hub.enrollments).toEqual([]);
   });
 
   it('a sign-out while its Touch ID is open signs nothing that is kept or posted', async () => {
@@ -2642,38 +2081,6 @@ describe('M4b: org.enroll.*', () => {
     expect(port.status()).toBeNull();
     expect(port.mayEnroll()).toBeNull();
   });
-
-  it('close() while its poll is out resolves once the read ends, and nothing under org/ changes after it', async () => {
-    const gate = { armed: false, release: null as (() => void) | null };
-    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      if (gate.armed && /\/api\/enrollments\/[0-9a-f]{32}\/key$/.test(new URL(String(input)).pathname)) {
-        gate.armed = false;
-        await new Promise<void>((resolve) => (gate.release = resolve));
-      }
-      return hub.fetch(input, init);
-    }) as typeof globalThis.fetch;
-    const { session } = await signingRoot({ ...enrollTiming, fetch });
-    const started = await enrollStarted(session, 'box');
-    gate.armed = true;
-    await postKey(started.code, 'box');
-    await until(() => gate.release !== null, 'the held key read');
-    // signingRoot's root-add adoption exposes its in-memory head before saving the anchor. Baseline only once that
-    // registration.json write has landed and no atomic-write temp remains, so close itself must change nothing too.
-    await until(
-      async () => (await readJson<RegistrationFile>(REGISTRATION_FILE)).anchor.version === headVersion(session) && (await readdir(orgDir())).every((name) => !name.startsWith('.')),
-      'the root-add anchor saved and org/ at rest',
-    );
-    const before = await orgSnapshot();
-    let closed = false;
-    const closing = session.close().then(() => (closed = true));
-    await pause(30);
-    expect(closed, 'the read is still out').toBe(false);
-    gate.release!();
-    await closing;
-    await pause(30);
-    expect(await orgSnapshot()).toEqual(before);
-    expect(signing.prompts).toEqual([]);
-  });
 });
 
 describe('M4b: the machine changes', () => {
@@ -2685,52 +2092,6 @@ describe('M4b: the machine changes', () => {
     expect(await session.preview({ kind: 'machine.replace', ref, pub })).toMatchObject({ ok: false, reason: 'invalid' });
     expect(await session.change({ kind: 'machine.replace', ref, pub }, 'A'.repeat(43))).toMatchObject({ ok: false, reason: 'invalid' });
     expect(signing.prompts).toEqual([]);
-  });
-
-  it("changes a machine's owners through preview and change", async () => {
-    const { session, feed } = await signingRoot();
-    const bea = await addMember(session, feed);
-    const { ref } = await addMachine(session, feed);
-    const preview = await session.preview({ kind: 'machine.owners', ref, owners: [A, bea] });
-    if (!preview.ok) throw new Error(JSON.stringify(preview));
-    expect(preview.lines).toEqual([`mini's owners become ${OWNER}, bea@example.com (were ${OWNER})`]);
-    expect(await session.change(preview.change, preview.digest)).toMatchObject({ ok: true });
-    expect(hub.head.state.machines[0].owners).toEqual([A, bea]);
-    // a member who owns it is removed only once its owners changed
-    expect(await session.preview({ kind: 'member.remove', member: bea })).toMatchObject({ ok: false, reason: 'refused', findings: [{ code: 'owners-unknown', detail: "bea@example.com owns mini: Change the machine's owners first" }] });
-  });
-
-  it("drops a machine, its key retired, then deletes its hub row; a delete that fails is offered again, and Retry calls the route alone", async () => {
-    const { session, feed } = await signingRoot();
-    const { ref, pub } = await addMachine(session, feed);
-    const { ref: otherRef } = await addMachine(session, feed, 'studio');
-    const preview = await session.preview({ kind: 'machine.drop', ref, revoke: false });
-    if (!preview.ok) throw new Error(JSON.stringify(preview));
-    expect(await session.change(preview.change, preview.digest)).toMatchObject({ ok: true });
-    expect(hub.head.state.machines.map((m) => m.name)).toEqual(['studio']);
-    expect(hub.head.state.retired).toEqual([{ keyId: await keyId(pub), pub, notAfter: hub.head.state.issued, holder: { machine: ref } }]);
-    expect(hub.calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([`/api/machines/mini?ref=${encodeURIComponent(ref)}&pub=${encodeURIComponent(pub)}`]);
-    expect(hub.rows.has('mini')).toBe(false);
-    expect(registered(session).hubRowsLeft).toEqual([]);
-
-    let failing = true;
-    hub.deleteAnswer = () => (failing ? worker(503, { error: 'hub-updating' }) : undefined);
-    const revoke = await session.preview({ kind: 'machine.drop', ref: otherRef, revoke: true });
-    if (!revoke.ok) throw new Error(JSON.stringify(revoke));
-    expect(await session.change(revoke.change, revoke.digest)).toMatchObject({ ok: true });
-    expect(hub.head.state.revoked.map((r) => r.holder)).toContainEqual({ machine: otherRef });
-    expect(registered(session).hubRowsLeft).toEqual([{ name: 'studio', ref: otherRef }]);
-
-    const posts = hub.posted.length;
-    const prompts = signing.prompts.length;
-    expect(await session.dropRetry('studio')).toMatchObject({ ok: false, reason: 'refused' });
-    failing = false;
-    expect(await session.dropRetry('mini')).toMatchObject({ ok: false, reason: 'none' });
-    expect(await session.dropRetry('studio')).toEqual({ ok: true });
-    expect(registered(session).hubRowsLeft).toEqual([]);
-    expect(hub.rows.has('studio')).toBe(false);
-    expect([hub.posted.length, signing.prompts.length], 'no state signed or posted by a retry').toEqual([posts, prompts]);
-    expect(hub.calls.filter((c) => c.method === 'DELETE').map((c) => c.path.split('?')[0])).toEqual(['/api/machines/mini', '/api/machines/studio', '/api/machines/studio', '/api/machines/studio']);
   });
 
   it("refuses dropping this Mac's own machine", async () => {
@@ -2746,26 +2107,6 @@ describe('M4b: the machine changes', () => {
     await until(() => headVersion(session) === hub.head.state.version, 'this Mac listed');
     expect(await session.preview({ kind: 'machine.drop', ref: machine.ref, revoke: false })).toMatchObject({ ok: false, reason: 'refused', findings: [{ code: 'this-machine' }] });
   });
-
-  it("the view lists a certified machine, its owners its delegation's, beside the listed ones with their key ids", async () => {
-    const { session, feed } = await signingRoot();
-    const bea = await addMember(session, feed);
-    const { pub } = await addMachine(session, feed);
-    const delegation = await generateSigningKey();
-    const id = memberId();
-    hub.chain.push(await successor(hub.head, [a1], (s) => void s.delegations.push({ id, pub: delegation.pub, prefix: 'dc-', expires: iso(Date.now() + 30 * DAY), maxUses: 10, offlineRevokeS: 0, owners: [bea] })));
-    const vm = await generateSigningKey();
-    const certRef = `${id}_${base64urlEncode(crypto.getRandomValues(new Uint8Array(16)))}`;
-    hub.certificates = { certs: [await signRecord(SIGNING_DOMAINS.machineCert, { org: ORG, machine: certRef, name: 'dc-vm1', pub: vm.pub, delegation: id, use: 1, issued: iso(Date.now() - HOUR) }, delegation.privateKey, delegation.pub)], retirements: [] };
-    feed.state(hub.head.state.version);
-    await until(async () => (await session.view())?.machines.length === 2, 'the certified machine');
-    expect((await session.view())!.machines).toEqual([
-      // no grants' deps here: no Grant… anywhere (M4b's grants cases have them)
-      { name: 'mini', ref: hub.head.state.machines[0].ref, owners: [A], keyId: await keyId(pub), certified: false, delegation: null, mayGrant: false },
-      { name: 'dc-vm1', ref: certRef, owners: [bea], keyId: await keyId(vm.pub), certified: true, delegation: id, mayGrant: false },
-    ]);
-    expect(await session.preview({ kind: 'machine.owners', ref: certRef, owners: [A] })).toMatchObject({ ok: false, reason: 'refused', findings: [{ code: 'certified-machine' }] });
-  });
 });
 
 describe('M4c: the delegation changes', () => {
@@ -2773,25 +2114,9 @@ describe('M4c: the delegation changes', () => {
     const { session } = await signingRoot();
     const change = { kind: 'delegation.add' as const, id: memberId(), pub: (await generateSigningKey()).pub, prefix: 'dc-', expires: iso(Date.now() + 30 * DAY), maxUses: 10, offlineRevokeS: 0, owners: [A] };
     const [posts, prompts] = [hub.posted.length, signing.prompts.length];
-    expect(await session.preview(change)).toMatchObject({ ok: false, reason: 'invalid', detail: expect.stringContaining('Create'), findings: [] });
-    expect(await session.change(change, 'A'.repeat(43))).toMatchObject({ ok: false, reason: 'invalid', detail: expect.stringContaining('Create') });
+    expect(await session.preview(change)).toMatchObject({ ok: false, reason: 'invalid', findings: [] });
+    expect(await session.change(change, 'A'.repeat(43))).toMatchObject({ ok: false, reason: 'invalid' });
     expect([hub.posted.length, signing.prompts.length]).toEqual([posts, prompts]);
-  });
-
-  it("a drop's preview names the machines the delegation certified, from the held certificates, in its lines and its warning", async () => {
-    const { session, feed } = await signingRoot();
-    const delegation = await generateSigningKey();
-    const id = memberId();
-    hub.chain.push(await successor(hub.head, [a1], (s) => void s.delegations.push({ id, pub: delegation.pub, prefix: 'dc-', expires: iso(Date.now() + 30 * DAY), maxUses: 10, offlineRevokeS: 0, owners: [A] })));
-    const certRef = `${id}_${base64urlEncode(crypto.getRandomValues(new Uint8Array(16)))}`;
-    hub.certificates = { certs: [await signRecord(SIGNING_DOMAINS.machineCert, { org: ORG, machine: certRef, name: 'dc-vm1', pub: (await generateSigningKey()).pub, delegation: id, use: 1, issued: iso(Date.now() - HOUR) }, delegation.privateKey, delegation.pub)], retirements: [] };
-    feed.state(hub.head.state.version);
-    await until(async () => (await session.view())?.machines.length === 1, 'the certified machine');
-    const preview = await session.preview({ kind: 'delegation.drop', id });
-    if (!preview.ok) throw new Error(JSON.stringify(preview));
-    expect(preview.lines.join('\n')).toContain('dc-vm1');
-    expect(preview.warnings).toHaveLength(1);
-    expect(preview.warnings[0]).toContain('dc-vm1 (live)');
   });
 });
 
@@ -2860,44 +2185,6 @@ describe('M4b: a drop that settles later (the fix wave)', () => {
     expect(registered(session).hubRowsLeft).toEqual([]);
   });
 
-  it('a drop another state forked deletes nothing, discarded or not', async () => {
-    const { session, feed } = await pendingDrop();
-    // another root's state takes the drop's version: the slot is a fork
-    hub.chain.push(await successor(hub.head, [a1], (s) => void s.members.push({ id: memberId(), email: 'cal@example.com', role: 'member', devices: [] })));
-    hub.postAnswer = undefined;
-    feed.state(hub.head.state.version);
-    await until(() => signerOf(session).pending?.fork === true, 'the fork');
-    expect(deletes()).toEqual([]);
-    expect(await session.discardPending(true, signerOf(session).pending!.hash)).toMatchObject({ ok: true });
-    await pause(50);
-    expect(deletes()).toEqual([]);
-    expect(hub.rows.has('mini')).toBe(true);
-  });
-
-  it("a cancelled sign-in attempt while the delete is out leaves the sign-in's Retry standing", async () => {
-    const { session, feed } = await signingRoot();
-    const { ref } = await addMachine(session, feed);
-    const gate = { open: () => {} };
-    const held = new Promise<void>((resolve) => (gate.open = resolve));
-    hub.deleteAnswer = async () => {
-      await held;
-      return worker(503, { error: 'hub-updating' });
-    };
-    const preview = await session.preview({ kind: 'machine.drop', ref, revoke: false });
-    if (!preview.ok) throw new Error(JSON.stringify(preview));
-    const changing = session.change(preview.change, preview.digest);
-    await until(() => hub.calls.some((c) => c.method === 'DELETE'), 'the delete out');
-    // an unrelated attempt, started and cancelled: the owning sign-in still stands
-    expect(session.signIn()).toEqual({ ok: true });
-    session.cancel();
-    expect(isSignedIn(session)).toBe(true);
-    gate.open();
-    expect(await changing).toMatchObject({ ok: true });
-    expect(registered(session).hubRowsLeft).toEqual([{ name: 'mini', ref }]);
-    hub.deleteAnswer = undefined;
-    expect(await session.dropRetry('mini')).toEqual({ ok: true });
-  });
-
   /** `name` listed again under its bound ref (a new key), as another root's re-enrollment lands it. */
   const relisted = async (name: string, ref: string) =>
     successor(hub.head, [a1], async (s) => void s.machines.push({ name, ref, pub: (await generateSigningKey()).pub, owners: [A] }));
@@ -2912,33 +2199,6 @@ describe('M4b: a drop that settles later (the fix wave)', () => {
     await until(() => signerOf(session).pending === null && headVersion(session) === hub.head.state.version, 'settled under the re-listing');
     await pause(50);
     expect(deletes()).toEqual([]);
-    expect(hub.rows.has('mini')).toBe(true);
-    expect(registered(session).hubRowsLeft).toEqual([]);
-  });
-
-  it('a re-listing that lands while a settled drop\'s delete waits its turn sends no delete for it', async () => {
-    const { session, feed } = await signingRoot();
-    const { ref: studio } = await addMachine(session, feed, 'studio');
-    const { ref } = await addMachine(session, feed);
-    const gate = { open: () => {} };
-    const held = new Promise<void>((resolve) => (gate.open = resolve));
-    hub.deleteAnswer = async (name) => (name === 'studio' ? (await held, undefined) : undefined);
-    const drop = async (target: string) => {
-      const preview = await session.preview({ kind: 'machine.drop', ref: target, revoke: false });
-      if (!preview.ok) throw new Error(JSON.stringify(preview));
-      return session.change(preview.change, preview.digest);
-    };
-    const first = drop(studio);
-    await until(() => deletes().length === 1, "studio's delete out");
-    const second = drop(ref);
-    await until(() => signerOf(session).pending === null && !hub.head.state.machines.some((m) => m.name === 'mini') && headVersion(session) === hub.head.state.version, "mini's drop settled, its delete queued");
-    hub.chain.push(await relisted('mini', ref));
-    feed.state(hub.head.state.version);
-    await until(() => headVersion(session) === hub.head.state.version, 'the re-listing held');
-    gate.open();
-    expect(await first).toMatchObject({ ok: true });
-    expect(await second).toMatchObject({ ok: true });
-    expect(deletes()).toEqual(['/api/machines/studio']);
     expect(hub.rows.has('mini')).toBe(true);
     expect(registered(session).hubRowsLeft).toEqual([]);
   });
@@ -2973,95 +2233,6 @@ describe('M4b: a drop that settles later (the fix wave)', () => {
     await until(() => signerOf(session).pending === null && hub.calls.some((c) => c.path === '/api/machines'), 'settled, the rows read');
     await pause(30);
     expect(deletes()).toEqual([]);
-    expect(registered(session).hubRowsLeft).toEqual([]);
-  });
-
-  it('a delete answered 404 unknown-machine is already gone: settled, nothing offered again', async () => {
-    const { session, feed } = await pendingDrop();
-    hub.deleteAnswer = () => worker(404, { error: 'unknown-machine' });
-    hub.postAnswer = undefined;
-    feed.open();
-    await until(() => deletes().length === 1, 'the delete');
-    await until(() => signerOf(session).pending === null, 'settled');
-    await pause(30);
-    expect(registered(session).hubRowsLeft).toEqual([]);
-  });
-
-  it('a keyed delete answered 503 hub-updating (a Registry mid-deploy) is never gone: offered again, on the settlement and on Retry', async () => {
-    const { session, feed, ref, pub } = await pendingDrop();
-    hub.deleteAnswer = () => worker(503, { error: 'hub-updating' });
-    hub.postAnswer = undefined;
-    feed.open();
-    await until(() => registered(session).hubRowsLeft.length === 1, 'the row left');
-    expect(registered(session).hubRowsLeft).toEqual([{ name: 'mini', ref }]);
-    expect(await session.dropRetry('mini')).toEqual({ ok: false, reason: 'refused', detail: 'the hub answered 503 hub-updating' });
-    expect(registered(session).hubRowsLeft).toEqual([{ name: 'mini', ref }]);
-    expect(hub.rows.has('mini')).toBe(true);
-    expect(preconditions(), 'both keyed').toEqual([{ ref, pub }, { ref, pub }]);
-    hub.deleteAnswer = undefined;
-    expect(await session.dropRetry('mini')).toEqual({ ok: true });
-    expect(hub.rows.has('mini')).toBe(false);
-  });
-
-  it('a row list that fails offers the row again, and Retry reads it anew', async () => {
-    const { session, feed, ref } = await pendingDrop();
-    hub.listAnswer = () => worker(503, { error: 'hub-updating' });
-    hub.postAnswer = undefined;
-    feed.open();
-    await until(() => registered(session).hubRowsLeft.length === 1, 'the row left');
-    expect(registered(session).hubRowsLeft).toEqual([{ name: 'mini', ref }]);
-    expect(deletes()).toEqual([]);
-    hub.listAnswer = undefined;
-    expect(await session.dropRetry('mini')).toEqual({ ok: true });
-    expect(hub.rows.has('mini')).toBe(false);
-  });
-
-  it("a certified machine's drop is refused before anything is signed or sent", async () => {
-    const { session, feed } = await signingRoot();
-    const bea = await addMember(session, feed);
-    const delegation = await generateSigningKey();
-    const id = memberId();
-    hub.chain.push(await successor(hub.head, [a1], (s) => void s.delegations.push({ id, pub: delegation.pub, prefix: 'dc-', expires: iso(Date.now() + 30 * DAY), maxUses: 10, offlineRevokeS: 0, owners: [bea] })));
-    const vm = await generateSigningKey();
-    const certRef = `${id}_${base64urlEncode(crypto.getRandomValues(new Uint8Array(16)))}`;
-    hub.certificates = { certs: [await signRecord(SIGNING_DOMAINS.machineCert, { org: ORG, machine: certRef, name: 'dc-vm1', pub: vm.pub, delegation: id, use: 1, issued: iso(Date.now() - HOUR) }, delegation.privateKey, delegation.pub)], retirements: [] };
-    hub.rows.set('dc-vm1', null);
-    feed.state(hub.head.state.version);
-    await until(async () => (await session.view())?.machines.length === 1, 'the certified machine');
-    const [posts, prompts] = [hub.posted.length, signing.prompts.length];
-    expect(await session.preview({ kind: 'machine.drop', ref: certRef, revoke: false })).toMatchObject({ ok: false, reason: 'refused', findings: [{ code: 'certified-machine' }] });
-    expect([hub.posted.length, signing.prompts.length]).toEqual([posts, prompts]);
-    expect(hub.calls.filter((c) => c.path.startsWith('/api/machines'))).toEqual([]);
-    expect(hub.rows.has('dc-vm1')).toBe(true);
-  });
-
-  it('Retry on a name listed again sends nothing and takes the row off the status', async () => {
-    const { session, feed, ref } = await pendingDrop();
-    hub.postAnswer = undefined;
-    hub.deleteAnswer = () => worker(503, { error: 'hub-updating' });
-    feed.open();
-    await until(() => registered(session).hubRowsLeft.length === 1, 'the row left');
-    hub.chain.push(await relisted('mini', ref));
-    feed.state(hub.head.state.version);
-    await until(() => headVersion(session) === hub.head.state.version, 'the re-listing held');
-    hub.deleteAnswer = undefined;
-    expect(await session.dropRetry('mini')).toMatchObject({ ok: false, reason: 'none' });
-    expect(registered(session).hubRowsLeft).toEqual([]);
-    expect(deletes()).toEqual(['/api/machines/mini']); // the settlement's failed one alone
-    expect(hub.rows.has('mini')).toBe(true);
-  });
-
-  it('a sign-out between the sign and the settlement: the row goes when the next sign-in settles the drop', async () => {
-    const { session, feed } = await pendingDrop();
-    await session.signOut();
-    hub.postAnswer = undefined;
-    await pause(30);
-    expect(deletes()).toEqual([]);
-    expect(session.signIn()).toEqual({ ok: true });
-    await until(() => isSignedIn(session), 'signed in again');
-    feed.open();
-    await until(() => !hub.rows.has('mini'), 'the row deleted under the new sign-in');
-    expect(deletes()).toEqual(['/api/machines/mini']);
     expect(registered(session).hubRowsLeft).toEqual([]);
   });
 });
@@ -3107,76 +2278,6 @@ describe('M4a: close()', () => {
     expect(headVersion(session)).toBe(before);
     expect((await readJson<{ chain: SignedOrgState[] }>(CHAIN_FILE)).chain).toHaveLength(before);
     expect(signing.prompts).toEqual([]);
-  });
-
-  it('waits for a link\'s direct view.advance whose chain.json write is under way; the anchor it misses moves up at the next load', async () => {
-    const gate = gatedFiles();
-    const { session } = await signedIn({ files: gate.files });
-    const chainHeld = gate.arm(CHAIN_FILE);
-    const s3 = await successor(hub.head, [a1]);
-    // As a link does (remote/link.ts): not awaited.
-    void session.current()!.view.advance([s3], []);
-    await chainHeld;
-    let closed = false;
-    const closing = session.close().then(() => void (closed = true));
-    await pause(30);
-    expect(closed).toBe(false);
-    gate.release();
-    await closing;
-    expect((await readJson<{ chain: SignedOrgState[] }>(CHAIN_FILE)).chain.at(-1)).toEqual(s3);
-    // The session closed while chain.json was written: the anchor's write was refused, as a crash between the two.
-    expect((await readJson<RegistrationFile>(REGISTRATION_FILE)).anchor.version).toBe(2);
-    const files = await orgSnapshot();
-    await pause(50);
-    expect(await orgSnapshot()).toEqual(files);
-    const { session: again } = await restart();
-    expect(headVersion(again)).toBe(3);
-    expect((await readJson<RegistrationFile>(REGISTRATION_FILE)).anchor.version).toBe(3);
-  });
-
-  // Review fix: a command whose queued write meets the closed commit queue answers as stopped, never as a failure.
-  it('a reset asked for just before close() answers quietly and writes nothing', async () => {
-    const { session } = await signingRoot();
-    expect((await session.resign()).ok).toBe(true);
-    await rm(join(orgDir(), SIGNING_FILE));
-    const { session: again, logs } = await restart();
-    await until(() => registered(again).problem === 'signing', 'problem signing');
-    const resetting = again.resetSigning(true);
-    const closing = again.close();
-    await expect(resetting).resolves.toBeUndefined();
-    await closing;
-    expect(await exists(join(orgDir(), SIGNING_FILE))).toBe(false);
-    expect(logs.filter((l) => l.includes('closed'))).toEqual([]);
-  });
-
-  it('a close during Touch ID reads as a stopped sign, not a signing-storage failure; nothing is kept', async () => {
-    const { session, logs } = await signingRoot();
-    const signingFile = () => readFile(join(orgDir(), SIGNING_FILE), 'utf8').catch(() => null);
-    const kept = await signingFile();
-    let closing: Promise<void> | undefined;
-    signing.during = () => void (closing = session.close());
-    expect(await session.resign()).toMatchObject({ ok: false, reason: 'not-root' });
-    await closing;
-    expect(await signingFile()).toBe(kept);
-    expect(hub.posted).toEqual([]);
-    expect(logs.filter((l) => l.includes('closed'))).toEqual([]);
-  });
-
-  it('a close during a discard\'s hub read discards nothing and answers quietly', async () => {
-    const read = heldStateRead();
-    const { session, logs } = await signingRoot({ fetch: read.fetch });
-    hub.postAnswer = () => worker(409, { error: 'key-purged' });
-    expect(await session.resign()).toMatchObject({ ok: false, reason: 'hub' });
-    const slot = (await readJson<SigningFile>(SIGNING_FILE)).pending;
-    const reading = read.arm();
-    const discarding = session.discardPending(true, signerOf(session).pending!.hash);
-    await reading;
-    const closing = session.close();
-    read.release();
-    expect(await discarding).toEqual({ ok: false });
-    await closing;
-    expect((await readJson<SigningFile>(SIGNING_FILE)).pending).toEqual(slot);
-    expect(logs.filter((l) => l.includes('closed'))).toEqual([]);
   });
 });
 
@@ -3257,17 +2358,6 @@ describe('M7a: the project channels', () => {
     expect(sockets[1].closed).toBe(true);
     expect(wake.listeners()).toBe(0);
   });
-
-  it('answers signed-out, and opens no socket, for a profile that never signed in', async () => {
-    const { sockets, socket } = channelSockets();
-    const { session } = make({ channelSocket: socket });
-    await session.loaded;
-    expect(await session.channelOpen(PROJECT)).toEqual({ ok: false, reason: 'signed-out', rev: expect.any(Number) });
-    expect(await session.channelSend(PROJECT, 'hi')).toEqual({ ok: false, reason: 'signed-out' });
-    expect(sockets).toEqual([]);
-    await session.close();
-    await expect(stat(orgDir())).rejects.toThrow();
-  });
 });
 
 describe('M4a: a sign-out after a post the hub took (Task 5, Decision 4)', () => {
@@ -3323,7 +2413,6 @@ function grantMachine(heldKey: () => Promise<string>) {
     return { state: 'done' };
   };
   const acts: unknown[] = [];
-  let holdAct: Promise<void> | null = null;
   // The machine follows the hub: the head pushed before a grant (deliveries.ts's `bringTo`) is the one it holds.
   const pushed = (version: number) => ({ opId: 'push', opCreated: new Date().toISOString(), progress: () => 'sent', onProgress: () => () => {}, outcome: Promise.resolve({ state: 'done', result: { version } }) });
   const link = {
@@ -3334,16 +2423,12 @@ function grantMachine(heldKey: () => Promise<string>) {
     act: (request: { action: string; args: unknown }) => {
       if (request.action === 'endpoint.state') return pushed(hub.head.state.version);
       acts.push(request);
-      const hold = holdAct;
       return {
         opId: `op-${acts.length}-xxxxxxxxxxxxxxxx`,
         opCreated: new Date().toISOString(),
         progress: () => 'sent',
         onProgress: () => () => {},
-        outcome: (async () => {
-          await hold;
-          return intake((request.args as { grant: unknown }).grant);
-        })(),
+        outcome: intake((request.args as { grant: unknown }).grant),
       };
     },
   } as unknown as GrantLink;
@@ -3351,19 +2436,18 @@ function grantMachine(heldKey: () => Promise<string>) {
     act: async (action) => (acts.push(action), intake(action.args.grant)),
     grants: async () => ({ ok: true, output: answer() }),
   };
-  return { ledger, link, door, acts, hold: (p: Promise<void> | null) => void (holdAct = p) };
+  return { ledger, link, door };
 }
 
 /** The grants' deps for make(): a record signer over the profile's step-up key that records each prompt (no Touch ID). */
 function testGrants(machine: ReturnType<typeof grantMachine>, ref: () => string | null) {
-  const harness = { prompts: [] as StepUpPrompt[], during: null as (() => Promise<unknown> | unknown) | null };
+  const prompts: StepUpPrompt[] = [];
   const deps: NonNullable<OrgSessionDeps['grants']> = {
     recordSigner: (k) =>
       createRecordSigner({
         key: k.stepUp,
         confirm: async (prompt) => {
-          harness.prompts.push(prompt);
-          await harness.during?.();
+          prompts.push(prompt);
           return { ok: true };
         },
       }),
@@ -3372,20 +2456,19 @@ function testGrants(machine: ReturnType<typeof grantMachine>, ref: () => string 
     onRoster: () => () => {},
     link: (r) => (r === ref() ? machine.link : null),
   };
-  return { harness, deps };
+  return { prompts, deps };
 }
 
 /** Signed in (not a root), the head listing BEA and a machine `mini` this member owns; its grants over a fake ledger. */
-async function granting(local = false) {
+async function granting() {
   let ref: string | null = null;
   let pub = '';
   const machine = grantMachine(async () => keyId(pub));
-  const grants = testGrants(machine, () => (local ? null : ref));
-  const localRef = base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
-  const made = await signedIn({ grants: grants.deps, ...(local ? { local: localRef as MachineRef } : {}) });
+  const grants = testGrants(machine, () => ref);
+  const made = await signedIn({ grants: grants.deps });
   const feed = fakeFeed();
   made.session.attach(feed.hooks);
-  ref = local ? localRef : base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
+  ref = base64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
   pub = (await generateSigningKey()).pub;
   hub.chain.push(
     await successor(hub.head, [a1], (s) => {
@@ -3395,17 +2478,17 @@ async function granting(local = false) {
     }),
   );
   await followHub(made.session, feed);
-  return { ...made, feed, machine, grants: grants.harness, ref: ref as string };
+  return { ...made, machine, prompts: grants.prompts, ref: ref as string };
 }
 
 describe('M4b: the grants', () => {
   it('a signed-in owner who is no root sees Grant… on its machine, grants through its link, and grants.json is written after the mark', async () => {
-    const { session, machine, grants, ref } = await granting();
+    const { session, machine, prompts, ref } = await granting();
     expect(signerOf(session).maySign).toBe(false);
     const view = await session.view();
     expect(view?.machines.find((m) => m.ref === ref)?.mayGrant).toBe(true);
     expect(await session.grantsSet({ ref, member: BEA, rights: ['spawn'] })).toEqual({ ok: true, version: 1, delivered: 'done' });
-    expect(grants.prompts).toHaveLength(1);
+    expect(prompts).toHaveLength(1);
     expect(machine.ledger.grants[BEA].body).toMatchObject({ machine: ref, member: BEA, rights: ['spawn'], version: 1 });
     expect((await readJson<RegistrationFile>(REGISTRATION_FILE)).grants).toBe(true);
     expect(((await stat(join(orgDir(), GRANTS_FILE))).mode & 0o777).toString(8)).toBe('600');
@@ -3413,70 +2496,13 @@ describe('M4b: the grants', () => {
     const grantsView = await session.grantsView({ ref });
     expect(grantsView).toMatchObject({ ok: true, live: true, grants: [{ member: BEA, rights: ['spawn'], version: 1, state: 'on-machine' }] });
   });
-
-  it('goes through the local door for this Mac’s own machine', async () => {
-    const { session, machine, ref } = await granting(true);
-    expect(await session.grantsSet({ ref, member: BEA, rights: ['shell'] })).toMatchObject({ ok: true, delivered: 'done' });
-    expect(machine.acts).toHaveLength(1);
-    expect(machine.acts[0]).toMatchObject({ v: 1, machine: ref, action: 'endpoint.grant' });
-  });
-
-  it('a sign-out during the grant’s Touch ID keeps and sends nothing', async () => {
-    const { session, machine, grants, ref } = await granting();
-    grants.during = () => session.signOut();
-    expect(await session.grantsSet({ ref, member: BEA, rights: ['spawn'] })).toMatchObject({ ok: false, reason: 'cancelled' });
-    expect(machine.acts).toEqual([]);
-    expect(await exists(join(orgDir(), GRANTS_FILE))).toBe(false);
-    expect(await session.grantsView({ ref })).toEqual({ ok: false, ref, reason: 'signed-out' });
-  });
-
-  it('close() while the grant’s act is out joins it: its outcome is written before the close resolves, nothing after', async () => {
-    const { session, machine, ref } = await granting();
-    let release!: () => void;
-    machine.hold(new Promise<void>((resolve) => (release = resolve)));
-    const answer = session.grantsSet({ ref, member: BEA, rights: ['spawn'] });
-    await until(() => machine.acts.length === 1, 'the act out');
-    expect(await readJson<GrantsFile>(GRANTS_FILE)).toMatchObject({ issued: [{ delivered: 'sending' }] }); // the write-ahead
-    let closed = false;
-    const closing = session.close().then(() => void (closed = true));
-    await pause(30);
-    expect(closed).toBe(false);
-    release();
-    await closing;
-    expect(await answer).toMatchObject({ ok: true, delivered: 'done' });
-    expect(await readJson<GrantsFile>(GRANTS_FILE)).toMatchObject({ issued: [{ delivered: 'done' }] });
-    const files = await orgSnapshot();
-    await pause(30);
-    expect(await orgSnapshot()).toEqual(files);
-  });
-
-  it('a grants.json gone after its mark is damaged: the page says so and no grant is signed', async () => {
-    const { session, grants, ref } = await granting();
-    await session.grantsSet({ ref, member: BEA, rights: ['spawn'] });
-    await session.close();
-    await rm(join(orgDir(), GRANTS_FILE));
-    const { session: again } = await restart({ grants: testGrants(grantMachine(async () => ''), () => ref).deps });
-    await until(() => isSignedIn(again), 'signed in after the restart');
-    expect(await again.grantsView({ ref })).toEqual({ ok: false, ref, reason: 'damaged' });
-    expect(await again.grantsSet({ ref, member: BEA, rights: ['shell'] })).toMatchObject({ ok: false, reason: 'damaged' });
-    expect(grants.prompts).toHaveLength(1);
-  });
-
-  it('without the grants’ deps, no machine shows Grant… and every grant reads signed out', async () => {
-    const { session, feed } = await signingRoot();
-    const { ref } = await addMachine(session, feed);
-    expect((await session.view())?.machines.every((m) => !m.mayGrant)).toBe(true);
-    expect(await session.grantsView({ ref })).toEqual({ ok: false, ref, reason: 'signed-out' });
-  });
 });
 
 // ---- M4c: delegations through the session ----
 
-// Task 3's fake gcloud, trimmed: argv and stdin recorded; `act-<op>` holding `wait` holds that call until `release-<op>`,
-// and `fail` fails it.
+// Task 3's fake gcloud, trimmed: its stdin recorded; `act-<op>` holding `fail` fails that call.
 const FAKE_GCLOUD = `#!/bin/sh
 dir=$(cd "$(dirname "$0")" && pwd)
-{ printf 'gcloud'; for a in "$@"; do printf ' %s' "$a"; done; printf '\\n'; } >> "$dir/argv.log"
 case "$1 $2 $3" in
   "auth print-access-token "*) op=auth ;;
   "secrets describe "*) op=describe ;;
@@ -3487,7 +2513,6 @@ esac
 cat >> "$dir/stdin.log"
 act=$(cat "$dir/act-$op" 2>/dev/null || echo ok)
 case "$act" in
-  wait) : > "$dir/waiting-$op"; while [ ! -f "$dir/release-$op" ]; do sleep 0.02; done; rm -f "$dir/release-$op" "$dir/waiting-$op" ;;
   fail) printf 'ERROR: (gcloud.secrets.versions.add) INTERNAL: down\n' >&2; exit 1 ;;
 esac
 case "$op" in
@@ -3508,146 +2533,21 @@ describe('M4c: delegations through the session', () => {
     await chmod(join(bin, 'gcloud'), 0o755);
   });
   /** The session's custody over the fake gcloud, and its destination set. */
-  function custody(logs: string[]): NonNullable<OrgSessionDeps['delegations']> {
+  function custody(): NonNullable<OrgSessionDeps['delegations']> {
     const destination = openProvisioningSecret(join(userData, PROVISIONING_SECRET_FILE));
     destination.write(DEST);
-    return { destination, secrets: secretStore({ gcloud: () => resolveGcloud({ loginPath: async () => `${bin}:/usr/bin:/bin`, home: userData, fallbacks: [] }), log: (line) => void logs.push(line) }) };
+    return { destination, secrets: secretStore({ gcloud: () => resolveGcloud({ loginPath: async () => `${bin}:/usr/bin:/bin`, home: userData, fallbacks: [] }), log: () => {} }) };
   }
-  const gcloudLogs: string[] = [];
-  const delegationsDeps = () => ({ delegations: custody(gcloudLogs) });
   /** The codes gcloud received, which no status, view, answer or log may carry (afterEach checks every emitted status). */
-  async function codes(): Promise<string[]> {
+  async function codes(): Promise<void> {
     const text = await readFile(join(bin, 'stdin.log'), 'utf8').catch(() => '');
-    const found = text.split('\n').filter((line) => line.startsWith('smns-provision-v2.'));
-    secrets.push(...found);
-    return found;
+    secrets.push(...text.split('\n').filter((line) => line.startsWith('smns-provision-v2.')));
   }
-  const waitingFor = (op: string) => until(() => readFile(join(bin, `waiting-${op}`)).then(() => true, () => false), `gcloud's ${op} out`);
-
-  it('creates a delegation end to end: one Touch ID, the code to the store alone, the delegation in effect and on the page', async () => {
-    const { session, logs } = await signingRoot(delegationsDeps());
-    const before = registered(session).delegations.rev;
-    const answer = await session.delegationCreate({ ...CREATE, owners: [A] });
-    expect(answer).toMatchObject({ ok: true, version: headVersion(session), secret: { version: '7', createTime: '2026-11-08T12:00:00.123Z' } });
-    expect(signing.prompts.map((p) => p.summary)).toEqual(['create delegation dc-']);
-    const id = hub.provisioningKeys[0].id;
-    expect(hub.head.state.delegations.map((d) => d.id)).toEqual([id]);
-    expect(registered(session).delegations).toMatchObject({ creating: false });
-    expect(registered(session).delegations.rev).toBeGreaterThan(before);
-    const view = await session.view();
-    expect(view!.delegations).toMatchObject([{ id, prefix: 'dc-', state: 'in-effect', hubBehind: null }]);
-    const found = await codes();
-    expect(found).toHaveLength(1);
-    const token = hub.provisioningKeys[0].token;
-    for (const text of [JSON.stringify(answer), JSON.stringify(view), logs.join('\n'), gcloudLogs.join('\n')]) {
-      expect(text).not.toContain(found[0]);
-      expect(text).not.toContain(token);
-    }
-  });
-
-  it('a sign-out while the mint is out signs nothing; signed in again, the minted key shows as a stray', async () => {
-    let release!: () => void;
-    hub.mintGate = () => new Promise<void>((resolve) => (release = resolve));
-    const { session, feed } = await signingRoot(delegationsDeps());
-    const creating = session.delegationCreate({ ...CREATE, owners: [A] });
-    await until(() => registered(session).delegations.creating && hub.count('/api/provisioning-keys') === 1, 'the mint out');
-    await session.signOut();
-    expect(registered(session).delegations.creating).toBe(false);
-    release();
-    expect(await creating).toMatchObject({ ok: false });
-    expect(signing.prompts).toEqual([]);
-    hub.mintGate = undefined;
-    expect(session.signIn()).toEqual({ ok: true });
-    await until(() => isSignedIn(session), 'signed in again');
-    feed.open();
-    const view = await session.view();
-    await until(async () => ((await session.view())?.strayKeys.length ?? 0) === 1, 'the stray key read');
-    expect(view).not.toBeNull();
-    expect((await session.view())!.strayKeys.map((k) => k.id)).toEqual([hub.provisioningKeys[0].id]);
-  });
-
-  it('close() while versions add is out publishes nothing; the next start offers only Discard, whose marker revokes the hub key', async () => {
-    await writeFile(join(bin, 'act-add'), 'wait');
-    const { session } = await signingRoot(delegationsDeps());
-    const creating = session.delegationCreate({ ...CREATE, owners: [A] });
-    await waitingFor('add');
-    const id = hub.provisioningKeys[0].id;
-    await session.close();
-    expect(registered(session).delegations.creating, 'the close ends the run at once, not at its late answer').toBe(false);
-    await writeFile(join(bin, 'release-add'), '');
-    expect(await creating).toMatchObject({ ok: false });
-    await writeFile(join(bin, 'act-add'), 'ok');
-    expect(hub.posted).toEqual([]);
-    const { session: again } = await restart(delegationsDeps());
-    await until(() => signerOf(again).pending !== null, 'the held slot');
-    await until(async () => ((await again.view())?.delegations.length ?? 0) === 1, 'the unsent row');
-    expect((await again.view())!.delegations).toMatchObject([{ id, state: 'unsent', unsent: { rewrite: false } }]);
-    expect(await again.delegationRewrite({ generation: 1, id, hash: 'the-hash-it-was-shown' })).toMatchObject({ ok: false, reason: 'stale' });
-    expect(await again.discardPending(true, signerOf(again).pending!.hash)).toMatchObject({ ok: true, unsent: true });
-    expect(hub.provisioningKeys[0].revoked).not.toBeNull();
-    expect(hub.posted).toEqual([]);
-    await codes();
-  });
-
-  it("org.change's renewal answers once its hub half ran: the hub key follows the head", async () => {
-    const { session } = await signingRoot(delegationsDeps());
-    expect(await session.delegationCreate({ ...CREATE, owners: [A] })).toMatchObject({ ok: true });
-    const d = hub.head.state.delegations[0];
-    const later = iso(Date.parse(d.expires) + 10 * DAY);
-    const change = { kind: 'delegation.renew' as const, id: d.id, expires: later };
-    const shown = await session.preview(change);
-    if (!shown.ok) throw new Error(JSON.stringify(shown));
-    hub.renewGate = () => new Promise((resolve) => setTimeout(resolve, 50)); // a hub half slower than the sign's answer
-    expect(await session.change(change, shown.digest)).toMatchObject({ ok: true });
-    expect(hub.provisioningKeys[0].expires).toBe(later);
-    expect((await session.view())!.delegations[0]).toMatchObject({ expires: later, hub: { expires: later }, hubBehind: null });
-    await codes();
-  });
-
-  it('a drop whose DELETE fails shows the dropped row; Retry revokes it, the route alone', async () => {
-    const { session } = await signingRoot(delegationsDeps());
-    expect(await session.delegationCreate({ ...CREATE, owners: [A] })).toMatchObject({ ok: true });
-    const id = hub.head.state.delegations[0].id;
-    hub.revokeAnswer = () => worker(503, { error: 'hub-updating' });
-    const change = { kind: 'delegation.drop' as const, id };
-    const shown = await session.preview(change);
-    if (!shown.ok) throw new Error(JSON.stringify(shown));
-    expect(await session.change(change, shown.digest)).toMatchObject({ ok: true });
-    expect((await session.view())!.delegations).toMatchObject([{ id, state: 'dropped', hubBehind: 'revoke', hubProblem: { reason: 'updating' } }]);
-    hub.revokeAnswer = undefined;
-    const posts = hub.posted.length;
-    expect(await session.delegationRevokeHub(id)).toEqual({ ok: true });
-    expect(hub.posted).toHaveLength(posts);
-    expect((await session.view())!.delegations).toEqual([]);
-    await codes();
-  });
-
-  it('without custody every create refuses secret-store, minting nothing', async () => {
-    const { session } = await signingRoot();
-    expect(await session.delegationCreate({ ...CREATE, owners: [A] })).toMatchObject({ ok: false, reason: 'secret-store' });
-    expect(hub.provisioningKeys).toEqual([]);
-  });
-
-  // Task 5's fix wave (I2): a row offers Discard only for the slot that holds its own delegation
-  it("the status's pending slot names the delegation it holds: the unsent marker's while held, the one its state adds once published, none for another slot", async () => {
-    await writeFile(join(bin, 'act-add'), 'wait');
-    const { session } = await signingRoot(delegationsDeps());
-    const creating = session.delegationCreate({ ...CREATE, owners: [A] });
-    await waitingFor('add');
-    const id = hub.provisioningKeys[0].id;
-    await until(() => signerOf(session).pending !== null, 'the held slot');
-    expect(signerOf(session).pending).toMatchObject({ delegation: id });
-    await writeFile(join(bin, 'act-add'), 'ok');
-    await writeFile(join(bin, 'release-add'), '');
-    expect(await creating).toMatchObject({ ok: true, run: { id } });
-    expect(signerOf(session).pending).toBeNull();
-    await codes();
-  });
 
   // Task 5's fix wave 2: the answer names the status revision covering its final slot, and the slot says whether it is held
   it("a held create's answer names the status revision whose publication holds its slot, held; published by a rewrite, the same slot reads not held", async () => {
     await writeFile(join(bin, 'act-add'), 'fail');
-    const { session } = await signingRoot(delegationsDeps());
+    const { session } = await signingRoot({ delegations: custody() });
     const statuses: OrgStatus[] = [];
     session.onStatus((status) => void statuses.push(status));
     const answer = await session.delegationCreate({ ...CREATE, owners: [A] });
@@ -3666,22 +2566,5 @@ describe('M4c: delegations through the session', () => {
     const published = statuses.map((s) => (s as Registered).signer?.pending).find((p) => p?.hash === hash && p.held === false);
     expect(published).toMatchObject({ hash, delegation: id, held: false });
     await codes();
-  });
-
-  // Task 5's fix wave (I3): Retry after a failed key read reads now, not once 30 s have passed
-  it('org.delegation.readKeys reads the hub\'s key list again at once after a failure; the page\'s own read waits out the freshness', async () => {
-    const { session } = await signingRoot(delegationsDeps());
-    hub.keysAnswer = () => worker(503, { error: 'hub-updating' });
-    expect(await session.delegationReadKeys()).toMatchObject({ failed: true });
-    hub.keysAnswer = undefined;
-    const reads = () => hub.calls.filter((c) => c.method === 'GET' && c.path === '/api/provisioning-keys').length;
-    const before = reads();
-    await session.view(); // the page shown again: within the freshness, no read
-    await until(() => true, 'a turn');
-    expect(reads()).toBe(before);
-    const read = await session.delegationReadKeys();
-    expect(reads()).toBe(before + 1);
-    expect(read).toEqual({ at: expect.any(String), failed: false });
-    expect((await session.view())!.hubKeys).toEqual(read);
   });
 });

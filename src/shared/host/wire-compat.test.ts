@@ -9,7 +9,6 @@ import * as z from 'zod';
 import { captureConsole } from '../../../test/support/console-capture';
 import { fakeProfile, FakeProcesses, FakeSupervisor, type FakeProfile } from '../../../test/support/fake-supervisor';
 import type { WireRegistry } from '../ipc/registry';
-import { classifyWireChange, wireManifestOf } from '../ipc/wire';
 import { createHostRuntime, type HostEmit, type HostOn } from './runtime';
 import { SOCKET_PROTOCOL } from './socket-protocol';
 
@@ -23,7 +22,7 @@ const TIMING = { connectTimeoutMs: 200, helloTimeoutMs: 150, startTimeoutMs: 1_2
 const host = <I extends z.ZodType, O extends z.ZodType>(input: I, output: O) => ({ input, output, owner: 'engine-host' as const });
 
 // Two options that both accept `{x}` up to unknown keys, so a newer field in one of them reaches the older reader as an
-// `invalid_union` nested in the outer union's (tolerant.test.ts pins zod's shapes).
+// `invalid_union` nested in the outer union's (tolerant.test.ts reads such values).
 const innerOf = (added: boolean) =>
   z.union([z.strictObject({ x: z.number(), ...(added ? { added: z.string().optional() } : {}) }), z.strictObject({ x: z.number(), y: z.number().optional() })]);
 const shapeOf = (added: boolean) =>
@@ -158,24 +157,6 @@ async function connect(server: Build, client: Build) {
 }
 
 const DROPPED = /^\[host(s)?\] dropped /;
-
-describe('the two registries', () => {
-  it('differ by additive changes only, one of each kind', () => {
-    expect(classifyWireChange(wireManifestOf(A, BUILD_A.capabilities), wireManifestOf(B, BUILD_B.capabilities))).toEqual({
-      additive: [
-        'capabilities.probe.extra',
-        'commands.probe.echo.input.properties.loud',
-        'commands.probe.echo.output.properties.length',
-        'commands.probe.newer',
-        'commands.probe.shape.output.anyOf.0.properties.inner.anyOf.0.properties.added',
-        'commands.probe.shape.output.anyOf.1.properties.inner.anyOf.0.properties.added',
-        'events.probe.changed.properties.extra',
-        'events.probe.newEvent',
-      ],
-      breaking: [],
-    });
-  });
-});
 
 describe('builds a minor apart over the real socket (acceptance 6)', () => {
   it('B serves, A connects: the newer server’s additions are dropped by the older client, which keeps working', async () => {

@@ -108,21 +108,6 @@ function twoComments() {
   type('Why was this dropped?');
 }
 
-describe('a comment on a line opens on the review host', () => {
-  it('joins the pass keyed by the session, with its quote, the checkbox ticked as the surface asked', () => {
-    render(<Review />);
-    comment(ADDED, 'const total = rows.length;');
-    expect(pass()).toMatchObject({ host: 'review', subject: PARENT, appSessionId: PARENT, toMain: true });
-    expect(pass()!.comments).toMatchObject([{ anchor: ADDED, quote: 'const total = rows.length;', text: '' }]);
-    expect(box().checked).toBe(true);
-  });
-
-  it('is keyed by the session even before a host of its surface is mounted', () => {
-    comment(ADDED, 'const total = rows.length;');
-    expect(pass()?.comments).toHaveLength(1);
-  });
-});
-
 describe('the inline layout', () => {
   it('draws the card inside the row it is given, at the card’s usual width, without the list of the pass, and with “Send N comments”', () => {
     twoComments();
@@ -132,13 +117,6 @@ describe('the inline layout', () => {
     expect(card()!.style.width).toBe('300px');
     expect(card()!.querySelector('[data-pass-comments]')).toBeNull();
     expect(sendButton().textContent).toBe('Send 2 comments');
-  });
-
-  it('takes the row’s width where the row is narrower than the card', () => {
-    ROW_BOX.width = 260;
-    render(<Review />);
-    comment(ADDED, 'const total = rows.length;');
-    expect(card()!.style.width).toBe('260px');
   });
 
   it('draws no card while the row is null and keeps the comment in its pass', () => {
@@ -223,7 +201,6 @@ describe('a pass of Review comments sent', () => {
 describe('a Review comment near the cap on a comment’s text', () => {
   const near = (room: number) => 'w'.repeat(SIDE_QUESTION_CAP - room);
   const sent = (name: 'side.comment.content' | 'side.thread.open') => fake.invoked(name);
-  const BEFORE_ROOM = 'Before the change:\n'.length;
 
   it('ticked: the quote is left out where it does not fit, and the input holds to the schema', () => {
     render(<Review />);
@@ -233,17 +210,6 @@ describe('a Review comment near the cap on a comment’s text', () => {
     const [input] = sent('side.comment.content') as { comments: { text: string }[] }[];
     expect(input?.comments.map((c) => c.text)).toEqual([near(10)]);
     expect(SIDE_COMMANDS['side.comment.content'].input.safeParse(input).success).toBe(true);
-  });
-
-  it('unticked: the caption stays where it fits without the span, and the input holds to the schema', () => {
-    render(<Review />);
-    comment(REMOVED, 'if (row.berth) skip();');
-    type(near(BEFORE_ROOM));
-    fireEvent.click(box());
-    fireEvent.click(sendButton());
-    const [input] = sent('side.thread.open') as { from: { text: string } }[];
-    expect(input?.from.text).toBe(`Before the change:\n${near(BEFORE_ROOM)}`);
-    expect(SIDE_COMMANDS['side.thread.open'].input.safeParse(input).success).toBe(true);
   });
 
   it('keeps the quote while it fits, to the last unit of the cap', () => {

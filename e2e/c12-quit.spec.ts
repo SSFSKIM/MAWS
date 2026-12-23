@@ -8,8 +8,8 @@
 //     probe bound; the terminal's command and the session's background work run on, a second client of machine.sock
 //     lists the session, and the reopened app shows the session's events with no gap and its background work still
 //     running. P5 O15 M1 (docs/doperpowers/plans/2026-11-10-p5-o15-recomposition.md): the embedded shape's question
-//     (cancel keeps the app, quit when idle waits for both) is gone with that shape;
-//   - a quit with nothing busy asks nothing and exits within the probe bound.
+//     (cancel keeps the app, quit when idle waits for both) is gone with that shape. A quit with nothing busy is
+//     quit-guard.test.ts's.
 // Run by `pnpm e2e:c12` (MAWS_C12_E2E=1), part of `pnpm verify`.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -157,33 +157,5 @@ test('a quit with a replayed session’s background work and a busy terminal ask
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }
-});
-
-// eslint-disable-next-line no-empty-pattern -- Playwright requires the fixtures argument to be destructured
-test('a quit with nothing busy asks nothing and exits within the probe bound', async ({}, testInfo) => {
-  const maws = await launchMaws({ env: { MAWS_HARNESS: '0' } });
-  const lines = stderrOf(maws.app);
-  try {
-    const { app, page } = maws;
-    await expect(page.locator('[data-region="main"]')).toBeVisible();
-    // E11 (tracker row E10 "14 will-quit listeners"; scale review E scalpel-1#1): main's will-quit steps run behind one
-    // listener (src/main/lifecycle/shutdown.ts). Counted in main: a warning on stderr cannot be caught, since every
-    // registration runs inside whenReady, before `_electron.launch` resolves and any listener on stderr attaches.
-    expect(await app.evaluate(({ app: electron }) => electron.listenerCount('will-quit')), 'one will-quit listener').toBe(1);
-    const started = Date.now();
-    const gone = exited(app);
-    await quit(app);
-    const exitAt = await exitWithin(gone, 20_000, lines);
-    const report = lines().find((l) => l.startsWith('quit-report:'));
-    expect(report).toMatch(/^quit-report: \d+ ms · nothing busy$/);
-    const reportMs = Number(/(\d+) ms/.exec(report!)![1]);
-    expect(reportMs).toBeLessThan(PROBE_BOUND_MS);
-    expect(lines().filter((l) => l.startsWith('quit-guard:')), 'no question').toEqual([]);
-    testInfo.annotations.push({ type: 'quit latency', description: `report ${reportMs} ms; quit to exit ${exitAt - started} ms` });
-    console.log(`[c12-quit] report ${reportMs} ms; quit to exit ${exitAt - started} ms`);
-    expect(exitAt - started).toBeLessThan(PROBE_BOUND_MS + 8_000); // the report, then the existing quit path (the hosts stop)
-  } finally {
-    await maws.cleanup();
   }
 });

@@ -1,7 +1,7 @@
 // P4-B5: the owner's pasted Notion page or Drive folder, read into the id a delivery request carries (./destination.ts):
 // links of the service's own hosts and bare ids, nothing else.
 import { describe, expect, it } from 'vitest';
-import { destinationIdOf, driveFolderId, notionPageId } from './destination';
+import { driveFolderId, notionPageId } from './destination';
 
 const ID = '0123456789abcdef0123456789abcdef';
 
@@ -29,11 +29,5 @@ describe('a delivery’s destination', () => {
     expect(driveFolderId('https://docs.google.com/drive/folders/1AbCdEfGhIjKlMnOp')).toBeNull();
     expect(driveFolderId('short')).toBeNull();
     expect(driveFolderId('../../etc')).toBeNull();
-  });
-
-  it('reads by target', () => {
-    expect(destinationIdOf('notion', ID)).toBe(ID);
-    expect(destinationIdOf('drive', ID)).toBe(ID);
-    expect(destinationIdOf('drive', 'https://www.notion.so/x')).toBeNull();
   });
 });

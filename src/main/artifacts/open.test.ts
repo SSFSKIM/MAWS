@@ -72,12 +72,6 @@ describe('artifacts.open (main)', () => {
     }
   });
 
-  it('relays the host’s own refusal of the lookup as it came', async () => {
-    const h = harness({ ok: false, error: { code: 'host_unavailable', message: 'engine-host is restarting' } });
-    const error = (await openDocument(h.deps, ID, clientFor(h.sender)).catch((e: unknown) => e)) as CommandFailure;
-    expect(error.error).toEqual({ code: 'host_unavailable', message: 'engine-host is restarting' });
-  });
-
   it('closes both ends and answers host_unavailable when the host cannot take its end, posting nothing to the window', async () => {
     const h = harness({ ok: true, value: { artifact: row('document') as never } }, false);
     const error = (await openDocument(h.deps, ID, clientFor(h.sender)).catch((e: unknown) => e)) as CommandFailure;

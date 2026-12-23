@@ -1,4 +1,4 @@
-// The derived child fixture's tail, as its generator (`panel-child-fixture.ts`) measured it: `first`, the seq of the
+// The derived child fixture's tail (`events/panel-child`), measured as the fixture was made: `first`, the seq of the
 // tail's first event (the `releaseTo` the e2e passes; C6's `seek` releases strictly below it); `batches`, three release
 // counts covering the tail in order, the third running through the Bash call and its permission request; `rows`, the
 // child's top-level row count after each batch. Recorded here, with no imports, so the e2e reads the numbers directly.

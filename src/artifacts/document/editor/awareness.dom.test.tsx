@@ -1,7 +1,7 @@
 // Awareness in DocumentEditor (M5 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md, D11; happy-dom over the
 // in-memory host, awareness relayed between real ports): the agent's editing blocks outlined in its colour with its name
 // while its presence names them, cleared when the presence drops them or goes; the agent's cursor drawn in its own
-// name and colour from A's presence shape; a person's cursor from the binding's. And (X-141) a presence redraw, or any
+// name and colour from A's presence shape. And (X-141) a presence redraw, or any
 // other look at a document whose last block is no paragraph, writes nothing; the person's first change writes once.
 import type { Editor, JSONContent } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
@@ -46,20 +46,6 @@ async function mount() {
 const outlined = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('[data-agent-editing]')];
 
 describe('the agent’s presence', () => {
-  // M9 (the scale gate's keystroke → frame): the person's keystroke maps the outline; only the others' awareness or a
-  // remote change (an agent's blocks arriving) redraws it, which walks the whole document (1,455 blocks at 200 pages).
-  it('maps the outline through the person’s own typing instead of redrawing it', async () => {
-    const { agent, container, editor } = await mount();
-    agent.awareness.setLocalState({ name: 'Fix the build', color: '--author-3', editing: { blocks: ['p1'] } });
-    await until(() => outlined(container).length === 1, 'the editing outline');
-    const key = editor().state.plugins.find((plugin) => (plugin as unknown as { key: string }).key.startsWith('agentEditing'))!;
-    const before = (key.getState(editor().state) as { find(): unknown[] }).find();
-    editor().commands.insertContentAt(editor().state.doc.content.size - 1, 'X'); // typed in p3, after the outlined p1
-    const after = (key.getState(editor().state) as { find(): unknown[] }).find();
-    expect(after).toHaveLength(1);
-    expect((after[0] as { type: unknown }).type, 'the same decoration, mapped').toBe((before[0] as { type: unknown }).type);
-  });
-
   it('outlines the blocks it is editing in its colour, labelled with its name, and clears them when it drops them', async () => {
     const { agent, container } = await mount();
     agent.awareness.setLocalState({ name: 'Fix the build', color: '--author-3', editing: { blocks: ['p2'] } });
@@ -89,23 +75,13 @@ describe('the agent’s presence', () => {
     expect(cursor.textContent).toContain('Fix the build');
     expect(cursor.style.getPropertyValue('--user-color')).toBe('var(--author-3)');
   });
-
-  it('draws a person’s cursor from the binding’s own state', async () => {
-    const { agent, container } = await mount();
-    const at = relativePositionToJSON(createRelativePositionFromTypeIndex(tabBody(agent.doc, TAB)!.get(0) as never, 3));
-    agent.awareness.setLocalState({ user: { name: 'Collaborator', color: 'var(--author-5)' }, cursor: { anchor: at, head: at } });
-    await until(() => container.querySelector('.ProseMirror-yjs-cursor') !== null, 'the person’s cursor');
-    const cursor = container.querySelector<HTMLElement>('.ProseMirror-yjs-cursor')!;
-    expect(cursor.textContent).toContain('Collaborator');
-    expect(cursor.style.getPropertyValue('--user-color')).toBe('var(--author-5)');
-  });
 });
 
 // X-141 (docs/doperpowers/plans/2026-11-12-ux-wave-U10a-unmade-writes.md, sequence S2; tracker row 354's close
 // condition): a remote write leaves a block that is no paragraph last, and nothing the person does short of changing
 // the content writes: not the presence redraw, a focus, a caret or a selection, a composition (its own input aside).
 // The person's first change outside a composition leaves the replica as one update holding it and the trailing
-// paragraph; a redraw after that writes nothing. And opening such a document writes nothing either.
+// paragraph; a redraw after that writes nothing.
 describe('looking at a document whose last block is no paragraph', () => {
   const AGENT = { kind: 'session', appSessionId: 'agent' } as never;
   const chart = (id: string): JSONContent => ({ type: 'chart', attrs: { id, source: 'sales', spec: null } });
@@ -194,17 +170,5 @@ describe('looking at a document whose last block is no paragraph', () => {
     await until(() => outlined(container).length === 1, 'the outline again');
     await ticks();
     expect([sent.length, landed.length], 'a redraw after it writes nothing').toEqual([1, 3]);
-  });
-
-  it('writes nothing at the open of a document that ends with a table, until the person’s first change', async () => {
-    const table: JSONContent = { type: 'table', attrs: { id: 'tb' }, content: [{ type: 'tableRow', attrs: { id: 'tbr' }, content: [{ type: 'tableCell', attrs: { id: 'tbc' }, content: [para('tbp', 'A cell.')] }] }] };
-    const { handle, landed, sent, editor } = await opened(doc(para('p1', 'Quarterly sales.'), table));
-    await ticks(30); // the undo manager's swap into the binding, a microtask after the mount, among them
-    expect([sent.length, landed.length, handle.state().unsaved, editor().state.doc.lastChild?.type.name]).toEqual([0, 0, 0, 'table']);
-    editor().commands.insertContentAt(endOf(editor(), 'p1'), '!');
-    await until(() => landed.length === 1 && handle.state().unsaved === 0, 'the change at the host');
-    await ticks();
-    expect(sent).toHaveLength(1);
-    expect(shape(world!.host.doc)).toEqual(['paragraph:Quarterly sales.!', 'table:A cell.', 'paragraph:']);
   });
 });

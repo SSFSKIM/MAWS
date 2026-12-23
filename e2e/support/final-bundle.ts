@@ -16,8 +16,7 @@
 //     sha when the shallow checkout lacks it) has the wrapper's tree;
 //   - the current out/ is the cache's out/ of the variant, by the digest the cache stored and file by file.
 // `commit` is that parent (the source HEAD the architect's worktree must hold), `buildCommit` the wrapper. Whether the
-// whole invocation passed is the reporter's to decide (./final-bundle-reporter.ts, ./final-invocation.ts); this module
-// is free of Playwright so test/support/final-bundle.test.ts runs it under vitest over scratch repositories and files.
+// whole invocation passed is the reporter's to decide (./final-bundle-reporter.ts, ./final-invocation.ts).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';

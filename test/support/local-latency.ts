@@ -37,27 +37,8 @@ export const LOCAL_LATENCY_BASELINE: LocalLatencyBaseline | null = {
 // fewer than 95% of the kept markers as samples is invalid, as is a renderer clock more than 1 ms off the runner's.
 export const BENCH = { turns: 3, warmupTurns: 1, markersPerTurn: 300, roundTrips: 220, roundTripWarmup: 20, sampleFloor: 0.95, clockToleranceMs: 1 } as const;
 
-// What is wrong with a recorded baseline, each one line; empty when it is well formed, and for none recorded yet. It
-// is three distinct valid runs at a commit, each metric's n a valid run's, ranked, with non-negative spreads.
-export function baselineProblems(baseline: LocalLatencyBaseline | null): string[] {
-  if (baseline === null) return [];
-  const problems: string[] = [];
-  if (!/^[0-9a-f]{7,40}$/.test(baseline.commit)) problems.push(`commit ${baseline.commit} is not a sha`);
-  if (baseline.appTree !== 'c3507722d') problems.push(`appTree ${String(baseline.appTree)} is not c3507722d`);
-  if (baseline.runs.length !== 3 || new Set(baseline.runs).size !== 3) problems.push(`runs [${baseline.runs.join(', ')}] are not three distinct run ids`);
-  const floor = Math.ceil(BENCH.markersPerTurn * (BENCH.turns - BENCH.warmupTurns) * BENCH.sampleFloor);
-  const trips = BENCH.roundTrips - BENCH.roundTripWarmup;
-  for (const [label, metric, n] of [['delta-to-frame', baseline.deltaToFrame, null], ['round trip', baseline.roundTrip, trips]] as const) {
-    if (n === null ? metric.n < floor : metric.n !== n) problems.push(`${label} n ${metric.n} ${n === null ? `is under the floor of ${floor}` : `is not ${n}`}`);
-    if (metric.p50 < 0) problems.push(`${label} p50 ${metric.p50} is negative`);
-    if (metric.p95 < metric.p50) problems.push(`${label} p95 ${metric.p95} is under its p50 ${metric.p50}`);
-    for (const spread of ['spreadP50', 'spreadP95'] as const) if (metric[spread] < 0) problems.push(`${label} ${spread} ${metric[spread]} is negative`);
-  }
-  return problems;
-}
-
 // The p-th percentile by nearest rank over ascending samples: the ⌈p/100 · n⌉-th smallest.
-export function nearestRank(sorted: readonly number[], p: number): number {
+function nearestRank(sorted: readonly number[], p: number): number {
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)]!;
 }
 
@@ -96,10 +77,8 @@ export function clockCheck(brackets: readonly ClockBracket[]): ClockCheck {
 
 const ms = (value: number) => Number(value.toFixed(1));
 
-// Why a run is invalid, each reason one line; empty when it is valid. `samples` are the kept markers' delays. P5 O7 M7:
-// `signed`, a live remote case's raw delays across two clocks, negative while the clocks' offset is not yet applied, so
-// their sign is judged after it (test/support/remote-latency.ts's liveJudgement), not here.
-export function invalidReasons(run: { samples: readonly number[]; expected: number; missing: readonly { turn: number; markers: readonly string[] }[]; clock: ClockCheck }, options: { signed?: boolean } = {}): string[] {
+// Why a run is invalid, each reason one line; empty when it is valid. `samples` are the kept markers' delays.
+export function invalidReasons(run: { samples: readonly number[]; expected: number; missing: readonly { turn: number; markers: readonly string[] }[]; clock: ClockCheck }): string[] {
   const reasons: string[] = [];
   const floor = Math.ceil(run.expected * BENCH.sampleFloor);
   if (run.samples.length < floor) reasons.push(`${run.samples.length} samples of ${run.expected}, under the floor of ${floor} (${BENCH.sampleFloor * 100}%)`);
@@ -108,7 +87,7 @@ export function invalidReasons(run: { samples: readonly number[]; expected: numb
     const [low, high] = run.clock.offsetRangeMs.map(ms);
     reasons.push(`the renderer's clock is not shown within ±${BENCH.clockToleranceMs} ms of the runner's: its offset lies in [${low}, ${high}] ms (tightest bracket ${ms(run.clock.widthMs)} ms)`);
   }
-  const negative = options.signed === true ? 0 : run.samples.filter((sample) => sample < 0).length;
+  const negative = run.samples.filter((sample) => sample < 0).length;
   if (negative > 0) reasons.push(`${negative} negative sample${negative === 1 ? '' : 's'}`);
   return reasons;
 }

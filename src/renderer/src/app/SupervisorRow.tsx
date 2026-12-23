@@ -21,7 +21,7 @@ const dotOf = (status: HostStatus | null): string => {
   return 'bg-warning';
 };
 
-export function describeSupervisor(status: HostStatus | null): string {
+function describeSupervisor(status: HostStatus | null): string {
   if (!status) return ROW.unknown;
   const parts: string[] = [ROW.label, ROW.mode(status.transport)];
   const s = status.supervisor;

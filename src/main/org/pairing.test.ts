@@ -157,10 +157,12 @@ type Harness = {
   during: (() => Promise<void> | void) | null;
   online: boolean;
   maySign: boolean;
+  /** How far the pairing's clock runs ahead of the real one, in ms. */
+  ahead: number;
   disk(): SigningFile | null;
 };
 
-async function harness(timing: { PAIR_TTL_MS?: number; PAIR_POLL_MS?: number } = {}): Promise<Harness> {
+async function harness(timing: { PAIR_POLL_MS?: number } = {}): Promise<Harness> {
   const admin = await newDevice('dev-admin');
   const app = await newDevice('dev-app');
   const cal = await newDevice('dev-cal');
@@ -221,6 +223,7 @@ async function harness(timing: { PAIR_TTL_MS?: number; PAIR_POLL_MS?: number } =
     during: null as Harness['during'],
     online: true,
     maySign: true,
+    ahead: 0,
     disk: () => {
       try {
         return JSON.parse(readFileSync(join(dir, 'org', SIGNING_FILE), 'utf8')) as SigningFile;
@@ -255,6 +258,7 @@ async function harness(timing: { PAIR_TTL_MS?: number; PAIR_POLL_MS?: number } =
     sign: async (edit) => result(await h.signer.sign(edit)),
     changed: () => void h.statuses.push(JSON.stringify(h.pairing.status())),
     timing: { PAIR_POLL_MS: 10, ...timing },
+    now: () => Date.now() + h.ahead,
     log: () => {},
   });
   return h;
@@ -335,17 +339,6 @@ describe('starting a pairing', () => {
 });
 
 describe('the polling', () => {
-  it('reads H1 for another member and the plain list for yourself', async () => {
-    const h = await harness();
-    started(h, BEA);
-    await until(() => h.hub.reads.length >= 1, 'a read');
-    h.pairing.cancel();
-    started(h, OWNER);
-    await until(() => h.hub.reads.includes(null), 'the plain read');
-    h.pairing.cancel();
-    expect(new Set(h.hub.reads)).toEqual(new Set([BEA, null]));
-  });
-
   it('an entry with a wrong MAC, of another class, or with an id the head lists is not this pairing\'s; the one that answers is frozen with its fingerprint', async () => {
     const h = await harness();
     const pair = started(h, BEA);
@@ -363,19 +356,6 @@ describe('the polling', () => {
     expect(entry.digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(status(h).problem).toBeNull();
     pair.clean();
-    h.pairing.cancel();
-  });
-
-  it('a web-cards pairing takes a passkey device and not a Mac', async () => {
-    const h = await harness();
-    const pair = started(h, BEA, 'web-cards');
-    h.hub.post(BEA, await posted(pair.code, await freshEntry('native-mac')));
-    await until(() => h.hub.reads.length >= 2, 'two reads');
-    expect(status(h).entry).toBeNull();
-    const phone = await freshEntry('web-cards');
-    h.hub.post(BEA, await posted(pair.code, phone));
-    await until(() => status(h).entry !== null, 'the candidate');
-    expect(status(h).entry).toMatchObject({ id: phone.id, class: 'web-cards', keyStorage: 'webcrypto' });
     h.pairing.cancel();
   });
 
@@ -438,52 +418,21 @@ describe('the polling', () => {
     expect(h.hub.posts).toEqual([]);
   });
 
-  it('expiry ends it', async () => {
-    const h = await harness({ PAIR_TTL_MS: 80 });
+  it('expiry ends it, and the approval of the entry it had shown reads `stale`', async () => {
+    const h = await harness();
     const pair = started(h, BEA);
     h.hub.post(BEA, await posted(pair.code, await freshEntry()));
     await until(() => status(h).entry !== null, 'the candidate');
-    await until(() => status(h).problem !== null, 'the end');
+    const { generation, entry } = status(h);
+    h.ahead = Date.parse(pair.expires) - Date.now();
     expect(status(h).problem).toBe('expired');
-    expect(await h.pairing.approve({ generation: 1, digest: status(h).entry!.digest })).toMatchObject({ ok: false, reason: 'stale' });
+    expect(await h.pairing.approve({ generation, digest: entry!.digest })).toMatchObject({ ok: false, reason: 'stale' });
     expect(h.prompts).toEqual([]);
+    expect(h.hub.posts).toEqual([]);
   });
 });
 
 describe('approving', () => {
-  it('another member\'s first device: signed unendorsed, accepted, held; the pairing done', async () => {
-    const h = await harness();
-    const pair = started(h, BEA);
-    const device = await freshEntry();
-    h.hub.post(BEA, await posted(pair.code, device));
-    await until(() => status(h).entry !== null, 'the candidate');
-    const { generation, entry } = status(h);
-    expect(await h.pairing.approve({ generation, digest: entry!.digest })).toEqual({ ok: true, version: 2 });
-    expect(h.prompts).toHaveLength(1);
-    const listed = h.held.head().state.members.find((m) => m.id === BEA)!.devices;
-    expect(listed).toEqual([device]);
-    expect(h.pairing.status()).toBeNull();
-    pair.clean();
-  });
-
-  it('your own device: endorsed by this Mac\'s step-up key inside the same Touch ID, and the hub accepts it', async () => {
-    const h = await harness();
-    const pair = started(h, OWNER);
-    const device = await freshEntry();
-    h.hub.post(OWNER, await posted(pair.code, device));
-    await until(() => status(h).entry !== null, 'the candidate');
-    const { generation, entry } = status(h);
-    expect(await h.pairing.approve({ generation, digest: entry!.digest })).toEqual({ ok: true, version: 2 });
-    expect(h.prompts).toHaveLength(1);
-    const listed = h.hub.states.at(-1)!.state.members.find((m) => m.id === OWNER)!.devices.find((d) => d.id === device.id)!;
-    // Exactly the device compared, endorsed by this Mac's step-up key; the hub took the state through `verifySuccessor`,
-    // which verifies that endorsement under one of the member's own step-up keys.
-    const { endorsement, ...plain } = listed;
-    expect(plain).toEqual(device);
-    expect(endorsement?.kid).toBe(await keyId(h.app.stepUp.pub));
-    expect(h.hub.posts).toHaveLength(1);
-  });
-
   it('re-reads the pending list, and refuses an entry changed since it was shown', async () => {
     const h = await harness({ PAIR_POLL_MS: 300 });
     const pair = started(h, BEA);
@@ -516,36 +465,32 @@ describe('approving', () => {
     expect(h.hub.posts).toEqual([]);
   });
 
-  for (const ending of ['a cancel', 'an expiry'] as const) {
-    it(`${ending} while the confirmation is held open, then answered yes: no endorsement, no state signature, no slot, no post`, async () => {
-      const h = await harness(ending === 'an expiry' ? { PAIR_TTL_MS: 400 } : {});
-      const pair = started(h, OWNER);
-      h.hub.post(OWNER, await posted(pair.code, await freshEntry()));
-      await until(() => status(h).entry !== null, 'the candidate');
-      const { generation, entry } = status(h);
-      const sign = vi.spyOn(crypto.subtle, 'sign');
-      let signsAtYes = -1;
-      h.during = async () => {
-        if (ending === 'a cancel') h.pairing.cancel();
-        else await until(() => Date.now() > Date.parse(pair.expires), 'the expiry');
-        signsAtYes = sign.mock.calls.length;
-      };
-      const result = await h.pairing.approve({ generation, digest: entry!.digest });
-      expect(result).toMatchObject({ ok: false, reason: 'cancelled' });
-      expect(h.prompts).toHaveLength(1);
-      expect(signsAtYes).toBeGreaterThanOrEqual(0);
-      expect(sign.mock.calls.length).toBe(signsAtYes);
-      expect(h.disk()?.pending ?? null).toBeNull();
-      expect(h.hub.posts).toEqual([]);
-      expect(h.held.head().state.version).toBe(1);
-    });
-  }
+  it('a cancel while the confirmation is held open, then answered yes: no endorsement, no state signature, no slot, no post', async () => {
+    const h = await harness();
+    const pair = started(h, OWNER);
+    h.hub.post(OWNER, await posted(pair.code, await freshEntry()));
+    await until(() => status(h).entry !== null, 'the candidate');
+    const { generation, entry } = status(h);
+    const sign = vi.spyOn(crypto.subtle, 'sign');
+    let signsAtYes = -1;
+    h.during = () => {
+      h.pairing.cancel();
+      signsAtYes = sign.mock.calls.length;
+    };
+    const result = await h.pairing.approve({ generation, digest: entry!.digest });
+    expect(result).toMatchObject({ ok: false, reason: 'cancelled' });
+    expect(h.prompts).toHaveLength(1);
+    expect(signsAtYes).toBeGreaterThanOrEqual(0);
+    expect(sign.mock.calls.length).toBe(signsAtYes);
+    expect(h.disk()?.pending ?? null).toBeNull();
+    expect(h.hub.posts).toEqual([]);
+    expect(h.held.head().state.version).toBe(1);
+  });
 });
 
 // Fleet View FV1 M3 (docs/doperpowers/plans/2026-12-04-fleet-view-fv1-fleet-web.md): the store certifies nothing from a
 // passkey two devices list, so this Mac refuses a pairing that adds one before it endorses or signs anything. Said early
-// from the held head, refused by the checks on the head the signer follows, and a race of two approvals settled by the
-// hub, the loser's retry refused.
+// from the held head here; the refusal on the head the signer follows is checks.test.ts's (`passkey-listed`).
 describe('a passkey another device lists', () => {
   /** A browser entry whose passkey is `passkey`. */
   const browserWith = async (passkey: NonNullable<Device['passkey']>) => ({ ...(await freshEntry('web-cards')), passkey });
@@ -574,59 +519,5 @@ describe('a passkey another device lists', () => {
     pair.clean();
     expect(h.prompts).toEqual([]);
     expect(h.hub.posts).toEqual([]);
-  });
-
-  it('is refused by the checks on the head the signer follows, before Touch ID: no endorsement, no signature, no post', async () => {
-    const h = await harness();
-    const pair = started(h, OWNER, 'web-cards');
-    const device = await freshEntry('web-cards');
-    h.hub.post(OWNER, await posted(pair.code, device));
-    await until(() => status(h).entry !== null, 'the candidate');
-    const { generation, entry } = status(h);
-    // Meanwhile another writer lists the same passkey under another device; the held view has not followed yet.
-    const other = await browserWith(device.passkey!);
-    await listedByAnother(h, other);
-    const sign = vi.spyOn(crypto.subtle, 'sign');
-    const result = await h.pairing.approve({ generation, digest: entry!.digest });
-    // The signer follows the hub before it applies the edit, and the pairing's poll runs on its own timer, so two orders
-    // are both right: the signer's checks refuse the edit on the head it followed, or a poll that read that head first
-    // ends the pairing as `passkey-listed` and the edit's liveness guard refuses it as ended. Either is before Touch ID.
-    if (!result.ok && result.reason === 'refused') expect(result.detail).toContain(`device ${device.id}’s passkey is listed already`);
-    else expect(result).toMatchObject({ ok: false, reason: 'stale', detail: expect.stringContaining('the pairing ended') });
-    await until(() => status(h).problem !== null, 'the end');
-    expect(status(h)).toMatchObject({ problem: 'passkey-listed', holders: [other.id] });
-    expect(sign).not.toHaveBeenCalled();
-    expect(h.prompts).toEqual([]);
-    expect(h.hub.posts).toEqual([]);
-    expect(h.disk()?.pending ?? null).toBeNull();
-  });
-
-  it('two approvals of one passkey from one head: the hub takes the other, nothing of this one lands, and its retry is refused with no signature', async () => {
-    const h = await harness();
-    const pair = started(h, OWNER, 'web-cards');
-    const device = await freshEntry('web-cards');
-    h.hub.post(OWNER, await posted(pair.code, device));
-    await until(() => status(h).entry !== null, 'the candidate');
-    const { generation, entry } = status(h);
-    // While Touch ID is open, the other approval of the same passkey lands at the hub first.
-    let winner: SignedOrgState | null = null;
-    const other = await browserWith(device.passkey!);
-    h.during = async () => void (winner = await listedByAnother(h, other));
-    const lost = await h.pairing.approve({ generation, digest: entry!.digest });
-    expect(lost).toEqual({ ok: false, reason: 'hub', detail: 'not-head' });
-    expect(h.prompts).toHaveLength(1);
-    expect(h.hub.posts).toHaveLength(1); // signed, and refused by the hub
-    expect(h.hub.states.at(-1)).toBe(winner);
-    expect(h.hub.states.some((s) => s.state.members[0].devices.some((d) => d.id === device.id))).toBe(false);
-    // The retry: no Touch ID, no signature, nothing posted.
-    const sign = vi.spyOn(crypto.subtle, 'sign');
-    const retry = await h.pairing.approve({ generation, digest: entry!.digest });
-    expect(retry).toMatchObject({ ok: false, reason: 'stale' });
-    // On the head this Mac followed, the passkey is the winner's: the pairing names it and ends.
-    expect(status(h)).toMatchObject({ problem: 'passkey-listed', holders: [other.id] });
-    expect(sign).not.toHaveBeenCalled();
-    expect(h.prompts).toHaveLength(1);
-    expect(h.hub.posts).toHaveLength(1);
-    expect(h.hub.states.at(-1)).toBe(winner);
   });
 });

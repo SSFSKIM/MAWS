@@ -20,8 +20,7 @@
 // (readFileSync, readdir, import.meta.glob, query imports, in test files and test support); outside the trees the
 // suites also read spikes/protocol-probe/fixtures, spikes/browser-probe, e2e/fixtures, e2e/support,
 // apps/desk-hub/{deploy,fake-machine,local}, apps/desk-hub/wrangler.jsonc and apps/desk-web/public, which the
-// outside-the-trees rule already sends to the full suite, and docs/doperpowers/evidence/p1-e8, listed here since the
-// rest of docs/ is not (UNREAD).
+// outside-the-trees rule already sends to the full suite.
 export const READ_AS_DATA = [
   'test/fixtures/', // readFileSync, the harness's import.meta.glob, the document suites' `?raw` imports
   'test/snapshots/', // the transcript model's snapshots
@@ -29,14 +28,11 @@ export const READ_AS_DATA = [
   'src/artifacts/types/design_system/defaults/', // import.meta.glob `?raw`, `?inline` and `?asset`; r3-labelled-set's tokens
   'src/artifacts/slides/fixtures/claude/', // corpus.ts's import.meta.glob `?raw`
   'src/renderer/src/terminal/__fixtures__/', // scroll-up's recorded terminal bytes
-  'docs/doperpowers/evidence/p1-e8/', // src/shared/plugins/cli.test.ts reads g0-cli-probe.txt
 ];
 
 // What no suite reads: a change there contributes no path, so a change of docs alone runs no suite. Read for it: the
 // suites, their support, the scripts they spawn and the configs (fs reads, globs, query imports, path joins naming
-// docs/), 2026-10-21. The one read under docs/ is cli.test.ts's of docs/doperpowers/evidence/p1-e8, a READ_AS_DATA
-// directory, which runs the full suite; test/artifacts/r3-labelled-set.test.ts writes evidence/p4-b4 and reads none of
-// it, and elsewhere docs/ appears in suites only as strings (sample paths, provenance). A suite that starts reading
+// docs/), 2026-12-23: docs/ appears in suites only as strings (sample paths, provenance). A suite that starts reading
 // under docs/ makes its directory a READ_AS_DATA entry.
 export const UNREAD = ['docs/'];
 
@@ -48,13 +44,9 @@ export const UNREAD = ['docs/'];
 export const SOURCE_READERS = [
   // X7: every .ts, .tsx and .css under src/renderer, for a literal colour.
   { trees: ['src/renderer/'], suites: ['test/support/tokens-guard.test.ts'] },
-  // P3-F: the suites the compiled projects take, read from src/renderer and src/main/artifacts by name and imports.
-  { trees: ['src/renderer/', 'src/main/artifacts/'], suites: ['test/support/compiled-suites.test.ts'] },
   // C4: the filesystem service's sources and the project modules they import (relative, @shared, @artifacts), for a
   // Node API that writes or spawns outside the allowed index store (the stored index, SB-11).
   { trees: ['src/engine-host/', 'src/shared/', 'src/artifacts/'], suites: ['test/support/read-only-guard.test.ts'] },
-  // The one-schema rule linted over every src/ file that builds a ProseMirror schema.
-  { trees: ['src/'], suites: ['test/artifacts/one-schema.test.ts'] },
   // out/main and out/preload, which the unit job builds from src/ (`pnpm build:main-preload`) before its tests.
   { trees: ['src/'], suites: ['src/engine-host/bundle-guard.test.ts', 'src/preload/bundle.test.ts'] },
   // The preload's import graph walked through fs from its index.ts, @shared included.
@@ -63,14 +55,13 @@ export const SOURCE_READERS = [
   {
     trees: [
       'src/artifacts/slides/editor/present/Presentation.tsx',
-      'src/renderer/src/tools/presentation/DeckBody.tsx',
       'src/artifacts/slides/editor/Filmstrip.tsx',
       'src/artifacts/design/editor/BoardList.tsx',
     ],
     suites: ['test/react-compiler.test.ts'],
   },
   // A writer fixture bundled by esbuild and forked, with the store's modules it imports.
-  { trees: ['src/engine-host/', 'src/artifacts/', 'src/shared/'], suites: ['src/engine-host/documents/sigkill.test.ts', 'src/engine-host/documents/retention-crash.test.ts'] },
+  { trees: ['src/engine-host/', 'src/artifacts/', 'src/shared/'], suites: ['src/engine-host/documents/sigkill.test.ts'] },
   // The hub's Worker reaches its suites as a bundle: the global setup's (loaded into Miniflare through local.ts and
   // hub.ts, so every suite that imports either), and local/run.ts's, which the endpoint suites' local hub spawns.
   {

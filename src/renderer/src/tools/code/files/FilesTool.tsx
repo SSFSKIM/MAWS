@@ -962,10 +962,10 @@ function ChangedHeading({ count, folded, fold }: { count: number; folded: boolea
 }
 
 // What a Changed row leaves of its width for the folder, besides its name, mirroring the classes it is drawn with (the
-// architect's ruling 2, Decision Log 14; a case reads them off a drawn row): the list row's `pr-1` (4), the button's
-// `pr-2` (8), one level's indent (`indent(1)`, 20), the button's `gap-1.5` twice (6 after the name, 6 before the slot),
-// and the slot's `w-4` (16). A change of any of these classes changes this number.
-export const CHANGED_ROW_FIXED = 4 + 8 + 20 + 6 + 6 + 16;
+// architect's ruling 2, Decision Log 14): the list row's `pr-1` (4), the button's `pr-2` (8), one level's indent
+// (`indent(1)`, 20), the button's `gap-1.5` twice (6 after the name, 6 before the slot), and the slot's `w-4` (16). A
+// change of any of these classes changes this number.
+const CHANGED_ROW_FIXED = 4 + 8 + 20 + 6 + 6 + 16;
 
 // UX wave U6b-3a (decisions 6 and 8): a Changed row, one level in: its name, then its folder in the muted colour, cut at
 // its start where it does not fit and gone below two characters of room, then its letter.

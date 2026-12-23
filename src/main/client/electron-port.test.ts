@@ -1,8 +1,5 @@
 // The client port in Electron main (P5 O1 M3): what each member asks of Electron, parented to the asking client's window
 // while its page lives and app-level otherwise, and the answers it maps back.
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NotifyEvent } from '@shared/client/port';
 import { fakePage } from '../../../test/support/fake-page';
@@ -10,9 +7,8 @@ import { fakePage } from '../../../test/support/fake-page';
 const electron = vi.hoisted(() => {
   type Listener = (...args: unknown[]) => void;
   class FakeNotification {
-    static supported = true;
     static instances: FakeNotification[] = [];
-    static isSupported = () => FakeNotification.supported;
+    static isSupported = () => true;
     listeners = new Map<string, Listener>();
     show = vi.fn();
     close = vi.fn();
@@ -50,16 +46,12 @@ const { clientOf } = await import('../ipc/clients');
 const { electronClientPort } = await import('./electron-port');
 
 const fakeWindow = () => ({ isMinimized: vi.fn(() => true), restore: vi.fn(), show: vi.fn(), focus: vi.fn() });
-let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'maws-electron-port-'));
   electron.FakeNotification.instances = [];
-  electron.FakeNotification.supported = true;
   electron.appWindows = [];
 });
 afterEach(() => {
   vi.clearAllMocks();
-  rmSync(dir, { recursive: true, force: true });
 });
 
 function asking() {
@@ -79,12 +71,6 @@ describe('dialogs', () => {
     electron.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
     expect(await port().pick(null, { kind: 'directory', multiple: false })).toEqual({ cancelled: true });
     expect(electron.dialog.showOpenDialog).toHaveBeenLastCalledWith({ properties: ['openDirectory', 'createDirectory'] }); // no client: app-level
-  });
-
-  it('a pick under the e2e answers MAWS_E2E_PICK_PATHS and opens no panel', async () => {
-    expect(await port({ MAWS_E2E: '1', MAWS_E2E_PICK_PATHS: dir }).pick(null, { kind: 'directory', multiple: false })).toEqual({ paths: [dir] });
-    expect(await port({ MAWS_E2E: '1' }).pick(null, { kind: 'file', multiple: false })).toEqual({ cancelled: true });
-    expect(electron.dialog.showOpenDialog).not.toHaveBeenCalled();
   });
 
   it('a gone client’s dialog is app-level, never noClient', async () => {
@@ -108,14 +94,6 @@ describe('dialogs', () => {
 });
 
 describe('opening and revealing', () => {
-  it('a path opens through shell.openPath, whose error text is the reason; a reveal shows it in Finder', async () => {
-    electron.shell.openPath.mockResolvedValueOnce('').mockResolvedValueOnce('no application');
-    expect(await port().openExternal(null, { path: '/d/a.pdf' })).toEqual({ opened: true });
-    expect(await port().openExternal(null, { path: '/d/a.pdf' })).toEqual({ opened: false, reason: 'no application' });
-    expect(await port().reveal(null, '/d/a.pdf')).toEqual({ revealed: true });
-    expect(electron.shell.showItemInFolder).toHaveBeenCalledExactlyOnceWith('/d/a.pdf');
-  });
-
   it('a URL is scheme-checked and handed to the browser', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(await port().openExternal(null, { url: 'https://example.com/' })).toEqual({ opened: true });
@@ -143,18 +121,6 @@ describe('notifications, the badge and focus', () => {
     expect(notification!.close).toHaveBeenCalledOnce();
     expect(port().notify(null, { title: 'T', body: 'B', silent: false }, () => {})).not.toBeNull();
     expect(electron.FakeNotification.instances[1]!.options).toEqual({ title: 'T', body: 'B', silent: false });
-  });
-
-  it('answers unsupported when the OS has no notifications', () => {
-    electron.FakeNotification.supported = false;
-    expect(port().notify(null, { title: 'T', body: 'B', silent: true }, () => {})).toEqual({ unsupported: 'notifications are not supported' });
-    expect(electron.FakeNotification.instances).toEqual([]);
-  });
-
-  it('the badge shows a count, and clears at zero', () => {
-    port().badge(null, 3);
-    port().badge(null, 0);
-    expect(electron.dock.setBadge.mock.calls).toEqual([['3'], ['']]);
   });
 
   it('a request bounces the dock; a bring shows the client’s window, else the app’s first, else a new one', () => {

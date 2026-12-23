@@ -73,22 +73,6 @@ export function historyEntryToDoc(entry: HistoryEntry): ComposerDoc {
   });
 }
 
-// The bodies a prefill's pasted placeholders name, keyed by the placeholder (`prefillToDoc`'s reading: the k-th takes
-// `pasted[k-1]`; a placeholder written twice keeps its first). A bubble edited in place keeps these from when the edit
-// began: its text is the human's to change, so a placeholder there resolves by what it says, not where it stands.
-export function bodiesByPlaceholder(prefill: Prefill): Record<string, string> {
-  const bodies: Record<string, string> = {};
-  let k = 0;
-  for (const placeholder of parsePlaceholders(prefill.text)) {
-    if (placeholder.kind !== 'pasted') continue;
-    const body = prefill.pasted?.[k];
-    k++;
-    const key = pastedPlaceholder(placeholder.n, placeholder.lines);
-    if (body && !(key in bodies)) bodies[key] = body.text;
-  }
-  return bodies;
-}
-
 // A prefill's text: the k-th pasted placeholder takes `pasted[k-1]`, or with `bodies` the body keyed by the placeholder
 // itself; a placeholder with no entry is unavailable.
 export function prefillToDoc(prefill: Prefill): ComposerDoc {

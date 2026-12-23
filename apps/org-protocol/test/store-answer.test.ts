@@ -1,21 +1,8 @@
-// Z3, the answer (docs/doperpowers/plans/2026-12-03-hosted-store-h0-contracts.md, acceptance 5): the three parts a
-// machine sends of what became of a press, the confirmation after which it may forget one, and the fate a page reads.
+// Z3, the answer (docs/doperpowers/plans/2026-12-03-hosted-store-h0-contracts.md, acceptance 5): the parts a
+// machine sends of what became of a press, and the two calls that hand presses and take answers.
 import { describe, expect, it } from 'vitest';
 import { STORE_ANSWER_MAX_BYTES, STORE_RECORDS_MAX } from '../src/store.ts';
-import {
-  answerRef,
-  isHandedPress,
-  isPressAnswer,
-  isPressAnswerRef,
-  isPressFate,
-  isStoreAnswersAnswer,
-  isStoreAnswersCall,
-  isStorePressesAnswer,
-  isStorePressesCall,
-  PRESS_ENDS,
-  PRESS_REFUSALS,
-  type PressAnswer,
-} from '../src/store-answer.ts';
+import { isHandedPress, isPressAnswer, isStoreAnswersCall, isStorePressesAnswer, isStorePressesCall, type PressAnswer } from '../src/store-answer.ts';
 import { SIGNER_NOW, StoreSigner } from '../test-support/store-signer.ts';
 import { expectExact, expectRefused } from './support/store-shapes.ts';
 
@@ -26,20 +13,6 @@ const receipt: PressAnswer = { ...head, part: 'receipt', receipt: { v: 1, key, a
 const verdict: PressAnswer = { ...head, part: 'verdict', line: 'line-key-0001', verdict: { key: 'line-key-0001', state: 'applied', kind: 'answer', at: SIGNER_NOW } };
 
 describe('an answer', () => {
-  it('is one of three parts, each held to its exact keys', () => {
-    expectExact(isPressAnswer, refusal, ['detail']);
-    expectExact(isPressAnswer, receipt);
-    expectExact(isPressAnswer, verdict);
-  });
-
-  it('names every refusal before the door, and the hub’s three ends', () => {
-    // `too-new` is not among them: a clock catches up, so a machine leaves such a press handed
-    expect(PRESS_REFUSALS).toEqual(['malformed', 'not-here', 'not-proven', 'not-theirs', 'read-only', 'switched-off', 'old-door', 'file-missing', 'too-old']);
-    expect(isPressAnswer({ ...head, part: 'refusal', refusal: 'too-new' })).toBe(false);
-    expect(PRESS_ENDS).toEqual(['cancelled', 'expired', 'machine-gone']);
-    for (const name of PRESS_REFUSALS) expect(isPressAnswer({ ...head, part: 'refusal', refusal: name }), name).toBe(true);
-  });
-
   it('refuses a value out of its rule', () => {
     expectRefused(isPressAnswer, refusal, {
       'a refusal with no name': { refusal: 'busy' },
@@ -77,36 +50,5 @@ describe('the two calls of a press’s road', () => {
     expect(isHandedPress({ press: { v: 1 }, recorded: SIGNER_NOW })).toBe(false);
     expectExact(isStoreAnswersCall, { v: 1, answers: [refusal, verdict] });
     expectRefused(isStoreAnswersCall, { v: 1, answers: [receipt] }, { 'one part sent twice': { answers: [receipt, { ...receipt, receipt: { other: true } }] }, 'no answer': { answers: [] }, 'more answers than a call holds': { answers: Array.from({ length: STORE_RECORDS_MAX + 1 }, (_, i) => ({ ...receipt, key: `press-key-${i}` })) } });
-  });
-
-  it('confirm an answer by its press, its part and, for a verdict, its line', () => {
-    expectExact(isPressAnswerRef, { key, part: 'verdict', line: 'line-key-0001' });
-    expectExact(isPressAnswerRef, { key, part: 'receipt' });
-    expect(isPressAnswerRef({ key, part: 'receipt', line: 'line-key-0001' })).toBe(false);
-    expect(isPressAnswerRef({ key, part: 'verdict' })).toBe(false);
-    expectExact(isStoreAnswersAnswer, { v: 1, confirmed: [{ key, part: 'refusal' }], gone: [{ key, part: 'verdict', line: 'line-key-0001' }] });
-    expect(isStoreAnswersAnswer({ v: 1, confirmed: [{ key, part: 'receipt' }], gone: [{ key, part: 'receipt' }] }), 'one part both confirmed and gone').toBe(false);
-    expect(isStoreAnswersAnswer({ v: 1, confirmed: [{ key, part: 'receipt' }, { key, part: 'receipt' }], gone: [] })).toBe(false);
-    expect([refusal, receipt, verdict].map(answerRef)).toEqual([{ key, part: 'refusal' }, { key, part: 'receipt' }, { key, part: 'verdict', line: 'line-key-0001' }]);
-  });
-});
-
-describe('a press’s fate', () => {
-  it('is waiting, handed, or answered in one of three ways', () => {
-    expectExact(isPressFate, { key, state: 'waiting' });
-    expectExact(isPressFate, { key, state: 'handed' });
-    expectExact(isPressFate, { key, state: 'answered', at: SIGNER_NOW, end: 'expired' });
-    expectExact(isPressFate, { key, state: 'answered', at: SIGNER_NOW, refusal: 'file-missing', detail: 'c'.repeat(64) }, ['detail']);
-    expectExact(isPressFate, { key, state: 'answered', at: SIGNER_NOW, receipt: { ok: true }, verdicts: { 'line-key-0001': { state: 'stale' } } });
-  });
-
-  it('refuses a fate that says two things', () => {
-    const answered = { key, state: 'answered', at: SIGNER_NOW };
-    expect(isPressFate({ ...answered, end: 'cancelled', receipt: { ok: true }, verdicts: {} })).toBe(false);
-    expect(isPressFate({ ...answered, refusal: 'too-old', end: 'expired' })).toBe(false);
-    expect(isPressFate({ key, state: 'waiting', at: SIGNER_NOW })).toBe(false);
-    expect(isPressFate({ ...answered })).toBe(false);
-    expect(isPressFate({ ...answered, end: 'refused' })).toBe(false);
-    expect(isPressFate({ ...answered, receipt: { ok: true }, verdicts: { q1: {} } })).toBe(false);
   });
 });

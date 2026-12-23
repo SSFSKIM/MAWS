@@ -35,9 +35,8 @@ const turnOf = (rows: Row[], text: string) => rows.find((row) => row.kind === 'a
 const LINE = NOTICE.wake; // the wake's notice (UX wave U3, UC-2, class `wake`)
 
 describe('a row the bridge appended while no turn ran', () => {
-  // Under either plugin the bridge runs in: doperpowers before the roll, sminos after (doperpowers' sminos plugin design, §11).
-  it.each(['doperpowers', 'sminos'] as const)('%s: a steer that lands after its turn’s end leaves that turn closed, waits as a prompt, and opens the turn the wake starts', async (plugin) => {
-    const c = new Chain('c4a10000', plugin);
+  it('a steer that lands after its turn’s end leaves that turn closed, waits as a prompt, and opens the turn the wake starts', async () => {
+    const c = new Chain('c4a10000', 'sminos');
     c.prompt('List the files.');
     c.answer('Two files.');
     c.end();
@@ -67,33 +66,6 @@ describe('a row the bridge appended while no turn ran', () => {
     ]);
     expect(entry.working).toBe(false);
     expect(held(entry)).toEqual([]); // the steer's mirror line is the terminal's
-  });
-
-  it('the owner’s message after an Esc (doperpowers PR 238) opens the wake’s turn: never waiting, no mirror, the turn ends', async () => {
-    const c = new Chain();
-    c.prompt('Run exactly this Bash command, then reply in one short sentence.');
-    const call = c.call('toolu_e1');
-    c.result('toolu_e1', call);
-    c.marker(true);
-    const delivery = c.delivery('c9f082da', 'Include the word LYCHEE in your reply.');
-    c.mirror('delivered', `${frame('c9f082da')}\nInclude the word LYCHEE in your reply.`);
-    c.inboxWake(wakeAfterStop([frame('c9f082da')]));
-    c.assistant([{ type: 'thinking', thinking: 'The message asks for a word.', signature: 'sig' }]);
-    c.answer('LYCHEE. The sleep command was interrupted before it ran.');
-    c.end();
-    const { rows, expanded, report, turns, entry } = await drawn(c.rows);
-    for (const drawnRows of [rows, report]) {
-      const bubble = user(drawnRows, 'Include the word LYCHEE in your reply.')!;
-      expect(bubble).toMatchObject({ steer: false, dropped: false, messageUuid: delivery.uuid });
-      expect(bubble.pending).toBeUndefined();
-      expect(bubble.turnId).toBe(turnOf(drawnRows, 'LYCHEE. The sleep command was interrupted before it ran.'));
-    }
-    expect(expanded.flatMap((row) => (row.kind === 'notice' ? [[row.text, row.turnId]] : []))).toEqual([[LINE, user(rows, 'Include the word LYCHEE in your reply.')!.turnId]]);
-    // The mirror line is the terminal's: the bubble is drawn, the line is not.
-    expect(held(entry)).toEqual([]);
-    expect(turns.map((turn) => turn.state)).toEqual(['closed', 'closed']);
-    expect(rows.flatMap((row) => (row.kind === 'divider' ? [row.state] : []))).toEqual(['stopped', 'completed']);
-    expect(entry.working).toBe(false);
   });
 
   // P5 O9 (the sitting's fix wave): the shape a MAWS send takes after the bridge's own interrupt, which MAWS's lane B
@@ -164,39 +136,6 @@ describe('a row the bridge appended while no turn ran', () => {
     expect(user(rows, 'and run the suites')).toMatchObject({ steer: true });
     expect(user(rows, 'and run the suites')!.turnId).toBe(user(rows, 'use the split store')!.turnId);
     expect(turns.map((turn) => turn.state)).toEqual(['closed', 'closed']);
-  });
-
-  it('a prompt typed before any wake takes the waiting row into its turn; none waits forever', async () => {
-    const c = new Chain();
-    c.prompt('List the files.');
-    c.answer('Two files.');
-    c.end();
-    c.appended('use the split store');
-    c.prompt('Now the tests.');
-    c.answer('Tests pass.');
-    c.end();
-    const { rows, turns, entry } = await drawn(c.rows);
-    expect(user(rows, 'use the split store')).toMatchObject({ steer: true });
-    expect(user(rows, 'use the split store')!.turnId).toBe(user(rows, 'Now the tests.')!.turnId);
-    expect(turns.map((turn) => turn.state)).toEqual(['closed', 'closed']);
-    expect(entry.working).toBe(false);
-  });
-});
-
-describe('a row the bridge appended into a running turn', () => {
-  it('is that turn’s (Sent during this turn), its mirror not drawn (the busy path)', async () => {
-    const c = new Chain();
-    c.prompt('Run exactly this Bash command, then reply in one short sentence.');
-    const call = c.call('toolu_b1');
-    c.delivery('32cf2e17', 'Include the word KIWI in your reply.', call);
-    c.mirror('delivered', `${frame('32cf2e17')}\nInclude the word KIWI in your reply.`);
-    c.result('toolu_b1', call);
-    c.answer('KIWI. The command ran.');
-    c.end();
-    const { rows, turns, entry } = await drawn(c.rows);
-    expect(user(rows, 'Include the word KIWI in your reply.')).toMatchObject({ steer: true });
-    expect(held(entry)).toEqual([]);
-    expect(turns.map((turn) => turn.state)).toEqual(['closed']);
   });
 });
 

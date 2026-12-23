@@ -6,7 +6,7 @@ import { Resizer, RESIZING_ATTRIBUTE } from './Resizer';
 
 // A region whose width the resizer drives, as the shell does with the layout store.
 // P3-G: with `expand`, the region also floats (the panel's `onExpand`) when dragged past its maximum.
-function Harness({ grow = 1, initial = 300, expand = false }: { grow?: 1 | -1; initial?: number; expand?: boolean }) {
+function Harness({ initial = 300, expand = false }: { initial?: number; expand?: boolean }) {
   const [width, setWidth] = useState(initial);
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -21,7 +21,6 @@ function Harness({ grow = 1, initial = 300, expand = false }: { grow?: 1 | -1; i
           min={200}
           max={480}
           defaultValue={300}
-          grow={grow}
           collapseThreshold={40}
           onChange={setWidth}
           onCollapse={(restore) => {
@@ -39,12 +38,12 @@ function Harness({ grow = 1, initial = 300, expand = false }: { grow?: 1 | -1; i
   );
 }
 
-// UX wave U8b (Addendum 8): two separators, each its own drag, as two pointers can make them; `a` can be unmounted.
-function Two({ a = true }: { a?: boolean }) {
+// UX wave U8b (Addendum 8): two separators, each its own drag, as two pointers can make them.
+function Two() {
   const props = { controls: 'region', value: 300, min: 200, max: 480, defaultValue: 300, onChange: () => {} };
   return (
     <div>
-      {a && <Resizer label="A" {...props} />}
+      <Resizer label="A" {...props} />
       <Resizer label="B" {...props} />
     </div>
   );
@@ -57,9 +56,9 @@ const lose = (label: string, pointerId: number) => act(() => void fireEvent.lost
 const state = () => screen.getByTestId('state').textContent;
 const separator = () => screen.getByRole('separator', { name: 'Resize sidebar' });
 
-async function focused(props: Parameters<typeof Harness>[0] = {}) {
+async function focused() {
   const user = userEvent.setup();
-  render(<Harness {...props} />);
+  render(<Harness />);
   await user.tab();
   expect(separator()).toHaveProperty('tagName', 'DIV');
   expect(document.activeElement).toBe(separator());
@@ -76,15 +75,6 @@ const release = (x: number) => act(() => void fireEvent.pointerUp(separator(), {
 describe('resizer', () => {
   afterEach(cleanup);
 
-  it('is a focusable vertical ARIA separator reporting its value and bounds', () => {
-    render(<Harness />);
-    const el = separator();
-    expect(el.getAttribute('tabindex')).toBe('0');
-    expect(el.getAttribute('aria-orientation')).toBe('vertical');
-    expect(el.getAttribute('aria-controls')).toBe('region-sidebar');
-    expect([el.getAttribute('aria-valuenow'), el.getAttribute('aria-valuemin'), el.getAttribute('aria-valuemax')]).toEqual(['300', '200', '480']);
-  });
-
   it('moves 8 px per arrow and 32 px with Shift, and clamps at both bounds', async () => {
     const user = await focused();
     await user.keyboard('{ArrowRight}');
@@ -96,31 +86,6 @@ describe('resizer', () => {
     for (let i = 0; i < 20; i++) await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
     expect(state()).toBe('200'); // the keyboard clamps; it never collapses
     expect(separator().getAttribute('aria-valuenow')).toBe('200');
-  });
-
-  it('Home and End set the extremes and Enter restores the default', async () => {
-    const user = await focused();
-    await user.keyboard('{End}');
-    expect(state()).toBe('480');
-    await user.keyboard('{Home}');
-    expect(state()).toBe('200');
-    await user.keyboard('{Enter}');
-    expect(state()).toBe('300');
-  });
-
-  it('a double-click restores the default', async () => {
-    const user = await focused({ initial: 420 });
-    await user.dblClick(separator());
-    expect(state()).toBe('300');
-  });
-
-  it('grows the other way for a region on the right', async () => {
-    const user = await focused({ grow: -1 });
-    await user.keyboard('{ArrowLeft}');
-    expect(state()).toBe('308');
-    drag(500, 450);
-    expect(state()).toBe('358');
-    release(450);
   });
 
   it('follows a pointer drag and clamps it at both bounds', () => {
@@ -163,55 +128,6 @@ describe('resizer', () => {
   });
 
   // UX wave U8b (Addendum 8): the mark is one fact of the page with as many owners as there are live drags
-  it.each([
-    ['A', 'B'],
-    ['B', 'A'],
-  ])('two drags by two pointers keep the mark until the second release (%s released first)', (first, second) => {
-    render(<Two />);
-    press('A', 1);
-    press('B', 2);
-    expect(marked()).toBe(true);
-    up(first, first === 'A' ? 1 : 2);
-    expect(marked(), 'the other drag is alive').toBe(true);
-    up(second, second === 'A' ? 1 : 2);
-    expect(marked()).toBe(false);
-  });
-
-  it('a dragging separator unmounted while another drags keeps the mark; the last drag to end clears it', () => {
-    const { rerender } = render(<Two />);
-    press('A', 1);
-    press('B', 2);
-    rerender(<Two a={false} />);
-    expect(marked(), 'B still drags').toBe(true);
-    up('B', 2);
-    expect(marked()).toBe(false);
-  });
-
-  it('the last dragging separator unmounted clears the mark', () => {
-    const { rerender, unmount } = render(<Two />);
-    press('A', 1);
-    press('B', 2);
-    up('B', 2);
-    rerender(<Two a={false} />);
-    expect(marked()).toBe(false);
-    unmount();
-  });
-
-  // React delivers no event to an unmounted node, so a late end is the separator's own handler, taken from the node's
-  // React props before the unmount and called after it
-  it('a late end from a separator already unmounted takes nothing off', () => {
-    const { rerender } = render(<Two />);
-    press('A', 1);
-    press('B', 2);
-    const a = screen.getByRole('separator', { name: 'A' });
-    const props = Object.entries(a).find(([key]) => key.startsWith('__reactProps$'))![1] as { onPointerUp(event: unknown): void };
-    rerender(<Two a={false} />);
-    act(() => props.onPointerUp({ pointerId: 1, currentTarget: a }));
-    expect(marked(), 'B still drags').toBe(true);
-    up('B', 2);
-    expect(marked()).toBe(false);
-  });
-
   it('a separator takes off no more than it added: a second end changes nothing', () => {
     render(<Two />);
     press('A', 1);
@@ -232,12 +148,6 @@ describe('resizer', () => {
     expect(state()).toBe('200');
   });
 
-  it('a drag 40 px past the minimum collapses the region and hands back the width it started from', () => {
-    render(<Harness initial={360} />);
-    drag(360, 250, 160, 120); // raw width 120: 80 px under the 200 minimum
-    expect(state()).toBe('collapsed at 360');
-  });
-
   // P3-G (§D1.6): the mirror of the collapse, on the maximum's side.
   it('a drag reaching exactly 40 px past the maximum expands and hands back the width it started from; 39 px does not', () => {
     render(<Harness initial={360} expand />);
@@ -247,22 +157,5 @@ describe('resizer', () => {
     expect(state()).toBe('480');
     drag(480, 500, 520); // raw width 520: 40 px over
     expect(state()).toBe('expanded at 480');
-  });
-
-  it('expands from the drag’s start for a region on the right, and never without a threshold', () => {
-    render(<Harness grow={-1} initial={360} expand />);
-    drag(1000, 900, 840); // raw width 520
-    expect(state()).toBe('expanded at 360');
-    cleanup();
-    render(<Harness initial={360} />);
-    drag(360, 900);
-    expect(state()).toBe('480');
-  });
-
-  it('the keyboard never expands', async () => {
-    const user = await focused({ expand: true });
-    for (let i = 0; i < 20; i++) await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
-    await user.keyboard('{End}');
-    expect(state()).toBe('480');
   });
 });

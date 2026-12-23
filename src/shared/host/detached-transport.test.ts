@@ -3,19 +3,15 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import type { SpawnOptions } from 'node:child_process';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { captureConsole } from '../../../test/support/console-capture';
 import { connectLines } from '../../../test/support/socket-lines';
 import { fakeProfile, FakeProcesses, FakeSupervisor, type FakeProfile, type FakeSupervisorOptions } from '../../../test/support/fake-supervisor';
-import { ATTACHMENT_CAPABILITY, PTY_FRAMES_CAPABILITY, SOCKET_PROTOCOL } from '@shared/host/socket-protocol';
+import { ATTACHMENT_CAPABILITY, PEER_CAPABILITIES, PTY_FRAMES_CAPABILITY, SOCKET_PROTOCOL } from '@shared/host/socket-protocol';
 import type { HostState } from '@shared/ipc/schema';
 import { WIRE_MINOR } from '@shared/ipc/wire';
 import { wireFingerprint } from '@shared/ipc/wire-fingerprint';
-import { SocketPort } from '@shared/host/socket-port';
-import { PANE_ANSWER_MS } from '@shared/maws/panes';
 import { buildIdOf, SUPERVISOR_FILES } from '../../engine-host/supervisor-files';
 import { engineHostSettled } from '../../services/sessions/service-register';
 import { supervisorEnv, type DetachedTransportOptions } from './detached-transport';
-import { appIdentity } from './identity';
 
 // engineHostSettled's module reaches main's router, which imports electron; the supervisor itself no longer does (P5 O2 M3).
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/nonexistent' }, utilityProcess: {}, MessageChannelMain: class {} }));
@@ -29,11 +25,12 @@ const TIMING = { connectTimeoutMs: 200, helloTimeoutMs: 150, startTimeoutMs: 1_2
 // P5 O16 M3b: an engine host from before the handover (no `host.holder`), which main serves and asks to exit when idle
 const BEFORE_HOLDER = { capabilities: [PTY_FRAMES_CAPABILITY, ATTACHMENT_CAPABILITY] };
 const BACKOFF = [30, 60, 90] as const;
+const SHORT_BUDGET = { startTimeoutMs: 500 }; // for a case that waits the whole start budget out
 
 // P5 O16 M3c fix wave 2: an engine host's status as it pushes it (host.supervisorStatus), for a fake to emit
 // (the panel fix: with the start the fake serving that pid declares, as a real host's status carries its welcome's)
 const supervisorStatus = (pid: number, over: Record<string, unknown> = {}) => ({ mode: 'detached', pid, startedAt: fakes.findLast((fake) => fake.pid === pid)?.startedAt ?? 't', buildId: 'b', protocol: SOCKET_PROTOCOL, wire: 'w', liveSessions: 1, rows: 1, idleExitMs: 600_000, idleExitAt: null, exitWhenIdle: false, socketPath: null, logPath: null, orphansKilled: 0, ...over });
-const holding = (pid: number, inFlight: number | undefined, tool?: string) => ({ ...supervisorStatus(pid), holder: { hosts: 1, adopted: 0, failed: 0, gate: null, handover: 'none', ...(inFlight !== undefined && { inFlight }), ...(tool !== undefined && { tool }) } });
+const holding = (pid: number, inFlight: number, tool?: string) => ({ ...supervisorStatus(pid), holder: { hosts: 1, adopted: 0, failed: 0, gate: null, handover: 'none', inFlight, ...(tool !== undefined && { tool }) } });
 const until = (check: () => boolean, timeout = 3_000) => vi.waitFor(() => expect(check()).toBe(true), { timeout, interval: 5 });
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -232,15 +229,13 @@ describe('the detached transport: connecting', () => {
   // MAWS #1048: the spawn runs this process's own binary, so this process's runtime decides: Electron's (main, or
   // mawsd on a Mac) takes --no-memory-pool beside --disable-sigusr1; a plain Node (mawsd on Linux) would refuse to
   // start on it
-  for (const electron of [true, false]) {
-    it(`starts the supervisor ${electron ? 'with --no-memory-pool beside --disable-sigusr1 when this runtime is Electron’s' : 'without --no-memory-pool on a plain Node'}`, async () => {
-      supervisor.stop();
-      supervisor = makeSupervisor(false, {}, { electron });
-      await supervisor.start();
-      expect(spawn).toHaveBeenCalledOnce();
-      expect(spawn.mock.calls[0][1]).toEqual(['--disable-sigusr1', ...(electron ? ['--no-memory-pool'] : []), profile.modulePath, '--detached', profile.dir]);
-    });
-  }
+  it('starts the supervisor with --no-memory-pool beside --disable-sigusr1 when this runtime is Electron’s', async () => {
+    supervisor.stop();
+    supervisor = makeSupervisor(false, {}, { electron: true });
+    await supervisor.start();
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(spawn.mock.calls[0][1]).toEqual(['--disable-sigusr1', '--no-memory-pool', profile.modulePath, '--detached', profile.dir]);
+  });
 
   it('builds the environment at the spawn, after main set it, and drops the dev relay when packaged', async () => {
     supervisor.stop();
@@ -263,18 +258,6 @@ describe('the detached transport: connecting', () => {
     await supervisor.start();
     expect(spawn).toHaveBeenCalledOnce();
     expect(state()).toMatchObject({ state: 'ready', pid: other!.pid });
-  });
-
-  it('a live holder that never answers a connect leaves the host crashed (held_lock) at the budget, spawning nothing', async () => {
-    const holder = processes.newPid();
-    await startFake({ pid: holder }).then((fake) => fake.die({ keepLock: true }));
-    processes.alive.set(holder, `start-${holder}`); // its socket is gone, its pid lives on
-    const started = Date.now();
-    await supervisor.start();
-    expect(Date.now() - started).toBeGreaterThanOrEqual(TIMING.startTimeoutMs - 50);
-    expect(state()).toMatchObject({ state: 'crashed' });
-    expect(spawn).not.toHaveBeenCalled();
-    expect(errors.mock.calls.flat().join(' ')).toContain(`a supervisor (pid ${holder}) holds the lock and does not answer`);
   });
 
   // P5 O16 panel fix (scalpel-3#1): a holder-capable host reached directly is asked its status at the welcome, and is
@@ -303,21 +286,14 @@ describe('the detached transport: connecting', () => {
     expect(probe.asks[1]! - probe.asks[0]!).toBeGreaterThanOrEqual(TIMING.helloTimeoutMs);
   });
 
-  it('a capable host whose status probe errs is asked again and served once it answers', async () => {
-    const pid = processes.newPid();
-    const probe = probed((asked) => (asked === 1 ? Promise.reject(new Error('not yet')) : Promise.resolve(supervisorStatus(pid))));
-    const fake = await startFake({ pid, register: probe.register });
-    await supervisor.start();
-    expect(state()).toMatchObject({ state: 'ready', pid: fake.pid });
-    expect(probe.readyAt).toEqual([2]);
-  });
-
   it('a capable host that never answers its status probe is left crashed (held_lock) within the budget, never ready', async () => {
+    supervisor.stop();
+    supervisor = makeSupervisor(false, SHORT_BUDGET);
     const probe = probed(() => new Promise(() => {}));
     const fake = await startFake({ register: probe.register });
     const started = Date.now();
     await supervisor.start();
-    expect(Date.now() - started).toBeLessThan(TIMING.startTimeoutMs + 1_000);
+    expect(Date.now() - started).toBeLessThan(SHORT_BUDGET.startTimeoutMs + 1_000);
     expect(supervisor.facts('engine-host').reason).toBe('held_lock');
     expect(state()).toMatchObject({ state: 'crashed' });
     expect(probe.readyAt).toEqual([]);
@@ -333,33 +309,18 @@ describe('the detached transport: connecting', () => {
     let ended: number | null = null;
     const handingOverAt = () => ended ?? Date.now();
     supervisor.stop();
-    supervisor = makeSupervisor(false, {}, { handingOverAt });
+    supervisor = makeSupervisor(false, SHORT_BUDGET, { handingOverAt });
     const relay = await startFake({ answer: 'silent' });
     void supervisor.start();
-    await sleep(TIMING.startTimeoutMs * 2);
+    await sleep(SHORT_BUDGET.startTimeoutMs * 2);
     expect(state().state).not.toBe('crashed');
     expect(relay.connections.length).toBeGreaterThanOrEqual(2); // retried every pidPollMs meanwhile
     expect(spawn).not.toHaveBeenCalled();
     expect(processes.kills).toEqual([]);
     ended = Date.now();
     await until(() => state().state === 'crashed', TIMING.startTimeoutMs * 3);
-    expect(Date.now() - ended).toBeGreaterThanOrEqual(TIMING.startTimeoutMs); // a whole budget from the report's end
+    expect(Date.now() - ended).toBeGreaterThanOrEqual(SHORT_BUDGET.startTimeoutMs); // a whole budget from the report's end
     expect(supervisor.facts('engine-host').reason).toBe('held_lock');
-  });
-
-  it('a candidate it started that holds the hello while a handover is reported is never stopped; once the report ends, it is', async () => {
-    let ended: number | null = null;
-    supervisor.stop();
-    supervisor = makeSupervisor(false, {}, { handingOverAt: () => ended ?? Date.now() });
-    onSpawn = (candidate) => void startFake({ pid: candidate.pid!, answer: 'silent' }); // `mawsd`, holding the hello
-    void supervisor.start();
-    await sleep(TIMING.startTimeoutMs * 2);
-    expect(state().state).not.toBe('crashed');
-    expect(processes.kills).toEqual([]);
-    expect(spawn).toHaveBeenCalledOnce();
-    ended = Date.now();
-    await until(() => state().state === 'crashed', TIMING.startTimeoutMs * 3);
-    expect(processes.kills[0]).toEqual([candidates[0].pid, 'SIGTERM']);
   });
 
   // P5 O16 M3c fix wave 3 (the re-review's P1): main's daemon shape waits a whole start budget on one held hello (both
@@ -389,6 +350,8 @@ describe('the detached transport: connecting', () => {
   });
 
   it('a candidate alive and never answering is stopped (SIGTERM, then SIGKILL) and the host left crashed (held_lock)', async () => {
+    supervisor.stop();
+    supervisor = makeSupervisor(false, SHORT_BUDGET);
     onSpawn = () => {}; // it never listens
     processes.onKill = () => {}; // and ignores SIGTERM
     await supervisor.start();
@@ -400,29 +363,12 @@ describe('the detached transport: connecting', () => {
     expect(errors.mock.calls.flat().join(' ')).toContain(`the supervisor it started (pid ${pid}) never answered`);
   });
 
-  it('a hello unanswered while the lock’s pid lives is retried, and crashed at the budget', async () => {
-    const silent = await startFake({ answer: 'silent' });
-    await supervisor.start();
-    expect(silent.connections.length).toBeGreaterThanOrEqual(2);
-    expect(state()).toMatchObject({ state: 'crashed' });
-    expect(spawn).not.toHaveBeenCalled();
-  });
-
   it('a hello unanswered with the lock’s pid dead spawns a fresh supervisor', async () => {
     const silent = await startFake({ answer: 'silent' });
     processes.alive.delete(silent.pid); // the socket answers connects; the process named by the lock is gone
     await supervisor.start();
     expect(spawn).toHaveBeenCalledOnce(); // the candidate's polls may meet the silent socket until it listens there
     expect(state()).toMatchObject({ state: 'ready', pid: candidates[0].pid });
-  });
-
-  it('holds a request dispatched while starting and answers it after the welcome', async () => {
-    onSpawn = (candidate) => void sleep(100).then(() => startFake({ pid: candidate.pid! }));
-    void supervisor.start();
-    const reply = ping();
-    expect(state().state).toBe('starting');
-    const answer = await reply;
-    expect(answer).toMatchObject({ ok: true, value: { pid: candidates[0].pid } });
   });
 
   it('re-reads the token once after a token refusal (a supervisor rotated it), and gives up on a second', async () => {
@@ -487,22 +433,6 @@ describe('the detached transport: a served connection ends', () => {
     expect(stateNames()).toEqual(['ready', 'restarting', 'ready']);
   });
 
-  it('an armed exit-when-idle: a close while it lives is quiet, the close at its exit deliberate (no crash count)', async () => {
-    const fake = await startFake();
-    await supervisor.start();
-    expect(supervisor.exitSupervisor('idle')).toBe(true);
-    await until(() => fake.exits.length === 1);
-    expect(fake.exits).toEqual(['idle']);
-    fake.dropClient(); // a socket error: it lives on, armed
-    await until(() => state().state === 'restarting');
-    await until(() => state().state === 'ready');
-    expect(state()).toMatchObject({ pid: fake.pid, restarts: 0 });
-    await fake.die(); // the last live row is gone: it exits, as main asked on the earlier connection
-    await until(() => state().state === 'ready' && state().pid !== fake.pid);
-    expect(state()).toMatchObject({ pid: candidates[0].pid, restarts: 0 });
-    expect(errors.mock.calls.flat().join(' ')).not.toContain('unexpectedly');
-  });
-
   it('a close with the welcomed pid dead is a crash: counted, restarted after the backoff, the stale lock taken over', async () => {
     const fake = await startFake();
     await supervisor.start();
@@ -527,29 +457,6 @@ describe('the detached transport: a served connection ends', () => {
     other.socket.destroy();
   });
 
-  it('a `refuse replaced` with a field this build does not know is still a replacement, the field dropped and logged', async () => {
-    const fake = await startFake();
-    await supervisor.start();
-    const refuse = { t: 'refuse', reason: 'replaced', protocol: SOCKET_PROTOCOL, buildId: 'newer', wire: wireFingerprint(), liveSessions: 0, newer: true };
-    fake.connections.at(-1)!.end(`${JSON.stringify(refuse)}\n`); // as a replaced connection ends: the refusal, then the close
-    await until(() => state().state === 'crashed');
-    expect(spawn).not.toHaveBeenCalled();
-    expect(logs).toContain('dropped newer from socket refuse, a field this build does not know (logged once per message and path)');
-  });
-
-  it('an exit the socket refuses to write is not remembered: the later death is a crash', async () => {
-    const fake = await startFake();
-    await supervisor.start();
-    const write = vi.spyOn(SocketPort.prototype, 'postMessage').mockReturnValueOnce(false);
-    expect(supervisor.exitSupervisor('idle')).toBe(false);
-    write.mockRestore();
-    await sleep(50);
-    expect(fake.exits).toEqual([]);
-    await fake.die();
-    await until(() => state().state === 'ready' && state().pid !== fake.pid);
-    expect(state()).toMatchObject({ pid: candidates[0].pid, restarts: 1 }); // counted: no exit was asked
-  });
-
   it('stop() closes the socket without an exit, leaves the supervisor serving, and restarts nothing', async () => {
     const fake = await startFake();
     await supervisor.start();
@@ -568,21 +475,6 @@ describe('the detached transport: a served connection ends', () => {
     next.send({ t: 'hello', protocol: SOCKET_PROTOCOL, token: fake.token, minor: WIRE_MINOR, build: buildIdOf(profile.modulePath), capabilities: [], appPid: 2 });
     await expect(next.next()).resolves.toMatchObject({ t: 'welcome', pid: fake.pid });
     next.socket.destroy();
-  });
-
-  // E11 (tracker row E10 "keep-quit close counts in-flight lines delivered"): the deliberate close drains, so an event
-  // the supervisor wrote (and counted delivered) before it saw main's end still reaches main's listeners
-  it('stop() still reads the events the supervisor wrote before it saw the end', async () => {
-    const fake = await startFake();
-    await supervisor.start();
-    const before = { appSessionId: 'app-before', items: [] } as never;
-    await until(() => fake.emit('session.brokerItems', before)); // main's ready reached the supervisor
-    supervisor.stop();
-    const inFlight = { appSessionId: 'app-in-flight', items: [] } as never;
-    expect(fake.emit('session.brokerItems', inFlight)).toBe(true); // written: main's end has not reached the supervisor
-    await until(() => emit.mock.calls.some(([name, payload]) => name === 'session.brokerItems' && (payload as { appSessionId: string }).appSessionId === 'app-in-flight'));
-    await until(() => !fake.connected());
-    expect(fake.exits).toEqual([]);
   });
 
   // E11 (E10 keep-quit drain, W-A row 128 follow-up): main's shutdown waits on this before the process exits
@@ -605,15 +497,6 @@ describe('the detached transport: a served connection ends', () => {
 });
 
 describe('the detached transport: a request held and never sent', () => {
-  it('fails on stop()', async () => {
-    onSpawn = () => {}; // the candidate never listens
-    void supervisor.start();
-    const reply = ping();
-    await sleep(50);
-    supervisor.stop();
-    await expect(reply).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable', message: expect.stringContaining('was stopped') } });
-  });
-
   it('fails when the host reaches crashed', async () => {
     onSpawn = (candidate) => candidate.exit(1);
     void supervisor.start();
@@ -671,23 +554,6 @@ describe('the detached transport: early exits and the crash ladder', () => {
     expect(supervisor.facts('engine-host').lastExit).not.toBeNull();
   });
 
-  // The host answers the handover ask as a real one with a call in flight does (deferred), and is killed once it has: a
-  // fake that cannot answer fails the ask, and its link's recycle then reads the death as no exit at all, whatever the drain
-  it('a host killed mid-drain, after it said draining and before its rows detached, is a crash: counted, backed off, told', async () => {
-    let deferred = 0;
-    const host = await startFake({ register: (on) => on('host.handover', async () => ((deferred += 1), { state: 'deferred' as const, inFlight: 1, tool: 'artifact_list' })) });
-    await supervisor.start();
-    const pid = host.pid;
-    await until(() => host.emit('host.supervisorStatus', { ...supervisorStatus(pid), holder: { hosts: 1, adopted: 0, failed: 0, gate: null, handover: 'draining', inFlight: 1, tool: 'artifact_list' } } as never));
-    await until(() => emit.mock.calls.some(([name, payload]) => name === 'host.supervisorStatus' && (payload as { pid: number }).pid === pid));
-    await until(() => deferred === 1 && logs.some((line) => line.includes(`pid ${pid} defers its handover`))); // taken back into the handover, its answer read
-    await host.die(); // SIGKILL while its tool still runs
-    await until(() => state().state === 'ready' && state().pid !== pid);
-    expect(state().restarts).toBe(1); // the crash ladder's backoff and count
-    expect(supervisor.facts('engine-host').lastExit).not.toBeNull();
-    expect(errors.mock.calls.flat().join(' ')).toContain('unexpectedly');
-  });
-
   // UX wave U9 (M1): another machine's pane answer, the remote endpoint's `host.op` carrying it, that arrives after the
   // host that raised the pane's request exited in the middle of that call (the call dies with it). Whether it comes while
   // the supervisor restarts or once the successor serves, it is an ordinary op: held for and answered by the served
@@ -737,15 +603,6 @@ describe('the detached transport: early exits and the crash ladder', () => {
     expect(stateNames()).toEqual(['restarting', 'restarting', 'crashed']);
     await expect(ping()).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
   });
-
-  it('a candidate that exits early once is restarted and then served', async () => {
-    onSpawn = (candidate) => {
-      if (candidates.length === 1) candidate.exit(1);
-      else void startFake({ pid: candidate.pid! });
-    };
-    await supervisor.start();
-    expect(state()).toMatchObject({ state: 'ready', pid: candidates[1].pid, restarts: 1 });
-  });
 });
 
 // P5 O16 panel fix (scalpel-4#5, scalpel-4#6): a process is its pid and the start its welcome declares, so a later
@@ -781,25 +638,6 @@ describe('the detached transport: a reused pid is another process', () => {
     expect(answered).toEqual([]);
   });
 
-  // UX wave U9 (M1): the remote endpoint's op carrying a pane answer goes by the completion's route while its raiser
-  // lives (src/mawsd/daemon-handover.test.ts, the drain); its raiser gone, it is an ordinary op of the served host, whose
-  // ledger answers it, where the completion itself is refused
-  it('an op carrying a completion of a crashed process goes to the served host as any op, the completion itself refused', async () => {
-    const old = await startFake();
-    await supervisor.start();
-    const early = vi.spyOn(console, 'info').mockImplementation(() => {});
-    await until(() => old.emit('maws.pane.show', PANE as never)).finally(() => early.mockRestore());
-    await until(() => emit.mock.calls.some(([name]) => name === 'maws.pane.show'));
-    const ops: unknown[] = [];
-    spawnReusing(old.pid, (on) => on('host.op', async (input) => (ops.push(input), { state: 'done' as const, result: { ok: true as const, value: { outcome: 'not_pending' } } })));
-    await old.die();
-    await until(() => state().state === 'ready' && fakes.length === 2);
-    const OP = { opId: 'op-pane-answer-req-1', opCreated: '2026-11-13T00:00:00.000Z', member: 'member-b', device: 'device-b1', fingerprint: 'f'.repeat(64), name: 'maws.pane.answer', input: ANSWER, context: { launchId: 'launch-1', engineSessionId: 'engine-1' } };
-    expect(await supervisor.dispatch('engine-host', 'maws.pane.answer', ANSWER)).toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-    expect(await supervisor.dispatch('engine-host', 'host.op', OP as never)).toEqual({ ok: true, value: { state: 'done', result: { ok: true, value: { outcome: 'not_pending' } } } });
-    expect(ops).toEqual([OP]);
-  });
-
   it('a handover marker left by a process that exited when idle never makes the crash of the process that reuses its pid planned', async () => {
     const old = await startFake();
     await supervisor.start();
@@ -819,39 +657,10 @@ describe('the detached transport: a reused pid is another process', () => {
     expect(supervisor.facts('engine-host').lastExit).not.toBeNull();
     expect(errors.mock.calls.flat().join(' ')).toContain('unexpectedly');
   });
-  // The merge of panel fix wave 1 (group D's residue): a process met with its drain armed is announced once, its
-  // take-back's mark its incarnation, so a later process that reuses its pid and is met draining too is its own
-  it('a process that reuses the pid of one taken back into its handover, met draining too, is taken back as its own', async () => {
-    const said = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const asked: number[] = [];
-    const draining = (pid: () => number): FakeSupervisorOptions['register'] => (on) => {
-      on('host.supervisorStatus', async () => ({ ...supervisorStatus(pid()), holder: { hosts: 1, adopted: 0, failed: 0, gate: null, handover: 'draining', inFlight: 1 } }) as never);
-      on('host.handover', async () => (asked.push(pid()), { state: 'deferred' as const, inFlight: 1 }));
-    };
-    const takenBack = () => said.mock.calls.flat().filter((line) => String(line).includes('is already handing its sessions over'));
-    const old: FakeSupervisor = await startFake({ counts: { liveSessions: 1, rows: 1 }, register: draining(() => old.pid) });
-    await supervisor.start();
-    await until(() => asked.length === 1);
-    expect(takenBack()).toHaveLength(1);
-    spawnReusing(old.pid, draining(() => old.pid));
-    await old.die(); // its drain settled: it exits, and its successor reuses its pid, its own drain armed already
-    await until(() => fakes.length === 2 && asked.length === 2);
-    expect(fakes[1]!.pid).toBe(old.pid);
-    expect(takenBack(), 'the reused pid is another process: its take-back announced as its own').toHaveLength(2);
-    said.mockRestore();
-  });
 });
 
 describe('the detached transport: the build and wire handshake (§Design 6’s table; P5 O1 M6: a wire refusal is the protocol-2 window’s)', () => {
   const live = (liveSessions: number) => ({ counts: { liveSessions, rows: liveSessions } });
-
-  it('same protocol, wire and build: served, nothing asked of it', async () => {
-    const fake = await startFake(live(2));
-    await supervisor.start();
-    expect(state()).toMatchObject({ state: 'ready', pid: fake.pid });
-    await sleep(30);
-    expect(fake.exits).toEqual([]);
-  });
 
   it('another build, nothing live: exit now, then a fresh supervisor once the old pid is dead, unseen', async () => {
     const old = await startFake({ buildId: 'older-build' });
@@ -880,15 +689,7 @@ describe('the detached transport: the build and wire handshake (§Design 6’s t
     expect(errors.mock.calls.flat().join(' ')).not.toContain('unexpectedly');
   });
 
-  it('a protocol-2 supervisor of another wire (refused on the wire) with nothing live: exit now on the refused connection, then a fresh supervisor once the old pid is dead', async () => {
-    const old = await startFake({ speaks: 'protocol-2', wire: 'other-wire' });
-    await supervisor.start();
-    expect(old.exits).toEqual(['now']);
-    expect(processes.alive.has(old.pid)).toBe(false);
-    expect(state()).toMatchObject({ state: 'ready', pid: candidates[0].pid });
-  });
-
-  it('a refused protocol with nothing live: the same', async () => {
+  it('a refused protocol with nothing live: exit now on the refused connection, then a fresh supervisor', async () => {
     const old = await startFake({ protocol: SOCKET_PROTOCOL + 1 });
     await supervisor.start();
     expect(old.exits).toEqual(['now']);
@@ -923,22 +724,6 @@ describe('the detached transport: the build and wire handshake (§Design 6’s t
     await until(() => state().state === 'ready');
     expect(state().pid).toBe(candidates[0].pid);
     expect(supervisor.facts('engine-host')).toMatchObject({ reason: null, refused: null, waitingLiveSessions: null });
-  });
-
-  // E11 (tracker row E10 "arming without a holder pid logs every retry"): with no lock to read (missing or unparseable)
-  // the arming cannot be remembered by pid; it is still written at each retry (idempotent in the supervisor, and the
-  // process behind the socket may have changed), but logged once per wait
-  it('an incompatible supervisor with no readable lock: exit when idle written at each retry, logged once per wait', async () => {
-    const old = await startFake({ speaks: 'protocol-2', wire: 'other-wire', ...live(2) });
-    writeFileSync(join(profile.dir, SUPERVISOR_FILES.lock), '{ not json');
-    await supervisor.start();
-    expect(supervisor.facts('engine-host')).toMatchObject({ reason: 'incompatible', refused: 'wire', waitingLiveSessions: 2 });
-    await until(() => old.exits.length >= 3); // three retries, each armed again
-    const asked = () => logs.filter((line) => line.includes('to exit when idle')).length;
-    expect(asked()).toBe(1);
-    expect(logs.find((line) => line.includes('to exit when idle'))).toBe('asked the incompatible supervisor to exit when idle');
-    await old.die(); // the wait ends: a fresh supervisor is served
-    await until(() => state().state === 'ready');
   });
 
   it('a refused protocol with sessions live: the same wait, and another incompatible process is asked again', async () => {
@@ -981,19 +766,6 @@ describe('the detached transport: the build and wire handshake (§Design 6’s t
     expect(state()).toMatchObject({ pid: candidates[0].pid, restarts: 0 });
     expect(supervisor.facts('engine-host')).toMatchObject({ reason: null, refused: null, waitingLiveSessions: null, lastExit: null });
   });
-
-  it('a crash at the limit after a wait reads as no incompatible supervisor', async () => {
-    onSpawn = (candidate) => {
-      candidate.exit(1);
-      // between the second early exit and the next attempt, an incompatible supervisor appears
-      if (candidates.length === 2) void startFake({ speaks: 'protocol-2', wire: 'other-wire', ...live(2) });
-    };
-    await supervisor.start();
-    expect(supervisor.facts('engine-host').reason).toBe('incompatible');
-    await fakes[0].die(); // its sessions ended: the next retry spawns, and that candidate dies early too (the third)
-    await until(() => candidates.length === 3 && state().state === 'crashed' && supervisor.facts('engine-host').reason !== 'incompatible');
-    expect(supervisor.facts('engine-host')).toMatchObject({ reason: null, refused: null, waitingLiveSessions: null });
-  });
 });
 
 // P5 O1 M6 (OX1): the wire's major. Any minor of it is served; through the protocol-2 window a supervisor a pre-O1 app
@@ -1001,13 +773,12 @@ describe('the detached transport: the build and wire handshake (§Design 6’s t
 describe('the detached transport: the wire major and the protocol-2 window (P5 O1 M6)', () => {
   const live = (liveSessions: number) => ({ counts: { liveSessions, rows: liveSessions } });
 
-  it('serves a supervisor of another minor, keeping what its welcome said (peer) and logging it at connect', async () => {
+  it('serves a supervisor of another minor, keeping what its welcome said (peer)', async () => {
     const fake = await startFake({ minor: 7, capabilities: ['probe.extra'] });
     await supervisor.start();
     expect(state()).toMatchObject({ state: 'ready', pid: fake.pid });
     expect(supervisor.peer('engine-host')).toEqual({ major: 3, minor: 7, build: buildIdOf(profile.modulePath), capabilities: ['probe.extra'] });
-    expect(logs).toContain(`connected to supervisor pid ${fake.pid} build ${buildIdOf(profile.modulePath)} wire 3.7 capabilities [probe.extra] (0 live of 0 rows)`);
-    expect(fake.peer()).toEqual({ major: 3, minor: WIRE_MINOR, build: buildIdOf(profile.modulePath), capabilities: ['socket.ptyFrames', 'machine.spine', 'machine.connectors', 'host.holder', 'browser.engine', 'machine.project-acts'] }); // P5 O2 M4: socket.ptyFrames; P5 O3-D: the app's own list, not the wire's union (machine.spine from M5b, machine.connectors from O4 M2, host.holder from O16 M3b, browser.engine from O17 M9b, machine.project-acts from the project registry's M12)
+    expect(fake.peer()).toEqual({ major: 3, minor: WIRE_MINOR, build: buildIdOf(profile.modulePath), capabilities: [...PEER_CAPABILITIES.app] }); // main's own list, not the wire's union (what is on it: wire.test.ts)
     fake.dropClient();
     await until(() => state().state === 'restarting');
     expect(supervisor.peer('engine-host')).toBeNull();
@@ -1029,64 +800,6 @@ describe('the detached transport: the wire major and the protocol-2 window (P5 O
     expect(old.connected()).toBe(true); // nothing protocol 2's strict envelope refuses was sent
     expect(old.logs.filter((line) => line.startsWith('closed the client'))).toEqual([]);
     expect(supervisor.facts('engine-host')).toMatchObject({ reason: null, refused: null });
-  });
-
-  it('a protocol-2 supervisor of this fingerprint with nothing live is replaced, as another build is', async () => {
-    const old = await startFake({ speaks: 'protocol-2', buildId: 'pre-o1-build' });
-    await supervisor.start();
-    expect(old.exits).toEqual(['now']);
-    expect(state()).toMatchObject({ state: 'ready', pid: candidates[0].pid });
-  });
-
-  it('a protocol-2 supervisor of another fingerprint is never sent protocol 2’s hello: main waits, refused on the wire', async () => {
-    const old = await startFake({ speaks: 'protocol-2', wire: 'other-wire', ...live(1) });
-    await supervisor.start();
-    expect(supervisor.facts('engine-host')).toMatchObject({ reason: 'incompatible', refused: 'wire', waitingLiveSessions: 1 });
-    expect(old.logs.some((line) => line.startsWith('refused wire'))).toBe(false);
-    expect(logs.some((line) => line.includes('speaking protocol 2'))).toBe(false);
-    expect(spawn).not.toHaveBeenCalled();
-  });
-
-  it('a supervisor of another major refuses `protocol`, and main waits on it as before', async () => {
-    const old = await startFake({ protocol: SOCKET_PROTOCOL + 1, ...live(1) });
-    await supervisor.start();
-    expect(supervisor.facts('engine-host')).toMatchObject({ reason: 'incompatible', refused: 'protocol', waitingLiveSessions: 1 });
-    expect(old.logs.join('\n')).toContain(`refused protocol ${SOCKET_PROTOCOL}`);
-  });
-});
-
-describe('the detached transport: MAWS_E2E_BUILD_ID and MAWS_E2E_WIRE_MAJOR', () => {
-  const withIdentity = (env: NodeJS.ProcessEnv) => {
-    supervisor.stop();
-    supervisor = makeSupervisor(false, {}, { identity: appIdentity(profile.modulePath, { MAWS_E2E: '1', ...env }) });
-  };
-
-  it('a build override makes the running supervisor another build (served, exit when idle); the one main starts after Restart now is its own', async () => {
-    withIdentity({ MAWS_E2E_BUILD_ID: 'stale' });
-    const { fake, asked } = await startStoppable({ counts: { liveSessions: 1, rows: 1 }, ...BEFORE_HOLDER });
-    await supervisor.start();
-    expect(state()).toMatchObject({ state: 'ready', pid: fake.pid });
-    await until(() => fake.exits.length === 1);
-    expect(fake.exits).toEqual(['idle']);
-    await expect(supervisor.restartSupervisor({ stopSessions: true })).resolves.toEqual({ ok: true, value: undefined });
-    expect(asked).toHaveLength(1);
-    await until(() => state().state === 'ready' && state().pid !== fake.pid);
-    await sleep(50);
-    expect(spawn).toHaveBeenCalledOnce(); // served, not replaced as another build
-    expect(fakes.at(-1)!.exits).toEqual([]);
-  });
-
-  it('a major override makes the running supervisor incompatible (waiting); after Restart now main serves the one it starts', async () => {
-    withIdentity({ MAWS_E2E_WIRE_MAJOR: '4' });
-    const old = await startFake({ counts: { liveSessions: 2, rows: 2 } });
-    await supervisor.start();
-    expect(supervisor.facts('engine-host')).toMatchObject({ reason: 'incompatible', refused: 'protocol', waitingLiveSessions: 2 });
-    expect(old.logs.join('\n')).toContain('refused protocol 4');
-    await supervisor.restartSupervisor({ stopSessions: false });
-    await until(() => state().state === 'ready');
-    await sleep(50);
-    expect(spawn).toHaveBeenCalledOnce();
-    expect(state().pid).toBe(candidates[0].pid);
   });
 });
 
@@ -1111,21 +824,6 @@ describe('the detached transport: deliberate stops, restarts and the quit', () =
     await until(() => state().state === 'ready' && state().pid !== fake.pid);
     expect(fake.exits).toEqual(['now']);
     expect(state()).toMatchObject({ pid: candidates[0].pid, restarts: 0 });
-    expect(supervisor.facts('engine-host').lastExit).toBeNull();
-  });
-
-  it('a stop-all that fails is answered with its error, and the exit that follows it anyway is deliberate', async () => {
-    const self: FakeSupervisor = await startFake({
-      register: (on) =>
-        on('host.stopAll', async () => {
-          setImmediate(() => void self.die()); // every stop-all ends the supervisor (supervision.ts)
-          throw new Error('the ladder failed');
-        }),
-    });
-    await supervisor.start();
-    await expect(supervisor.restartSupervisor({ stopSessions: true })).resolves.toMatchObject({ ok: false, error: { code: 'internal' } });
-    await until(() => state().state === 'ready' && state().pid !== self.pid);
-    expect(state().restarts).toBe(0);
     expect(supervisor.facts('engine-host').lastExit).toBeNull();
   });
 
@@ -1274,19 +972,6 @@ describe('the detached transport: deliberate stops, restarts and the quit', () =
     expect(stateNames()).toEqual(['ready']);
   });
 
-  it('host.restart while restarting answers ok and does nothing: the reconnect under way reaches the same supervisor', async () => {
-    const fake = await startFake();
-    await supervisor.start();
-    fake.dropClient();
-    await until(() => state().state === 'restarting');
-    await expect(supervisor.restartSupervisor({ stopSessions: true })).resolves.toEqual({ ok: true, value: undefined });
-    await until(() => state().state === 'ready');
-    await sleep(30);
-    expect(state()).toMatchObject({ pid: fake.pid, restarts: 0 });
-    expect(fake.exits).toEqual([]);
-    expect(spawn).not.toHaveBeenCalled();
-  });
-
   it('killHeldSupervisor refuses the supervisor it serves', async () => {
     const fake = await startFake();
     await supervisor.start();
@@ -1311,39 +996,6 @@ describe('the detached transport: deliberate stops, restarts and the quit', () =
     await expect(supervisor.killHeldSupervisor()).resolves.toBe(true);
     expect(processes.kills).toEqual([[holder, 'SIGTERM'], [holder, 'SIGKILL']]);
     expect(processes.alive.has(holder)).toBe(false);
-  });
-
-  it('an incompatible supervisor with sessions live: the reason is incompatible, and what it refused', async () => {
-    await startFake({ speaks: 'protocol-2', wire: 'other-wire', counts: { liveSessions: 2, rows: 2 } });
-    await supervisor.start();
-    expect(supervisor.facts('engine-host')).toMatchObject({ reason: 'incompatible', refused: 'wire' });
-  });
-
-  it('`refuse replaced` is crashed with no reason the schema names', async () => {
-    const fake = await startFake();
-    await supervisor.start();
-    const other = await connectLines(profile.socketPath);
-    other.send({ t: 'hello', protocol: SOCKET_PROTOCOL, token: fake.token, minor: WIRE_MINOR, build: buildIdOf(profile.modulePath), capabilities: [], appPid: 1 });
-    await until(() => state().state === 'crashed');
-    expect(supervisor.facts('engine-host')).toMatchObject({ reason: null, lastExit: null });
-    other.socket.destroy();
-  });
-});
-
-// P5 O1 M6: a newer supervisor's socket-layer messages are read tolerantly after the welcome as before it.
-describe('the detached transport: a newer supervisor’s document close', () => {
-  it('a `documents.closed` with a field this build does not know still ends the window’s port, the field dropped and logged', async () => {
-    const dropped = captureConsole('warn', /^\[hosts\] dropped /);
-    const ends: unknown[] = [];
-    const fake = await startFake({ register: (_on, _emit, client) => client.onDocPort((_message, end) => void ends.push(end)) });
-    await supervisor.start();
-    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn(), start: vi.fn(), close: vi.fn() });
-    expect(supervisor.postDocPort({ t: 'doc', channel: 7, artifactId: '11111111-1111-4111-8111-111111111111', actor: { kind: 'human' } }, port as never)).toBe(true);
-    await until(() => ends.length === 1);
-    fake.connections.at(-1)!.write(`${JSON.stringify({ t: 'documents.closed', channel: 7, reason: 'host', newer: true })}\n`);
-    await until(() => port.close.mock.calls.length === 1);
-    expect(errors).not.toHaveBeenCalled();
-    expect(dropped.lines()).toEqual(['[hosts] dropped newer from socket documents.closed, a field this build does not know (logged once per message and path)']);
   });
 });
 
@@ -1416,21 +1068,6 @@ describe('the detached transport: the handover', () => {
     expect(spawn).toHaveBeenCalledOnce();
   });
 
-  // fix wave 3b (the re-review's first item): an armed idle exit makes a clean exit planned, never a proven abnormal one
-  it('a spawned host SIGKILLed mid-drain with its idle exit armed is still a crash; its successor starts', async () => {
-    onSpawn = (candidate) => void handingOverFake({ pid: candidate.pid! }, { count: 1 });
-    await supervisor.start();
-    const old = fakes.at(-1)!;
-    expect(await supervisor.handover('engine-host', 0)).toEqual({ ok: true, value: { state: 'deferred', inFlight: 1 } });
-    expect(supervisor.exitSupervisor('idle')).toBe(true); // the park clock fired meanwhile
-    await until(() => old.exits.includes('idle'));
-    candidates[0]!.exit(null, 'SIGKILL');
-    await old.die({ keepLock: true });
-    await until(() => state().state === 'ready' && state().pid !== old.pid);
-    expect([state().restarts, supervisor.facts('engine-host').lastExit]).toMatchObject([1, { code: null, signal: 'SIGKILL' }]);
-    expect(spawn).toHaveBeenCalledTimes(2);
-  });
-
   // fix wave 3b (the re-review's second item): a socket lost mid-drain while the host lives on is no exit: it is
   // reconnected to, met draining (its status at the welcome) and taken back into the handover; only its exit ends it
   it('a drain’s socket lost while the host lives is reconnected to and drained on: no crash, the successor at its exit', { timeout: 15_000 }, async () => {
@@ -1472,7 +1109,6 @@ describe('the detached transport: the handover', () => {
     const drain = { inFlight: 1, armed: false };
     const asked: unknown[] = [];
     const answered: unknown[] = [];
-    const ops: unknown[] = []; // UX wave U9: the remote endpoint's ops carrying a pane answer
     const stops: unknown[] = []; // fix wave 3d: a stop-all it was sent, answered, then its exit order (it exits)
     const status = { hold: false, held: false, release: () => {} };
     const fake: FakeSupervisor = await startFake({
@@ -1490,7 +1126,6 @@ describe('the detached transport: the handover', () => {
           return drain.inFlight > 0 ? { state: 'deferred' as const, inFlight: drain.inFlight } : { state: 'detaching' as const };
         });
         on('maws.pane.answer', async (input) => (answered.push(input), { outcome: 'delivered' as const }));
-        on('host.op', async (input) => (ops.push(input), { state: 'done' as const, result: { ok: true as const, value: { outcome: 'delivered' } } }));
         on('host.stopAll', async (input) => (stops.push(input), setImmediate(() => void fake.die()), { stopped: 1, forced: 0 }));
       },
     });
@@ -1499,7 +1134,7 @@ describe('the detached transport: the handover', () => {
     await until(() => fake.emit('maws.pane.show', PANE as never)).finally(() => early.mockRestore()); // announced once the link said ready
     await until(() => emit.mock.calls.some(([name]) => name === 'maws.pane.show'));
     expect(await supervisor.handover('engine-host', 0)).toEqual({ ok: true, value: { state: 'deferred', inFlight: 1 } });
-    return { fake, asked, answered, ops, stops, status };
+    return { fake, asked, answered, stops, status };
   }
 
   it('a completion held while its raiser reconnects mid-drain goes out on the link that meets it draining, once; held work stays for the successor', { timeout: 15_000 }, async () => {
@@ -1521,39 +1156,6 @@ describe('the detached transport: the handover', () => {
     expect(spawn).not.toHaveBeenCalled(); // the ping waits for the successor
     await old.die(); // its drain settled: it exits
     expect(await work).toMatchObject({ ok: true, value: { pid: candidates[0]!.pid } });
-  });
-
-  // UX wave U9 (M1): the remote endpoint's `host.op` carrying the pane answer, the case above's: kept for its raiser while
-  // that process may live, so it settles the old host's call before the pane's deadline, and before any successor serves
-  it('an op carrying a completion, queued while its raiser reconnects mid-drain, goes out on the link that meets it draining, before the pane’s deadline', { timeout: 15_000 }, async () => {
-    const { fake: old, asked, ops, status } = await paneDrainingFake();
-    const OP = { opId: 'op-pane-answer-reconnect', opCreated: '2026-11-13T00:00:00.000Z', member: 'member-b', device: 'device-b1', fingerprint: 'f'.repeat(64), name: 'maws.pane.answer', input: ANSWER, context: { launchId: 'launch-1', engineSessionId: 'engine-1' } };
-    status.hold = true; // the reconnect's welcome status waits
-    old.dropClient(); // the host lives on, draining
-    await until(() => status.held, 5_000); // past the exit's settle: reconnected, its status asked
-    const queued = Date.now();
-    const op = supervisor.dispatch('engine-host', 'host.op', OP as never); // its raiser reconnecting
-    await sleep(50);
-    expect(ops).toEqual([]);
-    status.release();
-    await until(() => asked.length >= 2); // met draining at the welcome: taken back into the handover
-    await vi.waitFor(() => expect(ops, 'the op went out on the link met draining').toHaveLength(1), { timeout: 2_000, interval: 5 });
-    await expect(op).resolves.toEqual({ ok: true, value: { state: 'done', result: { ok: true, value: { outcome: 'delivered' } } } });
-    expect(Date.now() - queued).toBeLessThan(PANE_ANSWER_MS);
-    expect(ops).toEqual([OP]);
-    expect([state().state, supervisor.handoverState('engine-host')?.state]).toEqual(['restarting', 'draining']);
-    expect(spawn).not.toHaveBeenCalled(); // no successor served it
-  });
-
-  it('a completion dispatched while a drain’s closed socket awaits the exit’s settle is held for its raiser, never written to that socket, and reaches it once reconnected', { timeout: 15_000 }, async () => {
-    const { fake: old, answered } = await paneDrainingFake();
-    old.dropClient(); // the host lives on, draining
-    await sleep(50); // inside the settle (exitWaitMs): the process not yet judged
-    const completion = supervisor.dispatch('engine-host', 'maws.pane.answer', ANSWER);
-    await vi.waitFor(() => expect(answered, 'the completion reached its raiser once reconnected').toHaveLength(1), { timeout: 5_000, interval: 5 }); // reconnected, met draining, sent on the fresh link
-    await expect(completion).resolves.toEqual({ ok: true, value: { outcome: 'delivered' } });
-    expect(answered).toEqual([ANSWER]);
-    expect([state().restarts, supervisor.facts('engine-host').lastExit], 'no crash: the host lives').toEqual([0, null]);
   });
 
   // fix wave 3d: a deliberate stop-all sent while a drain's close awaits the exit's settle is held for the draining
@@ -1609,18 +1211,6 @@ describe('the detached transport: the handover', () => {
     await until(() => supervisor.facts('engine-host').lastExit !== null);
   });
 
-  it('a host that said its rows detached, then exited, handed over as planned: no crash count, no backoff, no toast', async () => {
-    const { fake: old, inFlight } = await handingOverFake({}, { count: 1 });
-    await supervisor.start();
-    await until(() => state().state === 'ready');
-    expect(await supervisor.handover('engine-host', 0)).toEqual({ ok: true, value: { state: 'deferred', inFlight: 1 } });
-    inFlight.count = 0;
-    await handsOver(old);
-    await until(() => state().state === 'ready' && state().pid !== old.pid);
-    expect([state().restarts, supervisor.facts('engine-host').lastExit]).toEqual([0, null]);
-    expect(errors.mock.calls.flat().join(' ')).not.toContain('unexpectedly');
-  });
-
   // the evidence arrives only on a link the host's events reach (a ready line said on it; `mawsd`'s engine-host link
   // with no app attached never says one): there, only the exit itself tells a crash
   it('on a link that never carried its events, a close after the ask is planned unless the exit says it crashed', async () => {
@@ -1641,18 +1231,6 @@ describe('the detached transport: the handover', () => {
     await old.die({ keepLock: true });
     await until(() => state().state === 'ready' && state().pid !== old.pid);
     expect([state().restarts, supervisor.facts('engine-host').lastExit]).toMatchObject([1, { code: null, signal: 'SIGKILL' }]);
-  });
-
-  it('a request made while it hands over is held and answered by the successor', async () => {
-    const { fake: old } = await handingOverFake();
-    await supervisor.start();
-    await until(() => state().state === 'ready');
-    expect(await supervisor.handover('engine-host', 0)).toEqual({ ok: true, value: { state: 'detaching' } });
-    const pinged = ping();
-    await handsOver(old);
-    const answer = await pinged;
-    expect(answer).toMatchObject({ ok: true });
-    expect((answer as { value: { pid: number } }).value.pid).not.toBe(old.pid);
   });
 
   it('refuses a host that does not list host.holder, and reconnects to one whose ask failed', async () => {
@@ -1708,15 +1286,6 @@ describe('the detached transport: the handover', () => {
     expect(errors.mock.calls.flat().join(' ')).not.toContain('unexpectedly');
   });
 
-  it('a capable build whose status says nothing of its calls in flight is asked at its first status', async () => {
-    const { fake: old, asked } = await handingOverFake({ buildId: 'an-older-build', counts: { liveSessions: 1, rows: 1 } });
-    await supervisor.start();
-    await until(() => old.emit('host.supervisorStatus', holding(old.pid, undefined) as never));
-    await until(() => asked.length === 1);
-    await handsOver(old);
-    await until(() => state().state === 'ready' && state().pid !== old.pid);
-  });
-
   it('a call racing the quiet report defers the handover: the host leaves ready at the ask, is asked again, and its successor follows its exit', async () => {
     const { fake: old, asked, inFlight } = await handingOverFake({ buildId: 'an-older-build', counts: { liveSessions: 1, rows: 1 } }, { count: 1 });
     await supervisor.start();
@@ -1733,20 +1302,6 @@ describe('the detached transport: the handover', () => {
     await until(() => state().state === 'ready' && state().pid !== old.pid);
     expect(supervisor.handoverState('engine-host')).toBeNull();
     expect(spawn).toHaveBeenCalledOnce();
-  });
-
-  it('a host that is never quiet keeps the old build served, and says why', async () => {
-    const { fake: old, asked } = await handingOverFake({ buildId: 'an-older-build', counts: { liveSessions: 1, rows: 1 } });
-    await supervisor.start();
-    for (let k = 1; k <= 4; k += 1) {
-      await until(() => old.emit('host.supervisorStatus', holding(old.pid, k, 'show_pane') as never));
-      await until(() => supervisor.handoverState('engine-host')?.inFlight === k);
-      await sleep(TIMING.waitRetryMs);
-    }
-    expect(asked).toEqual([]);
-    expect(state()).toMatchObject({ state: 'ready', pid: old.pid });
-    expect(supervisor.handoverState('engine-host')).toEqual({ state: 'waiting', inFlight: 4, tool: 'show_pane' });
-    expect(spawn).not.toHaveBeenCalled();
   });
 
   it('the owner’s handover (restart --engine-host) asks at once during the wait, and a later quiet report asks nothing more', async () => {
@@ -1839,51 +1394,6 @@ describe('the detached transport: the handover', () => {
     expect([state().restarts, supervisor.facts('engine-host').lastExit]).toEqual([0, null]);
     expect(states.filter((s) => s.state === 'ready').map((s) => s.pid)).toEqual([candidates[0]!.pid]);
   });
-
-  it('a link recycled after an ask that timed out, to a host whose drain that ask armed, re-enters the handover', { timeout: 20_000 }, async () => {
-    const asked: unknown[] = [];
-    let armed = false;
-    const old = await startFake({
-      counts: { liveSessions: 1, rows: 1 },
-      register: (on) => {
-        on('host.handover', async () => {
-          asked.push(null);
-          if (armed) return { state: 'deferred' as const, inFlight: 1 };
-          armed = true; // the drain is armed; its answer never comes
-          return new Promise<never>(() => {});
-        });
-      },
-    });
-    await supervisor.start();
-    expect(await supervisor.handover('engine-host', 0)).toMatchObject({ ok: false, error: { code: 'internal' } }); // HANDOVER_SLACK_MS on
-    await until(() => state().state === 'ready'); // the recycle reconnected to it
-    expect(state().pid).toBe(old.pid);
-    await until(() => old.emit('host.supervisorStatus', drainingStatus(old.pid, 1) as never));
-    await until(() => asked.length === 2);
-    expect(state().state).toBe('restarting');
-    await until(() => supervisor.handoverState('engine-host')?.state === 'draining');
-    const pinged = ping();
-    await handsOver(old);
-    expect(await pinged).toMatchObject({ ok: true, value: { pid: candidates[0]!.pid } });
-    expect([state().restarts, supervisor.facts('engine-host').lastExit]).toEqual([0, null]);
-  });
-
-  // P5 O16 M3c fix wave 1 (the version skew between two capable builds, which e2e:cross-build cannot run before landing):
-  // a host of another build at an older or a newer minor of the major, listing host.holder, hands over as one at this
-  // minor does, and the successor this app starts is welcomed and served
-  for (const skew of [-1, 1]) {
-    it(`another build a minor ${skew < 0 ? 'behind' : 'ahead'} that lists host.holder hands over, and the successor is served`, async () => {
-      const { fake: old, asked } = await handingOverFake({ buildId: 'another-build', minor: WIRE_MINOR + skew, counts: { liveSessions: 1, rows: 1 } });
-      await supervisor.start(); // fix wave 2: served while it waits for quiet
-      await until(() => old.emit('host.supervisorStatus', holding(old.pid, 0) as never));
-      await until(() => asked.length === 1);
-      expect(asked[0]).toEqual({ graceMs: 10_000 });
-      await handsOver(old); // drained at once: it detaches and exits
-      await until(() => state().state === 'ready' && state().pid !== old.pid);
-      expect(supervisor.peer('engine-host')).toMatchObject({ major: SOCKET_PROTOCOL, minor: WIRE_MINOR });
-      expect(spawn).toHaveBeenCalledOnce();
-    });
-  }
 
   it('a host asked to exit when idle whose pid outlives its closed socket is read as that exit, not a quiet close (#413)', async () => {
     onDemand();

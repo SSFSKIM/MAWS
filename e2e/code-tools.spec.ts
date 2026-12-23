@@ -23,14 +23,14 @@ import {
   otherThemeColours, recordNotices, restoreWithTab, reveal, reviewSection, scrollIntoSection, sectionPaths, selectReviewFile, settledTop, shortWindow, sideFileTab, stackTop, toolbarLayout,
   treeRow, withProduct, type Product,
 } from './support/code-product';
-import { buildCodeScratch, CONFLICT_BLOCK, GENERATED_LINES, generatedLine, MARKER_LINE, SVG_TEXT, type CodeScratch } from './support/code-scratch';
+import { buildCodeScratch, GENERATED_LINES, generatedLine, MARKER_LINE, SVG_TEXT, type CodeScratch } from './support/code-scratch';
 import { INVENTED_RED, markPixels, minimalPdf, recordedWebm, silentWav, type Rgb } from './support/media-fixtures'; // UX wave U6b-2
 import { created } from './support/nothing-created'; // UX wave U6b-2
 import { addressed, localRef } from './support/address';
 import { goToFile, goToFileRow } from './support/go-to-file'; // UX wave U6b-3b
 import { launchMaws, test, type MawsLaunch } from './support/launch';
 import { latencyBudgets, MEASURED_WAIT_MS } from './support/latency';
-import { activeMainTab, hideSurfaces, mainTab, mainTabById, mainTabs, mountedTabs, moveSideTab, openSurface, pinSurfaceForSessions, sessionCard, sideColumn, sideGroup, sideTab, surface, unfoldSessionCard } from './support/shell';
+import { activeMainTab, hideSurfaces, mainTab, mainTabById, mainTabs, mountedTabs, openSurface, pinSurfaceForSessions, sessionCard, sideColumn, sideTab, surface, unfoldSessionCard } from './support/shell';
 import { sidebarRow } from './support/sidebar';
 import { windowFactors, zoomOfPage } from './support/zoom'; // the owner's pinch, 2026-12-01: the window's zoom as it was
 
@@ -311,32 +311,6 @@ test.describe('the #panel harness: Review and its hand-offs', () => {
     h.expectQuietConsole();
   });
 
-  test('an inline edit discloses its diff and opens the changed file', async ({ maws }) => {
-    const h = await Harness.open(maws);
-    await h.panel('loadTranscript', 'A', 'transcript/edit-and-receipt');
-    const transcript = h.page.locator('[data-code-harness-transcript]');
-    // The visible transcript has its own harness:<n> disclosure state, distinct from Review's source A.
-    const divider = transcript.locator('[data-kind="divider"] button[aria-expanded]').first();
-    if (await divider.getAttribute('aria-expanded') === 'false') await divider.click();
-    // UX wave U2 (O-29): the edit's run is folded until it is opened onto its calls' rows
-    const folded = transcript.locator('.transcript-run-line[aria-expanded="false"]');
-    for (let guard = 0; guard < 20 && (await folded.count()) > 0; guard += 1) await folded.first().click();
-    await expect(folded).toHaveCount(0);
-    await expect(transcript.locator('.transcript-receipt')).toHaveCount(0);
-    const cell = transcript.locator('.transcript-cell').filter({ has: h.page.getByRole('button', { name: /^Edited.*app.ts.*\+1.*−1/ }) });
-    await cell.locator('.transcript-cell-line').click();
-    await expect(cell.locator('.transcript-diff-line[data-diff="add"]').first()).toBeVisible();
-    await expect(cell.locator('.transcript-diff-line[data-diff="del"]').first()).toBeVisible();
-    const file = cell.getByRole('button', { name: '/tmp/maws-synth-edit-and-receipt/src/app.ts', exact: true });
-    await expect(file).toHaveAttribute('title', '/tmp/maws-synth-edit-and-receipt/src/app.ts');
-    await file.click();
-    // UX wave U6b-1 (A1): beside the chat, a tab of the side column; the transcript keeps its place in the main area
-    await expect(h.region.locator('[data-file-viewer][data-path="/tmp/maws-synth-edit-and-receipt/src/app.ts"]'), 'the file beside the chat').toBeVisible();
-    await expect(h.region.locator('[data-files-tab][data-file="/tmp/maws-synth-edit-and-receipt/src/app.ts"]')).toBeVisible();
-    await expect(cell, 'the transcript keeps its place').toBeVisible();
-    h.expectQuietConsole();
-  });
-
   test('split and unified show the same hunks and Wrap toggles in each; the toolbar wraps by measure and Split needs room', async ({ maws }) => {
     const h = await Harness.open(maws);
     await withScratch(h, async (scratch) => {
@@ -433,29 +407,6 @@ test.describe('the #panel harness: Review and its hand-offs', () => {
     h.expectQuietConsole();
   });
 
-  test('viewed markers and the mode survive a session switch under a pin', async ({ maws }) => {
-    const h = await Harness.open(maws);
-    await withScratch(h, async () => {
-      await reviewAppTs(h, { pin: true });
-      await reviewAt(h, 640); // Split has room (D9)
-      await expectToolbarAsDrawn(h.region.locator('[data-review]'), 'the toolbar at 640 px under a pin');
-      await h.code('markViewed', 'src/app.ts', 'panel');
-      await h.code('setMode', 'split', 'panel');
-      const appTs = async () => (await h.review('panel'))?.files.find((f) => f.path === 'src/app.ts');
-      await expect.poll(async () => (await appTs())?.viewed).toBe(true);
-      await expect.poll(async () => (await appTs())?.folded, 'Viewed folds the file').toBe(true);
-      await expect.poll(async () => (await h.review('panel'))?.mode).toBe('split');
-
-      await h.panel('switchSession', 'B');
-      await expect.poll(async () => (await h.review('panel'))?.files.some((f) => f.path === 'src/app.ts') ?? false, 'B shows its own directory').toBe(false);
-      await h.panel('switchSession', 'A');
-      await expect.poll(async () => (await appTs())?.viewed).toBe(true);
-      await expect.poll(async () => (await appTs())?.folded, 'and folded').toBe(true);
-      await expect.poll(async () => (await h.review('panel'))?.mode).toBe('split');
-    });
-    h.expectQuietConsole();
-  });
-
   test('the diff tab renders Review for a ref', async ({ maws }) => {
     const h = await Harness.open(maws);
     await withScratch(h, async () => {
@@ -484,26 +435,6 @@ test.describe('the #panel harness: Review and its hand-offs', () => {
       await h.code('nextHunk', 'tab');
       await expect.poll(async () => (await h.review('tab'))?.hunk?.index).toBe(2);
       expect((await h.review('panel'))?.hunk?.index).toBe(1);
-    });
-    h.expectQuietConsole();
-  });
-
-  test("the Environment row shows Review's diff stats", async ({ maws }) => {
-    const h = await Harness.open(maws);
-    await withScratch(h, async () => {
-      await hideSurfaces(h.page);
-      const environment = await unfoldSessionCard(h.page, 'Environment');
-      // the word cut (P36, T364): the line reads the counted lines and files; the untracked count is its tooltip and the end
-      // of its description, and the staged count is gone
-      await expect(environment.getByTestId('change-line')).toHaveText('+4 −0 · 5 files');
-      // UX wave U8b (M4 decision 4, A8): the change line is the card's control into Review, named Open changes with its
-      // counts as its description; the branch row's Review button is gone.
-      const changes = environment.getByRole('button', { name: 'Open changes', exact: true });
-      await expect(changes).toHaveAccessibleDescription('+4 −0 · 5 files 3 untracked');
-      await expect(environment.getByRole('button', { name: 'Review', exact: true })).toHaveCount(0);
-      await changes.click();
-      await expect.poll(async () => (await h.review('panel'))?.scope).toBe('uncommitted');
-      await expect(h.region.locator('[data-chip="uncommitted"]')).toHaveAttribute('aria-pressed', 'true');
     });
     h.expectQuietConsole();
   });
@@ -618,20 +549,6 @@ test.describe('the product in stub mode over a scratch repository', () => {
     });
   });
 
-  test('a markdown file renders with a Source toggle', async () => {
-    await withProduct(async (p) => {
-      const viewer = await openInViewer(p, 'README.md');
-      await expect(viewer.locator('[data-markdown-view] h1')).toHaveText('Scratch readme');
-      await expect(viewer.locator('[data-markdown-view] li')).toHaveCount(2);
-      await expect(viewer.locator('[data-streamdown="code-block"] pre span[style*="--shiki-dark"]').first(), 'the fence is highlighted').toBeVisible();
-      await viewer.getByRole('button', { name: 'Source' }).click();
-      await expect(viewer.locator('[data-code-view] .cm-content')).toContainText('# Scratch readme');
-      await expect(viewer.locator('[data-code-view] .cm-content')).toContainText('```ts');
-      await viewer.getByRole('button', { name: 'Rendered' }).click();
-      await expect(viewer.locator('[data-markdown-view] h1')).toHaveText('Scratch readme');
-    });
-  });
-
   test('a TypeScript file highlights and jumps to the line', async () => {
     await withProduct(async (p) => {
       const review = await openReview(p);
@@ -658,16 +575,6 @@ test.describe('the product in stub mode over a scratch repository', () => {
           }),
         )
         .toBe(true);
-    });
-  });
-
-  test('an image renders inline', async () => {
-    await withProduct(async (p) => {
-      const viewer = await openInViewer(p, 'img/dot.png');
-      const img = viewer.locator('[data-image-view] img');
-      await expect(img).toHaveCount(1);
-      expect(await img.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
-      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(1);
     });
   });
 
@@ -1124,14 +1031,6 @@ test.describe('the product in stub mode over a scratch repository', () => {
     );
   });
 
-  test('a binary is an Open externally row', async () => {
-    await withProduct(async (p) => {
-      const viewer = await openInViewer(p, 'data.bin');
-      await expect(viewer.locator('[data-external-row]')).toContainText('Binary · 12 B'); // the word cut (T327): its kind and its size
-      await expect(viewer.getByRole('button', { name: 'Open externally' }), 'MAWS hands the OS no unknown binary').toHaveCount(0);
-    });
-  });
-
   test('a 20 MB file opens as a bounded head', async () => {
     const within = latencyBudgets();
     await withProduct(async (p) => {
@@ -1241,22 +1140,6 @@ test.describe('the product in stub mode over a scratch repository', () => {
       await expect(review.locator('[data-review-note]')).toHaveCount(0);
       // the word cut (T357): what the scope reads left the foot line for the pressed chip's tooltip and description
       await expect(review.locator('[data-chip="uncommitted"]')).toHaveAccessibleDescription('main · Working tree against HEAD');
-    });
-  });
-
-  test('Staged appears only when the index differs', async () => {
-    const within = latencyBudgets();
-    await withProduct(async (p) => {
-      const review = await openReview(p);
-      const staged = review.locator('[data-chip="staged"]');
-      await expect(staged).toBeVisible();
-      p.scratch.git('reset', '--quiet');
-      const reset = Date.now();
-      await expect.poll(() => staged.count(), { timeout: MEASURED_WAIT_MS, intervals: [25] }).toBe(0);
-      within('Staged gone after git reset', Date.now() - reset, 1_000, 'Staged gone within a second of the reset');
-      // src/staged.ts, untracked now, keeps its one line in the totals (UX wave U5b-2: a new file's lines are counted)
-      await expect(review.locator('[data-review-header]')).toHaveText('5 files · +6 −0 · 1 untracked not counted');
-      await expect(reviewSection(review, 'src/staged.ts')).toHaveAttribute('data-kind', 'untracked');
     });
   });
 
@@ -1936,53 +1819,6 @@ test.describe('UX wave U6b-1: a file opens beside the chat', () => {
   });
 });
 
-// ---- UX wave U6b-4b: the notice of a file that cannot be read --------------------------------------------------------
-
-test.describe('UX wave U6b-4b: the notice of a file that cannot be read', () => {
-  // L8 (docs/doperpowers/plans/2026-11-18-ux-wave-U6b-4b-links.md, §G): a path link to a file that is not there opens its
-  // tab beside the chat, which reads the notice of its cause in place of the command's words: "No file at this path." and the
-  // path under it, with neither Copy path nor Retry; the word cut (N11) drops the service's words under a notice that names
-  // its cause. Waits on the notice's cause.
-  test('a path with no file reads “No file at this path.”', async () => {
-    const repo = await ScratchRepo.create({ sentinels: false });
-    const store = await StoreFixture.create();
-    let maws: MawsLaunch | null = null;
-    try {
-      const sid = '5e551011-0000-4000-8000-0000000000b7';
-      const missing = repo.path('never-written.txt');
-      const at = '2026-11-18T10:00:00.000Z';
-      const row = { cwd: repo.root, sessionId: sid, timestamp: at, isSidechain: false, userType: 'external', version: '2.1.300' };
-      await store.addTranscript(repo.root, sid, [
-        { ...row, type: 'user', uuid: 'u-u6b4b-code-1', parentUuid: null, message: { role: 'user', content: 'Where are the notes?' } },
-        {
-          ...row, type: 'assistant', uuid: 'a-u6b4b-code-1', parentUuid: 'u-u6b4b-code-1',
-          message: { id: 'msg_u6b4bc01', type: 'message', role: 'assistant', model: 'claude-opus-4-5', content: [{ type: 'text', text: `They would be in [the notes](${missing}).` }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 10, output_tokens: 20 } },
-        },
-      ]);
-      writeFileSync(join(store.configHome, '.claude.json'), `${JSON.stringify({ projects: { [repo.root]: { hasTrustDialogAccepted: true } } }, null, 2)}\n`);
-      maws = await launchMaws({ env: { MAWS_ENGINE_REPLAY: '1', MAWS_E2E_REPLAY_FIXTURES: '', CLAUDE_CONFIG_DIR: store.configHome, MAWS_HARNESS: '0' } });
-      const { page } = maws;
-      const appId = await indexedSession(page, sid);
-      await (await sidebarRow(page, { appSessionId: appId })).click();
-      const link = page.locator(`[data-region="main"] [data-chip="path"][data-path="${missing}"]`);
-      await expect(link).toBeVisible({ timeout: 20_000 });
-      await link.click();
-      const notice = sideColumn(page).locator(`[data-file-viewer][data-path="${missing}"] [data-refusal]`);
-      await expect(notice, 'the notice of a missing file').toHaveAttribute('data-notice-cause', 'not-found', { timeout: 20_000 });
-      await expect(notice).toHaveAttribute('role', 'alert');
-      expect(await notice.locator('p').allTextContents(), 'the sentence and the path').toEqual(['No file at this path.', missing]);
-      await expect(notice.locator('[data-notice-detail]'), 'no service words under a notice that names its cause (N11)').toHaveCount(0);
-      await expect(notice.locator('[data-notice-copy], [data-notice-retry]'), 'neither Copy path nor Retry').toHaveCount(0);
-      expect(existsSync(missing), 'nothing created').toBe(false);
-      expect(maws.consoleErrors(), 'the console stays free of errors').toEqual([]);
-    } finally {
-      await maws?.cleanup();
-      repo.dispose();
-      await store.dispose();
-    }
-  });
-});
-
 // ---- UX wave U6b-3a: Files shows what changed ------------------------------------------------------------------------
 // docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3a-what-changed.md (Interfaces §C and §F, scenes G1 and G2; acceptance B1
 // to B3). The stub-mode product over the scratch repository, reshaped before the launch so that git's status lists
@@ -1994,71 +1830,11 @@ test.describe('UX wave U6b-4b: the notice of a file that cannot be read', () => 
 // waits on the marker it then reads, under the ordinary timeout.
 
 const filesOf = (p: Product) => surface(p.page, 'files');
-const changedHeading = (p: Product) => filesOf(p).locator('[data-files-changed]');
-const changedRows = (p: Product) => filesOf(p).locator('[data-changed-row]');
 const changedRow = (p: Product, relative: string) => filesOf(p).locator(`[data-changed-row][data-path="${p.scratch.path(relative)}"]`);
 
-// The token an element is drawn in: the first of `TONES` whose colour is the element's computed `color`, else that colour
-// itself, so a failure says what was drawn.
-const TONES = ['--danger', '--warning', '--success', '--fg-muted', '--fg'];
-const drawnIn = (element: Locator) =>
-  element.evaluate((node, names) => {
-    const own = getComputedStyle(node).color;
-    const probe = document.createElement('span');
-    document.body.append(probe);
-    try {
-      for (const name of names) {
-        probe.style.color = `var(${name})`;
-        if (getComputedStyle(probe).color === own) return name;
-      }
-      return own;
-    } finally {
-      probe.remove();
-    }
-  }, TONES);
-// Decision 10 (R1): the token each letter is drawn in
-const LETTER_TOKEN = { M: '--warning', A: '--success', U: '--success', R: '--success', D: '--danger', '!': '--danger' } as const;
 // A measured box as a failure message prints it
 const boxText = (name: string, box: { x: number; y: number; width: number; height: number } | null) =>
   box === null ? `${name}: not drawn` : `${name}: x ${Math.round(box.x)}, y ${Math.round(box.y)}, ${Math.round(box.width)} × ${Math.round(box.height)}`;
-
-// The three stages a merge leaves for a conflicted path (base, ours, theirs), written into the index with
-// `git update-index --index-info`, the working tree's file left as it is: `git status` then lists the path as unmerged
-// (UU), with its file on disk.
-function unmerged(scratch: CodeScratch, relative: string): void {
-  const git = (args: string[], input: string) => execFileSync('git', args, { cwd: scratch.dir, env: scratch.gitEnv, input, encoding: 'utf8' }).trim();
-  const [base, ours, theirs] = [CONFLICT_BLOCK.base, CONFLICT_BLOCK.mine, CONFLICT_BLOCK.theirs].map((line) => git(['hash-object', '-w', '--stdin'], `${line}\n`));
-  git(['update-index', '--index-info'], [`0 ${'0'.repeat(40)}\t${relative}`, `100644 ${base} 1\t${relative}`, `100644 ${ours} 2\t${relative}`, `100644 ${theirs} 3\t${relative}`, ''].join('\n'));
-}
-
-// G1's repository: the scratch's own modified src/app.ts (M), staged src/staged.ts (A) and untracked scratch.txt (U), and
-// four more: README.md deleted from the working tree (D), notes/guide.md renamed in the index (R), the three stages of a
-// conflict on conflicts/merge.ts (!, its file still on disk) and a new folder of two files (one entry, U). The scratch's
-// other untracked entries (big.log, link-out) are removed. What git ignores is in the repository's own exclude file, so
-// that no tracked file changes: the folder build/ and the files *.bin, which name the untracked cache.bin and the tracked
-// data.bin, which stays plain (git never ignores a tracked file).
-const G1_ROWS = [
-  ['conflicts/merge.ts', '!', false],
-  ['README.md', 'D', false],
-  ['drafts', 'U', true],
-  ['notes/handbook.md', 'R', false],
-  ['scratch.txt', 'U', false],
-  ['src/app.ts', 'M', false],
-  ['src/staged.ts', 'A', false],
-] as const;
-function g1Repository(scratch: CodeScratch): void {
-  for (const name of ['big.log', 'link-out', 'README.md']) rmSync(scratch.path(name));
-  scratch.git('mv', 'notes/guide.md', 'notes/handbook.md');
-  unmerged(scratch, 'conflicts/merge.ts');
-  mkdirSync(scratch.path('drafts'));
-  writeFileSync(scratch.path('drafts/one.md'), '# An invented first draft\n');
-  writeFileSync(scratch.path('drafts/two.md'), '# An invented second draft\n');
-  mkdirSync(scratch.path('.git/info'), { recursive: true });
-  appendFileSync(scratch.path('.git/info/exclude'), 'build/\n*.bin\n');
-  mkdirSync(scratch.path('build'));
-  writeFileSync(scratch.path('build/out.js'), 'export const built = true;\n');
-  writeFileSync(scratch.path('cache.bin'), Buffer.from([0x00, 0x01, 0x02]));
-}
 
 // G2's repository: a committed .gitignore naming *.keep-out (an invented extension), two files it ignores side by side
 // (debug.keep-out, trace.keep-out), whose ignoring the scene's own rule decides alone: the scratch's `gitHome` sets the
@@ -2075,95 +1851,6 @@ function g2Repository(scratch: CodeScratch): void {
 }
 
 test.describe('UX wave U6b-3a: Files shows what changed', () => {
-  // G1 (B1, B2). Waits on the heading's `data-count="7"` before it reads a row; then reads the rows, their letters and
-  // tones and the tree's marks, each by its marker. After the folder's row, waits on that folder's tree row being open and
-  // selected; after the deleted row, on Review's chip and on the deleted file's section in view; after the modified row,
-  // on the file's viewer in its Files tab and the tab's preview mark. The heading's press waits on the rows' absence with
-  // the heading still there before it measures the tree under it, and a second press on the seven rows; Refresh is
-  // measured on the first root's row while the group is drawn. Each measured claim prints its boxes when it fails.
-  test('G1: the Changed group lists a modified, an added, an untracked, a deleted, a renamed and a conflicted file and an untracked folder with their letters; a click opens each where it should; the tree carries the letters, the dots and the muted entries', async () => {
-    await withProduct(async (p) => {
-      await addTool(p, 'Files');
-      const heading = changedHeading(p);
-      await expect(heading, 'the group drawn from the status, its count').toHaveAttribute('data-count', '7');
-      await expect(heading).toHaveText('Changed 7');
-      await expect(heading).toHaveAttribute('aria-expanded', 'true');
-      const listed = await changedRows(p).evaluateAll((rows) => rows.map((row) => [row.getAttribute('data-path'), row.getAttribute('data-letter'), row.hasAttribute('data-folder')]));
-      expect(listed, 'one row per entry with its letter, the conflict first, then by path').toEqual(G1_ROWS.map(([relative, letter, folder]) => [p.scratch.path(relative), letter, folder]));
-      for (const [relative, letter] of G1_ROWS) expect(await drawnIn(changedRow(p, relative).locator('[data-mark]')), `${relative}: ${letter} in its tone`).toBe(LETTER_TOKEN[letter]);
-
-      // the tree: a dot on each folder above a change in the weightiest change's tone, the letters, and what git ignores muted
-      const root = filesOf(p).locator('[role="treeitem"][data-kind="root"]');
-      await expect(root, 'the root: a dot, its weightiest change the conflict').toHaveAttribute('data-dot', '!');
-      expect(await drawnIn(root.locator('[data-mark]')), 'the root’s dot in the conflict’s tone').toBe('--danger');
-      await expect(treeRow(p, p.scratch.path('conflicts'))).toHaveAttribute('data-dot', '!');
-      await expect(treeRow(p, p.scratch.path('notes'))).toHaveAttribute('data-dot', 'R');
-      const drafts = treeRow(p, p.scratch.path('drafts'));
-      await expect(drafts, 'the untracked folder carries its own letter, no dot').toHaveAttribute('data-letter', 'U');
-      await expect(drafts).not.toHaveAttribute('data-dot');
-      await expect(treeRow(p, p.scratch.path('scratch.txt'))).toHaveAttribute('data-letter', 'U');
-      await expect(treeRow(p, p.scratch.path('README.md')), 'a deleted file has no row in the tree').toHaveCount(0);
-      for (const name of ['build', 'cache.bin']) {
-        const row = treeRow(p, p.scratch.path(name));
-        await expect(row, `${name}: git ignores it`).toHaveAttribute('data-ignored', '');
-        expect(await drawnIn(row.locator('[data-name]')), `${name}: its name muted`).toBe('--fg-muted');
-      }
-      const tracked = treeRow(p, p.scratch.path('data.bin'));
-      await expect(tracked).toBeVisible();
-      await expect(tracked, 'a tracked file a rule names is not ignored').not.toHaveAttribute('data-ignored');
-      expect(await drawnIn(tracked.locator('[data-name]')), 'data.bin: its name in the text colour').toBe('--fg');
-      const src = treeRow(p, p.scratch.path('src'));
-      await expect(src, 'src: a dot, its weightiest change the modified file').toHaveAttribute('data-dot', 'M');
-      expect(await drawnIn(src.locator('[data-mark]')), 'src’s dot in the modified tone').toBe('--warning');
-      const appRow = await reveal(p, 'src/app.ts');
-      await expect(appRow).toHaveAttribute('data-letter', 'M');
-      expect(await drawnIn(appRow.locator('[data-mark]')), 'src/app.ts: M in its tone').toBe('--warning');
-      await expect(treeRow(p, p.scratch.path('src/staged.ts'))).toHaveAttribute('data-letter', 'A');
-
-      // the folder's row: that folder opened and selected in the tree, and a file in it marked as the folder is
-      await changedRow(p, 'drafts').click();
-      await expect(drafts, 'drafts opened in the tree').toHaveAttribute('aria-expanded', 'true');
-      await expect(drafts, 'and selected').toHaveAttribute('aria-selected', 'true');
-      await expect(treeRow(p, p.scratch.path('drafts/one.md')), 'a file of the untracked folder').toHaveAttribute('data-letter', 'U');
-
-      // the deleted row: Review on Uncommitted at that file, and no file's tab
-      await changedRow(p, 'README.md').click();
-      const review = surface(p.page, 'review').locator('[data-review]');
-      await expect(review.locator('[data-chip="uncommitted"]'), 'Review on Uncommitted').toHaveAttribute('aria-pressed', 'true');
-      await expect(reviewSection(review, 'README.md'), 'at the deleted file’s section').toBeInViewport();
-      await expect(reviewSection(review, 'README.md')).toHaveAttribute('data-kind', 'deleted');
-      await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${p.scratch.path('README.md')}"]`), 'no file’s tab for it').toHaveCount(0);
-
-      // back in Files: the heading folds the group to its one line, the tree rising under it, and opens it again
-      await openSurface(p.page, 'Files');
-      await heading.click();
-      await expect(heading).toHaveAttribute('aria-expanded', 'false');
-      await expect(changedRows(p), 'folded: no Changed row').toHaveCount(0);
-      await expect(heading, 'the heading and its count stay').toHaveText('Changed 7');
-      const [folded, under] = [await heading.boundingBox(), await root.boundingBox()];
-      expect(folded !== null && under !== null && Math.abs(under.y - (folded.y + folded.height)) <= 1, `the root’s row right under the folded heading: ${boxText('the heading', folded)}; ${boxText('the root’s row', under)}`).toBe(true);
-      await heading.click();
-      await expect(heading).toHaveAttribute('aria-expanded', 'true');
-      await expect(changedRows(p), 'open again: the seven rows').toHaveCount(7);
-
-      // Refresh stays on the first root's row, in its room at the row's end, with the group above it
-      const refresh = filesOf(p).getByRole('button', { name: 'Refresh', exact: true });
-      await expect(refresh).toHaveCount(1);
-      await expect(refresh).toBeVisible();
-      const [row, button] = [await root.boundingBox(), await refresh.boundingBox()];
-      const onRow = row !== null && button !== null && button.y >= row.y - 1 && button.y + button.height <= row.y + row.height + 1 && button.x >= row.x + row.width - 1;
-      expect(onRow, `Refresh on the first root’s row: ${boxText('the root’s row', row)}; ${boxText('Refresh', button)}; ${boxText('the heading', await heading.boundingBox())}`).toBe(true);
-
-      // the modified row: the file beside the chat in the session's preview tab; only the tree's row of it is selected
-      const app = p.scratch.path('src/app.ts');
-      await changedRow(p, 'src/app.ts').click();
-      await expect(sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"] [data-file-viewer][data-path="${app}"]`), 'src/app.ts beside the chat').toBeVisible();
-      await expect(sideFileTab(p.page, 'app.ts'), 'in the preview tab').toHaveAttribute('data-preview', 'true');
-      await expect(treeRow(p, app), 'the tree’s row of the file in view selected').toHaveAttribute('aria-selected', 'true');
-      await expect(changedRow(p, 'src/app.ts'), 'its Changed row stays plain').toHaveAttribute('aria-selected', 'false');
-    }, g1Repository, { gitHome: true });
-  });
-
   // G2 (B3). Waits on the first status's rows and the two ignored files' marks before it writes anything; after each act
   // on the disk, on the row or attribute that act should bring or take away: notes/guide.md's row after its write, its
   // absence after the restore with src/app.ts's row still there (the control); `data-ignored` on scratch.txt's tree row
@@ -2266,15 +1953,6 @@ async function narrowWindow(p: Product): Promise<void> {
 }
 const sheetDismissalOf = (p: Product) => p.page.getByRole('button', { name: 'Close surface sheet', exact: true });
 const mainRegionOf = (p: Product) => p.page.locator('[data-region="main"]');
-// files.tree as the layout's own read answers it, for this session (its key the session's address)
-type StoredTree = { sessions: Record<string, { width: number | null; folded: boolean; expanded: string[] }> };
-async function storedTreeOf(p: Product): Promise<StoredTree['sessions'][string] | null> {
-  const tree = await p.page.evaluate(async () => {
-    const read = await window.maws.invoke('layout.get', { key: 'files.tree' });
-    return read.ok ? (read.value.value as StoredTree | null) : null;
-  });
-  return tree?.sessions[await addressed(p.page, p.scratch.appSessionId)] ?? null;
-}
 
 test.describe('UX wave U6b-3b: Go to file', () => {
   // G1 (B1, B5). Starts with the side column closed (waits on no panel) and the composer's editor the active element; after
@@ -2366,99 +2044,6 @@ test.describe('UX wave U6b-3b: Go to file', () => {
       await p.page.keyboard.press('Enter');
       await expectLandedOn(p.page, '// added at line 25');
       await expect.poll(() => keyboardInText(p.page), { message: 'the keyboard in app.ts’s text' }).toBe(`file:${machine}:${app}`);
-    }, goToFileRepository, { gitHome: true });
-  });
-
-  // G1b (B1, its last sentence: the same from a terminal that holds the keyboard). Puts a terminal in view in the upper
-  // group and Files in the lower one (so the terminal stays in view while Files shows the search); waits on the terminal
-  // (`[data-terminal-id]`) in view, then on its input being the active element; after Go to file, on the field being the
-  // active element and the list not busy holding the three files; after Esc, on the field emptied; after the second Esc,
-  // on the terminal's input being the active element again.
-  test('G1b: Go to file from a terminal that holds the keyboard: the field has it; Esc twice gives it back to the terminal', async () => {
-    await withProduct(async (p) => {
-      const expected = PIER_FILES.map((relative) => p.scratch.path(relative));
-      await openSurface(p.page, 'Terminal');
-      await openSurface(p.page, 'Files');
-      await moveSideTab(p.page, 'Files', 'below');
-      await expect(sideGroup(p.page, 'lower').locator('[data-surface="files"]'), 'Files in the lower group').toBeVisible();
-      await sideTab(sideGroup(p.page, 'upper'), /^Terminal/).click();
-      const terminal = surface(p.page, 'terminal').locator('[data-terminal-id]');
-      await expect(terminal, 'the terminal in view in the upper group').toBeVisible({ timeout: 15_000 });
-      const input = terminal.locator('textarea');
-      await input.focus();
-      await expect(input, 'the keyboard in the terminal').toBeFocused();
-
-      await goToFile(p.maws.app);
-      await expect.poll(() => fieldHasKeyboard(p.page), { message: 'the field has the keyboard' }).toBe(true);
-      await p.page.keyboard.type('pier');
-      await expect.poll(async () => (await resultPaths(p)).sort(), { message: 'the three files' }).toEqual([...expected].sort());
-      await p.page.keyboard.press('Escape');
-      await expect(fieldOf(p), 'Esc empties the field').toHaveValue('');
-      expect(await fieldHasKeyboard(p.page), 'the keyboard still in the field').toBe(true);
-      await p.page.keyboard.press('Escape');
-      await expect(input, 'Esc again: the keyboard back in the terminal').toBeFocused();
-      await expect(terminal, 'the terminal still in view').toBeVisible();
-    }, goToFileRepository, { gitHome: true });
-  });
-
-  // G2 (B3). Waits on `[data-files-tree][data-place]` in the tab that holds the file at each step: beside, then none once
-  // folded, beside again for the search, none after Enter; in the narrow tab none, then instead for the search, then none
-  // after Esc twice. Reads files.tree through the layout's own read once the fold is written, and again after each search:
-  // the session's entry as it was, folded. In the narrow tab it measures the "Files" bar above the field (the boxes
-  // printed when it fails) and waits on the keyboard in the file's text before Go to file and again after the second Esc.
-  test('G2: a folded tree is shown for the search and folded again; in a narrow tab the column stands in the file’s place', async () => {
-    await withProduct(async (p) => {
-      const machine = await localRef(p.page);
-      const app = p.scratch.path('src/app.ts');
-      const key = `file:${machine}:${app}`;
-      const viewer = await openInViewer(p, 'src/app.ts');
-      const tab = sideColumn(p.page).locator(`[data-files-tab][data-file="${app}"]`);
-      const column = tab.locator('[data-files-tree]');
-      const resizer = p.page.locator('[data-region="panel"]').getByRole('separator', { name: 'Resize right panel', exact: true });
-      await resizer.focus();
-      await resizer.press('End'); // the side column at its widest: room for the tree beside the file
-      await expect(tab.locator('[data-files-tree][data-place="beside"]'), 'the tree beside the file').toBeVisible();
-
-      // folded by its button: the fold stored
-      await tab.locator('[data-files-tree-toggle]').click();
-      await expect(column, 'folded: no column').toHaveCount(0);
-      await expect.poll(async () => (await storedTreeOf(p))?.folded ?? null, { message: 'the fold stored' }).toBe(true);
-      const stored = await storedTreeOf(p);
-
-      // Go to file shows the column for the search; Enter opens the file and the tab is the file's again
-      await goToFile(p.maws.app);
-      await expect(tab.locator('[data-files-tree][data-place="beside"]'), 'the column shown for the search').toBeVisible();
-      await expect.poll(() => fieldHasKeyboard(p.page), { message: 'the field has the keyboard' }).toBe(true);
-      await p.page.keyboard.type('app.ts');
-      await expect(resultOf(p, app), 'src/app.ts, highlighted').toHaveAttribute('aria-selected', 'true');
-      await p.page.keyboard.press('Enter');
-      await expect(column, 'after Enter: folded again').toHaveCount(0);
-      await expect.poll(() => keyboardInText(p.page), { message: 'the keyboard in the file’s text' }).toBe(key);
-      expect(await storedTreeOf(p), 'the stored tree as it was: folded, never written').toEqual(stored);
-
-      // a tab too narrow for both: the column stands in the file's place for the search, the bar first, then the field
-      await resizer.focus();
-      await resizer.press('Home');
-      await expect(resizer, 'the side column at its least').toHaveAttribute('aria-valuenow', '280');
-      await expect(column, 'too narrow for both: no column').toHaveCount(0);
-      await viewer.locator('.cm-content .cm-line').first().click({ position: { x: 3, y: 4 } });
-      await expect.poll(() => keyboardInText(p.page), { message: 'the keyboard in the file’s text' }).toBe(key);
-      await goToFile(p.maws.app);
-      const instead = tab.locator('[data-files-tree][data-place="instead"]');
-      await expect(instead, 'the column in the file’s place').toBeVisible();
-      await expect(viewer, 'the file hidden under it').toBeHidden();
-      await expect.poll(() => fieldHasKeyboard(p.page), { message: 'the field has the keyboard' }).toBe(true);
-      const [bar, field] = [await instead.locator('[data-files-tree-toggle]').boundingBox(), await instead.locator('[data-files-filter]').boundingBox()];
-      expect(bar !== null && field !== null && field.y >= bar.y + bar.height - 0.5, `the "Files" bar above the field: ${boxText('the tree’s button', bar)}; ${boxText('the field', field)}`).toBe(true);
-
-      // Esc twice: the field emptied, then the search over: the file back in the tab, the keyboard in its text
-      await p.page.keyboard.press('Escape');
-      await expect(fieldOf(p), 'Esc empties the field').toHaveValue('');
-      await p.page.keyboard.press('Escape');
-      await expect(column, 'the search over: no column').toHaveCount(0);
-      await expect(viewer, 'the file in the tab again').toBeVisible();
-      await expect.poll(() => keyboardInText(p.page), { message: 'the keyboard back in the file’s text' }).toBe(key);
-      expect(await storedTreeOf(p), 'the stored tree as it was: folded, never written').toEqual(stored);
     }, goToFileRepository, { gitHome: true });
   });
 

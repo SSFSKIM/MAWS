@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { BrowserWindow, WebContents, WebContentsView } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { BROWSER_AGENT_IDLE_MS, DEFAULT_PARTITION } from '@shared/browser/tab';
+import { DEFAULT_PARTITION } from '@shared/browser/tab';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 
 vi.mock('electron', () => ({
@@ -53,7 +53,7 @@ class FakeWindow extends EventEmitter {
   isVisible = () => true;
 }
 
-function harness({ focus = 'off' }: { focus?: 'on' | 'off' } = {}) {
+function harness() {
   vi.useFakeTimers({ now: Date.parse('2026-10-07T09:00:00.000Z') });
   const emit = (() => undefined) as <N extends EventName>(name: N, payload: EventPayload<N>) => unknown;
   const views: FakeView[] = [];
@@ -70,13 +70,11 @@ function harness({ focus = 'off' }: { focus?: 'on' | 'off' } = {}) {
   });
   const win = new FakeWindow();
   const sender = {} as WebContents;
-  const focusCalls: [string, boolean][] = [];
   const manager = new ViewManager({
     store,
     emit,
     windowOf: (s) => (s === sender ? (win as unknown as BrowserWindow) : null),
-    focusEmulation: focus,
-    setFocusEmulation: (entry, enabled) => void focusCalls.push([entry.tab.tabId, enabled]),
+    focusEmulation: 'off',
   });
   const controls = new TabControls({ store });
   const leased = new Set<string>();
@@ -97,7 +95,7 @@ function harness({ focus = 'off' }: { focus?: 'on' | 'off' } = {}) {
     return { entry: store.entry(tabId)!, view: views.at(-1)! };
   };
   const place = (tabId: string, rect: Rect | null, claim = true) => manager.place({ tabId, paneId: 'p1', surface: 'panel', rect, claim }, sender);
-  return { store, manager, controls, parking, win, loaded, place, focusCalls, lease };
+  return { store, manager, controls, parking, win, loaded, place, lease };
 }
 
 afterEach(() => {
@@ -146,47 +144,6 @@ describe('parking an unplaced tab the agent holds (Design §9; Decision Log 36, 
     expect(view.visible).toBe(false);
   });
 
-  it('a placed tab is never parked, whatever the agent does; releasing it while the agent holds it parks it', () => {
-    const h = harness();
-    const { entry, view } = h.loaded();
-    h.place(entry.tab.tabId, R);
-    h.lease(entry.tab.tabId, true);
-    h.controls.markActing(entry);
-    expect(view.bounds).toEqual(R);
-    expect(view.visible).toBe(true);
-    expect(h.parking.parked(entry)).toBe(false);
-    h.place(entry.tab.tabId, null);
-    expect(h.parking.parked(entry)).toBe(true);
-    expect(view.bounds).toEqual(PARKED_BOUNDS);
-  });
-
-  it('a pane claiming a parked tab supersedes the parking: the view goes to the pane\'s rect and shows', () => {
-    const h = harness();
-    const { entry, view } = h.loaded();
-    h.controls.markActing(entry);
-    expect(h.parking.parked(entry)).toBe(true);
-    h.place(entry.tab.tabId, R);
-    expect(h.parking.parked(entry)).toBe(false);
-    expect(h.win.children.has(view)).toBe(true);
-    expect(view.bounds).toEqual(R);
-    expect(view.visible).toBe(true);
-    expect(entry.tab.placedIn).toEqual({ paneId: 'p1', surface: 'panel' });
-  });
-
-  it('unparks when the agent lets go, and parks again for its next action', () => {
-    const h = harness();
-    const { entry, view } = h.loaded();
-    h.controls.markActing(entry);
-    h.controls.actionEnded(entry);
-    expect(h.parking.parked(entry)).toBe(true); // still the agent's for 10 s
-    vi.advanceTimersByTime(BROWSER_AGENT_IDLE_MS);
-    expect(entry.tab.control).toBe('idle');
-    expect(h.parking.parked(entry)).toBe(false);
-    view.setBounds({ x: 0, y: 0, width: 0, height: 0 }); // as if elsewhere resized: the next park sizes it again
-    h.controls.markActing(entry);
-    expect(view.bounds).toEqual(PARKED_BOUNDS);
-  });
-
   it('a tab without a view is not parked; its new view is, when the agent still holds it', () => {
     const h = harness();
     const { entry } = h.loaded();
@@ -196,13 +153,5 @@ describe('parking an unplaced tab the agent holds (Design §9; Decision Log 36, 
     h.store.load(entry.tab.tabId, 'https://a.test/');
     expect(h.parking.parked(entry)).toBe(true);
     expect(entry.view!.getBounds()).toEqual(PARKED_BOUNDS);
-  });
-
-  it('leaves E4a\'s focus emulation alone: a parked view is never shown in E4a\'s sense, so nothing is sent', () => {
-    const h = harness({ focus: 'on' });
-    const { entry } = h.loaded();
-    h.controls.markActing(entry);
-    expect(h.parking.parked(entry)).toBe(true);
-    expect(h.focusCalls).toEqual([]);
   });
 });

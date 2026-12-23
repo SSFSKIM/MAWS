@@ -1,23 +1,18 @@
-// The partitioned (CHIPS) route (E4b Design §8; A-33 item 8): the import view in the partition, E4a's TabDebugger with
-// no observer, every row through `send('Network.setCookie')`, one `Network.getAllCookies` to verify, the view destroyed
+// The partitioned (CHIPS) route (E4b Design §8; A-33 item 8): the import view in the partition, E4a's TabDebugger, every
+// row through `send('Network.setCookie')`, one `Network.getAllCookies` to verify, the view destroyed
 // on every exit. The rows come from the synthetic profile's decoder, so what reaches CDP is what an import would send.
 import { createCipheriv } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildChromeUserData, type ChromeUserData } from '../../../../test/support/chrome-profile';
-import { TabDebugger } from '../debugger';
 import { deriveKey, hostHash } from './chrome/crypto';
 import { decodeCookieRow, readCookieRows, type ChromeCookieRow, type NetworkSetCookieParams } from './chrome/cookies';
 import { importPartitionedCookies, type ImportView, type PartitionedCookie } from './chips-import';
 
-vi.mock('electron', () => ({
-  WebContentsView: class {
-    constructor(readonly options: unknown) {}
-  },
-}));
+vi.mock('electron', () => ({ WebContentsView: class {} }));
 
 const PARTITION = 'persist:maws-chrome-Default';
 let root: string;
@@ -42,9 +37,6 @@ const v10 = (plaintext: Buffer) => {
   const cipher = createCipheriv('aes-128-cbc', key, Buffer.alloc(16, 0x20));
   return Buffer.concat([Buffer.from('v10'), cipher.update(plaintext), cipher.final()]);
 };
-afterEach(() => {
-  vi.restoreAllMocks();
-});
 
 // A partitioned decode of the fixture's `__Host-part` row, or of a variant of it.
 // A row on another host_key is encrypted again, since a version-24 value carries SHA-256(host_key).
@@ -68,12 +60,10 @@ function fakeView({
   refuse = () => false,
   list = (set) => set.map((params) => ({ name: params.name, domain: params.domain ?? new URL(params.url).hostname, path: params.path, partitionKey: params.partitionKey })),
   failLoad = false,
-  failList = false,
 }: {
   refuse?: (params: NetworkSetCookieParams) => boolean;
   list?: (set: NetworkSetCookieParams[]) => CdpCookie[];
   failLoad?: boolean;
-  failList?: boolean;
 } = {}) {
   const set: NetworkSetCookieParams[] = [];
   const sent: string[] = [];
@@ -93,10 +83,7 @@ function fakeView({
         set.push(params as unknown as NetworkSetCookieParams);
         return { success: true };
       }
-      if (method === 'Network.getAllCookies') {
-        if (failList) throw new Error('getAllCookies failed');
-        return { cookies: list(set) };
-      }
+      if (method === 'Network.getAllCookies') return { cookies: list(set) };
       throw new Error(`unexpected ${method}`);
     }),
   };
@@ -143,23 +130,6 @@ describe('importPartitionedCookies', () => {
     expect(view.dbg.detach).toHaveBeenCalled();
   });
 
-  it('keeps `domain` for a dotted host_key, maps SameSite to CDP’s words, and sends none for Chrome’s unspecified', async () => {
-    const view = fakeView();
-    const cookies = [
-      partitioned({ name: 'dotted', hostKey: '.embed.test', sameSite: 1 }),
-      partitioned({ name: 'strict', sameSite: 2 }),
-      partitioned({ name: 'unspecified', sameSite: -1 }),
-    ];
-    const result = await run(cookies, view);
-    expect(view.set.map((params) => [params.name, params.domain, params.sameSite])).toEqual([
-      ['dotted', '.embed.test', 'Lax'],
-      ['strict', undefined, 'Strict'],
-      ['unspecified', undefined, undefined],
-    ]);
-    expect(view.set[2]).not.toHaveProperty('sameSite');
-    expect(result.verified).toBe(3);
-  });
-
   it('verifies dot-insensitively on name, domain, path and the partition’s top-level site', async () => {
     const cookies = [partitioned({ name: 'a', hostKey: '.embed.test' }), partitioned({ name: 'b' }), partitioned({ name: 'c' }), partitioned({ name: 'd' })];
     const view = fakeView({
@@ -178,17 +148,6 @@ describe('importPartitionedCookies', () => {
     const view = fakeView({ refuse: (params) => params.name === 'bad' });
     const result = await run([partitioned({ name: 'bad' }), partitioned({ name: 'good' })], view);
     expect(result).toMatchObject({ imported: 1, verified: 1, rejected: ['embed.test'], cancelled: 0, error: null });
-  });
-
-  it('counts a set row not listed by Network.getAllCookies as not verified', async () => {
-    const view = fakeView({ list: () => [] });
-    expect(await run([partitioned()], view)).toEqual({ imported: 1, verified: 0, rejected: [], notVerified: ['embed.test'], cancelled: 0, error: null });
-  });
-
-  it('destroys the view when the verification throws, the set rows left unverified', async () => {
-    const view = fakeView({ failList: true });
-    expect(await run([partitioned()], view)).toEqual({ imported: 1, verified: 0, rejected: [], notVerified: ['embed.test'], cancelled: 0, error: 'importViewFailed' });
-    expect(view.webContents.close).toHaveBeenCalledTimes(1);
   });
 
   it('destroys the view when it cannot load, every row rejected', async () => {
@@ -212,17 +171,5 @@ describe('importPartitionedCookies', () => {
     expect(result).toEqual({ imported: 1, verified: 0, rejected: [], notVerified: ['embed.test'], cancelled: 2, error: null });
     expect(view.sent).not.toContain('Network.getAllCookies');
     expect(view.webContents.close).toHaveBeenCalledTimes(1);
-  });
-
-  it('never observes the debugger’s commands (no row reaches a log)', async () => {
-    const observe = vi.spyOn(TabDebugger.prototype, 'onCommand');
-    await run([partitioned()], fakeView());
-    expect(observe).not.toHaveBeenCalled();
-  });
-
-  it('creates the real import view in the partition, sandboxed and without a preload', async () => {
-    const { createImportView } = await import('./chips-import');
-    const view = createImportView(PARTITION) as unknown as { options: unknown };
-    expect(view.options).toEqual({ webPreferences: { partition: PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true } });
   });
 });

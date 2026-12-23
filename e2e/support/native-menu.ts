@@ -14,10 +14,6 @@ interface MenuSeam {
 export const lastMenu = (app: ElectronApplication): Promise<MenuNode[] | null> =>
   app.evaluate(() => (globalThis as unknown as MenuSeam).__maws_browser.menu.last());
 
-// UX wave U6b-5b M1: the point main handed the last menu to its presenter with (kept through a pick); null before any.
-export const menuAt = (app: ElectronApplication): Promise<{ x: number; y: number } | null> =>
-  app.evaluate(() => (globalThis as unknown as MenuSeam).__maws_browser.menu.at());
-
 // The menu main built after `open` ran (a click that asks for one), polled until it differs from the one before.
 export async function menuAfter(app: ElectronApplication, open: () => Promise<void>): Promise<MenuNode[]> {
   const before = JSON.stringify(await lastMenu(app));

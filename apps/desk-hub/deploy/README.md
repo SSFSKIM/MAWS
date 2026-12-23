@@ -639,9 +639,7 @@ settles it, or `admin abandon-pending` drops it). A run killed outright leaves t
 runs. The step's log is `$DESK_STAGING_DIR/hub-reads-<stamp>.log`, filtered as every step's is and searched after the
 run for the token and the probes' service-token secrets, listed in a scan file of the invocation's own
 (`hub-reads.scan.XXXXXX` beside it, removed as the step ends); a list or log the search cannot read fails the step. It takes a few minutes, most of it Access admitting each probe's
-freshly minted service token (up to about a minute each). `test/deploy/hub-reads.test.ts` runs it against the suites'
-local hub: all six pass there, and against the suite's stand-ins for a Registry before projects records and one before
-the keyed removal, the claims that build lacks fail and the rest pass.
+freshly minted service token (up to about a minute each).
 
 ## `admin`: the owner's hand on the org state (P5 O13 M2)
 

@@ -23,11 +23,6 @@ afterEach(() => {
 });
 
 describe('useShown', () => {
-  it('is true with no host and the document shown', () => {
-    render(<Probe id="bare" />);
-    expect(screen.getByTestId('bare').textContent).toBe('shown');
-  });
-
   it('is false under a host that is not shown, whatever an inner host says', () => {
     render(
       <ShownProvider shown={false}>

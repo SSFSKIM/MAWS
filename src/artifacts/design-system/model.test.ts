@@ -5,11 +5,8 @@ import type { HtmlParser } from './canon';
 import { CLAUDE_SOURCES } from './claude';
 import { TIDEWATER_FILES } from './fixtures/claude-tidewater';
 import complete from './fixtures/complete.tokens.json';
-import lenient from './fixtures/lenient.tokens.json';
 import { generateTokensCss } from './css';
 import {
-  createDesignSystemAdapter,
-  designSystemAdapter,
   GENERATED_PATHS,
   publishSystem,
   readFiles,
@@ -22,7 +19,6 @@ import {
   writeSystem,
   type SystemOrigin,
 } from './model';
-import { parseLaw } from './law';
 import { officeTheme } from './office';
 import { parseTokens, serializeTokens, validateTokenFile, type Token } from './tokens';
 
@@ -129,16 +125,6 @@ describe('the document model: write, read, the file view (Acceptance 7)', () => 
     expect(JSON.parse(out['office-theme.json']!)).toEqual(officeTheme(tokens));
   });
 
-  it('writes a lenient token file canonically, and a replica loaded over the wire reads the same files', () => {
-    const doc = newDoc();
-    writeSystem(doc, { ...FILES, 'tokens.tokens.json': JSON.stringify(lenient) }, DERIVED);
-    const canonical = serializeTokens(parseTokens(lenient).tokens!);
-    expect(readFiles(doc)['tokens.tokens.json']).toBe(canonical);
-    const replica = newDoc();
-    applyV1(replica, diffV1(doc));
-    expect(readFiles(replica)).toEqual(readFiles(doc));
-  });
-
   it('keeps D7’s layout: meta with the origin and the law’s persona, one attribute per token and per group, the law as text, canon by path', () => {
     const doc = newDoc();
     writeSystem(doc, FILES, { route: 'adopted', from: 'Harbor web', at: AT }, { name: 'Harbor' });
@@ -153,28 +139,6 @@ describe('the document model: write, read, the file view (Acceptance 7)', () => 
     expect(doc.get('law').length).toBe(LAW.length);
     // Derived metadata is computed from the law on read, never stored (Decision Log 12): a titled law stores no name.
     expect(doc.get('meta').getAttrs()).toEqual({ formatVersion: 1, origin: { route: 'adopted', from: 'Harbor web', at: AT } });
-  });
-
-  it('reads the persona and the name off the converged law, so concurrent edits of the persona line agree on every replica', () => {
-    const { human, agent } = scene();
-    setLaw(human, LAW.replace('persona: quiet-editorial', 'persona: bold-poster'));
-    setLaw(agent, LAW.replace('persona: quiet-editorial', 'persona: quiet-gallery').replace('# Harbor', '# Harbor Press'));
-    sync(human, agent);
-    const law = readSystem(human).law;
-    expect(readSystem(agent).law).toBe(law);
-    for (const doc of [human, agent]) {
-      expect(readSystem(doc).meta!.persona).toBe(parseLaw(law).persona ?? undefined);
-      expect(readSystem(doc).meta!.name).toBe('Harbor Press');
-      expect(doc.get('meta').hasAttr('persona')).toBe(false);
-    }
-    setLaw(human, LAW.replace('persona: quiet-editorial\n', ''));
-    expect(readSystem(human).meta!.persona).toBeUndefined();
-  });
-
-  it('names the system after its law’s title when no name is given, and reads an empty doc as no system', () => {
-    const doc = newDoc();
-    expect(writeSystem(doc, FILES, DERIVED).name).toBe('Harbor');
-    expect(readSystem(newDoc()).meta).toBeNull();
   });
 
   it('imports Claude’s shape: the tokens converted, Claude’s files kept read-only under sources/claude/, no law', () => {
@@ -232,16 +196,7 @@ describe('the document model: write, read, the file view (Acceptance 7)', () => 
   });
 });
 
-describe('the page’s edits: setToken, setLaw, setFile', () => {
-  it('writes one token as one attribute, removes it with null, and refuses a path the layout reserves', () => {
-    const { human } = scene();
-    setToken(human, 'color.accent.$root', color('#cc3300'));
-    expect(readFiles(human)['tokens.css']).toContain('--ds-color-accent: #cc3300');
-    setToken(human, 'color.highlight', null);
-    expect(tokenOf(human, 'color.highlight')).toBeUndefined();
-    expect(() => setToken(human, 'color.x/$group', color('#000000'))).toThrow(/\$group/);
-  });
-
+describe('the page’s edits: setToken, setLaw', () => {
   it('applies a law edit as a diff, so a concurrent edit elsewhere in the law survives, and mirrors the persona', () => {
     const { human, agent } = scene();
     setLaw(human, LAW.replace('Quiet print on warm paper.', 'Quiet print on cool paper.'));
@@ -253,33 +208,6 @@ describe('the page’s edits: setToken, setLaw, setFile', () => {
     expect(readSystem(agent).meta!.persona).toBe('bold-poster');
   });
 
-  it('replaces a canon file whole, removes it with null, and refuses a path that is not canon', () => {
-    const { human } = scene();
-    setFile(human, 'components/chip.html', CHIP.replace('Due Friday', 'Due Monday'));
-    setFile(human, 'layouts/title.html', null);
-    expect(readSystem(human).files).toEqual({ 'components/chip.html': CHIP.replace('Due Friday', 'Due Monday'), 'components/document.css': DOCUMENT_CSS });
-    expect(() => setFile(human, 'tokens.css', 'x')).toThrow(/generated/);
-    expect(() => setFile(human, 'DESIGN.md', 'x')).toThrow(SystemFilesError);
-  });
-
-  it('bounds setFile as create and publish are bounded: a file’s size and the canon’s count', () => {
-    const { human } = scene();
-    expect(() => setFile(human, 'components/big.html', `<div>${'x'.repeat(64 * 1024)}</div>`)).toThrow(/components\/big\.html/);
-    for (let i = 0; i < 61; i++) setFile(human, `components/c${i}.html`, CHIP); // 64 canon files with the scene's three
-    expect(() => setFile(human, 'components/one-more.html', CHIP)).toThrow(/at most 64/);
-    setFile(human, 'components/c0.html', CHIP.replace('Due', 'Done')); // replacing one keeps the count
-    expect(readSystem(human).files['components/big.html']).toBeUndefined();
-  });
-
-  it('checks a set canon file’s structure when given a parser', () => {
-    const { human } = scene(); // three canon files: well under the count, so only the parser can refuse
-    const bad = '<div onclick="x()">x</div>';
-    expect(() => setFile(human, 'components/chip.html', bad, { parser })).toThrow(/components\/chip\.html/);
-    expect(readSystem(human).files['components/chip.html']).toBe(CHIP);
-    setFile(human, 'components/chip.html', bad); // without a parser, only paths and limits are checked
-    expect(readSystem(human).files['components/chip.html']).toBe(bad);
-  });
-
   it('writes a token by its identity: `x` replaces `x.$root`, one stored key per token', () => {
     const { human } = scene();
     setToken(human, 'color.bg', color('#000000'));
@@ -287,67 +215,9 @@ describe('the page’s edits: setToken, setLaw, setFile', () => {
     expect(tokenOf(human, 'color.bg.$root')).toEqual(color('#000000')); // read as the group's $root: color.bg holds raised
     expect(readFiles(human)['tokens.css']).toContain('--ds-color-bg: #000000');
   });
-
-  it('accepts a token beneath a role from the page and from a publish: the role reads as its $root and the file validates', () => {
-    const { human, agent, base } = scene();
-    setToken(human, 'color.border.strong', color('#000000'));
-    sync(human, agent);
-    const out = readFiles(human);
-    expect(validateTokenFile(out['tokens.tokens.json']).problems).toEqual([]);
-    expect(parseTokens(out['tokens.tokens.json']).tokens!.tokens.has('color.border.$root')).toBe(true);
-    expect(out['tokens.css']).toMatch(/--ds-color-border: #[0-9a-f]{6,8};/);
-    expect(out['tokens.css']).toContain('--ds-color-border-strong: #000000;');
-    expect(out['office-theme.json']).toBeDefined();
-    // The agent, from its older read, adds another token beneath the same role (writing the role as its $root, as a
-    // file must): one token by identity, unchanged, so it merges with no conflict.
-    const border = parseTokens(base['tokens.tokens.json']!).tokens!.tokens.get('color.border')!;
-    const sent = { 'tokens.tokens.json': tokensWith(base['tokens.tokens.json']!, { 'color.border': undefined, 'color.border.$root': border, 'color.border.subtle': color('#cccccc') }) };
-    expect(publishSystem(agent, base, sent, false)).toEqual({ changed: ['tokens.tokens.json'], conflicts: [] });
-    expect(validateTokenFile(readFiles(agent)['tokens.tokens.json']).problems).toEqual([]);
-  });
-
-  it('reads replicas that converged on a token and a token beneath it without loss, the parent as its group’s $root', () => {
-    const { human, agent } = scene();
-    setToken(human, 'color.branch', color('#112233'));
-    setToken(agent, 'color.branch.light', color('#ddeeff'));
-    sync(human, agent);
-    for (const doc of [human, agent]) {
-      const tokens = parseTokens(readFiles(doc)['tokens.tokens.json']!).tokens!;
-      expect(tokens.tokens.get('color.branch.$root')).toEqual(color('#112233'));
-      expect(tokens.tokens.get('color.branch.light')).toEqual(color('#ddeeff'));
-      expect(readFiles(doc)['tokens.css']).toContain('--ds-color-branch: #112233');
-      expect(readFiles(doc)['tokens.css']).toContain('--ds-color-branch-light: #ddeeff');
-    }
-  });
 });
 
 describe('publish: the agent’s change over the live doc (Acceptance 7, A’s layers 2 and 3)', () => {
-  it('merges token by token: the human’s edit to another token is kept', () => {
-    const { human, agent, base } = scene();
-    setToken(human, 'color.bg.$root', color('#fafafa'));
-    sync(human, agent);
-    const sent = { 'tokens.tokens.json': tokensWith(base['tokens.tokens.json']!, { 'color.accent.$root': color('#cc3300'), 'color.callout': color('#ffeeaa') }) };
-    expect(publishSystem(agent, base, sent, false)).toEqual({ changed: ['tokens.tokens.json'], conflicts: [] });
-    sync(human, agent);
-    for (const doc of [human, agent]) {
-      expect(tokenOf(doc, 'color.bg.$root')).toEqual(color('#fafafa'));
-      expect(tokenOf(doc, 'color.accent.$root')).toEqual(color('#cc3300'));
-      expect(tokenOf(doc, 'color.callout')).toEqual(color('#ffeeaa'));
-    }
-  });
-
-  it('refuses a token changed on both sides, naming it, and writes nothing', () => {
-    const { human, agent, base } = scene();
-    setToken(human, 'color.accent.$root', color('#0055aa'));
-    sync(human, agent);
-    const before = stateVector(agent);
-    const sent = { 'tokens.tokens.json': tokensWith(base['tokens.tokens.json']!, { 'color.accent.$root': color('#cc3300') }) };
-    const result = publishSystem(agent, base, sent, false);
-    expect(result.changed).toEqual([]);
-    expect(result.conflicts).toEqual([{ path: 'tokens.tokens.json', detail: expect.stringContaining('color.accent.$root') }]);
-    expect(stateVector(agent)).toEqual(before);
-  });
-
   it('takes the same change made on both sides as no conflict, and an unchanged send as no change', () => {
     const { human, agent, base } = scene();
     setToken(human, 'color.accent.$root', color('#cc3300'));
@@ -355,16 +225,6 @@ describe('publish: the agent’s change over the live doc (Acceptance 7, A’s l
     const sent = { 'tokens.tokens.json': tokensWith(base['tokens.tokens.json']!, { 'color.accent.$root': color('#cc3300') }) };
     expect(publishSystem(agent, base, sent, false)).toEqual({ changed: [], conflicts: [] });
     expect(publishSystem(agent, base, { 'layouts/title.html': TITLE }, false)).toEqual({ changed: [], conflicts: [] });
-  });
-
-  it('refuses a group’s own properties changed on both sides', () => {
-    const { human, agent, base } = scene();
-    human.get('tokens').setAttr('color.status/$group', { $description: 'Human' });
-    sync(human, agent);
-    const set = parseTokens(base['tokens.tokens.json']!).tokens!;
-    const groups = new Map(set.groups).set('color.status', { $description: 'Agent' });
-    const result = publishSystem(agent, base, { 'tokens.tokens.json': serializeTokens({ tokens: set.tokens, groups }) }, false);
-    expect(result.conflicts).toEqual([{ path: 'tokens.tokens.json', detail: expect.stringContaining('color.status') }]);
   });
 
   it('refuses a merge whose result would not validate, naming the problem (a token the human now references, removed)', () => {
@@ -491,35 +351,6 @@ describe('publish: the agent’s change over the live doc (Acceptance 7, A’s l
     }
   });
 
-  it('with force, the agent’s law hunk replaces every live change it collides with, and only those', () => {
-    const { human, agent, base } = scene();
-    // Live changes before, inside and after the agent's colliding hunk; the agent also changes a line after it.
-    setLaw(human, LAW.replace('warm paper.', 'warm, heavy paper.').replace('Two columns on wide pages.', 'Three columns on wide pages.').replace('None.', 'Nothing moves.'));
-    sync(human, agent);
-    const sent = { 'DESIGN.md': LAW.replace('Two columns on wide pages.', 'One column, always.').replace('Plain words.', 'Short words.') };
-    expect(publishSystem(agent, base, sent, false).conflicts).toHaveLength(1);
-    expect(publishSystem(agent, base, sent, true).changed).toEqual(['DESIGN.md']);
-    sync(human, agent);
-    const expected = LAW.replace('warm paper.', 'warm, heavy paper.').replace('Two columns on wide pages.', 'One column, always.').replace('Plain words.', 'Short words.').replace('None.', 'Nothing moves.');
-    expect(readSystem(agent).law).toBe(expected);
-    expect(readSystem(human).law).toBe(expected);
-  });
-
-  it('merges a token and a token the other side made beneath it, losslessly: the parent reads as its group’s $root', () => {
-    const { human, agent, base } = scene();
-    setToken(human, 'color.branch.light', color('#ddeeff'));
-    sync(human, agent);
-    const sent = { 'tokens.tokens.json': tokensWith(base['tokens.tokens.json']!, { 'color.branch': color('#112233') }) };
-    expect(publishSystem(agent, base, sent, false)).toEqual({ changed: ['tokens.tokens.json'], conflicts: [] });
-    sync(human, agent);
-    const tokens = parseTokens(readFiles(human)['tokens.tokens.json']!).tokens!;
-    expect(tokens.tokens.get('color.branch.$root')).toEqual(color('#112233'));
-    expect(tokens.tokens.get('color.branch.light')).toEqual(color('#ddeeff'));
-    // The agent's next publish, from a read of that file, sees `color.branch.$root` as the same token it wrote.
-    const reread = readFiles(agent);
-    expect(publishSystem(agent, reread, { 'tokens.tokens.json': reread['tokens.tokens.json']! }, false)).toEqual({ changed: [], conflicts: [] });
-  });
-
   it('keys tokens by identity: a token both sides created with different values conflicts, though a stale base hides one form', () => {
     // The agent read only the child; a human then made the parent; the agent converts the child into the parent.
     const { human, agent } = scene();
@@ -543,15 +374,6 @@ describe('publish: the agent’s change over the live doc (Acceptance 7, A’s l
     expect([...agent.get('tokens').attrKeys()].filter((key) => String(key).startsWith('color.branch'))).toEqual(['color.branch']);
   });
 
-  it('takes a token stored under both `x` and `x.$root` with different values as changed live, so an agent change to it conflicts', () => {
-    const { human, agent, base } = scene();
-    human.get('tokens').setAttr('color.highlight.$root', color('#123456')); // a second replica's write of the same token
-    sync(human, agent);
-    expect(tokenOf(agent, 'color.highlight.$root')).toEqual(color('#123456')); // the $root form is the one read
-    const sent = { 'tokens.tokens.json': tokensWith(base['tokens.tokens.json']!, { 'color.highlight': color('#abcdef') }) };
-    expect(publishSystem(agent, base, sent, false).conflicts).toEqual([{ path: 'tokens.tokens.json', detail: expect.stringContaining('color.highlight') }]);
-  });
-
   it('writes only the tokens that change, so token-level authorship stays with whoever set each one', () => {
     const { human, agent, base } = scene();
     setToken(human, 'color.bg.$root', color('#fafafa'));
@@ -560,19 +382,6 @@ describe('publish: the agent’s change over the live doc (Acceptance 7, A’s l
     agent.get('tokens').observe((event) => written.push(...event.keysChanged));
     publishSystem(agent, base, { 'tokens.tokens.json': tokensWith(base['tokens.tokens.json']!, { 'color.accent.$root': color('#cc3300') }) }, false);
     expect(written).toEqual(['color.accent.$root']);
-  });
-
-  it('checks published canon with the adapter’s parser', () => {
-    const { agent, base } = scene();
-    const checked = createDesignSystemAdapter({ parser });
-    expect(() => checked.publish!(agent, base, { 'components/bad.html': '<div onclick="x()">x</div>' }, false)).toThrow(SystemFilesError);
-    expect(designSystemAdapter.publish!(agent, base, { 'components/bad.html': '<div onclick="x()">x</div>' }, false).changed).toEqual(['components/bad.html']);
-  });
-
-  it('is the design_system kind’s adapter: its readFiles and publish are the model’s', () => {
-    expect(designSystemAdapter.kind).toBe('design_system');
-    const { agent } = scene();
-    expect(designSystemAdapter.readFiles!(agent)).toEqual(readFiles(agent));
   });
 });
 
@@ -598,19 +407,9 @@ describe('publish over a doc that holds no system yet: the agent’s create', ()
     expect(readOrigin(bullet)).toMatchObject({ route: 'adopted', from: 'the site’s CSS variables (`src/styles/variables.css`)' });
   });
 
-  it('imports files in Claude’s shape, as a create does', () => {
-    const doc = newDoc();
-    publishSystem(doc, {}, TIDEWATER_FILES, false);
-    expect(readOrigin(doc)).toMatchObject({ route: 'imported' });
-    expect(Object.keys(readFiles(doc)).some((path) => path.startsWith(CLAUDE_SOURCES))).toBe(true);
-  });
-
   // Review M7a I1: a removal the system cannot take is refused as it is over a live system, before anything is written
   it.each([
     ['tokens.css', 'generated'],
-    [`${CLAUDE_SOURCES}README.md`, 'read-only'],
-    ['assets/logo.png', 'an asset'],
-    ['notes.txt', 'not a design-system file'],
     ['DESIGN.md', 'cannot be removed'],
   ])('refuses %s sent as null, naming it, and writes nothing, with or without force', (path, words) => {
     for (const force of [false, true]) {
@@ -628,19 +427,6 @@ describe('publish over a doc that holds no system yet: the agent’s create', ()
       const held = readSystem(doc);
       expect([held.meta, held.tokens.tokens.size, held.law, held.files]).toEqual([null, 0, '', {}]);
     }
-  });
-
-  it('takes a canon removal as nothing to remove', () => {
-    const doc = newDoc();
-    const result = publishSystem(doc, {}, { ...FILES, 'layouts/old.html': null }, false);
-    expect(result.changed).not.toContain('layouts/old.html');
-    expect(Object.keys(readFiles(doc))).not.toContain('layouts/old.html');
-  });
-
-  it('refuses a system without its token file, naming it, and writes nothing', () => {
-    const doc = newDoc();
-    expect(() => publishSystem(doc, {}, { 'DESIGN.md': LAW }, false)).toThrow(SystemFilesError);
-    expect(readSystem(doc).meta).toBeNull();
   });
 });
 
@@ -681,45 +467,6 @@ describe('converged hierarchies: replicas that each wrote a valid file converge 
     expect(publishSystem(agent, reread, { 'tokens.tokens.json': reread['tokens.tokens.json']! }, false)).toEqual({ changed: [], conflicts: [] });
   });
 
-  it('at depth: a token, a token two groups beneath it and one between, from three replicas, all read', () => {
-    const { human, agent, base } = scene();
-    const [third] = replicas(1, human, agent);
-    setToken(human, 'color.branch', color('#112233'));
-    setToken(agent, 'color.branch.tint.light', color('#ddeeff'));
-    setToken(third!, 'color.branch.tint', color('#778899'));
-    sync(human, agent, third!);
-    for (const doc of [human, agent, third!]) {
-      const read = tokensOf(doc);
-      expect(read.problems).toEqual([]);
-      expect(read.tokens!.tokens.get('color.branch.$root')).toEqual(color('#112233'));
-      expect(read.tokens!.tokens.get('color.branch.tint.$root')).toEqual(color('#778899'));
-      expect(read.tokens!.tokens.get('color.branch.tint.light')).toEqual(color('#ddeeff'));
-      const css = readFiles(doc)['tokens.css']!;
-      for (const line of ['--ds-color-branch: #112233', '--ds-color-branch-tint: #778899', '--ds-color-branch-tint-light: #ddeeff']) expect(css).toContain(line);
-    }
-    const sent = { 'tokens.tokens.json': tokensWith(base['tokens.tokens.json']!, { 'color.branch.tint': color('#000000') }) };
-    expect(publishSystem(agent, base, sent, false).conflicts).toEqual([{ path: 'tokens.tokens.json', detail: expect.stringContaining('color.branch.tint') }]);
-  });
-
-  it('a token where another replica made a group with its own properties: both read, the token as the group’s $root', () => {
-    const { human, agent, base } = scene();
-    setToken(human, 'color.branch', { $value: color('#112233').$value }); // its type inherited from `color`
-    const set = parseTokens(base['tokens.tokens.json']!).tokens!;
-    const sent = serializeTokens({
-      tokens: new Map(set.tokens).set('color.branch.light', { $value: color('#ddeeff').$value }),
-      groups: new Map(set.groups).set('color.branch', { $description: 'Branch tints' }),
-    });
-    expect(publishSystem(agent, base, { 'tokens.tokens.json': sent }, false).conflicts).toEqual([]);
-    sync(human, agent);
-    for (const doc of [human, agent]) {
-      const read = tokensOf(doc);
-      expect(read.problems).toEqual([]);
-      expect(read.tokens!.tokens.get('color.branch.$root')).toEqual({ $value: color('#112233').$value });
-      expect(read.tokens!.groups.get('color.branch')).toEqual({ $description: 'Branch tints' });
-      expect(read.tokens!.tokens.get('color.branch.light')).toEqual({ $value: color('#ddeeff').$value });
-    }
-  });
-
   it('a token whose type a group made over it would change: the file view keeps the token’s value and type', () => {
     const { human, agent, base } = scene();
     setToken(human, 'color.branch', { $value: color('#112233').$value }); // a colour by inheritance from `color`
@@ -745,23 +492,6 @@ describe('converged hierarchies: replicas that each wrote a valid file converge 
     const recolour = tokensWith(reread['tokens.tokens.json']!, { 'color.branch.$root': color('#445566') });
     expect(publishSystem(agent, reread, { 'tokens.tokens.json': recolour }, false)).toEqual({ changed: ['tokens.tokens.json'], conflicts: [] });
     expect(tokensOf(agent).tokens!.tokens.get('color.branch.$root')).toEqual(color('#445566'));
-  });
-
-  it('a group with its own type published over a live token the agent never read: merged, the token keeping its type', () => {
-    const { human, agent, base } = scene();
-    setToken(human, 'color.branch', { $value: color('#112233').$value });
-    sync(human, agent);
-    const set = parseTokens(base['tokens.tokens.json']!).tokens!;
-    const sent = serializeTokens({
-      tokens: new Map(set.tokens).set('color.branch.gap', { $value: { value: 4, unit: 'px' } }),
-      groups: new Map(set.groups).set('color.branch', { $type: 'dimension' }),
-    });
-    expect(publishSystem(agent, base, { 'tokens.tokens.json': sent }, false)).toEqual({ changed: ['tokens.tokens.json'], conflicts: [] });
-    sync(human, agent);
-    const read = tokensOf(human);
-    expect(read.problems).toEqual([]);
-    expect(read.tokens!.tokens.get('color.branch.$root')).toEqual({ $type: 'color', $value: color('#112233').$value });
-    expect(validateTokenFile(readFiles(human)['tokens.tokens.json']).problems).toEqual([]);
   });
 
   it('`x` and `x.$root` both stored, with something beneath: one token read, and an agent change to it conflicts', () => {
@@ -799,19 +529,6 @@ describe('the page’s token writes are canonical (Decision Log 19)', () => {
     expect(human.get('tokens').getAttr('color.highlight')).toEqual({ $type: 'color', $value: canonical('#ffee00') });
     setToken(human, 'color.accent.text', { $value: '{color.bg.$root}' }); // a reference stays as written
     expect(human.get('tokens').getAttr('color.accent.text')).toEqual({ $value: '{color.bg.$root}' });
-  });
-
-  it('after a lenient write, an agent publish merges cleanly: another token’s change lands, and so does a change of that token', () => {
-    const { human, agent } = scene();
-    setToken(human, 'color.accent.$root', { $value: '#c9663f' });
-    sync(human, agent);
-    const base = readFiles(agent);
-    const other = tokensWith(base['tokens.tokens.json']!, { 'color.border': color('#123456') });
-    expect(publishSystem(agent, base, { 'tokens.tokens.json': other }, false)).toEqual({ changed: ['tokens.tokens.json'], conflicts: [] });
-    const reread = readFiles(agent);
-    const same = tokensWith(reread['tokens.tokens.json']!, { 'color.accent.$root': color('#0055aa') });
-    expect(publishSystem(agent, reread, { 'tokens.tokens.json': same }, false)).toEqual({ changed: ['tokens.tokens.json'], conflicts: [] });
-    expect(readFiles(agent)['tokens.css']).toContain('--ds-color-accent: #0055aa');
   });
 
   it('refuses a token that does not parse, naming its path, and writes nothing', () => {

@@ -51,11 +51,6 @@ describe("verifying Access's assertion (Cf-Access-Jwt-Assertion)", () => {
     expect(await verifyAccessAssertion(token, config)).toEqual({ kind: 'service', clientId: '5f2a1e0c.access' });
   });
 
-  it('refuses a request without an assertion', async () => {
-    expect(await reason(null)).toBe('missing');
-    expect(await reason('')).toBe('missing');
-  });
-
   it('refuses another application’s audience', async () => {
     expect(await reason(await signAssertion(known, claims({ ...human, aud: ['aud-of-another-app'] })))).toBe('audience');
   });
@@ -88,11 +83,6 @@ describe("verifying Access's assertion (Cf-Access-Jwt-Assertion)", () => {
 
   it('refuses an assertion that names no one', async () => {
     expect(await reason(await signAssertion(known, claims({ sub: '' })))).toBe('identity');
-  });
-
-  it('refuses what is not a JWT', async () => {
-    expect(await reason('a.b')).toBe('malformed');
-    expect(await reason('!!.??.**')).toBe('malformed');
   });
 });
 

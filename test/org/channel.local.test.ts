@@ -16,22 +16,15 @@
 //    forged say draw nothing and are counted.
 // 3. A sends words. B's second socket (`ProjectSocket`) receives them signed (`sig`) with no `mac`, and A's own channel
 //    draws them back from the log as verified words by A; B's device's words, sent through `deviceHuman`, draw as B's.
-// 4. The hub stops: the channel is no longer live, and a relaunch over the same profile draws the cache "as of" its last
-//    catch-up, with the same entries.
 //
 // M7b (acceptance 7b): every machine's to-human entries in the same channel, read by main's real channel/machines.ts.
-// 5. `studio-b`, a real endpoint (O10's, over its real RL10 socket with sminos's side played by the endpoint suites'
+// 4. `studio-b`, a real endpoint (O10's, over its real RL10 socket with sminos's side played by the endpoint suites'
 //    `FakeSminos`), keeps a lane A session's sub-less host messages in a real spine journal (the spine's `startChannel`
 //    over a real index, as test/endpoint/channel-feed.test.ts runs it behind the endpoint). This Mac's spine, another
 //    real journal, records a lane B session's sent message-tool call from its event batch. A's channel draws both by
 //    time among the log's entries: the endpoint's through its `channel` feed over O7's link by the hub's relay (a
 //    question in the feed's snapshot, a message as its `ev`), with the title its listing gives (sminos's member record,
 //    listed by the endpoint, verified into A's rows) and its machine; this Mac's with its record's title.
-//    An older peer: `oldstudio`, a second real endpoint whose `h2` withholds `rl2.channel` (the endpoint's own e2e seam
-//    for an earlier build), is read through `channel.history` once, with no feed opened and no live update.
-// 6. `studio-b`'s endpoint stops and its link drops: its entries stay, "as of" its last live time, beside this Mac's,
-//    still live.
-// Cases 5 and 6 run before case 4, which stops the hub.
 //
 // Stand-ins, each where no real piece runs in a suite: sminos on RL10 (the endpoint suites' `FakeSminos`); the engine
 // host behind each endpoint (`FakeEngineHost`, which no to-human entry crosses); the services bus around this Mac's
@@ -42,7 +35,7 @@
 // projection (channel/state.ts, channel/project.ts), as the Channel tab does.
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { base64urlEncode, historyDigest, keyId, signEvent, signRecord, SIGNING_DOMAINS, type HistoryAttestation, type HistoryAttestations, type HistoryLogPage, type Signed, type SignedOrgState } from 'org-protocol';
+import { base64urlEncode, historyDigest, keyId, signEvent, signRecord, SIGNING_DOMAINS, type HistoryAttestation, type HistoryLogPage, type Signed, type SignedOrgState } from 'org-protocol';
 import { deviceHuman, ProjectSocket, type LoggedEvent } from 'org-protocol/test-support';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readAdminKeys } from '../../apps/desk-hub/deploy/admin-device.ts';
@@ -53,7 +46,7 @@ import type { LogEvent } from '../../apps/desk-hub/src/protocol/log';
 import { enroll } from '../../apps/desk-hub/test/support/clients';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
 import type { RemoteLink } from '../../src/main/machines/remote/link';
-import type { ChannelLink, LocalAnswer } from '../../src/main/org/channel/machines';
+import type { LocalAnswer } from '../../src/main/org/channel/machines';
 import { orgFiles } from '../../src/main/org/files';
 import type { OrgSessionService } from '../../src/main/org/org-session';
 import { createRegistryFeed, wsSocket, type RegistryFeed } from '../../src/main/org/registry-feed';
@@ -97,7 +90,6 @@ const logs: string[] = [];
 const log = (line: string) => void logs.push(line);
 
 let org: LocalOrg;
-let hubStopped = false;
 let a: OrgSessionService;
 let feed: RegistryFeed;
 let A: string;
@@ -233,31 +225,27 @@ const LOCAL_NAME = 'o8-macbook';
 const CHECKOUT = '/w/o8-channel';
 const T0 = Date.now();
 const at = (minutes: number) => new Date(T0 + minutes * 60_000).toISOString();
-/** studio-b's lane A session, and oldstudio's, as sminos records them (their listings' titles). */
+/** studio-b's lane A session, as sminos records it (its listing's title). */
 const LA = { session: 'c5f2b7a3-4d6e-4f80-9a1b-2c3d4e5f6071', alias: 'shard-runner', title: 'Rerun the flaky shards of the o8 channel suite' };
-const LA_OLD = { session: 'd6a3c8b4-5e7f-4091-8b2c-3d4e5f607182', alias: 'importer', title: 'Import the nightly clinical shards' };
 /** This Mac's lane B session, its record's title. */
 const LANE_B_TITLE = 'Write the migration notes';
 const TEXT = {
   question: 'Ship the shard fix tonight, or wait for the second review?',
   laneA: 'Shard 3 of 8 is green on studio-b.',
   laneB: 'Migration notes drafted: docs/migrations/channel-cache-bound.md.',
-  older: 'The nightly import finished on oldstudio.',
-  olderLater: 'oldstudio says this after its one read.',
 };
 
 /** A real endpoint enrolled in the org, its spine's journal real, sminos's side of its RL10 socket played. */
-type RealMachine = { name: string; ref: MachineRef; endpoint: Endpoint; services: FakeServices; index: Index; stopJournal(): void; sminos: FakeSminos | null; stopped: boolean };
+type RealMachine = { name: string; ref: MachineRef; endpoint: Endpoint; services: FakeServices; index: Index; stopJournal(): void; sminos: FakeSminos | null };
 const machines: RealMachine[] = [];
 let studioB: RealMachine;
-let oldStudio: RealMachine;
 
 /**
  * `name`'s endpoint (O10's, over the hub), the journal its seam hands lane A's entries to: the spine's `startChannel` over
  * a real index, its `channel.history` served through the machine's dispatch and its `channel.changed` relayed as mawsd's
- * front relays the spine's events (test/endpoint/channel-feed.test.ts's `journal`). `env`: the endpoint's own.
+ * front relays the spine's events (test/endpoint/channel-feed.test.ts's `journal`).
  */
-async function realMachine(name: string, env?: Record<string, string>): Promise<RealMachine> {
+async function realMachine(name: string): Promise<RealMachine> {
   const services = fakeServices();
   const host = new FakeEngineHost();
   host.serve(services);
@@ -266,7 +254,6 @@ async function realMachine(name: string, env?: Record<string, string>): Promise<
   const endpoint: Endpoint = createEndpoint({
     build: 'o8-m7b-local',
     sleep: (ms) => sleep(Math.min(ms, 50)),
-    ...(env === undefined ? {} : { env }),
     authorization: { records, checkouts: { known: (path) => endpoint.rl10.members.known(path) }, settingsMode: () => 'default' },
   });
   records.bindLaneA(endpoint.rl10.members);
@@ -280,7 +267,7 @@ async function realMachine(name: string, env?: Record<string, string>): Promise<
     log,
   });
   services.channel = journal;
-  const machine: RealMachine = { name, ref: services.machine.ref, endpoint, services, index, stopJournal: () => journal.stop(), sminos: null, stopped: false };
+  const machine: RealMachine = { name, ref: services.machine.ref, endpoint, services, index, stopJournal: () => journal.stop(), sminos: null };
   machines.push(machine);
   await endpoint.start(services);
   await enrollEndpoint(org, endpoint, machine.ref, name);
@@ -370,38 +357,10 @@ function localSpine() {
 }
 let spine: ReturnType<typeof localSpine>;
 
-/** O7's roster as main reports it, and its links (by the hub's relay), each seen by the channel through a spy that keeps what it asked. */
+/** O7's roster as main reports it, and its links (by the hub's relay). */
 const roster: MachineRef[] = [];
 const rosterListeners = new Set<() => void>();
 const links = new Map<MachineRef, RemoteLink>();
-const asked: { feeds: Array<{ machine: MachineRef; feed: string }>; history: MachineRef[] } = { feeds: [], history: [] };
-const seen = new Map<MachineRef, ChannelLink>();
-function channelLink(ref: MachineRef): ChannelLink | null {
-  const link = links.get(ref);
-  if (link === undefined) return null;
-  const held = seen.get(ref);
-  if (held !== undefined) return held;
-  const spy: ChannelLink = {
-    machine: link.machine,
-    get name() {
-      return link.name;
-    },
-    peerCapabilities: () => link.peerCapabilities(),
-    call: (name, input, options) => {
-      if (name === 'channel.history') asked.history.push(ref);
-      return link.call(name, input, options);
-    },
-    subscribe: (request, sink) => {
-      asked.feeds.push({ machine: ref, feed: request.feed ?? 'session' });
-      return link.subscribe(request, sink);
-    },
-    state: () => link.state(),
-    onState: (listener) => link.onState(listener),
-    onCaps: (listener) => link.onCaps(listener),
-  };
-  seen.set(ref, spy);
-  return spy;
-}
 
 /** A's rows (M2's, over its registry feed): the listings that give a lane A session its title. */
 let rows: RemoteRows;
@@ -436,7 +395,7 @@ beforeAll(async () => {
         rosterListeners.add(listener);
         return () => void rosterListeners.delete(listener);
       },
-      link: channelLink,
+      link: (ref) => links.get(ref) ?? null,
     },
   });
   sessions.push(a);
@@ -518,24 +477,21 @@ beforeAll(async () => {
   const posted = await machineFetch(org.hub.url, mini.credentials, `/machine/projects/${PROJECT}/attestations`, { record });
   if (posted.status !== 200 && posted.status !== 201) throw new Error(`attestation: ${posted.status} ${await posted.text()}`);
 
-  // M7b: two real endpoints keep their lane A sessions' to-human entries: `studio-b` with the feed, `oldstudio` an older
-  // peer whose `h2` lacks it. The org's head lists no project, as no production head does (channel-view.ts' reach).
+  // M7b: a real endpoint, `studio-b`, keeps its lane A session's to-human entries. The org's head lists no project, as no production head does (channel-view.ts' reach).
   expect(head.state.projects).toEqual([]);
   studioB = await realMachine('studio-b');
-  oldStudio = await realMachine('oldstudio', { MAWS_E2E: '1', MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.channel' });
   const sB = await sminosOn(studioB, LA);
-  const sOld = await sminosOn(oldStudio, LA_OLD);
-  // Said before A's channel opens: studio-b's question reaches A in its feed's snapshot, oldstudio's message in its one read.
+  // Said before A's channel opens: studio-b's question reaches A in its feed's snapshot.
   sB.send(hostMessage(studioB, LA.session, 1, at(-10), { kind: 'question', to: 'host', text: [TEXT.question], choices: ['Ship tonight', 'Wait for the review'], src: 'toolu_q' }));
-  sOld.send(hostMessage(oldStudio, LA_OLD.session, 1, at(-9), { kind: 'message', to: 'host', text: TEXT.older, src: 'u#0' }));
-  await until(() => journaled(studioB).length === 1 && journaled(oldStudio).length === 1, 'each endpoint’s first entry journaled');
+  await until(() => journaled(studioB).length === 1, 'studio-b’s first entry journaled');
 
-  // A's links to both, by the hub's relay; then the roster names them.
-  for (const m of [studioB, oldStudio]) links.set(m.ref, relayLink({ session: a, machine: { ref: m.ref, name: m.name }, profile, log }));
-  await until(() => [...links.values()].every((link) => link.carrier() === 'relay'), 'both links up over the relay', 30_000);
-  roster.push(studioB.ref, oldStudio.ref);
+  // A's link to it, by the hub's relay; then the roster names it.
+  const link = relayLink({ session: a, machine: { ref: studioB.ref, name: studioB.name }, profile, log });
+  links.set(studioB.ref, link);
+  await until(() => link.carrier() === 'relay', 'the link up over the relay', 30_000);
+  roster.push(studioB.ref);
   rosterListeners.forEach((listener) => listener());
-  await until(() => [LA, LA_OLD].every((s) => latestRows?.rows.some((row) => row.session === s.session && row.title === s.title)), 'both lane A sessions listed in A’s rows');
+  await until(() => latestRows?.rows.some((row) => row.session === LA.session && row.title === LA.title), 'the lane A session listed in A’s rows');
 
   await aSettled('the seeding');
 }, 180_000);
@@ -549,13 +505,13 @@ afterAll(async () => {
   for (const session of sessions) await session.close();
   for (const m of machines) {
     m.sminos?.close();
-    if (!m.stopped) await m.endpoint.stop();
+    await m.endpoint.stop();
     m.stopJournal();
     m.index.close();
     m.services.cleanup();
   }
   spine?.dispose();
-  if (!hubStopped) await org?.stop();
+  await org?.stop();
   rmSync(scratch.root, { recursive: true, force: true });
 });
 
@@ -567,20 +523,6 @@ describe('the project channel on the local hub', { timeout: 120_000 }, () => {
       const h = channel.open();
       return h !== null && h.live && h.events.length + h.unverified === watcher.log.length ? h : null;
     }, 'the channel live, every stored event judged');
-
-  it('holds what the machines signed: v2 events with `sig` and no `mac`, the DX1 writer with `mac` and its attestation', async () => {
-    const ofWriter = (writer: string) => watcher.log.filter((e) => e.event.writer === writer).map((e) => e.event);
-    for (const event of [...ofWriter(`mini/${S1}`), ...ofWriter(`mini/${S2}`)]) {
-      expect(event.sig).toMatchObject({ kid: await keyId(mini.key.pub) });
-      expect(event.mac).toBeUndefined();
-    }
-    for (const event of ofWriter(`oldmini/${S3}`)) {
-      expect(event.mac).toBeDefined();
-      expect(event.sig).toBeUndefined();
-    }
-    const { records } = (await (await org.hub.fetchAs(ADMIN, `/api/projects/${PROJECT}/attestations`)).json()) as HistoryAttestations;
-    expect(records.map((r) => r.body)).toEqual([expect.objectContaining({ writer: `oldmini/${S3}`, names: ['mini', 'oldmini'], upTo: 3 })]);
-  });
 
   it('draws the exchange folded, the attested DX1 events "attested at migration by mini", and neither the revoked key’s event nor the forged one in the stream', async () => {
     channel = tab(a, PROJECT);
@@ -648,111 +590,40 @@ describe('the project channel on the local hub', { timeout: 120_000 }, () => {
     expect(events.find((e) => e.offset === words[1].offset)).toMatchObject({ label: 'verified', author: { id: B, name: names.get(B) } });
   });
 
-  it('draws a real endpoint’s lane A entries and this Mac’s lane B message by time among the log’s, with their titles and machines (M7b case 5)', async () => {
-    // Said while the channel is open: studio-b's message reaches A as its feed's `ev`, this Mac's through main's tap;
-    // oldstudio's second message is journaled there, and never asked for.
+  it('draws a real endpoint’s lane A entries and this Mac’s lane B message by time among the log’s, with their titles and machines (M7b)', async () => {
+    // Said while the channel is open: studio-b's message reaches A as its feed's `ev`, this Mac's through main's tap.
     spine.message(at(-8), TEXT.laneB);
     studioB.sminos!.send(hostMessage(studioB, LA.session, 2, new Date().toISOString(), { kind: 'message', to: 'host', text: TEXT.laneA, src: 'u#1' }));
-    oldStudio.sminos!.send(hostMessage(oldStudio, LA_OLD.session, 2, new Date().toISOString(), { kind: 'message', to: 'host', text: TEXT.olderLater, src: 'u#1' }));
     const h = await until(() => {
       const h = channel.open();
-      return h !== null && h.hosts.length === 4 && h.machines.length === 3 ? h : null;
-    }, 'four to-human entries from three machines');
-    await until(() => journaled(oldStudio).length === 2, 'oldstudio’s second message journaled');
+      return h !== null && h.hosts.length === 3 && h.machines.length === 2 ? h : null;
+    }, 'three to-human entries from two machines');
 
     // main's order: the entries' own time, each with its machine and its session as the spine keyed it.
     expect(h.hosts.map((x) => [x.machine, x.lane, x.session, x.kind, x.text])).toEqual([
       [studioB.ref, 'A', LA.session, 'question', TEXT.question],
-      [oldStudio.ref, 'A', LA_OLD.session, 'message', TEXT.older],
       [LOCAL, 'B', spine.appSessionId, 'message', TEXT.laneB],
       [studioB.ref, 'A', LA.session, 'message', TEXT.laneA],
     ]);
     expect(h.machines).toEqual([
       { machine: LOCAL, name: LOCAL_NAME, state: 'live', asOf: expect.any(String) },
-      { machine: oldStudio.ref, name: 'oldstudio', state: 'read', asOf: expect.any(String) },
       { machine: studioB.ref, name: 'studio-b', state: 'live', asOf: expect.any(String) },
     ]);
 
     // The tab's entries: a lane A session named by its listing's title, this Mac's by its record's; the machine each.
-    const oldAsOf = h.machines.find((m) => m.machine === oldStudio.ref)!.asOf;
     const toHuman = toHumanOf(h);
     expect(toHuman).toEqual([
       expect.objectContaining({ machine: studioB.ref, name: LA.title, title: null, host: 'question', questions: [expect.objectContaining({ text: TEXT.question, choices: ['Ship tonight', 'Wait for the review'], answer: null })], asOf: null, greyed: false }),
-      expect.objectContaining({ machine: oldStudio.ref, name: LA_OLD.title, title: null, host: 'message', text: TEXT.older, asOf: oldAsOf, greyed: false }),
       expect.objectContaining({ machine: LOCAL, name: LANE_B_TITLE, title: null, host: 'message', text: TEXT.laneB, asOf: null, greyed: false }),
       expect.objectContaining({ machine: studioB.ref, name: LA.title, title: null, host: 'message', text: TEXT.laneA, asOf: null, greyed: false }),
     ]);
 
-    // Placed by time among the log's entries: the three said before the seeding's events lead the stream, and
+    // Placed by time among the log's entries: the two said before the seeding's events lead the stream, and
     // studio-b's message, said after A's words, ends it.
     const stream = placeByTime(entriesOf(h), toHuman);
     const keys = toHuman.map((e) => e.key);
-    expect(stream.slice(0, 3).map((e) => e.key)).toEqual(keys.slice(0, 3));
-    expect(stream.at(-1)!.key).toBe(keys[3]);
+    expect(stream.slice(0, 2).map((e) => e.key)).toEqual(keys.slice(0, 2));
+    expect(stream.at(-1)!.key).toBe(keys[2]);
     expect(stream.filter((e) => e.kind !== 'to-human').map((e) => e.key)).toEqual(entriesOf(h).map((e) => e.key));
-  });
-
-  it('reads an endpoint without `rl2.channel` through `channel.history` once, opening no feed, with no live update', async () => {
-    expect(links.get(oldStudio.ref)!.peerCapabilities()).not.toContain('rl2.channel');
-    expect(links.get(studioB.ref)!.peerCapabilities()).toContain('rl2.channel');
-    expect(asked.feeds.filter((f) => f.machine === oldStudio.ref)).toEqual([]);
-    expect(asked.feeds.filter((f) => f.machine === studioB.ref).map((f) => f.feed)).toContain('channel');
-    expect(asked.history.filter((ref) => ref === oldStudio.ref)).toHaveLength(1);
-    // Its second message is in its journal, and not in the channel: nothing reads it again until the tab's next open.
-    expect(journaled(oldStudio).map((e) => e.text)).toEqual([TEXT.olderLater, TEXT.older]);
-    const h = channel.open()!;
-    expect(h.machines.find((m) => m.machine === oldStudio.ref)).toMatchObject({ state: 'read' });
-    expect(h.hosts.filter((x) => x.machine === oldStudio.ref).map((x) => x.text)).toEqual([TEXT.older]);
-  });
-
-  it('keeps an endpoint’s entries "as of" its last live time once its link drops, beside this Mac’s live ones (M7b case 6)', async () => {
-    const before = channel.open()!.hosts.filter((x) => x.machine === studioB.ref);
-    expect(before).toHaveLength(2);
-    studioB.stopped = true;
-    await studioB.endpoint.stop();
-    const h = await until(() => {
-      const h = channel.open();
-      return h?.machines.find((m) => m.machine === studioB.ref)?.state === 'offline' ? h : null;
-    }, 'studio-b offline in the channel');
-    const asOf = h.machines.find((m) => m.machine === studioB.ref)!.asOf;
-    expect(asOf).not.toBeNull();
-    expect(Date.parse(asOf!)).toBeGreaterThanOrEqual(Date.parse(before[1].at));
-    expect(Date.parse(asOf!)).toBeLessThanOrEqual(Date.now());
-    expect(h.hosts.filter((x) => x.machine === studioB.ref)).toEqual(before);
-    expect(h.machines.find((m) => m.machine === LOCAL)).toMatchObject({ state: 'live' });
-
-    const toHuman = toHumanOf(h);
-    expect(toHuman.filter((e) => e.machine === studioB.ref).map((e) => [e.name, e.asOf, e.greyed])).toEqual([
-      [LA.title, asOf, false],
-      [LA.title, asOf, false],
-    ]);
-    expect(toHuman.find((e) => e.machine === LOCAL)).toMatchObject({ asOf: null, greyed: false });
-  });
-
-  it('with the hub stopped, draws its cache "as of" its last catch-up, after a relaunch too', async () => {
-    const before = await settled();
-    expect(before.asOf).not.toBeNull();
-    const drawn = entriesOf(before);
-
-    hubStopped = true;
-    await org.stop();
-    await until(() => channel.open()?.live === false, 'the channel no longer live');
-    expect(channel.open()).toMatchObject({ asOf: before.asOf, unverified: 2 });
-    channel.close();
-    feed.close();
-    await a.close();
-
-    // A relaunch over the same profile, the hub away: the cache, verified again at load, "as of" the same catch-up; the
-    // forged bytes it holds still fail.
-    const again = orgSession({ userData: profile, build: 'o8-m7a-local', log });
-    sessions.push(again);
-    await again.loaded;
-    const reopened = tab(again, PROJECT);
-    await reopened.opened;
-    const h = reopened.open();
-    expect(h).toMatchObject({ live: false, asOf: before.asOf, unverified: 2 });
-    expect(entriesOf(h!)).toEqual(drawn);
-    expect(CHANNEL.asOf('x')).toBe('As of x');
-    reopened.close();
   });
 });

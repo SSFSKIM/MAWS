@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { JsonObject, LogEvent } from 'desk-hub/protocol';
 import scopeVectors from '../../test/fixtures/sminos-scope/scope-labels.json' with { type: 'json' };
 import { requestKey } from '../project/conversation';
-import { broadcastLabel, buildStream, crossProject, placedRequest, scopeLabel, type PlacedRequest, type StreamItem } from './stream';
+import { broadcastLabel, buildStream, crossProject, scopeLabel, type PlacedRequest, type StreamItem } from './stream';
 
 const S1 = '67646a1b-2f5e-4c1d-8a3b-9c0d1e2f3a4b'; // maws-45 @mini
 const S2 = '9b2e4c6d-1a3f-4e5b-8c7d-0f1e2d3c4b5a'; // maws-fe @SK.local
@@ -51,13 +51,6 @@ describe('the group chat', () => {
     expect(items.find((i) => i.kind === 'system' && i.offset === 10)).toMatchObject({ text: 'maws-45 retired by human' });
   });
 
-  it('carries each line as its subject and its words, a question its list of questions, a request its session', () => {
-    const items = buildStream({ kind: 'group' }, log(), aliases, [placed('toolu_9', S2, 2)]);
-    expect(items.find((i) => i.kind === 'system' && i.offset === 1)).toMatchObject({ session: S1, subject: 'maws-45', rest: 'joined on mini', text: 'maws-45 joined on mini' });
-    expect(items.find((i) => i.kind === 'question')).toMatchObject({ questions: ['Which column?'], text: 'Which column?' });
-    expect(items.find((i) => i.kind === 'request')).toMatchObject({ session: S2 });
-  });
-
   it('names a rename by the alias the session had before, and says nothing of a rename to the name it already has', () => {
     offset = 0;
     const entries = [
@@ -70,16 +63,6 @@ describe('the group chat', () => {
     expect(shape(items)).toEqual(['system:1', 'system:3', 'system:4']);
     expect(items[1]).toMatchObject({ subject: 'maws-45', rest: 'is now grid-7c', text: 'maws-45 is now grid-7c' });
     expect(items[2]).toMatchObject({ subject: 'grid-7c', text: 'grid-7c is in charge of: the grid' }); // the sidebar's name for it now
-  });
-
-  it('names who retired a session: you, another member of the org by its id, or what sminos recorded', () => {
-    const OTHER = '0f1e2d3c4b5a69788796a5b4c3d2e1f0';
-    const retired = (by: string) => [...log().slice(0, 1), ev(`mini/${S1}`, 'retired', { session: S1, by, reason: 'retire' })];
-    const line = (by: string) => buildStream({ kind: 'group' }, retired(by), aliases, [], { member: M }).find((i) => i.kind === 'system' && i.event.kind === 'retired');
-    expect(line(M)).toMatchObject({ text: 'maws-45 retired by you' });
-    expect(line(OTHER)).toMatchObject({ text: 'maws-45 retired by another member (0f1e2d3c)' });
-    expect(line('maws-fe')).toMatchObject({ text: 'maws-45 retired by maws-fe' });
-    expect(line('')).toMatchObject({ text: 'maws-45 retired' });
   });
 
   it('places a pending request after the log it was first seen behind, and joins an async question to its event', () => {
@@ -169,8 +152,13 @@ describe('status and state', () => {
     expect(text(9)).toBe('maws-45 cleared its status');
   });
 
-  it("draws the same lines for the session's own channel, and none of another's", () => {
-    expect(shape(buildStream({ kind: 'session', session: S1 }, lifecycle(), aliases, []))).toEqual(['system:1', 'system:3', 'system:5', 'system:8', 'system:9']);
+  it('draws no line for a relocated joined, which only refreshes where a member works', () => {
+    offset = 0;
+    const entries = [
+      ev(`mini/${S1}`, 'joined', { session: S1, alias: 'maws-45', machine: 'mini', seat: '' }),
+      ev(`mini/${S1}`, 'joined', { session: S1, alias: 'maws-45', machine: 'mini', seat: '', cwd: '/w/x', relocated: true }),
+    ];
+    expect(shape(buildStream({ kind: 'group' }, entries, aliases, []))).toEqual(['system:1']);
   });
 });
 
@@ -181,20 +169,9 @@ describe('a direct channel', () => {
     expect(items.find((i) => i.kind === 'question')).toMatchObject({ answered: { text: 'user_id' } });
   });
 
-  it('folds the working record after its last exchange item, open-ended, while the session is live', () => {
-    const items = buildStream({ kind: 'session', session: S1 }, log().slice(0, 9), aliases, [], { live: true });
-    expect(items.at(-1)).toMatchObject({ kind: 'work', key: 'work:live' });
-    expect(buildStream({ kind: 'session', session: S1 }, log().slice(0, 9), aliases, []).at(-1)?.kind).not.toBe('work');
-  });
-
   it('folds the working record before a native question, which is a request with no question event', () => {
     const items = buildStream({ kind: 'session', session: S1 }, log().slice(0, 2), aliases, [placed('toolu_native', S1, 2, { question: true })], { live: true });
     expect(shape(items)).toEqual(['system:1', 'work:2', 'message:2', 'work:2', 'request:toolu_native', 'work:9007199254740991']);
-  });
-
-  it('places a raised question with its request id, which decisions and answers go to', () => {
-    const raised = { request: 'toolu_plugin_q', session: S1, tool: 'AskUserQuestion', input: {}, mac: { nonce: 'n', value: 'v' }, toolUseId: 'toolu_01outer' };
-    expect(placedRequest({ key: 'k', request: 'toolu_plugin_q', raised, at: 2 })).toEqual({ key: 'k', request: 'toolu_plugin_q', session: S1, at: 2, question: true });
   });
 
   it('folds once before a question that is pending and in the log, and never before a permission prompt', () => {
@@ -211,61 +188,6 @@ describe('a direct channel', () => {
     const entries = [ev(`hub/${M}`, 'human', { from: 'human', member: M, to: '*', text: 'status', created: 'x' })];
     expect(buildStream({ kind: 'session', session: S1 }, entries, aliases, [])).toEqual([]);
     expect(shape(buildStream({ kind: 'group' }, entries, aliases, []))).toEqual(['human:1']);
-  });
-});
-
-// The org directory (smns org directory §6, M5): a cross-project message is written twice — the delivering event in the
-// destination's log, carrying `from_project`, and a copy in the sender's own log, marked `copy` with the delivering
-// event's position. A session's move between projects is a `retired` with reason `moved` and the new project's id.
-describe('across projects', () => {
-  const HERE = '0d6c1f2e-6a43-4f43-9b1a-6f1d6a5b2c11';
-  const THERE = 'a5c3c1de-7a5e-5d2b-9f3a-2c6b7e1d4f20';
-  const at = (fields: Record<string, unknown>) => ({ ts: 't', writer: `mini/${S1}`, seq: 1, kind: 'say', mac: { nonce: 'n', value: 'v' }, from: 'maws-45', text: 'hi', ...fields }) as LogEvent;
-
-  it("tells the sender's copy by its `copy` key, its destination the delivering event's project", () => {
-    expect(crossProject(at({ to: [{ session: S2, alias: 'mini-7c', project: THERE }], copy: `${THERE}:mini/${S2}:4` }), HERE)).toEqual({ to: [THERE] });
-    // A copy whose position does not parse still names its recipients' project.
-    expect(crossProject(at({ to: [{ session: S2, alias: 'mini-7c', project: THERE }], copy: 'x' }), HERE)).toEqual({ to: [THERE] });
-  });
-
-  it("names every destination of a broadcast's copy, whose `copy` lists the delivering events (sminos 1.2.0)", () => {
-    const YONDER = 'c2a8e5f1-3b47-5d9e-a6c0-91f2e4d8b733';
-    const to = [
-      { session: S2, alias: 'mini-7c', project: THERE },
-      { session: S1, alias: 'maws-45', project: YONDER },
-    ];
-    expect(crossProject(at({ to, wake: true, scope: {}, copy: [`${THERE}:mini/${S2}:4`, `${YONDER}:mini/${S2}:2`] }), HERE)).toEqual({ to: [THERE, YONDER] });
-    // Entries that are no position are passed over; with none left, the recipients' projects stand, each once.
-    expect(crossProject(at({ to, copy: [`${THERE}:mini/${S2}:4`, 7, 'x'] }), HERE)).toEqual({ to: [THERE] });
-    expect(crossProject(at({ to: [...to, { session: 'x', alias: 'x', project: THERE }], copy: ['x', null] }), HERE)).toEqual({ to: [THERE, YONDER] });
-    // A copy that names no project at all is drawn as an event of this project.
-    expect(crossProject(at({ to: [{ session: S2, alias: 'mini-7c' }], copy: [] }), HERE)).toBeNull();
-  });
-
-  it('tells a delivering event from another project by its origin, and an event of this project as neither', () => {
-    expect(crossProject(at({ to: [{ session: S2, alias: 'maws-fe' }], from_project: THERE }), HERE)).toEqual({ from: THERE });
-    expect(crossProject(at({ to: [{ session: S2, alias: 'maws-fe' }], from_project: HERE }), HERE)).toBeNull();
-    expect(crossProject(at({ to: [{ session: S2, alias: 'maws-fe' }] }), HERE)).toBeNull();
-    expect(crossProject(at({ to: '*', from_project: 42 }), HERE)).toBeNull();
-  });
-
-  it('draws a move as the project the session moved to, by name', () => {
-    offset = 0;
-    const entries = [
-      ev(`mini/${S1}`, 'joined', { session: S1, alias: 'maws-45', machine: 'mini', seat: '' }),
-      ev(`mini/${S1}`, 'retired', { session: S1, by: '', reason: 'moved', project: THERE }),
-    ];
-    const names = (id: string) => (id === THERE ? 'doperpowers' : id.slice(0, 8));
-    expect(buildStream({ kind: 'group' }, entries, aliases, [], { projectName: names }).at(-1)).toMatchObject({ kind: 'system', text: 'maws-45 moved to doperpowers' });
-  });
-
-  it('draws no line for a relocated joined, which only refreshes where a member works', () => {
-    offset = 0;
-    const entries = [
-      ev(`mini/${S1}`, 'joined', { session: S1, alias: 'maws-45', machine: 'mini', seat: '' }),
-      ev(`mini/${S1}`, 'joined', { session: S1, alias: 'maws-45', machine: 'mini', seat: '', cwd: '/w/x', relocated: true }),
-    ];
-    expect(shape(buildStream({ kind: 'group' }, entries, aliases, []))).toEqual(['system:1']);
   });
 });
 

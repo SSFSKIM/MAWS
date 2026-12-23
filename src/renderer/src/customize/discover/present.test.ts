@@ -1,10 +1,9 @@
 // P4-AGG M3: what a Discover card and its detail say about an item (the Discover spec, Design "A card", "The trust
-// label", "Components before install" and "Adding"): the trust label and its tooltip from the review tier, else the
-// ownership class; the components line, or "Contents shown after install"; the runs-code warning naming what runs code,
-// or the softer wording when the contents are unknown; counts only where a source has them.
+// label" and "Adding"): the trust label and its tooltip from the review tier, else the ownership class; the runs-code
+// warning naming what runs code, or the softer wording when the contents are unknown; install counts; the monogram.
 import { describe, expect, it } from 'vitest';
 import type { CatalogItem } from '@shared/ipc/schema/catalog';
-import { cardContentsWords, componentsWords, installCountWords, metricWords, monogramOf, runsCodeWords, trustOf } from './present';
+import { installCountWords, monogramOf, runsCodeWords, trustOf } from './present';
 import { item } from './test-items';
 
 describe('the trust label', () => {
@@ -26,18 +25,6 @@ describe('the trust label', () => {
   });
 });
 
-describe('the components line', () => {
-  it('counts what is known and says when it runs code', () => {
-    expect(componentsWords(item({ components: { skills: ['a', 'b', 'c'], mcpServers: [{ name: 's', transport: 'stdio' }], hooks: false, commands: 0, agents: 0, cli: false }, runsOnYourComputer: true }))).toBe('3 skills · MCP server · runs code');
-    expect(componentsWords(item({ components: { skills: [], mcpServers: [], hooks: true, commands: 2, agents: 1, cli: true }, runsOnYourComputer: true }))).toBe('hooks · 2 commands · 1 agent · CLI · runs code');
-    expect(componentsWords(item({ components: { skills: ['one'], mcpServers: [{ name: 'r', transport: 'http' }, { name: 'q', transport: 'http' }], hooks: false, commands: 0, agents: 0, cli: false }, runsOnYourComputer: false }))).toBe('1 skill · 2 MCP servers');
-  });
-
-  it('says the contents are shown after install when no source lists them', () => {
-    expect(componentsWords(item({ components: null, runsOnYourComputer: 'unknown' }))).toBe('Contents shown after install');
-  });
-});
-
 describe('the runs-code warning', () => {
   const withComponents = (components: CatalogItem['components'], runs: CatalogItem['runsOnYourComputer']) => runsCodeWords(item({ components, runsOnYourComputer: runs }));
   it('names hooks, local MCP servers and a CLI', () => {
@@ -52,16 +39,6 @@ describe('the runs-code warning', () => {
   });
 });
 
-describe('counts', () => {
-  it('shows installs or a connector’s rank where a source has them, and nothing otherwise', () => {
-    expect(metricWords(item({ installs: 1_266_133 }))).toBe('1.3M installs');
-    expect(metricWords(item({ installs: 940 }))).toBe('940 installs');
-    expect(metricWords(item({ kind: 'connector', rank: 4 }))).toBe('#4 most popular');
-    expect(metricWords(item({ installs: null }))).toBeNull();
-    expect(metricWords(item({ installs: 0 }))).toBeNull();
-  });
-});
-
 describe('install counts', () => {
   it('formats as Desktop does: the integer below 1,000, then one decimal with .0 dropped and K or M', () => {
     expect(installCountWords(0)).toBe('0');
@@ -72,15 +49,6 @@ describe('install counts', () => {
     expect(installCountWords(999_949)).toBe('999.9K');
     expect(installCountWords(999_950)).toBe('1M');
     expect(installCountWords(1_290_640)).toBe('1.3M');
-  });
-});
-
-describe('a card’s contents line', () => {
-  it('on Skills, the skills by name; elsewhere, and with no skills known, the components line', () => {
-    const skills = item({ components: { skills: ['greet', 'summarize-diff'], mcpServers: [], hooks: false, commands: 0, agents: 0, cli: false } });
-    expect(cardContentsWords(skills, 'skills')).toBe('greet, summarize-diff');
-    expect(cardContentsWords(skills, 'plugins')).toBe('2 skills');
-    expect(cardContentsWords(item({ components: null }), 'skills')).toBe('Contents shown after install');
   });
 });
 

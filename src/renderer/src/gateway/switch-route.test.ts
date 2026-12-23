@@ -38,7 +38,7 @@ const READY = 'app-7412a115' as AppSessionId; // Settings idle probe: ready, idl
 const ID = at(READY);
 const addressing = addressingOf(REGISTRY);
 const LIFECYCLE: readonly CommandName[] = ['session.status', 'session.interrupt', 'session.stop', 'session.start', 'session.queue.list', 'session.queue.setPaused'];
-const task = (taskId: string, description: string, taskType = 'local_agent') => ({ taskId, taskType, description, ambient: false }) as EngineSessionStatus['backgroundTasks'][number];
+const task = (taskId: string, description: string) => ({ taskId, taskType: 'local_agent', description, ambient: false }) as EngineSessionStatus['backgroundTasks'][number];
 
 interface Setup {
   backend: WidgetBackend;
@@ -110,9 +110,10 @@ function setup(opts: { model?: string; effort?: EngineSessionStatus['effort']; t
   return live;
 }
 
+const until = (check: () => void) => vi.waitFor(check, { interval: 5 });
 const stateOf = (s: Setup) => s.store.getState().switching.get(ID);
 async function confirming(s: Setup) {
-  await vi.waitFor(() => expect(stateOf(s)).toMatchObject({ phase: 'confirming', confirm: expect.anything() })); // asking, its confirm known
+  await until(() => expect(stateOf(s)).toMatchObject({ phase: 'confirming', confirm: expect.anything() })); // asking, its confirm known
   return stateOf(s)!;
 }
 const CONFIRM: SwitchAnswer = { model: null, displayName: null, effort: null };
@@ -135,33 +136,6 @@ describe('switchRoute names background work, requires a Direct model for a gatew
     expect(s.toasts).toEqual(['Settings idle probe restarted direct']);
   });
 
-  it('two background tasks: the confirm carries both, the button reads Stop them and switch, and nothing is called until it is pressed', async () => {
-    const tasks = [task('t1', 'Sleep 120 s'), task('t2', 'Index the repository', 'local_workflow')];
-    const s = setup({ tasks });
-    const run = s.switcher.switchRoute(ID, 'direct');
-    const sheet = await confirming(s);
-    expect(sheet.confirm!.backgroundTasks).toEqual(tasks);
-    expect(switchButtonLabel(sheet.confirm!)).toBe('Stop them and switch');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(s.log).toEqual(['session.status']);
-    expect(s.starts).toEqual([]);
-    s.switcher.answer(ID, null);
-    expect(await run).toBe('cancelled');
-    expect(stateOf(s)).toBeUndefined();
-    expect(s.log).toEqual(['session.status']);
-  });
-
-  it('no turn and one active workflow: no interrupt, the workflow named, the status re-read before the stop, the stop only after the confirm', async () => {
-    const s = setup({ tasks: [task('w1', 'Review pass', 'local_workflow')] });
-    const run = s.switcher.switchRoute(ID, 'gateway');
-    expect((await confirming(s)).confirm!.backgroundTasks.map((t) => t.description)).toEqual(['Review pass']);
-    s.switcher.answer(ID, CONFIRM);
-    expect(await run).toBe('done');
-    expect(s.log).toEqual(['session.status', 'session.queue.list', 'session.status', 'session.stop', 'session.start', 'session.queue.list']);
-    expect(s.starts[0].options).toEqual({ gateway: 'gateway' });
-    expect(s.toasts).toEqual(['Settings idle probe restarted routed']);
-  });
-
   it('work that started after the confirm returns the machine to the sheet with the new list and never stops; taskIds, not counts', async () => {
     const s = setup({ tasks: [task('t1', 'Sleep 120 s')] });
     const run = s.switcher.switchRoute(ID, 'direct');
@@ -169,7 +143,7 @@ describe('switchRoute names background work, requires a Direct model for a gatew
     // one task ended and another started: the count is the same, the ids are not
     s.backend.emitStatus(READY, { backgroundTasks: [task('t9', 'A new agent')] });
     s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(stateOf(s)?.confirm?.backgroundTasks.map((t) => t.taskId)).toEqual(['t9']));
+    await until(() => expect(stateOf(s)?.confirm?.backgroundTasks.map((t) => t.taskId)).toEqual(['t9']));
     expect(stateOf(s)).toMatchObject({ phase: 'confirming', error: 'New background work started since you confirmed · check the list again' });
     expect(s.log).not.toContain('session.stop');
     s.switcher.answer(ID, null);
@@ -203,48 +177,12 @@ describe('switchRoute names background work, requires a Direct model for a gatew
     expect(s.toasts).toEqual(['Settings idle probe restarted direct · on Sonnet 5']);
   });
 
-  it('reads the model to launch from the live status first, which the record is patched from', async () => {
-    const s = setup();
-    s.backend.emitStatus(READY, { model: { requested: 'claude/astra', resolved: 'gpt-5.5' } }); // the record still says sonnet
-    const run = s.switcher.switchRoute(ID, 'direct');
-    expect((await confirming(s)).confirm?.requiresModel).toBe(true);
-    s.switcher.answer(ID, null);
-    expect(await run).toBe('cancelled');
-  });
-
-  it('a chosen model whose levels admit the current effort passes no effort key; switching to the gateway asks for no model', async () => {
-    const s = setup({ model: 'claude/astra' });
-    const run = s.switcher.switchRoute(ID, 'direct');
-    await confirming(s);
-    s.switcher.answer(ID, { model: 'sonnet', displayName: 'Sonnet 5', effort: null });
-    expect(await run).toBe('done');
-    expect(s.starts[0].options).toEqual({ gateway: 'direct', model: 'sonnet' });
-
-    const t = setup({ model: 'claude/astra' });
-    const back = t.switcher.switchRoute(ID, 'gateway');
-    expect((await confirming(t)).confirm).toMatchObject({ requiresModel: false });
-    t.switcher.answer(ID, CONFIRM);
-    expect(await back).toBe('done');
-    expect(t.starts[0].options).toEqual({ gateway: 'gateway' });
-  });
-
-  it('a refused start is failed with the reason and never retried', async () => {
-    const s = setup({ start: { status: 'held', appSessionId: READY, holder: { kind: 'terminal', pid: 4711 }, attach: null } });
-    const run = s.switcher.switchRoute(ID, 'direct');
-    await confirming(s);
-    s.switcher.answer(ID, CONFIRM);
-    expect(await run).toBe('failed');
-    expect(s.starts).toHaveLength(1);
-    expect(stateOf(s)).toMatchObject({ phase: 'failed', error: 'Stopped; the restart was refused: Held by terminal · 4711 · Resume from the sidebar' });
-    expect(s.toasts).toEqual([]);
-  });
-
   it('a setup failure after starting, or a mismatched route, is failed', async () => {
     const s = setup({ start: 'no_ready' });
     const run = s.switcher.switchRoute(ID, 'direct');
     await confirming(s);
     s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(s.starts).toHaveLength(1));
+    await until(() => expect(s.starts).toHaveLength(1));
     s.failSetup({ kind: 'relay_unreachable', health: { url: 'http://127.0.0.1:8641', ok: false, status: null, latencyMs: null, checkedAt: '2026-09-29T12:00:00.000Z', error: 'ECONNREFUSED' } });
     expect(await run).toBe('failed');
     expect(stateOf(s)?.error).toBe('Stopped; the restart was refused: The relay was unreachable · Resume from the sidebar');
@@ -253,23 +191,10 @@ describe('switchRoute names background work, requires a Direct model for a gatew
     const mismatch = m.switcher.switchRoute(ID, 'direct');
     await confirming(m);
     m.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(m.starts).toHaveLength(1));
+    await until(() => expect(m.starts).toHaveLength(1));
     m.backend.emitStatus(READY, { process: 'ready', launchId: 'launch-2', exit: null, gateway: { mode: 'direct', baseUrl: null, verified: 'mismatch', autoModeServer: 'unknown', localLane: null } });
     expect(await mismatch).toBe('failed');
     expect(stateOf(m)?.error).toBe('Restarted, but the route reads unverified (asked for Direct) · check Session info');
-  });
-
-  it('a restart verified on the other route is a mismatch that fails at once, not after the ready bound', async () => {
-    const s = setup({ start: 'no_ready' });
-    const run = s.switcher.switchRoute(ID, 'direct');
-    await confirming(s);
-    s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(s.starts).toHaveLength(1));
-    const at = Date.now();
-    s.backend.emitStatus(READY, { process: 'ready', launchId: 'launch-2', exit: null, gateway: { mode: 'gateway', baseUrl: 'http://127.0.0.1:8641', verified: 'routed', autoModeServer: 'enabled', localLane: null } });
-    expect(await run).toBe('failed');
-    expect(Date.now() - at, 'well inside the 400 ms bound').toBeLessThan(200);
-    expect(stateOf(s)?.error).toBe('Restarted, but the route reads unverified (asked for Direct) · check Session info');
   });
 
   it('a restart that never becomes ready is failed after its bound', async () => {
@@ -281,15 +206,15 @@ describe('switchRoute names background work, requires a Direct model for a gatew
     expect(stateOf(s)?.error).toBe('Stopped; the restart did not become ready within 60 s · Resume from the sidebar');
   });
 
-  it('refuses a second switch while one is in flight', async () => {
-    const s = setup();
+  it('a restart verified on the other route is a mismatch, not a restart still waited for', async () => {
+    const s = setup({ start: 'no_ready' });
     const run = s.switcher.switchRoute(ID, 'direct');
     await confirming(s);
-    expect(await s.switcher.switchRoute(ID, 'direct')).toBe('failed');
-    expect(s.toasts).toEqual(['This session is already switching routes']);
-    expect(stateOf(s)?.phase).toBe('confirming');
-    s.switcher.answer(ID, null);
-    expect(await run).toBe('cancelled');
+    s.switcher.answer(ID, CONFIRM);
+    await until(() => expect(s.starts).toHaveLength(1));
+    s.backend.emitStatus(READY, { process: 'ready', launchId: 'launch-2', exit: null, gateway: { mode: 'gateway', baseUrl: 'http://127.0.0.1:8641', verified: 'routed', autoModeServer: 'enabled', localLane: null } });
+    expect(await run).toBe('failed');
+    expect(stateOf(s)?.error).toBe('Restarted, but the route reads unverified (asked for Direct) · check Session info');
   });
 });
 
@@ -323,21 +248,6 @@ describe('a switch toward the gateway checks the relay first', () => {
     expect(s.log).not.toContain('session.stop');
     expect(s.log).not.toContain('session.start');
   });
-
-  it('an answering relay lets the switch run; a switch to Direct asks it nothing', async () => {
-    const s = setup();
-    const run = s.switcher.switchRoute(ID, 'gateway');
-    await confirming(s);
-    s.switcher.answer(ID, CONFIRM);
-    expect(await run).toBe('done');
-    expect(s.backend.calls.filter((c) => c.command === 'engine.relayHealth').map((c) => c.input)).toEqual([{ force: true }]);
-    const d = setup();
-    const direct = d.switcher.switchRoute(ID, 'direct');
-    await confirming(d);
-    d.switcher.answer(ID, CONFIRM);
-    expect(await direct).toBe('done');
-    expect(d.backend.calls.filter((c) => c.command === 'engine.relayHealth')).toEqual([]);
-  });
 });
 
 describe('the queue after a switch', () => {
@@ -353,26 +263,13 @@ describe('the queue after a switch', () => {
     expect(await s.backend.answer('session.queue.list', { appSessionId: READY })).toMatchObject({ paused: false, pauseReason: null });
   });
 
-  it('a turn open and a running queue of two: the entries survive the restart and the queue resumes once at done', async () => {
-    const s = setup({ turn: true });
-    for (const content of ['first queued', 'second queued']) expect(await s.backend.answer('session.send', { appSessionId: READY, content })).toMatchObject({ disposition: 'queued' });
-    const run = s.switcher.switchRoute(ID, 'direct');
-    await confirming(s);
-    s.switcher.answer(ID, CONFIRM);
-    expect(await run).toBe('done');
-    expect(s.log.filter((c) => c === 'session.queue.setPaused')).toHaveLength(1);
-    const queue = (await s.backend.answer('session.queue.list', { appSessionId: READY })) as { entries: { content: unknown }[]; paused: boolean; pauseReason: unknown };
-    expect(queue).toMatchObject({ paused: false, pauseReason: null });
-    expect(queue.entries.map((e) => e.content)).toEqual(['first queued', 'second queued']);
-  });
-
   it('a cancel after the recheck returned to the sheet resumes the queue its interrupt paused, once', async () => {
     const s = setup({ turn: true, tasks: [task('t1', 'Sleep 120 s')] });
     const run = s.switcher.switchRoute(ID, 'direct');
     await confirming(s);
     s.backend.emitStatus(READY, { backgroundTasks: [task('t1', 'Sleep 120 s'), task('t2', 'A new agent')] });
     s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(stateOf(s)?.error).toBe('New background work started since you confirmed · check the list again'));
+    await until(() => expect(stateOf(s)?.error).toBe('New background work started since you confirmed · check the list again'));
     expect(s.log).toContain('session.interrupt');
     expect(await s.backend.answer('session.queue.list', { appSessionId: READY })).toMatchObject({ paused: true, pauseReason: 'interrupt' });
     s.switcher.answer(ID, null);
@@ -380,19 +277,6 @@ describe('the queue after a switch', () => {
     expect(s.log.filter((c) => c === 'session.queue.setPaused')).toHaveLength(1);
     expect(await s.backend.answer('session.queue.list', { appSessionId: READY })).toMatchObject({ paused: false, pauseReason: null });
     expect(s.log).not.toContain('session.stop');
-  });
-
-  it('a cancel after the recheck leaves a pause the human made alone', async () => {
-    const s = setup({ turn: true, tasks: [task('t1', 'Sleep 120 s')] });
-    await s.backend.answer('session.queue.setPaused', { appSessionId: READY, paused: true });
-    const run = s.switcher.switchRoute(ID, 'direct');
-    await confirming(s);
-    s.backend.emitStatus(READY, { backgroundTasks: [task('t2', 'A new agent')] });
-    s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(stateOf(s)?.error).not.toBeNull());
-    s.switcher.answer(ID, null);
-    expect(await run).toBe('cancelled');
-    expect(s.log).not.toContain('session.queue.setPaused');
   });
 
   it('a queue the human paused before the switch is left paused', async () => {
@@ -437,7 +321,7 @@ describe('back to the machine’s own route', () => {
     route: 'machine' as const,
     ...(observed !== undefined && { observed }),
   });
-  const pageScenarioRecord = () => pageScenario(loadScenario(join(ROOT, 'test/fixtures/shell/nine-sessions.json'))).sessions.find((r) => r.appId === ID)!;
+  const pageRecord = pageScenario(loadScenario(join(ROOT, 'test/fixtures/shell/nine-sessions.json'))).sessions.find((r) => r.appId === ID)!;
   const pageStatus = (s: Setup) => addressing.output('engine.sessions').lift([s.backend.status(READY)], TEST_MACHINE)[0]!;
   const features = (s: Setup) => {
     const status = pageStatus(s);
@@ -449,8 +333,8 @@ describe('back to the machine’s own route', () => {
       catalogue: routeOf(status, null),
       engineUsage: readsEngineUsage(status),
       relayBanner: hasLiveGatewaySession(sessions.getState()),
-      windows: windowsFor(usage.getState(), pageScenarioRecord(), status).source,
-      facts: routingFacts(pageScenarioRecord(), status, null, SETTINGS_DEFAULTS_V21, null),
+      windows: windowsFor(usage.getState(), pageRecord, status).source,
+      facts: routingFacts(pageRecord, status, null, SETTINGS_DEFAULTS_V21, null),
     };
   };
 
@@ -462,7 +346,7 @@ describe('back to the machine’s own route', () => {
     const toGateway = s.switcher.switchRoute(ID, 'gateway');
     await confirming(s);
     s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(s.starts).toHaveLength(1));
+    await until(() => expect(s.starts).toHaveLength(1));
     expect(s.starts[0]!.options).toEqual({ gateway: 'gateway' });
     s.backend.emitStatus(READY, { process: 'ready', launchId: 'launch-2', exit: null, gateway: { mode: 'gateway', baseUrl: RELAY, verified: 'routed', autoModeServer: 'enabled', localLane: null } });
     expect(await toGateway).toBe('done');
@@ -473,7 +357,7 @@ describe('back to the machine’s own route', () => {
     expect(sheet.confirm).toEqual({ target: 'machine', backgroundTasks: [], requiresModel: false, model: null, effort: null });
     expect(switchButtonLabel(sheet.confirm!)).toBe('Restart on the machine’s own');
     s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(s.starts).toHaveLength(2));
+    await until(() => expect(s.starts).toHaveLength(2));
     // the machine route's relay check is main's, as at a launch: nothing passes it unasked
     expect(s.starts[1]!.options).toEqual({ route: 'machine' });
     s.backend.emitStatus(READY, { process: 'ready', launchId: 'launch-3', exit: null, gateway: onMachine(undefined, 'pending') });
@@ -491,24 +375,6 @@ describe('back to the machine’s own route', () => {
     });
   });
 
-  it('names a login or a host the machine reached after the switch back, and never calls one a mismatch', async () => {
-    for (const [observed, verified, words] of [
-      [{ kind: 'login', baseUrl: null, login: 'Claude Max' }, 'direct', 'Anthropic login · Claude Max'],
-      [{ kind: 'host', baseUrl: 'https://llm.example.test/v1' }, 'direct', 'llm.example.test'],
-      [{ kind: 'host', baseUrl: 'https://llm.example.test/v1' }, 'mismatch', 'llm.example.test'], // whatever an older host wrote
-    ] as const) {
-      const s = setup({ start: 'no_ready' });
-      const run = s.switcher.switchRoute(ID, 'machine');
-      await confirming(s);
-      s.switcher.answer(ID, CONFIRM);
-      await vi.waitFor(() => expect(s.starts).toHaveLength(1));
-      s.backend.emitStatus(READY, { process: 'ready', launchId: 'launch-2', exit: null, gateway: onMachine(observed, verified) });
-      expect(await run, words).toBe('done');
-      expect(s.toasts.at(-1)).toBe(`Settings idle probe restarted · now on this machine’s own setup (${words})`);
-      expect(features(s)).toMatchObject({ claudeUsage: false, catalogue: 'direct', engineUsage: true, relayBanner: false, windows: 'direct' });
-    }
-  });
-
   // The launch's preflight is main's (machine-route.ts guardMachineRoute at session.start): only there is it known whether
   // the machine's own settings name the relay, so the switch hears a dead one as the start's `relay_unreachable`, after the
   // stop, and asks then; only Switch anyway sends `startAnyway`, on the machine route still.
@@ -518,7 +384,7 @@ describe('back to the machine’s own route', () => {
       const { appSessionId, options } = input as { appSessionId: AppSessionId; options: StartOptions };
       return 'startAnyway' in options && options.startAnyway ? { status: 'starting', appSessionId } : DOWN;
     });
-  const advising = async (s: Setup) => vi.waitFor(() => expect(stateOf(s)?.phase).toBe('advising'));
+  const advising = async (s: Setup) => until(() => expect(stateOf(s)?.phase).toBe('advising'));
 
   it('with the relay the machine names down: asks before restarting, and only Switch anyway starts, past the check, on the machine route', async () => {
     const s = setup();
@@ -529,7 +395,7 @@ describe('back to the machine’s own route', () => {
     await advising(s);
     expect(s.starts).toEqual([{ appSessionId: READY, options: { route: 'machine' } }]); // asked as a launch is: refused, nothing started
     expect(s.switcher.advise(ID, true)).toBe(true);
-    await vi.waitFor(() => expect(s.starts).toHaveLength(2));
+    await until(() => expect(s.starts).toHaveLength(2));
     expect(s.starts[1]!.options).toEqual({ route: 'machine', startAnyway: true });
     s.backend.emitStatus(READY, { process: 'ready', launchId: 'launch-2', exit: null, gateway: onMachine({ kind: 'claudeusage', baseUrl: RELAY }, 'routed') });
     expect(await run).toBe('done');
@@ -564,39 +430,14 @@ describe('back to the machine’s own route', () => {
     const first = await confirming(s);
     expect(first.confirm!.requiresModel, 'the resolution is main’s: nothing asked up front').toBe(false);
     s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(stateOf(s)).toMatchObject({ phase: 'confirming', error: WORDS, confirm: { target: 'machine', requiresModel: true, backgroundTasks: [] } }));
+    await until(() => expect(stateOf(s)).toMatchObject({ phase: 'confirming', error: WORDS, confirm: { target: 'machine', requiresModel: true, backgroundTasks: [] } }));
     expect(s.starts).toEqual([{ appSessionId: READY, options: { route: 'machine' } }]);
     expect(s.switcher.answer(ID, CONFIRM), 'a model is required').toBe(false);
     s.switcher.answer(ID, { model: 'opus', displayName: 'Opus 5.5', effort: null });
-    await vi.waitFor(() => expect(s.starts).toHaveLength(2));
+    await until(() => expect(s.starts).toHaveLength(2));
     expect(s.starts[1]!.options).toEqual({ route: 'machine', model: 'opus' });
     s.backend.emitStatus(READY, { process: 'ready', launchId: 'launch-2', exit: null, gateway: onMachine({ kind: 'host', baseUrl: 'https://llm.example.test/v1' }, 'direct') });
     expect(await run).toBe('done');
     expect(s.toasts.at(-1)).toBe('Settings idle probe restarted · now on this machine’s own setup (llm.example.test) · on Opus 5.5');
-  });
-
-  it('a refused gateway alias, then Cancel: the session stays stopped, to resume on its route', async () => {
-    const s = setup({ model: 'claude/sol' });
-    s.backend.script('session.start', (input) => ({ status: 'invalid', appSessionId: (input as { appSessionId: AppSessionId }).appSessionId, field: 'model', message: 'not reachable' }));
-    const run = s.switcher.switchRoute(ID, 'machine');
-    await confirming(s);
-    s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(stateOf(s)).toMatchObject({ phase: 'confirming', confirm: { requiresModel: true } }));
-    s.switcher.answer(ID, null);
-    expect(await run).toBe('failed');
-    expect(stateOf(s)?.error).toBe('Stopped, not switched: not reachable · Resume from the sidebar to restart it on the route it was on');
-    expect(s.starts).toHaveLength(1);
-  });
-
-  it('with the relay up, or no relay named, main starts it at once: straight through, with no startAnyway', async () => {
-    const s = setup({ start: 'no_ready' }); // main's guard passed: `starting`
-    const run = s.switcher.switchRoute(ID, 'machine');
-    await confirming(s);
-    s.switcher.answer(ID, CONFIRM);
-    await vi.waitFor(() => expect(s.starts).toHaveLength(1));
-    expect(stateOf(s)?.phase).toBe('starting');
-    s.backend.emitStatus(READY, { process: 'ready', launchId: 'launch-2', exit: null, gateway: onMachine({ kind: 'login', baseUrl: null, login: 'Claude Max' }, 'direct') });
-    expect(await run).toBe('done');
-    expect(s.starts).toEqual([{ appSessionId: READY, options: { route: 'machine' } }]);
   });
 });

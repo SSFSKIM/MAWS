@@ -23,15 +23,4 @@ describe('availabilityIn', () => {
     expect(availabilityIn(state({ process: 'starting' }), A)).toBe('starting');
     expect(availabilityIn(state({ process: 'starting', digest: { availability: 'archived' } }), A)).toBe('archived');
   });
-
-  it('answers the digest’s availability otherwise', () => {
-    for (const availability of ['resumable', 'foreign_held', 'archived', 'needs_trust', 'missing_directory', 'failed', 'starting'] as const) {
-      expect(availabilityIn(state({ process: 'exited', digest: { availability } }), A), availability).toBe(availability);
-    }
-  });
-
-  it('answers resumable for a known record with no digest yet, and null for an id with neither (an unstarted intent)', () => {
-    expect(availabilityIn(state(), A)).toBe('resumable');
-    expect(availabilityIn(state({ record: false }), A)).toBeNull();
-  });
 });

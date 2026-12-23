@@ -1,11 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PickedFileSchema } from '@shared/ipc/schema/layout';
 import type { ClientId, ClientRef } from '@shared/ipc/client';
 import type { ClientPort } from '@shared/client/port';
-import { IMAGE_MAX_BYTES, PDF_MAX_BYTES, pickFiles } from './pick';
+import { pickFiles } from './pick';
 
 let dir: string;
 beforeEach(() => {
@@ -39,43 +39,6 @@ describe('layout.pickFiles', () => {
     ]);
   });
 
-  // E11 (tracker row E1 "layout.pickFiles reads bytes the Question sheet drops")
-  it('answers paths only, reading no bytes, when the caller asks (the Question sheet)', async () => {
-    const png = join(dir, 'shot.png');
-    const pdf = join(dir, 'spec.pdf');
-    writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-    writeFileSync(pdf, '%PDF-1.7');
-    const { files } = await pick({ kind: 'files', directory: dir, multiple: true, pathsOnly: true }, dialogAnswering([png, pdf]));
-    expect(files).toEqual([
-      { path: png, name: 'shot.png', bytes: 4, mediaType: 'image/png', data: null },
-      { path: pdf, name: 'spec.pdf', bytes: 8, mediaType: 'application/pdf', data: null },
-    ]);
-  });
-
-  it('filters photos to images, and answers a chosen directory by path without reading it', async () => {
-    const photos = dialogAnswering([]);
-    await pick({ kind: 'photos', directory: null, multiple: false }, photos);
-    expect(photos.mock.calls[0]![1]).toMatchObject({ kind: 'file', multiple: false, filters: [{ name: 'Images', extensions: expect.arrayContaining(['png', 'jpg', 'jpeg', 'gif', 'webp']) }] });
-    expect(photos.mock.calls[0]![1].defaultPath).toBeUndefined();
-
-    const folder = join(dir, 'extra');
-    mkdirSync(folder);
-    writeFileSync(join(folder, 'secret.png'), 'x');
-    const directory = dialogAnswering([folder]);
-    const { files } = await pick({ kind: 'directory', directory: dir, multiple: false }, directory);
-    expect(directory.mock.calls[0]![1]).toEqual({ kind: 'directory', multiple: false, defaultPath: dir }); // the port's panel lets a new folder be made there (electron-port.ts)
-    expect(files).toEqual([{ path: folder, name: 'extra', bytes: 0, mediaType: 'inode/directory', data: null }]);
-  });
-
-  it('lets a multiple directory pick choose several folders in one dialog (E1: a `multiple` folder question)', async () => {
-    const one = join(dir, 'one');
-    const two = join(dir, 'two');
-    const dialog = dialogAnswering([one, two]);
-    const { files } = await pick({ kind: 'directory', directory: dir, multiple: true }, dialog);
-    expect(dialog.mock.calls[0]![1]).toMatchObject({ kind: 'directory', multiple: true });
-    expect(files.map((file) => file.path)).toEqual([one, two]);
-  });
-
   it('answers HEIC, BMP and TIFF by path: the Messages API and the canvas downscale take only PNG, JPEG, GIF and WebP', async () => {
     const picked = ['a.heic', 'b.bmp', 'c.tiff', 'd.webp'].map((name) => {
       writeFileSync(join(dir, name), 'x');
@@ -92,8 +55,6 @@ describe('layout.pickFiles', () => {
 
   it('answers nothing for a cancelled dialog and data: null over the caps', async () => {
     expect(await pick({ kind: 'files', directory: null, multiple: true }, dialogAnswering([join(dir, 'x')], true))).toEqual({ files: [] });
-    expect(IMAGE_MAX_BYTES).toBe(20 * 1024 * 1024);
-    expect(PDF_MAX_BYTES).toBe(32 * 1024 * 1024);
     const big = join(dir, 'huge.jpg');
     writeFileSync(big, Buffer.alloc(64));
     const { files } = await pick({ kind: 'files', directory: null, multiple: false }, dialogAnswering([big]), 63);

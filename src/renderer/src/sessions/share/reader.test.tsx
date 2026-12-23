@@ -18,7 +18,7 @@ import { EMPTY_QUEUE, resetQueueStore, useQueueStore } from '../../stores/queue'
 import type { QueueEntry } from '@shared/engine/session-state-store';
 import type { MessageUuid } from '@shared/graph/ids';
 import { READER } from './copy';
-import { closedWords, learnReaderGrade, noteOwnPrompt, noteOwnQueued, useReader, readerGradeOf, resetReader, usePromptAuthor, whomToAsk } from './reader';
+import { learnReaderGrade, noteOwnPrompt, noteOwnQueued, useReader, readerGradeOf, resetReader, usePromptAuthor } from './reader';
 import { connectReaderGrades, resetReaderPanes, useReaderPane } from './reader-connect';
 
 const ME = 'member-me';
@@ -50,17 +50,6 @@ describe('what a refusal teaches', () => {
     expect(readerGradeOf(MINE)).toBeNull();
     expect(learnReaderGrade(S, 'view')).toBe(true);
     expect(readerGradeOf(S)).toBe('view');
-  });
-
-  it('names whom to ask: the owners other than the member, by name, the last after “or”; one the head doesn’t list is not named', () => {
-    expect(whomToAsk(S)).toBe('Ana');
-    rows({ owners: [ANA.id, ME, BEN.id] });
-    expect(whomToAsk(S)).toBe('Ana or Ben');
-    rows({ owners: ['member-gone'] });
-    useSessions.setState({ members: new Map([['member-gone', { id: 'member-gone', email: null, name: 'former member' }]]) });
-    expect(whomToAsk(S)).toBe('its owner');
-    expect(closedWords('view', 'Ana')).toBe("You can read this session but not talk to its agent. Ask Ana for Converse.");
-    expect(closedWords('list', 'Ana')).toBe("Your agents can message this session. You can't read it. Ask Ana for View to read it.");
   });
 });
 

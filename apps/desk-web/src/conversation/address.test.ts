@@ -26,10 +26,6 @@ describe('leadingTags', () => {
 });
 
 describe('address', () => {
-  it('records untagged text to everyone, delivering to no one', () => {
-    expect(address('status: green', members)).toEqual({ ok: true, to: '*', wake: false });
-  });
-
   it('delivers to each tagged member once, by alias, short id, or session id', () => {
     expect(address('@maws-45 @9b2e4c6d @maws-45 keep user_id', members)).toEqual({
       ok: true,

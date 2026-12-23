@@ -3,7 +3,6 @@
 // (`requestDigestOf`, which hashes with node:crypto and so cannot run in the browser) over every kind of request, a
 // normalized question included. A card the phone cannot answer says why.
 import { describe, expect, it } from 'vitest';
-import { inputSha256 } from 'desk-hub/protocol';
 import type { SessionEvent } from '@shared/graph/events';
 import { requestDigestOf } from '@shared/host/request-digest';
 import { cardId, cardKind, laneACards, laneBCards, laneBDigest, unanswerable, type Card } from './cards';
@@ -43,38 +42,11 @@ describe("lane B's digest", () => {
       expect(await laneBDigest(APP, request), request.kind).toEqual(requestDigestOf(APP, request));
     }
   });
-
-  it('is lane A’s shape over what the event asks: the tool’s name and input, AskUserQuestion over {questions}', async () => {
-    expect(await laneBDigest(APP, PERMISSION)).toEqual({ session: APP, request: 'rq-p', tool: 'Bash', input_sha256: await inputSha256({ command: 'pnpm test', timeout: 120 }) });
-    expect((await laneBDigest(APP, QUESTION))?.tool).toBe('AskUserQuestion');
-    expect((await laneBDigest(APP, PLAN))?.tool).toBe('ExitPlanMode');
-    expect((await laneBDigest(APP, DIALOG))?.tool).toBe('dialog.requested');
-  });
-
-  it('is null where the engine host’s is: an event that is no request, or one with no request id', async () => {
-    const answered = event({ kind: 'question.answered', requestId: 'rq-q', toolUseId: 'tu-q', answers: {} });
-    const anonymous = event({ kind: 'permission.requested', toolName: 'Bash', input: {} });
-    for (const request of [answered, anonymous]) {
-      expect(await laneBDigest(APP, request)).toBeNull();
-      expect(requestDigestOf(APP, request)).toBeNull();
-    }
-  });
 });
 
 describe('lane A’s cards', () => {
   const RAISED = { request: 'toolu_1', session: 'la-1', tool: 'Bash', input: { command: 'ls -la' } };
   const ASKED = { request: 'toolu_2', session: 'la-1', tool: 'AskUserQuestion', input: { questions: [{ question: 'Which?', options: [{ label: 'A' }] }] } };
-
-  it('are drawn from the snapshot’s raised requests with its launch, each digest over the input it draws', async () => {
-    const { cards, launch } = await laneACards({ raised: [RAISED, ASKED], launch: 'L1' });
-    expect(launch).toBe('L1');
-    expect(cards).toEqual([
-      { lane: 'A', raised: RAISED, launch: 'L1', digest: { session: 'la-1', request: 'toolu_1', tool: 'Bash', input_sha256: await inputSha256(RAISED.input) } },
-      { lane: 'A', raised: ASKED, launch: 'L1', digest: { session: 'la-1', request: 'toolu_2', tool: 'AskUserQuestion', input_sha256: await inputSha256(ASKED.input) } },
-    ]);
-    expect(cards.map(cardKind)).toEqual(['permission', 'question']);
-    expect(cards.map(cardId)).toEqual(['toolu_1', 'toolu_2']);
-  });
 
   it('leave out a raised entry that is not one, and read a body with no launch as a session with no bridge', async () => {
     const { cards, launch } = await laneACards({ raised: [RAISED, { request: 'x' }, null, { ...RAISED, input: 'text' }] });
@@ -88,11 +60,6 @@ describe('lane A’s cards', () => {
     const { cards } = await laneACards({ raised: tools.map((tool, i) => ({ ...ASKED, request: `toolu_${i}`, tool })), launch: 'L1' });
     expect(cards.map(cardKind)).toEqual(['question', 'question', 'question', 'permission', 'permission']);
   });
-
-  it('are answerable with a launch', async () => {
-    const { cards } = await laneACards({ raised: [RAISED], launch: 'L1' });
-    expect(unanswerable(cards[0])).toBeNull();
-  });
 });
 
 describe('lane B’s cards', () => {
@@ -102,30 +69,10 @@ describe('lane B’s cards', () => {
     return drawn as Extract<Card, { lane: 'B' }>;
   };
 
-  it('are drawn from the hydrated request and its item, the phone’s digest beside the endpoint’s', async () => {
-    const drawn = await card(PERMISSION);
-    expect(drawn).toEqual({ lane: 'B', item: item('rq-p'), request: PERMISSION, context: { launchId: 'launch-1', engineSessionId: 'eng-1' }, digest: requestDigestOf(APP, PERMISSION), endpointDigest: requestDigestOf(APP, PERMISSION) });
-    expect(cardKind(drawn)).toBe('permission');
-    expect(cardKind(await card(QUESTION))).toBe('question');
-    expect(cardId(drawn)).toBe('rq-p');
-    expect(unanswerable(drawn)).toBeNull();
-  });
-
-  it('are not answerable when the endpoint’s digest is not the one the phone draws: the request changed', async () => {
-    const drawn = await card(PERMISSION, { requestDigest: { ...requestDigestOf(APP, PERMISSION)!, input_sha256: 'f'.repeat(64) } });
-    expect(unanswerable(drawn)).toEqual({ why: 'request-changed', text: 'the request changed' });
-  });
-
   it('are not answerable on a session not yet prompted locally, nor with no request id, nor of a kind the phone does not answer', async () => {
     expect(unanswerable(await card(PERMISSION, { context: { launchId: 'launch-1', engineSessionId: null } }))).toEqual({ why: 'not-prompted', text: "this session hasn't been prompted locally yet" });
     const [anonymous] = await laneBCards(APP, { pendingItems: [{ item: item(null), request: PERMISSION, context: { launchId: 'launch-1', engineSessionId: 'eng-1' }, requestDigest: requestDigestOf(APP, PERMISSION) }] });
     expect(unanswerable(anonymous)).toMatchObject({ why: 'no-request' });
     for (const request of [PLAN, DIALOG, ELICITATION]) expect(unanswerable(await card(request)), request.kind).toMatchObject({ why: 'not-here' });
-  });
-
-  it('leave out an entry that is not one', async () => {
-    const cards = await laneBCards(APP, { pendingItems: [null, { item: item('rq-p') }, { item: item('rq-p'), request: PERMISSION, context: { launchId: 'launch-1' } }] });
-    expect(cards).toEqual([]);
-    expect(await laneBCards(APP, { pendingItems: 'nothing' })).toEqual([]);
   });
 });

@@ -39,18 +39,15 @@ export interface CommentWorld {
   agent: DocumentHandle;
   /** Every replica holds the host's state and every editor shows its replica's body. */
   settle(): Promise<void>;
-  /** A fresh pair of editors over the same host (a reload). */
-  reload(): Promise<{ A: Replica; B: Replica }>;
 }
 
 const pmJSON = (doc: Doc): string => JSON.stringify(ynodeToPmnode(tabBody(doc, TAB)!, schemaFor()).toJSON());
 const contentOf = (doc: Doc): string => pmJSON(doc) + JSON.stringify(listThreads(doc));
 const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
-/** A world; `paste: false` builds the editors without the paste dedupe (S5's contrast). */
-export async function commentWorld({ paste = true, seed = seedJSON() }: { paste?: boolean; seed?: JSONContent } = {}): Promise<CommentWorld> {
+export async function commentWorld({ seed = seedJSON() }: { seed?: JSONContent } = {}): Promise<CommentWorld> {
   const world = new World(seed);
-  const withComments = (handle: DocumentHandle) => [Comments.configure({ doc: handle.doc, tabId: TAB, paste })];
+  const withComments = (handle: DocumentHandle) => [Comments.configure({ doc: handle.doc, tabId: TAB })];
   const A = await world.replica('a', withComments);
   const B = await world.replica('b', withComments);
   const agent = await world.bare();
@@ -65,18 +62,13 @@ export async function commentWorld({ paste = true, seed = seedJSON() }: { paste?
     }, 'the replicas to converge');
     await ticks(3); // the display plugin redraws a microtask after a threads-map change
   };
-  const reload = async () => {
-    const pair = { A: await world.replica('a2', withComments), B: await world.replica('b2', withComments) };
-    editors.push(pair.A, pair.B);
-    return pair;
-  };
   await settle();
-  return { world, A, B, agent, settle, reload };
+  return { world, A, B, agent, settle };
 }
 
 /** S5's base: t1 "ships quarterly with design review" and t2 "design review notes" (overlapping) on p1, t3 "keeps going" on p2. */
-export async function baseWorld(options?: { paste?: boolean }): Promise<CommentWorld> {
-  const w = await commentWorld(options);
+export async function baseWorld(): Promise<CommentWorld> {
+  const w = await commentWorld();
   for (const [id, needle, body] of [
     ['t1', 'ships quarterly with design review', 'Should this be monthly?'],
     ['t2', 'design review notes', 'Which notes?'],
@@ -134,11 +126,6 @@ export function highlighted(editor: Editor): Record<string, string> {
     for (const name of el.classList) if (name.startsWith('comment-') && name !== 'comment-active') out[name.slice(8)] = (out[name.slice(8)] ?? '') + el.textContent;
   return Object.fromEntries(Object.entries(out).sort());
 }
-export const blockTypes = (editor: Editor): string[] => {
-  const out: string[] = [];
-  editor.state.doc.forEach((node) => out.push(`${node.type.name}#${String(node.attrs.id ?? '-')}`));
-  return out;
-};
 /** `t1:open t2:open:orphan …` over a replica's doc. */
 export const states = (doc: Doc): string =>
   threadStates(doc, liveThreadIds(doc))

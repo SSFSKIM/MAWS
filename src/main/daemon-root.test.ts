@@ -15,8 +15,7 @@ const fake = vi.hoisted(() => {
   const listeners = new Map<string, ((...args: unknown[]) => void)[]>();
   const windows: object[] = [];
   const daemon = { peer: null as { minor: number } | null }; // UX wave U5a: the attached daemon's welcome, as a hook reads it
-  const hosts = { start: vi.fn(async () => {}), stop: vi.fn(), dispatch: vi.fn(), onState: vi.fn(() => () => {}) /* E3: the dataset holds follow the host's state */, onEvent: vi.fn(() => () => {}) /* P4-AGG M2: the catalog hears plugins.changed */, snapshot: () => ({ state: 'down', pid: null }), servedFd: () => null /* P5 O5 M5: the cua relay reads the machine link */, streaming: () => false, onStreaming: (owner: string) => (streamingOwners.push(owner), () => {}) /* P5 O4 M2: the app's connectors follow the machine host */, peer: () => daemon.peer /* UX wave U5a: the hooks before the owner switch read the welcome */ };
-  const streamingOwners: string[] = [];
+  const hosts = { start: vi.fn(async () => {}), stop: vi.fn(), dispatch: vi.fn(), onState: vi.fn(() => () => {}) /* E3: the dataset holds follow the host's state */, onEvent: vi.fn(() => () => {}) /* P4-AGG M2: the catalog hears plugins.changed */, snapshot: () => ({ state: 'down', pid: null }), servedFd: () => null /* P5 O5 M5: the cua relay reads the machine link */, streaming: () => false, onStreaming: () => () => {} /* P5 O4 M2: the app's connectors follow the machine host */, peer: () => daemon.peer /* UX wave U5a: the hooks before the owner switch read the welcome */ };
   const appPath = `/tmp/maws-lifecycle-test-app-${process.pid}`;
   const app = {
     on(event: string, listener: (...args: unknown[]) => void) {
@@ -37,7 +36,7 @@ const fake = vi.hoisted(() => {
   };
   // an event as Electron passes one (will-quit's is held by a step's promise: P5 O8 M2's rows cache)
   const emit = (event: string) => (listeners.get(event) ?? []).forEach((listener) => listener({ preventDefault: () => {} }));
-  return { listeners, windows, hosts, daemon, streamingOwners, app, appPath, emit, createWindow: vi.fn(() => void windows.push({})), showMessageBox: vi.fn(async () => ({ response: 1 })) };
+  return { listeners, windows, hosts, daemon, app, appPath, emit, createWindow: vi.fn(() => void windows.push({})), showMessageBox: vi.fn(async () => ({ response: 1 })) };
 });
 
 vi.mock('electron', () => {
@@ -72,8 +71,8 @@ vi.mock('./browser', () => ({ startBrowser: () => ({ stop: vi.fn(), partitions: 
 vi.mock('./artifacts', () => ({ registerStoreSchemes: vi.fn() /* M7 */, installStorePolicies: vi.fn() /* P3-L M6b: E2's startDeliverables' policies */, startArtifacts: () => ({ stop: vi.fn(), exporters: { register: () => () => {} } /* P3-B: the document exporters register here */ }) })); // P3-A: the artifact store's main side
 vi.mock('./presentations/present', () => ({ registerPresenter: vi.fn(() => ({ end: vi.fn() })) })); // P3-C M6: the presenter's windows
 vi.mock('./browser/import', () => ({ ImportedProfiles: { open: () => ({ list: () => [] }) }, sweepBrowserImports: vi.fn(), startBrowserImport: () => ({ stop: vi.fn() }) })); // E4b: the Chrome import's main side
-const router = vi.hoisted(() => ({ installs: [] as unknown[], before: [] as string[][] /* P5 O4 M2 */, hooks: [] as [string[], BeforeHook][] /* UX wave U5a */, guards: [] as { names: string[]; guard: CommandGuard; installed: number }[] /* UX wave U6e */ })); // plain records: the suite clears mocks between cases
-vi.mock('./ipc/router', () => ({ installRouter: (options: unknown) => void router.installs.push(options), registerMainHandler: vi.fn() /* C3 */, registerMachineHandler: vi.fn() /* P5 O6 M1 */, interceptCommand: vi.fn(), dispatchLocal: vi.fn() /* P5 O6 M3 */, invokeOwn: vi.fn() /* P5 O3-E */, beforeCommand: (names: string[], hook: BeforeHook) => (router.before.push(names), router.hooks.push([names, hook]), () => {}) /* P5 O4 M2; UX wave U5a: the hook too */, guardCommand: (names: string[], guard: CommandGuard) => (router.guards.push({ names, guard, installed: router.installs.length }), () => {}) /* UX wave U6e */, CommandFailure: Error /* C11 */ }));
+const router = vi.hoisted(() => ({ installs: [] as unknown[], hooks: [] as [string[], BeforeHook][] /* UX wave U5a */, guards: [] as { names: string[]; guard: CommandGuard; installed: number }[] /* UX wave U6e */ })); // plain records: the suite clears mocks between cases
+vi.mock('./ipc/router', () => ({ installRouter: (options: unknown) => void router.installs.push(options), registerMainHandler: vi.fn() /* C3 */, registerMachineHandler: vi.fn() /* P5 O6 M1 */, interceptCommand: vi.fn(), dispatchLocal: vi.fn() /* P5 O6 M3 */, invokeOwn: vi.fn() /* P5 O3-E */, beforeCommand: (names: string[], hook: BeforeHook) => (router.hooks.push([names, hook]), () => {}) /* P5 O4 M2; UX wave U5a: the hook too */, guardCommand: (names: string[], guard: CommandGuard) => (router.guards.push({ names, guard, installed: router.installs.length }), () => {}) /* UX wave U6e */, CommandFailure: Error /* C11 */ }));
 vi.mock('./machines', () => ({ startMachines: vi.fn(() => ({ dispatch: vi.fn(), serve: vi.fn(), stop: vi.fn(), onRemote: vi.fn(() => () => {}) /* P5 O8 M2: the rows read the roster */ })) })); // P5 O6 M3: no links, no stand-in
 vi.mock('./client/settings', () => ({ startSettings: () => ({ state: () => ({ settings: SETTINGS_DEFAULTS_V21, resolvedTheme: 'light' }), onChange: vi.fn(() => vi.fn()) }) })); // P5 O3-A: the client half
 // P5 O15 M2: of the library main takes only the command budgets (none here, every name at the host's 10 s); the
@@ -118,13 +117,6 @@ describe('main’s root on mawsd', () => {
     expect(router.installs).toEqual([expect.objectContaining({ machine: { kind: 'host', daemonRenders: expect.any(Function) /* P5 O5 M4: router.test drives it */, daemonDelivers: expect.any(Function) /* P5 O7 M5c: likewise */ } })]);
     expect(mirrors.spine).toEqual([expect.objectContaining({ hosts: fake.hosts, daemon: daemonWatch })]);
     expect(mirrors.settings).toEqual([expect.objectContaining({ file: '/tmp/maws-lifecycle-test/machine-settings.json', hosts: fake.hosts })]);
-  });
-
-  // P5 O4 M2 (Interfaces §B, §F; D28): the adoption waits for the machine host's first streaming, and each later one resets
-  // the windows' leases; the window report stands before a page's lease commands
-  it('composes the app’s connectors over the machine host’s streamings and the router’s seam', async () => {
-    expect(fake.streamingOwners).toContain('machine');
-    expect(router.before).toEqual(expect.arrayContaining([expect.arrayContaining(['connectors.open', 'connectors.call']), ['delivery.cancel']]));
   });
 
   // UX wave U6e (docs/doperpowers/plans/2026-11-14-ux-wave-U6e-outside-file-editable.md, decision 9): the sender's guard

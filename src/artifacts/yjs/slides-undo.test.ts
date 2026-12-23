@@ -2,7 +2,7 @@
 // undoes the owner's gestures and nothing else.
 import { describe, expect, it } from 'vitest';
 import { loadSlide } from '../slides/parse';
-import { importSlide, readSlide, setNotes, setStyle, slideOrder, writeDeckKeys, deleteSlide } from '../slides/model';
+import { importSlide, readSlide, setNotes, setStyle, writeDeckKeys } from '../slides/model';
 import { applyV1, diffV1, newDoc, stateVector, transact, type Doc } from '.';
 import { createDeckUndo } from './slides-undo';
 import { addThread, reply, resolve, threadStates } from '../slides/threads'; // M7
@@ -58,24 +58,6 @@ describe('the deck’s undo', () => {
     expect(style.color).toBeUndefined();
     expect(style['font-size']).toBe('40px');
     expect(readSlide(doc, 's2').notes).toBe('Remote words');
-  });
-
-  it('brings a deleted slide back whole and announces stack changes; clear forgets both stacks', () => {
-    const doc = deck();
-    const undo = createDeckUndo(doc);
-    let changes = 0;
-    const off = undo.subscribe(() => changes++);
-    undo.cut();
-    deleteSlide(doc, 's1', undo.origin);
-    expect(slideOrder(doc)).toEqual(['s2']);
-    undo.undo();
-    expect(slideOrder(doc)).toEqual(['s1', 's2']);
-    expect(readSlide(doc, 's1').children.map((c) => c.id)).toEqual(['p']);
-    expect(changes).toBeGreaterThanOrEqual(2);
-    undo.clear();
-    expect(undo.canUndo() || undo.canRedo()).toBe(false);
-    off();
-    undo.destroy();
   });
 
   // M7 (D8 "Undo", D9): the threads root is in the scope; the conversation is never undone

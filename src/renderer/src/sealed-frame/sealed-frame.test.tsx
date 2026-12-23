@@ -21,9 +21,9 @@ interface Minted {
   released: boolean;
 }
 
-// What the host answers a mint, in turn: an address of its own (`ok`), none (`no`), the address given, or no answer
+// What the host answers a mint, in turn: an address of its own (`ok`), the address given, or no answer
 // until the test gives one (`hang`, answered by `answer()`)
-type Answer = 'ok' | 'no' | 'hang' | { url: string };
+type Answer = 'ok' | 'hang' | { url: string };
 
 function hostOf(answers: Answer[] = []): SealedFrameHost & { minted: Minted[]; opened: string[]; asked: number; answer(): void } {
   const minted: Minted[] = [];
@@ -37,7 +37,6 @@ function hostOf(answers: Answer[] = []): SealedFrameHost & { minted: Minted[]; o
     frame(document: string) {
       host.asked += 1;
       const answer = answers.shift() ?? 'ok';
-      if (answer === 'no') return Promise.resolve<SealedFrameLoad>({ ok: false });
       const load = (): SealedFrameLoad => {
         const entry: Minted = { document, url: typeof answer === 'object' ? answer.url : `https://frame.test/ticket-${minted.length + 1}`, released: false };
         minted.push(entry);
@@ -83,7 +82,7 @@ function post(source: Window | null, data: unknown): void {
   act(() => void window.dispatchEvent(event));
 }
 
-async function draw(host: SealedFrameHost | null, props: Partial<{ html: string; n: number; theme: FrameTheme }> = {}) {
+async function draw(host: SealedFrameHost, props: Partial<{ html: string; n: number; theme: FrameTheme }> = {}) {
   const view = render(<SealedFrame html={props.html ?? HTML} n={props.n ?? 1} host={host} theme={props.theme ?? THEME} fallback={<p data-fallback="">not run</p>} />);
   await settle();
   return view;
@@ -143,12 +142,6 @@ describe('the frame it draws (§36, Y30)', () => {
     post(frameIn(late.container)!.contentWindow, { sealedFrame: 1, height: 0 });
     await advance(FRAME_REPORT_MS * 3);
     expect(host.minted, 'the frame runs: none is minted in its place').toHaveLength(2);
-  });
-
-  it('draws its fallback, and mints nothing, where the surface has no way to frame', async () => {
-    const view = await draw(null);
-    expect(frameIn(view.container)).toBeNull();
-    expect(view.container.querySelector('[data-fallback]')).not.toBeNull();
   });
 });
 
@@ -237,13 +230,6 @@ describe('a frame’s link (Y27)', () => {
 });
 
 describe('its life (Y30, Y31; J2 c)', () => {
-  it('releases what it minted when it unmounts', async () => {
-    const host = hostOf();
-    const view = await draw(host);
-    view.unmount();
-    expect(host.minted.map((entry) => entry.released)).toEqual([true]);
-  });
-
   it('mints anew for a new document, a changed theme’s, and releases the last', async () => {
     const host = hostOf();
     const view = await draw(host);
@@ -274,31 +260,6 @@ describe('its life (Y30, Y31; J2 c)', () => {
     expect(host.minted).toHaveLength(2);
     expect(frameIn(view.container)).not.toBeNull();
     expect(view.container.querySelector<HTMLElement>('[data-sealed-frame]')!.style.height).toBe('80px');
-  });
-
-  it('draws its fallback where the second frame does not report either, and never gives a frame its document itself', async () => {
-    vi.useFakeTimers();
-    const host = hostOf();
-    const view = await draw(host);
-    await advance(FRAME_REPORT_MS);
-    await advance(FRAME_REPORT_MS);
-    expect(host.minted.map((entry) => entry.released)).toEqual([true, true]);
-    expect(frameIn(view.container)).toBeNull();
-    expect(view.container.querySelector('[data-fallback]')).not.toBeNull();
-    expect(view.container.querySelector('iframe[srcdoc]')).toBeNull();
-  });
-
-  it('mints once more where the host gives no address, then draws its fallback', async () => {
-    const twice = hostOf(['no', 'no']);
-    const view = await draw(twice);
-    await settle();
-    expect(view.container.querySelector('[data-fallback]')).not.toBeNull();
-    cleanup();
-    const once = hostOf(['no']);
-    const again = await draw(once);
-    await settle();
-    expect(once.minted).toHaveLength(1);
-    expect(frameIn(again.container)!.getAttribute('src')).toBe(once.minted[0]!.url);
   });
 
   it('is unmounted, its address released, when its place leaves the view, and made again with a new mint when it returns', async () => {

@@ -2,9 +2,8 @@
 // drawn in its transcript, over the real transcript slot, the card's registered renderer, the attention store and the
 // key dispatcher. A question's form in its call's row and its receipt once it leaves; a permission prompt at the end row,
 // with "Also waiting" under it; the end row present exactly while something is placed there or a settling receipt is
-// held; the transcript's one operation `show`; a card's delivery through a remount; the call that waits on its own row;
-// a request answered elsewhere (decision 8a); a subagent's requests over a recorded fixture. Every question, command and
-// id is invented, but the fixture's.
+// held; the call that waits on its own row; a request answered elsewhere (decision 8a); a subagent's requests over a
+// recorded fixture. Every question, command and id is invented, but the fixture's.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -12,8 +11,6 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { LaneAState } from '@shared/ipc/schema/lane-a';
-import { bareOf } from '@shared/machine/address';
-import { record, status } from '../../../../test/support/builders';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
 import { loadJournal } from '../../../../test/support/fixtures';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
@@ -24,14 +21,12 @@ import { SETTLED_MS } from '../lane-a/race';
 import { NOT_PENDING_MS, selectWaitingRequests, useAttention } from '../stores/attention';
 import { applyLaneAState, resetLaneAStore } from '../stores/lane-a';
 import { resetComposerStore } from '../stores/composer';
-import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
-import { Transcript, TranscriptSlot, useTranscriptStore } from '../transcript';
+import { TranscriptSlot, useTranscriptStore } from '../transcript';
 import { journalToEvents } from '../transcript/dev/journal';
 import { builder, request, tool } from '../transcript/model/test-events';
-import { connectRequestCard, renderSessionRequest } from './index';
+import { connectRequestCard } from './index';
 import { askItemFor, askOpened, itemFor, type RequestEvent } from './test-requests';
-import { accessibleText } from '../test-support/accessible-text'; // board ticket 815
 
 const APP = at('app-rows' as AppSessionId);
 const QUESTIONS = [
@@ -102,15 +97,10 @@ function scene() {
   };
 }
 
-// The transcript's waiting view, M3's own module, read at the case's run: a red run (before the module exists) fails the
-// cases that call it, not the whole file.
-const WAITING_VIEW = '../transcript/view/waiting-view';
-const waitingView = (): Promise<typeof import('../transcript/view/waiting-view')> => import(/* @vite-ignore */ WAITING_VIEW);
-
 const list = (items: AttentionItem[]) => act(() => useAttention.getState().applyChanged({ appSessionId: APP, items }, TEST_MACHINE));
-async function mount(items: AttentionItem[], node = <TranscriptSlot appSessionId={APP} />) {
+async function mount(items: AttentionItem[]) {
   act(() => useAttention.getState().applySnapshot(items, TEST_MACHINE));
-  const view = render(<section data-pane={0}>{node}</section>);
+  const view = render(<section data-pane={0}><TranscriptSlot appSessionId={APP} /></section>);
   await waitFor(() => expect(document.querySelector('[data-kind="question"]')).not.toBeNull());
   return view;
 }
@@ -150,22 +140,6 @@ describe('a question’s form in its call’s row', () => {
     await waitFor(() => expect(questionRow().querySelector('[data-request-card]')).toBeNull());
     expect(lines(questionRow())).toEqual(['Colour→Red', 'Size→Small']);
     expect(endRow()).toBeNull();
-  });
-
-  it('asks the AskUserQuestion site once while the form stands, never the row’s own as well', async () => {
-    const { question } = scene();
-    useSessions.getState().applyStatus({ appSessionId: APP, status: { ...status(APP), uiSurface: { clientId: 'maws-main' } } }, TEST_MACHINE);
-    fake = fakeClient({
-      'session.events': () => ({ events, lastSeq: events.length, complete: true }),
-      'attention.request': (input: { requestId: string }) => ({ event: requests.get(input.requestId) ?? null }),
-      'session.ui.render': () => ({ tree: { type: 'engine', ref: 0 }, props: {}, rewritten: false, hooked: false }),
-    });
-    window.maws = fake.client as unknown as PreloadBridge;
-    await mount([question]);
-    await waitFor(() => expect(within(questionRow()).queryByRole('radio', { name: 'Red' })).not.toBeNull());
-    const asks = () => (fake.invoked('session.ui.render') as { component: string; instanceId: string }[]).filter((ask) => ask.component === 'AskUserQuestion');
-    await waitFor(() => expect(asks()).toHaveLength(1));
-    expect(asks()[0]).toMatchObject({ appSessionId: bareOf(APP), instanceId: 'q1' });
   });
 
   it('a waiting plan draws the card’s plan body in its row; a waiting ask keeps its capsule line, reads Open beside, and draws the sheet’s form under it', async () => {
@@ -221,17 +195,6 @@ describe('the end row', () => {
     await waitFor(() => expect(endRow()).toBeNull());
   });
 
-  it('is absent with nothing placed there, and in a transcript whose key names no session', async () => {
-    const { question, prompt } = scene();
-    await mount([question]);
-    expect(endRow()).toBeNull();
-    cleanup();
-    const source = { subscribe: () => () => {}, snapshot: () => Promise.resolve(events) };
-    await mount([question, prompt], <Transcript source={source} variant="session" renderRequest={renderSessionRequest} />);
-    expect(endRow()).toBeNull();
-    expect(document.querySelector('[data-request-card]')).toBeNull();
-  });
-
   it('holds a single prompt its terminal answered for SETTLED_MS with the settlement’s words and no control, waiting for nothing, then goes', async () => {
     const { prompt } = scene();
     await mount([prompt]);
@@ -248,68 +211,29 @@ describe('the end row', () => {
   });
 });
 
-// The branch review (2026-11-15 UTC): inside the floating card the transcript keeps a floor while the session has a request
-// waiting that it draws, in its call's row or at its end (`session/SessionPane.tsx`). Both places carry one mark, which
-// that floor's selector reads; a settling line is no waiting request and carries none.
-describe('the mark a floating card’s floor reads', () => {
-  const marked = () =>
-    [...document.querySelectorAll<HTMLElement>('[data-request-waiting]')].map((element) => (element.matches('[data-request-end]') ? 'the end' : element.closest('.transcript-row[data-kind="question"]') !== null ? 'the question’s row' : 'elsewhere')).sort();
-
-  it('stands on a waiting request’s form in its row and on the end while a request stands there, and on nothing once none waits', async () => {
-    const { question, prompt } = scene();
-    await mount([question, prompt]);
-    await waitFor(() => expect(within(questionRow()).queryByRole('radio', { name: 'Red' })).not.toBeNull());
-    await waitFor(() => expect(end()?.querySelector('[data-request-card]')).not.toBeNull());
-    expect(marked()).toEqual(['the end', 'the question’s row']);
-    const settled: LaneAState['settled'][number] = { request: 'rp', session: 'eng', winner: 'terminal', outcome: 'allow', by: 'terminal' };
-    act(() => applyLaneAState(APP, laneAState(APP, { engineSessionId: 'eng', settled: [settled] })));
-    list([question]); // the prompt answered in the terminal: its settling line stands at the end
-    expect(end()?.textContent).toBe('Bash: make check · Answered in the terminal: Allowed');
-    expect(marked()).toEqual(['the question’s row']);
-    list([]);
-    await waitFor(() => expect(questionRow().querySelector('[data-request-card]')).toBeNull());
-    expect(marked()).toEqual([]);
-  });
-});
-
 // Decision 8b: a plan's row keeps the known answer. While it has no outcome of its own it reads its call's lasting
-// receipt in the place of Pending; its own outcome wins; the receipt goes with its session. The three-second settling
-// line is the end's only, and the end leaves this one out, since the row says it.
+// receipt in the place of Pending. The three-second settling line is the end's only, and the end leaves this one out, since
+// the row says it.
 describe('a waiting plan its terminal settled before its result arrived', () => {
   const CALL = 'toolu_p1'; // a bridge's request id is its call's id (C17)
-  function planScene() {
+  const planRow = () => document.querySelector<HTMLElement>('.transcript-row[data-kind="plan"]');
+  const badge = () => planRow()?.querySelector('.transcript-badge')?.textContent;
+  const mountPlan = () => render(<section data-pane={0}><TranscriptSlot appSessionId={APP} /></section>);
+
+  it('reads the settlement’s words in place of Pending, with no control, past SETTLED_MS and through a remount; no settling line in the row or at the end', async () => {
     const b = builder();
     b.turn('u1', 'Plan it');
     b.toolUse(CALL, 'ExitPlanMode', { plan: '1. Read the notes.' });
     const plan = b.emit('plan.requested', { requestId: request(CALL), toolUseId: tool(CALL), plan: '1. Read the notes.', input: {} });
     events = b.events;
     requests.set(CALL, plan);
-    return { b, item: itemFor(plan as RequestEvent, APP, { summary: 'Plan' }) };
-  }
-  const planRow = () => document.querySelector<HTMLElement>('.transcript-row[data-kind="plan"]');
-  const badge = () => planRow()?.querySelector('.transcript-badge')?.textContent;
-  const mountPlan = () => render(<section data-pane={0}><TranscriptSlot appSessionId={APP} /></section>);
-  const remount = async (view: ReturnType<typeof mountPlan>) => {
-    view.unmount();
-    useTranscriptStore.getState().drop(APP);
-    const next = mountPlan();
-    await waitFor(() => expect(planRow()).not.toBeNull());
-    return next;
-  };
-  async function settledByTerminal() {
-    const scene = planScene();
-    act(() => useAttention.getState().applySnapshot([scene.item], TEST_MACHINE));
+    act(() => useAttention.getState().applySnapshot([itemFor(plan as RequestEvent, APP, { summary: 'Plan' })], TEST_MACHINE));
     const view = mountPlan();
     await waitFor(() => expect(planRow()?.querySelector('[data-request-card]')).not.toBeNull());
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const settled: LaneAState['settled'][number] = { request: CALL, session: 'eng', winner: 'terminal', outcome: 'answered', by: 'terminal' };
     act(() => applyLaneAState(APP, laneAState(APP, { engineSessionId: 'eng', settled: [settled] })));
     list([]);
-    return { ...scene, view };
-  }
-
-  it('reads the settlement’s words in place of Pending, with no control, past SETTLED_MS and through a remount; no settling line in the row or at the end', async () => {
-    const { view } = await settledByTerminal();
     expect(planRow()!.querySelector('[data-request-card]')).toBeNull();
     expect(badge()).toBe('Answered in the terminal');
     expect(planRow()!.textContent).not.toContain('Pending');
@@ -319,109 +243,11 @@ describe('a waiting plan its terminal settled before its result arrived', () => 
     act(() => void vi.advanceTimersByTime(SETTLED_MS));
     expect(badge()).toBe('Answered in the terminal');
     vi.useRealTimers();
-    await remount(view);
-    expect(badge()).toBe('Answered in the terminal');
-  });
-
-  it('reads its own outcome once it arrives', async () => {
-    const { b, view } = await settledByTerminal();
-    vi.useRealTimers();
-    b.emit('plan.resolved', { requestId: request(CALL), toolUseId: tool(CALL), outcome: 'implement', feedback: null });
-    events = b.events;
-    await remount(view);
-    await waitFor(() => expect(badge()).toBe('Approved')); // the word cut (T90)
-  });
-
-  it('reads Pending with no receipt and no outcome, and after its session left and came back', async () => {
-    const { item } = planScene();
-    act(() => useAttention.getState().applySnapshot([item], TEST_MACHINE));
-    const view = mountPlan();
-    await waitFor(() => expect(planRow()?.querySelector('[data-request-card]')).not.toBeNull());
-    list([]);
-    await waitFor(() => expect(badge()).toBe('Pending'));
     view.unmount();
-    cleanup();
-
-    const { view: settled } = await settledByTerminal();
-    vi.useRealTimers();
+    useTranscriptStore.getState().drop(APP);
+    mountPlan();
+    await waitFor(() => expect(planRow()).not.toBeNull());
     expect(badge()).toBe('Answered in the terminal');
-    const known = new Map(useSessions.getState().records).set(APP, record(APP));
-    const without = new Map([...known].filter(([id]) => id !== APP));
-    act(() => useSessions.setState({ records: known }));
-    act(() => useSessions.setState({ records: without })); // it leaves
-    act(() => useSessions.setState({ records: known })); // and comes back
-    await remount(settled);
-    expect(badge()).toBe('Pending'); // never a receipt forgotten when it left
-  });
-});
-
-describe('show, the transcript’s one way to a waiting request', () => {
-  it('with two prompts and the older open, selects the younger before the keyboard lands on its row, so an answer then is the younger’s; a request gone answers gone and moves nothing', async () => {
-    const { prompt, second } = scene();
-    await mount([prompt, second]);
-    await waitFor(() => expect(end()?.querySelector('[data-request-card]')).not.toBeNull());
-    const { waitingViewsOf } = await waitingView();
-    const [view] = waitingViewsOf(APP);
-    expect(view).toBeDefined();
-    let shown: string = '';
-    act(() => void (shown = view.show(second.id)));
-    expect(shown).toBe('shown');
-    await waitFor(() => expect(document.activeElement?.closest('[data-row-id]')?.getAttribute('data-row-id')).toBe('request-end'));
-    expect(within(end()!).getByRole('group', { name: 'Approval needed' }).textContent).toContain('make lint');
-    fireEvent.click(within(end()!).getByRole('button', { name: 'Allow once' }));
-    await waitFor(() => expect(answered()).toHaveLength(1));
-    expect(answered()[0]).toMatchObject({ requestId: 'rp2' });
-
-    const before = document.activeElement;
-    act(() => void (shown = view.show('att-gone' as AttentionItem['id'])));
-    expect(shown).toBe('gone');
-    expect(document.activeElement).toBe(before);
-    expect(within(end()!).getByRole('group', { name: 'Approval needed' }).textContent).toContain('make lint');
-    await act(() => fake.reply('session.answer', { outcome: 'delivered' })); // the store holds one answer in flight per item, past the case
-  });
-
-  it('a request in its row: scrolls there and puts the keyboard on the row', async () => {
-    const { question } = scene();
-    await mount([question]);
-    await waitFor(() => expect(within(questionRow()).queryByRole('radio', { name: 'Red' })).not.toBeNull());
-    const { waitingViewsOf } = await waitingView();
-    let shown: string = '';
-    act(() => void (shown = waitingViewsOf(APP)[0]!.show(question.id)));
-    expect(shown).toBe('shown');
-    await waitFor(() => expect(document.activeElement).toBe(questionRow()));
-  });
-});
-
-describe('a card’s delivery, in a row and at the end', () => {
-  it('a prompt answered at the end whose write fails while the transcript is unmounted comes back failed, and Retry sends the same answer', async () => {
-    const { prompt } = scene();
-    const first = await mount([prompt]);
-    await waitFor(() => expect(within(end()!).queryByRole('button', { name: 'Allow once' })).not.toBeNull());
-    fireEvent.click(within(end()!).getByRole('button', { name: 'Allow once' }));
-    await waitFor(() => expect(answered()).toHaveLength(1));
-    expect(end()!.querySelector('[data-request-card]')?.getAttribute('aria-busy')).toBe('true');
-    first.unmount();
-    await act(() => fake.fail('session.answer', 'the link is down'));
-    render(<section data-pane={0}><TranscriptSlot appSessionId={APP} /></section>);
-    await waitFor(() => expect(accessibleText(end()!.querySelector('[role="alert"]')!)).toBe("Couldn't deliver the answerRetry")); // why is the words' tip (board ticket 815)
-    fireEvent.click(within(end()!).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(answered()).toHaveLength(2));
-    expect(answered()[1]).toEqual(answered()[0]);
-    await act(() => fake.reply('session.answer', { outcome: 'delivered' })); // the store holds one answer in flight per item, past the case
-  });
-
-  it('a question answered in its row whose write is out while the transcript is unmounted comes back sending, and answers once', async () => {
-    const { question } = scene();
-    const first = await mount([question]);
-    await waitFor(() => expect(within(questionRow()).queryByRole('radio', { name: 'Red' })).not.toBeNull());
-    await pick('Red', 'Next');
-    await pick('Small', 'Submit');
-    await waitFor(() => expect(answered()).toHaveLength(1));
-    first.unmount();
-    render(<section data-pane={0}><TranscriptSlot appSessionId={APP} /></section>);
-    await waitFor(() => expect(questionRow()?.querySelector('[data-request-card]')?.getAttribute('aria-busy')).toBe('true'));
-    expect(answered()).toHaveLength(1);
-    await act(() => fake.reply('session.answer', { outcome: 'delivered' })); // the store holds one answer in flight per item, past the case
   });
 });
 

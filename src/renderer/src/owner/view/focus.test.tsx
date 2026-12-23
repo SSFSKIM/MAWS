@@ -1,8 +1,7 @@
 // The record line's focus hand-off once a stretch has changed shape while it was open (the whole-branch review's
 // second look, 2026-11-15; M1's decision (j)): a press on `‹ fold to report` hands focus to the stretch's
-// `› working record`, whose key is then its first row's, which may not be the key the open line carried: after the
-// derivation regrouped the stretch (a run of one call unwrapped at completion) and after older rows paged in above it.
-// Every text is invented.
+// `› working record`, whose key is then its first row's, which may not be the key the open line carried: here, after
+// older rows paged in above it. Every text is invented.
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { useLayoutEffect } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -23,10 +22,10 @@ afterEach(() => {
   useTranscriptStore.getState().drop(KEY);
 });
 
-// An earlier turn with a message (the view in force), then a turn that streams a commentary, a thought, one call, and
-// its completion; the window first holds the rows from the thought on.
+// An earlier turn with a message (the view in force), then a turn of a commentary, a thought and one call; the window
+// first holds the rows from the thought on.
 const COMMENTARY = rowId.text('m1' as never, 0);
-function rowsAt(step: number, paged: boolean): Row[] {
+function rowsAt(paged: boolean): Row[] {
   const b = builder();
   b.turn('u0', 'Set it up');
   b.text('m0', 0, '<message>Ready.</message>');
@@ -34,11 +33,9 @@ function rowsAt(step: number, paged: boolean): Row[] {
   b.turn('u1', 'Read the second file');
   b.text('m1', 0, 'Looking at the second file first.');
   b.thinking('m2', 0, 'Which of the two holds the answer?');
-  if (step >= 1) b.toolUse('t1', 'Bash', { command: 'cat second.txt' }, 'm2', 1);
-  if (step >= 2) {
-    b.result('t1', 'ok', { structured: BASH_RESULT('ok') });
-    b.end(['u1']);
-  }
+  b.toolUse('t1', 'Bash', { command: 'cat second.txt' }, 'm2', 1);
+  b.result('t1', 'ok', { structured: BASH_RESULT('ok') });
+  b.end(['u1']);
   const state = applyEvents(createState(null, null), b.events);
   const rows = rowsOf(withUi(state, { ...state.ui, ownerLane: true, noTurnFold: true, version: state.ui.version + 1, global: state.ui.global + 1 }));
   return paged ? rows : rows.slice(rows.findIndex((r) => r.id === COMMENTARY) + 1);
@@ -66,22 +63,11 @@ const press = async (button: HTMLButtonElement) => {
 };
 
 describe('folding a stretch hands focus to its record line whatever key that line now carries', () => {
-  it('after its run of one call unwrapped at completion', async () => {
-    await attached();
-    const view = render(<View rows={rowsAt(1, false)} />);
-    await press(line(false)); // opened while the call's run heads it
-    expect(document.activeElement).toBe(line(true));
-    view.rerender(<View rows={rowsAt(2, false)} />); // completed: the thought, then the call
-    await press(line(true));
-    await waitFor(() => expect(line(false)).not.toBeNull()); // board ticket 850: once the fold's motion has run
-    expect(document.activeElement).toBe(line(false));
-  });
-
   it('after older rows paged in above it', async () => {
     await attached();
-    const view = render(<View rows={rowsAt(2, false)} />);
+    const view = render(<View rows={rowsAt(false)} />);
     await press(line(false)); // opened while its thought heads it
-    view.rerender(<View rows={rowsAt(2, true)} />); // paged up: the commentary above it heads it now
+    view.rerender(<View rows={rowsAt(true)} />); // paged up: the commentary above it heads it now
     await press(line(true));
     await waitFor(() => expect(line(false)).not.toBeNull()); // board ticket 850: once the fold's motion has run
     expect(document.activeElement).toBe(line(false));

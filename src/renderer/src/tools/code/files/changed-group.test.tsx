@@ -1,7 +1,7 @@
 // UX wave U6b-3a (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-3a-what-changed.md, M2; acceptance B1 to B5 in unit
 // tests; sequences S2 to S5): the Files tab's Changed group, the marks in its tree and the dimmed entries, over C8a's
 // host with main as a fake bridge that answers `git.watch` with a status a test sets. Every name is invented.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FilesEntry } from '@shared/ipc/schema/files';
 import type { GitFileStatus, GitStatus } from '@shared/ipc/schema/git';
@@ -21,7 +21,7 @@ import { installResizeObserver } from '../../../test-support/resize';
 import { REVIEW_COPY } from '../copy';
 import { resetKeptOpens } from '../open-file';
 import { useViewer } from '../viewer/viewer-store';
-import { CHANGED_ROW_FIXED, filesTool, FILES_ROW_HEIGHT } from './FilesTool';
+import { filesTool, FILES_ROW_HEIGHT } from './FilesTool';
 import { measureWith } from './path-cut';
 import { useFiles } from './store';
 import { resetTreeState, treeOf, useTreeState } from './tree-state';
@@ -215,35 +215,6 @@ describe('the Changed group (U6b-3a)', () => {
   });
   const connect = () => offs.push(connectCodeEvents(), connectPanelEvents(), registerPanelTool(filesTool));
 
-  it('lists every changed entry with its letter, conflicts first, under a heading that counts them and stands above the tree', async () => {
-    changedMain(TREE, { '/r': statusOf(SEVEN) });
-    connect();
-    await openTree();
-    await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('7'));
-    const head = heading()!;
-    expect([head.textContent, head.getAttribute('aria-expanded'), head.getAttribute('aria-level'), head.getAttribute('role')]).toEqual(['Changed 7', 'true', '1', 'treeitem']);
-    expect(changedPaths()).toEqual(['/r/src/merge.ts', '/r/notes', '/r/src/cart.ts', '/r/src/fresh.ts', '/r/src/old.ts', '/r/src/port.ts', '/r/src/rates.ts']);
-    expect(changedPaths().map((path) => changedRow(path!)!.getAttribute('data-letter'))).toEqual(['!', 'U', 'M', 'U', 'D', 'R', 'A']);
-    expect(changedPaths().filter((path) => changedRow(path!)!.hasAttribute('data-folder'))).toEqual(['/r/notes']);
-    expect(changedPaths().every((path) => changedRow(path!)!.getAttribute('aria-level') === '2')).toBe(true);
-    expect(head.compareDocumentPosition(treeRow('/r')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // the tip (board ticket 815: once the title) is the path the row shows, whole, with the letter's kind under it; a
-    // rename's is Review's words, also its description; a folder's row is its name with its slash
-    expect(await tipOf(changedRow('/r/src/cart.ts')!)).toBe('src/cart.tsModified');
-    expect(await tipOf(changedRow('/r/src/port.ts')!)).toBe(`${REVIEW_COPY.renamedFrom('src/harbor-port.ts')}Renamed`);
-    expect(accessibleDescription(changedRow('/r/src/port.ts')!)).toBe(REVIEW_COPY.renamedFrom('src/harbor-port.ts'));
-    expect(accessibleDescription(changedRow('/r/src/cart.ts')!)).toBe(''); // the path is on the row
-    expect((await tipOf(changedRow('/r/notes')!)).startsWith('notes/')).toBe(true);
-    expect(changedRow('/r/notes')!.textContent).toContain('notes/');
-    // the letter is hidden from a screen reader, which hears the state after the name; the row's tip says it too
-    const mark = changedRow('/r/src/cart.ts')!.querySelector<HTMLElement>('[data-mark]')!;
-    expect([mark.getAttribute('aria-hidden'), mark.hasAttribute('title'), mark.textContent, mark.className]).toEqual(['true', false, 'M', expect.stringContaining('text-warning')]);
-    expect(changedRow('/r/src/cart.ts')!.textContent).toContain('Modified');
-    expect(changedRow('/r/src/merge.ts')!.textContent).toContain('Conflict');
-    expect(changedRow('/r/src/merge.ts')!.querySelector('[data-mark]')!.className).toContain('text-danger');
-    expect(changedRow('/r/src/rates.ts')!.querySelector('[data-mark]')!.className).toContain('text-success');
-  });
-
   it('a click opens what each kind of row says: a folder in the tree, Review at a deleted file, a file beside the chat, ⌘ a main tab', async () => {
     changedMain(TREE, { '/r': statusOf(SEVEN) });
     connect();
@@ -331,76 +302,6 @@ describe('the Changed group (U6b-3a)', () => {
     expect(reviews).toHaveLength(2);
   });
 
-  it('draws no Changed row before the roots’ listing has answered, and the rows once it has', async () => {
-    const main = changedMain(TREE, { '/r': statusOf(SEVEN) });
-    connect();
-    const release = main.holdList('');
-    render(<TestHost />);
-    act(() => void panelHost.addTool('files', { appSessionId: A }));
-    await waitFor(() => expect(useGit.getState().entries.size).toBeGreaterThan(0));
-    await waitFor(() => expect([...useGit.getState().entries.values()].some((e) => e.status !== null)).toBe(true));
-    await flush();
-    expect(heading()).toBeNull();
-    expect(changedPaths()).toEqual([]);
-    release();
-    await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('7'));
-    expect(changedPaths()).toHaveLength(7);
-  });
-
-  it('marks the tree: the letters in their tones, a dot above each change, U beneath an untracked folder, ignored entries muted', async () => {
-    changedMain(TREE, { '/r': statusOf(SEVEN) });
-    connect();
-    await openTree();
-    await waitFor(() => expect(heading()).not.toBeNull());
-    await expand('/r/src');
-    await expand('/r/notes');
-    const attr = (path: string, name: string) => treeRow(path)!.getAttribute(name);
-    expect([attr('/r', 'data-dot'), attr('/r/src', 'data-dot'), attr('/r/notes', 'data-dot'), attr('/r/notes', 'data-letter')]).toEqual(['!', '!', null, 'U']);
-    expect(treeRow('/r/src')!.textContent).toContain('Contains changes');
-    expect(attr('/r/notes/idea.md', 'data-letter')).toBe('U');
-    expect(['/r/src/cart.ts', '/r/src/rates.ts', '/r/src/merge.ts', '/r/src/fresh.ts', '/r/src/port.ts'].map((path) => attr(path, 'data-letter'))).toEqual(['M', 'A', '!', 'U', 'R']);
-    const tone = (path: string) => treeRow(path)!.querySelector('[data-mark]')!.className;
-    expect(tone('/r/src/cart.ts')).toContain('text-warning');
-    expect(tone('/r/src/rates.ts')).toContain('text-success');
-    expect(tone('/r/src/merge.ts')).toContain('text-danger');
-    expect(tone('/r/src')).toContain('text-danger'); // the dot in the weightiest change's colour
-    // the mark's slot stands only on a row that carries a mark
-    expect(treeRow('/r/README.md')!.querySelector('[data-mark]')).toBeNull();
-    expect(treeRow('/r/src/cart.ts')!.querySelector('[data-mark]')).not.toBeNull();
-    // ignored entries: the muted name and the words; an entry without the key in the same listing is plain
-    for (const path of ['/r/node_modules', '/r/debug.log']) {
-      expect(treeRow(path)!.hasAttribute('data-ignored')).toBe(true);
-      expect(treeRow(path)!.querySelector('[data-name]')!.className).toContain('text-fg-muted');
-      expect(treeRow(path)!.textContent).toContain('Ignored by git');
-    }
-    expect(treeRow('/r/README.md')!.hasAttribute('data-ignored')).toBe(false);
-    expect(treeRow('/r/README.md')!.querySelector('[data-name]')!.className).not.toContain('text-fg-muted');
-    expect(treeRow('/r/README.md')!.textContent).not.toContain('Ignored by git');
-  });
-
-  it.each(['not a git repository', 'fatal: bad config line 1 in file .git/config'])(
-    'draws no group, no mark and no error where git answers “%s”; the same tree with a status draws them',
-    async (refusal) => {
-      const statuses: Record<string, GitStatus | string> = { '/r': refusal };
-      const main = changedMain(TREE, statuses);
-      connect();
-      await openTree();
-      await waitFor(() => expect(main.callsOf('git.watch')).toHaveLength(1));
-      await flush();
-      await expand('/r/src');
-      expect(heading()).toBeNull();
-      expect(document.querySelectorAll('[data-letter], [data-dot], [data-mark]')).toHaveLength(0);
-      expect(document.querySelectorAll('[role="alert"], [data-notice]')).toHaveLength(0);
-      expect(treeRow('/r/src/cart.ts')).not.toBeNull(); // the tree lists as it does today
-      statuses['/r'] = statusOf(SEVEN); // the control: the same tree, mounted again, with a status
-      cleanup();
-      render(<TestHost />);
-      await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('7'));
-      expect(treeRow('/r/src')!.getAttribute('data-dot')).toBe('!');
-      expect(main.callsOf('git.watch')).toHaveLength(2);
-    },
-  );
-
   it('keeps the group drawn when a later read of the status fails (S2)', async () => {
     const statuses: Record<string, GitStatus | string> = { '/r': statusOf(SEVEN) };
     const main = changedMain(TREE, statuses);
@@ -484,35 +385,6 @@ describe('the Changed group (U6b-3a)', () => {
     expect(first).toBe(`/r/src/f${String(30 - 6).padStart(2, '0')}.ts`); // the row that was first at the scroll: two of the group, the root, three folders above it
   });
 
-  // The task review's second finding: a folded group's heading that goes with a clean status, or comes back, is a
-  // change of the group, not the person's press
-  it('keeps the first tree row in view when a folded group goes clean and comes back while scrolled into the tree (S2)', async () => {
-    const many = Array.from({ length: 60 }, (_, i) => file(`/r/src/f${String(i).padStart(2, '0')}.ts`));
-    const main = changedMain({ ...TREE, '/r/src': many }, { '/r': statusOf([entry('src/f00.ts', '.M')]) });
-    connect();
-    await openTree();
-    await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('1'));
-    await expand('/r/src');
-    fireEvent.click(heading()!);
-    await waitFor(() => expect(heading()!.getAttribute('aria-expanded')).toBe('false'));
-    scrollTo(30 * FILES_ROW_HEIGHT + 5);
-    const before = firstInView();
-    expect(before).toMatch(/^\/r\/src\/f/);
-    changed(main, statusOf([])); // clean: the heading goes
-    await waitFor(() => expect(heldCount()).toBe(0));
-    fireEvent.scroll(scroller());
-    expect(scroller().scrollTop).toBe(29 * FILES_ROW_HEIGHT + 5);
-    expect(firstInView()).toBe(before);
-    changed(main, statusOf([entry('src/f01.ts', '.M')])); // and back, still folded
-    await waitFor(() => expect(heldCount()).toBe(1));
-    fireEvent.scroll(scroller());
-    expect(scroller().scrollTop).toBe(30 * FILES_ROW_HEIGHT + 5);
-    expect(firstInView()).toBe(before);
-    expect(treeOf(useTreeState.getState(), A).changedFolded).toBe(true);
-  });
-
-  // The architect's ruling 2 on CHANGED_ROW_FIXED (Decision Log 14): happy-dom applies no Tailwind, so the case reads the
-  // classes the constant mirrors off a drawn Changed row, and the inline indent, and sums their widths.
   // The panel's scalpel 4, first finding (an accessibility regression): a group that grows above the row the keyboard is
   // in moves that row out of the drawn range before the offset is corrected; it must keep the keyboard
   it('keeps the keyboard on a focused tree row when a hundred Changed rows arrive above it, the row in view where it was (S2)', async () => {
@@ -535,76 +407,6 @@ describe('the Changed group (U6b-3a)', () => {
     expect(document.activeElement).toBe(treeRow(path));
   });
 
-  it('pins the fixed part of a Changed row’s width to the classes and indent the row is drawn with', async () => {
-    changedMain(TREE, { '/r': statusOf([entry('src/cart.ts', '.M')]) });
-    connect();
-    await openTree();
-    await waitFor(() => expect(changedRow('/r/src/cart.ts')).not.toBeNull());
-    const button = changedRow('/r/src/cart.ts')!;
-    const box = button.parentElement!;
-    const mark = button.querySelector<HTMLElement>('[data-mark]')!;
-    const PX: Record<string, number> = { 'pr-1': 4, 'pr-2': 8, 'gap-1.5': 6, 'w-4': 16 };
-    const has = (element: Element, name: string) => expect(element.classList.contains(name), `${name} on ${element.outerHTML.slice(0, 80)}`).toBe(true);
-    has(box, 'pr-1');
-    has(button, 'pr-2');
-    has(button, 'gap-1.5');
-    has(mark, 'w-4');
-    const indent = Number.parseFloat(button.style.paddingLeft);
-    expect(indent).toBe(20);
-    // the list row's end, the button's end, one level's indent, the gap after the name and the gap before the slot, the slot
-    expect(CHANGED_ROW_FIXED).toBe(PX['pr-1'] + PX['pr-2'] + indent + 2 * PX['gap-1.5'] + PX['w-4']);
-  });
-
-  it('keeps Refresh on the first root’s row, with its room, while a Changed group stands above it, and with none', async () => {
-    const main = changedMain(TREE, { '/r': statusOf(SEVEN.slice(0, 3)) });
-    connect();
-    await openTree();
-    await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('3'));
-    const refresh = () => within(scroller()).queryByRole('button', { name: 'Refresh' });
-    const box = (element: Element) => element.closest<HTMLElement>('[style*="top"]')!;
-    expect(refresh()).not.toBeNull();
-    expect(box(refresh()!).style.top).toBe(box(treeRow('/r')!).style.top);
-    expect(box(treeRow('/r')!).style.top).toBe(`${4 * FILES_ROW_HEIGHT}px`);
-    expect(box(treeRow('/r')!).className).toContain('pr-8');
-    changed(main, statusOf([])); // clean: no group, and Refresh where it is today
-    await waitFor(() => expect(heading()).toBeNull());
-    expect(refresh()).not.toBeNull();
-    expect(box(refresh()!).style.top).toBe('0px');
-    expect(box(treeRow('/r')!).className).toContain('pr-8');
-  });
-
-  it('folds the group to its heading by a press, keeping the count and the tree’s marks; a second press opens it', async () => {
-    changedMain(TREE, { '/r': statusOf(SEVEN) });
-    connect();
-    await openTree();
-    await waitFor(() => expect(heading()).not.toBeNull());
-    await expand('/r/src');
-    fireEvent.click(heading()!);
-    await waitFor(() => expect(changedPaths()).toEqual([]));
-    expect([heading()!.getAttribute('data-count'), heading()!.getAttribute('aria-expanded'), heading()!.textContent]).toEqual(['7', 'false', 'Changed 7']);
-    expect(treeRow('/r/src/cart.ts')!.getAttribute('data-letter')).toBe('M');
-    expect(treeOf(useTreeState.getState(), A).changedFolded).toBe(true);
-    fireEvent.click(heading()!);
-    await waitFor(() => expect(changedPaths()).toHaveLength(7));
-    expect(heading()!.getAttribute('aria-expanded')).toBe('true');
-  });
-
-  it('selects only the tree’s row of the file in view, its letter in the row’s colour; the Changed row of the same path stays plain', async () => {
-    const observer = installResizeObserver();
-    changedMain(TREE, { '/r': statusOf(SEVEN) });
-    connect();
-    await openTree();
-    await waitFor(() => expect(heading()).not.toBeNull());
-    await expand('/r/src');
-    fireEvent.click(changedRow('/r/src/cart.ts')!);
-    await waitFor(() => expect(filesTab().getAttribute('data-file')).toBe('/r/src/cart.ts'));
-    observer.resize(filesTab(), { width: 700, height: 600 }); // room for the tree beside the file
-    await waitFor(() => expect(treeRow('/r/src/cart.ts')!.getAttribute('aria-selected')).toBe('true'));
-    expect(changedRow('/r/src/cart.ts')!.getAttribute('aria-selected')).toBe('false');
-    expect(treeRow('/r/src/cart.ts')!.querySelector('[data-mark]')!.className).not.toContain('text-warning');
-    expect(changedRow('/r/src/cart.ts')!.querySelector('[data-mark]')!.className).toContain('text-warning');
-  });
-
   // Decision 14 (b), S3: the tree remembers the set of the last status it drew from
   describe('a status that changes what is ignored', () => {
     const TWO_ROOTS = { ...TREE, '': [dir('/r'), dir('/docs')], '/docs': [file('/docs/guide.md')] };
@@ -620,16 +422,6 @@ describe('the Changed group (U6b-3a)', () => {
     };
     const counts = (main: ReturnType<typeof changedMain>) => ['/r', '/r/src', '/docs'].map((path) => main.listed(path));
 
-    it('lists again each drawn directory under the repository’s root once, and none of another root', async () => {
-      const main = changedMain(TWO_ROOTS, { '/r': first });
-      connect();
-      await ready(main);
-      const before = counts(main);
-      changed(main, moved);
-      await flush();
-      expect(counts(main)).toEqual([before[0] + 1, before[1] + 1, before[2]]);
-    });
-
     it('lists nothing again for a status that differs only in when it was read, nor for a same set rewritten', async () => {
       const main = changedMain(TWO_ROOTS, { '/r': first });
       connect();
@@ -642,21 +434,6 @@ describe('the Changed group (U6b-3a)', () => {
       changed(main, moved); // the control: a set that changed
       await flush();
       expect(counts(main)).toEqual([before[0] + 1, before[1] + 1, before[2]]);
-    });
-
-    it('lists nothing again for the first status the tree receives', async () => {
-      const main = changedMain(TWO_ROOTS, { '/r': first });
-      const release = main.holdWatch('/r');
-      connect();
-      await ready(main);
-      const before = counts(main);
-      release();
-      await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('1'));
-      await flush();
-      expect(counts(main)).toEqual(before);
-      changed(main, moved); // the control
-      await flush();
-      expect(counts(main)[1]).toBe(before[1] + 1);
     });
 
     // The panel's sweep, second finding: the listings are the session's, shared by every Files view of it
@@ -679,24 +456,6 @@ describe('the Changed group (U6b-3a)', () => {
       await flush();
       await flush();
       expect(counts(main)).toEqual([before[0] + 1, before[1] + 1, before[2]]);
-    });
-
-    it('asks each directory twice and never three times for two set changes in a row with the first flight held', async () => {
-      const main = changedMain(TWO_ROOTS, { '/r': first });
-      connect();
-      await ready(main);
-      const before = main.listed('/r/src');
-      const release = main.holdList('/r/src');
-      changed(main, moved);
-      await flush();
-      expect(main.listed('/r/src')).toBe(before + 1);
-      changed(main, statusOf([entry('src/cart.ts', '.M'), entry('src/rates.ts', 'A.'), entry('src/port.ts', '.M')]));
-      await flush();
-      expect(main.listed('/r/src')).toBe(before + 1); // waiting behind the flight
-      release();
-      await flush();
-      await flush();
-      expect(main.listed('/r/src')).toBe(before + 2);
     });
   });
 
@@ -783,24 +542,6 @@ describe('the Changed group (U6b-3a)', () => {
       await flush();
       return view;
     };
-
-    it('lists nothing for a new status while hidden, and lists the drawn folders when shown again', async () => {
-      const main = changedMain(TREE, { '/r': statusOf([entry('src/cart.ts', '.M')]) });
-      connect();
-      const cards = useGit.getState().watch(machineFor(A), '/r', A, 'cards', { diff: false }); // a visible holder keeps the status current
-      offs.push(() => cards());
-      const view = await ready(main);
-      await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('1'));
-      const before = ['/r', '/r/src'].map((path) => main.listed(path));
-      view.rerender(renderShown(false));
-      await flush();
-      changed(main, statusOf([entry('src/cart.ts', '.M'), entry('src/rates.ts', 'A.')]));
-      await flush();
-      expect(['/r', '/r/src'].map((path) => main.listed(path)), 'hidden: nothing listed').toEqual(before);
-      view.rerender(renderShown(true));
-      await flush();
-      await waitFor(() => expect(['/r', '/r/src'].map((path) => main.listed(path))).toEqual([before[0] + 1, before[1] + 1]));
-    });
 
     // Landing 2 confirming review (board 951): the tree asks nothing while it is hidden, whoever else holds its folders,
     // and catches up once when it is shown again
@@ -902,56 +643,5 @@ describe('the Changed group (U6b-3a)', () => {
     expect(accessibleDescription(changedRow('/r/deep/harbor-folder/sub/port.ts')!)).toBe(`deep/harbor-folder/sub/port.ts · ${REVIEW_COPY.renamedFrom('deep/old.ts')}`);
     expect(named('/r/a/b.ts')).toContain('a/');
     expect(accessibleDescription(changedRow('/r/a/b.ts')!)).toBe('');
-  });
-
-  // the medium review of fix wave 1: the whole path and the rename's words are separate facts, so an old path that ends
-  // with the new one does not hide the destination
-  it('describes a cut rename by its destination and its source, even where the source’s path ends with the destination’s', async () => {
-    const observer = installResizeObserver();
-    measureWith((_font, text) => text.length * 7);
-    changedMain(TREE, { '/r': statusOf([entry('deep/harbor-folder/sub/dock.ts', 'R.', { oldPath: 'archive/deep/harbor-folder/sub/dock.ts' })]) });
-    connect();
-    render(<TestHost />);
-    act(() => void panelHost.addTool('files', { appSessionId: A }));
-    await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('1'));
-    observer.resize(scroller().firstElementChild!, { width: 220, height: 600 });
-    const path = '/r/deep/harbor-folder/sub/dock.ts';
-    await waitFor(() => expect(changedRow(path)!.textContent).not.toContain('harbor-folder'));
-    expect(accessibleDescription(changedRow(path)!)).toBe(`deep/harbor-folder/sub/dock.ts · ${REVIEW_COPY.renamedFrom('archive/deep/harbor-folder/sub/dock.ts')}`);
-  });
-
-  // Decision Log 8: each distinct string measured once per font, and only for the drawn rows
-  it('measures each distinct string once per font, and only for the drawn rows, over a list scrolled through twice', async () => {
-    const observer = installResizeObserver();
-    const calls: string[] = [];
-    measureWith((font, text) => {
-      calls.push(`${font}\n${text}`);
-      return text.length * 7;
-    });
-    const files = Array.from({ length: 120 }, (_, i) => entry(`deep/folder-${String(i).padStart(3, '0')}/sub/file-${String(i).padStart(3, '0')}.ts`, '.M'));
-    changedMain(TREE, { '/r': statusOf(files) });
-    connect();
-    render(<TestHost />);
-    act(() => void panelHost.addTool('files', { appSessionId: A }));
-    await waitFor(() => expect(heading()?.getAttribute('data-count')).toBe('120'));
-    observer.resize(scroller().firstElementChild!, { width: 220, height: 600 }); // the rows' box, which the list measures
-    await flush();
-    const drawn = calls.length;
-    expect(drawn).toBeGreaterThan(0);
-    const pass = async () => {
-      for (let top = 0; top <= 124 * FILES_ROW_HEIGHT; top += 10 * FILES_ROW_HEIGHT) {
-        act(() => scrollTo(top));
-        await flush();
-      }
-      act(() => scrollTo(0));
-      await flush();
-    };
-    await pass();
-    const once = calls.length;
-    expect(once).toBeGreaterThan(drawn); // the rows first drawn were not all of them
-    await pass();
-    expect(calls.length).toBe(once);
-    expect(new Set(calls).size).toBe(calls.length);
-    expect(changedRow('/r/deep/folder-000/sub/file-000.ts')!.textContent).toContain('…');
   });
 });

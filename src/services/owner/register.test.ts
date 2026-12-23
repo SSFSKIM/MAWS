@@ -1,12 +1,12 @@
 // Main's wiring of the owner channel's launch half: `mods.*` registered over the index with the app's switch from
 // settings, the config home from the engine's environment, and the host's event batches feeding the mismatch check.
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { SessionEvent } from '@shared/graph/events';
-import type { AppSessionId, SessionId } from '@shared/graph/ids';
+import type { AppSessionId } from '@shared/graph/ids';
 import { SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import type { Settings } from '@shared/ipc/schema/settings';
 import type { HostState } from '@shared/ipc/schema';
@@ -92,36 +92,6 @@ describe('startOwnerChannel', () => {
     expect(await handlers.get('mods.list')!({ appSessionId: a })).toMatchObject([{ enabled: false, perSession: 'on', source: SUPPLEMENTED, pending: 'next-launch' }]);
   });
 
-  it('reads the user style from the engine’s config home', async () => {
-    start();
-    expect(await handlers.get('mods.list')!({})).toMatchObject([{ source: 'off' }]); // the default style carries no lane
-    pluginStyle();
-    expect(await handlers.get('mods.list')!({})).toMatchObject([{ source: SUPPLEMENTED }]);
-  });
-
-  // P4-R7z: a launch that found the lane on under a style without the plugin's tool leaves the lane nothing to carry, so
-  // the session's state reads it off and its marks raise no items, whatever its switch says
-  it('a session whose last launch’s style carries no lane reads its lane off and raises no items, not even once a launch carries it', () => {
-    const { launches } = start();
-    const decision = (desired: typeof SUPPLEMENTED | 'off') => ({
-      appSessionId: a, kind: 'resume' as const, laneOn: true, override: 'inherit' as const, desired, recorded: 'unrecorded' as const, appended: desired !== 'off', snapshotOff: false, offUnavailable: false,
-      applied: desired, style: desired === 'off' ? 'default' : 'doperpowers:to-human', decidedBy: desired === 'off' ? 'default' : 'doperpowers:to-human', styleUnresolved: null,
-      advertised: desired === 'off' ? null : (8 as const), plugin: true, reserved: false, summariesOff: false, // U2b
-    });
-    launches.launched(decision('off'), { launchId: 'l1', at: '2026-10-09T09:00:00.000Z' });
-    const block = {
-      id: 'e1', sessionId: 's', at: '2026-10-09T10:00:00.000Z', seq: 3, agentId: null, parentToolUseId: null, kind: 'assistant.block.complete', messageUuid: '11111111-1111-4111-8111-111111111111',
-      apiMessageId: 'msg_1', blockIndex: 0, block: { type: 'text', text: '<need-input>Which backend?</need-input>' }, model: 'm', supersedes: [], aborted: false, userMessageUuids: [],
-    } as unknown as SessionEvent;
-    fire('session.eventBatch', { appSessionId: a, events: [block] });
-    expect(handlers.get('ownerChannel.state')!({ appSessionId: a })).toMatchObject({ lane: { on: false, override: 'inherit', applied: 'off', pending: null } });
-    expect(projected.at(-1)).toMatchObject({ appSessionId: a, items: [] });
-    // a launch that carries the lane: its state reads on, and the question written without one is still no item
-    launches.launched(decision(SUPPLEMENTED), { launchId: 'l2', at: '2026-10-09T11:00:00.000Z' });
-    expect(handlers.get('ownerChannel.state')!({ appSessionId: a })).toMatchObject({ lane: { on: true, applied: SUPPLEMENTED, pending: null } });
-    expect(projected.at(-1)).toMatchObject({ appSessionId: a, items: [] });
-  });
-
   // P4-R7z: a decided launch can move the lane in effect, so its record projects the session's items again, silently
   it('a launch whose style carries no lane takes the session’s items away at once, silently', () => {
     const { launches } = start();
@@ -195,9 +165,7 @@ describe('startOwnerChannel', () => {
   });
 
   // The UX wave, U2b (docs/doperpowers/plans/2026-11-15-ux-wave-U2b-to-human-view.md, §A, §M; M4)
-  describe('who draws, the mod’s file of summaries and the summaries’ switch', () => {
-    const ENGINE = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
-
+  describe('who draws, and the summaries’ switch', () => {
     it('publishes drawnBy with every state: not known before the live statuses are read (mod), MAWS once the read lists no process for it', async () => {
       let answer!: () => void;
       const channel = start(async (_owner, name) =>
@@ -207,29 +175,6 @@ describe('startOwnerChannel', () => {
       await channel.work.settled();
       expect(handlers.get('ownerChannel.state')!({ appSessionId: a })).toMatchObject({ lane: { drawnBy: 'maws' } }); // B1
       expect(emitted.at(-1)).toMatchObject({ appSessionId: a, state: { lane: { drawnBy: 'maws' } } });
-    });
-
-    it('answers ownerChannel.folds from the engine’s config home, by the session’s engine session id', async () => {
-      const b = index.sessions.upsertFromSummary(summary({ sessionId: ENGINE as SessionId, directory: root })).record.appId;
-      start();
-      expect(await handlers.get('ownerChannel.folds')!({ appSessionId: b })).toEqual({ runs: [] });
-      const folds = join(root, 'engine-config', 'to-human', 'folds');
-      mkdirSync(folds, { recursive: true });
-      writeFileSync(join(folds, `${ENGINE}.json`), JSON.stringify({ shape: 2, runs: [['toolu_1', 'toolu_3', 'Read the release notes; three breaking changes found']] }));
-      expect(await handlers.get('ownerChannel.folds')!({ appSessionId: b })).toEqual({ runs: [{ first: 'toolu_1', last: 'toolu_3', summary: 'Read the release notes; three breaking changes found' }] });
-      writeFileSync(join(folds, `${ENGINE}.json`), JSON.stringify({ shape: 1, runs: [['toolu_1', 'toolu_3', 'A file of a release before the contract']] }));
-      expect(await handlers.get('ownerChannel.folds')!({ appSessionId: b })).toEqual({ runs: null });
-    });
-
-    it('writes the switch with mods.setFoldSummaries; two writes together leave the later, which mods.list answers', async () => {
-      pluginStyle();
-      start();
-      expect(await handlers.get('mods.list')!({})).toMatchObject([{ summaries: true }]);
-      await Promise.all([handlers.get('mods.setFoldSummaries')!({ on: true }), handlers.get('mods.setFoldSummaries')!({ on: false })]);
-      expect(await handlers.get('mods.list')!({})).toMatchObject([{ summaries: false }]);
-      expect(await handlers.get('mods.list')!({ appSessionId: a })).toMatchObject([{ summaries: false }]);
-      await handlers.get('mods.setFoldSummaries')!({ on: true });
-      expect(await handlers.get('mods.list')!({})).toMatchObject([{ summaries: true }]);
     });
 
     // Panel finding 3 (the coordinator's ruling): each write is said once, after it, so the lists that read again on

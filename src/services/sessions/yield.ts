@@ -27,7 +27,7 @@ export interface YieldDeps {
 export { canYield } from '@shared/engine/status';
 
 // The holder as the notice names it (the row's own words: `Terminal · pid N`, `bg · <short>`).
-export function holderPhrase(holder: ForeignHolder): string {
+function holderPhrase(holder: ForeignHolder): string {
   if (holder.kind === 'terminal') return `A terminal (pid ${holder.pid})`;
   if (holder.jobId !== null) return `A background job (bg · ${holder.jobId})`;
   return holder.pid === null ? 'A background job' : `A background job (pid ${holder.pid})`;

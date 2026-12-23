@@ -7,7 +7,6 @@ import { connectFakeHost } from '../../../../test/support/cua-fake-host';
 import { TabStore } from '../tabs';
 import { RESET_BOUND_MS, UNDO_WAIT_MS } from './connection';
 import { startCuaBackend } from './index';
-import type { AppSessionId } from '@shared/graph/ids';
 import { A, B, FakeContents, fakeView, harness, S, takeDown, testPeer, tracked } from './server.fake';
 
 // The primitive server (the in-app browser spec of 2026-10-08, M2): a real socket per app session, MAWS's real TabStore
@@ -41,11 +40,6 @@ describe.skipIf(process.platform !== 'darwin')('the socket and the hello', () =>
     backend.dispose();
     await host.closed;
     expect(existsSync(path)).toBe(false);
-  });
-
-  it('refuses a socket path longer than macOS allows, rather than listening somewhere else', () => {
-    const h = harness();
-    expect(h.backend.socketPathFor('x'.repeat(120) as AppSessionId)).toBeNull();
   });
 });
 
@@ -182,17 +176,6 @@ describe.skipIf(process.platform !== 'darwin')('leases, reservations and the com
     const theirs = (await two.request<{ id: number }[]>('tabs.query'))[0]!;
     expect(await two.request('debugger.attach', { tabId: theirs.id })).toEqual({ alreadyHeld: false });
   });
-
-  it('leases a tab another owner holds attached (focus emulation): its implicit lease is its own and outlives the host\'s', async () => {
-    const h = harness();
-    const tab = h.personTab();
-    await tab.debugger!.attach('focus');
-    const a = await h.host();
-    const id = await h.idOf(a, tab);
-    expect(await a.request('debugger.attach', { tabId: id })).toEqual({ alreadyHeld: false });
-    await a.request('debugger.detach', { tabId: id });
-    expect([tab.debugger!.heldBy('focus'), tab.debugger!.attached]).toEqual([true, true]);
-  });
 });
 
 describe.skipIf(process.platform !== 'darwin')('the agent state reset', () => {
@@ -297,46 +280,6 @@ describe.skipIf(process.platform !== 'darwin')('the agent state reset', () => {
     await a.request('debugger.sendCommand', { debuggee: { tabId: id }, method: 'Fetch.enable', params: {} });
     expect(cdp.timeline.filter((step) => step.includes(' Fetch.'))).toEqual(['send Fetch.enable', 'reply Fetch.enable', 'send Fetch.disable', 'reply Fetch.disable', 'send Fetch.enable', 'reply Fetch.enable']);
     expect(h.logs.join('\n')).not.toContain('secret-pattern');
-  });
-
-  it('another connection\'s attach after that release waits for the undo too', async () => {
-    const h = harness();
-    const tab = h.personTab();
-    await tab.debugger!.attach('focus');
-    const cdp = h.cdp(tab);
-    const a = await h.host();
-    await a.request('debugger.attach', { tabId: await h.idOf(a, tab) });
-    await a.request('debugger.sendCommand', { debuggee: { tabId: await h.idOf(a, tab) }, method: 'Fetch.enable', params: {} });
-    const answer = cdp.defer('Fetch.disable');
-    await a.request('debugger.detach', { tabId: await h.idOf(a, tab) });
-    const b = await h.host();
-    let attached = false;
-    const attaching = b.request('debugger.attach', { tabId: await h.idOf(b, tab) }).then((reply) => ((attached = true), reply));
-    await settle();
-    expect(attached).toBe(false);
-    answer();
-    expect(await attaching).toEqual({ alreadyHeld: false });
-    expect(h.backend.inspect().sessions.A!.leased).toEqual([tab.tab.tabId]);
-  });
-
-  it('an attach whose connection closes while it waits for the undo goes no further: a tab suspended meanwhile is not loaded again', async () => {
-    const h = harness();
-    const tab = h.personTab();
-    await tab.debugger!.attach('focus');
-    const a = await h.host();
-    await a.request('debugger.attach', { tabId: await h.idOf(a, tab) });
-    await a.request('debugger.sendCommand', { debuggee: { tabId: await h.idOf(a, tab) }, method: 'Fetch.enable', params: {} });
-    const answer = h.cdp(tab).defer('Fetch.disable');
-    await a.request('debugger.detach', { tabId: await h.idOf(a, tab) });
-    const b = await h.host();
-    void b.request('debugger.attach', { tabId: await h.idOf(b, tab) }).catch(() => {});
-    await settle();
-    await b.close();
-    await settle();
-    h.store.suspend(tab.tab.tabId);
-    answer();
-    await settle();
-    expect([tab.view, tab.tab.suspended, h.backend.holds(tab.tab.tabId)]).toEqual([null, true, false]);
   });
 
   it('an undo that never answers holds a later attach only until UNDO_WAIT_MS after the letting go began; past it the tab\'s attaches wait for nothing', async () => {

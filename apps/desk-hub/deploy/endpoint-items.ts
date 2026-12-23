@@ -609,7 +609,7 @@ export async function item8(scene: Scene, report: ItemReport): Promise<void> {
     mine.close();
     theirs?.close();
   }
-  report.bySuites('8', 'test/endpoint/grades.test.ts sends one command of each grade class through a real channel over a fixture offer table, an `ungraded` namespace, the routing classes, a machine owner’s `pty.spawn` with no step-up and a shell-grant holder’s with one; the same-uid app never reaches the endpoint');
+  report.bySuites('8', 'test/endpoint/grades.test.ts sends one command of each grade class through a real channel over a fixture offer table, an `ungraded` namespace, the routing classes, and test/endpoint/streams.test.ts a machine owner’s `pty.spawn` with no step-up and a shell-grant holder’s with one; the same-uid app never reaches the endpoint');
 }
 
 // ---- 3: the trust cases ----------------------------------------------------------------------------------------------
@@ -1666,8 +1666,7 @@ const both = (check: string) => ['relayed', 'direct'].map((carrier) => check.rep
 
 /**
  * Item 2's checks, each of which a run with lane B must report (`ItemReport.expect`): lane A's, then lane B's. A check
- * that never reports fails the item, so none can go missing unseen (test/deploy/endpoint-acceptance.test.ts holds this
- * list to the checks item 2 makes).
+ * that never reports fails the item, so none can go missing unseen.
  */
 export const ITEM2_CHECKS = {
   laneA: [

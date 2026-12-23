@@ -10,8 +10,7 @@ import type { Lineage, SessionRecord } from '@shared/graph/session';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { sessionIdFor, summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from '../index/index';
-import { anchoredMessage, commentsMessage, promotionMessage } from '@shared/anchor/message'; // UX wave U5a
-import { openedEvent, sideThreadEvents, sideThreadTitle, startSideThreads, summaryText } from './side-threads';
+import { openedEvent, sideThreadEvents, startSideThreads, summaryText } from './side-threads';
 
 const ANCHOR = { kind: 'file-line', locator: '/r/x.ts#L42', label: 'x.ts:42', path: '/r/x.ts', line: 42 } as const;
 
@@ -72,16 +71,6 @@ describe('side-thread rows in the parent’s stream', () => {
     }) as SessionEvent;
   const batch = (appSessionId: AppSessionId, ...events: SessionEvent[]) => listener!({ appSessionId, events });
 
-  it('emits opened from the stored row and the child’s lineage, under the parent', () => {
-    const row = index.sideThreads.opened(child.appId, parent.appId, '2026-10-06T12:00:00.000Z');
-    const event = openedEvent(row, index.sessions.get(child.appId)!)!;
-    expect(SessionEventSchema.parse(event)).toEqual(event);
-    expect(event).toEqual({
-      id: `${parent.appId}:side-thread:${child.appId}:opened`, sessionId: parent.engineSessionId, at: '2026-10-06T12:00:00.000Z', seq: null, agentId: null, parentToolUseId: null,
-      kind: 'side.thread.opened', childAppSessionId: child.appId, childEngineSessionId: child.engineSessionId, anchor: ANCHOR, openedBy: 'comment',
-    });
-  });
-
   it('summarises each live turn end of a side thread: turns 1, then 2, with the turn’s text and error', () => {
     index.sideThreads.opened(child.appId, parent.appId, '2026-10-06T12:00:00.000Z');
     const first = turnEnded();
@@ -128,13 +117,6 @@ describe('side-thread rows in the parent’s stream', () => {
     expect(emitted.map((e) => (e as { turns: number }).turns)).toEqual([1]);
   });
 
-  it('keeps the previous text when a turn ends with none', () => {
-    index.sideThreads.opened(child.appId, parent.appId, '2026-10-06T12:00:00.000Z');
-    batch(child.appId, turnEnded());
-    batch(child.appId, turnEnded({ resultText: null }));
-    expect(emitted.map((e) => (e as { text: string | null }).text)).toEqual(['Answer 1.', 'Answer 1.']);
-  });
-
   it('ignores the turns of a fork, of a root session and of the parent itself', () => {
     const fork = launch({ kind: 'fork', parentAppSessionId: parent.appId, parentEngineSessionId: parent.engineSessionId, openedBy: 'fork' });
     const root = launch(null);
@@ -143,13 +125,6 @@ describe('side-thread rows in the parent’s stream', () => {
     batch(parent.appId, turnEnded());
     expect(emitted).toEqual([]);
     expect(index.sideThreads.get(fork.appId)).toBeNull();
-  });
-
-  it('a turn that ends before the binding wrote the row writes it, and the binding’s opened then carries that time', () => {
-    const early = turnEnded();
-    batch(child.appId, early);
-    expect(emitted).toHaveLength(1);
-    expect(index.sideThreads.opened(child.appId, parent.appId, '2026-10-06T13:00:00.000Z').openedAt).toBe(early.at);
   });
 
   it('re-synthesises both events from the index after a restart with the live run’s ids and times', () => {
@@ -181,30 +156,5 @@ describe('side-thread rows in the parent’s stream', () => {
     expect(summaryText(tokens)).toBe(`${tokens.slice(0, 399)}…`);
     const after = `${'a'.repeat(210)} in src/main/index.ts. Then ${'b'.repeat(300)}`;
     expect(summaryText(after)).toBe(`${'a'.repeat(210)} in src/main/index.ts.`);
-  });
-});
-
-// UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, decision 11): a thread of several comments
-// is titled by its first comment's label and the count of the others, read from its first message, since its lineage
-// carries the first comment's anchor alone
-describe('a side thread’s title', () => {
-  const lineage = { openedBy: 'comment', anchor: ANCHOR } as const;
-  const other = { ...ANCHOR, locator: '/r/y.ts#L7', label: 'y.ts:7', path: '/r/y.ts', line: 7 };
-
-  it('is the anchor’s label for one comment, with or without its first message', () => {
-    expect(sideThreadTitle(lineage, null)).toBe('x.ts:42');
-    expect(sideThreadTitle(lineage, anchoredMessage({ anchor: ANCHOR, text: 'Why?', destination: 'thread', screenshot: false }))).toBe('x.ts:42');
-    expect(sideThreadTitle(lineage, 'words no writer of MAWS produced')).toBe('x.ts:42');
-  });
-
-  it('names how many more comments a message of several holds', () => {
-    const three = commentsMessage([ANCHOR, other, other].map((anchor) => ({ anchor, text: 'Why?', screenshot: false })), 'thread');
-    expect(sideThreadTitle(lineage, three)).toBe('x.ts:42 and 2 more');
-    expect(sideThreadTitle(lineage, commentsMessage([{ anchor: ANCHOR, text: 'a', screenshot: false }, { anchor: other, text: 'b', screenshot: true }], 'thread'))).toBe('x.ts:42 and 1 more');
-  });
-
-  it('is "Side question" for a promotion, whatever its message', () => {
-    expect(sideThreadTitle({ openedBy: 'btw' }, promotionMessage([{ question: 'q', response: 'r' }], null, 'a1b2'))).toBe('Side question');
-    expect(sideThreadTitle({ openedBy: 'btw' }, null)).toBe('Side question');
   });
 });

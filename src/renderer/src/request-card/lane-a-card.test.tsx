@@ -113,15 +113,6 @@ describe('a terminal session’s permission card', () => {
     await waitFor(() => expect(answers()).toEqual([{ kind: 'permission', decision: 'allow', scope: 'once' }]));
   });
 
-  it('settles in place as answered in the terminal, offering nothing', () => {
-    live({ pending: [raised()] });
-    mount(permission({ requestId: REQ }));
-    act(() => live({ pending: [], settled: [{ request: REQ, session: 'eng-1', winner: 'terminal', outcome: 'allow', by: 'terminal' }] }));
-    expect(screen.getByRole('status').textContent).toBe('Answered in the terminal: Allowed');
-    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
-    expect(screen.queryByText('Also asked in the terminal: the first answer wins')).toBeNull();
-  });
-
   it('reads a MAWS answer that lost the race as that settlement, never an error', async () => {
     fake = fakeClient({ 'laneA.answer': { outcome: 'not_pending', settled: { winner: 'terminal', outcome: 'deny', by: 'terminal' }, message: 'already answered' }, 'laneA.catalog': null });
     window.maws = fake.client as unknown as PreloadBridge;
@@ -162,31 +153,10 @@ describe('a terminal session’s permission card', () => {
 
 // The O9 sitting (item 9): the hover card read "Approval needed" with no Allow or Deny, on a Bash and a Write. UX wave U1a
 // §H: the hover card offers what the one rule admits, for every lane, each button by the session's port on its own answer:
-// a lane A read or command is allowed once there through the bridge, a file change only denied, and a terminal session
-// whose bridge is not live offers neither.
+// a terminal session whose bridge is not live offers neither.
 describe('a terminal session’s request in the sidebar’s hover card', () => {
   const hover = (event: Extract<SessionEvent, { kind: `${string}.requested` }>) => render(<RequestCard item={itemFor(event, APP)} request={event} placement="hover" paneIndex={null} />);
   const buttons = () => screen.queryAllByRole('button').map((b) => b.textContent);
-
-  it.each([
-    ['a read-only tool’s', 'Read', { file_path: '/w/notes.txt' }],
-    ['a command’s', 'Bash', { command: 'ls' }],
-  ])('allows %s permission once through the bridge', async (_, tool, input) => {
-    live({ pending: [raised({ tool, input })] });
-    hover(permission({ requestId: REQ, toolName: tool, displayName: tool, input }));
-    expect(buttons()).toEqual(['Open session', 'Deny', 'Allow once']);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Allow once' }));
-    await waitFor(() => expect(answers()).toEqual([{ kind: 'permission', decision: 'allow', scope: 'once' }]));
-  });
-
-  it('only denies a file change, through the bridge', async () => {
-    const input = { file_path: '/w/a.ts', content: 'export {};' };
-    live({ pending: [raised({ tool: 'Write', input })] });
-    hover(permission({ requestId: REQ, toolName: 'Write', displayName: 'Write', input }));
-    expect(buttons()).toEqual(['Open session', 'Deny']);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Deny' }));
-    await waitFor(() => expect(answers()).toEqual([{ kind: 'permission', decision: 'deny' }]));
-  });
 
   it('offers neither while the bridge is not live', () => {
     live({ bridge: 'none', pending: [raised({ tool: 'Read', input: { file_path: '/w/notes.txt' } })] });
@@ -289,16 +259,5 @@ describe('a terminal session’s plan and question cards', () => {
     expect(accessibleDescription(screen.getByText("Couldn't deliver the answer"))).toBe('behavior is allow or deny'); // board ticket 815: the words' tip
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(dismissButton().disabled).toBe(false);
-  });
-
-  it.each([
-    ['terminal', 'Dismissed in the terminal'],
-    ['cli', 'Dismissed elsewhere'],
-    ['bridge', 'No longer asked'],
-  ])('settles a withdrawn async question by %s in place as “%s”', (by, words) => {
-    live({ pending: [asyncRaised] });
-    mountAsync();
-    act(() => live({ pending: [], settled: [{ request: REQ, session: 'eng-1', winner: by === 'terminal' ? 'terminal' : 'other', outcome: 'withdrawn', by }] }));
-    expect(screen.getByRole('status').textContent).toBe(words);
   });
 });

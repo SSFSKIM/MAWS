@@ -1,13 +1,9 @@
 // Owner-only push (O11 M4; RL §7.4): a subscription may bind to one of its member's devices; a v2 notice for a session
 // with a listing goes to its listed owners' devices alone and carries only {project, machine, session, kind}; a session
-// with no listing on a v2 machine pushes nothing, while DX2's push keeps today's rule; and a device the head no longer
-// lists is pushed nothing. DX2's push is the Registry's `push`, called here as a project calls it: the uploads and
-// requests that raised it came on DX2's stream, gone from the hub since O14 M5b, and an RL1 machine pushes through its
-// own `notify`.
+// with no listing pushes nothing; and a device the head no longer lists is pushed nothing.
 import { generateSigningKey, type SignedOrgState } from 'org-protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { listing, mintRef, type V2Machine } from '../fake-machine/org';
-import type { PushNotice } from '../src/protocol/browser';
 import type { OwnerNotice, PushSubscriptionRecord } from '../src/protocol/identity';
 import { refusal } from './support/clients';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
@@ -26,8 +22,6 @@ const PROJECT = '5b1d2c3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
 const SESSION = '67646a1b-2f5e-4c1d-8a3b-9c0d1e2f3a4b';
 const UNLISTED = '0d9e8f7a-6b5c-4d3e-a2f1-0e9d8c7b6a59';
 let machine: V2Machine;
-/** Another machine of the state, listing a session of its own that `mini` never listed. */
-let other: V2Machine;
 let phoneA: UserAgent;
 let phoneB: UserAgent;
 let laptopB: UserAgent;
@@ -59,14 +53,11 @@ beforeAll(async () => {
   [a1, b1, b2] = await Promise.all([newDevice('a1'), newDevice('b1', 'web-cards'), newDevice('b2', 'web-cards')]);
   head = await signedBy(await genesis(ORG, A, ADMIN, a1, await generateSigningKey()), a1);
   expect((await hub.fetchAs(ADMIN, '/api/org/state', { body: head })).status).toBe(201);
-  const stateOnly = async (name: string): Promise<V2Machine> => ({ hub: hub.url, org: ORG, name, ref: mintRef(), key: await generateSigningKey(), credentials: { clientId: '', clientSecret: '' }, enrollment: '' });
-  [machine, other] = await Promise.all([stateOnly('mini'), stateOnly('other')]);
+  machine = { hub: hub.url, org: ORG, name: 'mini', ref: mintRef(), key: await generateSigningKey(), credentials: { clientId: '', clientSecret: '' }, enrollment: '' };
   await accept((s) => {
     s.members.push({ id: B, email: MEMBER_B, role: 'member', devices: [b1.device, b2.device] });
     s.machines.push({ name: 'mini', ref: machine.ref, pub: machine.key.pub, owners: [A] });
     s.machineNames.push({ name: 'mini', ref: machine.ref });
-    s.machines.push({ name: 'other', ref: other.ref, pub: other.key.pub, owners: [A] });
-    s.machineNames.push({ name: 'other', ref: other.ref });
   });
   [phoneA, phoneB, laptopB] = await Promise.all(['https://push.test/a-phone', 'https://push.test/b-phone', 'https://push.test/b-laptop'].map((e) => userAgent(e)));
 });
@@ -138,40 +129,5 @@ describe('a v2 notice', () => {
     // Bound again for the suites after this one.
     expect((await subscribe(MEMBER_B, phoneB, 'b1')).status).toBe(200);
     expect([...(await waiting()).keys()]).toEqual([phoneB.endpoint]);
-  });
-});
-
-describe("DX2's push", () => {
-  const notice = (session: string, kind: 'message' | 'permission' = 'message'): Omit<PushNotice, 'name' | 'waiting'> =>
-    kind === 'message' ? { v: 1, project: PROJECT, session, alias: 'x', kind, event: { writer: `mini/${session}`, seq: 1 } } : { v: 1, project: PROJECT, session, alias: 'x', kind, request: 'toolu_1' };
-  const legacy = (payload: unknown) => expect(payload).toMatchObject({ v: 1, project: PROJECT, alias: 'x', name: expect.any(String) as string, waiting: 0 });
-
-  it('keeps today’s rule and payload for a session its machine never listed: every member not looking', async () => {
-    const pushed = await pushedBy(() => hub.registryRpc('push', notice(UNLISTED), [], 0, 'mini'));
-    expect([...pushed.keys()].sort()).toEqual([phoneA.endpoint, phoneB.endpoint].sort());
-    for (const payload of pushed.values()) legacy(payload);
-  });
-
-  it('is not redirected by another machine’s listing of the same session id', async () => {
-    const OTHERS = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
-    expect((await hub.registryRpc<{ ok: boolean }>('storeListing', await listing(other, OTHERS, 1, { owners: [A], project: PROJECT, lane: 'B', state: 'waiting', title: 't' }))).ok).toBe(true);
-    const pushed = await pushedBy(() => hub.registryRpc('push', notice(OTHERS), [], 0, 'mini'));
-    expect([...pushed.keys()].sort()).toEqual([phoneA.endpoint, phoneB.endpoint].sort());
-    for (const payload of pushed.values()) legacy(payload);
-  });
-
-  it('goes to its machine’s listed owners alone for a session it listed, carrying only the v2 notice', async () => {
-    const pushed = await pushedBy(() => hub.registryRpc('push', notice(SESSION), [], 0, 'mini'));
-    expect([...pushed.keys()]).toEqual([phoneB.endpoint]);
-    expect(pushed.get(phoneB.endpoint)).toEqual({ project: PROJECT, machine: machine.ref, session: SESSION, kind: 'wrote' });
-    const asked = await pushedBy(() => hub.registryRpc('push', notice(SESSION, 'permission'), [], 0, 'MINI'));
-    expect(asked.get(phoneB.endpoint)).toEqual({ project: PROJECT, machine: machine.ref, session: SESSION, kind: 'waiting' });
-    expect(await pushedBy(() => hub.registryRpc('push', notice(SESSION), [B], 0, 'mini'))).toEqual(new Map());
-  });
-
-  it('from a Project on the code before the machine was passed, keeps today’s rule and payload', async () => {
-    const pushed = await pushedBy(() => hub.registryRpc('push', notice(SESSION), [], 0));
-    expect([...pushed.keys()].sort()).toEqual([phoneA.endpoint, phoneB.endpoint].sort());
-    for (const payload of pushed.values()) legacy(payload);
   });
 });

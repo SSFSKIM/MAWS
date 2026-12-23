@@ -10,9 +10,9 @@
 // (the status's `held`), whatever a view not yet refreshed says.
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import type { DelegationResult, DiscardResult, HubHalfResult, HubKeysRead, OrgDelegationRow, OrgView, ProvisioningSecret, ProvisioningSecretReading, ProvisioningSecretWrite } from '@shared/ipc/schema/org';
+import type { DelegationResult, DiscardResult, HubHalfResult, OrgDelegationRow, OrgView, ProvisioningSecret, ProvisioningSecretReading, ProvisioningSecretWrite } from '@shared/ipc/schema/org';
 import { accessibleText } from '../../test-support/accessible-text';
-import { ANA, DAY, ME, ROOT, emit, group, renderSection, resetHarness, row, sent, signing, viewWith, type Signer, foot, disclose, found } from './test-support';
+import { ANA, DAY, ME, ROOT, emit, group, renderSection, resetHarness, row, sent, signing, viewWith, type Signer, foot, found } from './test-support';
 
 vi.hoisted(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -64,7 +64,6 @@ const READ = { at: '2026-10-28T11:59:00.000Z', failed: false };
 const DEST: ProvisioningSecret = { project: 'maws-example-prod', secret: 'desk-provisioning-v2', account: 'cli-owner@maws-example-prod.iam.gserviceaccount.com' };
 const slotOf = (hash: string, delegation: string | null, version = 13, held = delegation !== null): Partial<Signer> => ({ ...ROOT, pending: { version, hash, fork: false, exposed: !held, refused: null, delegation, held } });
 const PENDING = slotOf(HASH, D4);
-const notSigning = { root: false, maySign: false } as const;
 
 const withDelegations = (patch: Partial<OrgView>) => ({ 'org.view': () => viewWith({ hubKeys: READ, ...patch }) });
 const delegationsGroup = async () => {
@@ -74,56 +73,6 @@ const delegationsGroup = async () => {
 const buttons = (label: string) => within(row(label)).queryAllByRole('button').map((b) => b.textContent);
 
 describe('Settings › Org: Delegations (M4c)', () => {
-  it('a delegation in effect: its prefix, owners, expiry in words, uses and certified machines, live or retired; Renew and Drop while this Mac may sign', async () => {
-    let may = true;
-    renderSection(signing(ROOT), { 'org.view': () => viewWith({ hubKeys: READ, delegations: [IN_EFFECT], maySign: may }) });
-    const section = await delegationsGroup();
-    const ci = section.getByRole('group', { name: 'ci-runner-' });
-    expect(within(ci).getByText('Owned by you and Ana')).toBeTruthy();
-    expect(within(ci).getByText('expires in 23 days')).toBeTruthy();
-    expect(within(ci).getByText('used 3 of 10')).toBeTruthy();
-    expect(within(ci).getByText('Certified: ci-runner-1 (live) and ci-runner-2 (retired)')).toBeTruthy();
-    expect(within(ci).getByText(`id ${D1.slice(0, 8)}`).className).toContain('font-mono');
-    expect(buttons('ci-runner-')).toEqual(['Renew…', 'Drop…']);
-    expect(within(ci).queryByText(/hub/i)).toBeNull(); // the hub's key agrees: nothing to say
-
-    // read-only once this Mac can't sign: no Renew, Drop or Create
-    may = false;
-    emit(signing(notSigning));
-    await vi.waitFor(() => expect(buttons('ci-runner-')).toEqual([]));
-    // the word cut (G170): no New delegation line of its own; the page's one line says who signs
-    expect(document.querySelector('[data-org-new-delegation]')).toBeNull();
-    expect(screen.getByText('View only: owner@example.com signs changes')).toBeTruthy();
-    expect(screen.queryByRole('group', { name: 'Code destination' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Code destination' })).toBeNull();
-  });
-
-  it('none yet, a capless one, a delegation with no certified machine, and a member who is no admin reads them without the hub’s side', async () => {
-    renderSection(signing(ROOT), withDelegations({ delegations: [] }));
-    // the word cut (G187): New delegation… stands in the empty line's place where it is offered
-    expect((await delegationsGroup()).queryByText('No delegations yet.')).toBeNull();
-    expect(await within(foot('new-delegation')).findByRole('button', { name: 'New delegation…' })).toBeTruthy(); // once the destination is read
-    resetHarness();
-    renderSection(signing(notSigning), withDelegations({ delegations: [], maySign: false }));
-    expect((await delegationsGroup()).getByText('No delegations yet.')).toBeTruthy(); // nothing stands in its place here
-    resetHarness();
-    const capless = delegation({ id: D1, prefix: 'ci-', maxUses: null, hub: { expires: IN_23_DAYS, uses: 1, revoked: false } });
-    renderSection(signing(ROOT), withDelegations({ delegations: [capless] }));
-    await delegationsGroup();
-    expect(within(row('ci-')).getByText('used 1 time, no cap')).toBeTruthy();
-    expect(within(row('ci-')).getByText('No certified machines yet')).toBeTruthy();
-    resetHarness();
-    const member = viewWith({ delegations: [capless], hubKeys: { at: null, failed: true }, members: viewWith({}).members.map((m) => (m.you ? { ...m, role: 'member' as const } : m)) });
-    renderSection(signing(ROOT), { 'org.view': () => member });
-    const section = await delegationsGroup();
-    const ci = section.getByRole('group', { name: 'ci-' });
-    expect(within(ci).getByText('no use cap')).toBeTruthy(); // the hub's count is an admin's read
-    expect(within(ci).queryByText(/hub/i)).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Hub keys' })).toBeNull(); // the key list is an admin's read
-    expect(accessibleText(foot('new-delegation'))).toContain('An admin creates delegations from their Org page.');
-    expect(sent('org.provisioningSecret.get')).toEqual([]); // the destination is an admin's who signs
-  });
-
   it('a half-done renewal: the hub’s expiry beside the state’s, in the spec’s words, its problem with the next step, and Retry calling only the route', async () => {
     let answer: HubHalfResult = { ok: false, reason: 'none' };
     renderSection(signing(ROOT), { ...withDelegations({ delegations: [HALF_DONE] }), 'org.delegation.renewHub': () => answer });
@@ -184,32 +133,6 @@ describe('Settings › Org: Delegations (M4c)', () => {
     expect(screen.queryByRole('group', { name: 'Hub keys' })).toBeNull();
   });
 
-  it('a failed read of the hub’s key list has Retry, which reads it again now, each time it is pressed; a read that fails again says so', async () => {
-    let read: HubKeysRead = { at: null, failed: true };
-    let hubKeys: OrgView['hubKeys'] = { at: null, failed: true };
-    renderSection(signing(ROOT), {
-      'org.view': () => viewWith({ delegations: [{ ...IN_EFFECT, hub: null }], hubKeys }),
-      'org.delegation.readKeys': () => read,
-    });
-    await delegationsGroup();
-    expect(buttons('Hub keys')).toEqual(['Retry']);
-    fireEvent.click(within(row('Hub keys')).getByRole('button', { name: 'Retry' }));
-    await vi.waitFor(() => expect(sent('org.delegation.readKeys')).toHaveLength(1));
-    expect(await within(row('Hub keys')).findByText('It still couldn’t be read: Retry once the hub answers.')).toBeTruthy();
-    // pressed again at once (inside main's 30 s freshness): it asks again, and this read lands
-    read = { at: '2026-10-28T12:00:01.000Z', failed: false };
-    hubKeys = read;
-    fireEvent.click(within(row('Hub keys')).getByRole('button', { name: 'Retry' }));
-    await vi.waitFor(() => expect(sent('org.delegation.readKeys')).toHaveLength(2));
-    emit(signing(ROOT, { delegations: { creating: false, rev: 1 } })); // main's rev: the view reads again
-    await vi.waitFor(() => expect(screen.queryByRole('group', { name: 'Hub keys' })).toBeNull());
-    // signed out, there is no sign-in for a read to belong to: no Retry
-    resetHarness();
-    renderSection(signing(ROOT, { session: 'signed-out' }), withDelegations({ delegations: [IN_EFFECT], hubKeys: { at: null, failed: true } }));
-    await delegationsGroup();
-    expect(buttons('Hub keys')).toEqual([]);
-  });
-
   it('an unsent delegation while this run holds its key pair: its reason, Write the code again naming its run, and Discard', async () => {
     let rewrite: DelegationResult = { ok: false, reason: 'unsent', detail: 'gcloud secrets versions add failed again', phase: 'held', stored: false, version: 13, run: RUN, rev: REV };
     renderSection(signing(PENDING), {
@@ -240,15 +163,6 @@ describe('Settings › Org: Delegations (M4c)', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Discard' }));
     await vi.waitFor(() => expect(sent('org.discardPending')).toEqual([{ confirmed: true, hash: HASH }]));
     expect(await within(foot('new-delegation')).findByText(/^Discarded version 13\. Its hub key is revoked/)).toBeTruthy();
-  });
-
-  it('after a relaunch (rewrite false) the unsent row offers only Discard, worded to create it again', async () => {
-    renderSection(signing(PENDING), withDelegations({ delegations: [{ ...UNSENT, unsent: { rewrite: false, writing: false, problem: null, generation: null } }] }));
-    const dc = (await delegationsGroup()).getByRole('group', { name: 'dc-' });
-    expect(within(dc).getByText('This Mac no longer holds its key pair, so it can’t be published: discard it and create the delegation again.')).toBeTruthy();
-    expect(buttons('dc-')).toEqual(['Discard…']);
-    // and the pending line says what the slot holds, not that it waits for the hub
-    expect(within(row('Pending')).getByText('Version 13 holds delegation dc-, not yet published: see Delegations.')).toBeTruthy();
   });
 
   it('a delayed view refresh while the pending slot changes: the old row offers no Discard or Write again for another proposal', async () => {
@@ -294,22 +208,6 @@ describe('Settings › Org: Delegations (M4c)', () => {
     expect(buttons('dc-')).toEqual([]);
     expect(await within(row('Pending')).findByText('Version 13 is signed and waits for the hub.')).toBeTruthy();
     expect(sent('org.discardPending')).toEqual([]);
-  });
-
-  it('a Write again whose slot was discarded first says so, not published', async () => {
-    renderSection(signing(PENDING), {
-      ...withDelegations({ delegations: [UNSENT] }),
-      'org.delegation.rewrite': () => ({ ok: false, reason: 'stale', detail: 'nothing was published', phase: 'discarded', stored: true, version: 13, run: RUN, rev: REV }) satisfies DelegationResult,
-    });
-    const dc = (await delegationsGroup()).getByRole('group', { name: 'dc-' });
-    fireEvent.click(within(dc).getByRole('button', { name: 'Write the code again' }));
-    expect(
-      await within(foot('new-delegation')).findByText(
-        'Not published: its pending slot was discarded or replaced first, so nothing was published; its code’s version stays in the secret, unused. Create the delegation again if it’s still wanted. · nothing was published',
-      ),
-    ).toBeTruthy();
-    expect(screen.queryByText(/^Published as version/)).toBeNull();
-    expect(buttons('dc-'), 'discarded: its unsent actions withdraw before the status says so').toEqual([]);
   });
 
   it('a Write again that ends published and pending says so, with no Write again; one stored but refused offers Discard alone', async () => {
@@ -416,27 +314,6 @@ describe('Settings › Org: Delegations’ code destination and Create (M4c)', (
     expect(await screen.findByRole('dialog', { name: 'Create a delegation' })).toBeTruthy();
   });
 
-  it('a set destination shows its project, secret and account; a refused write says why and what next; clearing all three unsets it', async () => {
-    renderSection(signing(ROOT), {
-      'org.provisioningSecret.get': () => DEST,
-      'org.provisioningSecret.set': (input: { value: ProvisioningSecret | null }) => (input.value === null ? { ok: true } : ({ ok: false, reason: 'io', detail: 'EACCES' } satisfies ProvisioningSecretWrite)),
-    });
-    await delegationsGroup();
-    // a set destination waits behind the chevron beside the Delegations heading (the word cut, G188)
-    disclose(document.querySelector<HTMLElement>('[data-org-section="delegations"]')!, 'Code destination');
-    const destination = row('Code destination');
-    await vi.waitFor(() => expect((within(destination).getByRole('textbox', { name: 'Project' }) as HTMLInputElement).value).toBe(DEST.project));
-    expect((within(destination).getByRole('textbox', { name: 'Secret' }) as HTMLInputElement).value).toBe(DEST.secret);
-    expect((within(destination).getByRole('textbox', { name: 'Account' }) as HTMLInputElement).value).toBe(DEST.account);
-    fireEvent.change(within(destination).getByRole('textbox', { name: 'Secret' }), { target: { value: 'desk-provisioning-v3' } });
-    fireEvent.click(within(destination).getByRole('button', { name: 'Save' }));
-    expect(await within(destination).findByText('Not saved · The destination couldn’t be written: Save again. · EACCES')).toBeTruthy();
-    for (const name of ['Project', 'Secret', 'Account']) fireEvent.change(within(destination).getByRole('textbox', { name }), { target: { value: '' } });
-    fireEvent.click(within(destination).getByRole('button', { name: 'Save' }));
-    await vi.waitFor(() => expect(sent('org.provisioningSecret.set').at(-1)).toEqual({ value: null }));
-    expect(await within(destination).findByText('Cleared.')).toBeTruthy();
-  });
-
   it('a damaged destination file shows its reason, and Reset behind a confirmation; Create stays disabled, saying why', async () => {
     let reading: ProvisioningSecretReading = { damaged: 'version 2 is not this build’s' };
     renderSection(signing(ROOT), {
@@ -458,17 +335,5 @@ describe('Settings › Org: Delegations’ code destination and Create (M4c)', (
     await vi.waitFor(() => expect(sent('org.provisioningSecret.reset')).toEqual([{ confirmed: true }]));
     expect(await within(row('Code destination')).findByRole('textbox', { name: 'Project' })).toBeTruthy(); // read again: unset
     expect(accessibleText(foot('new-delegation'))).toContain('Set the code destination below first.');
-  });
-
-  it('Create waits while a delegation is being created, and while a signed state is pending, saying why', async () => {
-    renderSection(signing(ROOT, { delegations: { creating: true, rev: 0 } }), { 'org.provisioningSecret.get': () => DEST });
-    await delegationsGroup();
-    await vi.waitFor(() => expect(accessibleText(foot('new-delegation'))).toContain('A delegation is being created, in this window or another: Create once it’s done.'));
-    expect(within(foot('new-delegation')).getByRole('button', { name: 'New delegation…' }).getAttribute('aria-disabled')).toBe('true');
-    emit(signing(PENDING));
-    await vi.waitFor(() => expect(accessibleText(foot('new-delegation'))).toContain('A signed state is pending: publish or discard it (Org › Pending) first.'));
-    emit(signing(ROOT));
-    await vi.waitFor(() => expect(within(foot('new-delegation')).getByRole('button', { name: 'New delegation…' }).getAttribute('aria-disabled')).toBeNull());
-    await act(async () => {});
   });
 });

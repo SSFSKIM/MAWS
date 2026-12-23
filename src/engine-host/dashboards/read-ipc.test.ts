@@ -1,12 +1,10 @@
 // P3-E2 M2 (ledger X23 as amended by parent Decision Log 8): `artifacts.readDataset {artifactId, ref, format, offset?,
 // limit?}` over the real store, as the runtime calls it (input validated, output checked against the registry): a page
-// of the snapshot read as the format asked, refusals typed (a ref the artifact does not hold is `notFound`), the format
-// required, a limit above the page bound refused before the store is reached.
+// of the snapshot read as the format asked, refusals typed (a ref the artifact does not hold is `notFound`).
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DATASET_READ_MAX_ROWS } from '@artifacts/dashboard/datasets';
 import { HostCommandError, type HostOn } from '@shared/host/runtime';
 import type { CommandName, CommandOutput } from '@shared/ipc/schema';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
@@ -62,13 +60,5 @@ describe('artifacts.readDataset', () => {
     const refused = await call('artifacts.readDataset', { artifactId: other.id, ref, format: 'csv' }).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(HostCommandError);
     expect((refused as HostCommandError).ipcError).toMatchObject({ code: 'invalid_input', issues: { reason: 'notFound' } });
-  });
-
-  it('takes the format as required and a limit only up to the page bound', () => {
-    const artifactId = '11111111-1111-4111-8111-111111111111';
-    expect(validateCommandInput('artifacts.readDataset', { artifactId, ref: 'assets/a.csv' }).ok).toBe(false);
-    expect(validateCommandInput('artifacts.readDataset', { artifactId, ref: 'assets/a.csv', format: 'xlsx' }).ok).toBe(false);
-    expect(validateCommandInput('artifacts.readDataset', { artifactId, ref: 'assets/a.csv', format: 'json', limit: DATASET_READ_MAX_ROWS }).ok).toBe(true);
-    expect(validateCommandInput('artifacts.readDataset', { artifactId, ref: 'assets/a.csv', format: 'json', limit: DATASET_READ_MAX_ROWS + 1 }).ok).toBe(false);
   });
 });

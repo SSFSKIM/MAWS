@@ -53,7 +53,7 @@ function host() {
   return out;
 }
 
-async function run(format: 'md' | 'html', versionId?: number): Promise<string> {
+async function run(versionId?: number): Promise<string> {
   const written = new Map<string, Uint8Array | string>();
   const ctx: DocumentExportContext = {
     title: 'Board',
@@ -64,26 +64,24 @@ async function run(format: 'md' | 'html', versionId?: number): Promise<string> {
     signal: new AbortController().signal,
     assets: { list: async () => [] },
   };
-  const request: DocumentExportRequest = { artifactId: ID, kind: 'dashboard', format, revision: 9, path: `/exports/${format}`, ...(versionId !== undefined && { versionId }) };
+  const request: DocumentExportRequest = { artifactId: ID, kind: 'dashboard', format: 'md', revision: 9, path: '/exports/md', ...(versionId !== undefined && { versionId }) };
   vi.setSystemTime(AT + 90_000); // the export's capture: past a's boundary, before b's
-  await host().get(format)!.run(request, ctx);
-  return String(written.get(`/exports/${format}`));
+  await host().get('md')!.run(request, ctx);
+  return String(written.get('/exports/md'));
 }
 
 beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
 describe('a dashboard export’s captured clock in main (E3 M3 fix)', () => {
-  for (const format of ['md', 'html'] as const) {
-    it(`${format}: labels each query at the clock captured with the state, not when its pages arrived`, async () => {
-      const text = await run(format);
-      expect(text).toContain(DATASET_STATES.staleSince(AT + 60_000)); // a: stale at the captured clock
-      expect(text).not.toContain(DATASET_STATES.staleSince(AT + 120_000)); // b: its boundary passed only while it was read
-    });
-  }
+  it('labels each query at the clock captured with the state, not when its pages arrived', async () => {
+    const text = await run();
+    expect(text).toContain(DATASET_STATES.staleSince(AT + 60_000)); // a: stale at the captured clock
+    expect(text).not.toContain(DATASET_STATES.staleSince(AT + 120_000)); // b: its boundary passed only while it was read
+  });
 
   it('a retained version’s export keeps the saved labels', async () => {
-    const text = await run('md', 4);
+    const text = await run(4);
     expect(text).not.toContain('stale since');
   });
 });

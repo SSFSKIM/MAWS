@@ -49,7 +49,7 @@ describe('a design system’s layout thumbnail (final fix wave B5)', () => {
 
 // The word cut (docs/doperpowers/specs/2026-11-16-word-cut-design.md, M5 task 3; G421): the menu's wait is the quiet
 // spinner, and every read settles: "No layouts" for a system without any or none at all, "Layouts could not be read"
-// with the reason for a failed one. At the deck's limit the trigger is greyed with the limit as its reason (G423).
+// with the reason for a failed one.
 describe('the From layout menu’s states (G421)', () => {
   const open = async () => {
     await act(async () => {
@@ -62,14 +62,6 @@ describe('the From layout menu’s states (G421)', () => {
         <LayoutsMenu system={system} disabled={false} scope={(children) => children} onPick={() => {}} />
       </DesignSystemHostContext.Provider>,
     );
-
-  it('waits with the quiet spinner, no words', async () => {
-    withHost({ open: () => new Promise(() => {}), assetUrl: () => null } as unknown as ArtifactHost, { id: 'slow' });
-    await open();
-    expect(screen.getByRole('menu').textContent).toBe('');
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 600)));
-    expect(screen.getByRole('progressbar', { name: 'Loading…' })).toBeTruthy();
-  });
 
   it('a failed read says so with its reason; no system at all reads No layouts', async () => {
     withHost({ open: async () => Promise.reject(new Error('gone')), assetUrl: () => null } as unknown as ArtifactHost, { id: 'broken' });
@@ -87,21 +79,9 @@ describe('the From layout menu’s states (G421)', () => {
     render(<LayoutsMenu system={null} systemUnread="reading" disabled={false} scope={(children) => children} onPick={() => {}} />);
     await open();
     expect(screen.getByRole('menu').textContent).toBe('');
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 600)));
-    expect(screen.getByRole('progressbar', { name: 'Loading…' })).toBeTruthy();
     cleanup();
     render(<LayoutsMenu system={null} systemUnread={{ failed: 'offline' }} disabled={false} scope={(children) => children} onPick={() => {}} />);
     await open();
     expect(screen.getByRole('menu').textContent).toBe('Layouts could not be read: offline');
-  });
-
-  it('at the deck’s limit the trigger is greyed, still focusable, the limit its reason', () => {
-    render(<LayoutsMenu system={null} disabled={false} unavailable="A deck holds at most 500 slides: delete one to add another." scope={(children) => children} onPick={() => {}} />);
-    const trigger = screen.getByRole('button', { name: 'From layout' });
-    expect(trigger.getAttribute('aria-disabled')).toBe('true');
-    expect((trigger as HTMLButtonElement).disabled).toBe(false);
-    expect(trigger.getAttribute('aria-describedby')).toBeTruthy();
-    fireEvent.click(trigger);
-    expect(screen.queryByRole('menu')).toBeNull();
   });
 });

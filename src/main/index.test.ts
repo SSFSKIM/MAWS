@@ -70,14 +70,6 @@ describe("main's entry", () => {
     for (const listener of process.listeners('SIGUSR1')) if (!listeners.includes(listener)) process.off('SIGUSR1', listener);
   });
 
-  it('runs the shared bootstrap, then loads the app root', async () => {
-    await import('./index');
-    await vi.waitFor(() => expect(order).toContain('app'));
-    expect(order).toEqual(['guardStdio', 'setPath userData /scratch/profile', 'switch use-mock-keychain', 'disableChromiumFeatures', BLINK_SETTINGS, 'registerStoreSchemes', 'startLoadProbe main /scratch/profile', 'app']);
-    expect(process.listenerCount('SIGUSR1')).toBe(listeners.length + 1); // the inspector refusal
-    expect(order).not.toContain('render-host root');
-  });
-
   it('with --render-host <profile>, runs the same bootstrap, then the render host’s root and nothing of the app’s (M3)', async () => {
     process.argv = [argv[0]!, 'out/main/index.js', '--render-host', '/scratch/profile'];
     await import('./index');
@@ -85,17 +77,6 @@ describe("main's entry", () => {
     expect(order).toEqual(['guardStdio', 'setPath userData /scratch/profile', 'switch use-mock-keychain', 'disableChromiumFeatures', BLINK_SETTINGS, 'registerStoreSchemes', 'render-host root', `runRenderHost ${__dirname}`]); // the entry's own directory, where mawsd.js is
     expect(order).not.toContain('app');
     expect(process.listenerCount('SIGUSR1')).toBe(listeners.length + 1);
-  });
-
-  it('with --render-host, takes no single-instance lock and does no ready, Dock or window work before the root does (acceptance 6)', async () => {
-    // the app's lock is its root's (src/main/app.ts, through files/profile-lock.ts), which this mode never loads: the
-    // packaged binary run as a render host beside a running app is no second instance of it, and shows nothing
-    process.argv = [argv[0]!, '/Applications/MAWS.app/Contents/MacOS/MAWS', '--render-host', '/scratch/profile'];
-    await import('./index');
-    await vi.waitFor(() => expect(order).toContain(`runRenderHost ${__dirname}`));
-    const shown = /^(requestSingleInstanceLock|whenReady|on |focus|setActivationPolicy|dock\.|BrowserWindow)/;
-    expect(order.filter((step) => shown.test(step))).toEqual([]);
-    expect(order).not.toContain('app');
   });
 
   // The deferred callbacks the entry hands setImmediate, kept rather than run

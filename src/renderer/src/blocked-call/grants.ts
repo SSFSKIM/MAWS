@@ -30,7 +30,7 @@ import { holdSession } from './hold';
 
 export const SETTLE_MS = 5_000;
 /** Probe B's one place: how a grant is sent to a session MAWS runs while a turn runs. 'next' by probe B's recordings (u1c-b-*, 27 of 27; spikes/protocol-probe/findings-uxwave-u1c-during-turn.txt). */
-export const GRANT_DURING_TURN: 'after' | 'next' = 'next';
+const GRANT_DURING_TURN: 'after' | 'next' = 'next';
 /** Probe T's one place: the states of a terminal session in which the button is offered. M3 wrote all false; M4 turned each true by its recording (u1c-t-*, 3 of 3 each). */
 export const TERMINAL_OFFERED: Readonly<Record<TerminalState, boolean>> = {
   idle: true, // probe T: u1c-t-idle-1..3, honoured 3 of 3 (spikes/protocol-probe/findings-uxwave-u1c-terminal-grant.txt)
@@ -75,7 +75,7 @@ export function waitingGrants(appSessionId: AppSessionId): ReadonlySet<string> {
 // ---- the gate ----------------------------------------------------------------------------------------------------------
 
 /** Why a terminal session's state is not offered, by the table it is given, or null when it is (the words of Design 7's table). */
-export function terminalRefusal(state: TerminalState, offered: Readonly<Record<TerminalState, boolean>>): string | null {
+function terminalRefusal(state: TerminalState, offered: Readonly<Record<TerminalState, boolean>>): string | null {
   if (offered[state]) return null;
   return state === 'running' && offered.idle ? TERMINAL_KEEPS_NO_QUEUE : LANE_A_WORDS.widget;
 }
@@ -97,7 +97,7 @@ export function gateOf(appSessionId: AppSessionId, call: BlockedCall, grant: 'no
 // ---- the press ---------------------------------------------------------------------------------------------------------
 
 /** The send's options (Design 5): the session's own answer to a person's words, kept for after the turn on a session MAWS runs while `during` is 'after'. A terminal session keeps no queue, and takes it at the next step. */
-export function grantOptions(appSessionId: AppSessionId, during: 'after' | 'next' = GRANT_DURING_TURN): HumanPromptOptions {
+function grantOptions(appSessionId: AppSessionId, during: 'after' | 'next' = GRANT_DURING_TURN): HumanPromptOptions {
   return { origin: 'answer', ...(during === 'after' && !drivenByBridge(appSessionId) && { when: 'after' as const }) };
 }
 
@@ -147,9 +147,6 @@ const approvalsNow = (appSessionId: AppSessionId, key: string, pressed: CellId):
   return entry === undefined ? 0 : approvalsFor(rowsDrawing(entry, pressed), hiddenTurnsOf(entry.state), key, pressed);
 };
 
-/** Instrumentation: how many times a count drew the pressed call's turn expanded (tests pin when it runs). */
-export const pressedTurnExpansions = { count: 0 };
-
 // The rows a press's count reads (M3's review, finding 1, as the coordinator ruled). A closed turn folds its work away,
 // so the store's rows can lack the pressed cell while the history before it is held; then the turn that holds the cell's
 // call (the reducer's index of tool uses) is drawn expanded in place of its folded rows (`expandedTurnRows`), so the
@@ -161,7 +158,6 @@ function rowsDrawing(entry: TranscriptEntry, pressed: CellId): readonly Row[] {
   if (rows.some((row) => drawsCell(row, pressed))) return rows;
   const turn = [...state.index.toolUses].find(([use]) => cellId.tool(use) === pressed)?.[1];
   if (turn === undefined) return rows;
-  pressedTurnExpansions.count += 1;
   const expanded = expandedTurnRows(state, turn);
   const first = rows.findIndex((row) => row.turnId === turn);
   if (first !== -1) return [...rows.slice(0, first), ...expanded, ...rows.slice(rows.findLastIndex((row) => row.turnId === turn) + 1)];

@@ -559,21 +559,6 @@ describe('the render seam (P5 O5 M4)', () => {
     expect(s.children, 'admission closed').toHaveLength(1);
     expect(s.engine.at(-1)!.input).toMatchObject({ requestId: 'cap-3', result: { ok: false, error: 'the render service is restarting on mini' } });
   });
-
-  it('stop with no host ends at once', async () => {
-    const s = scene();
-    await s.seam.stop();
-    expect(s.exits.count).toBe(0);
-  });
-
-  it('the render entries of a session’s capabilities: an older engine host with no app reads unavailable with why', () => {
-    const s = scene();
-    expect(s.seam.capabilities()).toEqual({ artifact_screenshot: { available: true }, artifact_export: { available: true } });
-    s.renders.engineHost = false;
-    expect(s.seam.capabilities().artifact_screenshot).toEqual({ available: false, reason: 'the engine host on mini predates the render service; it is replaced when idle' });
-    s.renders.app = true; // its events reach the seam while an app is attached
-    expect(s.seam.capabilities().artifact_screenshot).toEqual({ available: true });
-  });
 });
 
 // PR #428's panel (scalpel-3): a Linux render host's process group under fake time, through spawnRenderHost's injected

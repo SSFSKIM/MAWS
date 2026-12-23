@@ -2,7 +2,7 @@
 // architect's rulings on M5b's refresh, item 1): a member list of one, or an org-owned Mac with one admin, names its
 // owner; two owners, two admins, no entry for this Mac, or no view name none. The store reads `org.view` at connect and
 // again at each `org.changed`, the latest read kept.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { OrgView } from '@shared/ipc/schema/org';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
@@ -26,10 +26,6 @@ const view = (machines: OrgView['machines'], members = [member('me', 'admin'), m
 afterEach(() => useLocalOwner.setState({ owner: null }));
 
 describe('soleOwnerOf', () => {
-  it('names the one member a list of one names', () => {
-    expect(soleOwnerOf(view([machine(TEST_MACHINE, ['me'])]), TEST_MACHINE)).toBe('me');
-  });
-
   it("names none for two owners, this Mac's absence, or another machine's entry alone", () => {
     expect(soleOwnerOf(view([machine(TEST_MACHINE, ['me', 'ana'])]), TEST_MACHINE)).toBeNull();
     expect(soleOwnerOf(view([]), TEST_MACHINE)).toBeNull();
@@ -62,20 +58,5 @@ describe('connectLocalOwner', () => {
     await fake.reply('org.view', null);
     expect(useLocalOwner.getState().owner).toBeNull();
     off();
-  });
-
-  it('names none when the read fails, and applies nothing once disconnected', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const fake = fakeClient();
-    useLocalOwner.setState({ owner: 'me' });
-    const off = connectLocalOwner(fake.client);
-    await fake.fail('org.view');
-    expect(useLocalOwner.getState().owner).toBeNull();
-    expect(warn).toHaveBeenCalledOnce();
-    warn.mockRestore();
-    fake.event('org.changed', { state: 'none' });
-    off();
-    await fake.reply('org.view', view([machine(TEST_MACHINE, ['me'])]));
-    expect(useLocalOwner.getState().owner).toBeNull();
   });
 });

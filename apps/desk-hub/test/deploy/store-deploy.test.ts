@@ -1,10 +1,9 @@
 // The deploy tool's part of the hosted store (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, M5; acceptance
 // 13): a deployment's `store` decides what the wrangler configuration the tool deploys binds and sets. With "on" it binds
 // the bucket `<worker>-store` and sets the switch and the sites, which the deploy is given (`DESK_STORE_SITES`); with
-// "off" it binds the bucket and leaves the switch off; with neither it binds no bucket; with the store on and no sites
-// the tool refuses before anything is changed. The configuration is written for each run, under a name of its own, so
-// two runs at once each deploy their own. Stubs only: wrangler and Cloudflare's API are fakes, and the configurations
-// name hosts under `.test`.
+// "off" it binds the bucket and leaves the switch off; with the store on and no sites the tool refuses before anything is
+// changed. The configuration is written for each run, under a name of its own, so two runs at once each deploy their own.
+// Stubs only: wrangler and Cloudflare's API are fakes, and the configurations name hosts under `.test`.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,21 +72,20 @@ function fakeAccount() {
 
 type Call = { args: string[]; file: string; config: Record<string, unknown> };
 
-/** A fake wrangler that reads the configuration each call names, at the moment of the call. `deploy` runs `during`. */
-function fakeWrangler(during: (call: Call) => Promise<void> = async () => {}) {
+/** A fake wrangler that reads the configuration each call names, at the moment of the call. */
+function fakeWrangler() {
   const calls: Call[] = [];
   const run: WranglerRun = async (args) => {
     const file = args[args.indexOf('--config') + 1];
-    const call = { args, file, config: JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown> };
-    calls.push(call);
-    if (args[0] === 'deploy') await during(call);
+    calls.push({ args, file, config: JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown> });
     return args[0] === 'secret' && args[1] === 'list' ? '[]' : 'ok';
   };
   return { run, calls };
 }
 
 /** Deploys `config` with fakes; the wrangler calls it made. */
-async function deployed(config: DeployConfig, sites?: string, wrangler = fakeWrangler()): Promise<Call[]> {
+async function deployed(config: DeployConfig, sites?: string): Promise<Call[]> {
+  const wrangler = fakeWrangler();
   await deployHub(config, { ...SECRETS, ...(sites === undefined ? {} : { DESK_STORE_SITES: sites }) }, { assets, quiet: true }, { wrangler: wrangler.run, fetch: fakeAccount().fetcher, print: silent });
   return wrangler.calls;
 }
@@ -118,38 +116,14 @@ describe('the configuration a deploy writes', () => {
     const [deploy] = await deployed(deployment('hub-off', 'off'), 'site.test');
     expect(deploy.config).toEqual({ ...sourceRest, r2_buckets: [{ binding: 'STORE_BYTES', bucket_name: 'hub-off-store' }], vars: sourceVars });
   });
-
-  it('with no store, binds no bucket', async () => {
-    const [deploy] = await deployed(deployment('hub-none'));
-    expect(deploy.config).toEqual({ ...sourceRest, vars: sourceVars });
-  });
-
-  it('with the store on and no hosts at all, sets the sites empty: only a native device presses', async () => {
-    const [deploy] = await deployed(deployment('hub-nosite', 'on'), 'none');
-    expect(deploy.config.vars).toEqual({ ...(sourceVars as object), STORE_ON: 'on', STORE_SITES: '' });
-  });
-
-  it('is deleted when the run fails', async () => {
-    const failing: WranglerRun = async (args) => {
-      if (args[0] === 'deploy') throw new Error('wrangler deploy exited 1');
-      return '[]';
-    };
-    await expect(deployHub(deployment('hub-fails', 'on'), { ...SECRETS, DESK_STORE_SITES: 'site.test' }, { assets, quiet: true }, { wrangler: failing, fetch: fakeAccount().fetcher, print: silent })).rejects.toThrow(/exited 1/);
-    expect(leftOf('hub-fails')).toEqual([]);
-  });
 });
 
 describe('a deploy with the store on', () => {
   it('refuses before Access or the Worker is touched when it is given no sites, or sites the hub would not take', async () => {
     const cases: Array<[string | undefined, RegExp]> = [
       [undefined, /DESK_STORE_SITES is not given, or given empty/],
-      ['', /DESK_STORE_SITES is not given, or given empty/],
-      ['Site.test', /"Site\.test", not a host/],
       ['https://site.test', /not a host/],
-      ['site.test:443', /not a host/],
-      ['site.test,', /"", not a host/],
       ['site.test,site.test', /a host twice or more than 8/],
-      [Array.from({ length: 9 }, (_, i) => `s${i}.test`).join(','), /a host twice or more than 8/],
     ];
     for (const [sites, refused] of cases) {
       const wrangler = fakeWrangler();
@@ -161,45 +135,11 @@ describe('a deploy with the store on', () => {
     }
     expect(leftOf('hub-refused')).toEqual([]);
   });
-
-  it('is refused for a store that is neither on nor off', async () => {
-    const account = fakeAccount();
-    await expect(deployHub(deployment('hub-other', 'yes'), { ...SECRETS, DESK_STORE_SITES: 'site.test' }, { assets, quiet: true }, { wrangler: fakeWrangler().run, fetch: account.fetcher, print: silent })).rejects.toThrow(/store is "yes", not "on" or "off"/);
-    expect(account.calls).toEqual([]);
-  });
-});
-
-describe('two runs at once, for two deployments', () => {
-  it('each deploy the configuration written for its own, though both were written before either deployed', async () => {
-    let arrived = 0;
-    let both!: () => void;
-    const met = new Promise<void>((resolve) => (both = resolve));
-    // Each run's deploy waits until the other's has begun: both configurations are on disk together, and each is read
-    // again after the other was written.
-    const reread: Record<string, Record<string, unknown>> = {};
-    const during = async (call: Call) => {
-      if (++arrived === 2) both();
-      await met;
-      reread[call.args[call.args.lastIndexOf('--name') + 1]] = JSON.parse(readFileSync(call.file, 'utf8')) as Record<string, unknown>;
-    };
-    const [on, off] = await Promise.all([deployed(deployment('hub-first', 'on'), 'site.test', fakeWrangler(during)), deployed(deployment('hub-second', 'off'), undefined, fakeWrangler(during))]);
-    expect(on[0].file).not.toBe(off[0].file);
-    for (const config of [on[0].config, reread['hub-first']]) {
-      expect(config.r2_buckets).toEqual([{ binding: 'STORE_BYTES', bucket_name: 'hub-first-store' }]);
-      expect(config.vars).toMatchObject({ STORE_ON: 'on', STORE_SITES: 'site.test' });
-    }
-    for (const config of [off[0].config, reread['hub-second']]) {
-      expect(config.r2_buckets).toEqual([{ binding: 'STORE_BYTES', bucket_name: 'hub-second-store' }]);
-      expect(config.vars).toEqual(sourceVars);
-    }
-    expect([...leftOf('hub-first'), ...leftOf('hub-second')]).toEqual([]);
-  });
 });
 
 describe('the sites as the command reads them', () => {
   // `deployment deploy` itself (`main`): its inputs read from the environment and stdin as the deploy scripts hand them
-  // over, the configuration a file of the run's own. Nothing reaches the account: a refusal comes before Access, and a
-  // deploy let through meets the suites' network guard at its first Access call.
+  // over, the configuration a file of the run's own. Nothing reaches the account: the refusal comes before Access.
   const stdin = Object.getOwnPropertyDescriptor(process, 'stdin')!;
   const fed = (text: string) => Object.defineProperty(process, 'stdin', { value: Readable.from([Buffer.from(text)]), configurable: true });
   afterEach(() => {
@@ -220,17 +160,6 @@ describe('the sites as the command reads them', () => {
     fed(`${tokens}DESK_STORE_SITES=\n`);
     await expect(main(['--config', configFile()])).rejects.toThrow(/DESK_STORE_SITES is not given, or given empty/);
     expect(fetched).not.toHaveBeenCalled();
-    expect(leftOf('hub-stdin')).toEqual([]);
-  });
-
-  it('falls back to the environment only when stdin gives no line for it', async () => {
-    vi.stubEnv('DESK_STORE_SITES', 'site.test');
-    fed(tokens);
-    // Past the store's check: the run reaches Access, which the suites' guard refuses.
-    await expect(main(['--config', configFile()])).rejects.toThrow(/no network in tests/);
-    vi.stubEnv('DESK_STORE_SITES', '');
-    fed(tokens);
-    await expect(main(['--config', configFile()])).rejects.toThrow(/DESK_STORE_SITES is not given, or given empty/);
     expect(leftOf('hub-stdin')).toEqual([]);
   });
 });

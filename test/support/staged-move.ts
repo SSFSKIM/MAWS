@@ -1,11 +1,10 @@
 // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, M5): the engine's move of a terminal session to
 // its background host (← in the terminal), staged on a scratch store with no engine running, for `e2e:lane-a`. The real
-// engine's part is M0's (spikes/protocol-probe/fixtures/uxwave/bg-move/, held to it by bg-move.test.mjs); each step here
+// engine's part is M0's (spikes/protocol-probe/fixtures/uxwave/bg-move/, recorded); each step here
 // writes what an idle ← wrote there, in the order M0 first saw it: the job's state naming the successor and the terminal's
 // registry record parked on that job, then the old transcript's `continued-in` row, then the worker's registry record;
 // and, at the successor's first turn, its transcript: the bookkeeping it opens with, then the old session's whole chain
-// copied, then its own rows (the spec's "What the engine does"). test/support/staged-move.test.ts holds the stage to the
-// recorded `plain` set through the real parser.
+// copied, then its own rows (the spec's "What the engine does").
 import type { JobState, LiveSessionRecord } from '@shared/wire/store';
 import type { StoreFixture } from './store-fixture';
 

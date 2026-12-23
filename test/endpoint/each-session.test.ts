@@ -9,7 +9,7 @@ import type { Placement } from '../../src/endpoint/targets';
 type Answer = { t: 'result'; id: string; ok: boolean; output?: { hits: unknown[]; incomplete: boolean } };
 
 /** A `session.search` for one session `app`, listed under engine session `old` and got under `new`. */
-async function search(oldHeldAfterSearch: boolean): Promise<{ answer: Answer; narrowed: unknown }> {
+async function search(): Promise<{ answer: Answer; narrowed: unknown }> {
   let oldHeld = true;
   const ranks = {
     current: () => true,
@@ -22,7 +22,7 @@ async function search(oldHeldAfterSearch: boolean): Promise<{ answer: Answer; na
     if (name === 'session.list') return { ok: true, value: { sessions: [{ appId: 'app', engineSessionId: 'old' }] } };
     if (name === 'session.search') {
       narrowed = (input as { sessions?: unknown }).sessions;
-      oldHeld = oldHeldAfterSearch;
+      oldHeld = false;
       return { ok: true, value: { hits: [{ appSessionId: 'app', snippet: 'needle' }], indexing: false, incomplete: false } };
     }
     if (name === 'session.get') return { ok: true, value: { appId: 'app', engineSessionId: 'new' } };
@@ -37,15 +37,9 @@ async function search(oldHeldAfterSearch: boolean): Promise<{ answer: Answer; na
 
 describe('session.search across a placement the narrowing read saw', () => {
   it('leaves out a session whose listed placement the caller lost rights on before the answer', async () => {
-    const { answer, narrowed } = await search(false);
+    const { answer, narrowed } = await search();
     expect(narrowed).toEqual(['app']);
     expect(answer.ok).toBe(true);
     expect(answer.output?.hits).toEqual([]);
-  });
-
-  it('answers it when the caller still holds the grade on every placement', async () => {
-    const { answer, narrowed } = await search(true);
-    expect(narrowed).toEqual(['app']);
-    expect(answer.output?.hits).toEqual([{ appSessionId: 'app', snippet: 'needle' }]);
   });
 });

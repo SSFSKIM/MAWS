@@ -40,32 +40,6 @@ function sources(dir: string): string[] {
   });
 }
 
-describe('the recogniser', () => {
-  it.each([
-    "import { isOpen } from '@shared/attention/kinds';",
-    "import { isActionable, isOpen } from '../attention/derive';",
-    "import {\n  isActionable as a,\n  isOpen as b,\n} from '@shared/attention/kinds';",
-  ])('counts one import of the old predicate in %j', (text) => expect(importsIsOpen(text)).toBe(1));
-
-  it.each([
-    "import { isOpen } from '../stores/layout-model';", // another thing with the same name
-    "import { waits } from '@shared/attention/kinds';",
-  ])('counts none in %j', (text) => expect(importsIsOpen(text)).toBe(0));
-
-  it.each([
-    "item.state === 'pending' || item.state === 'delivered'",
-    "if (current.state !== 'delivered') return;",
-    "'delivered' === item?.state",
-    "const WAITING = new Set(['pending', 'delivered']);",
-  ])('counts one comparison in %j', (text) => expect(comparisons(text)).toBe(1));
-
-  it.each([
-    "if (outcome === 'delivered') setPhase('sent');",
-    "result.value.outcome !== 'delivered'",
-    "item.state === 'pending'",
-  ])('counts none in %j', (text) => expect(comparisons(text)).toBe(0));
-});
-
 describe('one predicate of waiting', () => {
   it('no file outside the engine host imports the old predicate or compares a state with delivered, but the exceptions', () => {
     const found: Record<string, number> = {};

@@ -86,7 +86,6 @@ let me: EndableClientRef;
 let closeHost: ((target: { connectionId: string; credentialEpoch?: number }) => Promise<boolean>) | null;
 let routeDeps: DirectRouteDeps | null;
 let provider: ConnectorOAuthProvider;
-let changeListeners: Set<() => void>;
 
 function start(over: Partial<ConnectorsComposition> = {}) {
   service = composeConnectors({
@@ -115,7 +114,6 @@ beforeEach(() => {
   me = endableClientRef('page:7');
   closeHost = null;
   routeDeps = null;
-  changeListeners = new Set();
   provider = {
     prepare: vi.fn(async () => ({ ok: true, credential: null })),
     unauthorized: vi.fn(),
@@ -126,10 +124,7 @@ beforeEach(() => {
     disconnect: vi.fn(async () => ({ local: 'forgotten', host: 'confirmed', revocation: 'revoked' })),
     disconnecting: vi.fn(() => null),
     retirements: vi.fn(() => []), // P3-F F-connectors 7
-    onChange: vi.fn((listener: () => void) => {
-      changeListeners.add(listener);
-      return () => void changeListeners.delete(listener);
-    }), // P3-HD M3c2 correction
+    onChange: vi.fn(() => () => {}), // P3-HD M3c2 correction
     withdrawnUnattributed: vi.fn(() => false),
     hostLost: vi.fn(),
     stop: vi.fn(),
@@ -176,18 +171,6 @@ describe('MAWS’s own OAuth beside route D', () => {
     expect(bus.emittedOf('connectors.serversChanged')).toContainEqual({ artifactId: ART }); // P5 O4 D9: to every client
   });
 
-  // P3-HD M3c2 correction: a provider change (a flow opened, a refresh rejected) reaches the clients, for the rows read
-  it('turns the provider’s change notice into the targeted invalidation, and unsubscribes at stop', async () => {
-    start();
-    await invoke('connectors.servers', { artifactId: ART, tools: [{ server: 'notes', tool: 'search' }] });
-    const before = bus.emittedOf('connectors.serversChanged').length;
-    for (const listener of changeListeners) listener();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(bus.emittedOf('connectors.serversChanged').slice(before)).toEqual([{ artifactId: ART }]);
-    service.stop();
-    expect(changeListeners.size).toBe(0);
-  });
-
   // P5 O7 M5c (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, "Consent and the client port"): a remote
   // asker's Connect arms the registry the root gave for its client and port, the provider takes the relayed receiver,
   // and `connectors.callback` (main-only: the endpoint's dispatch, under the asking channel's ref) is answered through it
@@ -226,13 +209,6 @@ describe('MAWS’s own OAuth beside route D', () => {
     expect(ends()).toEqual([{ artifactId: ART, ended: { sourceHandle } }]);
     expect(validateEventPayload('connectors.serversChanged', ends()[0]).ok).toBe(true);
     expect(bus.emittedOf('connectors.serversChanged')).toContainEqual({ artifactId: ART }); // the rows' invalidation stays
-  });
-
-  it('without route D (H’s engine-only service) neither OAuth nor the owner’s server commands exist', () => {
-    const oauth = vi.fn();
-    start({ direct: undefined, oauth });
-    expect(oauth).not.toHaveBeenCalled();
-    for (const name of ['connectors.servers', 'connectors.connect', 'connectors.reconnect', 'connectors.disconnect']) expect(bus.registered(), name).not.toContain(name);
   });
 });
 

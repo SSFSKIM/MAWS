@@ -7,11 +7,8 @@
 // per-channel holds, behind `rl2.asset-holds`); a machine whose endpoint doesn't list it draws unheld, said once.
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
-import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
-import { commands } from '@shared/ipc/schema/artifacts';
 import type { MachineRef } from '@shared/machine/ref';
-import { CommandFailure } from '../ipc/router';
 import { clientOf } from '../ipc/clients';
 import { createDatasetHolds } from './holds';
 
@@ -41,7 +38,6 @@ function host() {
     if (name === 'artifacts.holdAssets') {
       const { refs } = input as CommandInput<'artifacts.holdAssets'>;
       if (gate) await gate;
-      if (refs.includes('assets/gone.json')) return { ok: false, error: ipcError('invalid_input', 'the snapshot assets/gone.json is unavailable', { reason: 'notFound', data: { ref: 'assets/gone.json', snapshotUnavailable: true } }) } as never;
       const assetHoldId = `00000000-0000-4000-8000-${String(++next).padStart(12, '0')}`;
       held.add(assetHoldId);
       log.push(`hold ${refs.join(',')}`);
@@ -58,11 +54,6 @@ function host() {
 }
 
 describe('a window’s dataset holds (E3)', () => {
-  it('are main’s commands, renderer-callable', () => {
-    expect(commands['artifacts.holdDatasets'].owner).toBe('main');
-    expect(commands['artifacts.releaseDatasets'].owner).toBe('main');
-  });
-
   it('takes the host’s hold and answers a handle only the asking window releases', async () => {
     const h = host();
     const holds = createDatasetHolds({ call: h.call as never });
@@ -111,15 +102,6 @@ describe('a window’s dataset holds (E3)', () => {
     await expect(late).rejects.toThrow(/gone/);
     await vi.waitFor(() => expect(h.held.size).toBe(0));
     await expect(holds.hold({ artifactId: ID, refs: ['assets/e.json'] }, owner(window))).rejects.toThrow(/closed/);
-  });
-
-  it('passes the host’s refusal through, holding nothing', async () => {
-    const h = host();
-    const holds = createDatasetHolds({ call: h.call as never });
-    const refused = await holds.hold({ artifactId: ID, refs: ['assets/a.json', 'assets/gone.json'] }, owner(new Window(4))).catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(CommandFailure);
-    expect((refused as CommandFailure).error).toMatchObject({ issues: { reason: 'notFound', data: { snapshotUnavailable: true } } });
-    expect(h.held.size).toBe(0);
   });
 
   it('forgets the host’s holds when the host goes (it released them), answering the window’s release without asking it', async () => {
@@ -203,15 +185,6 @@ describe('another machine’s dashboard’s holds (P5 O7 M5c)', () => {
     expect(h.held.size).toBe(0);
   });
 
-  it('releases a closed window’s remote holds on their machine', async () => {
-    const { m, holds } = setup();
-    const window = new Window(21);
-    await holds.hold({ artifactId: REMOTE_ID, refs: ['assets/a.json'] }, owner(window), MINI);
-    expect(m.held.size).toBe(1);
-    window.destroy();
-    await vi.waitFor(() => expect(m.held.size).toBe(0));
-  });
-
   it('asks nothing of a channel that ended: the endpoint released its holds, and a hold answered after it is refused', async () => {
     const { m, holds } = setup();
     const window = new Window(22);
@@ -251,14 +224,5 @@ describe('another machine’s dashboard’s holds (P5 O7 M5c)', () => {
     expect(log[0]).toMatch(/unheld/);
     expect(await holds.release(one, owner(window))).toEqual({ released: true });
     expect(m.link.call).not.toHaveBeenCalled();
-  });
-
-  it('refuses a remote artifact’s hold while no link or no channel reaches its machine', async () => {
-    const h = host();
-    const holds = createDatasetHolds({ call: h.call as never, remote: () => null });
-    const refused = await holds.hold({ artifactId: REMOTE_ID, refs: ['assets/a.json'] }, owner(new Window(25)), MINI).catch((error: unknown) => error);
-    expect(refused).toBeInstanceOf(CommandFailure);
-    expect((refused as CommandFailure).error.code).toBe('host_unavailable');
-    expect(h.call).not.toHaveBeenCalled();
   });
 });

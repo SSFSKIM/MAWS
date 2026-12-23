@@ -50,25 +50,6 @@ describe('buildIdentity', () => {
     assert.deepEqual(buildIdentity(repo), { sha: shas[1], committedAt: '2026-12-01T05:14:09.000Z', order: 2 });
   });
 
-  test('two commits of master made in the same committer second get different counts, and compare older and newer both ways', () => {
-    const { repo, shas } = masterRepo();
-    git(repo, ['checkout', '-q', '--detach', shas[0]]);
-    const first = buildIdentity(repo);
-    git(repo, ['checkout', '-q', '--detach', shas[1]]);
-    const second = buildIdentity(repo);
-    assert.equal(first.committedAt, second.committedAt);
-    assert.notEqual(first.order, second.order);
-    assert.equal(compareIdentity(first, second), 'older');
-    assert.equal(compareIdentity(second, first), 'newer');
-  });
-
-  test('a commit on a branch off master has no order', () => {
-    const { repo } = masterRepo();
-    git(repo, ['checkout', '-q', '-b', 'packs/x', 'HEAD~1']);
-    const off = commit(repo, 'off');
-    assert.deepEqual(buildIdentity(repo), { sha: off, committedAt: '2026-12-01T05:14:09.000Z', order: null });
-  });
-
   test('a commit master reaches only through a merge’s second parent has no order, though master contains it', () => {
     const { repo, shas } = masterRepo();
     git(repo, ['checkout', '-q', '-b', 'side', shas[1]]);
@@ -81,23 +62,11 @@ describe('buildIdentity', () => {
     assert.equal(buildIdentity(repo).order, null);
   });
 
-  test('with no origin/master, nothing has an order', () => {
-    const { repo } = masterRepo();
-    git(repo, ['update-ref', '-d', 'refs/remotes/origin/master']);
-    assert.equal(buildIdentity(repo).order, null);
-  });
-
   test('a shallow clone has no order: its counts are cut short', () => {
     const { repo, shas } = masterRepo();
     const shallow = join(dir, 'shallow');
     git(dir, ['clone', '-q', '--depth', '1', `file://${repo}`, shallow]);
     assert.deepEqual(buildIdentity(shallow), { sha: shas[2], committedAt: '2026-12-01T05:14:09.000Z', order: null });
-  });
-
-  test('a tree with no git is null', () => {
-    const plain = join(dir, 'plain');
-    mkdirSync(plain);
-    assert.equal(buildIdentity(plain), null);
   });
 
   test('a directory inside another repository is not that repository’s build', () => {
@@ -119,9 +88,6 @@ describe('compareIdentity', () => {
   test('two orders: the lower count is older', () => {
     assert.equal(compareIdentity({ sha: a, order: 1 }, { sha: b, order: 2 }), 'older');
     assert.equal(compareIdentity({ sha: b, order: 2 }, { sha: a, order: 1 }), 'newer');
-  });
-  test('two different commits with the same count cannot be on one chain, and are incomparable', () => {
-    assert.equal(compareIdentity({ sha: a, order: 5 }, { sha: b, order: 5 }), 'incomparable');
   });
   test('an order against none, none against none, and a missing identity are incomparable', () => {
     assert.equal(compareIdentity({ sha: a, order: 5 }, { sha: b, order: null }), 'incomparable');

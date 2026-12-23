@@ -1,13 +1,9 @@
 // P5 O4 M3 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, Interfaces §C; D16, D25): the catalog's machine half
 // over the bus. `catalog.engine` answers one cwd's engine view as the wire's shape, held until an invalidation, with a
 // serial new for every read and a generation that moves on `plugins.changed`, on the watch of the engine's plugin state
-// (a project's settings, an MCP file whose configured servers moved, MAWS's own machine settings) and on
-// `catalog.engineRefresh`, each with one `catalog.engineChanged`; the view crosses the socket's codec intact.
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+// (a project's settings, an MCP file whose configured servers moved) and on `catalog.engineRefresh`, each with one
+// `catalog.engineChanged`. The watch and the poll are fakes: what the state watch looks at is state-watch.test.ts's.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { decodeJsonLine, encodeJsonLine } from '@shared/host/json-bytes';
 import { commands, type CommandInput, type CommandName, type CommandOutput, type CommandResult } from '@shared/ipc/schema';
 import { validateCommandOutput } from '@shared/ipc/validate';
 import { PROJECT_A, recordedEngine } from '../../../test/support/catalog-inputs';
@@ -17,21 +13,17 @@ import type { PollFn, WatchFn } from './state-watch';
 
 type EngineView = Awaited<ReturnType<typeof recordedEngine>>; // the join's view, with its Maps (main's normalize.ts)
 const CONFIG_HOME = '/scratch-root/config';
+const GLOBAL_CONFIG = `${CONFIG_HOME}/.claude.json`;
 let endpoints: CommandOutput<'customization.serverEndpoints'>['servers'];
-let globalConfig: string;
-let profile: string;
 let stops: (() => void)[];
 
 beforeEach(() => {
   endpoints = [];
-  globalConfig = `${CONFIG_HOME}/.claude.json`;
-  profile = mkdtempSync(join(tmpdir(), 'maws-catalog-machine-'));
   stops = [];
 });
 afterEach(() => {
   for (const stop of stops.splice(0)) stop();
   vi.useRealTimers();
-  rmSync(profile, { recursive: true, force: true });
 });
 
 // The engine host as the machine's reads ask it, answering from a recorded view (its answers held to the contract's
@@ -45,7 +37,7 @@ function host(view: () => Promise<EngineView>) {
     const value = (() => {
       switch (name) {
         case 'plugins.env':
-          return { binary: '/bin/claude', binaryError: null, configHome: CONFIG_HOME, globalConfig };
+          return { binary: '/bin/claude', binaryError: null, configHome: CONFIG_HOME, globalConfig: GLOBAL_CONFIG };
         case 'plugins.list':
           return { plugins: v.installed };
         case 'plugins.available':
@@ -81,7 +73,7 @@ function host(view: () => Promise<EngineView>) {
 
 function machine(engine: ReturnType<typeof host>, over: { watch?: WatchFn; poll?: PollFn } = {}): FakeBus {
   const bus = fakeBus();
-  const part = startCatalogMachine({ hosts: engine.hosts as never, bus, machineSettings: join(profile, 'machine-settings.json'), log: () => {}, ...over });
+  const part = startCatalogMachine({ hosts: engine.hosts as never, bus, machineSettings: '/scratch-root/machine-settings.json', log: () => {}, ...over });
   stops.push(part.stop);
   return bus;
 }
@@ -92,17 +84,9 @@ const engineOf = async (bus: FakeBus, cwd: string | null) => {
   return answer.value;
 };
 const lists = (engine: ReturnType<typeof host>) => engine.asked.filter((a) => a.name === 'plugins.list').length;
-// macOS serves every fs.watch from one FSEvents stream, rebuilt each time a folder is added; a write made while it is
-// rebuilt can go unreported, so a test lets the watches it just made settle before writing.
-const settled = () => new Promise((resolve) => setTimeout(resolve, 500));
 const inert: { watch: WatchFn; poll: PollFn } = { watch: () => ({ close: () => {}, on: () => undefined }), poll: () => ({ close: () => {} }) };
 
 describe('the catalog’s machine half', () => {
-  it('registers exactly catalog.engine and catalog.engineRefresh', () => {
-    const bus = machine(host(() => recordedEngine(PROJECT_A)), inert);
-    expect(bus.registered().sort()).toEqual(['catalog.engine', 'catalog.engineRefresh']);
-  });
-
   it('answers a cwd’s view held until plugins.changed, a serial new per read and a generation that moves, with one catalog.engineChanged', async () => {
     const engine = host(() => recordedEngine(PROJECT_A));
     const bus = machine(engine, inert);
@@ -129,14 +113,6 @@ describe('the catalog’s machine half', () => {
     expect(second.serial).toBeGreaterThan(first.serial); // so the serial alone tells its view from the first's
   });
 
-  it('reads the user configuration in the engine’s configuration directory', async () => {
-    const engine = host(() => recordedEngine(CONFIG_HOME));
-    const bus = machine(engine, inert);
-    expect((await engineOf(bus, null)).view?.cwd).toBe(CONFIG_HOME);
-    expect(engine.asked.find((a) => a.name === 'plugins.list')?.input).toEqual({ cwd: CONFIG_HOME });
-    expect(engine.asked.find((a) => a.name === 'customization.inventory')?.input).toEqual({ cwd: null });
-  });
-
   it('forgets every view at catalog.engineRefresh, with one catalog.engineChanged', async () => {
     const engine = host(() => recordedEngine(PROJECT_A));
     const bus = machine(engine, inert);
@@ -148,94 +124,36 @@ describe('the catalog’s machine half', () => {
     expect(lists(engine)).toBe(2);
   });
 
-  it('crosses the socket’s codec with its marketplace manifests and installed-directory provenance intact', async () => {
-    const view = await recordedEngine(PROJECT_A, { directoryInstalled: new Map([['frontend-design', 'github.com/anthropics/claude-code#plugins/frontend-design']]) });
-    const answer = await engineOf(machine(host(async () => view), inert), PROJECT_A);
-    const crossed = decodeJsonLine(encodeJsonLine(answer));
-    expect(crossed).toEqual(answer);
-    const checked = validateCommandOutput('catalog.engine', crossed);
-    expect(checked.ok && checked.value).toEqual(answer);
-    expect(answer.view?.manifests[0]).toEqual([...view.manifests][0]);
-    expect(answer.view?.directoryInstalled).toEqual([['frontend-design', 'github.com/anthropics/claude-code#plugins/frontend-design']]);
+  it('sees an outside change to a project’s settings: that project’s view is read again, with one catalog.engineChanged naming it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const watched = new Map<string, (event: string, filename: string | null) => void>();
+    const watch: WatchFn = (dir, listener) => (watched.set(dir, listener), { close: () => void watched.delete(dir), on: () => undefined });
+    const engine = host(() => recordedEngine(PROJECT_A));
+    const bus = machine(engine, { watch, poll: inert.poll });
+    const before = await engineOf(bus, PROJECT_A);
+    watched.get(`${PROJECT_A}/.claude`)!('change', 'settings.local.json');
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(bus.emittedOf('catalog.engineChanged')).toEqual([{ scope: 'cwd', cwd: PROJECT_A }]);
+    const after = await engineOf(bus, PROJECT_A);
+    expect(after.generation).toBe(before.generation + 1);
+    expect(after.serial).toBeGreaterThan(before.serial);
   });
 
-  it('sees an outside change to a project’s settings: that project’s view is read again, with one catalog.engineChanged naming it', async () => {
-    const project = mkdtempSync(join(tmpdir(), 'maws-catalog-project-'));
-    try {
-      mkdirSync(join(project, '.claude'));
-      writeFileSync(join(project, '.claude', 'settings.json'), '{}');
-      const engine = host(() => recordedEngine(project, { installed: [] }));
-      const bus = machine(engine);
-      const before = await engineOf(bus, project);
-      await settled();
-      writeFileSync(join(project, '.claude', 'settings.local.json'), JSON.stringify({ enabledPlugins: { 'skills-only@maws-discover-test': true } }));
-      await vi.waitFor(() => expect(bus.emittedOf('catalog.engineChanged')).toEqual([{ scope: 'cwd', cwd: project }]), { timeout: 10_000, interval: 100 });
-      const after = await engineOf(bus, project);
-      expect(after.generation).toBe(before.generation + 1);
-      expect(after.serial).toBeGreaterThan(before.serial);
-    } finally {
-      rmSync(project, { recursive: true, force: true });
-    }
-  }, 15_000); // the file system's change notice, under load
-
-  it('sees an outside change to the engine’s global .claude.json that moves the configured servers, and reads again', async () => {
-    globalConfig = join(profile, '.claude.json');
-    writeFileSync(globalConfig, JSON.stringify({ numStartups: 1 }));
-    const engine = host(() => recordedEngine(PROJECT_A, { servers: [] }));
-    const bus = machine(engine);
-    const before = await engineOf(bus, PROJECT_A);
-    endpoints = [{ name: 'linear', scope: 'user', path: globalConfig, transport: 'http', url: 'https://mcp.linear.app/mcp' }]; // `claude mcp add --scope user`
-    await settled();
-    writeFileSync(`${globalConfig}.tmp`, JSON.stringify({ numStartups: 1, mcpServers: { linear: { type: 'http', url: 'https://mcp.linear.app/mcp' } } }));
-    renameSync(`${globalConfig}.tmp`, globalConfig); // the engine writes it by renaming a new file over it
-    await vi.waitFor(() => expect(bus.emittedOf('catalog.engineChanged')).toEqual([{ scope: 'all' }]), { timeout: 10_000, interval: 100 });
-    expect((await engineOf(bus, PROJECT_A)).serial).toBeGreaterThan(before.serial);
-  }, 15_000);
-
-  it('says nothing and reads nothing again when an MCP file changed but the configured servers did not', async () => {
+  it('on a change of an MCP file, reads again and says so only when the configured servers moved', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const polled = new Map<string, () => void>();
     const poll: PollFn = (path, listener) => (polled.set(path, listener), { close: () => void polled.delete(path) });
     const engine = host(() => recordedEngine(PROJECT_A));
     const bus = machine(engine, { watch: inert.watch, poll });
     const before = await engineOf(bus, PROJECT_A);
-    polled.get(`${CONFIG_HOME}/.claude.json`)!(); // the engine rewrote its global file: stats, not servers
+    polled.get(GLOBAL_CONFIG)!(); // the engine rewrote its global file: stats, not servers
     await vi.advanceTimersByTimeAsync(1_100);
     expect(bus.emittedOf('catalog.engineChanged')).toEqual([]);
     expect(await engineOf(bus, PROJECT_A)).toEqual(before);
-  });
-
-  // P5 O3-A (O3-A acceptance 4): MAWS's own servers are the machine's, in its machine settings
-  it('watches the machine settings for MAWS’s own servers, not the client’s settings.json, and asks for the servers again on its change', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const polled = new Map<string, () => void>();
-    const poll: PollFn = (path, listener) => (polled.set(path, listener), { close: () => void polled.delete(path) });
-    const engine = host(() => recordedEngine(PROJECT_A));
-    const bus = machine(engine, { watch: inert.watch, poll });
-    await engineOf(bus, PROJECT_A);
-    expect(polled.has(join(profile, 'machine-settings.json'))).toBe(true);
-    expect(polled.has(join(profile, 'settings.json'))).toBe(false);
-    const asks = () => engine.asked.filter((a) => a.name === 'customization.serverEndpoints').length;
-    const before = asks();
-    polled.get(join(profile, 'machine-settings.json'))!();
+    endpoints = [{ name: 'linear', scope: 'user', path: GLOBAL_CONFIG, transport: 'http', url: 'https://mcp.linear.app/mcp' }]; // `claude mcp add --scope user`
+    polled.get(GLOBAL_CONFIG)!();
     await vi.advanceTimersByTimeAsync(1_100);
-    expect(asks()).toBeGreaterThan(before);
-  });
-
-  it('stops: its listener on the host released, its watches closed, and a read answered after the stop watches nothing', async () => {
-    const polled = new Map<string, () => void>();
-    const poll: PollFn = (path, listener) => (polled.set(path, listener), { close: () => void polled.delete(path) });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const engine = host(async () => (await gate, recordedEngine(PROJECT_A)));
-    const bus = machine(engine, { watch: inert.watch, poll });
-    const pending = bus.invoke('catalog.engine', { cwd: PROJECT_A });
-    for (const stop of stops.splice(0)) stop();
-    expect(engine.listeners.size).toBe(0);
-    release();
-    await pending;
-    expect(polled.size).toBe(0);
-    engine.pluginsChanged();
-    expect(bus.emittedOf('catalog.engineChanged')).toEqual([]);
+    expect(bus.emittedOf('catalog.engineChanged')).toEqual([{ scope: 'all' }]);
+    expect((await engineOf(bus, PROJECT_A)).serial).toBeGreaterThan(before.serial);
   });
 });

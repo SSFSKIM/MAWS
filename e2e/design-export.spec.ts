@@ -1,34 +1,26 @@
 // A design's export in the product build (docs/doperpowers/plans/2026-10-16-p3-e1-design-workbench.md, M5, acceptance 5;
 // XE9 and the parent's Decision Logs 26 and 31; part of `pnpm e2e:design`). Every board carries a 40 px marker in each
 // corner, each corner its own colour, so a crop, a clamp or a misplaced page shows as a wrong colour at a corner.
-// - Through main's export service (`artifacts.export`, the Export menu's route): a PNG of a board at native size (its
-//   manifest size, though its section's own style says otherwise) and at twice it; the poster taller than 8,192 px
-//   refused `exportTooLarge` naming it, its size and the fitting scale, then exported at that scale whole; one PDF page
-//   per board at its own size (a hidden board included), the markers at native positions; the named boards at half size,
-//   in their order; a scale taking a page past 19,200 px refused with the scale that fits.
-// - The agent's route on the real tool server (E2's recorded artifact session replayed with its five `maws` calls made
-//   a design's create and four exports): the PNG, the refusal flattened into the tool's (`{reason, board, w, h,
-//   maxScale}`), the fitted PNG and the PDF; the design the session made is the library's row with the session as its
-//   last editor and its chip (M6).
-// - The editor's Export menu and sheet in a main tab: the selected board's PNG saved where the owner chooses; the poster
-//   offered at the stated scale in the sheet (its screenshot kept), exported whole; every board as a PDF; while a
-//   retained version is previewed its board exported as the version draws it, in the system pinned at it and with its
-//   own picture; the live design again after Back; nothing offered while two versions are compared; no console error.
+// - The editor's Export menu and sheet in a main tab: the selected board's PNG at its manifest size (though its section's
+//   own style says otherwise) saved where the owner chooses; the poster taller than 8,192 px offered at the stated scale
+//   in the sheet (its screenshot kept), exported whole; every board as a PDF, one page each at its own size (a hidden
+//   board included), the markers at native positions; while a retained version is previewed its board exported as the
+//   version draws it, in the system pinned at it and with its own picture; the live design again after Back; nothing
+//   offered while two versions are compared; no console error.
+// - Through main's export service (`artifacts.export`), what the menu does not offer and an agent asks: the named boards
+//   at half size, in their order.
+// The policy's refusals and the agent's route are src/artifacts/design/export.test.ts's, src/render/design/export.test.ts's
+// and src/engine-host/designs/export.test.ts's.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { asDocumentReplay } from './support/document-replay';
 import { launchMaws, type MawsLaunch } from './support/launch';
-import { allowNext, idle, mcpCalls, mcpResultOf, PASS3, recordedCwd, replay, resultText, scene, show } from './support/maws-tools';
-import { headerAction, ok, openFromLibrary, seamInstalled, seed, tabsOf, type Result } from './support/design';
+import { headerAction, ok, openFromLibrary, seamInstalled, seed, tabsOf } from './support/design';
 
 const POPPLER = '/opt/homebrew/bin';
-/** The largest scale (to four places) at which a board's longer side fits `side` px: the policy's own rule (src/artifacts/design/export.ts). */
-const fittingScale = (w: number, h: number, side: number) => Math.min(4, Math.floor((side / Math.max(w, h)) * 10_000) / 10_000);
-const ARTIFACTS = `${PASS3}/p1-maws-artifacts.jsonl`;
 
 let launch: MawsLaunch | null = null;
 let scratch: string | null = null;
@@ -45,7 +37,7 @@ interface Row {
 }
 const systems = async (page: Page): Promise<Row[]> => (await ok<{ artifacts: Row[] }>(page, 'artifacts.list', { filter: { kind: 'design_system' } })).artifacts;
 
-async function ready(env: Record<string, string> = {}): Promise<Page> {
+async function ready(env: Record<string, string>): Promise<Page> {
   launch = await launchMaws({ env });
   await launch.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1800, 1000));
   const { page } = launch;
@@ -78,7 +70,7 @@ const BOARDS = {
 };
 type BoardId = keyof typeof BOARDS;
 const ORDER: BoardId[] = ['phone', 'desktop', 'poster', 'note'];
-const FILES = (phoneExtra = ''): Record<string, string> => ({
+const FILES = (phoneExtra: string): Record<string, string> => ({
   'project/canvas.json': JSON.stringify({ v: 1, title: 'Export lab', boards: BOARDS, order: ORDER }),
   // the phone's section says 500 × 300: the manifest's 390 × 844 is its size
   'project/boards/phone.html': `<section id="phone" style="background:#ffffff; width:500px; height:300px">${markers('phone', 390, 844)}${phoneExtra}<p id="hello" style="position:absolute; left:60px; top:420px">Hello</p></section>`,
@@ -112,13 +104,6 @@ async function upload(page: Page, artifactId: string, name: string, colour: RGB)
     },
     [artifactId, name, [...png(20, 20, colour)]] as const,
   );
-}
-
-async function createDesign(page: Page, files = FILES()): Promise<string> {
-  const { artifact } = await ok<{ artifact: { id: string } }>(page, 'artifacts.create', { kind: 'design', title: 'Export lab' });
-  const seeded = await seed(page, artifact.id, files);
-  expect(seeded.held).toEqual([]);
-  return artifact.id;
 }
 
 // ---- reading what was exported
@@ -185,125 +170,7 @@ function expectPage(pdf: string, sizes: [number, number][], pageNo: number, boar
   expect(near(pixelAt(image, Math.round(image.w / 2), Math.round(MARK * scale * 1.5)), [255, 255, 255], 24), `${label}: white beside the markers`).toBe(true);
 }
 
-const exportAs = (page: Page, artifactId: string, format: string, extra: Record<string, unknown> = {}) => ok<{ path: string; revision: number }>(page, 'artifacts.export', { artifactId, format, ...extra });
-/** A command's answer as it is, a refusal's `issues` included. */
-type Answer<T> = Result<T> | { ok: false; error: { code: string; message: string; issues?: unknown } };
-const invoke = <T>(page: Page, name: string, input: unknown) => page.evaluate(([n, i]) => (window as unknown as { maws: { invoke(name: string, input: unknown): Promise<unknown> } }).maws.invoke(n as string, i), [name, input] as const) as Promise<Answer<T>>;
-
-test('through the export service: native and scaled PNGs whole, the over-cap poster refused then fitted, native and scaled PDF pages', async () => {
-  test.setTimeout(240_000);
-  const page = await ready();
-  const id = await createDesign(page);
-
-  await test.step('a PNG of a board at its manifest size, and at twice it, its corners whole', async () => {
-    await expectCorners(readFileSync((await exportAs(page, id, 'png', { board: 'phone' })).path), 390, 844, 'phone, native');
-    await expectCorners(readFileSync((await exportAs(page, id, 'png', { board: 'phone', scale: 2 })).path), 780, 1688, 'phone at 2');
-    await expectCorners(readFileSync((await exportAs(page, id, 'png')).path), 390, 844, 'the first board by default');
-  });
-
-  await test.step('the poster over the picture cap: refused naming it, its size and the scale that fits; exported whole at that scale', async () => {
-    const maxScale = fittingScale(1080, 9000, 8192);
-    expect(maxScale).toBe(0.9102);
-    const refused = await invoke(page, 'artifacts.export', { artifactId: id, format: 'png', board: 'poster' });
-    expect(refused.ok).toBe(false);
-    expect(!refused.ok && refused.error).toMatchObject({ code: 'invalid_input', issues: { reason: 'exportTooLarge', data: { board: 'poster', w: 1080, h: 9000, maxScale } } });
-    await expectCorners(readFileSync((await exportAs(page, id, 'png', { board: 'poster', scale: maxScale })).path), 983, 8192, 'poster at the fitting scale');
-  });
-
-  await test.step('a PDF: one page per board at its own size, the hidden board too, markers at native positions', async () => {
-    const pdf = (await exportAs(page, id, 'pdf')).path;
-    const sizes = pageSizes(pdf);
-    expect(sizes).toHaveLength(4);
-    ORDER.forEach((board, k) => expectPage(pdf, sizes, k + 1, BOARDS[board], 1, `page ${k + 1} (${board})`));
-  });
-
-  await test.step('the named boards at half size, in their order; a scale past the page limit refused with the one that fits', async () => {
-    const pdf = (await exportAs(page, id, 'pdf', { boards: ['poster', 'phone'], scale: 0.5 })).path;
-    const sizes = pageSizes(pdf);
-    expect(sizes).toHaveLength(2);
-    expectPage(pdf, sizes, 1, BOARDS.poster, 0.5, 'poster at half');
-    expectPage(pdf, sizes, 2, BOARDS.phone, 0.5, 'phone at half');
-    const refused = await invoke(page, 'artifacts.export', { artifactId: id, format: 'pdf', scale: 3 });
-    expect(!refused.ok && 'issues' in refused.error && refused.error.issues).toEqual({ reason: 'exportTooLarge', data: { board: 'poster', w: 1080, h: 9000, maxScale: fittingScale(1080, 9000, 19_200) } });
-  });
-
-  expect(launch!.consoleErrors()).toEqual([]);
-});
-
-// E2's recorded artifact session (as `e2e:tools` replays it) with its five `maws` calls made a design's create and four
-// exports; the host's tool server answers each against the real store and main's export service; the engine's recorded
-// results and the model's words are never asserted.
-test('the agent’s route: artifact_export on the real tool server exports a board, is refused over the cap with the scale, then exports at it, and prints every board', async () => {
-  test.setTimeout(240_000);
-  const repo = recordedCwd(ARTIFACTS);
-  const maxScale = fittingScale(1080, 9000, 8192);
-  const replayed = asDocumentReplay(
-    ARTIFACTS,
-    [
-      { name: 'artifact_create', input: { kind: 'design', title: 'Export lab', handle: 'lab', files: FILES() } },
-      { name: 'artifact_export', input: { artifact: 'lab', format: 'png', board: 'phone' } },
-      { name: 'artifact_export', input: { artifact: 'lab', format: 'png', board: 'poster' } },
-      { name: 'artifact_export', input: { artifact: 'lab', format: 'png', board: 'poster', scale: maxScale } },
-      { name: 'artifact_export', input: { artifact: 'lab', format: 'pdf' } },
-    ],
-    'design-export',
-  );
-  const existed = existsSync(repo);
-  mkdirSync(repo, { recursive: true });
-  try {
-    await scene({ titles: ['P3-E1: design export'], repo, label: 'p3e1-export' }, async (s) => {
-      const [sessionId] = s.ids;
-      launch = s.maws;
-      await show(s, sessionId!);
-      await replay(s, sessionId!, replayed);
-      for (let k = 0; k < 7; k++) await allowNext(s, sessionId!); // the recording's permission requests, as recorded
-      await idle(s, sessionId!);
-      const rows = s.journal(sessionId!);
-      const calls = mcpCalls(rows);
-      expect(calls.map((c) => c.name)).toEqual(['artifact_create', 'artifact_export', 'artifact_export', 'artifact_export', 'artifact_export']);
-      const answer = (k: number) => mcpResultOf(rows, calls[k]!.requestId)!;
-      const exported = (k: number) => {
-        const result = answer(k);
-        expect(result.isError, resultText(result)).toBeUndefined();
-        return JSON.parse(resultText(result)) as { status: string; format: string; path: string };
-      };
-      expect(answer(0).isError, resultText(answer(0))).toBeUndefined();
-      await expectCorners(readFileSync(exported(1).path), 390, 844, 'the agent’s phone');
-      const refused = answer(2);
-      expect(refused.isError).toBe(true);
-      const text = resultText(refused);
-      expect(text).toMatch(/^artifact_export: board poster is 1080×9000 px/);
-      expect(JSON.parse(text.slice(text.indexOf(' {"reason":') + 1))).toEqual({ reason: 'exportTooLarge', board: 'poster', w: 1080, h: 9000, maxScale });
-      await expectCorners(readFileSync(exported(3).path), 983, 8192, 'the agent’s poster at the fitting scale');
-      const pdf = exported(4).path;
-      const sizes = pageSizes(pdf);
-      expect(sizes).toHaveLength(4);
-      ORDER.forEach((board, k) => expectPage(pdf, sizes, k + 1, BOARDS[board], 1, `the agent’s page ${k + 1} (${board})`));
-
-      // M6 (acceptance 6): the design the session made is the library's row, kind and session named: its creator and
-      // last editor, and its session chip, in the product's own library. The replay's launch bound the session to a new
-      // engine transcript, which forgets the seeded transcript's first-prompt title (the index's rebinding rule) until
-      // that transcript's own summary names one (a replay writes none). The owner names it with a MAWS title through
-      // `session.update`, the override `session.rename` itself writes when no process of the session is ready (the
-      // replay's, here, would be asked through the engine's control instead), and the row and chip read the index's title
-      const designId = (JSON.parse(resultText(answer(0))) as { artifactId: string }).artifactId;
-      const SESSION_TITLE = 'Export lab session';
-      await ok(s.page, 'session.update', { appSessionId: sessionId, patch: { title: { text: SESSION_TITLE, source: 'user' } } });
-      const { row } = await ok<{ row: { kind: string; lastEditor: unknown; sessions: { appSessionId: string; title: string; roles: string[] }[] } | null }>(s.page, 'library.get', { artifactId: designId });
-      expect(row).toMatchObject({ kind: 'design', lastEditor: { kind: 'session', appSessionId: sessionId } });
-      expect(row!.sessions).toEqual([expect.objectContaining({ appSessionId: sessionId, title: SESSION_TITLE, roles: expect.arrayContaining(['created']) })]);
-      await s.page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click();
-      const libraryRow = s.page.locator('[data-library]').getByRole('article', { name: 'Export lab', exact: true });
-      await expect(libraryRow).toContainText('Design');
-      await expect(libraryRow.getByRole('button', { name: SESSION_TITLE, exact: true })).toBeVisible();
-    });
-  } finally {
-    launch = null; // the scene closed its own app
-    if (!existed) rmSync(repo, { recursive: true, force: true });
-  }
-});
-
-test('the editor’s Export menu and sheet: the selected board, the poster at the stated scale, every board, a previewed version as it draws, nothing in Compare', async () => {
+test('the editor’s Export menu and sheet: the selected board, the poster at the stated scale, every board, named boards at half size, a previewed version as it draws, nothing in Compare', async () => {
   test.setTimeout(300_000);
   scratch = mkdtempSync(join(tmpdir(), 'maws-e2e-design-export-'));
   const saved = join(scratch, 'saved');
@@ -391,6 +258,14 @@ test('the editor’s Export menu and sheet: the selected board, the poster at th
     const one = kept('one.pdf', await appears('Export lab.pdf'));
     expect(pageSizes(one)).toHaveLength(1);
     expectPage(one, pageSizes(one), 1, BOARDS.poster, 1, 'the menu’s selected poster');
+  });
+
+  await test.step('through the export service, the named boards at half size, in their order', async () => {
+    const pdf = (await ok<{ path: string }>(page, 'artifacts.export', { artifactId: id, format: 'pdf', boards: ['poster', 'phone'], scale: 0.5 })).path;
+    const sizes = pageSizes(pdf);
+    expect(sizes).toHaveLength(2);
+    expectPage(pdf, sizes, 1, BOARDS.poster, 0.5, 'poster at half');
+    expectPage(pdf, sizes, 2, BOARDS.phone, 0.5, 'phone at half');
   });
 
   // a version kept, then the picture changed and the system switched, and kept again

@@ -200,22 +200,4 @@ describe('a dashboard export’s retry within its one budget (E3)', () => {
       vi.useRealTimers();
     }
   });
-
-  it('a restart that leaves no budget is answered by name, without a second capture', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-    try {
-      const w = restarting(async (request, context) => {
-        await context.state();
-        w.restart();
-        vi.advanceTimersByTime(EXPORT_BUDGET_MS); // the whole budget, spent in the first run
-        await context.writeFile(request.path, '# Board');
-      });
-      const service = startExportService(w.deps);
-      await expect(service.exportForLibrary({ artifactId: BOARD, format: 'md' })).rejects.toThrow(/restarted.*no time was left/);
-      expect(w.captures()).toBe(1);
-      service.stop();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });

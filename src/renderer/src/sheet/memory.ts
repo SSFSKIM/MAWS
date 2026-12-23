@@ -304,7 +304,7 @@ function successorOf(receipt: Record<string, unknown>): string | undefined {
 }
 
 /** Each act that names a question the sheet still draws keeps that question's header, which a note names later. */
-export function withHeaders(memory: SheetMemory): SheetMemory {
+function withHeaders(memory: SheetMemory): SheetMemory {
   if (!memory.acts.some((act) => act.header === undefined && act.id !== null && memory.headers.has(act.id))) return memory;
   return { ...memory, acts: memory.acts.map((act) => (act.header === undefined && act.id !== null && memory.headers.has(act.id) ? { ...act, header: memory.headers.get(act.id)! } : act)) };
 }
@@ -318,7 +318,7 @@ export function withHeaders(memory: SheetMemory): SheetMemory {
  * `reconcile` would drop a draft put back. A line with a verdict, or one a Send in flight still holds, is not touched.
  * A `fell-back` receipt that names the session the conversation moved on to leaves it on each note (`successor`).
  */
-export function endPresses(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string): SheetMemory {
+function endPresses(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string): SheetMemory {
   const listed = new Set(model.open.map((question) => question.id));
   const held = new Set(memory.sending?.lines.map((line) => line.key) ?? []);
   let acts = memory.acts;
@@ -362,7 +362,7 @@ export function endPresses(memory: SheetMemory, model: SheetModel, presses: read
  *   door's refused answer, with no draft to give back.
  * `applied` and `retracted` make nothing: the copy and the card say them.
  */
-export function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now: number): SheetMemory {
+function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[], mac: string, now: number): SheetMemory {
   const held = new Set(memory.acts.map((act) => act.key));
   const listed = new Set(model.open.map((question) => question.id));
   const targets = targetsOf(model, presses);
@@ -392,7 +392,7 @@ export function foldVerdicts(memory: SheetMemory, model: SheetModel, presses: re
  *  line, or answered; the copy lists the line (queued, hidden, or with a verdict); or the act has its own verdict. A press
  *  shown only as a summary, with no lines, draws nothing of its question, which waits on. From then on the press stands
  *  over its card, or its verdict settles the act, and a press the hub later erases holds nothing back. */
-export function seenPresses(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[]): SheetMemory {
+function seenPresses(memory: SheetMemory, model: SheetModel, presses: readonly StorePress<SheetLine>[]): SheetMemory {
   const drawable = (act: SentAct) =>
     act.state !== 'sending' ||
     presses.some((entry) => entry.key === act.press && (entry.standing.state === 'answered' || (entry.lines?.some((line) => line.key === act.key) ?? false))) ||

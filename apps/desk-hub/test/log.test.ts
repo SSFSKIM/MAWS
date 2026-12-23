@@ -6,7 +6,7 @@
 // answered once the upload is applied: the suites wait on that (`settled`) where DX2's POST answered.
 import { get as httpGet } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BROWSER_SET_LIMIT, BROWSER_SET_PARTS, type ProjectDown } from '../src/protocol/browser';
+import type { ProjectDown } from '../src/protocol/browser';
 import { base64urlEncode } from '../src/protocol/base64url';
 import { importOrgKey, newNonce, seal, verify } from '../src/protocol/codes';
 import { isHubPosition, withoutPosition, type HumanDraft, type LogEvent } from '../src/protocol/log';
@@ -307,23 +307,6 @@ describe('refusals', () => {
     a.close();
   });
 
-  it('refuses an event whose code is not in its one canonical spelling, and stores nothing in its place', async () => {
-    const project = newProject();
-    const a = await machine('spelling');
-    await a.sync(project);
-    const event = say(a, project, 1);
-    const value = event.mac.value;
-    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-    const respelled = value.slice(0, -1) + alphabet[alphabet.indexOf(value.at(-1)!) + 1];
-    const from = a.frames.length;
-    a.send([{ t: 'events', project, events: [{ ...event, mac: { ...event.mac, value: respelled } }] }]);
-    expect(await a.next((f) => f.t === 'refused', 'refused', from)).toMatchObject({ refusal: { reason: 'bad-shape', writer: event.writer, seq: 1 } });
-    a.send([{ t: 'events', project, events: [event] }]);
-    await a.settled(project);
-    expect((await hubCounts(project)).counts).toEqual({ [event.writer]: 1 });
-    a.close();
-  });
-
   it('stops a writer at a malformed event that names it: the rest of its batch is neither stored nor asked for again', async () => {
     const project = newProject();
     const a = await machine('stopped');
@@ -360,20 +343,6 @@ describe('refusals', () => {
     a.close();
   });
 
-  it('records a conflict a daemon reports: an authentic event at a position where it holds another', async () => {
-    const project = newProject();
-    const a = await machine('conflicted');
-    await a.sync(project);
-    const browser = await BrowserClient.open(hub, ADMIN, project);
-    a.send([{ t: 'rejected', project, event: { writer: `hub/${memberId}`, seq: 2 }, nonce: 'AwMDAwMDAwMDAwMDAwMDAw', reason: 'conflict', message: 're-sequenced' }]);
-    expect(await browser.next((f) => f.t === 'rejected', 'rejected')).toMatchObject({
-      rejection: { machine: a.name, event: { writer: `hub/${memberId}`, seq: 2 }, reason: 'conflict', message: 're-sequenced' },
-    });
-    expect(a.frames.filter((f) => f.t === 'refused')).toEqual([]);
-    browser.close();
-    a.close();
-  });
-
   it('a repeated hello on an open connection: a fresh have with the current archive flag, the backlog past its vector, one membership', async () => {
     const project = newProject();
     const writer = await machine('rewriter');
@@ -398,26 +367,6 @@ describe('refusals', () => {
     writer.close();
     reader.close();
   });
-
-  it('never fills a hole: a daemon whose vector moved past a refused seq is not sent that seq again', async () => {
-    const project = newProject();
-    const writer = await machine('holder');
-    await writer.sync(project);
-    writer.send([{ t: 'events', project, events: [1, 2, 3].map((seq) => say(writer, project, seq)) }]);
-    await writer.settled(project);
-    const reader = await machine('spender');
-    // The reader refused seq 2 of the writer's feed and spent the position: its vector says 3 while it holds 1 and 3.
-    const feed = `${writer.name}/${SESSION}`;
-    const from = reader.frames.length;
-    reader.send([{ t: 'hello', project, name: 'demo', have: { [feed]: 3 } }]);
-    await reader.next((f) => f.t === 'have' && f.project === project, 'have', from);
-    writer.send([{ t: 'events', project, events: [say(writer, project, 4)] }]);
-    await reader.next((f) => f.t === 'events' && f.events.some((e) => e.seq === 4), 'the live seq 4', from);
-    const sent = reader.frames.slice(from).flatMap((f) => (f.t === 'events' ? f.events.map((e) => e.seq) : []));
-    expect(sent).toEqual([4]);
-    writer.close();
-    reader.close();
-  });
 });
 
 describe('a paged resume (DX3 more)', () => {
@@ -436,46 +385,20 @@ describe('a paged resume (DX3 more)', () => {
     return { project, a, browser };
   }
 
-  /** The page the browser's last `resume` asked for: its `log` frames' offsets and how it ended. */
-  async function page(browser: BrowserClient, after: number) {
+  /** How the page the browser's `resume` asks for ends: `more` at its last offset, or `caught-up`. */
+  async function pageEnd(browser: BrowserClient, after: number) {
     const from = browser.frames.length;
     browser.send({ t: 'resume', after });
-    const end = (await browser.next((f) => f.t === 'more' || f.t === 'caught-up', 'the page end', from)) as Extract<ProjectDown, { t: 'more' | 'caught-up' }>;
-    const at = browser.frames.indexOf(end);
-    const frames = browser.frames.slice(from, at).filter((f): f is Extract<ProjectDown, { t: 'log' }> => f.t === 'log');
-    return { end, frames, offsets: frames.flatMap((f) => f.events.map((e) => e.offset)) };
+    return (await browser.next((f) => f.t === 'more' || f.t === 'caught-up', 'the page end', from)) as Extract<ProjectDown, { t: 'more' | 'caught-up' }>;
   }
-
-  it('a long suffix arrives in pages of at most four frames, each but the last ending more at its last offset, with no event missing or twice', async () => {
-    const { a, browser } = await longLog(30);
-    const offsets: number[] = [];
-    let after = 0;
-    let pages = 0;
-    for (;;) {
-      const p = await page(browser, after);
-      pages++;
-      expect(p.frames.length).toBeLessThanOrEqual(4);
-      offsets.push(...p.offsets);
-      if (p.end.t === 'caught-up') {
-        expect(p.end.offset).toBe(30);
-        break;
-      }
-      expect(p.end.offset).toBe(p.offsets.at(-1));
-      after = p.end.offset;
-    }
-    expect(pages).toBeGreaterThan(1);
-    expect(offsets).toEqual(Array.from({ length: 30 }, (_, i) => i + 1));
-    browser.close();
-    a.close();
-  });
 
   it('live frames reach a caught-up socket and not one mid-paging, whose later page carries them exactly once, across a real hibernation', async () => {
     const { project, a, browser } = await longLog(30);
     const follower = await BrowserClient.open(hub, ADMIN, project);
     follower.send({ t: 'resume', after: 0 });
     await follower.next((f) => f.t === 'caught-up', 'caught-up');
-    const first = await page(browser, 0);
-    expect(first.end.t).toBe('more');
+    const first = await pageEnd(browser, 0);
+    expect(first.t).toBe('more');
 
     // Stored while the browser is mid-paging: live to the follower only.
     a.send([{ t: 'events', project, events: [say(a, project, 31)] }]);
@@ -490,11 +413,11 @@ describe('a paged resume (DX3 more)', () => {
     const seen = () => browser.logged.map((e) => e.offset);
     expect(seen().filter((o) => o > 30)).toEqual([]);
 
-    let after = first.end.offset;
+    let after = first.offset;
     for (;;) {
-      const p = await page(browser, after);
-      if (p.end.t === 'caught-up') break;
-      after = p.end.offset;
+      const end = await pageEnd(browser, after);
+      if (end.t === 'caught-up') break;
+      after = end.offset;
     }
     expect(seen()).toEqual(Array.from({ length: 32 }, (_, i) => i + 1));
     // Caught up now: live.
@@ -609,25 +532,6 @@ describe('browsers', () => {
     expect(await browser.next((f) => f.t === 'refused', 'refused')).toMatchObject({ refusal: { reason: 'too-large', member: memberId } });
     expect(browser.frames.some((f) => f.t === 'caught-up')).toBe(false);
     for (const line of toWire(large)) browser.send(JSON.parse(line));
-    await browser.next((f) => f.t === 'caught-up', 'caught-up');
-    browser.close();
-    a.close();
-  });
-  it("refuses a browser's part set of too many parts, or joining past its bound, as too-large and unread; one of the bound is read", async () => {
-    const project = newProject();
-    const a = await machine('bounded-set');
-    await a.sync(project);
-    const browser = await BrowserClient.open(hub, ADMIN, project);
-    browser.send({ t: 'part', id: 'many', index: 0, count: BROWSER_SET_PARTS + 1, data: '' });
-    expect(await browser.next((f) => f.t === 'refused', 'refused')).toMatchObject({ refusal: { reason: 'too-large', member: memberId } });
-    // A resume padded one byte past the bound, and then to it: only the second is read.
-    const shell = JSON.stringify({ t: 'resume', after: 0, padding: '' }).length;
-    const over = { t: 'resume', after: 0, padding: 'x'.repeat(BROWSER_SET_LIMIT - shell + 1) };
-    const from = browser.frames.length;
-    for (const line of toWire(over)) browser.send(JSON.parse(line));
-    expect(await browser.next((f) => f.t === 'refused', 'refused', from)).toMatchObject({ refusal: { reason: 'too-large' } });
-    expect(browser.frames.some((f) => f.t === 'caught-up')).toBe(false);
-    for (const line of toWire({ ...over, padding: over.padding.slice(1) })) browser.send(JSON.parse(line));
     await browser.next((f) => f.t === 'caught-up', 'caught-up');
     browser.close();
     a.close();

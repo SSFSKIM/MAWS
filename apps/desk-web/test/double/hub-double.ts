@@ -185,31 +185,8 @@ export class HubDouble {
     return this.store(project, event);
   }
 
-  /** Stores an event exactly as given, code and all (a forged or altered one), and sends it on. */
-  appendRaw(project: string, event: LogEvent): { offset: number; event: LogEvent } {
-    return this.store(project, event);
-  }
-
-  /** Sends a project's whole log again to every resumed socket, as a hub repeating a backlog would. */
-  sendLogAgain(project: string): void {
-    const state = this.project(project);
-    for (const socket of state.sockets) if (socket.resumed) this.sendRaw(socket.ws, { t: 'log', events: state.log });
-  }
-
-  /** The project's log as stored, offsets beside events. */
-  logOf(project: string): Array<{ offset: number; event: LogEvent }> {
-    return this.project(project).log;
-  }
-
   head(project: string): number {
     return this.project(project).log.at(-1)?.offset ?? 0;
-  }
-
-  /** Forgets a project's log, as a hub whose storage was wiped would: offsets start again from 1. */
-  wipe(project: string): void {
-    const state = this.project(project);
-    state.log = [];
-    state.seqs.clear();
   }
 
   // The session plane.
@@ -447,10 +424,6 @@ export class HubDouble {
     return this.project(project).sockets.size;
   }
 
-  gridConnected(): number {
-    return this.gridSockets.size;
-  }
-
   // Internals.
 
   private project(id: string): ProjectState {
@@ -474,14 +447,8 @@ export class HubDouble {
     for (const socket of this.project(project).sockets) this.sendRaw(socket.ws, frame);
   }
 
-  /** Text frames sent on registry sockets: a grid over the frame bound goes down in DX2 `part`s (composite fa7f8e8d). */
-  gridTexts = 0;
-
   private sendRaw(ws: WebSocket, frame: ProjectDown | GridDown): void {
-    for (const text of toWire(frame, this.options.frameLimit)) {
-      if (this.gridSockets.has(ws)) this.gridTexts++;
-      ws.send(text);
-    }
+    for (const text of toWire(frame, this.options.frameLimit)) ws.send(text);
   }
 
   private *allSockets(): Iterable<WebSocket> {

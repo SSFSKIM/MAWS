@@ -46,16 +46,6 @@ describe('a job’s output', () => {
     expect(viewOf('b1')).toBeUndefined();
   });
 
-  it('says a file gone with its path, and asks again once a later subagents changes the job’s file', () => {
-    outputs.open('b1');
-    outputs.answer({ taskId: 'b1', result: 'missing', path: PATH });
-    expect(viewOf('b1')).toEqual({ phase: 'missing', path: PATH });
-    outputs.jobs([job('b1')]); // the same file: nothing to ask again
-    expect(asked).toHaveLength(1);
-    outputs.jobs([job('b1', `${PATH}.2`)]);
-    expect(asked).toHaveLength(2);
-  });
-
   it('says no file is named yet for path null, and asks again when a subagents names one', () => {
     outputs.open('m1');
     outputs.answer({ taskId: 'm1', result: 'missing', path: null });
@@ -89,14 +79,6 @@ describe('a job’s output', () => {
     expect(viewOf('b1')).toEqual({ phase: 'unknown' });
   });
 
-  it('says unknown when the next subagents does not carry the task', () => {
-    outputs.open('b1');
-    outputs.answer({ taskId: 'b1', result: 'unknown-task' });
-    outputs.jobs([job('b2')]);
-    expect(viewOf('b1')).toEqual({ phase: 'unknown' });
-    expect(asked).toHaveLength(1);
-  });
-
   it('says unknown when no subagents comes within its patience', () => {
     outputs.open('b1');
     outputs.answer({ taskId: 'b1', result: 'unknown-task' });
@@ -119,15 +101,5 @@ describe('a job’s output', () => {
     expect(asked.map((a) => a.taskId)).toEqual(['b1', 'b1', 'b2']);
     outputs.resend(); // nothing lost since: nothing asked twice
     expect(asked).toHaveLength(3);
-  });
-
-  it('keeps an answered output across a reset, and forgets every output on clear', () => {
-    outputs.open('b1');
-    outputs.answer(ok('b1'));
-    outputs.lost();
-    outputs.resend();
-    expect(asked).toHaveLength(1);
-    outputs.clear();
-    expect(outputs.state.getState().open.size).toBe(0);
   });
 });

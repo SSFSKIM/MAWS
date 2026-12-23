@@ -196,13 +196,6 @@ export function fakeStackLayout(options: StackLayoutOptions) {
         el.scrollTop = top;
       });
     },
-    // A scroll the browser makes whose event is still queued: the offset moves now, its event comes at `fire()`, so a
-    // layout change can be applied in between.
-    scrollQueued(top: number): () => void {
-      const el = scroller()!;
-      tops.set(el, Math.max(0, Math.min(top, maxTop())));
-      return () => act(() => void el.dispatchEvent(new Event('scroll')));
-    },
     setWidth(next: number) {
       width = next;
     },
@@ -213,7 +206,6 @@ export function fakeStackLayout(options: StackLayoutOptions) {
       rowOf = next;
     },
     header: () => header * zoom,
-    headerOf: (path: string) => headerOf(sections().find((section) => (section as HTMLElement).dataset.reviewFile === path)!), // as drawn now
     clamped: () => clamps, // the clamps the browser reported
     // The diff row the person reads at the top: the first under the sticky header (a hunk's header row reads as the
     // hunk's first row, under it).

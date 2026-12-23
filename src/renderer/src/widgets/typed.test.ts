@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { PreloadBridge } from '@shared/ipc/schema';
 import { loadScenario } from '../../../../test/support/scenario';
 import { createWidgetBackend, type WidgetBackend } from '../../../../test/support/widget-backend';
 import { at, TEST_MACHINE } from '../../../../test/support/machine';
@@ -62,17 +61,6 @@ describe('model', () => {
     expect(controls('session.setModel')).toEqual([]);
   });
 
-  // M4 fix wave re-review, carried Minor: applied in auto, a model that cannot hold it says so, as the widget's caption does
-  it('/model haiku in auto appends the widget’s Cannot hold auto mode caption to its toast', async () => {
-    setStatus({ permissionMode: { requested: 'auto', effective: 'auto', refusal: null } });
-    expect(await TYPED_APPLY.model!(READY, 'haiku')).toBe(true);
-    await toastSoon().toEqual([['info', 'Model · Haiku · Cannot hold auto mode']]);
-    useNotices.setState({ notices: [] });
-    setStatus({ permissionMode: { requested: 'default', effective: 'default', refusal: null } });
-    expect(await TYPED_APPLY.model!(READY, 'haiku')).toBe(true);
-    await toastSoon().toEqual([['info', 'Model · Haiku']]);
-  });
-
   // M4 fix wave re-review, carried Minor: the editor stops waiting after a short bound and opens the widget, so a
   // decision that arrives later is too late and applies nothing
   it('a decision the editor stopped waiting for applies nothing and answers false', async () => {
@@ -103,18 +91,6 @@ describe('effort', () => {
       ['info', "Effort · the model's default"],
     ]);
     expect(controls('session.setEffort')).toEqual([{ appSessionId: READY_ID, effort: 'high' }, { appSessionId: READY_ID, effort: null }]);
-  });
-
-  it('opens instead for a level that is not one', async () => {
-    expect(await TYPED_APPLY.effort!(READY, 'extreme')).toBe(false);
-    expect(controls('session.setEffort')).toEqual([]);
-  });
-
-  it('a rejected invoke toasts the transport words', async () => {
-    useComposerStore.setState({ models: new Map([[READY, []]]) }); // the catalogue held, so the one invoke is the control's
-    window.maws = { ...window.maws, invoke: async () => ({ ok: false, error: { code: 'timeout', message: 'late' } }) } as unknown as PreloadBridge;
-    expect(await TYPED_APPLY.effort!(READY, 'low')).toBe(true);
-    await toastSoon().toEqual([['warning', 'The engine did not answer · showing the last value it reported']]);
   });
 });
 

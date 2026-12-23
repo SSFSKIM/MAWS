@@ -37,7 +37,7 @@ export interface ReloadDeps {
   sleep(ms: number): Promise<void>;
 }
 
-export function expectationOf(action: PluginsAction): 'present' | 'absent' | 'version' | null {
+function expectationOf(action: PluginsAction): 'present' | 'absent' | 'version' | null {
   if (action === 'install' || action === 'enable') return 'present';
   if (action === 'uninstall' || action === 'disable') return 'absent';
   if (action === 'update') return 'version';

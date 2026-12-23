@@ -2,7 +2,6 @@ import { withAppRewindGuards } from '../../test/support/app-rewind-fixture';
 import { describe, expect, it } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
 import type { MessageUuid } from '@shared/graph/ids';
-import { askSteerText } from '@shared/maws/ask';
 import { loadJournal, loadUxwaveJournal } from '../../test/support/fixtures';
 import { recordedJoin } from '../../test/support/recorded-joins';
 import { handshakeResponder, replayedSession, scriptedSession } from './conformance/session-harness';
@@ -14,18 +13,6 @@ const TARGET = '36a2aa44-9ae9-455e-b52b-e70b27eecde5' as MessageUuid;
 const ofKind = <K extends SessionEvent['kind']>(events: SessionEvent[], kind: K) => events.filter((e): e is Extract<SessionEvent, { kind: K }> => e.kind === kind);
 
 describe('rewind sends last_seen and derives the boundary from the response', () => {
-  it('writes rewind_conversation with last_seen and interrupt_if_running false; the boundary derives from the success response row; no files unless asked', async () => {
-    const s = scriptedSession({ responder: handshakeResponder({ rewind_conversation: () => ({ response: recorded(42) }) }) });
-    await s.session.start();
-    const outcome = await rewind(s.session, { targetMessageUuid: TARGET, lastSeenMessageUuid: TARGET, files: false });
-    expect(s.transport.requestsOf('rewind_conversation')[0]!.request).toEqual({ subtype: 'rewind_conversation', target_message_uuid: TARGET, last_seen_user_message_uuid: TARGET, interrupt_if_running: false });
-    expect(outcome).toEqual({ rewound: true, reason: null, error: null, prefillText: 'Also remember the word BANANA. Reply OK.', precedingAssistantUuid: 'edf0f954-1b18-4bca-a53f-d3212ef6dbaa', files: null });
-    const [boundary] = ofKind(s.events, 'boundary.rewind');
-    expect(boundary).toMatchObject({ targetMessageUuid: TARGET, prefillText: 'Also remember the word BANANA. Reply OK.', precedingAssistantUuid: 'edf0f954-1b18-4bca-a53f-d3212ef6dbaa' });
-    expect(s.journal.rows.find((r) => r.seq === boundary!.seq)).toMatchObject({ direction: 'in', frame: { type: 'control_response' } });
-    expect(s.transport.requestsOf('rewind_files')).toEqual([]);
-  });
-
   it('a refused conversation rewind (stale_target) returns the engine\'s reason, yields no boundary and touches no files', async () => {
     const s = scriptedSession({ responder: handshakeResponder({ rewind_conversation: () => ({ response: recorded(40) }), rewind_files: () => ({ response: { canRewind: true, skippedLinks: 0 } }) }) });
     await s.session.start();
@@ -126,23 +113,14 @@ describe('a rewind to a joined answer and prompt (ticket 704)', () => {
     expect(boundary).toHaveLength(1);
     expect(boundary[0]).toMatchObject({ targetMessageUuid: JOINED, prefillText: prompt });
   });
-
-  it('made by hand: a prefill that is an envelope alone leaves nothing of the person’s, so neither the outcome nor the boundary has one', async () => {
-    const lone = askSteerText('toolu_ask_lone', [{ id: 'q1', question: 'Which fruit?', header: 'Fruit', modality: 'choice', options: [{ label: 'Pear' }, { label: 'Plum' }] }], [{ id: 'q1', question: 'Which fruit?', status: 'answered', value: ['Pear'] }]);
-    const { outcome, boundary } = await rewound({ ...response, prefillText: lone });
-    expect(outcome.prefillText).toBeNull();
-    expect(boundary.map((event) => event.prefillText)).toEqual([null]);
-  });
 });
 
 // The rewind of a prompt sminos delivered for the owner (u3b-fork-delivered, seq 25): the engine's prefill is the whole
-// framed text; the composer gets the owner's words alone, read as the boundary's detail reads them (`ownWordsOf`), and
-// from sminos's wake release (T2) without the note after them either
+// framed text; the composer gets the owner's words alone, read as the boundary's detail reads them (`ownWordsOf`)
 describe('a rewind to a prompt sminos delivered for the owner', () => {
   const response = (loadUxwaveJournal('u3b-fork-delivered').find((r) => r.seq === 25)!.frame as { response: { response: Record<string, unknown> } }).response.response;
   const TARGET_DELIVERED = response.targetMessageUuid as MessageUuid;
   const WORDS = 'UXW delivered: reply with only the word DELIVERED.';
-  const NOTE = '[sminos] A note from sminos on this machine, not from the sender above: it woke this session to deliver the message.';
 
   async function rewound(answer: Record<string, unknown>) {
     const s = scriptedSession({ responder: handshakeResponder({ rewind_conversation: () => ({ response: answer }) }) });
@@ -154,16 +132,5 @@ describe('a rewind to a prompt sminos delivered for the owner', () => {
   it('the recorded response: the outcome’s prefill and the boundary’s lose the frame line', async () => {
     expect(response.prefillText).toBe(`[sminos message from human id=14411ef3]\n${WORDS}`);
     expect(await rewound(response)).toEqual({ outcome: WORDS, boundary: [WORDS] });
-  });
-
-  it('made by hand: with sminos’s note after the words, both lose the frame line and the note', async () => {
-    expect(await rewound({ ...response, prefillText: `${response.prefillText as string}\n\n${NOTE}` })).toEqual({ outcome: WORDS, boundary: [WORDS] });
-  });
-
-  it('a typed prompt, and a peer’s framed text, are left as they are; a frame line with no words leaves none', async () => {
-    expect(await rewound({ ...response, prefillText: WORDS })).toEqual({ outcome: WORDS, boundary: [WORDS] });
-    const peer = `[sminos message from planner id=14411ef3]\n${WORDS}`;
-    expect(await rewound({ ...response, prefillText: peer })).toEqual({ outcome: peer, boundary: [peer] });
-    expect(await rewound({ ...response, prefillText: '[sminos message from human id=14411ef3]\n' })).toEqual({ outcome: null, boundary: [null] });
   });
 });

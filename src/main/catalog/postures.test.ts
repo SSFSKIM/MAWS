@@ -50,24 +50,6 @@ describe('connector postures', () => {
     expect(JSON.stringify(posture)).not.toMatch(/SECRET|linear\.app/);
   });
 
-  it('two project files configuring one name: each answer names its own file, with its own posture and fingerprint', () => {
-    const print = configurationFingerprint(Buffer.alloc(32, 7));
-    const [outer, inner] = posturesOf([at('linear', 'project', 'https://open.example/mcp', '/p/.mcp.json'), at('linear', 'project', 'https://mcp.linear.app/mcp', '/p/app/.mcp.json')], listed(LINEAR, OPEN), print);
-    expect(outer).toMatchObject({ path: '/p/.mcp.json', authPosture: 'no_auth' });
-    expect(inner).toMatchObject({ path: '/p/app/.mcp.json', authPosture: 'auth_required' });
-    expect(outer!.fingerprint).not.toBe(inner!.fingerprint);
-  });
-
-  // UX wave U11a M8 (§A): the engine host's revision of each configuration, handed to the row beside its posture; main's
-  // own fingerprint is not changed by it, and an engine host of an earlier build answers none
-  it('hands each endpoint’s revision to the row beside its posture, null where the engine host answered none', () => {
-    const print = configurationFingerprint(Buffer.alloc(32, 7));
-    const [stamped, older, none] = posturesOf([{ ...at('fx-own', 'app', 'https://own.example.test/mcp', '/maws/machine-settings.json'), revision: 'rev-1' }, at('linear', 'user', 'https://mcp.linear.app/mcp'), { ...at('process', 'user', null), revision: null }], listed(LINEAR), print);
-    expect(stamped).toMatchObject({ name: 'fx-own', scope: 'app', revision: 'rev-1', fingerprint: print({ transport: 'http', url: 'https://own.example.test/mcp' }) });
-    expect(older!.revision).toBeNull();
-    expect(none!.revision).toBeNull();
-  });
-
   // UX wave U11c M1 (docs/doperpowers/plans/2026-11-14-ux-wave-U11c-customize.md, §C): the row's directory icon, by the
   // same match, and only where one record is matched
   it('hands each endpoint the icon of the one record it matches; none for two records, none for none', () => {

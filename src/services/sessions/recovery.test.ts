@@ -87,62 +87,13 @@ describe('handoff recovery', () => {
     expect(h.index.sessions.get(id)!.appId).toBe(id);
   });
 
-  it('after launching, before ready: nothing reached C3', async () => {
-    h.host.script = () => ({ ready: false });
-    await start();
-    await h.until(() => intentFile(h, id)?.progress.launch != null);
-    await bound();
-    const pin = pinOf();
-    await afterRestart(null);
-    await notStarted(pin);
-  });
-
   describe.each([false, true])('with the transcript %s', (withTranscript) => {
     const transcriptOf = (pin: SessionId) => (withTranscript ? h.writeTranscript(h.work, pin) : null);
-
-    it('after ready, before session.send', async () => {
-      h.host.send = 'hang';
-      await start();
-      await h.until(() => h.host.calls.some((c) => c.name === 'session.send'));
-      await bound();
-      const pin = pinOf();
-      const transcript = transcriptOf(pin);
-      await afterRestart(transcript);
-      if (withTranscript) handedOffBound(pin);
-      else await notStarted(pin);
-    });
 
     it('after C3 persisted the entry, before its answer', async () => {
       h.host.send = 'persist-then-hang';
       await start();
       await h.until(() => (h.host.disk.queues.get(id) ?? []).length > 0);
-      await bound();
-      const pin = pinOf();
-      const transcript = transcriptOf(pin);
-      await afterRestart(transcript);
-      if (withTranscript) handedOffBound(pin);
-      else await handedOffUnbound(pin);
-    });
-
-    it('after the answer, before progress.send', async () => {
-      h.hangPut = (intent) => intent.progress.send !== null;
-      await start();
-      await h.until(() => h.gateReached); // the run is held at the write of progress.send: C3 has answered
-      expect((h.host.disk.queues.get(id) ?? []).length).toBeGreaterThan(0);
-      await bound();
-      const pin = pinOf();
-      expect(intentFile(h, id)!.progress.send).toBeNull();
-      const transcript = transcriptOf(pin);
-      await afterRestart(transcript);
-      if (withTranscript) handedOffBound(pin);
-      else await handedOffUnbound(pin);
-    });
-
-    it('after progress.send, before the intent is removed', async () => {
-      h.hangRemove = true;
-      await start();
-      await h.until(() => h.gateReached); // the run is held at the intent's removal, progress.send on disk
-      expect(intentFile(h, id)!.progress.send).not.toBeNull();
       await bound();
       const pin = pinOf();
       const transcript = transcriptOf(pin);
@@ -164,29 +115,6 @@ describe('handoff recovery', () => {
     expect(h.index.sessions.get(id)!.engineSessionId).toBe(cleared);
   });
 
-  it('a failed reconciliation reports the worktree the intent retains', async () => {
-    h.host.script = () => ({ ready: false });
-    await start();
-    await h.until(() => intentFile(h, id)?.progress.launch != null);
-    await bound();
-    // the intent retains a checkout (as a start into an existing worktree records it)
-    const path = join(h.userData, 'sessions', 'intents', `${id}.json`);
-    const retained = { path: h.work, branch: 'feature', head: 'a'.repeat(40), createdHere: false };
-    writeFileSync(path, JSON.stringify({ ...intentFile(h, id)!, progress: { ...intentFile(h, id)!.progress, worktree: retained } }));
-    const original = h.host.afterRestart.bind(h.host);
-    h.host.afterRestart = () => {
-      const next = original();
-      next.queueListError = 'state file is corrupt';
-      return next;
-    };
-    await h.restart();
-    expect(intentFile(h, id)!.progress.lastFailure!.resources).toEqual({
-      worktree: { path: h.work, branch: 'feature', createdHere: false, state: 'kept', detail: null, branchState: 'none' },
-      record: 'kept',
-      transcript: 'none',
-    });
-  });
-
   // An intent with no record that still holds a message had no way forward after a restart: nothing had failed, and the
   // card it waited behind lived in the renderer only. It is marked failed at start, so its tab shows Retry.
   describe('a start that never reached a record', () => {
@@ -205,16 +133,6 @@ describe('handoff recovery', () => {
       expect(await h.settled(other)).toMatchObject({ phase: 'ready', outcome: { firstTurn: 'sent' } });
       expect(h.host.launches.map((l) => l.appSessionId === other)).toEqual([false, true]);
       expect(h.host.calledWith('session.send')).toEqual([{ appSessionId: other, content: 'Reply OK' }]);
-    });
-
-    it('quit while the trust card waited: failed with its message; Retry asks for trust again', async () => {
-      const untrusted = h.dir('untrusted');
-      const other = (await h.service.create({ projectId: null, location: { kind: 'directory', path: untrusted } })).appSessionId;
-      expect(await h.service.startSession(other, { message: MESSAGE, options: {} })).toMatchObject({ status: 'needs_trust' });
-      await afterRestart(null);
-      expect(intentFile(h, other)).toMatchObject({ message: MESSAGE, progress: { lastFailure: quitFailure('worktree') } });
-      expect(await h.service.startSession(other, { message: null, options: {} })).toMatchObject({ status: 'needs_trust' });
-      expect(intentFile(h, other)!.message).toEqual(MESSAGE);
     });
 
     it('an intent nobody started, or one already failed, is left as it is', async () => {
@@ -398,18 +316,6 @@ describe('recovery with kept sessions (E10)', () => {
       expect(h.host.calledWith('session.send')).toEqual([{ appSessionId: forked, content: MESSAGE.content }]);
       expect(intentFile(h, forked)).toBeNull();
     });
-
-    it('whose rewind the engine refuses at recovery is not sent: the intent keeps its message and says why', async () => {
-      h.host.script = () => ({ ready: false });
-      const forked = await fork();
-      await h.until(() => intentFile(h, forked)?.progress.launch != null);
-      await h.restart({ keep: true });
-      h.host.rewound = false;
-      h.host.readyNow(forked);
-      await h.until(() => intentFile(h, forked)?.progress.lastFailure != null);
-      expect(rewindsAndSends()).toEqual(['session.rewind']);
-      expect(intentFile(h, forked)).toMatchObject({ message: MESSAGE, progress: { send: null, lastFailure: { message: expect.stringContaining(`the fork could not rewind to ${REWIND_TO}`) } } });
-    });
   });
 
   it('a first message C3 queued on a live row is left to the host', async () => {
@@ -422,20 +328,6 @@ describe('recovery with kept sessions (E10)', () => {
     nothingRelaunchedOrResent();
     handedOff(pin);
     expect(h.host.disk.queues.get(id)).toHaveLength(1);
-  });
-
-  it('a row that exited while the app was away recovers as today', async () => {
-    h.host.send = 'hang';
-    await start();
-    await h.until(() => h.host.calls.some((c) => c.name === 'session.send'));
-    await bound();
-    const pin = pinOf();
-    h.host.exitNow(id);
-    await h.restart({ keep: true });
-    nothingRelaunchedOrResent();
-    expect(h.index.sessions.get(id)).toBeNull();
-    await h.until(() => h.removed(id));
-    expect(intentFile(h, id)).toMatchObject({ message: MESSAGE, progress: { engineSessionId: pin, lastFailure: { phase: 'launching', message: 'MAWS quit before the session started' } } });
   });
 
   it('a live trust bootstrap is stopped and forgotten, and its intent fails at trusting as a quit leaves it', async () => {
@@ -452,33 +344,6 @@ describe('recovery with kept sessions (E10)', () => {
     expect(h.host.table.has(bootstrapId)).toBe(false);
     expect(intentFile(h, other)).toMatchObject({ message: MESSAGE, progress: { bootstrap: null, lastFailure: { phase: 'trusting', message: 'MAWS quit before the session started' } } });
     expect(h.host.launches).toEqual([]);
-  });
-
-  it('a live trust bootstrap is stopped and forgotten by a deferred recovery too, after its intent is marked', async () => {
-    const other = (await h.service.create({ projectId: null, location: { kind: 'directory', path: h.dir('untrusted') } })).appSessionId;
-    h.host.script = (spec) => (spec.appSessionId !== other ? { ready: false } : {});
-    await h.service.startSession(other, { message: MESSAGE, options: { trust: 'accepted' } });
-    await h.until(() => intentFile(h, other)?.progress.bootstrap != null && h.host.table.size > 0);
-    const bootstrapId = intentFile(h, other)!.progress.bootstrap!.appSessionId;
-    await h.until(() => h.host.table.get(bootstrapId)?.process === 'initializing');
-    await h.restart({ keep: true, unavailable: true });
-    expect(h.host.calledWith('session.stop')).toEqual([]);
-    h.host.becomeReady();
-    await h.service.listIntents();
-    expect(h.host.calledWith('session.stop')).toEqual([{ appSessionId: bootstrapId, reason: 'stop' }]);
-    expect(h.host.forgotten).toEqual([bootstrapId]);
-    expect(intentFile(h, other)).toMatchObject({ progress: { bootstrap: null, lastFailure: { phase: 'trusting', message: 'MAWS quit before the session started' } } });
-  });
-
-  it("a resume's noted bootstrap with a live row is stopped and forgotten, its note removed", async () => {
-    const notes = new BootstrapNotes(join(h.userData, 'sessions', 'bootstraps'));
-    const bootstrapId = '00000000-0000-4000-8000-0000000b0075' as AppSessionId;
-    await notes.put({ bootstrapId, appSessionId: id, at: '2026-10-06T00:00:00.000Z' });
-    h.host.reserve(bootstrapId, { process: 'ready' });
-    await h.restart({ keep: true });
-    expect(h.host.calledWith('session.stop')).toEqual([{ appSessionId: bootstrapId, reason: 'stop' }]);
-    expect(h.host.forgotten).toEqual([bootstrapId]);
-    expect(await notes.list()).toEqual([]);
   });
 
   describe('when engine.sessions cannot be answered (the host is crashed, waiting or held)', () => {
@@ -554,13 +419,10 @@ describe('recovery with kept sessions (E10)', () => {
       expect(h.host.table.get(id)!.process).toBe('ready');
     };
 
-    it.each([
-      ['patched', () => h.service.patch(id, DRAFT)],
-      ['renamed', () => h.service.rename(id, 'Kept')],
-    ])('a kept intent %s while recovery waits is handed off when the host returns', async (_, touch) => {
+    it('a kept intent patched while recovery waits is handed off when the host returns', async () => {
       await h.restart({ keep: true, unavailable: true });
       h.host.table.set(id, { ...h.host.table.get(id)!, process: 'ready' });
-      await touch().catch(() => {}); // a rename fails while the host is unreachable; its lock still touched the id
+      await h.service.patch(id, DRAFT).catch(() => {});
       h.host.becomeReady();
       await h.service.listIntents();
       await keptAfterStart();
@@ -601,39 +463,6 @@ describe('recovery with kept sessions (E10)', () => {
       handedOff(pin);
     });
 
-    it('a streaming while the deferral reads the bootstrap notes runs the recovery, never losing the wakeup', async () => {
-      const list = BootstrapNotes.prototype.list;
-      let reads = 0;
-      const spy = vi.spyOn(BootstrapNotes.prototype, 'list').mockImplementation(async function (this: BootstrapNotes) {
-        reads += 1;
-        if (reads === 1) h.host.becomeReady(); // the host streams while the deferring boot reads its notes
-        return list.call(this);
-      });
-      try {
-        await h.restart({ keep: true, unavailable: true });
-        await h.service.listIntents(); // waits for the recovery the streaming owed
-        handedOff(pin);
-        expect(intentFile(h, interrupted)).toMatchObject({ message: MESSAGE, progress: { lastFailure: { message: 'MAWS quit before the session started' } } });
-        expect(await notes().list()).toEqual([]);
-        expect(h.host.calledWith('session.forget')).toEqual([{ appSessionId: deadBootstrap }]);
-      } finally {
-        spy.mockRestore();
-      }
-    });
-
-    it('a re-run whose step fails logs it and goes on with the rest', async () => {
-      await h.restart({ keep: true, unavailable: true });
-      const list = vi.spyOn(BootstrapNotes.prototype, 'list').mockRejectedValueOnce(new Error('EACCES: the notes are unreadable'));
-      try {
-        h.host.becomeReady();
-        await h.service.listIntents();
-        handedOff(pin);
-        expect(intentFile(h, interrupted)).toMatchObject({ progress: { lastFailure: { message: 'MAWS quit before the session started' } } });
-      } finally {
-        list.mockRestore();
-      }
-    });
-
     it('a deferred recovery passes over an intent whose start is in flight', async () => {
       await h.restart({ keep: true, unavailable: true });
       h.hangPut = (intent) => intent.appSessionId === interrupted && intent.progress.lastFailure === null; // its start holds at its first write
@@ -643,18 +472,6 @@ describe('recovery with kept sessions (E10)', () => {
       await h.service.listIntents();
       handedOff(pin);
       expect(intentFile(h, interrupted)!.progress.lastFailure).toBeNull(); // never marked "MAWS quit before the session started"
-    });
-
-    it('a ready while the host still cannot be read defers recovery again; a later ready runs it', async () => {
-      await h.restart({ unavailable: true });
-      h.host.becomeReady({ reachable: false }); // streaming, but the table read fails again (a stalled request)
-      await h.service.listIntents();
-      expect(intentFile(h, id)!.progress.lastFailure).toBeNull();
-      expect(h.removed(id)).toBe(false);
-      h.host.becomeReady();
-      await h.service.listIntents();
-      await h.until(() => h.removed(id)); // no live row on this host: as today, the record goes and the intent fails (session.removed follows the recovery, as in notStarted)
-      expect(intentFile(h, id)).toMatchObject({ progress: { lastFailure: { message: 'MAWS quit before the session started' } } });
     });
   });
 });

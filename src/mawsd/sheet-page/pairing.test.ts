@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writ
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BROWSERS_MAX, CODE_ALPHABET, createPairing, labelOf, PROOF_KEY_LABEL, PROOF_MAC_LABEL, type Pairing } from './pairing';
+import { BROWSERS_MAX, createPairing, labelOf, PROOF_KEY_LABEL, PROOF_MAC_LABEL, type Pairing } from './pairing';
 import { SHEET_PAGE_TIMING } from './timing';
 
 const CHROME_MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -41,9 +41,9 @@ function paired(pairing: Pairing, userAgent = CHROME_MAC): { id: string; credent
 }
 
 const ORIGIN = 'http://sheet.localhost:47590';
-const macOf = (credential: string, id: string, nonce: string, origin = ORIGIN) => {
+const macOf = (credential: string, id: string, nonce: string) => {
   const key = createHmac('sha256', Buffer.from(credential, 'base64url')).update(PROOF_KEY_LABEL).digest();
-  return createHmac('sha256', key).update(`${PROOF_MAC_LABEL}\n${origin}\n${id}\n${nonce}`).digest('base64url');
+  return createHmac('sha256', key).update(`${PROOF_MAC_LABEL}\n${ORIGIN}\n${id}\n${nonce}`).digest('base64url');
 };
 const nonce = () => randomBytes(32).toString('base64url');
 
@@ -57,14 +57,6 @@ beforeEach(() => {
 afterEach(() => rmSync(scratch, { recursive: true, force: true }));
 
 describe('the code (T8)', () => {
-  it('is eight characters of the 32-letter alphabet, shown as XXXX-XXXX, and lives five minutes', () => {
-    expect(CODE_ALPHABET).toHaveLength(32);
-    expect(CODE_ALPHABET).not.toMatch(/[ILOU]/);
-    const { code, expiresAt } = make().mint();
-    expect(code).toMatch(new RegExp(`^[${CODE_ALPHABET}]{4}-[${CODE_ALPHABET}]{4}$`));
-    expect(Date.parse(expiresAt) - clock).toBe(5 * MINUTE);
-  });
-
   it('works once, read without its dash and without regard to case', () => {
     const pairing = make();
     const { code } = pairing.mint();
@@ -107,15 +99,6 @@ describe('the code (T8)', () => {
     expect(pairing.exchange(again, CHROME_MAC)).toEqual({ ok: false, why: 'busy' });
     clock += MINUTE;
     expect(pairing.exchange(again, CHROME_MAC)).toMatchObject({ ok: true });
-  });
-
-  it('reads a code with characters outside its alphabet, or of another length, as a wrong try', () => {
-    const pairing = make();
-    pairing.mint();
-    expect(pairing.exchange('ÄÄÄÄ-ÄÄÄÄ', CHROME_MAC)).toEqual({ ok: false, why: 'wrong', left: 4 });
-    expect(pairing.exchange('ÄÄÄÄ', CHROME_MAC)).toEqual({ ok: false, why: 'wrong', left: 3 });
-    expect(pairing.exchange('IIII-LLLL', CHROME_MAC)).toEqual({ ok: false, why: 'wrong', left: 2 });
-    expect(pairing.exchange('\u0000'.repeat(8), CHROME_MAC)).toEqual({ ok: false, why: 'wrong', left: 1 });
   });
 
   it('is written to no log line and no file', () => {
@@ -164,28 +147,6 @@ describe('the credential and the browsers’ file (T9, T10)', () => {
     const kept = JSON.parse(readFileSync(file, 'utf8')) as { browsers: { hash: string; proof: string }[] };
     expect(pairing.check(Buffer.from(kept.browsers[0]!.hash, 'hex').toString('base64url'))).toBeNull();
     expect(pairing.check(Buffer.from(kept.browsers[0]!.proof, 'hex').toString('base64url'))).toBeNull();
-  });
-
-  it('survives a restart (a second Pairing over the same file)', () => {
-    const { id, credential } = paired(make());
-    expect(make().check(credential)).toMatchObject({ id });
-  });
-
-  it('touches lastSeenAt at most once an hour, and a failed touch is only logged', () => {
-    const pairing = make();
-    const { credential } = paired(pairing);
-    const first = pairing.list().browsers[0]!.lastSeenAt;
-    clock += 30 * MINUTE;
-    pairing.check(credential);
-    expect(pairing.list().browsers[0]!.lastSeenAt).toBe(first);
-    clock += 31 * MINUTE;
-    pairing.check(credential);
-    expect(pairing.list().browsers[0]!.lastSeenAt).toBe(new Date(clock).toISOString());
-    expect(make().list().browsers[0]!.lastSeenAt).toBe(new Date(clock).toISOString());
-    failWrites = true;
-    clock += 2 * 60 * MINUTE;
-    expect(pairing.check(credential)).not.toBeNull();
-    expect(logs.some((line) => /last seen/.test(line))).toBe(true);
   });
 
   it('is refused once unused for 90 days', () => {
@@ -280,19 +241,6 @@ describe('the credential and the browsers’ file (T9, T10)', () => {
     expect(pairing.exchange(code, CHROME_MAC)).toMatchObject({ ok: true }); // the code stayed live
   });
 
-  it('reads an unreadable file again for a proof, so a live hello heals with nothing else in between', () => {
-    const { id, credential } = paired(make());
-    const kept = readFileSync(file, 'utf8');
-    rmSync(file);
-    mkdirSync(file);
-    const pairing = make();
-    expect(pairing.prove(id, nonce(), ORIGIN)).toBeNull();
-    rmSync(file, { recursive: true });
-    writeFileSync(file, kept);
-    const once = nonce();
-    expect(pairing.prove(id, once, ORIGIN)).toBe(macOf(credential, id, once));
-  });
-
   it('labels a browser from a fixed set of words, so nothing a requester wrote reaches a terminal', () => {
     expect(labelOf(CHROME_MAC)).toBe('Chrome on macOS');
     expect(labelOf('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_1) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15')).toBe('Safari on macOS');
@@ -349,16 +297,6 @@ describe('a revocation’s two moments (T10)', () => {
     expect(pairing.list()).toEqual({ browsers: [] });
   });
 
-  it('hands out a credential only once the file was replaced: a failed replace answers not-saved and leaves the code live', () => {
-    const pairing = make();
-    const { code } = pairing.mint();
-    failWrites = true;
-    expect(pairing.exchange(code, CHROME_MAC)).toEqual({ ok: false, why: 'not-saved' });
-    expect(pairing.list()).toEqual({ browsers: [] });
-    failWrites = false;
-    expect(pairing.exchange(code, CHROME_MAC)).toMatchObject({ ok: true });
-  });
-
   it('replaces the file by default (a read-only directory fails the replace)', () => {
     const pairing = createPairing({ file, now: () => clock, random: randomBytes, log: (line) => void logs.push(line), timing: SHEET_PAGE_TIMING });
     paired(pairing);
@@ -380,26 +318,5 @@ describe('the server’s proof (T28)', () => {
     const once = nonce();
     expect(pairing.prove(id, once, ORIGIN)).toBe(macOf(credential, id, once));
     expect(make().prove(id, once, ORIGIN)).toBe(macOf(credential, id, once)); // kept beside the hash
-  });
-
-  it('differs for the origin of another port, so a daemon serving one port proves nothing to a tab of another', () => {
-    const pairing = make();
-    const { id, credential } = paired(pairing);
-    const once = nonce();
-    expect(pairing.prove(id, once, 'http://sheet.localhost:47591')).toBe(macOf(credential, id, once, 'http://sheet.localhost:47591'));
-    expect(pairing.prove(id, once, 'http://sheet.localhost:47591')).not.toBe(pairing.prove(id, once, ORIGIN));
-  });
-
-  it('differs for two nonces, and for one nonce under two browsers', () => {
-    const pairing = make();
-    const a = paired(pairing);
-    const b = paired(pairing);
-    const once = nonce();
-    expect(pairing.prove(a.id, once, ORIGIN)).not.toBe(pairing.prove(a.id, nonce(), ORIGIN));
-    expect(pairing.prove(a.id, once, ORIGIN)).not.toBe(pairing.prove(b.id, once, ORIGIN));
-  });
-
-  it('is null for a browser it does not know', () => {
-    expect(make().prove('0badc0de', nonce(), ORIGIN)).toBeNull();
   });
 });

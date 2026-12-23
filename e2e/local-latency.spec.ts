@@ -165,7 +165,7 @@ test('local latency: delta to frame and command round trip of a lane B session o
     const { page } = maws;
     const clock = clockCheck(await clockBrackets(page));
 
-    // The session as the composer's first Send starts one (e2e/bench-edit-live.spec.ts), on the direct route.
+    // The session as the composer's first Send starts one, on the direct route.
     const project = value(await invoke(page, 'session.projects.add', { directory: repo }));
     const { appSessionId: id } = value(await invoke(page, 'session.create', { projectId: project.id, location: { kind: 'directory', path: repo } }));
     const prompt = (turn: number) => `latency bench turn ${turn}`;

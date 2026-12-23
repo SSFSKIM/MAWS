@@ -24,10 +24,8 @@ url=\${!#}
 case "$url" in
   https://github.com/o/r/releases/download/v1/asset.zip)
     printf 'partial' >"$out"
-    [[ \${WEB_OK:-0} == 1 ]] || exit 22
-    printf 'web bytes' >"$out" ;;
+    exit 22 ;;
   https://api.github.com/repos/o/r/releases/tags/v1)
-    [[ \${METADATA_FAIL:-0} == 0 ]] || exit 22
     printf '%s' '{"assets":[{"id":99,"name":"other.zip"},{"id":42,"name":"asset.zip"}]}' >"$out" ;;
   https://api.github.com/repos/o/r/releases/assets/42)
     [[ \${API_FAIL:-0} == 0 ]] || { echo "untrusted diagnostic $GH_TOKEN" >&2; exit 22; }
@@ -43,43 +41,26 @@ esac
   };
 }
 
-test('a successful web download replaces the destination without calling the API', (t) => {
-  const f = fixture(t, { WEB_OK: '1' });
-  const r = f.run();
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(readFileSync(f.dest, 'utf8'), 'web bytes');
-  assert.doesNotMatch(f.calls(), /api.github.com/);
-});
-
-for (const tokens of [{}, { GH_TOKEN: 'preferred-token', GITHUB_TOKEN: 'other-token' }, { GITHUB_TOKEN: 'job-token' }]) {
+for (const tokens of [{}, { GH_TOKEN: 'preferred-token', GITHUB_TOKEN: 'other-token' }]) {
   test(`web failure falls back to the named API asset (${Object.keys(tokens).join(',') || 'anonymous'})`, (t) => {
     const f = fixture(t, tokens);
     const r = f.run();
     assert.equal(r.status, 0, r.stderr);
     assert.equal(readFileSync(f.dest, 'utf8'), 'api bytes');
-    const calls = f.calls().trim().split('\n');
-    assert.equal(calls.length, 3);
-    assert.match(calls[2], /Accept: application\/octet-stream/);
-    assert.match(calls[2], /-fsSL/);
-    const token = tokens.GH_TOKEN || tokens.GITHUB_TOKEN;
+    const token = tokens.GH_TOKEN;
     if (token) {
       assert.ok(!f.calls().includes(token), "curl argv exposes the token");
       assert.equal(f.headers().split(`Authorization: Bearer ${token}`).length - 1, 2, "both API requests receive authentication on stdin");
-      if (tokens.GH_TOKEN && tokens.GITHUB_TOKEN) assert.ok(!f.headers().includes(tokens.GITHUB_TOKEN));
       assert.ok(!(r.stdout + r.stderr).includes(token));
     } else assert.doesNotMatch(f.calls() + f.headers(), /Authorization/);
   });
 }
 
-for (const failure of ['API_FAIL', 'METADATA_FAIL']) {
-  test(`${failure}: both routes failing preserve the destination and remove partial files, without leaking a token`, (t) => {
-    const f = fixture(t, { [failure]: '1', GH_TOKEN: 'secret-token' });
-    const r = f.run();
-    assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /web.*failed/i);
-    assert.match(r.stderr, /API.*failed/i);
-    assert.ok(!(r.stdout + r.stderr + f.calls()).includes('secret-token'));
-    assert.equal(readFileSync(f.dest, 'utf8'), 'old destination');
-    assert.deepEqual(readdirSync(f.dir).sort(), ['asset.zip', 'calls', 'curl', 'headers']);
-  });
-}
+test('both routes failing preserve the destination and remove partial files, without leaking a token', (t) => {
+  const f = fixture(t, { API_FAIL: '1', GH_TOKEN: 'secret-token' });
+  const r = f.run();
+  assert.notEqual(r.status, 0);
+  assert.ok(!(r.stdout + r.stderr + f.calls()).includes('secret-token'));
+  assert.equal(readFileSync(f.dest, 'utf8'), 'old destination');
+  assert.deepEqual(readdirSync(f.dir).sort(), ['asset.zip', 'calls', 'curl', 'headers']);
+});

@@ -46,7 +46,7 @@ export function readManifestAction(manifest: unknown): ManifestAction {
 }
 
 // An icon entry: one path, or a map of sizes to paths. The largest at or under `size`, else the smallest above it.
-export function pickIcon(icons: unknown, size = EXTENSION_ICON_SIZE): string | null {
+function pickIcon(icons: unknown, size = EXTENSION_ICON_SIZE): string | null {
   const single = text(icons);
   if (single !== null) return single;
   const sized = Object.entries(record(icons) ?? {})

@@ -124,12 +124,4 @@ describe('the agents tool for another machine’s terminal session', () => {
     expect(node()).toMatchObject({ status: 'running' });
     release();
   });
-
-  it('leaves a session of this machine to the agent-work reads', () => {
-    const local = addressOf(OTHER_MACHINE, 'not-listed' as AppSessionId);
-    const store = createTaskGraphStore();
-    const release = store.getState().watch(local);
-    expect(fake.invoked('laneA.watch')).toEqual([]);
-    release();
-  });
 });

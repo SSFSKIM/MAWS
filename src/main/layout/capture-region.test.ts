@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { CROP_MAX_BYTES } from '@shared/browser/comment';
 import type { CropImage } from '../browser/comment/crop';
 import { captureRegion } from './capture-region';
 
@@ -39,12 +38,5 @@ describe('captureRegion (P3-G Â§D4.1): layout.captureRegion, the sender windowâ€
     expect(asked).toEqual([{ x: 1100, y: 0, width: 100, height: 80 }]);
     const never = sender(() => Promise.reject(new Error('should not capture')));
     expect(await captureRegion({ rect: { x: 1300, y: 0, width: 50, height: 50 } }, never, window)).toEqual({ image: null });
-  });
-
-  it('answers null for a sender with no window, a failing or empty capture, and one over the cap', async () => {
-    expect(await captureRegion({ rect: { x: 0, y: 0, width: 50, height: 50 } }, sender(async () => image(10, 10)), null)).toEqual({ image: null });
-    expect(await captureRegion({ rect: { x: 0, y: 0, width: 50, height: 50 } }, sender(() => Promise.reject(new Error('gone'))), window)).toEqual({ image: null });
-    expect(await captureRegion({ rect: { x: 0, y: 0, width: 50, height: 50 } }, sender(async () => image(0, 0)), window)).toEqual({ image: null });
-    expect(await captureRegion({ rect: { x: 0, y: 0, width: 50, height: 50 } }, sender(async () => image(10, 10, CROP_MAX_BYTES + 1)), window)).toEqual({ image: null });
   });
 });

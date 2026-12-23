@@ -1111,7 +1111,7 @@ export async function buildScenario(k: Keys): Promise<VectorSet> {
 
   // Projects records (the project registry, Interfaces §A): the endpoint record's rule, under its own domain, with the
   // record's shape and bounds. Each bound is met by one vector the shape takes and exceeded by one in another, where the
-  // vectors stay small; the count and byte bounds are met in projects.test.ts.
+  // vectors stay small.
   {
     const PROJECT_ALPHA = '0f3c2b1a-4d5e-5f60-8a7b-9c0d1e2f3a4b';
     const PROJECT_SCRAPE = '6a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d';

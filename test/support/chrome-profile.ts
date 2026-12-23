@@ -8,13 +8,12 @@
 // cua board #90: Default also has a `Bookmarks` file (`writeChromeBookmarks`; its URLs' paths are sentinels too) and
 // a 64×64 PNG as its Google profile picture, named by `Local State`'s `gaia_picture_file_name`.
 import { createCipheriv, createHash, generateKeyPairSync, pbkdf2Sync, randomBytes, randomUUID } from 'node:crypto';
-import { closeSync, copyFileSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { deflateSync } from 'node:zlib';
 
 export const SENTINEL_PREFIX = 'e4b-sentinel-';
-export const SLOW_COPY_BYTES = 64 * 1024 * 1024; // the Work profile's probe copy, padded so its copy can be cancelled into
 
 // E0b's probe extension (an MV3 worker, a content script marking the page, an offscreen document), copied as it is.
 const PROBE_SOURCE = resolve(__dirname, '../../spikes/browser-probe/ext/test-ext');
@@ -106,7 +105,6 @@ export interface ChromeUserData {
   password: string; // the Safe Storage password the Keychain stand-in holds
   wrongPassword: string;
   passwordFile: string; // <dir>/safe-storage-password.txt (MAWS_E2E_KEYCHAIN=file:<path>)
-  wrongPasswordFile: string;
   profiles: { Default: FixtureProfile; 'Profile 1': FixtureProfile };
   extensions: { probe: FixtureExtension; fails: FixtureExtension; wallet: FixtureExtension; disabled: FixtureExtension; workProbe: FixtureExtension };
   sentinels: string[]; // every cookie value, history path and title, and both passwords: none may ever reach a log
@@ -115,7 +113,6 @@ export interface ChromeUserData {
 export interface ChromeUserDataOptions {
   host?: string; // the host the cookie rows, the history rows and the probe's host permissions name (default 127.0.0.1)
   bookmarksOrigin?: string; // cua #90: the origin Default's bookmark URLs name (default http://<host>)
-  slowCopy?: boolean; // pad the Work profile's probe copy with SLOW_COPY_BYTES of zeros
 }
 
 // Chrome's extension id: the first 128 bits of SHA-256 over the input (a manifest key's SPKI DER, or an unpacked
@@ -125,7 +122,7 @@ export function chromeExtensionId(bytes: Uint8Array): string {
   return hex.replace(/[0-9a-f]/g, (digit) => String.fromCharCode(97 + parseInt(digit, 16)));
 }
 
-export function buildChromeUserData(dir: string, { host = '127.0.0.1', slowCopy = false, bookmarksOrigin = `http://${host}` }: ChromeUserDataOptions = {}): ChromeUserData {
+export function buildChromeUserData(dir: string, { host = '127.0.0.1', bookmarksOrigin = `http://${host}` }: ChromeUserDataOptions = {}): ChromeUserData {
   mkdirSync(dir, { recursive: true });
   if (readdirSync(dir).length > 0) throw new Error(`${dir} is not empty; the Chrome fixture is built only into a fresh directory`);
   const sentinels: string[] = [];
@@ -139,9 +136,7 @@ export function buildChromeUserData(dir: string, { host = '127.0.0.1', slowCopy 
   const wrongPassword = randomSafeStoragePassword();
   const key = deriveKey(password);
   const passwordFile = join(dir, 'safe-storage-password.txt');
-  const wrongPasswordFile = join(dir, 'wrong-password.txt');
   writeFileSync(passwordFile, password);
-  writeFileSync(wrongPasswordFile, wrongPassword);
 
   writeJson(join(dir, 'Local State'), {
     profile: {
@@ -269,7 +264,6 @@ export function buildChromeUserData(dir: string, { host = '127.0.0.1', slowCopy 
   );
   const workProbe = installExtension(workDir, freshKey(), (manifestKey) => probeManifest(host, manifestKey), (versionDir) => {
     probeFiles(versionDir);
-    if (slowCopy) writeZeros(join(versionDir, 'padding.bin'), SLOW_COPY_BYTES);
   });
   person.extensions = [probe.id, fails.id, wallet.id, disabled.id];
   work.extensions = [workProbe.id];
@@ -287,7 +281,6 @@ export function buildChromeUserData(dir: string, { host = '127.0.0.1', slowCopy 
     password,
     wrongPassword,
     passwordFile,
-    wrongPasswordFile,
     profiles: { Default: person, 'Profile 1': work },
     extensions: { probe, fails, wallet, disabled, workProbe },
     sentinels,
@@ -445,15 +438,4 @@ function probeFiles(versionDir: string): void {
 function writeJson(file: string, value: unknown): void {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-// Real zeros, written in 1 MiB chunks: a sparse file could copy faster than the cancel it exists for.
-function writeZeros(file: string, bytes: number): void {
-  const chunk = Buffer.alloc(1024 * 1024);
-  const fd = openSync(file, 'w');
-  try {
-    for (let written = 0; written < bytes; written += chunk.length) writeSync(fd, chunk, 0, Math.min(chunk.length, bytes - written));
-  } finally {
-    closeSync(fd);
-  }
 }

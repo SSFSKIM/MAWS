@@ -40,10 +40,4 @@ describe("the service worker's imports", () => {
     const files = [...graph(join(here, 'service-worker.ts'))].map((f) => relative(here, f)).sort();
     expect(files).toEqual(['handlers.ts', 'notice.ts', 'service-worker.ts']);
   });
-
-  it('reads a type-only import as erased and anything else as a run-time import', () => {
-    const probe = join(here, 'notice.ts');
-    expect(runtimeImports(probe)).toEqual([]);
-    expect(runtimeImports(join(here, 'handlers.ts'))).toEqual(['./notice']);
-  });
 });

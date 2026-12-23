@@ -32,7 +32,6 @@ test('prestart latency: flag-on’s median Send to first row is at least 1.5 s b
   const { judged, failures } = await measurePrestart({
     group: 'prestart-latency',
     boundMs: PRESTART_BENCH.boundMs,
-    counts: true,
     engine: { kind: 'latency stub', version: FIXTURE_ENGINE_VERSION, initMs: PRESTART_BENCH.initMs },
     launch: async (arm, root) => {
       const directory = join(root, 'repo');

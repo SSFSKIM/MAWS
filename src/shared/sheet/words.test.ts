@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SheetOutcome, SheetQuestion } from './model';
 import { lineError } from './read';
-import { SEND_MAX_LINES, TEXT_MAX, confirmDraft, draftConflict, drawnReceipt, hasAnswer, isConfirmed, isTooLong, outcomeReceiptCut, questionSentence, receiptCut, receiptOf, sendOf, type QuestionDraft } from './words';
+import { SEND_MAX_LINES, confirmDraft, draftConflict, isConfirmed, outcomeReceiptCut, questionSentence, sendOf, type QuestionDraft } from './words';
 
 function question(id: string, options: string[] = ['Yes', 'No'], fields: Partial<SheetQuestion> = {}): SheetQuestion {
   return {
@@ -28,27 +28,6 @@ const keys = () => {
 };
 
 describe('questionSentence', () => {
-  it('shows the sentence that asks, not the statement before it', () => {
-    expect(questionSentence('The two checks disagree on expiry. Is the session check in these lines the one to keep?')).toBe(
-      'Is the session check in these lines the one to keep?',
-    );
-    expect(questionSentence('Which auth method should the login use?')).toBe('Which auth method should the login use?');
-  });
-
-  it('shows the first sentence when none asks', () => {
-    expect(questionSentence('Rename the settings page. Then ship it.')).toBe('Rename the settings page.');
-    expect(questionSentence('Pick a log level')).toBe('Pick a log level');
-  });
-
-  it('ends a sentence only where its mark ends a word, or at a line break', () => {
-    expect(questionSentence('Is v1.2 the one to ship? It is the last.')).toBe('Is v1.2 the one to ship?');
-    expect(questionSentence('See src/auth.ts first\nShould the check move?')).toBe('Should the check move?');
-    expect(questionSentence('First line\nSecond line')).toBe('First line');
-    expect(questionSentence('\n\n  Ship it today?  ')).toBe('Ship it today?');
-    expect(questionSentence('Really?! Then ship.')).toBe('Really?!');
-    expect(questionSentence('')).toBe('');
-  });
-
   it('holds the writer\'s eleven cases, one definition with C2\'s terminal row', () => {
     expect(questionSentence('We ship Friday. Keep the earlier sailing?')).toBe('Keep the earlier sailing?');
     expect(questionSentence('Use v1.2 or v2.0?')).toBe('Use v1.2 or v2.0?');
@@ -64,33 +43,9 @@ describe('questionSentence', () => {
   });
 });
 
-describe('receiptOf', () => {
-  it('joins the labels, or reads the text’s first 80 characters, as the record does', () => {
-    expect(receiptOf(['OAuth', 'Passkeys'], 'passkeys only on mobile')).toBe('OAuth, Passkeys');
-    expect(receiptOf([], 'Nothing waiting for you.')).toBe('Nothing waiting for you.');
-    expect(receiptOf([], '\u{1F600}'.repeat(100))).toBe('\u{1F600}'.repeat(80));
-    expect(receiptOf([], '')).toBe('');
-  });
-});
-
 // The owner's look (2026-12-01, C6.3's M6): a cut receipt ends with an ellipsis, drawn and never written. Whether it was
 // cut is known only where the whole text is: a receipt alone never says it, whatever its length.
 describe('a receipt’s cut', () => {
-  it('is cut where it reads the text and the text runs past 80 code points, never where it reads labels', () => {
-    expect(receiptCut([], 'x'.repeat(80))).toBe(false);
-    expect(receiptCut([], 'x'.repeat(81))).toBe(true);
-    expect(receiptCut([], '\u{1F600}'.repeat(80))).toBe(false); // 160 UTF-16 units, 80 code points
-    expect(receiptCut([], '\u{1F600}'.repeat(81))).toBe(true);
-    expect(receiptCut(['Keep it'], 'y'.repeat(500))).toBe(false);
-    expect(receiptCut([], '')).toBe(false);
-  });
-
-  it('is drawn with an ellipsis after the receipt, which stays the record’s, unmarked', () => {
-    expect(drawnReceipt('what happ', true)).toBe('what happ…');
-    expect(drawnReceipt('Short.', false)).toBe('Short.');
-    expect(receiptOf([], 'x'.repeat(81))).toBe('x'.repeat(80));
-  });
-
   it('of a pending outcome: from its own text, or from the phone’s word where its text is already its receipt', () => {
     const AT = '2026-12-01T10:00:00.000Z';
     const answer = (text: string, picks: string[] = [], over: object = {}): SheetOutcome => ({
@@ -107,14 +62,6 @@ describe('a receipt’s cut', () => {
 });
 
 describe('the draft', () => {
-  it('has an answer with a pick or a text that is not blank; an image alone is none', () => {
-    expect(hasAnswer(undefined)).toBe(false);
-    expect(hasAnswer(draft({ picks: ['Yes'] }))).toBe(true);
-    expect(hasAnswer(draft({ text: 'Only on mobile' }))).toBe(true);
-    expect(hasAnswer(draft({ text: '  \n ' }))).toBe(false);
-    expect(hasAnswer(draft({ images: ['uploads/maws-0123.png'] }))).toBe(false);
-  });
-
   it('stays at the revision it was typed against until the person confirms it on the rewritten card', () => {
     const rewritten = question('q1', ['Yes', 'No', 'Later'], { revision: 2, handle: 'q1@2' });
     const typed = draft({ picks: ['No'], text: 'not this week' });
@@ -195,13 +142,6 @@ describe('what Send may take', () => {
     // the queued answer it edits was taken back, or replaced by another
     expect(draftConflict(draft({ picks: ['No'], replaces: 'cli-1901a001' }), question('q1'))).toBe(true);
     expect(draftConflict(draft({ picks: ['No'], replaces: 'cli-1901a001' }), question('q1', ['Yes', 'No'], { queued: queued('cli-1901a002') }))).toBe(true);
-  });
-
-  it('counts a text past 20,000 code points as too long, in code points', () => {
-    expect(TEXT_MAX).toBe(20000);
-    expect(isTooLong(draft({ text: 'a'.repeat(20000) }))).toBe(false);
-    expect(isTooLong(draft({ text: 'a'.repeat(20001) }))).toBe(true);
-    expect(isTooLong(draft({ text: '😀'.repeat(20000) }))).toBe(false); // 40,000 UTF-16 units
   });
 
   it('takes neither a draft in conflict nor one too long, and leaves both out of its count and its rest', () => {

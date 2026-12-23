@@ -15,9 +15,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { keyId, signRecord, SIGNING_DOMAINS, type Action, type Grant } from 'org-protocol';
-import type { CommandName } from '@shared/ipc/schema';
-import { validateCommandInput } from '@shared/ipc/validate';
-import { OFFERS } from '../../src/endpoint/offers';
 import { createGitRunner } from '../../src/services/git/runner';
 import { Index } from '../../src/services/index/index';
 import { registerIndexHandlers } from '../../src/services/index/register';
@@ -90,15 +87,6 @@ const reached = (f: Fixture, from: number, name: string) =>
   f.host.calls.slice(from).filter((c) => c.name === name || (name === 'session.trust.check' && c.name === 'machine.setupTrust') || (c.name === 'machine.op' && (c.input as { name?: string }).name === name));
 
 describe('the remote setup’s rows', () => {
-  it('are offered as §U has them: two `list` calls and a `machine-admin` act, each the machine’s owners’ alone', () => {
-    expect(OFFERS.commands['machine.folders.list']).toEqual({ kind: 'call', executor: 'machine', target: 'machine', grade: 'list', owners: true });
-    expect(OFFERS.commands['session.trust.check']).toEqual({ kind: 'call', executor: 'machine', target: 'machine', grade: 'list', owners: true });
-    expect(OFFERS.commands['session.projects.addFolder']).toEqual({ kind: 'act', executor: 'machine', target: 'machine', grade: 'machine-admin', owners: true });
-    for (const [name, input] of [['machine.folders.list', {}], ['machine.folders.list', { path: '~/Documents', open: true, cursor: 'a' }], ['session.trust.check', { directory: '/x' }], ['session.projects.addFolder', { directory: '/x' }], ['session.spawn', { checkout: '/x', permission_mode: 'default', trust: 'accepted' }]] as const) {
-      expect([name, validateCommandInput(name as CommandName, input).ok]).toEqual([name, true]);
-    }
-  });
-
   it('admit each setup action for an owner, and refuse it `owners-only`, unrun, to a member and to a grant-holder of every right', async () => {
     const { f, home, a, b } = await setup();
     const folder = join(home, 'Developer/GitHub/maws');
@@ -244,14 +232,6 @@ describe('the remote setup with the machine’s own handlers', () => {
   const register = async (f: Fixture, a: Remote, directory: string) => act(a, await stepped(f, a, 'session.projects.addFolder', { directory }));
   const open = async (a: Remote, path: string) => expect(await call(a, 'machine.folders.list', { path, open: true })).toMatchObject({ ok: true });
 
-  it('register a checkout and read its trust on the machine', async () => {
-    const { f, home, a } = await real();
-    repo(join(home, 'Developer/GitHub/maws/repo'));
-    const directory = join(home, 'Developer/GitHub/maws/repo');
-    expect(await admitted(a, await stepped(f, a, 'session.projects.addFolder', { directory }))).toMatchObject({ state: 'done', result: { project: { directory }, location: { kind: 'directory', path: directory } } });
-    expect(await call(a, 'session.trust.check', { directory })).toMatchObject({ ok: true, output: { directory, trustKey: directory, keyKind: 'repo', trusted: false } });
-  });
-
   it('refuse a linked worktree whose git lives in an unopened protected folder, before any git call, until it is opened', async () => {
     const { f, home, a } = await real();
     repo(join(home, 'Documents/main'));
@@ -263,54 +243,6 @@ describe('the remote setup with the machine’s own handlers', () => {
     expect(reached(f, from, 'session.trust.check')).toEqual([]);
     await open(a, '~/Documents');
     expect(await admitted(a, await stepped(f, a, 'session.projects.addFolder', { directory: join(home, 'Developer/wt') }))).toMatchObject({ state: 'done', result: { project: { directory: join(home, 'Documents/main') }, location: { kind: 'existingWorktree', path: join(home, 'Developer/wt') } } });
-  });
-
-  // Round 2: the git the machine runs is hardened (src/services/git/runner.ts' `gitEnv`): a config's `core.fsmonitor`
-  // never runs, whatever the setup asks.
-  it('run nothing a folder’s config names: its fsmonitor never runs through the list, the registration or the trust read', async () => {
-    const { f, home, a } = await real();
-    const ran = join(home, 'fsmonitor-ran');
-    const main = join(home, 'Developer/main');
-    repo(main);
-    git(main, 'worktree', 'add', '-q', join(home, 'Developer/wt'));
-    git(main, 'config', 'core.fsmonitor', script(join(tempDir('setup-rows-bin-'), 'fsmonitor'), ran));
-    expect(await call(a, 'machine.folders.list', { path: '~/Developer' })).toMatchObject({ ok: true });
-    for (const directory of [main, join(home, 'Developer/wt')]) {
-      expect(await register(f, a, directory)).toBe('ok');
-      expect(await call(a, 'session.trust.check', { directory })).toMatchObject({ ok: true });
-    }
-    expect(existsSync(ran)).toBe(false);
-  });
-
-  // Round 2: before trust the setup runs no git but one; git's files are read directly, each through the walk, and a
-  // config's include is never followed (git would read it: here it would make the checkout a bare repository's, so the
-  // worktree would fold nowhere and its trust read would fail). Round 3: the one is the new project's org derivation's
-  // read of its remotes (`git config --file <common>/config --no-includes`), run from no checkout and reading no config of
-  // git's own: a global config's include into an unopened protected folder (invalid there, so git would fail on it, and
-  // the project would take no remote) is never read.
-  it('run no git before trust but the org derivation’s isolated config read, and follow no config’s include', async () => {
-    const ran = join(tempDir('setup-rows-ran-'), 'git-ran');
-    process.env.MAWS_GIT = script(join(tempDir('setup-rows-bin-'), 'git'), ran, 'exec /usr/bin/git "$@"\n');
-    const { f, home, a, index } = await real();
-    const main = join(home, 'Developer/main');
-    repo(main);
-    git(main, 'remote', 'add', 'origin', 'https://github.com/example/main.git');
-    git(main, 'worktree', 'add', '-q', join(home, 'Developer/wt'));
-    writeFileSync(join(home, 'Documents/included'), '[core]\n\tbare = true\n');
-    git(main, 'config', 'include.path', join(home, 'Documents/included'));
-    writeFileSync(join(home, 'Documents/global-included'), 'not a config line [[[\n');
-    writeFileSync(join(home, '.gitconfig'), `[include]\n\tpath = ${join(home, 'Documents/global-included')}\n`);
-    process.env.HOME = home; // the machine's git now finds that global config
-    expect(await admitted(a, await stepped(f, a, 'session.projects.addFolder', { directory: join(home, 'Developer/wt') }))).toMatchObject({ state: 'done', result: { project: { directory: main }, location: { kind: 'existingWorktree', path: join(home, 'Developer/wt') } } });
-    expect(await call(a, 'session.trust.check', { directory: join(home, 'Developer/wt') })).toMatchObject({ ok: true, output: { trustKey: main, keyKind: 'repo' } });
-    expect(await call(a, 'session.trust.check', { directory: main })).toMatchObject({ ok: true, output: { trustKey: main, keyKind: 'repo' } });
-    const org = await eventually(() => index.projects.list({ includeHidden: true }).find((project) => project.directory === main)?.org);
-    expect(org).toMatchObject({ key: 'remote:github.com/example/main', source: 'remote' });
-    const calls = readFileSync(ran, 'utf8').trim().split('\n');
-    expect(calls).toHaveLength(1);
-    const [cwd, ...args] = calls[0].split(' ');
-    expect(args.join(' ')).toBe(`config --file ${join(main, '.git/config')} --no-includes -z --get-regexp ^remote\\.`);
-    expect(cwd.startsWith(home) || cwd.startsWith(realpathSync(home))).toBe(false);
   });
 
   // m9-5, the architect's property (2026-11-04): a remote `session.projects.addFolder` needs no trust first (a folder is

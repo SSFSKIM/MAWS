@@ -1,5 +1,6 @@
-// The derived agent fixtures' tails, as their generators (`agents-fixtures.ts`) measured them. Recorded here, with no
-// imports, so the e2e reads the numbers directly; the suite `agents fixtures are reproducible` measures them again.
+// The derived agent fixtures' tails, measured as the fixtures were made: recorded journals through C3's normaliser, with
+// recorded pass-3 sequences appended and re-keyed to the journal's own ids. Recorded here, with no imports, so the e2e
+// reads the numbers directly.
 // `first` is the seq of a tail's first event (the `releaseTo` the e2e passes: C6's `seek` releases the events strictly
 // below it); `batches` are the release counts covering the tail in order, each ending on the frame its name says.
 

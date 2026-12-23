@@ -2,8 +2,8 @@
 // Decisions: the woken session is the run's to end, nothing is left running, and the scratch goes only after): which
 // processes are the run's, how one is ended and seen to exit, the sweep of every process that carries the scratch's
 // marks, and whether the scratch may then be removed. A scan that failed is never read as one that found nothing, and
-// a process is let go only once its exit is seen. Every effect goes through ProcessOps, so the unit project drives each
-// failure path with a fake (board-live-lifecycle.test.ts); processOps, at the end, is the account's own `ps` and signals.
+// a process is let go only once its exit is seen. Every effect goes through ProcessOps, so a unit test drives the
+// signalling rules with a fake (board-live-lifecycle.test.ts); processOps, at the end, is the account's own `ps` and signals.
 import { spawnSync } from 'node:child_process';
 
 /** A process as `ps -E -ww -o pid=,lstart=,command=` shows it: its pid, its start, and its command followed by its environment. */

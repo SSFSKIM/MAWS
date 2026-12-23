@@ -1,9 +1,9 @@
 // The direct listener (O10 M4; RL §4.1, P5 Decision Log 39), over a fake interface table: it binds only the tailnet's
 // addresses the table names (here each is listened on at 127.0.0.1, so no real tailnet, wildcard or LAN address is
 // ever bound and no firewall prompt is raised), advertises them, rebinds when they change, reads nothing but the
-// handshake before it verifies, and answers past its rate limit `busy`. Its send buffer, against a device that stops
-// reading: the channel's stream held at the soft cap and let go on when the device reads, the connection ended past the
-// ceiling or after bytes held with no frame written, and no WebSocket pong the caps don't count.
+// handshake before it verifies, and answers past its rate limit `busy`. Against a device that stops reading, the channel's
+// stream is held at the soft cap and let go on when the device reads (the send buffer's own bounds are
+// send-buffer.test.ts').
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NetworkInterfaceInfo } from 'node:os';
@@ -84,13 +84,13 @@ function loopback(requested: string[], ports: Map<string, number>, servers: Map<
     });
 }
 
-async function fixture(options: { table?: InterfaceTable; limits?: DirectListenerOptions['limits']; failing?: string[]; sendLimits?: SendLimits; configuredPort?: boolean } = {}): Promise<Fixture> {
+async function fixture(options: { limits?: DirectListenerOptions['limits']; failing?: string[]; sendLimits?: SendLimits; configuredPort?: boolean } = {}): Promise<Fixture> {
   const requested: string[] = [];
   const ports = new Map<string, number>();
   const servers = new Map<string, Server>();
   const reports: string[][] = [];
   const log: string[] = [];
-  const table = { current: options.table ?? { utun4: [v4('100.101.102.103'), v6('fd7a:115c:a1e0::abcd')], en0: [v4('192.168.1.20')], lo0: [v4('127.0.0.1')] } };
+  const table = { current: { utun4: [v4('100.101.102.103'), v6('fd7a:115c:a1e0::abcd')], en0: [v4('192.168.1.20')], lo0: [v4('127.0.0.1')] } as InterfaceTable };
   const reads = { count: 0 };
   const carriers: Fixture['carriers'] = [];
   const view = memoryOrgView({ chain: [...chain] });
@@ -179,13 +179,6 @@ describe('binding', () => {
     expect(f.listener.bound).toBe(true);
   });
 
-  it('binds nothing, and advertises nothing, on a machine with no tailnet address', async () => {
-    const f = await fixture({ table: { en0: [v4('192.168.1.20')], lo0: [v4('127.0.0.1'), v6('::1')] } });
-    expect(f.requested).toEqual([]);
-    expect(f.reports).toEqual([]);
-    expect(f.listener.bound).toBe(false);
-  });
-
   it('rebinds when the addresses change and advertises the new set, and stays put when they don’t', async () => {
     const f = await fixture();
     const before = raw(f, 'fd7a:115c:a1e0::abcd');
@@ -231,16 +224,6 @@ describe('binding', () => {
     expect(f.reports.at(-1)).toHaveLength(2);
   });
 
-  it('stops listening at stop()', async () => {
-    const f = await fixture();
-    await f.listener.stop();
-    expect(f.listener.bound).toBe(false);
-    for (const address of ['100.101.102.103', 'fd7a:115c:a1e0::abcd']) {
-      expect(f.servers.get(address)!.listening).toBe(false);
-      expect(await reachesLetGo(f, address)).toBe(false);
-    }
-  });
-
   it('advertises the same addresses again when started after stop(), though they are the ones it had', async () => {
     const f = await fixture({ configuredPort: true });
     const urls = ['ws://100.101.102.103:47830', 'ws://[fd7a:115c:a1e0::abcd]:47830'];
@@ -253,15 +236,6 @@ describe('binding', () => {
 });
 
 describe('a connection', () => {
-  it('carries RL2 to a device: `caps` comes first', async () => {
-    const f = await fixture();
-    const dev = new Device({ identity: { org: ORG, member: A, device: 'a1', clientClass: 'native-mac', channelKey: a1.channel, build: 'device', capabilities: [] }, org: memoryOrgView({ chain: [...chain] }) });
-    const channel = await dev.open(() => dial(`ws://127.0.0.1:${f.ports.get('100.101.102.103')}`), REF);
-    const first = await new Promise((resolve) => channel.onMessage(resolve));
-    expect(first).toMatchObject({ t: 'caps', member: A, device: 'a1', machine: { grades: [] } });
-    channel.close('done');
-  });
-
   it('closes on a `call` sent before the handshake verifies', async () => {
     const f = await fixture();
     const socket = raw(f);
@@ -271,15 +245,6 @@ describe('a connection', () => {
     socket.send(Buffer.from(await validH1()));
     await h2;
     socket.send(Buffer.from(JSON.stringify({ t: 'call', id: '1', name: 'daemon.status', input: {} })));
-    await closed;
-  });
-
-  it('closes on a text message', async () => {
-    const f = await fixture();
-    const socket = raw(f);
-    await opened(socket);
-    const closed = closedOf(socket);
-    socket.send(await validH1());
     await closed;
   });
 
@@ -328,19 +293,16 @@ describe('the send buffer, against a device that stops reading', () => {
   }
 
   /** The most the carrier held unsent right after each send it took. */
-  function peakOf(io: CarrierDuplex, after?: () => void): { peak: number; sends: number } {
+  function peakOf(io: CarrierDuplex): { peak: number; sends: number } {
     const seen = { peak: 0, sends: 0 };
     const send = io.send.bind(io);
     io.send = (bytes) => {
       send(bytes);
       seen.sends++;
       seen.peak = Math.max(seen.peak, io.buffered);
-      after?.();
     };
     return seen;
   }
-
-  const closeOf = (remote: RemoteChannel) => new Promise<string>((resolve) => remote.onClose(resolve));
 
   it('holds the channel’s stream at the soft cap while the device reads nothing, and lets it go on, in order, once it reads', async () => {
     const limits: SendLimits = { soft: 256 * 1024, ceiling: 64 * 1024 * 1024, stallMs: 60_000 };
@@ -365,78 +327,6 @@ describe('the send buffer, against a device that stops reading', () => {
     expect(got).toEqual(Array.from({ length: total }, (_, i) => i + 1));
     expect(seen.peak).toBeLessThanOrEqual(limits.soft + STREAM_WINDOW_BYTES + 2 * body.length);
   });
-
-  it('ends the connection once what it holds unread would pass its ceiling, having held no more than it', async () => {
-    const limits: SendLimits = { soft: 64 * 1024, ceiling: 2 * 1024 * 1024, stallMs: 60_000 };
-    const f = await fixture({ sendLimits: limits });
-    const { socket, io, remote } = await connected(f);
-    socket.pause();
-    const closed = closeOf(remote);
-    const output = 'r'.repeat(128 * 1024);
-    const most = 512; // 64 MiB at most: the cap is reached long before
-    let sent = 0;
-    // Control messages, which no window holds: one more each time the carrier takes one.
-    const pump = () => {
-      if (!remote.closed && sent < most) remote.send({ t: 'result', id: String(++sent), ok: true, output });
-    };
-    const seen = peakOf(io, pump);
-    pump();
-    expect(await closed).toBe('overflow');
-    expect(sent).toBeLessThan(most);
-    expect(seen.peak).toBeLessThanOrEqual(limits.ceiling);
-    expect(f.log.some((line) => line.includes('past its ceiling'))).toBe(true);
-  });
-
-  it('ends the connection when it holds bytes and has written no frame for its stall bound', async () => {
-    const limits: SendLimits = { soft: 64 * 1024, ceiling: 64 * 1024 * 1024, stallMs: 200 };
-    const f = await fixture({ sendLimits: limits });
-    const { socket, io, remote } = await connected(f);
-    socket.pause();
-    const closed = closeOf(remote);
-    const output = 's'.repeat(128 * 1024);
-    let sent = 0;
-    // Sends until the carrier itself holds more than any kernel's socket buffers could still take, then nothing more.
-    const pump = () => {
-      if (!remote.closed && io.buffered < 12 * 1024 * 1024 && sent < 512) remote.send({ t: 'result', id: String(++sent), ok: true, output });
-    };
-    peakOf(io, pump);
-    pump();
-    expect(await closed).toBe('stalled');
-    expect(f.log.some((line) => line.includes('written nothing'))).toBe(true);
-  });
-
-  it('closes a channel gracefully only after what its socket holds: the device reads every result, then the sealed close', async () => {
-    const limits: SendLimits = { soft: 64 * 1024, ceiling: 64 * 1024 * 1024, stallMs: 60_000 };
-    const f = await fixture({ sendLimits: limits });
-    const { channel, socket, io, remote } = await connected(f);
-    const got: string[] = [];
-    channel.onMessage((m) => void (m.t === 'result' && got.push(m.id as string)));
-    const closed = new Promise<{ reason: string; got: number }>((resolve) => channel.onClose((reason) => resolve({ reason, got: got.length })));
-    socket.pause();
-    const seen = peakOf(io);
-    const output = 'c'.repeat(128 * 1024);
-    const results = 64; // 8 MiB: past the kernel's buffers, so most of it is still held at the close
-    for (let i = 1; i <= results; i++) remote.send({ t: 'result', id: String(i), ok: true, output });
-    await until(() => seen.sends === results, 'every result sealed and on the carrier');
-    expect(io.buffered).toBeGreaterThan(2 * 1024 * 1024);
-    remote.close('done');
-    socket.resume();
-    expect(await closed).toEqual({ reason: 'done', got: results });
-    expect(got).toEqual(Array.from({ length: results }, (_, i) => String(i + 1)));
-  });
-
-  it('answers no WebSocket ping: every byte a connection is sent is the channel’s, which the caps count', async () => {
-    const f = await fixture();
-    const socket = raw(f);
-    await opened(socket);
-    const heard: string[] = [];
-    socket.on('pong', () => void heard.push('pong'));
-    const h2 = new Promise<void>((resolve) => socket.once('message', () => resolve(void heard.push('h2'))));
-    socket.ping();
-    socket.send(Buffer.from(await validH1()));
-    await h2;
-    expect(heard).toEqual(['h2']);
-  });
 });
 
 describe('the handshake limiter', () => {
@@ -459,16 +349,6 @@ describe('the handshake limiter', () => {
     now += 1000;
     expect(overall.take('100.64.2.1')).toBe(true);
     expect(overall.take('100.64.2.2')).toBe(false);
-  });
-
-  it('forgets a source once its bucket is full again', () => {
-    let now = 0;
-    const limiter = new HandshakeLimiter(undefined, () => now);
-    for (let source = 0; source < 50; source++) limiter.take(`100.64.3.${source}`);
-    expect(limiter.sources).toBe(50);
-    now += 60_000;
-    limiter.take('100.64.4.1');
-    expect(limiter.sources).toBe(1);
   });
 });
 

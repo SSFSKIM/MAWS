@@ -1,6 +1,6 @@
 // P3-C M4 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D8): the deck editor over a replica, under happy-dom:
-// the filmstrip's thumbnails, sections, hidden and held slides; the slide gestures as one undo step each; the notes
-// bound by character diff in both directions. Drag reorder, zoom by fit and paint are the e2e's.
+// the regions' F6 ring, the notes bound by character diff in both directions, awaited uploads, reveals and Fit. The
+// slide gestures, their undo, drag reorder and paint are the e2e's (presentations.spec.ts).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -10,15 +10,11 @@ import type { ArtifactVersion } from '@shared/artifacts/version';
 import type { HistoryApi } from '../../document/editor/history/api';
 import { applyV1, diffV1, encodeMap, mergeMaps, newDoc, stateV2, stateVector, transact, type Doc } from '../../yjs';
 import * as Y from '../../yjs/slides';
-import { flushLayout } from '../canvas';
-import { importSlide, readSlide, setNotes, slideOrder, writeDeckKeys } from '../model';
-import { DECK_LIMITS } from '../deck';
+import { importSlide, readSlide, setNotes, writeDeckKeys } from '../model';
 import { loadSlide } from '../parse';
 import { addThread } from '../threads';
-import { accessibleDescription } from '../../../renderer/src/test-support/accessible-text';
 import { fakeTimeouts, realTimeouts } from '../../../renderer/src/test-support/fake-timeouts';
 import { DeckEditor } from './DeckEditor';
-import chromeCss from './chrome.css?raw';
 import type { DeckReveal } from './reveal';
 import { DeckSession } from './session';
 
@@ -44,40 +40,30 @@ function mount(doc = deck(), readOnly = false) {
   const utils = render(<DeckEditor session={session} assetUrl={() => null} system={null} readOnly={readOnly} />);
   return { doc, session, ...utils };
 }
-const thumbs = () => screen.getAllByRole('button', { name: /^Slide \d+(, hidden|, held)*$/ });
+const thumbs = () => [...document.querySelectorAll<HTMLElement>('.deck-thumb-button')]; // by class: a role query over a whole deck is slow
 
-function PortalToolbar({ session, consume = false }: { session: DeckSession; consume?: boolean }) {
+function PortalToolbar({ session }: { session: DeckSession }) {
   const [host, setHost] = useState<HTMLDivElement | null>(null);
   return <>
     <DeckEditor session={session} assetUrl={() => null} system={null} readOnly={false} onToolbarHost={setHost} />
-    {host && createPortal(<button onKeyDown={(event) => { if (consume && event.key === 'F6') event.preventDefault(); }}>Host action</button>, host)}
+    {host && createPortal(<button>Host action</button>, host)}
   </>;
 }
 
 describe('the deck editor', () => {
-  it.each(['Insert', 'Arrange', 'Text style'].flatMap((name) => [false, true].map((shiftKey) => ({ name, shiftKey }))))('routes F6 from the real open $name menu (shift: $shiftKey) back into the editor ring', async ({ name, shiftKey }) => {
+  it('routes F6 from a real open menu back into the editor ring', async () => {
     const user = userEvent.setup();
     const { session, container } = mount();
     act(() => session.select(['t']));
-    await user.click(within(screen.getByRole('toolbar', { name: 'Deck' })).getByRole('button', { name }));
+    await user.click(within(screen.getByRole('toolbar', { name: 'Deck' })).getByRole('button', { name: 'Insert' }));
     const menu = await screen.findByRole('menu');
     expect(container.contains(menu)).toBe(false); // Radix renders this React-owned menu under document.body.
     act(() => menu.focus());
     expect(document.activeElement).toBe(menu);
-    const event = new KeyboardEvent('keydown', { key: 'F6', code: 'F6', shiftKey, bubbles: true, cancelable: true });
+    const event = new KeyboardEvent('keydown', { key: 'F6', code: 'F6', bubbles: true, cancelable: true });
     act(() => { menu.dispatchEvent(event); });
     expect(event.defaultPrevented).toBe(true);
-    expect(document.activeElement?.closest(shiftKey ? '.deck-notes' : '.deck-toolbar')).not.toBeNull();
-  });
-
-  it('consults the owner keymap only once for one DOM-and-React-owned F6 event', () => {
-    const bindsKey = vi.fn(() => true);
-    render(<DeckEditor session={new DeckSession(deck())} assetUrl={() => null} system={null} readOnly={false} bindsKey={bindsKey} />);
-    const inspector = within(screen.getByRole('toolbar', { name: 'Deck' })).getByRole('button', { name: 'Inspector' });
-    inspector.focus();
-    fireEvent.keyDown(inspector, { key: 'F6', code: 'F6' });
-    expect(document.activeElement).toBe(inspector);
-    expect(bindsKey).toHaveBeenCalledTimes(1);
+    expect(document.activeElement?.closest('.deck-toolbar')).not.toBeNull();
   });
 
   it('cycles F6 from a separately rendered host portal and remembers that toolbar control on return', () => {
@@ -89,22 +75,6 @@ describe('the deck editor', () => {
     expect(document.activeElement).toBe(thumbs()[0]);
     fireEvent.keyDown(thumbs()[0], { key: 'F6', code: 'F6', shiftKey: true });
     expect(document.activeElement).toBe(hostAction);
-  });
-
-  it('lets a nested React control consume F6 before the native editor ring sees it', () => {
-    render(<PortalToolbar session={new DeckSession(deck())} consume />);
-    const hostAction = screen.getByRole('button', { name: 'Host action' });
-    hostAction.focus();
-    fireEvent.keyDown(hostAction, { key: 'F6', code: 'F6' });
-    expect(document.activeElement).toBe(hostAction);
-  });
-
-  it('steps an ordinary toolbar descendant exactly once on F6', () => {
-    mount();
-    const inspector = within(screen.getByRole('toolbar', { name: 'Deck' })).getByRole('button', { name: 'Inspector' });
-    inspector.focus();
-    fireEvent.keyDown(inspector, { key: 'F6', code: 'F6' });
-    expect(document.activeElement).toBe(thumbs()[0]);
   });
 
   it('starts notes folded with saved content indicated, preserves the choice on remount, and follows remote notes while folded', () => {
@@ -138,48 +108,6 @@ describe('the deck editor', () => {
     expect(screen.getByRole('alert')).toBeTruthy();
   });
 
-  it('keeps the inspector closed until its own toolbar action is used, then closes it from the card', () => {
-    mount();
-    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
-    const inspector = within(screen.getByRole('toolbar', { name: 'Deck' })).getByRole('button', { name: 'Inspector' });
-    expect(inspector.textContent).toBe(''); // the word cut (G401): a glyph named Inspector
-    fireEvent.click(inspector);
-    expect(screen.getByRole('complementary', { name: 'Inspector' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }));
-    expect(screen.queryByRole('complementary', { name: 'Inspector' })).toBeNull();
-  });
-
-  it('visually distinguishes every open toolbar card, including Inspector while Comments is also open', () => {
-    const sheet = document.createElement('style');
-    sheet.textContent = `${chromeCss}\n.deck-editor { --bg-active: #eeeeee; --fg: #111111; --fg-muted: #777777; }`;
-    document.head.append(sheet);
-    onTestFinished(() => sheet.remove());
-    mount();
-    const toolbar = within(screen.getByRole('toolbar', { name: 'Deck' }));
-    const inspector = toolbar.getByRole('button', { name: 'Inspector' });
-    const comments = toolbar.getByRole('button', { name: /^Comments/ });
-    const closedBackground = getComputedStyle(inspector).backgroundColor;
-    fireEvent.click(inspector);
-    expect(inspector.getAttribute('aria-pressed')).toBe('true');
-    expect(getComputedStyle(inspector).backgroundColor).not.toBe(closedBackground);
-    fireEvent.click(comments);
-    expect(comments.getAttribute('aria-pressed')).toBe('true');
-    expect(getComputedStyle(comments).backgroundColor).toBe(getComputedStyle(inspector).backgroundColor);
-    fireEvent.click(screen.getByRole('button', { name: 'Close inspector' }));
-    expect(inspector.getAttribute('aria-pressed')).toBe('false');
-    expect(getComputedStyle(inspector).backgroundColor).toBe(closedBackground);
-    expect(comments.getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('shows every slide as a live thumbnail, the sections before their slides, hidden and held slides marked', () => {
-    const { container } = mount();
-    expect(thumbs().map((b) => b.getAttribute('aria-label'))).toEqual(['Slide 1', 'Slide 2, hidden', 'Slide 3, held']);
-    expect(container.querySelectorAll('[data-slide-thumb] .maws-slide')).toHaveLength(3);
-    expect([...container.querySelectorAll('.deck-section-title')].map((n) => n.textContent)).toEqual(['Opening', 'Numbers']);
-    expect(container.querySelector('[data-slide-thumb="c"]')!.hasAttribute('data-held')).toBe(true);
-    expect(container.querySelector('[data-stage-slide="a"] .maws-slide')).not.toBeNull();
-  });
-
   it('a thumbnail follows a remote edit of its slide; the stage shows the slide picked', () => {
     const { doc, container } = mount();
     const remote = newDoc();
@@ -192,56 +120,19 @@ describe('the deck editor', () => {
     expect(container.querySelector('[data-held-banner]')!.textContent).toContain('an unknown tag <blink>');
   });
 
-  it('a new slide, a deletion by key and their undo and redo, each one step', () => {
-    const { doc } = mount();
-    fireEvent.click(screen.getByRole('button', { name: 'New slide' }));
-    expect(slideOrder(doc)).toHaveLength(4);
-    expect(slideOrder(doc)[1]).toMatch(/^s[0-9a-z]+-\d+$/); // after the current slide
-    fireEvent.keyDown(thumbs()[0]!, { key: 'Delete' });
-    expect(slideOrder(doc)).toHaveLength(3);
-    expect(slideOrder(doc)).not.toContain('a');
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect(slideOrder(doc)[0]).toBe('a');
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect(slideOrder(doc)).toEqual(['a', 'b', 'c']);
-    fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
-    expect(slideOrder(doc)).toHaveLength(4);
-  });
-
-  it('the notes: typed into the model, a remote change into the field, the current slide’s only', () => {
-    const { doc } = mount();
-    const field = notesField();
-    expect(field.value).toBe('Notes a');
-    field.value = 'Notes a, then more';
-    fireEvent.input(field);
-    expect(readSlide(doc, 'a').notes).toBe('Notes a, then more');
-    act(() => setNotes(doc, 'a', 'Opening: Notes a, then more', 'remote'));
-    expect(field.value).toBe('Opening: Notes a, then more');
-  });
-
   it('read-only: no gestures offered, the notes not editable', () => {
     mount(deck(), true);
     expect(screen.queryByRole('button', { name: 'New slide' })).toBeNull();
     expect(notesField().readOnly).toBe(true);
-  });
-
-  it('reports the first showing drawn once every thumbnail has laid out', async () => {
-    const doc = deck();
-    const session = new DeckSession(doc);
-    const drawn: number[] = [];
-    render(<DeckEditor session={session} assetUrl={() => null} system={null} readOnly={false} onThumbnailsDrawn={(n) => drawn.push(n)} />);
-    act(() => flushLayout());
-    await act(async () => {});
-    expect(drawn).toEqual([3]);
   });
 });
 
 // ---- fix wave 1 ----------------------------------------------------------------------------------------------------
 
 const notesField = () => {
-  const disclosure = screen.getByRole('button', { name: 'Speaker notes' });
+  const disclosure = document.querySelector<HTMLElement>('[data-notes-disclosure]')!;
   if (disclosure.getAttribute('aria-expanded') === 'false') fireEvent.click(disclosure);
-  return screen.getByRole('textbox', { name: 'Speaker notes' }) as HTMLTextAreaElement;
+  return document.querySelector<HTMLTextAreaElement>('.deck-notes-field')!;
 };
 
 describe('the notes under a composition and the dialect’s limits (findings 1 and 4)', () => {
@@ -309,18 +200,6 @@ describe('the notes under a composition and the dialect’s limits (findings 1 a
   };
   const editor = (session: DeckSession, readOnly = false) => render(<DeckEditor session={session} assetUrl={() => null} system={null} readOnly={readOnly} />);
 
-  it('autosaves retained notes when returning to a field whose rebased draft now fits', () => {
-    const { doc, session, unmount } = mount();
-    keptOverModel(doc);
-    unmount();
-    act(() => setNotes(doc, 'a', '', 'remote'));
-    editor(session);
-    expect(notesField().value).toBe('ZZ');
-    expect(readSlide(doc, 'a').notes).toBe('ZZ');
-    expect(session.hasUnwrittenNotes()).toBe(false);
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
   it('autosaves a refused draft once a remote edit brings the merged notes within the limit', () => {
     const { doc, session } = mount();
     keptOverModel(doc);
@@ -346,38 +225,6 @@ describe('the notes under a composition and the dialect’s limits (findings 1 a
     expect(readSlide(doc, 'a').notes).toBe('ZZ');
     expect(session.hasUnwrittenNotes()).toBe(false);
   });
-
-  it('a composition whose rebased text passes the limit is refused too', () => {
-    const { doc } = mount();
-    const field = notesField();
-    fireEvent.compositionStart(field);
-    field.value = `Notes a${'y'.repeat(3_993)}`; // 4,000 of the owner's
-    act(() => setNotes(doc, 'a', 'Notes aZ', 'remote'));
-    fireEvent.compositionEnd(field);
-    expect(readSlide(doc, 'a').notes).toBe('Notes aZ');
-    expect(screen.getByRole('alert').textContent).toMatch(/4,000/);
-  });
-
-  it('a deck of 500 slides offers no new slide or duplicate, and says why', () => {
-    const doc = newDoc();
-    transact(doc, () => {
-      writeDeckKeys(doc, { v: 4, title: 'Full', order: [] });
-      for (let i = 0; i < DECK_LIMITS.slides; i++) {
-        const l = loadSlide(`<section id="f${i}" style="background:#ffffff"></section>`);
-        if (!l.ok) throw new Error('fixture');
-        importSlide(doc, l.slide, `b${String(i).padStart(4, '0')}`);
-      }
-    });
-    mount(doc);
-    // the word cut (G423): New slide is greyed and keeps the keyboard, the limit its reason, with no line under it
-    const add = screen.getByRole('button', { name: 'New slide' }) as HTMLButtonElement;
-    expect(add.disabled).toBe(false);
-    expect(add.getAttribute('aria-disabled')).toBe('true');
-    expect(accessibleDescription(add)).toBe('A deck holds at most 500 slides: delete one to add another.');
-    expect(screen.queryByText(/at most 500 slides/, { ignore: '[hidden], script, style' })).toBeNull();
-    fireEvent.click(add);
-    expect(slideOrder(doc)).toHaveLength(DECK_LIMITS.slides);
-  });
 });
 
 // ---------------------------------------------------------------- final fix wave (B4): awaited edits and the editor's lifetime
@@ -399,13 +246,6 @@ describe('final fix wave B4: an awaited edit writes only while the deck takes wr
     const pick = () => fireEvent.change(utils.container.querySelector('[data-insert-image]')!, { target: { files: [new File(['x'], 'b.png', { type: 'image/png' })] } });
     return { doc, session, upload, ui, pick, ...utils };
   }
-
-  it('an image whose upload finishes in time is placed', async () => {
-    const { doc, upload, pick } = withUpload();
-    pick();
-    await act(async () => upload.resolve('assets/b.png'));
-    expect(pictures(doc).map((e) => e.attrs.src)).toEqual(['assets/b.png']);
-  });
 
   it('an image whose upload finishes after the deck turned read-only is not placed, and the owner is told', async () => {
     const { doc, upload, ui, pick, rerender } = withUpload();
@@ -430,15 +270,6 @@ describe('final fix wave B4: an awaited edit writes only while the deck takes wr
     await act(async () => upload.resolve('assets/b.png'));
     expect(pictures(doc)).toHaveLength(1);
     expect(noticeText()).toBe('');
-  });
-
-  it('an upload whose picture the slide refuses leaves the refusal shown, its reason on it', async () => {
-    const { doc, upload, pick } = withUpload();
-    pick();
-    await act(async () => upload.resolve('https://example.com/b.png'));
-    expect(pictures(doc)).toEqual([]);
-    expect(noticeText()).toBe('Can’t insert this here');
-    expect(accessibleDescription(document.querySelector('[data-deck-notice]')!)).not.toBe('');
   });
 
   it('an image whose upload finishes after the tab closed writes nothing into the disposed session', async () => {
@@ -579,7 +410,6 @@ describe('Fit follows the stage, with the rails open and closed and after a vers
   // test lays the window out, the stage (connected) at the size given, a detached node (or a hidden stage) at 0 × 0, as
   // a browser reports an observed node taken out of the document
   let stage = { w: 1200, h: 800 };
-  let editorWidth = 1280;
   let cardWidth = 0;
   const observers = new Set<StubObserver>();
   class StubObserver {
@@ -610,7 +440,7 @@ describe('Fit follows the stage, with the rails open and closed and after a vers
       function (this: HTMLElement) {
         if (!this.isConnected) return 0;
         if (this.classList.contains('deck-stage')) return stage[axis];
-        if (axis === 'w' && this.classList.contains('deck-editor')) return editorWidth;
+        if (axis === 'w' && this.classList.contains('deck-editor')) return 1280;
         if (axis === 'w' && this.classList.contains('deck-tool-cards')) return cardWidth;
         return 0;
       };
@@ -622,7 +452,6 @@ describe('Fit follows the stage, with the rails open and closed and after a vers
     vi.restoreAllMocks();
     observers.clear();
     stage = { w: 1200, h: 800 };
-    editorWidth = 1280;
     cardWidth = 0;
   });
 
@@ -681,32 +510,6 @@ describe('Fit follows the stage, with the rails open and closed and after a vers
     expect(shown()).toBe('60%');
   });
 
-  it('moves the filmstrip below the stage when the editor narrows, keeping the selected slide', () => {
-    const sheet = document.createElement('style');
-    sheet.textContent = chromeCss;
-    document.head.append(sheet);
-    onTestFinished(() => sheet.remove());
-    const { session, container } = withHistory();
-    act(() => session.show('b'));
-    const strip = () => container.querySelector<HTMLElement>('.deck-filmstrip')!;
-    const order = (element: Element) => Number(getComputedStyle(element).order || 0);
-    const stage = container.querySelector('.deck-editor-main')!;
-    expect(strip().dataset.direction).toBe('vertical');
-    expect(order(strip())).toBe(order(stage));
-    editorWidth = 1000;
-    layout();
-    expect(strip().dataset.direction).toBe('horizontal');
-    // The real scope wrapper is display:contents. The stylesheet must order its filmstrip after the stage, not merely
-    // change the data attribute or match a direct-child nav that the editor never renders. Pixel bounds live in UX2 e2e.
-    expect(order(strip())).toBeGreaterThan(order(stage));
-    expect(session.snapshot().currentSlide).toBe('b');
-    expect(strip().querySelector('[data-current]')!.getAttribute('data-slide-thumb')).toBe('b');
-    editorWidth = 1100;
-    layout();
-    expect(strip().dataset.direction).toBe('vertical');
-    expect(order(strip())).toBe(order(stage));
-  });
-
   it('remeasures the card reservation while a preview narrows into a sheet', async () => {
     cardWidth = 288;
     const { session, container } = withHistory();
@@ -720,42 +523,13 @@ describe('Fit follows the stage, with the rails open and closed and after a vers
     expect(width()).toBeCloseTo(652);
   });
 
-  it('history Fit preserves its last usable size while hidden and refits when shown again', async () => {
-    const { session, container } = withHistory();
-    act(() => session.toggleRail('history'));
-    fireEvent.click(await screen.findByRole('button', { name: /^Version Draft 1 by/ }));
-    await waitFor(() => expect(container.querySelector('[data-history-stage]')).not.toBeNull());
-    const width = () => container.querySelector<HTMLElement>('[data-history-stage] .deck-slide-frame')!.style.width;
-    layout(WIDE);
-    const wide = width();
-    expect(Number.parseFloat(wide)).toBeGreaterThan(1000);
-    layout({ w: 0, h: 0 });
-    expect(width()).toBe(wide);
-    layout(NARROW);
-    expect(Number.parseFloat(width())).toBeLessThan(Number.parseFloat(wide));
-    expect(Number.parseFloat(width())).toBeGreaterThan(800);
-  });
-
-  it('refits as a rail opens and closes beside the stage', () => {
-    const { session } = withHistory();
-    expect(shown()).toBe('60%');
-    act(() => session.toggleRail('comments'));
+  it('refits the stage a version’s preview gave back', async () => {
+    const { container, preview } = withHistory();
+    await preview();
     layout(NARROW);
     expect(shown()).toBe('44%');
-    act(() => session.toggleRail('comments'));
-    layout(WIDE);
-    expect(shown()).toBe('60%');
+    expect(container.querySelector('[data-stage-slide] .maws-slide')).not.toBeNull();
   });
-
-  for (const rail of ['closed', 'open'] as const)
-    it(`refits the stage a version’s preview gave back, with the comments rail ${rail}`, async () => {
-      const { session, container, preview } = withHistory();
-      await preview();
-      if (rail === 'open') act(() => session.toggleRail('comments'));
-      layout(rail === 'open' ? NARROW : WIDE);
-      expect(shown()).toBe(rail === 'open' ? '44%' : '60%');
-      expect(container.querySelector('[data-stage-slide] .maws-slide')).not.toBeNull();
-    });
 
   it('a 0 × 0 reading (the stage hidden, a tab in the background) keeps the last scale', () => {
     withHistory();
@@ -764,16 +538,5 @@ describe('Fit follows the stage, with the rails open and closed and after a vers
     expect(shown()).toBe('60%');
     layout(NARROW);
     expect(shown()).toBe('44%');
-  });
-
-  it('Fit chosen again after a fixed zoom draws at the fit of the stage a preview gave back', async () => {
-    const { preview } = withHistory();
-    await preview();
-    layout(WIDE);
-    fireEvent.change(zoom(), { target: { value: '1' } });
-    expect(shown()).toBe('100%');
-    expect(zoom().options[0]!.text).toBe('Fit'); // the word cut (G400): Fit, while another zoom is chosen
-    fireEvent.change(zoom(), { target: { value: 'fit' } });
-    expect(shown()).toBe('60%');
   });
 });

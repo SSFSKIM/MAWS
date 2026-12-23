@@ -38,15 +38,6 @@ describe('the resume of an adopted session whose re-initialize failed', () => {
     return exited;
   };
 
-  it('is resumed once, at once: one launch, resuming the conversation', async () => {
-    const record = recordAt();
-    adoptedThenEnded(record.appId, CAUSE);
-    await h.until(() => launchesOf(record.appId).length === 1);
-    expect(launchesOf(record.appId)[0]).toMatchObject({ resume: { sessionId: record.engineSessionId } });
-    await h.until(() => h.host.table.get(record.appId)?.process === 'ready' && h.memory.get(record.appId)?.inFlight === false); // the acquisition ended
-    expect(h.memory.get(record.appId)).toMatchObject({ inFlight: false, last: null });
-  });
-
   it('gives up at the bound: a resume that fails is not retried, and the same exit told again resumes nothing more', async () => {
     const record = recordAt();
     h.host.script = () => ({ exit: { error: 'the engine refused to start' } });

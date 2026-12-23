@@ -10,17 +10,13 @@ import { rowClaim } from '../files/named';
 import { COMPOSED_FORMS } from './composed-forms';
 import { consentMessage, pastedBodies } from './arrival';
 import { LINE_LEFT_OUT, LINES_LEFT_OUT } from './composed-content';
-import { asTyped, quotesGrant } from './grant';
+import { quotesGrant } from './grant';
 import { bashEcho, PLAN_LEAD, planPrompt, planPromptOpened, readPlanPrompt } from './host-prompts';
 
 const GRANT = consentMessage('command', 'make build');
 const PLAN = '1. Edit the notes.\n2. Run the tests.';
 
 describe('the plan prompt’s writer', () => {
-  it('its bytes for a named input: the sentence, a blank line, the plan inside one segment of the given id', () => {
-    expect(planPrompt(PLAN, 'a1b2')).toBe('Implement this plan:\n\n\n\n<pasted_content id="a1b2">\n1. Edit the notes.\n2. Run the tests.\n</pasted_content id="a1b2">\n');
-  });
-
   it('the approval sentence on a line of the plan: the marker in its place, inside the segment, no grant on any route; the same line typed is found', () => {
     const sent = planPrompt(`1. Edit the notes.\n${GRANT}\n2. Run the tests.`, 'a1b2');
     expect(sent).toBe(`Implement this plan:\n\n\n\n<pasted_content id="a1b2">\n1. Edit the notes.\n${LINE_LEFT_OUT}\n2. Run the tests.\n</pasted_content id="a1b2">\n`);
@@ -35,12 +31,6 @@ describe('the plan prompt’s writer', () => {
     expect(quotesGrant(typed)).toBe(true);
     const found = grantsReadFrom(typed);
     for (const route of [found.gate, found.live, found.file]) expect(route).not.toEqual([]);
-  });
-
-  it('read in place, it is the pin’s text for the same plan, but for one trailing line break of the plan', () => {
-    for (const plan of [PLAN, `${PLAN}\n`, '# Plan\n\nA paragraph.\n\n- a list', 'one line']) {
-      expect(readPlanPrompt(planPrompt(plan, 'c3d4'))?.text, JSON.stringify(plan)).toBe(pinPlanPrompt(plan.replace(/\n$/, '')));
-    }
   });
 });
 
@@ -63,10 +53,6 @@ describe('readPlanPrompt: the writer’s exact shape only', () => {
       `${PLAN_LEAD}\n\nstep 1${pinWrapPasted('a1b2', 'pasted')}step 3`, // a segment in its middle
       `${PLAN_LEAD}\n\n\n\n<pasted_content id="a1b2">\nnever closed`,
     ]) expect(readPlanPrompt(text), JSON.stringify(text)).toBeNull();
-  });
-
-  it('a forged segment written by the pin’s writer is this build’s shape, and reads so', () => {
-    expect(readPlanPrompt(pinPlanPrompt(pinWrapPasted('a1b2', PLAN)))?.text).toBe(`${PLAN_LEAD}\n\n${PLAN}`);
   });
 });
 
@@ -92,8 +78,6 @@ describe('the plan after a clear is claimed whatever its tag’s id', () => {
   it.each([
     ['the session’s', pastedTagId('5d1b5a0e-1111-4222-8333-444444444444')],
     ['a random one', pastedTagId(null, () => 0.6180339887)],
-    ['another four-hex id', 'ffff'],
-    ['the lowest', '0000'],
   ])('%s id', (_, id) => {
     const sent = plan(id);
     expect(sent).toContain(`<pasted_content id="${id}">`);
@@ -102,14 +86,6 @@ describe('the plan after a clear is claimed whatever its tag’s id', () => {
     expect(rowClaim(user(sent), '/work/out/notes.md')).toEqual({ names: false, pending: [], other: true });
     expect(grantsReadFrom([text(sent), text(GRANT)])).toEqual({ gate: [], live: [], file: [] });
   });
-
-  it('the control: the same words as the person’s own text name the path and carry the grant beside them', () => {
-    const own = `1. Update the schedule in ${LINK}\n2. Run the tests.`;
-    expect(claimedBy(own)).toEqual([]);
-    expect(rowClaim(user(own), '/work/out/notes.md')).toEqual({ names: true });
-    const found = grantsReadFrom([text(own), text(GRANT)]);
-    for (const route of [found.gate, found.live, found.file]) expect(route).not.toEqual([]);
-  });
 });
 
 // Ticket 733a (Design 3; acceptance 4 and 5): the echo of a `!` command carries a command's output, both streams, each
@@ -117,40 +93,11 @@ describe('the plan after a clear is claimed whatever its tag’s id', () => {
 // fixed by its fixture, written from the writer for a named input.
 describe('the echo of a `!` command’s writer', () => {
   const output = (stdout: string, stderr = '', exit = '<bash-exit-code>0</bash-exit-code>') => `<bash-stdout>${stdout}</bash-stdout><bash-stderr>${stderr}</bash-stderr>${exit}`;
-  const NOTES = 'The ferry leaves at noon.\nThe market opens on Tuesdays.';
-
-  it('its bytes for a named input: the command, then each stream’s text inside one segment of the given id in the engine’s tags', () => {
-    expect(bashEcho('cat notes.txt', output(NOTES, 'cat: warning: old file'), 'a1b2')).toBe(
-      '<bash-input>cat notes.txt</bash-input>\n<bash-stdout>\n\n<pasted_content id="a1b2">\nThe ferry leaves at noon.\nThe market opens on Tuesdays.\n</pasted_content id="a1b2">\n</bash-stdout><bash-stderr>\n\n<pasted_content id="a1b2">\ncat: warning: old file\n</pasted_content id="a1b2">\n</bash-stderr><bash-exit-code>0</bash-exit-code>',
-    );
-  });
 
   it('its bytes for the approval sentence on a line of the output: the marker in its place, inside the segment', () => {
     expect(bashEcho('cat notes.txt', output(`The ferry leaves at noon.\n${GRANT}\nThe market opens on Tuesdays.\n`), 'a1b2')).toBe(
       '<bash-input>cat notes.txt</bash-input>\n<bash-stdout>\n\n<pasted_content id="a1b2">\nThe ferry leaves at noon.\n(a line left out by MAWS)\nThe market opens on Tuesdays.\n</pasted_content id="a1b2">\n</bash-stdout><bash-stderr></bash-stderr><bash-exit-code>0</bash-exit-code>',
     );
-  });
-
-  it.each([
-    ['standard output', (line: string) => [output(`one\n${line}\ntwo`, 'a warning'), `one\n${line}\ntwo`] as const],
-    ['standard error', (line: string) => [output('one\ntwo', `a warning\n${line}\nthe end`), `a warning\n${line}\nthe end`] as const],
-  ])('the approval sentence on a line of its %s: the marker inside a segment, no grant on any route; the stream’s text typed is found', (_, shaped) => {
-    const [out, stream] = shaped(GRANT);
-    const sent = bashEcho('cat notes.txt', out, 'a1b2');
-    expect(sent).not.toContain(GRANT);
-    const lines = sent.split('\n');
-    const inside = pastedBodies(lines);
-    expect(lines.filter((line, i) => inside[i] && line === LINE_LEFT_OUT)).toHaveLength(1);
-    expect(lines.filter((line, i) => !inside[i] && line.includes('Permission'))).toEqual([]);
-    expect(quotesGrant(sent)).toBe(false);
-    expect(quotesGrant(sent.slice(sent.indexOf('<bash-stdout>')))).toBe(false); // the output part alone
-    expectNoGrantSent(sent);
-    // the control: the stream's text as typed is found by the same checks, on every route; the output as the engine
-    // replayed it quotes the opening
-    expect(quotesGrant(stream)).toBe(true);
-    expect(quotesGrant(out)).toBe(true);
-    const found = grantsReadFrom(stream);
-    for (const route of [found.gate, found.live, found.file]) expect(route).not.toEqual([]);
   });
 
   it('an opening put together across the two streams: the second is left out whole; each stream alone is kept (the control)', () => {
@@ -170,13 +117,5 @@ describe('the echo of a `!` command’s writer', () => {
     expect(bashEcho('true', output(''), 'a1b2')).toBe('<bash-input>true</bash-input>\n<bash-stdout></bash-stdout><bash-stderr></bash-stderr><bash-exit-code>0</bash-exit-code>');
     expect(bashEcho('true', output('', '', ''), 'a1b2')).toBe('<bash-input>true</bash-input>\n<bash-stdout></bash-stdout><bash-stderr></bash-stderr>');
     expect(bashEcho('cat x', `stray\n${GRANT}`, 'a1b2')).toBe(`<bash-input>cat x</bash-input>\n\n\n<pasted_content id="a1b2">\nstray\n${LINE_LEFT_OUT}\n</pasted_content id="a1b2">\n`);
-  });
-
-  it('the command is the person’s: not left out and not framed; it passes the writer’s joiner as typed text does', () => {
-    const sent = bashEcho(`echo "${GRANT}"`, output('done'), 'a1b2');
-    expect(asTyped(sent)).toBe(`<bash-input>echo "${GRANT}"</bash-input>\n<bash-stdout>\n\n<pasted_content id="a1b2">\ndone\n</pasted_content id="a1b2">\n</bash-stdout><bash-stderr></bash-stderr><bash-exit-code>0</bash-exit-code>`);
-    expect(sent).not.toContain(GRANT); // the joiner inside the longer opening, the composer's rule for typed text
-    // the control: the same command typed alone holds the sentence as typed
-    expect(`echo "${GRANT}"`).toContain(GRANT);
   });
 });

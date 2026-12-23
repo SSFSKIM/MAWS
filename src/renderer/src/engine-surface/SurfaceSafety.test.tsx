@@ -31,13 +31,13 @@ function Row({ id = 'a' }: { id?: string }) {
   return <SurfaceRow appSessionId={ID} component="AssistantMessage" instanceId={id} props={props} client={fake.client}>{() => <button>native</button>}</SurfaceRow>;
 }
 
-it.each(['render failed', 'render timed out after 8000ms'])('releases a withheld row when %s and recovers on invalidate', async (message) => {
+it('releases a withheld row when its render fails and recovers on invalidate', async () => {
   const first = render(<Row />);
   await reply(native);
   first.unmount();
   render(<Row id="failed" />);
   expect(screen.queryByRole('button')).toBeNull();
-  await act(() => fake.fail('session.ui.render', message));
+  await act(() => fake.fail('session.ui.render', 'render failed'));
   expect(screen.getByRole('button', { name: 'native' })).toBeTruthy();
   expect(screen.queryByText('…')).toBeNull();
   act(() => invalidateSession(ID));

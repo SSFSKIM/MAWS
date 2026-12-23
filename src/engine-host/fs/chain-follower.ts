@@ -909,7 +909,7 @@ export class ChainFollower {
     this.options = options;
     this.resume = resume;
     if (options.checkpoint) this.pass = new CheckpointPass();
-    this.digest = options.digest ?? (this.pass && new PrefixHasher(undefined, resume?.digest));
+    this.digest = options.digest ?? (this.pass && new PrefixHasher(resume?.digest));
     this.reader = this.counted(reader);
     this.keys = resume?.keys ?? options.keys ?? new UuidKeys();
     this.core = this.freshCore();

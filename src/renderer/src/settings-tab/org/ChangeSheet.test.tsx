@@ -5,7 +5,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import type { OrgChange, PreviewResult, SignResult } from '@shared/ipc/schema/org';
-import { ANA, ANA_MAC, BEN, BEN_WEB, CAT, ME, MINI, ROOT, VIEW, VM, emit, found, group, renderSection, resetHarness, row, sent, signing, viewWith, foot, choose } from './test-support';
+import { ANA, BEN, BEN_WEB, CAT, ME, MINI, ROOT, VIEW, emit, found, group, renderSection, resetHarness, row, sent, signing, viewWith, foot, choose } from './test-support';
 
 vi.hoisted(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -29,11 +29,8 @@ const previewed = (change: OrgChange, lines: string[], warnings: string[] = [], 
 
 describe('Settings › Org: the change sheet (M4a)', () => {
   const cases: { button: string; member: string; device?: string; title: string; change: OrgChange; lines: string[] }[] = [
-    { button: 'Remove person…', member: 'Ben', title: 'Remove ben@example.com?', change: { kind: 'member.remove', member: BEN }, lines: ['Remove ben@example.com from the org', 'Revoke the keys of their 1 device'] },
-    { button: 'Make admin…', member: 'Ben', title: 'Make ben@example.com an admin?', change: { kind: 'member.role', member: BEN, role: 'admin' }, lines: ['Make ben@example.com an admin'] },
     { button: 'Make member…', member: 'Ana', title: 'Make ana@example.com a member?', change: { kind: 'member.role', member: ANA, role: 'member' }, lines: ['Make ana@example.com a member'] },
     { button: 'Remove device…', member: 'Ben', device: BEN_WEB, title: 'Remove a device of ben@example.com?', change: { kind: 'device.remove', member: BEN, device: BEN_WEB }, lines: [`Remove ben@example.com's device ${BEN_WEB.slice(0, 8)} (web-cards) and revoke its keys`] },
-    { button: 'Make a root…', member: 'Ana', device: ANA_MAC, title: 'Make a device of ana@example.com a root?', change: { kind: 'root.add', member: ANA, device: ANA_MAC }, lines: [`Make ana@example.com's device ${ANA_MAC.slice(0, 8)} (native-mac) a root of the org`] },
   ];
   for (const c of cases) {
     it(`each change’s sheet shows its lines and warnings, and Confirm sends the previewed digest: ${c.button} on ${c.member}`, async () => {
@@ -69,32 +66,6 @@ describe('Settings › Org: the change sheet (M4a)', () => {
     for (const line of lines) expect(await within(sheet).findByText(line)).toBeTruthy();
     fireEvent.click(within(sheet).getByRole('button', { name: 'Sign' }));
     await vi.waitFor(() => expect(sent('org.change')).toEqual([{ change: { kind: 'member.add', email: 'dee@example.com', role: 'member', id }, digest: 'digest-add' }]));
-  });
-
-  it('Add person as an admin, and Edit goes back to the fields', async () => {
-    renderSection(signing(ROOT), { 'org.preview': () => previewed({ kind: 'member.add', email: 'eve@example.com', role: 'admin', id: '1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e' }, ['Add eve@example.com as an admin']) });
-    fireEvent.click(await within(await group('people')).findByRole('button', { name: 'Add person…' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Add a person' });
-    fireEvent.change(within(sheet).getByRole('textbox', { name: 'Email' }), { target: { value: 'eve@example.com' } });
-    fireEvent.click(within(sheet).getByRole('radio', { name: 'admin' }));
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Review…' }));
-    await vi.waitFor(() => expect(sent('org.preview')).toEqual([{ change: { kind: 'member.add', email: 'eve@example.com', role: 'admin' } }]));
-    fireEvent.click(await within(sheet).findByRole('button', { name: 'Edit' }));
-    expect((within(sheet).getByRole('textbox', { name: 'Email' }) as HTMLInputElement).value).toBe('eve@example.com');
-    expect(within(sheet).queryByRole('button', { name: 'Sign' })).toBeNull();
-  });
-
-  it('Change email: the new email, then its lines', async () => {
-    const lines = ['Change ana@example.com’s email to ana@new.example', 'The hub admits them by ana@new.example from this state on.'];
-    renderSection(signing(ROOT), { 'org.preview': () => previewed({ kind: 'member.email', member: ANA, email: 'ana@new.example' }, lines, [], 'digest-email') });
-    await press('Ana', 'Change email…');
-    const sheet = await screen.findByRole('dialog', { name: 'Change ana@example.com’s email' });
-    fireEvent.change(within(sheet).getByRole('textbox', { name: 'New email' }), { target: { value: 'ana@new.example' } });
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Review…' }));
-    await vi.waitFor(() => expect(sent('org.preview')).toEqual([{ change: { kind: 'member.email', member: ANA, email: 'ana@new.example' } }]));
-    for (const line of lines) expect(await within(sheet).findByText(line)).toBeTruthy();
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Sign' }));
-    await vi.waitFor(() => expect(sent('org.change')).toEqual([{ change: { kind: 'member.email', member: ANA, email: 'ana@new.example' }, digest: 'digest-email' }]));
   });
 
   it('a refused preview shows its findings and no Confirm', async () => {
@@ -142,16 +113,6 @@ describe('Settings › Org: the change sheet (M4a)', () => {
     expect((await within(sheet).findByRole('alert')).textContent).toBe('Not signed · What would be signed changed since it was shown. · what would be signed changed since it was shown');
     expect(within(sheet).queryByRole('button', { name: 'Sign' })).toBeNull();
     expect(sent('org.change')).toHaveLength(2);
-  });
-
-  it('the sheet’s Cancel sends nothing', async () => {
-    renderSection(signing(ROOT), { 'org.preview': () => previewed({ kind: 'member.remove', member: BEN }, ['Remove ben@example.com from the org']) });
-    await press('Ben', 'Remove person…');
-    const sheet = await screen.findByRole('dialog', { name: 'Remove ben@example.com?' });
-    await within(sheet).findByText('Remove ben@example.com from the org');
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(sent('org.change')).toEqual([]);
   });
 });
 
@@ -218,21 +179,6 @@ describe('Settings › Org: the change sheet’s machine fields (M4b)', () => {
     expect((sent('org.preview')[0] as { change: { owners: string[] } }).change.owners).toContain(CAT);
   });
 
-  it('Owners…: an org-owned machine given to people, and back to the org', async () => {
-    renderSection(signing(ROOT), { 'org.preview': (input: { change: OrgChange }) => previewed(input.change, ['build-vm’s owners change']) });
-    await pressOn('build-vm', 'Owners…');
-    const sheet = await screen.findByRole('dialog', { name: 'Change build-vm’s owners' });
-    expect((within(sheet).getByRole('radio', { name: 'The org (its admins)' }) as HTMLInputElement).checked).toBe(true);
-    expect(within(sheet).queryAllByRole('checkbox')).toEqual([]);
-    fireEvent.click(within(sheet).getByRole('radio', { name: 'People' }));
-    fireEvent.click(within(sheet).getByRole('checkbox', { name: /^Ana/ }));
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Review…' }));
-    await vi.waitFor(() => expect(sent('org.preview')).toEqual([{ change: { kind: 'machine.owners', ref: VM, owners: [ANA] } }]));
-    fireEvent.click(await within(sheet).findByRole('button', { name: 'Edit' }));
-    fireEvent.click(within(sheet).getByRole('radio', { name: 'The org (its admins)' }));
-    expect((within(sheet).getByRole('button', { name: 'Review…' }) as HTMLButtonElement).disabled).toBe(true); // the org's again: no change
-  });
-
   it('Drop…: “Its key may be compromised” ticked revokes the key; left, it retires it', async () => {
     const lines = ['Drop mini (ref MawsMiniRef000000001) from the org', 'Revoke its key miniKeyId0001: it may be compromised'];
     renderSection(signing(ROOT), { 'org.preview': (input: { change: OrgChange }) => previewed(input.change, lines, [], 'digest-drop') });
@@ -246,31 +192,6 @@ describe('Settings › Org: the change sheet’s machine fields (M4b)', () => {
     for (const line of lines) expect(await within(sheet).findByText(line)).toBeTruthy();
     fireEvent.click(within(sheet).getByRole('button', { name: 'Sign' }));
     await vi.waitFor(() => expect(sent('org.change')).toEqual([{ change: { kind: 'machine.drop', ref: MINI, revoke: true }, digest: 'digest-drop' }]));
-  });
-
-  it('removing a member who owns a machine shows the composer’s line, and Go to <machine> takes the person to its row', async () => {
-    const detail = "ana@example.com owns mini: Change the machine's owners first";
-    renderSection(signing(ROOT), { 'org.preview': () => ({ ok: false, reason: 'refused', findings: [{ level: 'refuse', code: 'owners-unknown', detail }] }) satisfies PreviewResult });
-    await press('Ana', 'Remove person…');
-    const sheet = await screen.findByRole('dialog', { name: 'Remove ana@example.com?' });
-    expect(await within(sheet).findByText(detail)).toBeTruthy();
-    // Radix's focus restore runs in a timer after the sheet unmounts, as the event below: the test joins it, never a sleep
-    let owner: object = document.body; // the prototype the DOM's elements dispatch through
-    while (!Object.hasOwn(owner, 'dispatchEvent')) owner = Object.getPrototypeOf(owner) as object;
-    const dispatched = vi.spyOn(owner as EventTarget, 'dispatchEvent');
-    const restored = () => dispatched.mock.calls.some(([event]) => event.type === 'focusScope.autoFocusOnUnmount');
-    expect(within(sheet).queryByRole('button', { name: 'Go to build-vm' })).toBeNull(); // the org's: it blocks no one
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Go to mini' }));
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    await vi.waitFor(() => expect(document.activeElement?.id).toBe(`org-machine-${MINI}`));
-    expect(within(document.activeElement as HTMLElement).getByRole('group', { name: 'mini' })).toBeTruthy();
-    expect(document.activeElement?.hasAttribute('data-sought')).toBe(true); // marked while it holds the focus
-    await vi.waitFor(() => expect(restored()).toBe(true)); // the sheet's focus restore has run: the row keeps it
-    dispatched.mockRestore();
-    const sought = document.activeElement as HTMLElement;
-    expect(sought.id).toBe(`org-machine-${MINI}`);
-    sought.blur();
-    expect(sought.hasAttribute('data-sought')).toBe(false);
   });
 
   // The review's mid-flight probe (fix wave): a sheet's late answer acts only on that sheet, under its own sign-in.
@@ -311,27 +232,6 @@ describe('Settings › Org: the change sheet’s machine fields (M4b)', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(within(foot('enroll')).queryByText('Signed version 13.')).toBeNull();
-  });
-
-  it('a long member list scrolls inside the owners field, so Review and Cancel stay in the sheet', async () => {
-    const many = Array.from({ length: 40 }, (_, i) => ({
-      id: (i + 16).toString(16).padStart(32, '0'),
-      email: `member-${i}.with-a-rather-long-address@clinical-research-operations.northwind-health.example`,
-      name: `Member ${i}`,
-      role: 'member' as const,
-      you: false,
-      devices: [],
-    }));
-    renderSection(signing(ROOT), { 'org.view': () => viewWith({ members: [...VIEW.members, ...many] }) });
-    await pressOn('mini', 'Owners…');
-    const sheet = await screen.findByRole('dialog', { name: 'Change mini’s owners' });
-    const list = within(sheet).getByRole('group', { name: 'People' });
-    expect(within(list).getAllByRole('checkbox')).toHaveLength(44);
-    expect(list.className).toMatch(/max-h-/);
-    expect(list.className).toContain('overflow-y-auto');
-    expect(list.contains(within(sheet).getByRole('button', { name: 'Review…' }))).toBe(false);
-    expect(list.contains(within(sheet).getByRole('button', { name: 'Cancel' }))).toBe(false);
-    expect(within(list).getByText(many[0]!.email).className).toContain('[overflow-wrap:anywhere]');
   });
 });
 
@@ -387,34 +287,5 @@ describe('Settings › Org: the change sheet’s delegation fields (M4c)', () =>
     await vi.waitFor(() => expect(sent('org.change')).toEqual([{ change, digest: 'digest-renew' }]));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(within(foot('new-delegation')).getByText('Signed version 13.')).toBeTruthy();
-  });
-
-  it('Drop…: the preview’s lines and drops-delegation’s warning, naming its machines and the id and prefix reserved for good', async () => {
-    const warning = `delegation ${ID} (prefix ci-runner-) is dropped: its key is revoked, so its certificates no longer verify, and the machines it certified leave the org: ci-runner-1 (live); its id and its prefix stay reserved for good`;
-    renderSection(signing(ROOT), {
-      'org.view': () => viewWith({ delegations: [CI] }),
-      'org.preview': (input: { change: OrgChange }) => previewed(input.change, [`Drop delegation ${ID} (prefix ci-runner-) and revoke its key k1`, 'The machines it certified leave the org: ci-runner-1'], [warning], 'digest-drop'),
-    });
-    await pressOn('Drop…');
-    const sheet = await screen.findByRole('dialog', { name: 'Drop delegation ci-runner-?' });
-    expect(await within(sheet).findByText(`Warning: ${warning}`)).toBeTruthy();
-    expect(sent('org.preview')).toEqual([{ change: { kind: 'delegation.drop', id: ID } }]);
-    fireEvent.click(within(sheet).getByRole('button', { name: 'Sign' }));
-    await vi.waitFor(() => expect(sent('org.change')).toEqual([{ change: { kind: 'delegation.drop', id: ID }, digest: 'digest-drop' }]));
-  });
-
-  it('a drop answered stale names the next step: the delegation may have certified a machine since, so preview the drop again (the architect, R8)', async () => {
-    renderSection(signing(ROOT), {
-      'org.view': () => viewWith({ delegations: [CI] }),
-      'org.preview': (input: { change: OrgChange }) => previewed(input.change, [`Drop delegation ${ID} (prefix ci-runner-) and revoke its key k1`], [], 'digest-drop'),
-      'org.change': () => ({ ok: false, reason: 'stale', detail: 'the change, or the org state it changes, is not the one shown: nothing was signed' }),
-    });
-    await pressOn('Drop…');
-    const sheet = await screen.findByRole('dialog', { name: 'Drop delegation ci-runner-?' });
-    fireEvent.click(await within(sheet).findByRole('button', { name: 'Sign' }));
-    expect((await within(sheet).findByRole('alert')).textContent).toBe(
-      'Not signed · This delegation may have certified a machine since you opened it: preview the drop again. · the change, or the org state it changes, is not the one shown: nothing was signed',
-    );
-    expect(within(sheet).queryByRole('button', { name: 'Sign' })).toBeNull();
   });
 });

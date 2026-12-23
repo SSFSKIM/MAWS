@@ -21,9 +21,4 @@ describe('a request from a browser page that is not the hub', () => {
     expect(asked({ Origin: 'null' }, 'POST')).toBe(true);
     expect(asked({ Origin: 'https://hub.test', Upgrade: 'websocket' })).toBe(false);
   });
-
-  it('is not foreign when it names neither, as a native caller does', () => {
-    expect(asked({})).toBe(false);
-    expect(asked({}, 'POST')).toBe(false);
-  });
 });

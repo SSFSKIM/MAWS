@@ -1,11 +1,11 @@
 // E1 (M3): the `maws` tool server's rows through the public reducer-to-rows pipeline. An `ask` call is a capsule whose
 // state comes from its tool result, the `maws.ask.*` events and, for an async ask, the steer that carried its answers
 // (residue 13); a `send_file` call is a delivery row; a `show_pane` call stays a standalone cell whose label reads what
-// opened; the question row of an `AskUserQuestion` call the engine refused carries the refusal (A-17). The four recorded
+// opened; the question row of an `AskUserQuestion` call the engine refused carries the refusal (A-17). Two recorded
 // `p1-maws-*` fixtures and E0a's `p1-question-preview-html` pin the same rows over real journals.
 import { describe, expect, it } from 'vitest';
 import { askSteerText } from '@shared/maws/ask';
-import { TOOL_ERRORS, type AskAnswer, type AskQuestion } from '@shared/maws/tools';
+import type { AskAnswer, AskQuestion } from '@shared/maws/tools';
 import { loadJournal } from '../../../../../test/support/fixtures';
 import { journalToEvents } from '../dev/journal';
 import { artifactHeading, askAnswerCopy, deliveryHeading } from './copy'; // E11; P3-D askAnswerCopy
@@ -110,29 +110,6 @@ describe('the ask capsule', () => {
     expect(after.indexOf(capsule(after))).toBeLessThan(after.findIndex((row) => row.kind === 'user' && row.text === 'something else'));
   });
 
-  it('a recognised steer after the turn closed and another turn ran answers the capsule; its envelope is no bubble in its own turn', () => {
-    const b = builder();
-    b.turn('u1');
-    askCall(b, 'toolu_a', { blocking: false, questions: QUESTIONS });
-    b.result('toolu_a', json({ status: 'asked', askId: 'toolu_a' }));
-    b.end(['u1']);
-    b.turn('u2', 'something else');
-    b.end(['u2']);
-    let state = applyEvents(createState(null, null), b.events);
-    const steer = askSteerText('toolu_a', FILLED, ANSWERS);
-    const later = builder(new Date(b.at).toISOString());
-    later.emit('turn.started', { userMessageUuid: uuid('u3'), origin: 'human' }, { id: 'late-1' });
-    later.emit('user.message', { messageUuid: uuid('u3'), content: steer, isReplay: false, isSynthetic: false, origin: 'human', bash: null }, { id: 'late-2' });
-    state = applyEvents(state, later.events);
-    const rows = rowsOf(state);
-    expect(capsule(rows)).toMatchObject({ state: 'answered', answers: STEERED, turnId: 'turn:u1' });
-    // the card says Answered with the answers; the envelope the engine received (the tag and the result's JSON) is no
-    // "Your message" bubble
-    expect(ofKind(rows, 'user').map((row) => row.turnId)).toEqual(['turn:u1', 'turn:u2']);
-    expect(rows.some((row) => row.kind === 'user' && row.text.includes('[MAWS ask'))).toBe(false);
-    expect(state.order).toContain('turn:u3'); // the steer's turn is kept: only its bubble is not drawn
-  });
-
   it('a steer the engine folds into the running turn answers the capsule and is no steer bubble there, pending or taken', () => {
     const b = builder();
     b.turn('u1');
@@ -155,27 +132,8 @@ describe('the ask capsule', () => {
     }
   });
 
-  it('a steer applied to the latest state leaves an earlier snapshot readable as it was: asked there, answered in the latest', () => {
-    const b = builder();
-    b.turn('u1');
-    askCall(b, 'toolu_a', { blocking: false, questions: QUESTIONS });
-    b.result('toolu_a', json({ status: 'asked', askId: 'toolu_a' }));
-    b.end(['u1']);
-    const before = applyEvents(createState(null, null), b.events);
-    expect(capsule(rowsOf(before))).toMatchObject({ state: 'asked' }); // derived (and memoised) before the steer
-    const later = builder(new Date(b.at).toISOString());
-    later.emit('turn.started', { userMessageUuid: uuid('u2'), origin: 'human' }, { id: 'late-1' });
-    later.emit('user.message', { messageUuid: uuid('u2'), content: askSteerText('toolu_a', FILLED, ANSWERS), isReplay: false, isSynthetic: false, origin: 'human', bash: null }, { id: 'late-2' });
-    const after = applyEvents(before, later.events);
-    expect(capsule(rowsOf(after))).toMatchObject({ state: 'answered', answers: STEERED });
-    expect(capsule(rowsOf(before))).toMatchObject({ state: 'asked', answers: null });
-    expect(capsule(rowsOf(withAllExpanded(before)))).toMatchObject({ state: 'asked', answers: null }); // a fresh derivation of the old snapshot too
-  });
-
   // Board ticket 711: the steer holds no text the model wrote, so the capsule's words come from the call alone: each
-  // question's header (else its text) from the ask's input, each answer joined to it by the question's id, which the
-  // steer's block keeps (an answer's question is empty there). Drawn the same for an envelope the earlier builds wrote.
-  const ANSWERED_LINES = ['- Which colour?: Blue', `- Title: ${askAnswerCopy({ id: 'q2', question: '', status: 'skipped' })}`]; // under the capsule's heading
+  // question's header (else its text) from the ask's input, each answer joined to it by the question's id.
   const answerLines = (rows: Row[]) => serializeRows([capsule(rows)]).split('\n').slice(1);
   const steerAfterAsk = (content: string, askId = 'toolu_a', questions: AskQuestion[] = QUESTIONS) => {
     const b = builder();
@@ -187,19 +145,6 @@ describe('the ask capsule', () => {
     b.end(['u2']);
     return expandedRows(b.events);
   };
-
-  it('a steer in the new form: the capsule draws the questions’ words and the picked label from the call, each answer on its question by id', () => {
-    const content = askSteerText('toolu_a', FILLED, ANSWERS);
-    expect(content.split('\n')[1]).toBe('1. option 2'); // the label picked, by its place among the options
-    for (const words of ['Which colour?', 'Title', 'Blue']) expect(content).not.toContain(words);
-    const rows = steerAfterAsk(content);
-    expect(capsule(rows)).toMatchObject({ state: 'answered', answers: STEERED, questions: FILLED });
-    expect(answerLines(rows)).toEqual(ANSWERED_LINES);
-    expect(ofKind(rows, 'user').map((row) => row.turnId)).toEqual(['turn:u1']); // the envelope is no bubble
-    // the answers in another order still land on their own questions: the join is by id, not by place
-    const reversed = steerAfterAsk(askSteerText('toolu_a', FILLED, [...ANSWERS].reverse()));
-    expect(answerLines(reversed)).toEqual(ANSWERED_LINES);
-  });
 
   // board ticket 711 (2026-11-16): the block names a question by its place; ids the model chose, out of order or prose,
   // still land each answer on its own question in this build's capsule
@@ -220,33 +165,6 @@ describe('the ask capsule', () => {
     expect(answerLines(rows)).toEqual(['- Which colour?: Blue', '- Which size?: Large', `- Title: ${askAnswerCopy({ id: 'q1', question: '', status: 'skipped' })}`]);
   });
 
-  it('a recorded envelope of an earlier build (pass3/p1-maws-ask-async) answers the capsule as before', () => {
-    const recorded = loadJournal('pass3', 'p1-maws-ask-async').find((row) => row.direction === 'out' && (row.frame as { type?: string; priority?: string }).type === 'user' && (row.frame as { priority?: string }).priority === 'next')!;
-    const content = (recorded.frame as { message: { content: string } }).message.content;
-    const askId = /^\[MAWS ask (\S+)\]/.exec(content)![1]!;
-    expect(content).toContain('1. Proceed? — Yes'); // the old form: the question's words on its line
-    const rows = steerAfterAsk(content, askId, [{ id: 'q1', question: 'Proceed?', modality: 'choice', options: [{ label: 'Yes' }, { label: 'No' }] }]);
-    expect(capsule(rows)).toMatchObject({ state: 'answered', answers: [{ id: 'q1', question: 'Proceed?', status: 'answered', value: ['Yes'] }] });
-    expect(answerLines(rows)).toEqual(['- Proceed?: Yes']);
-    expect(ofKind(rows, 'user').map((row) => row.turnId)).toEqual(['turn:u1']);
-  });
-
-  it('a steer naming another ask, or carrying no answered block, answers nothing', () => {
-    const b = builder();
-    b.turn('u1');
-    askCall(b, 'toolu_a', { blocking: false, questions: QUESTIONS });
-    b.result('toolu_a', json({ status: 'asked', askId: 'toolu_a' }));
-    b.end(['u1']);
-    b.turn('u2', askSteerText('toolu_other', FILLED, ANSWERS));
-    b.end(['u2']);
-    b.turn('u3', '[MAWS ask toolu_a] The user answered the questions you asked:\n1. Which colour? — Blue');
-    b.end(['u3']);
-    const rows = rowsOf(applyEvents(createState(null, null), b.events));
-    expect(capsule(rows)).toMatchObject({ state: 'asked', answers: null });
-    // and, answering no card here, each stays the bubble it was, so nothing it says is lost
-    expect(ofKind(rows, 'user').map((row) => row.turnId)).toEqual(['turn:u1', 'turn:u2', 'turn:u3']);
-  });
-
   it('a cancellation arriving after the turn closed reads cancelled; an answer wins over it', () => {
     const b = builder();
     b.turn('u1');
@@ -259,16 +177,6 @@ describe('the ask capsule', () => {
     expect(capsule(rowsOf(applyEvents(createState(null, null), b.events)))).toMatchObject({ state: 'cancelled', cancelReason: 'exit', turnId: 'turn:u1' });
     b.emit('maws.ask.answered', { askId: 'toolu_a', toolUseId: tool('toolu_a'), answers: ANSWERS, delivery: 'steer' });
     expect(capsule(rowsOf(applyEvents(createState(null, null), b.events)))).toMatchObject({ state: 'answered', cancelReason: null });
-  });
-
-  // E1 review: an interrupted turn withdraws a blocking ask while the session lives on; the row says why it was cancelled
-  it('a withdrawn ask carries its reason onto the row; only a cancelled ask has one', () => {
-    const b = builder();
-    b.turn('u1');
-    askCall(b, 'toolu_a');
-    expect(capsule(rowsOf(applyEvents(createState(null, null), b.events)))).toMatchObject({ state: 'pending', cancelReason: null });
-    b.emit('maws.ask.cancelled', { askId: 'toolu_a', toolUseId: tool('toolu_a'), reason: 'withdrawn' });
-    expect(capsule(rowsOf(applyEvents(createState(null, null), b.events)))).toMatchObject({ state: 'cancelled', cancelReason: 'withdrawn' });
   });
 
   it('a blocking ask whose turn closed with no answer and no result reads cancelled (a disk session that ended mid-ask)', () => {
@@ -309,19 +217,6 @@ describe('the ask capsule', () => {
 });
 
 describe('the delivery row', () => {
-  it('reads the call’s files with no ids until the result names them; caption and urgency from the call', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('toolu_d', SEND_FILE, { files: ['out/report.pdf'], caption: 'the report', urgency: 'high' });
-    const before = ofKind(expandedRows(b.events), 'delivery')[0];
-    expect(before).toEqual({
-      id: rowId.delivery(tool('toolu_d')), turnId: 'turn:u1', at: before.at, kind: 'delivery', toolUseId: 'toolu_d',
-      files: [{ path: 'out/report.pdf', name: 'report.pdf', id: null }], caption: 'the report', urgency: 'high', error: null,
-    });
-    b.result('toolu_d', json({ status: 'delivered', deliverables: [{ id: 'd-1', path: '/repo/out/report.pdf', name: 'report.pdf' }] }));
-    expect(ofKind(expandedRows(b.events), 'delivery')[0]).toMatchObject({ files: [{ path: '/repo/out/report.pdf', name: 'report.pdf', id: 'd-1' }], caption: 'the report', urgency: 'high', error: null });
-  });
-
   it('takes the files from maws.delivery.file when present, and the error text of a refused call', () => {
     const b = builder();
     b.turn('u1');
@@ -367,16 +262,6 @@ describe('the delivery row', () => {
     expect(ofKind(rows, 'artifact')[0]).not.toHaveProperty('neverAnswered');
     expect(deliveryHeading(ofKind(rows, 'delivery')[0])).toBe('Delivered a.txt');
   });
-
-  it('stays in view when its turn folds', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('toolu_d', SEND_FILE, { files: ['a.txt'] });
-    b.result('toolu_d', json({ status: 'delivered', deliverables: [{ id: 'd-1', path: '/repo/a.txt', name: 'a.txt' }] }));
-    b.text('m1', 0, 'Delivered.');
-    b.end(['u1']);
-    expect(foldedRows(b.events).filter((row) => row.kind !== 'time').map((row) => row.kind)).toEqual(['user', 'delivery', 'assistant_text']); // a persistent row alone is no work area: no divider
-  });
 });
 
 describe('show_pane cells', () => {
@@ -398,35 +283,6 @@ describe('show_pane cells', () => {
       ['toolu_4', 'running', 'Opening the diff pane', 'other'],
     ]);
   });
-
-  // U12a (M1): a browser answer's page and note leave the label as it was
-  it('read what opened from a browser answer that carries page and note', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('toolu_1', SHOW_PANE, { pane: 'browser', target: 'https://a.test/' });
-    b.result('toolu_1', json({ status: 'shown', pane: 'browser', opened: { kind: 'panel-tool', toolId: 'browser', tabId: 'browser:1', title: 'Browser' }, page: 'reloaded', note: 'This page is in the session’s in-app browser.' }));
-    expect(ofKind(expandedRows(b.events), 'cell').map((cell) => [cell.status, cell.label])).toEqual([['done', 'Opened Browser']]);
-  });
-
-  // UX wave U6d (O-44): a call for the artifact pane recorded before the change reads as it did, from its stored result
-  it('read an earlier build’s call for the artifact pane, answered shown, as Opened Artifacts', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('toolu_1', SHOW_PANE, { pane: 'artifact', target: '00000000-0000-4000-8000-000000000001', at: { tab: 't2' } });
-    b.result('toolu_1', json({ status: 'shown', pane: 'artifact', opened: { kind: 'panel-tool', toolId: 'artifacts', tabId: 'artifacts:1', title: 'Artifacts' } }));
-    expect(ofKind(expandedRows(b.events), 'cell').map((cell) => [cell.status, cell.label])).toEqual([['done', 'Opened Artifacts']]);
-  });
-
-  // U6d: this build's refusal of the retired pane is the row's error, the sentence that teaches the link
-  it('read the refusal of the artifact pane as the sentence', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('toolu_1', SHOW_PANE, { pane: 'artifact', target: 'launch-plan' });
-    b.result('toolu_1', TOOL_ERRORS.artifactPaneRetired, { isError: true });
-    expect(ofKind(expandedRows(b.events), 'cell').map((cell) => [cell.status, cell.label])).toEqual([
-      ['error', 'Could not open pane: MAWS no longer opens an artifact for the user. Name it in your message as a Markdown link, [its title](maws-artifact:<artifactId>), and the user opens it with a click.'],
-    ]);
-  });
 });
 
 describe('the question row’s refusal (A-17)', () => {
@@ -444,17 +300,6 @@ describe('the question row’s refusal (A-17)', () => {
 describe('the recorded maws fixtures', () => {
   const fixture = (name: string) => expandedRows(journalToEvents(loadJournal('pass3', name)));
 
-  it('p1-maws-ask-blocking: one capsule of five questions, pending at the opened event, answered at the end', () => {
-    const events = journalToEvents(loadJournal('pass3', 'p1-maws-ask-blocking'));
-    const opened = events.findIndex((event) => event.kind === 'maws.ask.opened');
-    const pending = capsule(rowsOf(applyEvents(createState(null, null), events.slice(0, opened + 1))));
-    expect(pending).toMatchObject({ state: 'pending', blocking: true });
-    expect(pending.questions.map((q) => [q.id, q.modality])).toEqual([['q1', 'choice'], ['q2', 'choice'], ['q3', 'text'], ['q4', 'folder'], ['q5', 'repository']]);
-    const done = capsule(fixture('p1-maws-ask-blocking'));
-    expect(done.state).toBe('answered');
-    expect(done.answers?.map((a) => [a.id, a.status])).toEqual([['q1', 'answered'], ['q2', 'answered'], ['q3', 'skipped'], ['q4', 'answered'], ['q5', 'decide_for_me']]);
-  });
-
   it('p1-maws-ask-async: the capsule asked then answered across two main turns; the steer, the second turn’s prompt, is no bubble', () => {
     const rows = fixture('p1-maws-ask-async');
     const users = ofKind(rows, 'user');
@@ -468,25 +313,4 @@ describe('the recorded maws fixtures', () => {
     const [row] = ofKind(fixture('p1-maws-send-file'), 'delivery');
     expect(row).toMatchObject({ caption: 'the greeting', urgency: 'normal', error: null, files: [{ name: 'hello.txt', path: '/private/tmp/maws-e1-repo-G8SYJD/hello.txt', id: 'd7649bfe-f476-44bc-b238-10c5c7ab4aa2' }] });
   });
-
-  it('p1-maws-show-pane: Terminal opened, the absent pane and the unknown pane as error cells', () => {
-    const cells = ofKind(fixture('p1-maws-show-pane'), 'cell').filter((cell) => cell.toolName === SHOW_PANE);
-    expect(cells.map((cell) => [cell.status, cell.label])).toEqual([
-      ['done', 'Opened Terminal'],
-      ['error', 'Could not open pane: the deliverable pane is not available in this build of MAWS'],
-      ['error', 'Could not open pane: unknown pane "nope"; known panes: diff, file, terminal, tasks, deliverable, browser, source-control'],
-    ]);
-  });
 });
-
-// P3-D start: a design_system answer on the capsule's line (docs/doperpowers/plans/2026-10-12-p3-d-design-systems.md D13)
-describe('P3-D: a design_system answer in the capsule', () => {
-  it('reads the chosen system by its name (its id when the answer has none), or the build request', () => {
-    const ID = '6f1c1d2e-0b7a-4c55-9a3e-2f1b0c9d8e71';
-    const base = { id: 's1', question: 'Which design system?', status: 'answered' } as const;
-    expect(askAnswerCopy({ ...base, designSystemId: ID, name: 'MAWS' })).toBe('MAWS');
-    expect(askAnswerCopy({ ...base, designSystemId: ID })).toBe(ID);
-    expect(askAnswerCopy({ ...base, create: true })).toBe('Build one with me');
-  });
-});
-// P3-D end

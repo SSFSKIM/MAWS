@@ -275,8 +275,8 @@ function agentsAtWork(recording: Recording): number {
   return launched + 1;
 }
 
-// A turn a touch scene adds to the session-view recording, after its last turn and before the session ends (as
-// long-inputs.ts adds one): one of MAWS's own tool calls, which the recordings do not hold, written as the engine writes
+// A turn a touch scene adds to the session-view recording, after its last turn and before the session ends:
+// one of MAWS's own tool calls, which the recordings do not hold, written as the engine writes
 // its rows — a historical browser call (`mcp__maws__browser_navigate`) with its result, the time it took and a wait for
 // the person; or an ask (`mcp__maws__ask`) that never got a result before its turn closed, which the transcript reads as
 // cancelled ("the session ended"). One call a turn. A delivered file (`mcp__maws__send_file`) has no scene: its row's
@@ -339,7 +339,7 @@ async function openTouchTurn(page: Page, hub: HubDouble, part: TouchCall, target
   await expect(view).toContainText(TOUCH.answer);
   await view.locator('[data-transcript-scroller]').first().evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
   // A call the report view folds into the turn's working record (a browser action, unlike an ask, does
-  // not stay in view): the record unfolded, then its run of calls opened, each one tap, as phone.spec.ts does.
+  // not stay in view): the record unfolded, then its run of calls opened, each one tap.
   const opens = [view.locator('[data-row-id^="record-fold:closed:toolu_touch_"] button'), view.locator(`[data-turn-id] .transcript-run-line[aria-expanded="false"]`).last()];
   for (const open of opens) if ((await target(view).count()) === 0 && (await open.count()) > 0) await open.click();
   const found = target(view);

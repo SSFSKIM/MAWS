@@ -593,8 +593,6 @@ export interface CommentsOptions {
   doc: Doc | null;
   /** The tab this editor binds (the dedupe reads the other tabs from the doc). */
   tabId: string | null;
-  /** The paste dedupe; off only for S5's contrast. */
-  paste: boolean;
   /** Mod-Alt-M: comment the selection (the editor's surface decides what that opens). */
   onComment: (() => boolean) | null;
   /** A click, the local caret or a chord drew a passage's thread active (P4-B1: with its cause; the editor's surface decides what follows). */
@@ -616,7 +614,7 @@ declare module '@tiptap/core' {
 
 export const Comments = Extension.create<CommentsOptions>({
   name: 'comments',
-  addOptions: () => ({ doc: null, tabId: null, paste: true, onComment: null, onActivate: null, onEnter: null }),
+  addOptions: () => ({ doc: null, tabId: null, onComment: null, onActivate: null, onEnter: null }),
   // P4-B1: the two-step chords' first key, kept until the second or the window's end
   addStorage: () => ({ chord: null as { key: 'n' | 'p' | 'e'; at: number } | null }),
   addCommands() {
@@ -661,7 +659,7 @@ export const Comments = Extension.create<CommentsOptions>({
   addProseMirrorPlugins() {
     const { doc, tabId } = this.options;
     if (!doc) return [];
-    return [display(doc, this.options.onActivate), answered(doc) /* UX wave U5a */, ...(this.options.paste ? [paste(doc, tabId)] : []), ...(this.options.artifactId ? [blockCarry(doc, this.options.artifactId)] : []) /* P3-E */];
+    return [display(doc, this.options.onActivate), answered(doc) /* UX wave U5a */, paste(doc, tabId), ...(this.options.artifactId ? [blockCarry(doc, this.options.artifactId)] : []) /* P3-E */];
   },
 });
 

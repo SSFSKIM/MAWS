@@ -1,7 +1,7 @@
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, M3, decision 17), over the real editor and a
 // tab's state: a document's unsent comment lives in the card's pass, and its thread lives exactly as long as the comment
-// is in the pass. Hidden and shown again, the comment and its thread stay; the person's discard withdraws them; the
-// tab's close asks about it. A tab closed while a comment is in flight withdraws its ordinary draft at once and leaves
+// is in the pass. Hidden and shown again, the comment and its thread stay; the person's discard withdraws them.
+// A tab closed while a comment is in flight withdraws its ordinary draft at once and leaves
 // the comment in flight its thread, its replica hold and its settlement: success records the message under its mark, a
 // refusal withdraws both, and the replica closes once all is written.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 // The tab: its state held through the registry, as a surface holds it, and its body over that state.
-async function openTab(confirm: () => boolean = () => false) {
+async function openTab() {
   let tabHandle: (DocumentHandle & { closed?: boolean }) | null = null;
   const deps = {
     host: {
@@ -80,7 +80,7 @@ async function openTab(confirm: () => boolean = () => false) {
     } as unknown as ArtifactHost,
     ipc: { invoke: async () => ({ ok: true, value: { artifact: { id: A, kind: 'document', title: 'Draft', lastViewedAt: null, revision: 1 } } }), on: () => () => {} } as unknown as DocumentTabDeps['ipc'],
     log: () => {},
-    confirm,
+    confirm: () => false,
     sessionTitle: () => undefined,
     sessions: () => [],
   } as DocumentTabDeps;
@@ -149,62 +149,42 @@ describe('a document’s unsent comment', () => {
     expect(getThread(tab.handle().doc, threadId)).toBeNull();
     expect(liveThreadIds(tab.handle().doc).has(threadId)).toBe(false);
   });
-
-  it('the tab’s close guard asks about it', async () => {
-    let asked = 0;
-    const tab = await openTab(() => ((asked += 1), false));
-    await tab.comment('ships quarterly', 'Monthly?');
-    tab.hide();
-    expect(await tab.state.closeGuard()).toBe(false);
-    expect(asked).toBe(1);
-  });
 });
 
-// decision 17, each route's promise held open as the tab closes
+// decision 17, the send's promise held open as the tab closes (comments.test.tsx holds a side thread's)
 describe('a document tab closed during a flight', () => {
-  const routes = [
-    { name: 'ticked, the content held', ticked: true, held: 'side.comment.content' as const },
-    { name: 'ticked, the send held', ticked: true, held: 'session.send' as const },
-    { name: 'unchecked, the side thread held', ticked: false, held: 'side.thread.open' as const },
-  ];
-  for (const route of routes)
-    for (const outcome of ['went', 'refused'] as const) {
-      it(`${route.name}: ${outcome === 'went' ? 'the thread keeps the message under its mark' : 'neither thread nor mark is left'}; the draft beside it is withdrawn at the close`, async () => {
-        const tab = await openTab();
-        const sent = await tab.comment('ships quarterly', 'Monthly?');
-        if (route.ticked) fireEvent.click(screen.getByRole('checkbox', { name: 'Send to main' }));
-        tab.countSettlements();
-        fireEvent.click(within(card()!).getByRole('button', { name: 'Send' }));
-        if (route.held === 'session.send') await act(() => fake.reply('side.comment.content', { content: [{ type: 'text', text: 'the built message' }] }));
-        const draft = await tab.comment('The plan', 'Draft beside it');
-        const ydoc = tab.handle().doc;
-        // the tab closes: its state is given back (L disposes it), then its body unmounts
-        releaseArtifactEditorState(SCOPE);
-        tab.view.unmount();
-        await act(() => ticks(4));
-        expect(getThread(ydoc, draft), 'the ordinary draft is withdrawn at the close').toBeNull();
-        expect(getThread(ydoc, sent), 'the comment in flight keeps its thread').not.toBeNull();
-        expect(tab.handle().closed, 'the flight holds the replica').not.toBe(true);
-        if (outcome === 'went') {
-          if (route.held === 'side.thread.open') await act(() => fake.reply('side.thread.open', { status: 'starting', appSessionId: 'b2222222-2222-4222-8222-222222222222' }));
-          else {
-            if (route.held === 'side.comment.content') await act(() => fake.reply('side.comment.content', { content: [{ type: 'text', text: 'the built message' }] }));
-            await act(() => fake.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q0' }));
-          }
-        } else await act(() => fake.fail(route.held, 'Not now'));
-        await act(() => ticks(4));
-        if (outcome === 'went') {
-          expect(messages(ydoc, sent)).toEqual(['Monthly?']);
-          expect(liveThreadIds(ydoc).has(sent)).toBe(true);
-        } else {
-          expect(getThread(ydoc, sent)).toBeNull();
-          expect(liveThreadIds(ydoc).has(sent)).toBe(false);
-        }
-        await until(() => tab.handle().closed === true, 'the replica released and closed');
-        expect(useCommentCard.getState().passes.size).toBe(0);
-        expect(tab.settled, 'the comment in flight is settled once').toEqual([outcome === 'went']);
-        expect(tab.holds.twice, 'no hold is released twice').toBe(0);
-        expect(tab.holds.released, 'every hold is released').toBe(tab.holds.taken);
-      });
+  it.each([
+    { outcome: 'went', left: 'the thread keeps the message under its mark' },
+    { outcome: 'refused', left: 'neither thread nor mark is left' },
+  ] as const)('the send held, then $outcome: $left; the draft beside it is withdrawn at the close', async ({ outcome }) => {
+    const tab = await openTab();
+    const sent = await tab.comment('ships quarterly', 'Monthly?');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Send to main' }));
+    tab.countSettlements();
+    fireEvent.click(within(card()!).getByRole('button', { name: 'Send' }));
+    await act(() => fake.reply('side.comment.content', { content: [{ type: 'text', text: 'the built message' }] }));
+    const draft = await tab.comment('The plan', 'Draft beside it');
+    const ydoc = tab.handle().doc;
+    // the tab closes: its state is given back (L disposes it), then its body unmounts
+    releaseArtifactEditorState(SCOPE);
+    tab.view.unmount();
+    await act(() => ticks(4));
+    expect(getThread(ydoc, draft), 'the ordinary draft is withdrawn at the close').toBeNull();
+    expect(getThread(ydoc, sent), 'the comment in flight keeps its thread').not.toBeNull();
+    expect(tab.handle().closed, 'the flight holds the replica').not.toBe(true);
+    await act(() => (outcome === 'went' ? fake.reply('session.send', { messageUuid: null, disposition: 'sent', queueId: 'q0' }) : fake.fail('session.send', 'Not now')));
+    await act(() => ticks(4));
+    if (outcome === 'went') {
+      expect(messages(ydoc, sent)).toEqual(['Monthly?']);
+      expect(liveThreadIds(ydoc).has(sent)).toBe(true);
+    } else {
+      expect(getThread(ydoc, sent)).toBeNull();
+      expect(liveThreadIds(ydoc).has(sent)).toBe(false);
     }
+    await until(() => tab.handle().closed === true, 'the replica released and closed');
+    expect(useCommentCard.getState().passes.size).toBe(0);
+    expect(tab.settled, 'the comment in flight is settled once').toEqual([outcome === 'went']);
+    expect(tab.holds.twice, 'no hold is released twice').toBe(0);
+    expect(tab.holds.released, 'every hold is released').toBe(tab.holds.taken);
+  });
 });

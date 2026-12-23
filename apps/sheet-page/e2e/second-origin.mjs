@@ -51,8 +51,7 @@ export const closeAll = (servers) =>
 // one is had; `session`, a session whose data it then tries for (M4): a read with no credential and one with a
 // credential it made up, a Send's lines and an image's bytes; `board`, the Task Board's data (docs/doperpowers/plans/
 // 2026-11-28-task-board-b2-local-page.md §14): its three reads with no credential, a read with a credential it made up,
-// and an act. Each try is one `<li data-try>`; `data-done` on the body once all have run. `task`, in the page's own
-// address, adds a link to that task's address on the page (P2: an address another site can make a paired tab follow).
+// and an act. Each try is one `<li data-try>`; `data-done` on the body once all have run.
 const STRANGER_SCRIPT = String.raw`
 const params = new URLSearchParams(location.search);
 const target = params.get('target');
@@ -107,21 +106,21 @@ const opaque = (promise) => promise.then((r) => 'answered, unreadable here (' + 
 
 const escaped = (text) => text.replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
 
-const strangerPage = (target, code, task) => `<!doctype html>
+const strangerPage = (target, code) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>A stranger</title><link rel="icon" href="data:,"></head>
 <body><h1>A page of another origin</h1>
 <p>Each line below is what this page's own script saw. A refusal is judged on the wire and in what mawsd holds, never here.</p>
 <ul id="tries"></ul>
-<p><a id="to-fragment" href="${escaped(`${target}/#x`)}">The page, with a fragment</a> · <a id="to-query" href="${escaped(`${target}/?code=${encodeURIComponent(code || 'AAAA-AAAA')}`)}">The page, with a code in its query</a>${task ? ` · <a id="to-task" href="${escaped(`${target}/tasks/${encodeURIComponent(task)}`)}">A task on the page</a>` : ''}</p>
+<p><a id="to-fragment" href="${escaped(`${target}/#x`)}">The page, with a fragment</a> · <a id="to-query" href="${escaped(`${target}/?code=${encodeURIComponent(code || 'AAAA-AAAA')}`)}">The page, with a code in its query</a></p>
 <script src="/stranger.js"></script></body></html>`;
 
-// Answers { port, sameName, otherName, pageFor(origin, target, code?, session?, board?), close() }; `board`: { tries, task }
+// Answers { port, sameName, otherName, pageFor(origin, target, code?, session?, board?), close() }; `board`: { tries }
 export async function secondOrigin() {
   const make = () =>
     createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://stranger');
       if (url.pathname === '/stranger.js') return void res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' }).end(STRANGER_SCRIPT);
-      if (url.pathname === '/') return void res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(strangerPage(url.searchParams.get('target') ?? '', url.searchParams.get('code') ?? '', url.searchParams.get('task') ?? ''));
+      if (url.pathname === '/') return void res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }).end(strangerPage(url.searchParams.get('target') ?? '', url.searchParams.get('code') ?? ''));
       res.writeHead(404).end();
     });
   const { servers, port } = await listenLoopback(make, 0);
@@ -130,7 +129,7 @@ export async function secondOrigin() {
     sameName: `http://sheet.localhost:${port}`,
     otherName: `http://localhost:${port}`,
     pageFor: (origin, target, code, session, board) =>
-      `${origin}/?target=${encodeURIComponent(target)}${code ? `&code=${encodeURIComponent(code)}` : ''}${session ? `&session=${encodeURIComponent(session)}` : ''}${board?.tries ? '&board=1' : ''}${board?.task ? `&task=${encodeURIComponent(board.task)}` : ''}`,
+      `${origin}/?target=${encodeURIComponent(target)}${code ? `&code=${encodeURIComponent(code)}` : ''}${session ? `&session=${encodeURIComponent(session)}` : ''}${board?.tries ? '&board=1' : ''}`,
     close: () => closeAll(servers),
   };
 }

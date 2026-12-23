@@ -10,11 +10,11 @@
 // the held one's place once it is whole, as H1's hub does), and a page of presses that fits a call in bytes as well as
 // in count.
 //
-// Seams: a new connection (`connect`) and the ask the relay sends on it (`ready`, `ask`); wipe the machine's copy, or
-// lose one record of it; record a press as a member would, and the files a member sent for presses; hold a call until
+// Seams: a new connection (`connect`) and the ask the relay sends on it (`ready`, `ask`); wipe the machine's copy;
+// record a press as a member would, and the files a member sent for presses; hold a call until
 // the test lets it go, fail it, drop it, or take it and lose its answer; read what it holds (records, whole or not;
 // files; each press's fate); move its clock. Where a test needs the hub to break one of H0's rules, the seam says so in
-// its name (`breakIntake`, `serveWrong`).
+// its name (`breakIntake`).
 import {
   canonicalize,
   isPressAnswer,
@@ -77,15 +77,10 @@ const partText = (answer: PressAnswer) => canonicalize({ ...answer, at: '' });
 export class StoreHub {
   /** Whether the hub says `store` in its welcome. */
   keepsStore = true;
-  /** Whether the hub's welcome also says it reads a status's `waits` and a notice's `alias` (`store-waits`, H5's MS1). */
-  readsWaits = true;
   /** The hosted site's hosts it names in `store-ask`. */
   sites: string[] = ['site.test'];
   /** Every call it was asked, in order. */
   readonly seen: Seen[] = [];
-  /** The most file uploads it was ever sent at once. */
-  peakPuts = 0;
-  #puts = 0;
   /** The present connection's number (0: none yet), and the highest link a list was taken of. */
   link = 0;
   #highest = 0;
@@ -105,9 +100,9 @@ export class StoreHub {
 
   // ---- the relay's side ---------------------------------------------------------------------------------------------
 
-  /** The welcome's capabilities. */
+  /** The welcome's capabilities (`store-waits`: it reads a status's `waits` and a notice's `alias`, H5's MS1). */
   welcomeCapabilities(): string[] {
-    return this.keepsStore ? ['audience', 'store', ...(this.readsWaits ? ['store-waits'] : [])] : ['audience'];
+    return this.keepsStore ? ['audience', 'store', 'store-waits'] : ['audience'];
   }
 
   /** A new connection of the machine: its number rises (the relay's `conn`). */
@@ -148,11 +143,6 @@ export class StoreHub {
     return hash;
   }
 
-  /** The hub breaking H0's rule that a file's bytes are its name's: `data` served under `name`. */
-  serveWrong(name: Hex64, data: string | Uint8Array): void {
-    this.#files.set(name, Buffer.from(data));
-  }
-
   /** A file gone from the hub. */
   forget(sha: Hex64): void {
     this.#files.delete(sha);
@@ -173,12 +163,6 @@ export class StoreHub {
   /** The hub breaking H0's intake rule: `stored` takes the place of the press under its key, which waits again. */
   breakIntake(stored: StoredPress): void {
     this.#presses.set(stored.press.key, { stored, state: 'waiting', first: null, verdicts: new Map() });
-  }
-
-  /** The hub lost one record of `kind`'s copy (its list stays). */
-  lose(kind: string, id: string): void {
-    const copy = this.#kinds.get(kind);
-    for (const [place, held] of copy?.records ?? []) if (held.envelope.id === id) copy!.records.delete(place);
   }
 
   /** The next call of `call` gets `fault`. */
@@ -233,14 +217,7 @@ export class StoreHub {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const call = this.#callOf(url.pathname, init.method ?? 'GET');
     if (call === null) return this.#fallback === null ? json(404, { error: 'not-found' }) : this.#fallback(input, init);
-    if (call !== 'bytes-put') return this.#call(call, url, init);
-    this.#puts += 1;
-    this.peakPuts = Math.max(this.peakPuts, this.#puts);
-    try {
-      return await this.#call(call, url, init);
-    } finally {
-      this.#puts -= 1;
-    }
+    return this.#call(call, url, init);
   }) as typeof fetch;
 
   async #call(call: StoreCall, url: URL, init: RequestInit): Promise<Response> {

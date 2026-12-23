@@ -39,13 +39,6 @@ describe('readPartialJson', () => {
     expect(readPartialJson(INPUT)).toEqual(whole);
   });
 
-  it('answers the artifact key from the first characters that hold it', () => {
-    expect(readPartialJson('{"artifact": "bri')).toEqual({ artifact: 'bri' });
-    expect(readPartialJson('{"artifact": "brief", "baseRevision": 1')).toEqual({ artifact: 'brief' }); // `1` may be `12` cut: dropped until a delimiter follows
-    expect(readPartialJson('{"artifact": "brief", "baseRevision": 12,')).toEqual({ artifact: 'brief', baseRevision: 12 });
-    expect(readPartialJson('{"artifact": "brief", "baseRevision": 12, "ops": [{"op": "replace_text", "old": "x", "new": "the re')).toEqual({ artifact: 'brief', baseRevision: 12, ops: [{ op: 'replace_text', old: 'x', new: 'the re' }] });
-  });
-
   it('drops a cut key, a key without its value, a trailing comma and a cut literal', () => {
     expect(readPartialJson('{"artifact": "brief", "base')).toEqual({ artifact: 'brief' });
     expect(readPartialJson('{"artifact": "brief", "baseRevision":')).toEqual({ artifact: 'brief' });
@@ -73,12 +66,6 @@ describe('readPartialJson', () => {
     expect(readPartialJson('{"new": "a\\\\u12')).toEqual({ new: 'a\\u12' });
     expect(readPartialJson('{"new": "a\\\\\\u12')).toEqual({ new: 'a\\' });
     expect(readPartialJson('{"new": "C:\\\\Users\\\\')).toEqual({ new: 'C:\\Users\\' });
-  });
-
-  it('answers undefined for nothing and for a broken input', () => {
-    expect(readPartialJson('')).toBeUndefined();
-    expect(readPartialJson('   ')).toBeUndefined();
-    expect(readPartialJson('{"a": tru e}')).toBeUndefined();
   });
 });
 

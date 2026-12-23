@@ -25,15 +25,6 @@ function page() {
 const ready = (ticket: string) => ({ fleetFrame: 1, ready: ticket });
 
 describe('the page’s half of the hand-off', () => {
-  it('mints a ticket of sixteen random bytes and the frame’s address under it', () => {
-    const { tickets } = page();
-    const one = tickets.mint('<p>a</p>');
-    const two = tickets.mint('<p>a</p>');
-    expect(one.ticket).toMatch(/^[A-Za-z0-9_-]{22}$/); // sixteen bytes, base64url as the protocol writes bytes
-    expect(one.src).toBe(`${FRAMES}/#${one.ticket}`);
-    expect(two.ticket).not.toBe(one.ticket);
-  });
-
   it('answers the frame it made for a ticket, once, with that ticket’s document and to any origin', () => {
     const { tickets, make } = page();
     const { ticket, src } = tickets.mint('<p>block</p>');

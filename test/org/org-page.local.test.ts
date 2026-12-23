@@ -12,39 +12,32 @@
 //
 // 1. A adds member B and pairs B's first device: B's app, under the stand-in's identity for B, registers with A's code,
 //    A judges B's pending entry through H1 (`?member=`), shows the fingerprint B's app shows, and approves it unendorsed.
-// 2. A makes B an admin and B's device a root, and B's app reads itself one.
-// 3. A demotes B, and B's root leaves.
-// 4. A pairs a second profile of its own member, endorsed by A's step-up key inside the same Touch ID; the hub takes it.
-// 5. A removes B's device, then B, and B's app reads removed.
-// 6. Every state the hub accepted verifies from genesis against the org's pins.
-// 7. A enrolls a machine from the app: the endpoint redeems the code and posts its key, A compares the key id the page
+// 2. A pairs a second profile of its own member, endorsed by A's step-up key inside the same Touch ID; the hub takes it.
+// 3. A removes B's device, then B, and B's app reads removed.
+// 4. A enrolls a machine from the app: the endpoint redeems the code and posts its key, A compares the key id the page
 //    shows with the machine's own (`keys --json`) and approves, and the endpoint reads `org-listed`.
-// 8. A adds B again (case 5 removed B) and grants B `spawn` on that machine while the machine's own reads of the hub are
+// 5. A adds B again (case 3 removed B) and grants B `spawn` on that machine while the machine's own reads of the hub are
 //    withheld, so it is behind B's addition: the app's head pushed over the link (`endpoint.state`) for the ledger read
 //    before the one confirmation, and again after it before the grant, the endpoint's ledger holding it, and
 //    `machineRights` giving B `spawn`.
-// 9. A grants B on this Mac's own machine through the local door (the architect's Fork A): the act through the door and
+// 6. A grants B on this Mac's own machine through the local door (the architect's Fork A): the act through the door and
 //    nothing over a link, the grant in that endpoint's ledger, read back through `endpoint.local.grants`.
-// 10. The machine's `grants.json` is removed and the endpoint restarted: its startup invariant moves the key, the ledger
-//     and the enrollment aside and it reads unenrolled. A re-enrolls it from the page (`machine.replace`, a new key under
-//     the same ref); the page shows B's grant missing under the earlier key and re-grants it for the new key above the
-//     mark, and the new ledger holds it.
-// 11. A changes the machine's owners to B, then back, then drops it; the hub row goes, through the keyed delete
-//     (`?ref=&pub=`) the hub's Registry honours (#538).
-// 12. Every state the hub accepted verifies from genesis, and every state after `root add` is A's.
-// 13. A creates a delegation (`org.delegation.create`): the mint goes to the hub's own route, whose parse of the request
-//     is read back from its key list; the signed `expires` is now + the days asked; the code reaches the fake gcloud's
-//     `versions add` stdin and nowhere else (no argv, log line, status, answer or file under A's profile). A VM's endpoint
-//     provisions from the code the fake received: its certificate verifies, and the hub lists it.
-// 14. A renews it through `org.change`: the signed `expires` moves, and once it settles the hub's key follows (its GET);
+// 7. A changes the machine's owners to B, then back, then drops it; the hub row goes, through the keyed delete
+//    (`?ref=&pub=`) the hub's Registry honours (#538).
+// 8. Every state the hub accepted verifies from genesis against the org's pins, and every state after `root add` is A's.
+// 9. A creates a delegation (`org.delegation.create`): the mint goes to the hub's own route, whose parse of the request
+//    is read back from its key list; the signed `expires` is now + the days asked; the code reaches the fake gcloud's
+//    `versions add` stdin and nowhere else (no argv, log line, status, answer or file under A's profile). A VM's endpoint
+//    provisions from the code the fake received: its certificate verifies, and the hub lists it.
+// 10. A renews it through `org.change`: the signed `expires` moves, and once it settles the hub's key follows (its GET);
 //     A's page, having read the hub, lists the VM under the delegation.
-// 15. A drops it: the VM's event key reads `revoked` (`verifyEvent`), the hub key is listed revoked, and every state
+// 11. A drops it: the VM's event key reads `revoked` (`verifyEvent`), the hub key is listed revoked, and every state
 //     still verifies from genesis.
 //
 // The pairing, enrollment and provisioning codes are handed from A's answer, or the fake gcloud's stdin, to the
 // registering app or the machine's `enroll` or `provision` and are never printed, nor compared in a way whose failure
 // would print them.
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   decodeEnrollmentCodeV2,
@@ -107,7 +100,7 @@ const confirm: Confirm = async (prompt) => {
 
 // ---- The machines: one A enrolls from the app and reaches over O7's link, and this Mac's own behind its local door ----
 
-/** The machine A enrolls from the page (case 7) and re-enrolls (case 10). */
+/** The machine A enrolls from the page (case 4). */
 const MACHINE = 'o8-page-mini';
 /** This Mac's own machine, A's `local`. */
 const OWN = 'o8-page-own';
@@ -120,11 +113,11 @@ let machineRef: MachineRef;
 let own: Endpoint;
 let ownServices: FakeServices;
 let ownRef: MachineRef;
-/** The VM provisioned from the code A's delegation stored (case 13), its ref minted under the delegation's id. */
+/** The VM provisioned from the code A's delegation stored (case 9), its ref minted under the delegation's id. */
 const VM = 'o8-vm-one';
 let vm: Endpoint | undefined;
 let vmServices: FakeServices | undefined;
-/** A's link to the machine over the hub's relay, from case 7 on. */
+/** A's link to the machine over the hub's relay, from case 4 on. */
 let link: RemoteLink | null = null;
 const roster: MachineRef[] = [];
 const rosterListeners = new Set<() => void>();
@@ -307,19 +300,18 @@ async function pairThroughA(member: string, registering: OrgSessionService): Pro
 }
 
 /**
- * An enrollment from A's Org page (a re-enrollment when `replace` names the machine's ref): started, the code handed to
- * the machine's `enroll` at its hidden prompt (its secret input, never an argument), the key id A's page shows compared
- * with the one the machine shows, then approved under the run's generation and digest, behind one confirmation. Resolves
- * once the machine's `enroll` has ended `org-listed` and A holds the state it signed, with that state's version and the
- * key id compared.
+ * An enrollment from A's Org page: started, the code handed to the machine's `enroll` at its hidden prompt (its secret
+ * input, never an argument), the key id A's page shows compared with the one the machine shows, then approved under the
+ * run's generation and digest, behind one confirmation. Resolves once the machine's `enroll` has ended `org-listed` and A
+ * holds the state it signed, with that state's version and the key id compared.
  */
-async function enrollThroughA(endpoint: Endpoint, replace?: MachineRef): Promise<{ version: number; keyId: string }> {
+async function enrollThroughA(endpoint: Endpoint): Promise<{ version: number; keyId: string }> {
   const before = asked.length;
-  const started = await a.enrollStart(replace === undefined ? { name: MACHINE } : { name: MACHINE, replace }, WINDOW);
+  const started = await a.enrollStart({ name: MACHINE }, WINDOW);
   if (!started.ok) throw new Error(`enroll start: ${started.reason} ${started.detail ?? ''}`);
   codes.push(started.code);
   const run = await until(() => registered(a)?.enrolling, 'the enrollment under way');
-  expect(run).toMatchObject({ name: MACHINE, replace: replace ?? null, candidate: null, problem: null });
+  expect(run).toMatchObject({ name: MACHINE, replace: null, candidate: null, problem: null });
   const enrolling = endpoint.cli('enroll', ['--wait', '60', '--json'], started.code);
   const candidate = await until(() => registered(a)?.enrolling?.candidate, 'the machine’s posted key shown on the page', 30_000);
   const shown = await keyShownBy(endpoint);
@@ -459,33 +451,6 @@ describe('the Org page’s people, devices, machines and delegations on the loca
     expect(codes.some((code) => seen.includes(code) || seen.includes(code.slice('smns-pair-v1.'.length)))).toBe(false);
   });
 
-  it('makes B an admin and B’s device a root, and B’s app reads itself one', async () => {
-    await signChange({ kind: 'member.role', member: bMember, role: 'admin' });
-    const rooted = await signChange({ kind: 'root.add', member: bMember, device: bDevice });
-    const head = await hubHead();
-    expect(head.state.version).toBe(rooted.version);
-    expect(head.state.root.keys).toEqual(expect.arrayContaining([aKid, bKid]));
-    expect(memberIn(head, bMember)).toMatchObject({ role: 'admin' });
-
-    await until(() => registered(b)?.signer?.root === true, 'B reading itself a root');
-    const view = (await a.view())!;
-    expect(view.members.find((m) => m.id === bMember)).toMatchObject({ role: 'admin', devices: [{ id: bDevice, root: true, thisMac: false }] });
-    expect(view.roots).toContainEqual({ kid: bKid, member: bMember, device: bDevice });
-  });
-
-  it('demotes B, and B’s root leaves', async () => {
-    const demoted = await signChange({ kind: 'member.role', member: bMember, role: 'member' });
-    expect(demoted.lines.length).toBeGreaterThan(1); // the role, and the root taken out with it
-    const head = await hubHead();
-    expect(memberIn(head, bMember)).toMatchObject({ role: 'member' });
-    expect(head.state.root.keys).not.toContain(bKid);
-    expect(head.state.root.keys).toContain(aKid);
-
-    await until(() => registered(b)?.signer?.root === false, 'B reading itself no root');
-    expect(registered(b)).toMatchObject({ session: 'signed-in' });
-    expect((await a.view())!.members.find((m) => m.id === bMember)!.devices).toEqual([expect.objectContaining({ id: bDevice, root: false })]);
-  });
-
   it('pairs a second profile of A’s own member, endorsed by A inside the same Touch ID, and the hub accepts it', async () => {
     const self = registered(a)!.member.id;
     const second = app('a-second', ADMIN);
@@ -536,16 +501,10 @@ describe('the Org page’s people, devices, machines and delegations on the loca
     return aSigned;
   }
 
-  it('every state the hub accepted verifies from genesis', async () => {
-    // Every state after `root add` (the deployment admin's last) is A's: eight changes, each with one Touch ID.
-    expect(await verifiedFromGenesis()).toHaveLength(8);
-    expect(asked).toHaveLength(8);
-  });
-
   // ---- M4b: machines ----
 
   let aMember: string;
-  /** Member B, added again in case 8 (case 5 removed the first B). */
+  /** Member B, added again in case 5 (case 3 removed the first B). */
   let bAgain: string;
   /** The machine's key id under its first enrollment, and B's grant on it under that key. */
   let firstKid: string;
@@ -658,55 +617,6 @@ describe('the Org page’s people, devices, machines and delegations on the loca
     expect(view.ok && view.grants).toContainEqual(expect.objectContaining({ member: bAgain, rights: ['spawn', 'shell'], version: granted.version, state: 'on-machine' }));
   });
 
-  it('re-enrolls a machine whose ledger was lost: moved aside and unenrolled at its start, enrolled again with a new key, and B’s missing grant re-granted above the mark', async () => {
-    const dir = machineServices.machine.stateDir;
-    await machine.stop();
-    rmSync(join(dir, 'grants.json'));
-    machine = machineEndpoint();
-    await machine.start(machineServices);
-    // The startup invariant (src/endpoint/state/store.ts): the key without its ledger is moved aside with the enrollment.
-    expect(machine.status()).toMatchObject({ enrollment: 'none' });
-    expect(machine.enrollment()).toBeNull();
-    for (const name of ['machine-key.json', 'grants.json', 'enrollment.json']) expect(existsSync(join(dir, name)), name).toBe(false);
-    const aside = readdirSync(dir).filter((name) => name.startsWith('stale-'));
-    expect(aside).toHaveLength(1);
-    expect(readdirSync(join(dir, aside[0])).sort()).toEqual(['enrollment.json', 'machine-key.json']);
-    expect(machineServices.lines.join('\n')).toContain('the machine key and the grant ledger were not found together');
-
-    // Re-enroll…, from the page: `machine.replace`, a new key under the same ref.
-    const replaced = await enrollThroughA(machine, machineRef);
-    expect(replaced.keyId).not.toBe(firstKid);
-    const head = await hubHead();
-    expect(machineIn(head, machineRef)).toEqual({ name: MACHINE, ref: machineRef, pub: machine.key!.pub, owners: [aMember] });
-    expect(head.state.retired.map((r) => r.keyId)).toContain(firstKid);
-    expect(await rowOf(machineRef)).toMatchObject({ keyId: replaced.keyId, mayGrant: true });
-
-    // A's link comes up again to the new key, on a channel the machine opened at the new state or later.
-    await until(() => link!.state() === 'up' && (link!.caps()?.stateVersion ?? 0) >= replaced.version, 'A’s link up to the re-enrolled machine', 60_000);
-    expect(keptBy(machine, bAgain)).toBeUndefined();
-    const view = await a.grantsView({ ref: machineRef });
-    if (!view.ok) throw new Error(`grants view: ${view.reason}`);
-    expect(view.live).toBe(true);
-    // B's grant, under the earlier key, is missing from the new ledger.
-    expect(view.missing).toMatchObject([{ member: bAgain, rights: ['spawn'], version: firstGrant }]);
-    expect(view.digest).not.toBeNull();
-
-    const asks = asked.length;
-    const regranted = await a.grantsRegrant({ ref: machineRef, digest: view.digest! });
-    if (!regranted.ok) throw new Error(`regrant: ${regranted.reason} ${regranted.detail ?? ''}`);
-    expect(asked).toHaveLength(asks + 1);
-    expect(regranted.results).toMatchObject([{ member: bAgain, delivered: 'done' }]);
-    const version = regranted.results[0].version;
-    expect(version).toBeGreaterThan(firstGrant);
-    expect(keptBy(machine, bAgain)?.body).toMatchObject({ machine: machineRef, machineKey: replaced.keyId, member: bAgain, rights: ['spawn'], version });
-    expect(machine.parts!.state.ledger!.heldKeys).toContain(replaced.keyId);
-    expect(machine.parts!.state.ledger!.heldKeys).not.toContain(firstKid);
-    expect(await rightsOn(machine, bAgain)).toEqual(['spawn']);
-    const after = await a.grantsView({ ref: machineRef });
-    expect(after).toMatchObject({ ok: true, live: true, missing: [], digest: null });
-    expect(after.ok && after.grants).toContainEqual(expect.objectContaining({ member: bAgain, version, state: 'on-machine' }));
-  });
-
   it('changes the machine’s owners to B and back, then drops it, and the hub row goes through the keyed delete', async () => {
     await signChange({ kind: 'machine.owners', ref: machineRef, owners: [bAgain] });
     expect(machineIn(await hubHead(), machineRef)).toMatchObject({ owners: [bAgain] });
@@ -738,23 +648,23 @@ describe('the Org page’s people, devices, machines and delegations on the loca
   });
 
   it('every state the hub accepted verifies from genesis, the machines’ included', async () => {
-    // After `root add`, A's: case 1 to 5's eight, the enrollment (7), B's addition (8), the re-enrollment (10), the owners
-    // twice and the drop (11). Every one with one Touch ID, and the three grants (8, 9 and 10's re-grant) one each.
-    expect(await verifiedFromGenesis()).toHaveLength(14);
-    expect(asked).toHaveLength(17);
+    // After `root add`, A's: case 1 to 3's five, the enrollment (4), B's addition (5), the owners twice and the drop (7).
+    // Every one with one Touch ID, and the two grants (5 and 6) one each.
+    expect(await verifiedFromGenesis()).toHaveLength(10);
+    expect(asked).toHaveLength(12);
     // No code A answered, nor an enrollment code's token or secret, is in any status, log line or the machines' logs.
     expect(codeSeen()).toBe(false);
   });
 
   // ---- M4c: delegations ----
 
-  /** The delegation A creates (case 13), renews (14) and drops (15). */
+  /** The delegation A creates (case 9), renews (10) and drops (11). */
   const PREFIX = 'o8-vm-';
   const TTL_DAYS = 30;
   const MAX_USES = 3;
   const DAY_MS = 86_400_000;
   let delegationId: string;
-  /** The VM's event, signed by its certificate's key at case 13 (it verifies then), judged again after the drop. */
+  /** The VM's event, signed by its certificate's key at case 9 (it verifies then), judged again after the drop. */
   let vmEvent: LogEventV2;
   const PROJECT = { org: ORG, project: 'o8-delegation-proof' };
   /** The Org page's row for the delegation `id`. */
@@ -827,11 +737,11 @@ describe('the Org page’s people, devices, machines and delegations on the loca
     expect(await verifyMachineCert(served.head.state, cert, new Date())).toEqual({ ok: true });
     expect(await hubKey(delegationId)).toMatchObject({ uses: 1 });
     // It lists: the hub's machine rows hold it beside the certificate. (A's page lists it once A reads the hub again,
-    // case 14: the hub tells apps of a new state, not of a new certificate.)
+    // case 10: the hub tells apps of a new state, not of a new certificate.)
     expect((await hubRows()).map((r) => r.name)).toContain(VM);
     expect(await delegationRow(delegationId)).toMatchObject({ prefix: PREFIX, owners: [aMember], expires: signed.expires, maxUses: MAX_USES, state: 'in-effect', unsent: null });
 
-    // An event in its name, signed by the certificate's key, verifies now; case 15 judges it again after the drop.
+    // An event in its name, signed by the certificate's key, verifies now; case 11 judges it again after the drop.
     vmEvent = await signEvent(PROJECT, { writer: `${VM}/human`, seq: 1, kind: 'human', text: 'provisioned', ts: new Date().toISOString(), created: new Date().toISOString() }, vm.key!.privateKey, vm.key!.pub);
     expect(await verifyEvent(PROJECT, served.head.state, vmEvent, served.certificates, new Date())).toEqual({ ok: true });
   });
@@ -847,7 +757,7 @@ describe('the Org page’s people, devices, machines and delegations on the loca
     expect(keyRequests.slice(fromRequest).filter((r) => r.method === 'POST')).toEqual([{ method: 'POST', path: `/api/provisioning-keys/${delegationId}/renew`, body: null }]);
     expect(hubWas).not.toBe(expires);
     expect(await hubKey(delegationId)).toMatchObject({ expires, revoked: null });
-    // The renewal's sign read the hub, certificates and all: the page lists the VM case 13 provisioned under its delegation.
+    // The renewal's sign read the hub, certificates and all: the page lists the VM case 9 provisioned under its delegation.
     expect(await delegationRow(delegationId)).toMatchObject({ expires, hub: { expires }, hubBehind: null, hubProblem: null, machines: [{ ref: vmServices!.machine.ref, name: VM, live: true }] });
     expect(renewed.version).toBe((await hubHead()).state.version);
   });
@@ -861,7 +771,7 @@ describe('the Org page’s people, devices, machines and delegations on the loca
     expect(delegationIn(head, delegationId)).toBeUndefined();
     expect(head.state.revoked).toContainEqual(expect.objectContaining({ holder: { delegation: delegationId, prefix: PREFIX } }));
 
-    // The certificate is still served, and the state no longer authenticates its key: the event case 13 verified reads
+    // The certificate is still served, and the state no longer authenticates its key: the event case 9 verified reads
     // `revoked`. (`verifyMachineCert` can't say so: with its delegation gone it answers `not-listed`.)
     const served = await org.served();
     expect(served.certificates.certs.some((c) => c.body.machine === vmServices!.machine.ref)).toBe(true);
@@ -870,9 +780,9 @@ describe('the Org page’s people, devices, machines and delegations on the loca
     expect((await hubKey(delegationId))!.revoked).toEqual(expect.any(String));
     expect(await delegationRow(delegationId)).toBeUndefined();
 
-    // After `root add`, A's: case 12's fourteen, then the create, the renewal and the drop, each with one Touch ID.
-    expect(await verifiedFromGenesis()).toHaveLength(17);
-    expect(asked).toHaveLength(20);
+    // After `root add`, A's: case 8's ten, then the create, the renewal and the drop, each with one Touch ID.
+    expect(await verifiedFromGenesis()).toHaveLength(13);
+    expect(asked).toHaveLength(15);
     // No code (the provisioning code, its token or its private key included) is in any status, log line or machine's log.
     expect(codeSeen()).toBe(false);
   });

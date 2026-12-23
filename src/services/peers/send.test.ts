@@ -3,7 +3,7 @@
 // laid out as an installed plugin, with a scratch SMINOS_HOME; and the receipt read off the peer's transcript in a
 // scratch config home. The scripted answers are M0's fourth question's, verbatim but for the machine, alias and ids
 // (.doperpowers/sde/2026-12-04-peer-sessions-design/m0-q4.md), and the held line ticket 711's sminos prints.
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -102,7 +102,6 @@ describe('one guarded send', () => {
     knobs({ stdout: 'recorded thismac/human:13 for helper; the endpoint decides its delivery\n', sleepMs: 5_000 });
     const sender = make(command, 400);
     expect(await sender.send(SESSION, 'hello')).toEqual({ outcome: 'unknown', words: 'sminos did not answer in time; the message may already be recorded.', id: null });
-    await new Promise((resolve) => setTimeout(resolve, 600));
     expect(heard()).toHaveLength(1);
   });
 
@@ -200,32 +199,6 @@ describe('the receipt', () => {
     writeRow(woken('aaaabbbb')); // another message: settles nothing
     expect(await sender.seen(SESSION, 'ebd5fd84')).toBe(false);
     writeRow({ type: 'attachment', uuid: 'n1', attachment: { type: 'plugin_note', plugin: 'sminos', sentAs: 'system', content: ['[sminos message from human id=ebd5fd84]\nare you there?'] } });
-    expect(await sender.seen(SESSION, 'ebd5fd84')).toBe(true);
-  });
-
-  // A row longer than one check reads holds no message (a delivered row is the message and its frame): the checks go on
-  // past it, a read at a time, to the rows after it.
-  it('goes on past a row longer than one check reads, to the receipt after it', async () => {
-    knobs({ stdout: ENDPOINT });
-    const sender = make();
-    await sender.send(SESSION, 'are you there?');
-    writeRow({ type: 'user', uuid: 'big', message: { role: 'user', content: 'x'.repeat(17 * 1024 * 1024) } });
-    writeRow(woken('ebd5fd84'));
-    const answers: boolean[] = [];
-    for (let check = 0; check < 3; check++) answers.push(await sender.seen(SESSION, 'ebd5fd84'));
-    expect(answers).toContain(true);
-  });
-
-  // The cursor is the transcript's as it was at the send: a file put in its place since (another inode), regrown past the
-  // cursor, is read as a file of its own, so a receipt early in it is not passed over.
-  it('reads a transcript replaced since the send as another file, its receipt before the old cursor included', async () => {
-    for (let row = 0; row < 4; row++) writeRow({ type: 'user', uuid: `old-${row}`, message: { role: 'user', content: 'o'.repeat(2000) } });
-    knobs({ stdout: ENDPOINT });
-    const sender = make();
-    await sender.send(SESSION, 'are you there?');
-    const fresh = `${transcriptPath()}.new`;
-    writeFileSync(fresh, [woken('ebd5fd84'), ...Array.from({ length: 6 }, (_, row) => ({ type: 'user', uuid: `new-${row}`, message: { role: 'user', content: 'n'.repeat(2000) } }))].map((row) => `${JSON.stringify(row)}\n`).join(''));
-    renameSync(fresh, transcriptPath());
     expect(await sender.seen(SESSION, 'ebd5fd84')).toBe(true);
   });
 

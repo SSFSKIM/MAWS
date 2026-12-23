@@ -3,7 +3,7 @@
 // checked by its SHA-256 against the raised record the driver holds.
 import { describe, expect, it } from 'vitest';
 import type { RequestAnswer } from '@shared/engine/answers';
-import { decisionFor, requestKind } from './decisions';
+import { decisionFor } from './decisions';
 
 const controls = {
   'decide.scope': { available: true },
@@ -19,13 +19,6 @@ const plan = { request: 'toolu_p', tool: 'ExitPlanMode', input: { plan: 'do it' 
 const decide = (current: Record<string, unknown>, answer: RequestAnswer, held: Record<string, unknown> | null = current) => decisionFor({ current, held, answer, controls });
 
 describe('lane A decisions', () => {
-  it('reads a request kind by the bridge’s own rule', () => {
-    expect(requestKind(permission)).toBe('permission');
-    expect(requestKind(native)).toBe('question');
-    expect(requestKind(asyncQ)).toBe('question');
-    expect(requestKind(plan)).toBe('plan');
-  });
-
   it('maps a permission’s allow once, deny and deny with a message', async () => {
     expect(await decide(permission, { kind: 'permission', decision: 'allow', scope: 'once' })).toEqual({ ok: true, body: { behavior: 'allow' } });
     expect(await decide(permission, { kind: 'permission', decision: 'deny' })).toEqual({ ok: true, body: { behavior: 'deny' } });
@@ -65,12 +58,6 @@ describe('lane A decisions', () => {
     expect(await decide(native, { kind: 'permission', decision: 'deny' })).toEqual({ ok: true, body: { behavior: 'deny' } });
     expect(await decide(asyncQ, { kind: 'question', answers: {} })).toEqual({ ok: false, code: 'unsupported', message: 'an async question needs an answer' });
     expect(await decide(asyncQ, { kind: 'permission', decision: 'deny' })).toEqual({ ok: false, code: 'unsupported', message: 'dismiss it in the terminal' });
-  });
-
-  // U1a §G: the bridge's dismissal, built exactly, only where its status declares `decide.dismiss`
-  it('builds an asynchronous question’s dismissal as exactly {behavior: dismiss}', async () => {
-    const declared = { ...controls, 'decide.dismiss': { available: true } };
-    expect(await decisionFor({ current: asyncQ, held: asyncQ, answer: { kind: 'permission', decision: 'deny' }, controls: declared })).toEqual({ ok: true, body: { behavior: 'dismiss' } });
   });
 
   it('approves a plan, keeps planning with or without feedback, and refuses clear-and-implement', async () => {

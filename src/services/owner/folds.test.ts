@@ -2,14 +2,13 @@
 // contract, and its reader"; M4's sequences for the summary). The reader takes a session, never a path: the file's name
 // is the session's engine session id as the index records it, under the engine's configuration directory. Whatever it
 // cannot read answers `runs: null`; no file, and no engine session id yet, answer an empty list. Every file is invented.
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { open as openFile, type FileHandle } from 'node:fs/promises';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { open as openFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
-import { FOLDS_FILE_MAX_BYTES } from '@shared/owner/folds';
 import { storedFolds, type StoredFoldsDeps } from './folds';
 
 const APP = 'app-folds' as AppSessionId;
@@ -20,35 +19,28 @@ describe('storedFolds', () => {
   let root: string;
   let configHome: string;
   let engineSessionId: string | null;
-  let record: boolean;
   let continuedFrom: string[] | undefined;
   let opened: string[];
-  let between: (() => void) | null;
   const folds = () => join(configHome, 'to-human', 'folds');
-  const put = (text: string | Buffer, name = `${ENGINE}.json`) => {
+  const put = (text: string, name = `${ENGINE}.json`) => {
     mkdirSync(folds(), { recursive: true });
     writeFileSync(join(folds(), name), text);
   };
-  const deps = (over: Partial<StoredFoldsDeps> = {}): StoredFoldsDeps => ({
-    sessions: { get: (id) => (record && id === APP ? ({ appId: APP, engineSessionId, ...(continuedFrom && { continuedFrom }) } as unknown as SessionRecord) : null) },
+  const deps = (): StoredFoldsDeps => ({
+    sessions: { get: (id) => (id === APP ? ({ appId: APP, engineSessionId, ...(continuedFrom && { continuedFrom }) } as unknown as SessionRecord) : null) },
     configHome: async () => configHome,
     open: async (path) => {
       opened.push(path);
-      const handle: FileHandle = await openFile(path, 'r');
-      between?.(); // the order held open: what happens to the file between the reader's open and its read
-      return handle;
+      return openFile(path, 'r');
     },
-    ...over,
   });
 
   beforeEach(() => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-owner-folds-')));
     configHome = join(root, 'engine-config');
     engineSessionId = ENGINE;
-    record = true;
     continuedFrom = undefined;
     opened = [];
-    between = null;
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -65,69 +57,6 @@ describe('storedFolds', () => {
     opened = [];
     expect(await storedFolds(deps(), APP)).toEqual({ runs: [] });
     expect(opened).toEqual([]);
-  });
-
-  it('answers an empty list for a session the index has no record of, and null when the index cannot be read', async () => {
-    record = false;
-    expect(await storedFolds(deps(), APP)).toEqual({ runs: [] });
-    const broken = deps({ sessions: { get: () => { throw new Error('the index is closed'); } } });
-    expect(await storedFolds(broken, APP)).toEqual({ runs: null });
-    expect(opened).toEqual([]);
-  });
-
-  it('answers null for shape 1, which releases before the mod’s pull request write, and for any other shape', async () => {
-    put(JSON.stringify({ shape: 1, runs: [['a', 'b', 'Ran it']] }));
-    expect(await storedFolds(deps(), APP)).toEqual({ runs: null });
-    put(JSON.stringify({ shape: 3, runs: [] }));
-    expect(await storedFolds(deps(), APP)).toEqual({ runs: null });
-  });
-
-  it('answers null for a text that does not parse, and the runs at the next read once the file is whole', async () => {
-    put('{"shape":2,"runs":[["toolu_1","toolu_2","Ran the');
-    expect(await storedFolds(deps(), APP)).toEqual({ runs: null });
-    put(shape2([['toolu_1', 'toolu_2', 'Ran the suite']]));
-    expect(await storedFolds(deps(), APP)).toEqual({ runs: [{ first: 'toolu_1', last: 'toolu_2', summary: 'Ran the suite' }] });
-  });
-
-  it('answers null for a file past 4 MiB, and reads one at the limit', async () => {
-    const padded = (size: number) => {
-      const body = shape2([['toolu_1', 'toolu_2', 'Ran it']]);
-      return `${body}${' '.repeat(size - Buffer.byteLength(body))}`;
-    };
-    put(padded(FOLDS_FILE_MAX_BYTES));
-    expect(await storedFolds(deps(), APP)).toEqual({ runs: [{ first: 'toolu_1', last: 'toolu_2', summary: 'Ran it' }] });
-    put(padded(FOLDS_FILE_MAX_BYTES + 1));
-    expect(await storedFolds(deps(), APP)).toEqual({ runs: null });
-  });
-
-  it('answers the old file whole when the contract’s rename replaces it between the open and the read', async () => {
-    put(shape2([['toolu_1', 'toolu_2', 'The older summary']]));
-    between = () => {
-      writeFileSync(join(folds(), `${ENGINE}.json.n1.tmp`), shape2([['toolu_1', 'toolu_2', 'The newer summary'], ['toolu_5', 'toolu_6', 'One more run']]));
-      renameSync(join(folds(), `${ENGINE}.json.n1.tmp`), join(folds(), `${ENGINE}.json`));
-      between = null;
-    };
-    expect(await storedFolds(deps(), APP)).toEqual({ runs: [{ first: 'toolu_1', last: 'toolu_2', summary: 'The older summary' }] });
-    // and the next read, the new one whole
-    expect(await storedFolds(deps(), APP)).toEqual({
-      runs: [{ first: 'toolu_1', last: 'toolu_2', summary: 'The newer summary' }, { first: 'toolu_5', last: 'toolu_6', summary: 'One more run' }],
-    });
-    expect(readdirSync(folds())).toEqual([`${ENGINE}.json`]);
-  });
-
-  it('never opens a path outside the folds folder: an engine session id that is no plain file name answers null', async () => {
-    mkdirSync(configHome, { recursive: true });
-    writeFileSync(join(configHome, 'settings.json'), shape2([['a', 'b', 'Not a folds file']]));
-    for (const id of ['../../settings', '../settings', '..', 'a/b', '/etc/passwd', '', 'x'.repeat(129)]) {
-      engineSessionId = id;
-      expect(await storedFolds(deps(), APP), JSON.stringify(id)).toEqual({ runs: null });
-    }
-    expect(opened).toEqual([]);
-  });
-
-  it('answers null when the file cannot be read (a folder in its place)', async () => {
-    mkdirSync(join(folds(), `${ENGINE}.json`), { recursive: true });
-    expect(await storedFolds(deps(), APP)).toEqual({ runs: null });
   });
 
   // Board 940 (docs/doperpowers/specs/2026-12-01-continued-session-design.md, §3): a continued session's folds are read

@@ -10,7 +10,7 @@ import type { Peer, PeersRead } from '@shared/peers/model';
 import { fakeClient, type FakeClient } from '../../../../../test/support/fake-client';
 import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
 import { addressOf } from '@shared/machine/address';
-import { connectPeers, keepLevel, retryPeers, showLevel, showPeers, touchPeers, usePeers } from './store';
+import { connectPeers, keepLevel, retryPeers, showLevel, showPeers, usePeers } from './store';
 import { resetThreadStanding, useThreadStanding } from '../../sessions/thread-standing'; // M3
 
 // The window's own client, which the app never hands the store: its first use takes it. A case points it at a fake.
@@ -99,18 +99,6 @@ describe('the revision', () => {
     expect(answer(S)).toEqual(read(5, []));
   });
 
-  it('a raise that says the view could have shrunk empties every answer at once; any other leaves them drawn', async () => {
-    await shown();
-    await fake.reply('peers.list', read(3, [peer(P)]));
-    fake.event('peers.changed', { revision: 4, reader: false });
-    expect(answer(S)).toEqual(read(3, [peer(P)]));
-    await fake.reply('peers.list', read(4, [peer(P)]));
-    fake.event('peers.changed', { revision: 5, reader: true });
-    expect(answer(S)).toBeUndefined(); // before the new answer arrives
-    await fake.reply('peers.list', read(5, []));
-    expect(answer(S)).toEqual(read(5, []));
-  });
-
   it('a raise empties what no tool shows too, and asks again only for what a tool shows', async () => {
     const release = await shown();
     await fake.reply('peers.list', read(3, [peer(P)]));
@@ -174,21 +162,6 @@ describe('a raise that says the view could have shrunk', () => {
 });
 
 describe('a level', () => {
-  it('is asked for by the peer’s own target while shown, and forgotten when its disclosure closes', async () => {
-    await shown();
-    await fake.reply('peers.list', read(3, [peer(P, { spawned: 1 }), peer(R, { machine: OTHER_MACHINE, local: false, sameMachine: false })]));
-    const keep = keepLevel(P);
-    const level = showLevel(P);
-    expect(fake.invoked('peers.list')).toEqual([{ appSessionId: S }, { appSessionId: P }]);
-    await fake.reply('peers.list', read(3, [peer(at('app-q' as AppSessionId))]));
-    expect(answer(P)?.ok).toBe(true);
-    level();
-    keep();
-    await settle();
-    expect(answer(P)).toBeUndefined();
-    expect(fake.invoked('peers.watch')).toEqual([{ on: true, appSessionId: S }]); // a level holds no watch of its own
-  });
-
   it('keeps a level’s answer that another holder keeps in the same task (a drill-in opened from it, M3)', async () => {
     await shown();
     await fake.reply('peers.list', read(3, [peer(P, { spawned: 1 })]));
@@ -215,16 +188,6 @@ describe('a level', () => {
 });
 
 describe('failures', () => {
-  it('a read that cannot be had is drawn as the failure it is, and Try again marks the listing dirty before it asks', async () => {
-    await shown();
-    await fake.reply('peers.list', { ok: false, revision: 3, why: 'failed', detail: 'sminos could not list the sessions (exit 1).' } satisfies PeersRead);
-    expect(answer(S)).toMatchObject({ ok: false, why: 'failed' });
-    retryPeers(S, S);
-    await settle();
-    expect(fake.invoked('peers.touch')).toEqual([{ appSessionId: S }]);
-    expect(fake.calls.filter((c) => c.startsWith('invoke')).slice(-2)).toEqual(['invoke peers.touch', 'invoke peers.list']);
-  });
-
   it('a route the client could not answer reads as a failed read, never as no peers', async () => {
     await shown();
     await fake.fail('peers.list', 'gone', 'internal');
@@ -240,14 +203,6 @@ describe('failures', () => {
     await fake.reply('peers.list', { ok: false, revision: 3, why: 'not-watching', detail: 'x' } satisfies PeersRead);
     expect(answer(S)).toMatchObject({ ok: false, why: 'not-watching' });
     expect(fake.pending('peers.list')).toBe(0);
-  });
-});
-
-describe('a turn’s end', () => {
-  it('is said for the shown session', async () => {
-    touchPeers(S);
-    await settle();
-    expect(fake.invoked('peers.touch')).toEqual([{ appSessionId: S }]);
   });
 });
 

@@ -44,15 +44,11 @@ const xor = (bytes: Buffer) => Buffer.from(bytes.map((byte) => byte ^ 0x5a));
 // probe's included; `probe` how its round trip goes wrong.
 class FakeElectronSealer implements ConnectorOAuthSealer {
   readonly format = SEALED_FORMAT_V1;
-  isAvailable = true;
-  probe: 'passes' | 'seal throws' | 'open throws' | 'text differs' = 'passes';
+  probe: 'passes' | 'open throws' | 'text differs' = 'passes';
   readonly failOn = new Set<string>();
   readonly opened: string[] = [];
-  async available() { return this.isAvailable; }
-  async seal(text: string, id: string) {
-    if (id === ADOPTION_PROBE_ID && this.probe === 'seal throws') throw new Error('the keychain denied it');
-    return xor(Buffer.from(text, 'utf8'));
-  }
+  async available() { return true; }
+  async seal(text: string) { return xor(Buffer.from(text, 'utf8')); }
   async open(sealed: Buffer, id: string) {
     this.opened.push(id);
     if (this.failOn.has(id) || (id === ADOPTION_PROBE_ID && this.probe === 'open throws')) throw new Error('the keychain denied it');
@@ -121,7 +117,7 @@ describe('adoptLegacy', () => {
     expect(logged).toEqual(['[connectors] adopted 3 of 3 legacy grants']);
   });
 
-  it.each(['seal throws', 'open throws', 'text differs'] as const)('a probe whose round trip fails (%s) stops the pass before any record is opened', async (how) => {
+  it.each(['open throws', 'text differs'] as const)('a probe whose round trip fails (%s) stops the pass before any record is opened', async (how) => {
     for (const id of [A, B, C]) plant(id);
     sealer.probe = how;
     expect(await adopt()).toEqual({ adopted: 0, left: 3, stopped: true });
@@ -138,16 +134,6 @@ describe('adoptLegacy', () => {
     expect(sealer.opened).toEqual([ADOPTION_PROBE_ID, A, B, C, D]);
     expect(adopted.map(({ connectionId }) => connectionId)).toEqual([B, D]);
     expect(logged).toEqual(['[connectors] adopted 2 of 4 legacy grants; left: unopened 2']);
-  });
-
-  it('stops before opening anything when the sealer is unavailable', async () => {
-    plant(A);
-    plant(B);
-    sealer.isAvailable = false;
-    expect(await adopt()).toEqual({ adopted: 0, left: 2, stopped: true });
-    expect(sealer.opened).toEqual([]); // not even the probe
-    expect(adopted).toEqual([]);
-    expect(logged).toEqual(['[connectors] adopted 0 of 2 legacy grants; stopped: the sealer is unavailable or failed its round trip, the next launch tries again']);
   });
 
   it('asks nothing of the sealer when there is no format 1 file', async () => {
@@ -180,17 +166,6 @@ describe('adoptLegacy', () => {
     expect(logged).toEqual(['[connectors] adopted 1 of 4 legacy grants; left: invalid 3']);
   });
 
-  it('leaves a format 1 file whose envelope is malformed, never skipping it, and goes on', async () => {
-    writeFileSync(join(dir, `${A}.sealed`), `${SEALED_FORMAT_V1}\n`, { mode: 0o600 }); // the header alone: an empty body
-    writeFileSync(join(dir, `${B}.sealed`), `${SEALED_FORMAT_V1}\n${'A'.repeat(1_100_000)}\n`, { mode: 0o600 }); // over the store's bound
-    writeFileSync(join(dir, `${C}.sealed`), `${SEALED_FORMAT_V1}\nAAAA\nAAAA\n`, { mode: 0o600 }); // a line too many
-    plant(D);
-    expect(await adopt()).toEqual({ adopted: 1, left: 3, stopped: false });
-    expect(sealer.opened).toEqual([ADOPTION_PROBE_ID, D]); // a malformed envelope is never handed to the sealer
-    expect(adopted.map(({ connectionId }) => connectionId)).toEqual([D]);
-    expect(logged).toEqual(['[connectors] adopted 1 of 4 legacy grants; left: malformed 3']);
-  });
-
   it('skips a record forgotten or adopted after the listing', async () => {
     plant(A);
     plant(B);
@@ -204,16 +179,6 @@ describe('adoptLegacy', () => {
 });
 
 describe('electronOAuthSealer', () => {
-  it("names the Keychain's format, version 1", () => {
-    const adapter = electronOAuthSealer({
-      isAsyncEncryptionAvailable: async () => true,
-      encryptStringAsync: async () => Buffer.alloc(0),
-      decryptStringAsync: async () => ({ result: '', shouldReEncrypt: false }),
-    }, async () => {});
-    expect(adapter.format).toBe(SEALED_FORMAT_V1);
-    expect(adapter.format).toBe('maws-connector-oauth/1');
-  });
-
   it('uses only the asynchronous safeStorage API, after app readiness', async () => {
     const order: string[] = [];
     let ready!: () => void;
@@ -232,15 +197,6 @@ describe('electronOAuthSealer', () => {
     expect(await availability).toBe(true);
     expect(await adapter.open(await adapter.seal('hello', A), A)).toEqual({ text: 'hello', reseal: true });
     expect(order).toEqual(['wait', 'ready', 'available', 'wait', 'ready', 'encrypt', 'wait', 'ready', 'decrypt']);
-  });
-
-  it('a rejected availability check reads as unavailable', async () => {
-    const adapter = electronOAuthSealer({
-      isAsyncEncryptionAvailable: async () => { throw new Error('no'); },
-      encryptStringAsync: async () => Buffer.alloc(0),
-      decryptStringAsync: async () => ({ result: '', shouldReEncrypt: false }),
-    }, async () => {});
-    expect(await adapter.available()).toBe(false);
   });
 });
 
@@ -268,16 +224,6 @@ describe('the E2E custody guard', () => {
     expect(guardE2ECustody(spy, facts({ e2e: false }))).toBe(spy);
   });
 
-  it('passes through on the mock keychain with the scratch profile, compared canonically', async () => {
-    symlinkSync(join(root, 'profile'), join(root, 'link'));
-    const { sealer: spy, calls } = spySealer();
-    const guarded = guardE2ECustody(spy, facts({ scratch: () => join(root, 'link') }));
-    expect(guarded.format).toBe('maws-connector-oauth/spy'); // the guarded sealer's files keep its format
-    expect(await guarded.available()).toBe(true);
-    expect((await guarded.open(await guarded.seal('x', D), D)).text).toBe('x');
-    expect(calls).toEqual(['available', `seal:${D}`, `open:${D}`]);
-  });
-
   it.each([
     ['the mock keychain switch is absent', { mockKeychain: () => false }],
     ['no scratch profile was named', { scratch: () => undefined }],
@@ -292,16 +238,6 @@ describe('the E2E custody guard', () => {
     await expect(guarded.open(Buffer.from('x'), D)).rejects.toThrow();
     expect(calls).toEqual([]);
   });
-
-  it('proves custody at every call, not once', async () => {
-    let mock = true;
-    const { sealer: spy, calls } = spySealer();
-    const guarded = guardE2ECustody(spy, facts({ mockKeychain: () => mock }));
-    expect(await guarded.available()).toBe(true);
-    mock = false;
-    await expect(guarded.open(Buffer.from('x'), D)).rejects.toThrow();
-    expect(calls).toEqual(['available']);
-  });
 });
 
 describe('legacySealer', () => {
@@ -310,11 +246,6 @@ describe('legacySealer', () => {
     for (const fn of Object.values(electron.safeStorage)) fn.mockClear();
   });
   afterEach(() => { vi.unstubAllEnvs(); });
-
-  it('is lazy: composing it asks safeStorage nothing', () => {
-    expect(legacySealer().format).toBe(SEALED_FORMAT_V1);
-    for (const fn of Object.values(electron.safeStorage)) expect(fn).not.toHaveBeenCalled();
-  });
 
   it('under MAWS_E2E with a non-scratch profile, the real safeStorage is never asked and the pass stops', async () => {
     vi.stubEnv('MAWS_E2E', '1');

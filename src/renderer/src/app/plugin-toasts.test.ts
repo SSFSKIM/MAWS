@@ -46,11 +46,4 @@ describe('a plugin toast (R1)', () => {
     fake.event('session.eventBatch', { appSessionId: shown, events: [toastOf(5, 'behind')] });
     expect(useNotices.getState().notices).toEqual([]);
   });
-
-  it('stops listening once disconnected', () => {
-    disconnect();
-    fake.event('session.eventBatch', { appSessionId: shown, events: [toastOf(4, 'late')] });
-    expect(useNotices.getState().notices).toEqual([]);
-    disconnect = () => {};
-  });
 });

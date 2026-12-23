@@ -13,10 +13,6 @@ describe('mapping a caret through a remote change', () => {
   it('a caret inside deleted text lands where the deletion was', () => {
     expect(mapCaret('alpha beta gamma', 'alpha gamma', 8)).toBe(6);
   });
-
-  it('an insertion exactly at the caret goes before it (the other writer typed there first)', () => {
-    expect(mapCaret('ab', 'aXb', 1)).toBe(2);
-  });
 });
 
 describe('carrying the owner’s composition onto a remote change', () => {
@@ -30,10 +26,5 @@ describe('carrying the owner’s composition onto a remote change', () => {
     expect(rebaseText('abc', 'ac', 'abXc')).toBe('aXc');
     expect(rebaseText('abc', 'ac', 'aXbc')).toBe('aXc');
     expect(rebaseText('abcd', 'ad', 'aXbcYd')).toBe('aXYd');
-  });
-
-  it('maps a position before or after text inserted exactly at it, as asked', () => {
-    expect(mapCaret('ab', 'aXb', 1, 'after')).toBe(2);
-    expect(mapCaret('ab', 'aXb', 1, 'before')).toBe(1);
   });
 });

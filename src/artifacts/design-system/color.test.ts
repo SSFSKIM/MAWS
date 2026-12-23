@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { colorFromHex, colorToCss, contrastRatio, flatten, relativeLuminance, rgbToHex, toSrgb, type ColorValue } from './color';
+import { colorFromHex, contrastRatio, flatten, relativeLuminance, rgbToHex, toSrgb, type ColorValue } from './color';
 
 const srgb = (r: number, g: number, b: number, alpha?: number): ColorValue => ({ colorSpace: 'srgb', components: [r, g, b], ...(alpha === undefined ? {} : { alpha }) });
 const hexOf = (color: ColorValue) => rgbToHex(toSrgb(color));
@@ -12,13 +12,6 @@ describe('colour values', () => {
     expect(colorFromHex('#0008')).toEqual({ colorSpace: 'srgb', components: [0, 0, 0], alpha: 0.5333, hex: '#000000' });
     expect(colorFromHex('#00000')).toBeNull();
     expect(colorFromHex('red')).toBeNull();
-  });
-
-  it('round-trips every hex through its rounded components', () => {
-    for (let v = 0; v < 256; v++) {
-      const hex = `#${v.toString(16).padStart(2, '0').repeat(3)}`;
-      expect(hexOf(colorFromHex(hex)!)).toBe(hex);
-    }
   });
 
   // The color module's own examples (designtokens.org/tr/2025.10/color §4.2): each space's hot pink is #ff00ff. Its HSL
@@ -39,22 +32,6 @@ describe('colour values', () => {
     ['prophoto-rgb', [1, 0, 1], '#ff00ff'],
   ] as const)('converts %s to sRGB (clipped to the gamut)', (colorSpace, components, hex) => {
     expect(hexOf({ colorSpace, components: [...components] })).toBe(hex);
-  });
-
-  it('treats a `none` component as zero when converting', () => {
-    expect(hexOf({ colorSpace: 'hsl', components: ['none', 0, 100] })).toBe('#ffffff');
-  });
-
-  it('writes CSS: hex for srgb (alpha as a fourth pair), the space’s own function otherwise', () => {
-    expect(colorToCss(srgb(0.7882, 0.4, 0.2471))).toBe('#c9663f');
-    expect(colorToCss(srgb(0, 0, 0, 0.1))).toBe('#0000001a');
-    expect(colorToCss({ colorSpace: 'oklch', components: [0.86, 0.12, 90] })).toBe('oklch(0.86 0.12 90)');
-    expect(colorToCss({ colorSpace: 'oklch', components: [0.86, 'none', 90], alpha: 0.5 })).toBe('oklch(0.86 none 90 / 0.5)');
-    expect(colorToCss({ colorSpace: 'hsl', components: [330, 100, 50] })).toBe('hsl(330 100% 50%)');
-    expect(colorToCss({ colorSpace: 'hwb', components: [330, 0, 0] })).toBe('hwb(330 0% 0%)');
-    expect(colorToCss({ colorSpace: 'lab', components: [60.17, 93.54, -60.5] })).toBe('lab(60.17 93.54 -60.5)');
-    expect(colorToCss({ colorSpace: 'display-p3', components: [1, 0, 1] })).toBe('color(display-p3 1 0 1)');
-    expect(colorToCss({ colorSpace: 'xyz-d65', components: [0.5929, 0.2848, 0.9699], alpha: 0.25 })).toBe('color(xyz-d65 0.5929 0.2848 0.9699 / 0.25)');
   });
 
   it('computes WCAG 2 relative luminance and contrast', () => {

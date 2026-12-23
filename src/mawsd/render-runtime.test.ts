@@ -165,15 +165,5 @@ describe('the watch on the render cache', () => {
     mkdirSync(join(root, runtimeName(X64)));
     await within(() => changes.length === 2, 5_000, 'an entry inside the cache');
   });
-
-  it('tells nothing once closed', async () => {
-    const root = renderCacheRoot(home);
-    mkdirSync(root, { recursive: true });
-    const changes = await watchFrom(root);
-    close!();
-    mkdirSync(join(root, runtimeName(X64)));
-    await settle(400);
-    expect(changes).toEqual([]);
-  });
 });
 

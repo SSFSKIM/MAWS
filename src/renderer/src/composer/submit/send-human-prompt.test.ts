@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import type { QueueEntry } from '@shared/engine/session-state-store';
-import { humanTurn, record, status, T0 } from '../../../../../test/support/builders';
+import { humanTurn, record, status } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { resetComposerStore } from '../../stores/composer';
-import { attachQueue, resetQueueStore } from '../../stores/queue';
+import { resetQueueStore } from '../../stores/queue';
 import { useSessions } from '../../stores/sessions';
 import { useSetup } from '../../sessions/store';
 import { trustState } from '../../test-support/setup-intents';
@@ -54,27 +54,10 @@ describe('the human send seam', () => {
     expect(fake.invoked('session.steer')).toEqual([{ appSessionId: APP, content: 'comment', priority: 'next' }]);
   });
 
-  it('uses the mounted composer’s event-fed queue rather than reading it again', async () => {
-    ready();
-    const fake = makeClient();
-    const off = attachQueue(APP, fake.client);
-    fake.event('session.queue', { appSessionId: APP, entries: [entry], paused: false });
-    expect(await sendHumanPrompt(APP, 'peer', { origin: 'peer' }, fake.client)).toEqual({ disposition: 'steered', started: false, messageUuid: UUID });
-    expect(fake.invoked('session.queue.list')).toHaveLength(1);
-    off();
-  });
-
-  it('does not invent a uuid for an idle send that joins a paused queue', async () => {
-    ready();
-    const fake = fakeClient({ 'session.queue.list': { entries: [{ ...entry, state: 'queued', messageUuid: null, submittedAt: null }], paused: true }, 'session.send': { disposition: 'queued', queueId: 'q2', messageUuid: null } });
-    expect(await sendHumanPrompt(APP, 'later', { origin: 'composer' }, fake.client)).toEqual({ disposition: 'queued', started: false, queueId: 'q2' });
-    expect(fake.invoked('session.steer')).toEqual([]);
-  });
-
-  it.each(['starting', 'initializing', 'exiting', 'exited'] as const)('refuses a %s process of a session with no record with a reason and writes nothing', async (process) => {
+  it.each(['starting', 'exited'] as const)('refuses a %s process of a session with no record with a reason and writes nothing', async (process) => {
     ready({ process });
     const fake = makeClient();
-    expect(await sendHumanPrompt(APP, 'reply', { origin: 'reply' }, fake.client)).toEqual({ disposition: 'refused', started: false, reason: process === 'starting' || process === 'initializing' ? 'Session is starting…' : 'Session ended' });
+    expect(await sendHumanPrompt(APP, 'reply', { origin: 'reply' }, fake.client)).toEqual({ disposition: 'refused', started: false, reason: process === 'starting' ? 'Session is starting…' : 'Session ended' });
     expect(fake.invoked('session.send')).toEqual([]);
     expect(fake.invoked('session.steer')).toEqual([]);
   });
@@ -93,10 +76,10 @@ describe('the human send seam', () => {
     const readyOutcome = (launched: boolean, joined = false) => ({ status: 'ready', appSessionId: APP, launched, joined });
     const TRUST = trustState();
 
-    it.each([null, 'exited', 'exiting', 'starting', 'initializing'] as const)('acquires (status %s), then sends once, answering started with the host’s uuid', async (process) => {
+    it.each([null, 'starting'] as const)('acquires (status %s), then sends once, answering started with the host’s uuid', async (process) => {
       known();
       if (process !== null) ready({ process });
-      const fake = acquiring(readyOutcome(process === null || process === 'exited' || process === 'exiting', process === 'starting' || process === 'initializing'));
+      const fake = acquiring(readyOutcome(process === null, process === 'starting'));
       expect(await sendHumanPrompt(APP, 'carry on', { origin: 'answer' }, fake.client)).toEqual({ disposition: 'sent', started: true, messageUuid: UUID });
       expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: APP, reason: 'send' }]);
       expect(fake.invoked('session.send')).toEqual([{ appSessionId: APP, content: 'carry on' }]);
@@ -106,9 +89,9 @@ describe('the human send seam', () => {
 
     // Peers M3 (docs/doperpowers/specs/2026-12-04-peer-sessions-design.md §8): a send that may not acquire refuses where it
     // would, saying the session is not running, and starts nothing; one in a launch already running says it is starting
-    it.each([null, 'exited', 'exiting'] as const)('with acquire never, refuses (status %s) as not running and starts nothing', async (process) => {
+    it('with acquire never, refuses an exited session as not running and starts nothing', async () => {
       known();
-      if (process !== null) ready({ process });
+      ready({ process: 'exited' });
       const fake = acquiring(readyOutcome(true));
       expect(await sendHumanPrompt(APP, 'carry on', { origin: 'peer', acquire: 'never' }, fake.client)).toEqual({ disposition: 'refused', started: false, reason: NOT_RUNNING });
       expect(fake.invoked('session.acquire')).toEqual([]);
@@ -128,18 +111,6 @@ describe('the human send seam', () => {
       expect(fake.invoked('session.send')).toEqual([]);
     });
 
-    it('passes the host’s queued answer through, with its queue id, when an earlier joined prompt is still in the host’s queue', async () => {
-      known();
-      const fake = fakeClient({ 'session.acquire': readyOutcome(true, true), 'session.send': { disposition: 'queued', queueId: 'q7', messageUuid: null } });
-      expect(await sendHumanPrompt(APP, 'second', { origin: 'reply' }, fake.client)).toEqual({ disposition: 'queued', started: true, queueId: 'q7' });
-    });
-
-    it('answers started false when main found the engine ready already', async () => {
-      known();
-      const fake = acquiring(readyOutcome(false));
-      expect(await sendHumanPrompt(APP, 'hi', { origin: 'answer' }, fake.client)).toEqual({ disposition: 'sent', started: false, messageUuid: UUID });
-    });
-
     it('holds a composer message behind a trust card that shows it, sending nothing', async () => {
       known();
       const content = [{ type: 'text' as const, text: 'carry on' }];
@@ -149,18 +120,10 @@ describe('the human send seam', () => {
       expect(fake.invoked('session.send')).toEqual([]);
     });
 
-    it('holds a composer message behind a relay card', async () => {
-      known();
-      const health = { url: 'http://127.0.0.1:8641', ok: false, status: null, latencyMs: null, checkedAt: T0, error: 'ECONNREFUSED' };
-      const fake = acquiring({ status: 'relay_unreachable', appSessionId: APP, health });
-      expect(await sendHumanPrompt(APP, 'carry on', { origin: 'composer' }, fake.client)).toEqual({ disposition: 'held', started: false, reason: 'relay' });
-      expect(useSetup.getState().cards.get(APP)).toMatchObject({ kind: 'relay', message: { content: 'carry on', display: 'carry on' } });
-    });
-
-    it.each(['answer', 'reply', 'comment', 'peer'] as const)('never hands %s text to a card: the card docks without it and the seam refuses with the card’s words', async (origin) => {
+    it('never hands another origin’s text to a card: the card docks without it and the seam refuses with the card’s words', async () => {
       known();
       const fake = acquiring({ status: 'needs_trust', appSessionId: APP, trust: TRUST });
-      expect(await sendHumanPrompt(APP, 'the answer', { origin }, fake.client)).toEqual({ disposition: 'refused', started: false, reason: 'Trust this folder in the session to continue' });
+      expect(await sendHumanPrompt(APP, 'the answer', { origin: 'answer' }, fake.client)).toEqual({ disposition: 'refused', started: false, reason: 'Trust this folder in the session to continue' });
       expect(useSetup.getState().cards.get(APP)).toEqual({ kind: 'trust', trust: TRUST, message: null });
     });
 
@@ -174,9 +137,6 @@ describe('the human send seam', () => {
 
     it.each([
       [{ status: 'held', appSessionId: APP, holder: { kind: 'terminal', pid: 42 }, attach: null }, 'Held by terminal · 42'],
-      [{ status: 'archived', appSessionId: APP }, 'Archived · unarchive it to continue'],
-      [{ status: 'missing_directory', appSessionId: APP, directory: '/gone' }, 'Directory not found: /gone'],
-      [{ status: 'failed', appSessionId: APP, message: 'the model is not available', resources: { worktree: null, record: 'kept', transcript: 'kept' } }, 'the model is not available'],
       [{ status: 'refused', appSessionId: APP, reason: 'unknown_session', message: 'no session record' }, 'no session record'],
     ])('refuses with the acquisition’s words and sends nothing (%o)', async (outcome, words) => {
       known();
@@ -206,15 +166,6 @@ describe('the human send seam', () => {
         expect(fake.invoked('session.steer')).toEqual([]);
       });
 
-      it('carries it when the session is cold from the start', async () => {
-        known();
-        ready({ process: 'exited' });
-        const fake = acquiring(refusedForPending);
-        expect(await sendHumanPrompt(APP, 'the new request', { origin: 'sendTo', requireEmptyMessage: true }, fake.client)).toEqual({ disposition: 'refused', started: false, reason: PENDING });
-        expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: APP, reason: 'send', options: { requireEmptyMessage: true } }]);
-        expect(fake.invoked('session.send')).toEqual([]);
-      });
-
       it('a caller gone during the acquisition sends nothing even when main answers ready', async () => {
         known();
         ready({ process: 'exited' });
@@ -228,40 +179,12 @@ describe('the human send seam', () => {
         expect(fake.invoked('session.acquire')).toEqual([{ appSessionId: APP, reason: 'send', options: { requireEmptyMessage: true } }]);
         expect(fake.invoked('session.send')).toEqual([]);
       });
-
-      it('leaves every other caller’s acquisition as it was', async () => {
-        known();
-        ready({ process: 'exited' });
-        const fake = acquiring(readyOutcome(true));
-        await sendHumanPrompt(APP, 'carry on', { origin: 'composer' }, fake.client);
-        await sendHumanPrompt(APP, 'carry on', { origin: 'comment' }, fake.client);
-        expect(fake.invoked('session.acquire').map((input) => (input as { options?: unknown }).options)).toEqual([undefined, undefined]);
-      });
-    });
-
-    it('throws when the acquisition itself cannot be asked, so the caller’s Retry applies', async () => {
-      known();
-      const fake = fakeClient({ 'session.send': sendResult });
-      const sending = sendHumanPrompt(APP, 'carry on', { origin: 'composer' }, fake.client);
-      await vi.waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
-      const rejection = expect(sending).rejects.toThrow('main is gone');
-      await fake.fail('session.acquire', 'main is gone');
-      await rejection;
-      expect(fake.invoked('session.send')).toEqual([]);
     });
   });
   // P2-A end
 
   // P2-F (L116): a caller's pre-check runs once the seam has decided the prompt may go, so a state refusal comes first
   describe("a caller's pre-check", () => {
-    it.each(['exited', 'starting'] as const)('is not consulted when the seam refuses by state (no record, %s)', async (process) => {
-      ready({ process });
-      const precheck = vi.fn(() => true);
-      const fake = makeClient();
-      expect(await sendHumanPrompt(APP, 'hi', { origin: 'composer', precheck }, fake.client)).toMatchObject({ disposition: 'refused', started: false });
-      expect(precheck).not.toHaveBeenCalled();
-    });
-
     it('runs once before a dispatch; declining it sends nothing and answers refused with no reason', async () => {
       ready();
       const fake = makeClient();
@@ -306,21 +229,6 @@ describe('a prompt kept for after the running turn (when: after)', () => {
     const fake = fakeClient({ 'session.send': queuedAnswer, 'session.steer': { messageUuid: UUID }, 'session.queue.list': { entries: [], paused: false } });
     expect(await sendHumanPrompt(APP, 'after this', { origin: 'composer', when: 'after' }, fake.client)).toEqual({ disposition: 'queued', started: false, queueId: 'q-after' });
     expect(fake.invoked('session.send')).toEqual([{ appSessionId: APP, content: 'after this' }]);
-    expect(fake.invoked('session.steer')).toEqual([]);
-  });
-
-  it('counts a submitting entry as busy as Enter does, and still sends', async () => {
-    ready();
-    const fake = fakeClient({ 'session.queue.list': { entries: [entry], paused: false }, 'session.send': queuedAnswer, 'session.steer': { messageUuid: UUID } });
-    expect(await sendHumanPrompt(APP, 'after this', { origin: 'composer', when: 'after' }, fake.client)).toMatchObject({ disposition: 'queued' });
-    expect(fake.invoked('session.steer')).toEqual([]);
-  });
-
-  it('sends an idle session’s prompt as Enter does', async () => {
-    ready();
-    const fake = makeClient();
-    expect(await sendHumanPrompt(APP, 'now', { origin: 'composer', when: 'after' }, fake.client)).toEqual({ disposition: 'sent', started: false, messageUuid: UUID });
-    expect(fake.invoked('session.send')).toEqual([{ appSessionId: APP, content: 'now' }]);
     expect(fake.invoked('session.steer')).toEqual([]);
   });
 

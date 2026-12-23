@@ -62,7 +62,7 @@ To see it working: the `e2e:lane-a` group plays a recorded move against a runnin
 
 ## What the engine does
 
-Recorded on engine 2.1.333 by the probe rig (`spikes/protocol-probe/bg-move/`, whose `scenarios.py fixtures` makes every committed set again); M0's answers, each with the fixture set that shows it, are in `spikes/protocol-probe/findings-uxwave-940-bg-move.txt`, and `spikes/protocol-probe/bg-move.test.mjs` holds the sets to them. Times are after the key that makes the move (← here; Enter after `/background` below) and are **first observations**: a watcher read the registry, the jobs, the transcripts' existence and X's tail every 5 ms through each move, so "by t" means first seen at the poll at t. A record's own timestamps are named as such, and the order in which two files reached disk inside one poll was not measured. The table is the sixteen idle ← runs.
+Recorded on engine 2.1.333 by the probe rig (`spikes/protocol-probe/bg-move/`, whose `scenarios.py fixtures` makes every committed set again); M0's answers, each with the fixture set that shows it, are in `spikes/protocol-probe/findings-uxwave-940-bg-move.txt`. Times are after the key that makes the move (← here; Enter after `/background` below) and are **first observations**: a watcher read the registry, the jobs, the transcripts' existence and X's tail every 5 ms through each move, so "by t" means first seen at the poll at t. A record's own timestamps are named as such, and the order in which two files reached disk inside one poll was not measured. The table is the sixteen idle ← runs.
 
 | When | What happens |
 |---|---|
@@ -510,7 +510,7 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 - `JobStateSchema` stays loose and gains nothing (the job's `sessionId` is already named).
 - The chain follower's list of record types that carry nothing keeps `continued-in`: the row draws nothing in a transcript.
 - The charter's edits ("The charter's entry") are committed here, with the change to X1's canonical file.
-- **`/background`'s order is measured before its rule is built.** M0 did it (answer 3): four `/background` runs (`slash`, `slash-r2`, `slash-r3`, `sheet-slash`), watched every 5 ms and held in `bg-move.test.mjs`, show the job's state naming Y on disk by 25 to 40 ms after Enter and, positively in every run, X's registry record still there when read after the row had been seen (`continued-in-while-registered`); the record was first missing 8 to 15 ms after the row's first sighting. No run shows the record gone before the row, so the rule takes no grace and M1 plays its test on those fixtures. Had a run shown the record gone before the row is written, the rule would take a grace G (the author's ruling, Decision Log 10), and a later engine pin that shows it takes one: every exiting record's `none` waits up to G for X's transcript to end with the row, and a row that lands within G makes the exit the handoff, under the same job-state condition; G is twice the worst gap the runs show between the record's going and the row, capped at `PARK_RESOLVE_MS`, and G and the runs are written into Decision Log 10. A worst gap past `PARK_RESOLVE_MS` goes back to this document's author.
+- **`/background`'s order is measured before its rule is built.** M0 did it (answer 3): four `/background` runs (`slash`, `slash-r2`, `slash-r3`, `sheet-slash`), watched every 5 ms, show the job's state naming Y on disk by 25 to 40 ms after Enter and, positively in every run, X's registry record still there when read after the row had been seen (`continued-in-while-registered`); the record was first missing 8 to 15 ms after the row's first sighting. No run shows the record gone before the row, so the rule takes no grace and M1 plays its test on those fixtures. Had a run shown the record gone before the row is written, the rule would take a grace G (the author's ruling, Decision Log 10), and a later engine pin that shows it takes one: every exiting record's `none` waits up to G for X's transcript to end with the row, and a row that lands within G makes the exit the handoff, under the same job-state condition; G is twice the worst gap the runs show between the record's going and the row, capped at `PARK_RESOLVE_MS`, and G and the runs are written into Decision Log 10. A worst gap past `PARK_RESOLVE_MS` goes back to this document's author.
 - The registry reads X's last row for the handoff rule with one read from the transcript's end, as `fs.continuation` does, and only when a live record goes.
 
 **What it does not touch.** The index, the driver, the renderer, beyond their schemas. Nothing consumes the new facts yet. One behaviour changes by itself: for up to ten seconds after a park a session reads as held by a background job with no pid where it read as held by nobody. Until M2 builds its refusal, Take over of such a session would stop the job by its id, as it does for any background job; it signals no process.
@@ -621,7 +621,7 @@ A spike: its deliverable is knowledge and fixtures, no product code.
 
 **What it does not touch.** The renderer: until M5 the strip shows a carried send's old entry as "Not sent", and the composer gives way to the holder's notice for the seconds of the move. The remote adapter.
 
-**What it proves.** A3, A4 and A8 at the unit level, in `driver.test.ts`, `deliveries.test.ts` and `state.test.ts` against the fake bridge:
+**What it proves.** A3, A4 and A8 at the unit level, in `driver.test.ts` and `deliveries.test.ts` against the fake bridge:
 
 - The ticket's test, as above.
 - **Order, of posts and of keys.** A is taken by the old bridge, B is queued behind it, the hold re-points, C is sent, and the successor's bridge is live before the old bridge names A. The fake bridge drops a key at or below its mark, as the real one does. Nothing is posted to the successor until A's key is named on the drain. Named `refused`/`moved`: the successor receives A, B, C in that order, under three keys that rise in that order, takes all three, and all three end `entered`. Named `entered`: it receives B, C, under rising keys, and A's reserved key is never posted. Never named: it receives B, C when the window ends, and A is `unconfirmed`.
@@ -671,7 +671,6 @@ It prints one line per gate and ends `GREEN <run-url>` or `RED <failed>/<total> 
 One file while iterating (never the whole suite as a gate, which the script runs):
 
     pnpm exec vitest run src/services/index/sessions.test.ts
-    node --test spikes/protocol-probe/bg-move.test.mjs
 
 After a wire change:
 

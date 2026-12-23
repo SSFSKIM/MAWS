@@ -1,7 +1,6 @@
 // One rule for a card (the Task Board's B6, M3; docs/doperpowers/plans/2026-12-01-task-board-b6-times-reopen-sort.md
-// §26, W14): the cases the local page's store (apps/sheet-page/src/board/store.test.ts) and the app's
-// (src/renderer/src/stores/task-board.test.ts) state for the read a card is drawn from and for the reader that queues
-// their reads, said once over the rule both stores now call.
+// §26, W14): which read a card is drawn from, and the reader that queues the reads, said once over the rule both the
+// local page's store and the app's call.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';

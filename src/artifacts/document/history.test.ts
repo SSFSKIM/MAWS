@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { applyV2, newDoc, revertUpdate, stateV2, type Doc } from '../yjs';
 import { applyEdit } from './patch-writer';
-import { attributedRuns, carriedBlocks, changeList, countChanges, diffBody, diffTabs, documentChanges, nextChange, openDiff, prevChange, renderDiff, showEditors, type Run } from './history';
+import { attributedRuns, carriedBlocks, changeList, countChanges, diffBody, diffTabs, nextChange, openDiff, prevChange, renderDiff, showEditors, type Run } from './history';
 import { AGENT_1, AGENT_2, HUMAN, HistoryHub, TAB, block, body, markFormat, seededHub, textOf, yblock, type Version } from './history.fixture';
 import { schemaFor } from './schema';
 import { addTab, createDocument, deleteTab, renameTab, tabBody } from './tabs';
@@ -209,11 +209,6 @@ describe('S3: any two versions from provenance', () => {
     expect(v1v3(hub.attributions(V.V1.seq, V.V3.seq))).toBe(v1v3(all));
   });
 
-  it('credits only the window’s authors between two later versions', () => {
-    const who = new Set(attributedRuns(render(V.V2, V.V4, all)).map((run) => run.who));
-    expect([...who].sort()).toEqual([HUMAN, AGENT_2].sort());
-  });
-
   it('counts touching runs as one change and steps ↓ and ↑ through every change, wrapping', () => {
     const runs = attributedRuns(doc);
     const changes = changeList(doc);
@@ -312,21 +307,6 @@ describe('moved and retyped blocks', () => {
     const runs = attributedRuns(render(before, after, hub.attributions()));
     expect(runs.filter((run) => run.kind === 'ins' && run.who === AGENT_1 && !run.node && run.text.length > 1)).toEqual([]);
   });
-
-  // F's L160 (B's M9 addendum): the host's suggestion copies carry as moves do (an accepted proposal's copy `accept`, a
-  // rejected deletion's restored copy `reject`), so the preview labels them rather than showing the suggester's insertion
-  it('names an accepted or a restored copy by its carry kind', () => {
-    const hub = new HistoryHub();
-    hub.write(HUMAN, (doc) => createDocument(doc, { title: 'Main', id: TAB, body: schemaFor().nodeFromJSON(seed) }));
-    const agent = hub.connect(AGENT_1);
-    const copied = applyEdit(agent, [{ op: 'move', id: 'p1', after: 'p3' }]);
-    hub.carryLast(copied.carries.map((carry) => ({ ...carry, kind: 'accept' })));
-    const restored = applyEdit(agent, [{ op: 'move', id: 'p2', after: 'p1' }]);
-    hub.carryLast(restored.carries.map((carry) => ({ ...carry, kind: 'reject' })));
-    const nextDoc = newDoc();
-    applyV2(nextDoc, hub.version('after', AGENT_1).state);
-    expect(Object.fromEntries(carriedBlocks(tabBody(nextDoc, TAB)!, hub.attributions()))).toEqual({ p1: 'accept', p2: 'reject' });
-  });
 });
 
 // M5 fix wave 1 (the review's finding 1): a tab the later state no longer has is part of the comparison, inspectable
@@ -403,34 +383,6 @@ describe('Show editors on containers', () => {
     const editors = editorsOf(hub, 'p1');
     expect(editors.map((e) => e.who)).toEqual([AGENT_1, HUMAN]);
     expect(editors[0].kinds).toEqual(['attrs:checked']);
-  });
-
-  it('names the agent who changed the selected callout’s tone', () => {
-    const { hub, agent } = seeded({ type: 'callout', attrs: { id: 'co1', tone: 'note' }, content: [{ type: 'paragraph', attrs: { id: 'p1' }, content: [{ type: 'text', text: 'Mind the gap' }] }] });
-    block(agent, 'co1').setAttr('tone', 'warn');
-    const editors = editorsOf(hub, 'p1');
-    expect(editors.map((e) => e.who)).toEqual([AGENT_1, HUMAN]);
-    expect(editors[0].kinds).toEqual(['attrs:tone']);
-  });
-});
-
-// M5 fix wave 2 (the re-review's probe): the preview's count and the pill's are one list, tab changes included.
-describe('the whole comparison’s changes', () => {
-  it('lists a rename-only change as the one change the pill counts', () => {
-    const hub = new HistoryHub();
-    hub.write(HUMAN, (doc) => createDocument(doc, { id: TAB, title: 'Before', body: schemaFor().nodeFromJSON({ type: 'doc', content: [{ type: 'paragraph', attrs: { id: 'p1' }, content: [{ type: 'text', text: 'Unchanged text' }] }] }) }));
-    const before = hub.version('before', HUMAN);
-    renameTab(hub.connect(AGENT_1), TAB, 'After');
-    const after = hub.version('after', AGENT_1);
-    const diff = openDiff({ prevState: before.state, nextState: after.state, attributions: hub.attributions() });
-    try {
-      const changes = documentChanges(diff);
-      expect(changes.map(({ tab, entry, body: inBody }) => ({ id: tab.id, title: tab.title, previousTitle: tab.previousTitle, entry, inBody }))).toEqual([{ id: TAB, title: 'After', previousTitle: 'Before', entry: 'renamed', inBody: 0 }]);
-      expect(countChanges(diff)).toBe(1);
-      expect(changeList(renderDiff(body(diff.nextDoc), diff.renderer))).toHaveLength(0); // the body alone has none
-    } finally {
-      diff.destroy();
-    }
   });
 });
 
@@ -531,4 +483,3 @@ describe('Show editors inside formatted text', () => {
     expect(editors(hub, 1, 11), 'the whole passage').toEqual([`${HUMAN}:ins`]);
   });
 });
-

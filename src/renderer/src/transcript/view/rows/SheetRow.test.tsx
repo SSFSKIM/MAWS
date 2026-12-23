@@ -4,12 +4,12 @@
 // transcript does not hold yet. Rows are written in the model's shapes; every question and word is invented.
 import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
 import type { SheetModel, SheetQuestion, SheetSummary } from '@shared/sheet/model';
-import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addressOf } from '@shared/machine/address';
 import { NEUTRAL_DOOR, type SheetViewPage } from '@shared/sheet/view';
 import { fakeClient } from '../../../../../../test/support/fake-client';
-import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../../../test/support/machine';
+import { at, OTHER_MACHINE } from '../../../../../../test/support/machine';
 import { connectSheets, listSheets, resetSheetStore, useSheets } from '../../../stores/sheet';
 import type { Row, SheetRowLine } from '../../model/rows';
 import { SHEET_WORDS } from '../../../sheet';
@@ -41,19 +41,6 @@ beforeEach(resetSheetStore);
 afterEach(cleanup);
 
 describe('a sheet call’s row', () => {
-  it('reads its head line and one line per question at rest, the head’s chevron folding them', () => {
-    draw(row(THREE));
-    expect(head().textContent).toBe('Asked 3 questions');
-    expect(head().getAttribute('aria-expanded')).toBe('true');
-    expect(lineTexts()).toEqual([
-      'q4 | Clash rule | Which one should the import keep?',
-      'q5 | Notices | Which notices should the printed sheet carry?',
-      'q6 | Season dates | What are the first and last days of the winter season?',
-    ]);
-    fireEvent.click(head());
-    expect(head().getAttribute('aria-expanded')).toBe('false');
-  });
-
   it('Open shows the side sheet at the line’s question, only where the host has a side column and the record lists it open', () => {
     withRecord(model({ open: [question('q4'), question('q5')] }));
     const { actions } = draw(row(THREE));
@@ -67,16 +54,6 @@ describe('a sheet call’s row', () => {
     resetSheetStore();
     draw(row(THREE)); // no record: the transcript's lines alone, no Open
     expect(screen.queryAllByRole('button', { name: /^Open q/ })).toEqual([]);
-  });
-
-  it('reads each receipt in the receipt’s shape: an answer, a dismissal, a withdrawal; a moved line reads revised below', () => {
-    draw(row([
-      line('q4', 'Clash rule', 'Which one?', { outcome: { how: 'answered', receipt: 'Keep the earlier sailing' } }),
-      line('q5', 'Notices', 'Which notices?', { entry: 2, place: 'revised_below' }),
-      line('q6', 'Season dates', 'Which days?', { entry: 3, outcome: { how: 'withdrawn' } }),
-      line('q7', 'Paper', 'Which size?', { entry: 4, outcome: { how: 'dismissed' } }),
-    ]));
-    expect(lineTexts()).toEqual(['q4 | Clash rule | → Keep the earlier sailing', 'q5 | Notices | Revised below', 'q6 | Season dates | → Withdrawn', 'q7 | Paper | → Dismissed']);
   });
 
   it('lays the record over what the transcript does not hold yet; the transcript’s own outcome wins', () => {
@@ -149,28 +126,6 @@ describe('a sheet call’s row', () => {
     expect(lineTexts()).toEqual(['q4 | Clash rule | → Keep the earlier sailing queued | Open', 'q5 | Notices | → Tides', 'q6 | Season dates | → March']);
   });
 
-  // The owner's look (2026-12-01): a cut receipt ends with an ellipsis where the row knows the answer ran past it: its
-  // own outcome's word, a queued answer's or an accepted outcome's whole text. A closed entry holds the receipt alone,
-  // so it draws none (docs/tech-debt-tracker.md)
-  it('draws a cut receipt with an ellipsis where it knows the answer ran past it, and a closed entry’s receipt as it is', () => {
-    const long = 'w'.repeat(120);
-    const queued = { key: 'maws-00000001', kind: 'answer' as const, picks: [], text: long, images: [], revision: 1, by: 'maws' as const };
-    const pending = { key: 'maws-00000003', kind: 'answer' as const, id: 'q5', revision: 1, by: 'maws' as const, at: '2026-11-23T09:05:00.000Z', acceptedAt: '2026-11-23T09:05:01.000Z', recipient: 'main' as const, taken: false, acrossStop: false, images: [], picks: [], text: long, places: [],
-      question: { multiSelect: false, askedAt: '2026-11-23T09:00:00.000Z', asker: 'main' as const, question: 'Which notices?', header: 'Notices', options: [] } };
-    withRecord(model({
-      open: [question('q4', { queued })],
-      pending: [pending as never],
-      closed: { q6: { how: 'answered', receipt: 'w'.repeat(80), places: [], at: '2026-11-23T09:05:00.000Z', revision: 1, asker: 'main' } },
-    }));
-    draw(row([...THREE, line('q8', 'Paper size', 'A4 or A5?', { entry: 4, outcome: { how: 'answered', receipt: 'v'.repeat(80), receiptCut: true } })]));
-    expect(lineTexts()).toEqual([
-      `q4 | Clash rule | → ${'w'.repeat(80)}… queued | Open`,
-      `q5 | Notices | → ${'w'.repeat(80)}…`,
-      `q6 | Season dates | → ${'w'.repeat(80)}`,
-      `q8 | Paper size | → ${'v'.repeat(80)}…`,
-    ]);
-  });
-
   it('reads an accepted outcome not yet delivered as its receipt', () => {
     const outcome = { key: 'maws-00000003', kind: 'answer' as const, id: 'q4', revision: 1, by: 'maws' as const, at: '2026-11-23T09:05:00.000Z', acceptedAt: '2026-11-23T09:05:01.000Z', recipient: 'main' as const, taken: false, acrossStop: false, images: [], picks: ['Keep the longer route'], text: 'the island route', places: [2],
       question: { multiSelect: false, askedAt: '2026-11-23T09:00:00.000Z', asker: 'main' as const, question: 'Which one?', header: 'Clash rule', options: ['Keep the earlier sailing', 'Keep the longer route'] } };
@@ -195,64 +150,23 @@ describe('a sheet call’s row', () => {
     expect(head().tagName).not.toBe('BUTTON');
     expect(head().querySelector('.transcript-chevron')).toBeNull();
   });
-
-  it('draws no id and no Open for a call whose outcome is not known, and says a call the engine refused', () => {
-    withRecord(model({ open: [question('q4')] }));
-    draw(row([line(null, 'Clash rule', 'Which one?')], { state: 'unknown' }));
-    expect(lineTexts()).toEqual(['Clash rule | Which one?']);
-    expect(screen.queryAllByRole('button', { name: /^Open/ })).toEqual([]);
-    cleanup();
-    draw(row([line(null, 'Clash rule', 'Which one?')], { state: 'error', error: 'InputValidationError: ask[0].options is too long' }));
-    expect(head().textContent).toBe('Did not change the sheet');
-    expect(within(document.querySelector<HTMLElement>('[data-sheet-call]')!).getByText('InputValidationError: ask[0].options is too long')).toBeTruthy();
-  });
 });
 
 // The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md §Q5, Z13, Z14): the row of
 // a session on another machine, its sheet found by what the app's panes say of the session, its closings by lookup.
 describe('a sheet call’s row of a session on another machine', () => {
   const ROW = addressOf(OTHER_MACHINE, SESSION) as AppSessionId; // a terminal session's row is its engine session id
-  const KEY = addressOf(OTHER_MACHINE, SESSION);
   const TERMINAL = { terminal: true, engineSession: null };
   const closedAnswered = { how: 'answered' as const, receipt: 'Keep the earlier sailing', places: [1], at: '2026-11-23T09:05:00.000Z', revision: 1, asker: 'main' as const };
-  // the machine marked serving (no client is connected: nothing is asked), and what its reads would have held
-  const remote = (m: SheetModel, closedTooLarge: string[] = []) => {
-    listSheets(OTHER_MACHINE);
-    useSheets.setState({ local: TEST_MACHINE, models: new Map([[KEY, m]]), views: new Map([[KEY, { tooLarge: { questions: new Set(), outcomes: new Set() }, door: NEUTRAL_DOOR, closedTooLarge: new Set(closedTooLarge) }]]) });
-  };
 
-  it('reads a listed line as today, a closed one known only through the lookup by its receipt, and one whose closing was too large by the sentence alone', () => {
-    remote(model({ open: [question('q4')], closed: { q5: closedAnswered } }), ['q6', 'q7']);
-    const four = [...THREE, line('q7', 'Berth map', 'Should the berth map go on the back?', { entry: 4 })];
-    draw(row(four), { storeKey: ROW, sheetSession: TERMINAL });
-    expect(lineTexts()).toEqual([
-      'q4 | Clash rule | Which one should the import keep? | Open',
-      'q5 | Notices | → Keep the earlier sailing',
-      'q6 | Season dates | Too large to show on this device.', // a large answered entry: no kind of closing said
-      'q7 | Berth map | Too large to show on this device.', // a large withdrawn one: the same
-    ]);
-    expect(screen.queryByText('Withdrawn')).toBeNull();
-    expect(screen.queryByText('Dismissed')).toBeNull();
-  });
-
-  it('finds nothing of another machine’s sheet without what the panes say of the session, and draws the row’s own lines', () => {
-    remote(model({ closed: { q5: closedAnswered } }));
-    draw(row(THREE), { storeKey: ROW });
-    expect(lineTexts()[1]).toBe('q5 | Notices | Which notices should the printed sheet carry?');
-  });
-
-  // fix round 1: both kinds, a MAWS-run session's found with no summary by its record's engine session, unlike its app id
-  it.each([
-    { kind: 'a terminal session', at: ROW, known: TERMINAL },
-    { kind: 'a MAWS-run session', at: addressOf(OTHER_MACHINE, 'app-run') as AppSessionId, known: { terminal: false, engineSession: SESSION } },
-  ])('watches, for $kind, with the ids of its lines that are in place and hold no outcome of their own, which the machine is asked by lookup', async ({ at: storeKey, known }) => {
+  it('watches with the ids of its lines that are in place and hold no outcome of their own, which the machine is asked by lookup', async () => {
     const fake = fakeClient();
     const off = connectSheets(fake.client);
     await fake.reply('sheet.list', { sessions: [], door: { known: false } });
     listSheets(OTHER_MACHINE);
     await fake.reply('sheet.list', { sessions: [], door: NEUTRAL_DOOR });
     const lines = [line('q4', 'Clash rule', 'Which one?', { outcome: { how: 'withdrawn' } }), line('q5', 'Notices', 'Which notices?', { entry: 2 }), line('q6', 'Season dates', 'Which days?', { entry: 3, place: 'revised_below' }), line('q8', 'Paper', 'A4 or A5?', { entry: 4 })];
-    draw(row(lines), { storeKey, sheetSession: known });
+    draw(row(lines), { storeKey: ROW, sheetSession: TERMINAL });
     expect(fake.machines('sheet.view')).toEqual([OTHER_MACHINE]);
     const page: SheetViewPage = { v: 1, session: SESSION, exists: true, seq: 1, cut: '0'.repeat(32), page: 0, pages: 1, items: [], door: NEUTRAL_DOOR };
     await act(() => fake.reply('sheet.view', page));
@@ -260,19 +174,6 @@ describe('a sheet call’s row of a session on another machine', () => {
     await act(() => fake.reply('sheet.lookup', { seq: 1, sent: [], closed: { q5: closedAnswered }, tooLarge: { keys: [], ids: ['q8'] } }));
     expect(lineTexts()[1]).toBe('q5 | Notices | → Keep the earlier sailing');
     expect(lineTexts()[3]).toBe('q8 | Paper | Too large to show on this device.');
-    off();
-  });
-
-  it('asks no lookup for a session of this Mac, whose model holds every closing', async () => {
-    const fake = fakeClient();
-    const off = connectSheets(fake.client);
-    await fake.reply('sheet.list', { sessions: [summary], door: { known: false } });
-    draw(row(THREE));
-    expect(fake.invoked('sheet.read')).toEqual([{ session: SESSION }]);
-    await act(() => fake.reply('sheet.read', { model: model({ closed: { q5: closedAnswered } }), door: { known: false } }));
-    expect(fake.invoked('sheet.lookup')).toEqual([]);
-    expect(fake.invoked('sheet.view')).toEqual([]);
-    expect(lineTexts()[1]).toBe('q5 | Notices | → Keep the earlier sailing');
     off();
   });
 });

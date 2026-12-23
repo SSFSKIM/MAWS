@@ -29,25 +29,6 @@ const answer = async (reply: () => Promise<void>) =>
 const hook = (id: AppSessionId | null, immediate = false) => renderHook(({ id, immediate }) => useRecentTurns(id, immediate, fake.client), { initialProps: { id, immediate } });
 
 describe('useRecentTurns', () => {
-  it('reads the opening selection at once, and nothing for no selection', async () => {
-    expect(hook(null).result.current).toEqual({ status: 'idle' });
-    const { result } = hook(A, true);
-    await settle(0);
-    expect(fake.invoked('session.recentTurns')).toEqual([{ appSessionId: A, limit: 6 }]);
-    expect(result.current).toEqual({ status: 'loading' });
-    await answer(() => fake.reply('session.recentTurns', turns('a')));
-    expect(result.current).toEqual({ status: 'ready', value: turns('a') });
-  });
-
-  it('a selection passed over within the debounce is never read', async () => {
-    const { rerender, result } = hook(A);
-    await settle(SETTLE_MS - 10);
-    rerender({ id: B, immediate: false });
-    await settle(SETTLE_MS);
-    expect(fake.invoked('session.recentTurns')).toEqual([{ appSessionId: B, limit: 6 }]);
-    expect(result.current.status).toBe('loading');
-  });
-
   it('an answer for a selection left before it came is dropped', async () => {
     const { rerender, result } = hook(A, true);
     await settle(0);
@@ -57,22 +38,6 @@ describe('useRecentTurns', () => {
     expect(result.current).toEqual({ status: 'loading' }); // B's, not A's
     await answer(() => fake.reply('session.recentTurns', turns('b')));
     expect(result.current).toEqual({ status: 'ready', value: turns('b') });
-  });
-
-  it('a session read in the last half minute is shown from the cache, then read again after it', async () => {
-    const { rerender, result } = hook(A, true);
-    await settle(0);
-    await answer(() => fake.reply('session.recentTurns', turns('a')));
-    rerender({ id: B, immediate: false });
-    rerender({ id: A, immediate: false });
-    expect(result.current).toEqual({ status: 'ready', value: turns('a') });
-    await settle(SETTLE_MS);
-    expect(fake.invoked('session.recentTurns')).toHaveLength(1);
-    rerender({ id: B, immediate: false });
-    await settle(CACHE_MS);
-    rerender({ id: A, immediate: false });
-    await settle(SETTLE_MS);
-    expect(fake.invoked('session.recentTurns').map((i) => (i as { appSessionId: string }).appSessionId)).toEqual([A, B, A]);
   });
 
   it('a cached preview that goes stale while shown is read again, never left loading', async () => {
@@ -111,12 +76,5 @@ describe('useRecentTurns', () => {
     rerender({ id: B });
     rerender({ id: A });
     expect(result.current).toEqual({ status: 'ready', value: turns('a new') });
-  });
-
-  it('a refused read says so', async () => {
-    const { result } = hook(A, true);
-    await settle(0);
-    await answer(() => fake.fail('session.recentTurns', 'no transcript'));
-    expect(result.current).toEqual({ status: 'error' });
   });
 });

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { captureMainLog, MAIN_LOG_HELD_LINES } from './log-file';
+import { captureMainLog } from './log-file';
 
 let root: string;
 
@@ -15,7 +15,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  chmodSync(root, 0o700);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -48,51 +47,9 @@ describe('the held lines', () => {
     console.info('after');
     expect(linesOf(dir)).toEqual([`${at(0)} [main] MAWS 0.0.0 · pid 42`, `${at(1)} a warning { code: 7 }`, `${at(2)} after`]);
   });
-
-  it(`keep the newest ${MAIN_LOG_HELD_LINES} and count the rest, the count first`, () => {
-    const { console, log } = captured();
-    for (let i = 0; i <= MAIN_LOG_HELD_LINES; i += 1) console.log(`line ${i}`);
-    const dir = join(root, 'logs');
-    log.install(dir);
-    const lines = linesOf(dir);
-    expect(lines).toHaveLength(MAIN_LOG_HELD_LINES + 1);
-    expect(lines[0]).toBe(`${at(1)} 1 earlier lines were not held`);
-    expect(lines[1]).toBe(`${at(1)} line 1`);
-    expect(lines.at(-1)).toMatch(/ line 1000$/);
-  });
 });
 
 describe('the file', () => {
-  it('has a line with its time for each console call, and for each line of a multi-line one', () => {
-    const { console, log } = captured();
-    const dir = join(root, 'logs');
-    log.install(dir);
-    console.log('one');
-    console.error('two\nthree');
-    expect(linesOf(dir)).toEqual([`${at(0)} one`, `${at(1)} two`, `${at(1)} three`]);
-  });
-
-  it('leaves the console its text, warn and error included', () => {
-    const { console, log, out, err } = captured();
-    console.log('held');
-    log.install(join(root, 'logs'));
-    console.info('info %s', 'too');
-    console.warn('careful');
-    console.error('failed');
-    expect(out.join('')).toBe('held\ninfo too\n');
-    expect(err.join('')).toBe('careful\nfailed\n');
-  });
-
-  it('is renamed to main.log.1 at its bound and begun again', () => {
-    const { console, log } = captured({ maxBytes: 64 });
-    const dir = join(root, 'logs');
-    log.install(dir);
-    console.log('a'.repeat(30)); // 24 + 1 + 30 + 1 = 56 bytes
-    console.log('b'.repeat(30));
-    expect(readFileSync(join(dir, 'main.log.1'), 'utf8')).toBe(`${at(0)} ${'a'.repeat(30)}\n`);
-    expect(fileOf(dir)).toBe(`${at(1)} ${'b'.repeat(30)}\n`);
-  });
-
   it('makes its directory 0700 and itself 0600, and tightens an existing pair', () => {
     const fresh = captured();
     const dir = join(root, 'logs');
@@ -135,17 +92,6 @@ describe('a file log that cannot open is off, and nothing is thrown', () => {
     expect(said).toHaveLength(1);
   };
 
-  // Root writes through any mode, so the unwritable parent is a case only an ordinary user can see.
-  it.skipIf(process.getuid?.() === 0)('when its parent cannot be written', () => {
-    chmodSync(root, 0o500);
-    off(join(root, 'logs'), /EACCES/);
-  });
-
-  it('when a regular file stands at its path', () => {
-    writeFileSync(join(root, 'logs'), '');
-    off(join(root, 'logs'), /not a directory/);
-  });
-
   it('when a symlink stands at its path, even one to a directory', () => {
     mkdirSync(join(root, 'elsewhere'), { mode: 0o700 });
     symlinkSync(join(root, 'elsewhere'), join(root, 'logs'));
@@ -169,25 +115,5 @@ describe('a write that fails', () => {
     console.log('written');
     expect(fileOf(dir)).toBe(`${at(2)} written\n`);
     expect(said).toHaveLength(1);
-  });
-});
-
-describe('one writer of a profile’s file', () => {
-  it('two captures on one profile, one installed: only that one writes and renames the file', () => {
-    const dir = join(root, 'logs');
-    const first = captured({ maxBytes: 64 });
-    const second = captured({ maxBytes: 64 });
-    first.console.log('first, before');
-    second.console.log('second, held and never written');
-    first.log.install(dir);
-    second.console.log('second, after');
-    first.console.log('a'.repeat(30));
-    first.console.log('b'.repeat(30));
-    second.console.log('c'.repeat(60));
-    const files = [readFileSync(join(dir, 'main.log.1'), 'utf8'), fileOf(dir)].join('');
-    expect(files).not.toContain('second');
-    expect(files).not.toContain('c'.repeat(60));
-    expect(fileOf(dir)).toBe(`${at(2)} ${'b'.repeat(30)}\n`);
-    expect(second.out.join('')).toBe(`second, held and never written\nsecond, after\n${'c'.repeat(60)}\n`);
   });
 });

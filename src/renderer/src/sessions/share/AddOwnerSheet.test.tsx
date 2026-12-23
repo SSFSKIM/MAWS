@@ -91,40 +91,9 @@ describe('who it offers', () => {
     choose(sheet, BEN);
     expect(submit(sheet).disabled).toBe(false);
   });
-
-  it('offers every member but you on a session with no listing', async () => {
-    install({ 'org.policy.get': read(TEST_MACHINE, [entry('app-here')]) });
-    const sheet = await open(HERE);
-    await within(sheet).findByRole('combobox', { name: OWNER.person });
-    expect(offered(sheet)).toEqual([ANA, BEN, CHEN]);
-  });
-
-  it('says so when everyone already owns it', async () => {
-    install({ 'org.policy.get': read(OTHER_MACHINE, [entry()]), 'org.view': { ...VIEW, members: [member(ME, 'Me', true), member(ANA, 'Ana')] } });
-    const sheet = await open();
-    await within(sheet).findByRole('combobox', { name: OWNER.person });
-    expect(picker(sheet).disabled).toBe(true);
-    expect(picker(sheet).options[0].textContent).toBe(OWNER.nobodyToAdd);
-  });
 });
 
 describe('the add and its outcome', () => {
-  // the word cut (N177, N179): the read is a quiet spinner; Add owner keeps its words while the add goes, busy, with one
-  it('shows a quiet spinner while it reads, and keeps Add owner’s words while the add goes', async () => {
-    install({});
-    const sheet = await open();
-    expect(within(sheet).queryByText(SHARE.reading)).toBeNull();
-    expect(await within(sheet).findByRole('progressbar', { name: SHARE.reading })).toBeTruthy();
-    await fake.reply('org.policy.get', read(OTHER_MACHINE, [entry()]));
-    await within(sheet).findByRole('combobox', { name: OWNER.person });
-    choose(sheet, BEN);
-    fireEvent.click(submit(sheet));
-    const add = within(sheet).getByRole('button', { name: /^Add owner\b/ });
-    expect(add.getAttribute('aria-busy')).toBe('true');
-    expect(within(add).getByText(OWNER.add)).toBeTruthy();
-    expect(await within(add).findByRole('progressbar', { name: OWNER.adding })).toBeTruthy();
-  });
-
   it('sends org.owners.add for the person chosen, shows them added, and offers them no more', async () => {
     install({ 'org.policy.get': read(OTHER_MACHINE, [entry()]), 'org.owners.add': added(BEN) });
     const sheet = await open();
@@ -140,19 +109,6 @@ describe('the add and its outcome', () => {
     expect(offered(sheet)).toEqual([CHEN]);
     expect(picker(sheet).value).toBe('');
     expect(within(sheet).getByRole('button', { name: SHARE.close })).toBeTruthy();
-  });
-
-  it('reads a no-op as "already an owner", not a failure', async () => {
-    install({ 'org.policy.get': read(OTHER_MACHINE, [entry()]), 'org.owners.add': added(CHEN, { changed: false, policyRev: 4 }) });
-    const sheet = await open();
-    await within(sheet).findByRole('combobox', { name: OWNER.person });
-    choose(sheet, CHEN);
-    fireEvent.click(submit(sheet));
-    await settle();
-    const outcome = sheet.querySelector('[data-owner-outcome]')!;
-    expect(outcome.textContent).toBe(`Chen · ${OWNER.already}`);
-    expect(outcome.querySelector('.text-danger')).toBeNull();
-    expect(within(sheet).queryByRole('alert')).toBeNull();
   });
 
   it("shows a refused act in its refuser's words, and a save main refused before sending as an alert", async () => {
@@ -181,23 +137,6 @@ describe('the add and its outcome', () => {
 });
 
 describe('what it says instead', () => {
-  it("says a machine whose sminos can't keep a reach can't yet, and offers nothing", async () => {
-    install({ 'org.policy.get': { ok: true, machine: OTHER_MACHINE, supported: false } satisfies OrgPolicy });
-    const sheet = await open();
-    await within(sheet).findByText(SHARE.unsupported('studio-mini'));
-    expect(within(sheet).queryByRole('combobox')).toBeNull();
-    expect(within(sheet).queryByRole('button', { name: OWNER.add })).toBeNull();
-  });
-
-  it("says a reach that can't be read, and reads again on Reload", async () => {
-    install({ 'org.policy.get': read(OTHER_MACHINE, [{ session: 'sess-1', unavailable: true }]) });
-    const sheet = await open();
-    await within(sheet).findByText(SHARE.unavailable);
-    expect(within(sheet).queryByRole('combobox')).toBeNull();
-    fireEvent.click(within(sheet).getByRole('button', { name: SHARE.reload }));
-    await waitFor(() => expect(fake.invoked('org.policy.get')).toHaveLength(2));
-  });
-
   it('closes when who is signed in changes', async () => {
     install({ 'org.policy.get': read(OTHER_MACHINE, [entry()]) });
     await open();

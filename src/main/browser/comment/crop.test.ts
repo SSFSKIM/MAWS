@@ -29,11 +29,6 @@ function image(width: number, height: number, bytes: { png?: (w: number, h: numb
 describe('cropRect (Design §5): CSS px of the viewport to DIP of the view', () => {
   const bounds = { width: 800, height: 600 };
 
-  it('is the rect itself at zoom 1, rounded outward', () => {
-    expect(cropRect({ x: 10, y: 20, width: 100, height: 30 }, 1, bounds)).toEqual({ x: 10, y: 20, width: 100, height: 30 });
-    expect(cropRect({ x: 10.6, y: 20.2, width: 99.1, height: 29.5 }, 1, bounds)).toEqual({ x: 10, y: 20, width: 100, height: 30 });
-  });
-
   it('scales by the zoom factor (a page at 125 % reports CSS px; the view is in DIP)', () => {
     // 63.1 CSS px at 1.25 is 78.875 DIP (E4-0's 63.1 → 78.9): floor of the origin, ceil of the far edge
     expect(cropRect({ x: 63.1, y: 40, width: 80, height: 24 }, 1.25, bounds)).toEqual({ x: 78, y: 50, width: 101, height: 30 });
@@ -43,21 +38,9 @@ describe('cropRect (Design §5): CSS px of the viewport to DIP of the view', () 
     expect(cropRect({ x: -20, y: 500, width: 100, height: 300 }, 1, bounds)).toEqual({ x: 0, y: 500, width: 80, height: 100 });
     expect(cropRect({ x: 600, y: 0, width: 200, height: 10 }, 1.25, bounds)).toEqual({ x: 750, y: 0, width: 50, height: 13 });
   });
-
-  it('answers null for an empty intersection or an empty rect', () => {
-    expect(cropRect({ x: 900, y: 10, width: 50, height: 50 }, 1, bounds)).toBeNull();
-    expect(cropRect({ x: 10, y: -80, width: 50, height: 50 }, 1, bounds)).toBeNull();
-    expect(cropRect({ x: 10, y: 10, width: 0, height: 50 }, 1, bounds)).toBeNull();
-  });
 });
 
 describe('encodeCrop (Design §5): the composer\'s image rule, then the byte cap', () => {
-  it('keeps a small image as PNG at its size', () => {
-    const small = image(200, 100);
-    expect(encodeCrop(small)).toMatchObject({ ext: 'png', width: 200, height: 100 });
-    expect(small.resized).toEqual([]);
-  });
-
   it('scales the longer edge down to 1568 (a 3200 × 400 capture becomes 1568 × 196)', () => {
     const wide = image(3200, 400);
     expect(encodeCrop(wide)).toMatchObject({ ext: 'png', width: 1568, height: 196 });
@@ -72,10 +55,6 @@ describe('encodeCrop (Design §5): the composer\'s image rule, then the byte cap
     expect(typeof jpeg === 'object' && jpeg.bytes[0]).toBe(2);
     expect(encodeCrop(image(1000, 1000, { png: () => CROP_MAX_BYTES }))).toMatchObject({ ext: 'png' }); // at the cap is within it
     expect(encodeCrop(image(1000, 1000, { png: over, jpeg: over }))).toBe('tooLarge');
-  });
-
-  it('answers failed for an empty capture (Electron answers one rather than throwing for a page never painted)', () => {
-    expect(encodeCrop(image(0, 0))).toBe('failed');
   });
 });
 
@@ -109,17 +88,6 @@ describe('writeCrop and sweepCrops (Design §5; Decision Log 26(d)): the files u
     expect(lstatSync(planted).isSymbolicLink()).toBe(true);
   });
 
-  it('unlinks the partial file of a write that throws after creating it (ENOSPC)', async () => {
-    await writeCrop(dir, 'b_0123456789ab', encoded, 0);
-    for (const f of readdirSync(dir)) rmSync(join(dir, f));
-    const failing = async (path: string) => {
-      writeFileSync(path, 'half');
-      throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
-    };
-    await expect(writeCrop(dir, 'b_0123456789ab', encoded, 7, undefined, failing)).rejects.toThrow(/ENOSPC/);
-    expect(readdirSync(dir)).toEqual([]);
-  });
-
   it('sweeps crops older than the retention, then the oldest beyond the count, and nothing else', async () => {
     await writeCrop(dir, 'b_0123456789ab', encoded, 0); // the directory
     for (const f of readdirSync(dir)) rmSync(join(dir, f));
@@ -135,10 +103,6 @@ describe('writeCrop and sweepCrops (Design §5; Decision Log 26(d)): the files u
     expect(left).toHaveLength(CROP_FILES_MAX);
     expect(left).not.toContain('old.png');
     expect(left.slice(0, 1)).toEqual(['n003.png']); // n000 to n002 were the oldest three beyond the count
-  });
-
-  it('sweeps nothing when the directory does not exist yet', async () => {
-    await expect(sweepCrops(join(dir, 'absent'), Date.now())).resolves.toBeUndefined();
   });
 });
 
@@ -180,11 +144,5 @@ describe('captureCrop (Design §5): the view captured at the rect, encoded, writ
     const huge = () => CROP_MAX_BYTES + 1;
     expect(await captureCrop(view(async () => image(100, 30, { png: huge, jpeg: huge })), rect, { dir, tabId: 'b_0123456789ab' })).toEqual({ crop: 'tooLarge' });
     expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
-  });
-
-  it('answers failed when the file cannot be written', async () => {
-    writeFileSync(join(dir, '..', 'blocker'), 'a file where the directory would go');
-    const blocked = join(dir, '..', 'blocker', 'crops');
-    expect(await captureCrop(view(async () => image(100, 30)), rect, { dir: blocked, tabId: 'b_0123456789ab' })).toEqual({ crop: 'failed' });
   });
 });

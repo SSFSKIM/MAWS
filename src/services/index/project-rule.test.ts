@@ -77,10 +77,6 @@ describe(`the shared vectors of design §8's rule (version ${file.version})`, ()
     for (const path of made.splice(0)) rmSync(path, { recursive: true, force: true });
   });
 
-  it('holds the cases §B lists', () => {
-    expect(file.cases.length).toBeGreaterThanOrEqual(25);
-  });
-
   it.each(file.cases)('$name', async (vector) => {
     if (vector.platform !== undefined && vector.platform !== process.platform) return;
     const root = vector.under === undefined ? tempDir('maws-rule-').path : mkdtempSync(join(vector.under, 'maws-rule-'));

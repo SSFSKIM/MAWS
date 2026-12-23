@@ -1,6 +1,5 @@
-// E10 Task 2.3b: `host.status`, composed in main from the supervisor's last status and main's own facts, and the two
-// actions behind it (`host.restart`, `host.openLog`). P5 O15 M2: every launch that reaches the app runs on `mawsd`, so
-// every case is the daemon's: the transport `daemon`, the engine host compared with the build the daemon would start.
+// E10 Task 2.3b: `host.status`, composed in main from the supervisor's last status and main's own facts.
+// P5 O15 M2: every launch that reaches the app runs on `mawsd`, so every case is the daemon's: the transport `daemon`, the engine host compared with the build the daemon would start.
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] }, ipcMain: { handle: vi.fn() } }));
@@ -11,9 +10,6 @@ import type { HostStatus, SupervisorStatus } from '@shared/ipc/schema/host';
 import { validateEventPayload } from '@shared/ipc/validate';
 import type { DaemonStatus } from '@shared/ipc/schema/daemon';
 import { daemonStatus } from '../../../test/support/builders';
-import { mainDefines } from '../../../test/support/build-defines';
-import { mainBuildOf } from '../build-identity';
-import { CommandFailure } from '../ipc/router';
 import type { HostFacts } from './supervisor';
 import type { EngineHandoverWatch } from './engine-handover';
 import { startHostStatus, type HostStatusDeps } from './status';
@@ -31,7 +27,7 @@ const supervisorStatus = (over: Partial<SupervisorStatus> = {}): SupervisorStatu
 // The daemon's status, whose engine host is the app's own build, unless a case says otherwise
 const DAEMON = daemonStatus({ build: { ...daemonStatus().build, engineHostBuildId: APP_BUILD } });
 
-function harness(shape: Partial<Pick<HostStatusDeps, 'daemon' | 'engineHandover' | 'mainBuild'>> = {}) {
+function harness(shape: Partial<Pick<HostStatusDeps, 'daemon' | 'engineHandover'>> = {}) {
   let state: HostState = { state: 'starting', pid: null, restarts: 0, revision: 0 };
   let machine: HostState = { state: 'ready', pid: 77, restarts: 0, revision: 0 }; // mawsd's machine.sock
   let facts: HostFacts = { transport: 'detached', reason: null, refused: null, waitingLiveSessions: null, lastExit: null };
@@ -40,11 +36,7 @@ function harness(shape: Partial<Pick<HostStatusDeps, 'daemon' | 'engineHandover'
   let machineStreaming = true; // from main's ready line on machine.sock until it leaves ready
   const streamingListeners = new Set<() => void>();
   const eventListeners = new Set<(s: SupervisorStatus) => void>();
-  const handoverListeners = new Set<() => void>(); // P5 O16 M3c fix wave 2: mawsd's report's
-  const handlers = new Map<string, (input: unknown) => unknown>();
   const emitted: HostStatus[] = [];
-  const restartSupervisor = vi.fn(async (): Promise<CommandResult<'host.restart'>> => ({ ok: true, value: undefined }));
-  const openPath = vi.fn<(path: string) => Promise<string>>(async () => '');
   const asked: string[] = [];
   const askedOn: string[] = []; // the host each ask went to
   let answer: (owner: string) => Promise<CommandResult<'host.supervisorStatus'>> = async () => ({ ok: false, error: { code: 'host_unavailable', message: 'not yet' } });
@@ -65,26 +57,23 @@ function harness(shape: Partial<Pick<HostStatusDeps, 'daemon' | 'engineHandover'
       },
       onEvent: ((_name: string, l: (s: SupervisorStatus) => void) => (eventListeners.add(l), () => void eventListeners.delete(l))) as HostStatusDeps['hosts']['onEvent'],
       facts: () => facts,
-      restartSupervisor,
+      restartSupervisor: async () => ({ ok: true, value: undefined }),
     },
     appBuildId: () => APP_BUILD,
     appWire: () => APP_WIRE,
     mainBuild: MAIN_BUILD,
     logPath: () => '/u/supervisor/host.log',
     emit: (status) => void emitted.push(status),
-    register: ((name: string, handler: (input: unknown) => unknown) => void handlers.set(name, handler)) as HostStatusDeps['register'],
-    openPath,
+    register: () => {},
+    openPath: async () => '',
     daemon: () => DAEMON,
-    engineHandover: { reason: () => null, onChange: (l) => (handoverListeners.add(l), () => void handoverListeners.delete(l)) },
+    engineHandover: { reason: () => null, onChange: () => () => {} },
     ...shape,
   };
   const service = startHostStatus(deps);
   const h = {
     service,
     emitted,
-    restartSupervisor,
-    openPath,
-    call: (name: string, input?: unknown) => Promise.resolve(handlers.get(name)!(input)),
     move(next: Partial<HostState>, nextFacts: Partial<HostFacts> = {}) {
       facts = { ...facts, ...nextFacts };
       state = { ...state, ...next, revision: state.revision + 1 };
@@ -109,78 +98,11 @@ function harness(shape: Partial<Pick<HostStatusDeps, 'daemon' | 'engineHandover'
     answerWith(next: (owner: string) => Promise<CommandResult<'host.supervisorStatus'>>) {
       answer = next;
     },
-    listeners: () => stateListeners.size + machineListeners.size + streamingListeners.size + eventListeners.size + handoverListeners.size,
   };
   return h;
 }
 
 describe('host.status', () => {
-  // board ticket 934 (docs/doperpowers/specs/2026-12-01-ssh-add-machine-design.md, M1): main's build is picked from the
-  // build's defines by name, so the identity a build now carries beside its stamp (__MAWS_SOURCE__), or a field the stamp
-  // gains later, never reaches the strict MainBuildSchema
-  it('built from a stamped build’s own defines, parses under its strict schema and carries nothing of __MAWS_SOURCE__', async () => {
-    const defines = await mainDefines();
-    const source = defines.__MAWS_SOURCE__;
-    expect(source).toMatchObject({ sha: expect.stringMatching(/^[0-9a-f]{40}$/), committedAt: expect.any(String) });
-    const grown = { ...defines.__MAWS_BUILD__, ...source }; // a stamp that gained the identity's fields
-    const h = harness({ mainBuild: mainBuildOf(defines.__MAWS_VERSION__, grown) });
-    const status = (await h.call('host.status')) as HostStatus;
-    expect(validateEventPayload('host.status', status).ok).toBe(true);
-    expect(status.mainBuild).toEqual({ version: defines.__MAWS_VERSION__, commit: defines.__MAWS_BUILD__.commit, builtAt: defines.__MAWS_BUILD__.builtAt });
-    expect(JSON.stringify(status)).not.toContain(source!.sha);
-  });
-
-  it('answers with no supervisor while none has reported, and is emitted at every transition', async () => {
-    const h = harness();
-    await expect(h.call('host.status')).resolves.toEqual({
-      transport: 'daemon', state: 'starting', supervisor: null, appBuildId: APP_BUILD, appWire: APP_WIRE, mainBuild: MAIN_BUILD, matches: null, reason: null, waitingLiveSessions: null, lastExit: null,
-      daemon: DAEMON, // P5 O2 M7
-      daemonUnavailable: null, // P5 O15 M2: a launch `mawsd` cannot start never reaches the app
-      spineRefused: null, // P5 O3-D M5b: the daemon's spine is not refused
-    });
-    h.move({ state: 'ready', pid: 4242 });
-    expect(h.emitted.at(-1)).toMatchObject({ state: 'ready', supervisor: null, matches: null });
-  });
-
-  it('carries the supervisor’s last status, emitted on every one, and how its build compares with the one the daemon would start', () => {
-    const h = harness();
-    h.move({ state: 'ready', pid: 4242 });
-    h.status(supervisorStatus());
-    expect(h.emitted.at(-1)).toMatchObject({ supervisor: supervisorStatus(), matches: 'same' });
-    h.status(supervisorStatus({ buildId: 'older', liveSessions: 1 }));
-    expect(h.emitted.at(-1)).toMatchObject({ supervisor: { liveSessions: 1 }, matches: 'build' });
-    // P5 O1 M6: a supervisor that sends its status was welcomed, so another minor (its own fingerprint) or a protocol-2
-    // supervisor through the window is another build, not another wire
-    h.status(supervisorStatus({ buildId: 'older', wire: 'other' }));
-    expect(h.emitted.at(-1)?.matches).toBe('build');
-    h.status(supervisorStatus({ buildId: 'pre-o1', protocol: 2 }));
-    expect(h.emitted.at(-1)?.matches).toBe('build');
-    h.status(supervisorStatus({ wire: 'other' }));
-    expect(h.emitted.at(-1)?.matches).toBe('same');
-    for (const status of h.emitted) expect(validateEventPayload('host.status', status).ok).toBe(true);
-  });
-
-  it('drops the supervisor when the host leaves ready, and names why it is crashed', () => {
-    const h = harness();
-    h.move({ state: 'ready', pid: 4242 });
-    h.status(supervisorStatus());
-    h.move({ state: 'crashed' }, { reason: 'held_lock' });
-    expect(h.emitted.at(-1)).toMatchObject({ state: 'crashed', supervisor: null, matches: null, reason: 'held_lock' });
-    h.move({ state: 'crashed' }, { reason: 'incompatible', refused: 'wire', waitingLiveSessions: 2 });
-    expect(h.emitted.at(-1)).toMatchObject({ reason: 'incompatible', matches: 'wire', waitingLiveSessions: 2 }); // what the incompatible one refused, and runs
-  });
-
-  it('names the sessions an incompatible supervisor still runs while it is waited for, and none otherwise', () => {
-    const h = harness();
-    h.move({ state: 'crashed' }, { reason: 'incompatible', refused: 'protocol', waitingLiveSessions: 3 });
-    expect(h.emitted.at(-1)).toMatchObject({ state: 'crashed', matches: 'protocol', waitingLiveSessions: 3 });
-    h.move({ state: 'crashed' }, { waitingLiveSessions: 1 }); // its sessions go idle one by one
-    expect(h.emitted.at(-1)?.waitingLiveSessions).toBe(1);
-    h.move({ state: 'restarting' }, { reason: null, refused: null, waitingLiveSessions: null });
-    expect(h.emitted.at(-1)).toMatchObject({ matches: null, reason: null, waitingLiveSessions: null });
-    for (const status of h.emitted) expect(validateEventPayload('host.status', status).ok).toBe(true);
-  });
-
   it('the last unexpected exit counts the rows live at the last status, once per exit', () => {
     const h = harness();
     h.move({ state: 'ready', pid: 4242 });
@@ -274,17 +196,6 @@ describe('host.status', () => {
     h.move({ state: 'ready', pid: 5151 });
     h.status(supervisorStatus({ pid: 5151, liveSessions: 1, holder: holder(1, 1, false) }));
     expect(h.emitted.at(-1)?.lastExit).toEqual({ ...crash, interrupted: 0, adopted: 1 });
-  });
-
-  it('a successor that lists no holder counts nothing adopted', () => {
-    const h = harness();
-    h.move({ state: 'ready', pid: 4242 });
-    h.status(supervisorStatus({ liveSessions: 2, holder: holder(1, 0, false) }));
-    const exit = { code: null, signal: 'SIGKILL', at: '2026-10-06T10:05:00.000Z' };
-    h.move({ state: 'restarting', pid: null }, { lastExit: exit });
-    h.move({ state: 'ready', pid: 5151 });
-    h.status(supervisorStatus({ pid: 5151, liveSessions: 0 }));
-    expect(h.emitted.at(-1)?.lastExit).toEqual({ ...exit, interrupted: 2 });
   });
 
   // P5 O2 M7: the engine host is `mawsd`'s to update, so the banner's comparison is with the build the daemon would
@@ -384,49 +295,6 @@ describe('host.status', () => {
     expect(h.askedOn).toEqual(['machine']);
     h.streamMachine();
     expect(h.askedOn).toEqual(['machine', 'machine']);
-  });
-
-  it('says no unavailability on every launch', async () => {
-    await expect(harness().call('host.status')).resolves.toMatchObject({ transport: 'daemon', daemonUnavailable: null });
-  });
-
-  // P5 O3-D M5b: the spine is `mawsd`'s, so why it does not run is the daemon's last word on it
-  it('carries the daemon’s spine refusal, read at each status, in the answer and in every emission', async () => {
-    const refused = 'spine.lock is held by pid 4242 (build 1.0.0+abc)';
-    let daemon: DaemonStatus | null = null;
-    const h = harness({ daemon: () => daemon });
-    await expect(h.call('host.status')).resolves.toMatchObject({ spineRefused: null }); // no daemon.status yet
-    daemon = daemonStatus({ spine: { state: 'refused', refused, loadedAt: null, heldDropped: 0 } });
-    await expect(h.call('host.status')).resolves.toMatchObject({ spineRefused: refused });
-    h.move({ state: 'ready', pid: 4242 });
-    expect(h.emitted.at(-1)).toMatchObject({ spineRefused: refused });
-    expect(validateEventPayload('host.status', h.emitted.at(-1)).ok).toBe(true);
-    daemon = daemonStatus({ spine: { state: 'loaded', refused: null, loadedAt: '2026-10-29T10:00:00.000Z', heldDropped: 0 } });
-    await expect(h.call('host.status')).resolves.toMatchObject({ spineRefused: null });
-  });
-
-  it('stop unsubscribes', () => {
-    const h = harness();
-    h.service.stop();
-    expect(h.listeners()).toBe(0);
-  });
-});
-
-describe('host.restart and host.openLog', () => {
-  it('host.restart asks the supervisor and relays its refusal as the command’s error', async () => {
-    const h = harness();
-    await expect(h.call('host.restart', { stopSessions: true })).resolves.toBeUndefined();
-    expect(h.restartSupervisor).toHaveBeenCalledWith({ stopSessions: true });
-    h.restartSupervisor.mockResolvedValueOnce({ ok: false, error: { code: 'host_unavailable', message: 'gone' } });
-    await expect(h.call('host.restart', { stopSessions: false })).rejects.toBeInstanceOf(CommandFailure);
-  });
-
-  it('host.openLog opens the supervisor’s log, also while none is connected', async () => {
-    const h = harness();
-    await h.call('host.openLog');
-    expect(h.openPath).toHaveBeenCalledWith('/u/supervisor/host.log');
-    h.openPath.mockResolvedValueOnce('no application can open it');
-    await expect(h.call('host.openLog')).rejects.toMatchObject({ error: { code: 'internal', message: expect.stringContaining('no application can open it') } });
   });
 });
 

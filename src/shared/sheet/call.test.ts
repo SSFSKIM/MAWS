@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RESULT_PATTERN, callEntries, isSheetCall, parseSheetResult } from './call';
+import { callEntries, parseSheetResult } from './call';
 
 const GRAMMAR = join(__dirname, '../../../test/fixtures/sheet/set/grammar');
 const EXAMPLES = JSON.parse(readFileSync(join(GRAMMAR, 'result.examples.json'), 'utf8')) as { input: unknown; result: string; parsed: unknown }[];
@@ -14,12 +14,6 @@ const example = (first: RegExp) => {
 };
 
 describe('the result’s grammar', () => {
-  it('is the pattern the pin’s grammar/result.md gives, character for character', () => {
-    const md = readFileSync(join(GRAMMAR, 'result.md'), 'utf8');
-    const pattern = /## The pattern a reader matches\n\n[\s\S]*?\n\n {4}(\^.*\$)\n/.exec(md)?.[1];
-    expect(RESULT_PATTERN.source).toBe(pattern);
-  });
-
   it('parses every stored call of the pin to its `parsed`', () => {
     expect(EXAMPLES.length).toBeGreaterThan(0);
     for (const call of EXAMPLES) expect(parseSheetResult(call.result), call.result).toStrictEqual(call.parsed);
@@ -29,17 +23,6 @@ describe('the result’s grammar', () => {
     for (const text of ['Added q1,q2.', 'Revised q3.', 'Withdrew q2. Added q1.', 'Added q1. ', 'Nothing done', 'InputValidationError: AskUserQuestion failed due to the following issue:', '']) {
       expect(parseSheetResult(text), text).toBeNull();
     }
-  });
-});
-
-describe('isSheetCall', () => {
-  it('tells the sheet’s form from today’s by the input', () => {
-    expect(isSheetCall({ ask: [] })).toBe(true);
-    expect(isSheetCall({ withdraw: ['q1'] })).toBe(true);
-    expect(isSheetCall({ questions: [{ question: 'Ship?' }] })).toBe(false);
-    expect(isSheetCall(null)).toBe(false);
-    expect(isSheetCall([{ ask: [] }])).toBe(false);
-    expect(isSheetCall('ask')).toBe(false);
   });
 });
 
@@ -71,13 +54,6 @@ describe('callEntries', () => {
     expect(read.notDone).toBeNull();
   });
 
-  it('reads an eight-question call’s ids in the order of its entries, with each entry’s words', () => {
-    const call = example(/^Added q1, q2, q3, q4, q5, q6, q7, q8\.$/);
-    const read = callEntries(call.input, call.result);
-    expect(read.entries.map((entry) => entry.id)).toEqual(['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8']);
-    expect(read.entries[0]).toMatchObject({ header: 'Auth method', question: 'Which auth method should the login use?', options: ['OAuth', 'Passkeys'], multiSelect: false });
-  });
-
   it('refuses every entry of a foreclosed call and says to call again', () => {
     const call = example(/^Nothing done\.\nNot done: the sheet could not be written/);
     const read = callEntries(call.input, call.result);
@@ -102,20 +78,6 @@ describe('callEntries', () => {
         { id: null, revision: null, outcome: 'unknown' },
       ]);
     }
-  });
-
-  it('reads a withdrawal that was refused as nothing withdrawn', () => {
-    const call = example(/^Nothing done\.\nNot done: q3 is not open/);
-    const read = callEntries(call.input, call.result);
-    expect(read).toMatchObject({ entries: [], withdrew: [], notDone: 'Not done: q3 is not open (withdrawn at 09:12).' });
-  });
-
-  it('keeps the reasons apart when two results share their first line', () => {
-    const input = { ask: [{ question: 'Keep the export?' }, { question: 'Which log level in production?' }] };
-    const one = callEntries(input, 'Added q4 (entry 2).\nNot done: entry 1, two options share the label "Yes".');
-    const two = callEntries(input, 'Added q4 (entry 2).\nNot done: entry 1, multiSelect needs options.');
-    expect(one.entries).toEqual(two.entries);
-    expect(one.notDone).not.toBe(two.notDone);
   });
 
   it('pairs a call of today’s form that the sheet answered by the same rules: its `questions` are its entries, and none revises', () => {

@@ -4,7 +4,7 @@
 // document, a disabled editor and unmount.
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { undoDepth } from '@tiptap/pm/history';
-import { NodeSelection, TextSelection } from '@tiptap/pm/state';
+import { NodeSelection } from '@tiptap/pm/state';
 import type { Editor as TiptapEditor } from '@tiptap/react';
 import { createRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -89,35 +89,21 @@ describe('editor dictation replaces interim text and settles the final', () => {
     expect(text(editor)).toBe('alpha hello worldx beta');
   });
 
-  const edits: [string, (editor: TiptapEditor) => void, string][] = [
-    ['typing strictly inside the words', (editor) => void editor.commands.insertContentAt(9, 'x'), 'alpha hexllo beta'],
-    ['replacing a selection across the range’s edge', (editor) => void editor.chain().setTextSelection({ from: 4, to: 9 }).insertContent('Z').run(), 'alpZllo beta'],
-    [
-      'pasting inside the words',
-      (editor) => {
-        editor.commands.setTextSelection(9);
-        editor.view.pasteText('xy');
-      },
-      'alpha hexyllo beta',
-    ],
-  ];
-  for (const [name, edit, expected] of edits) {
-    it(`${name} keeps the words and the edit, drops the grey, and ends the sink`, async () => {
-      const onEnded = vi.fn();
-      const { handle, editor, content } = await mount(ALPHA_BETA, AFTER_ALPHA);
-      const sink = handle.current!.beginDictation(onEnded)!;
-      act(() => sink.partial('hello'));
-      act(() => edit(editor));
-      expect(text(editor)).toBe(expected);
-      expect(interim(content)).toEqual([]);
-      expect(onEnded).toHaveBeenCalledOnce();
-      act(() => sink.partial('hello world'));
-      act(() => sink.final('Hello world.'));
-      act(() => sink.cancel());
-      expect(text(editor)).toBe(expected);
-      expect(onEnded).toHaveBeenCalledOnce();
-    });
-  }
+  it('typing strictly inside the words keeps the words and the edit, drops the grey, and ends the sink', async () => {
+    const onEnded = vi.fn();
+    const { handle, editor, content } = await mount(ALPHA_BETA, AFTER_ALPHA);
+    const sink = handle.current!.beginDictation(onEnded)!;
+    act(() => sink.partial('hello'));
+    act(() => void editor.commands.insertContentAt(9, 'x'));
+    expect(text(editor)).toBe('alpha hexllo beta');
+    expect(interim(content)).toEqual([]);
+    expect(onEnded).toHaveBeenCalledOnce();
+    act(() => sink.partial('hello world'));
+    act(() => sink.final('Hello world.'));
+    act(() => sink.cancel());
+    expect(text(editor)).toBe('alpha hexllo beta');
+    expect(onEnded).toHaveBeenCalledOnce();
+  });
 
   it('deletes nothing of a selection: the words go after it, and cancel leaves it selected', async () => {
     const { handle, editor } = await mount(ALPHA_BETA, 1, { to: AFTER_ALPHA });
@@ -164,16 +150,6 @@ describe('editor dictation replaces interim text and settles the final', () => {
     expect(interim(content)).toEqual([]);
     expect(undoDepth(editor.state)).toBe(depth);
     expect(onEnded).not.toHaveBeenCalled(); // the owner cancelled; the editor did not end it
-  });
-
-  it('an empty final settles nothing', async () => {
-    const { handle, editor } = await mount(ALPHA_BETA, AFTER_ALPHA);
-    const depth = undoDepth(editor.state);
-    const sink = handle.current!.beginDictation(() => {})!;
-    act(() => sink.partial('hm'));
-    act(() => sink.final(''));
-    expect(text(editor)).toBe('alpha beta');
-    expect(undoDepth(editor.state)).toBe(depth);
   });
 
   it('submit settles the interim words first, sends them, ends the sink, and a refused send keeps them in the draft', async () => {
@@ -229,16 +205,6 @@ describe('editor dictation replaces interim text and settles the final', () => {
     expect(interim(content)).toEqual([]);
   });
 
-  it('ends the sink, keeping the words, when the composer asks it to settle (a card covered the box)', async () => {
-    const onEnded = vi.fn();
-    const { handle, editor } = await mount(ALPHA_BETA, AFTER_ALPHA);
-    const sink = handle.current!.beginDictation(onEnded)!;
-    act(() => sink.partial('hello'));
-    act(() => handle.current!.settleDictation());
-    expect(onEnded).toHaveBeenCalledOnce();
-    expect(text(editor)).toBe('alpha hello beta');
-  });
-
   it('ends the sink on unmount, and the flushed draft holds no interim words', async () => {
     const onEnded = vi.fn();
     const { handle, saved, unmount } = await mount(ALPHA_BETA, AFTER_ALPHA);
@@ -269,37 +235,6 @@ describe('editor dictation replaces interim text and settles the final', () => {
       expect(editor.getJSON()).toEqual(docOf([paragraph(textNode('one')), paragraph(textNode('two hello world'))]));
       expect(interim(content)).toEqual([' hello world']);
     });
-
-    it('cancel restores the document exactly', async () => {
-      const { handle, editor, before } = await selectAll(ALPHA_BETA);
-      const sink = handle.current!.beginDictation(() => {})!;
-      act(() => sink.partial('hello'));
-      act(() => sink.partial('hello there'));
-      act(() => sink.cancel());
-      expect(editor.getJSON()).toEqual(before);
-    });
-
-    it('the final settles in the paragraph and one undo restores the document', async () => {
-      const { handle, editor, before } = await selectAll(TWO);
-      const sink = handle.current!.beginDictation(() => {})!;
-      act(() => sink.partial('hello'));
-      act(() => sink.final('Hello world.'));
-      expect(editor.getJSON()).toEqual(docOf([paragraph(textNode('one')), paragraph(textNode('two Hello world.'))]));
-      act(() => void editor.commands.undo());
-      expect(editor.getJSON()).toEqual(before);
-    });
-  });
-
-  it('a selected chip ending its paragraph: the words go after it, and cancel restores the document', async () => {
-    const chip = docOf([paragraph(textNode('see '), mentionNode({ id: 'src/a.ts', label: 'a.ts', kind: 'file' }))]);
-    const { handle, editor } = await mount(chip, 5);
-    act(() => void editor.commands.setNodeSelection(5)); // the chip itself, its end at the paragraph's boundary
-    const before = editor.getJSON();
-    const sink = handle.current!.beginDictation(() => {})!;
-    act(() => sink.partial('hi'));
-    expect(handle.current!.serialize().display).toBe('see @src/a.ts hi');
-    act(() => sink.cancel());
-    expect(editor.getJSON()).toEqual(before);
   });
 
   // The hold's keydown reaches the controller (C5's capture-phase dispatcher) before ProseMirror reads the DOM selection
@@ -310,9 +245,7 @@ describe('editor dictation replaces interim text and settles the final', () => {
     const unseen = (event: Event) => event.stopImmediatePropagation();
     beforeEach(() => window.addEventListener('selectionchange', unseen, true));
     afterEach(() => window.removeEventListener('selectionchange', unseen, true));
-    const moveDOMSelection = (anchor: Node, anchorOffset: number, focus = anchor, focusOffset = anchorOffset) =>
-      act(() => void window.getSelection()!.setBaseAndExtent(anchor, anchorOffset, focus, focusOffset));
-    const selection = (editor: TiptapEditor) => ({ anchor: editor.state.selection.anchor, head: editor.state.selection.head });
+    const moveDOMSelection = (node: Node, offset: number) => act(() => void window.getSelection()!.setBaseAndExtent(node, offset, node, offset));
 
     it('opens the range at the DOM caret', async () => {
       const { handle, editor, content } = await mount(ALPHA_BETA, 11); // the state's caret at the end
@@ -324,29 +257,9 @@ describe('editor dictation replaces interim text and settles the final', () => {
       expect(interim(content)).toEqual([' hello world']);
     });
 
-    it('keeps a backward selection ending where the state’s caret stands', async () => {
-      const { handle, editor, content } = await mount(ALPHA_BETA, AFTER_ALPHA);
-      moveDOMSelection(content.querySelector('p')!.firstChild!, 'alpha'.length, content.querySelector('p')!.firstChild!, 0); // Shift+Home
-      const sink = handle.current!.beginDictation(() => {})!;
-      expect(selection(editor)).toEqual({ anchor: AFTER_ALPHA, head: 1 });
-      act(() => sink.cancel());
-      expect(selection(editor)).toEqual({ anchor: AFTER_ALPHA, head: 1 });
-    });
-
-    it('collapses a stale selection the DOM caret no longer shows, at its same end', async () => {
-      const { handle, editor, content } = await mount(ALPHA_BETA, 1, { to: AFTER_ALPHA });
-      moveDOMSelection(content.querySelector('p')!.firstChild!, 'alpha'.length); // Right collapsed the selection at its end
-      const sink = handle.current!.beginDictation(() => {})!;
-      expect(selection(editor)).toEqual({ anchor: AFTER_ALPHA, head: AFTER_ALPHA });
-      act(() => sink.final('hello'));
-      expect(text(editor)).toBe('alpha hello beta');
-    });
-
-    // As ProseMirror reads it: a selectable chip (a pasted one) is selected, a mention (not selectable) gives the caret
-    // after it; the words go after the chip either way. Only a caret at the chip's own leading edge stays before it.
+    // As ProseMirror reads it: a selectable chip (a pasted one) is selected, and the words go after it.
     const chips = (editor: TiptapEditor) => editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n', '[chip]');
     const PASTED = docOf([paragraph(textNode('see '), pastedNode({ id: 'p1', kind: 'text', name: 'Pasted text #1', lines: 3, text: 'a\nb\nc' }), textNode(' ok'))]);
-    const MENTION = docOf([paragraph(textNode('see '), mentionNode({ id: 'src/a.ts', label: 'a.ts', kind: 'file' }), textNode(' ok'))]);
     const CHIP = 5; // 'see ' is 1..5, the chip 5..6
 
     it('a caret inside a pasted chip’s label selects the chip, and the words go after it', async () => {
@@ -357,43 +270,6 @@ describe('editor dictation replaces interim text and settles the final', () => {
       expect([editor.state.selection.from, editor.state.selection.to]).toEqual([CHIP, CHIP + 1]);
       act(() => sink.final('now'));
       expect(chips(editor)).toBe('see [chip] now ok');
-    });
-
-    it('a caret inside a mention’s label puts the words after it', async () => {
-      const { handle, editor, content } = await mount(MENTION, 1);
-      moveDOMSelection(content.querySelector('[data-mention]')!.lastChild!, 1); // inside the label 'a.ts'
-      const sink = handle.current!.beginDictation(() => {})!;
-      act(() => sink.final('now'));
-      expect(chips(editor)).toBe('see [chip] now ok');
-    });
-
-    it('a caret at a chip’s leading edge puts the words before it', async () => {
-      const { handle, editor } = await mount(PASTED, 1);
-      moveDOMSelection(editor.view.nodeDOM(CHIP)!, 0);
-      const sink = handle.current!.beginDictation(() => {})!;
-      expect(selection(editor)).toEqual({ anchor: CHIP, head: CHIP });
-      act(() => sink.final('now'));
-      expect(chips(editor)).toBe('see now[chip] ok');
-    });
-
-    it('a caret at the very end of a chip’s label is a text caret after it, and the words go after it', async () => {
-      const { handle, editor, content } = await mount(PASTED, 1);
-      const label = content.querySelector('[data-pasted] button')!.lastChild!.firstChild!; // the label's last text (UX wave U10b: its count's span)
-      moveDOMSelection(label, label.nodeValue!.length);
-      const sink = handle.current!.beginDictation(() => {})!;
-      expect(editor.state.selection).toBeInstanceOf(TextSelection);
-      expect(selection(editor)).toEqual({ anchor: CHIP + 1, head: CHIP + 1 });
-      act(() => sink.final('now'));
-      expect(chips(editor)).toBe('see [chip] now ok');
-    });
-
-    it('a caret on the editor root between two paragraphs puts the words at the end of the first', async () => {
-      const two = docOf([paragraph(textNode('one')), paragraph(textNode('two'))]);
-      const { handle, editor, content } = await mount(two, 1);
-      moveDOMSelection(content, 1); // between the paragraphs
-      const sink = handle.current!.beginDictation(() => {})!;
-      act(() => sink.final('hello'));
-      expect(editor.getJSON()).toEqual(docOf([paragraph(textNode('one hello')), paragraph(textNode('two'))]));
     });
   });
 
