@@ -42,9 +42,6 @@ export type BoardHostDeps = {
   openLink: (url: string) => void;
   /** Whether a closed `mermaid` fence of an agent's text draws as a diagram on this surface (S19). */
   diagrams: boolean;
-  /** False: neither a deferral nor a Move to Open is offered, whatever the machine's set takes (the app, until a line of
-   * either can name the deferral its card showed: H8's section 4). Absent: by the set's version. */
-  defers?: false;
   /** The bytes a record's envelope names, at an address of the surface's own making. */
   file: (record: string, sha256: Hex64, kind: AttachedKind, signal: AbortSignal) => AttachedFileLoad | Promise<AttachedFileLoad>;
   log: (line: string, error?: unknown) => void;
@@ -92,7 +89,7 @@ export function storeBoardHost(deps: BoardHostDeps): StoreBoardHost {
       return takesAct('reopen', setTakesReopen);
     },
     get takesDefer() {
-      return deps.defers !== false && takesAct('defer', setNamesDeferral); // H8's T7: a press waits, so it names the deferral its card showed
+      return takesAct('defer', setNamesDeferral); // H8's T7: a press waits, so it names the deferral its card showed
     },
     get takesDismiss() {
       return takesAct('dismiss', setTakesDismiss);

@@ -37,6 +37,8 @@ export function notAppliedNotice(act: StoreUntold, opened: number, now: number):
   const why = notAppliedWhy(press, act.name, now);
   // the card's reason less its lead, and less what it says to do next, which the card is there to say
   const reason = (why ?? '').replace(/^Not applied: /, '').split('. ')[0]!.replace(/\.$/, '');
-  const what = verdict === 'stale' ? TASKS.changedBefore(title, dated || word === '' ? null : word) : verdict === 'closed' ? TASKS.answeredThere(title) : TASKS.because(title, `${reason}.`);
+  // a deferral that changed is no change of the task the title names, so the card's reason says it
+  const deferral = line?.act === 'defer' || line?.act === 'undefer';
+  const what = verdict === 'stale' && !deferral ? TASKS.changedBefore(title, dated || word === '' ? null : word) : verdict === 'closed' ? TASKS.answeredThere(title) : TASKS.because(title, `${reason}.`);
   return dated ? TASKS.notAppliedFrom(word, whenOf(at, now), act.name, what) : TASKS.notApplied(act.name, what);
 }

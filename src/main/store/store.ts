@@ -102,7 +102,9 @@ function endOf(kind: string, act: Pick<KeptAct, 'press' | 'record' | 'lines'>, f
   if (kind !== STORE_KINDS.task) return 'unread';
   const press: StorePress<BoardActLine> = { key: act.press, record: act.record, recorded: null, lines: act.lines as unknown as BoardActLine[], standing: fate };
   const verdict = receiptOf(press);
-  return verdict === null ? 'unread' : verdict.verdict === 'applied' ? 'applied' : 'refused';
+  if (verdict === null) return 'unread';
+  // a Move to Open of a task that came back by itself meanwhile did all it was for, as its card reads it
+  return verdict.verdict === 'applied' || (verdict.act === 'undefer' && verdict.verdict === 'open') ? 'applied' : 'refused';
 }
 
 const taskOf = (read: StoreRead | undefined): { title: string; state: string } => {

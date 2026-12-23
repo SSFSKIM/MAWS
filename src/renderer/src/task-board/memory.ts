@@ -86,7 +86,7 @@ export interface TaskMemory {
   note: string; // the one field's text (K8): on a closed card, the reason for a Reopen (B6's K26)
   wake: boolean | null; // the box as the person left it, null while untouched
   files: readonly DraftFile[]; // B7: the files chosen for the next act, in the order chosen
-  day?: string; // H8 (T7): the day of a store's deferral the person took back, which the menu's date field starts at
+  day?: string; // H8 (T7): the day of a store's deferral the person took back, or that never arrived, which the menu's date field starts at
   queued: QueuedAct | null; // B7: an act pressed while some of its files were checked or attaching
   // `held` (B7's Y35): a line with files the connection cannot take now, kept unsent under its key until one can
   pending: { key: string; line: BoardActLine; state: 'sending' | 'not-sent' | 'held' } | null;
@@ -415,7 +415,7 @@ export function recorded(memory: BoardMemory, key: string, at: string): BoardMem
  * the field is empty and no act of the task holds it (none pending, sending or held, none queued for its files); where
  * not, it stays with the press's note on the card. Its files are not given back. A `closed`, and a reopen's `open`, add
  * K15's note, as a door's do. The hub's `cancelled` is the person's own act: where its note went back, or it carried
- * none, it is closed at once, and says nothing; a deferral's day goes back to the menu's date field (H8's T7). A press whose line is still the task's pending one (its call to the
+ * none, it is closed at once, and says nothing; its deferral's day, and a `lost` one's, goes back to the menu's date field (H8's T7). A press whose line is still the task's pending one (its call to the
  * host not yet answered) is not folded until that claim is released; any other press is folded as it comes.
  */
 export function fold(memory: BoardMemory, mark: string, at: string, press: StorePress<BoardActLine>): BoardMemory {
@@ -433,7 +433,7 @@ export function fold(memory: BoardMemory, mark: string, at: string, press: Store
   const text = line !== null && 'text' in line ? line.text : '';
   const back = text !== '' && kept.note === '' && kept.pending === null && kept.queued === null;
   const cancelled = 'end' in standing && standing.end === 'cancelled';
-  const day = cancelled && line?.act === 'defer' && line.until !== null ? line.until : null;
+  const day = (cancelled || standing.state === 'lost') && line?.act === 'defer' && line.until !== null ? line.until : null;
   const given = back || day !== null ? withTask(memory, at, { ...(back && { note: text }), ...(day !== null && { day }) }) : memory;
   const next = verdict === null ? given : seconded(given, at, verdict);
   return marked(cancelled && (back || text === '') ? 'closed' : 'folded', next);

@@ -282,13 +282,41 @@ describe('6: how a press reads, and what it counts (section 4)', () => {
     expect(toasts()).toEqual([]);
   });
 
-  it('offers neither Defer nor Move to Open on another Mac’s task, though its set takes them, and does on this Mac’s', async () => {
-    await opened(heldOf([mini()], { [MINI]: [readOf(APPROVE), readOf(LATER)] }), { at: { task: 't7', machine: MINI } });
+  it('offers Defer and Move to Open by the set the other Mac says: at 12 each names the deferral its card showed, at 11 neither is there', async () => {
+    const at = (set: number) => heldOf([mini({ set })], { [MINI]: [readOf(APPROVE, set), readOf(LATER, set)] });
+    await opened(at(12), { at: { task: 't7', machine: MINI } });
+    fireEvent.keyDown(press('Defer'), { key: 'Enter' });
+    act(() => fireEvent.click(screen.getByRole('menuitem', { name: /Tomorrow/ })));
+    await answer('org.store.press', { sent: 'recorded', press: PRESS });
+    chooseMini('t9');
+    act(() => fireEvent.click(press('Move to Open')));
+    const sent = (fake.invoked('org.store.press') as { record: string; lines: Record<string, unknown>[] }[]).map(({ record, lines }) => [record, lines[0]]);
+    expect(sent).toMatchObject([['t7', { act: 'defer', revision: 2, deferral: null }], ['t9', { act: 'undefer', deferral: 't9.1' }]]);
+
+    await answer('org.store.press', { sent: 'no', message: 'too many waiting' });
+    await changed({ machines: [mini({ set: 11 })] });
+    expect(has('Move to Open')).toBe(false);
+    chooseMini();
     expect(has('Done') && has('Decline') && has('Comment')).toBe(true);
     expect(has('Defer')).toBe(false);
-    chooseMini('t9');
-    expect(card()!.textContent).toContain('Order a paper proof');
-    expect(has('Move to Open')).toBe(false);
+  });
+
+  it.each([
+    ['Defer', { v: 1, key: KEY, act: 'defer', task: 't7', revision: 2, text: '', until: '2099-12-07', wake: null, deferral: null }, 'the task or its deferral changed before your Defer arrived.'],
+    ['Move to Open', { v: 1, key: KEY, act: 'undefer', task: 't7', deferral: 't7.1' }, 'the task’s deferral changed before your Move to Open arrived.'],
+  ])('a %s over a deferral that changed: the notice says the deferral did, not the task', async (_act, line, why) => {
+    await opened(both());
+    await changed({ untold: [untoldOf({ lines: [line], fate: receipt({ act: line.act, verdict: 'stale', revision: 2, state: 'open' }) })] });
+    expect(toasts()).toEqual([`Not applied on mini: “Approve version 2.4” · ${why}`]);
+  });
+
+  it('a Defer that never reached the hub gives its note and its day back', async () => {
+    const line = { v: 1, key: KEY, act: 'defer', task: 't7', revision: 2, text: 'after the release', until: '2099-12-07', wake: null, deferral: null };
+    await opened(both({ set: 12 }, { untold: [untoldOf({ lines: [line], fate: null })] }), { at: { task: 't7', machine: MINI } });
+    expect(field().value).toBe('after the release');
+    fireEvent.keyDown(press('Defer'), { key: 'Enter' });
+    act(() => fireEvent.click(screen.getByRole('menuitem', { name: 'Pick a date…' })));
+    expect((screen.getByLabelText('The day it comes back') as HTMLInputElement).value).toBe('2099-12-07');
   });
 
   it('an act main refuses at once keeps the note, says main’s words, and is told where it names a press', async () => {

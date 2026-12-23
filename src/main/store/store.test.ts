@@ -661,6 +661,17 @@ describe('an act', () => {
     expect(shown(rig).lines).toMatchObject([{ text: 'the note' }]);
   });
 
+  it('a Move to Open of a task whose deferral ran out before it arrived is applied: nothing is told', async () => {
+    const rig = start();
+    await ready(rig);
+    const undefer = { v: 1, key: crypto.randomUUID(), act: 'undefer', task: 't1', deferral: 't1.1' };
+    expect(await rig.store.press({ ...act(line()), lines: [undefer] })).toMatchObject({ sent: 'recorded' });
+    rig.verdict('t1', { verdict: 'open', state: 'open' }, undefer);
+    await until(() => file()!.acts.length === 0 && shown(rig).standing.state === 'answered', 'the act forgotten');
+    expect(rig.store.held().untold).toEqual([]);
+    expect(shown(rig).lines).toMatchObject([{ act: 'undefer' }]);
+  });
+
   it('refused is told with its words until a window says it told it, and then never again', async () => {
     const rig = start();
     await ready(rig);
