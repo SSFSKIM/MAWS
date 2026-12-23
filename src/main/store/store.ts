@@ -22,12 +22,14 @@
 // Electron-free, and no text of a record or an act is logged.
 import { isPressLines, isStoreStub, STORE_CLOCK_MS, STORE_KINDS, type PressFate, type PressLine, type StoreIndexKind, type StoreRead } from '../../../apps/org-protocol/src/index.ts';
 import { ATTACHED_PAGE_BYTES } from '@shared/attached-files/kinds';
+import { copiedQuestions, questionsNamed } from '@shared/attention/copied';
 import type { StorePress } from '@shared/store-host/host';
 import { StoreClient, StoreRefused } from '@shared/store-client/client';
 import { LiveCopy, READ_RETRY_MAX_MS, READ_RETRY_MS } from '@shared/store-client/copy';
 import type { KindStanding } from '@shared/store-client/parts';
-import { pressing, type PressAct, type Pressing } from '@shared/store-client/press';
+import { pressing, refusalWords, type PressAct, type Pressing } from '@shared/store-client/press';
 import type { StoreChange, StoreConnection, StoreHeld, StorePressed, StoreUntold, WindowMachine } from '@shared/store-client/window';
+import { questionLine } from '@shared/sheet/store';
 import { receiptOf } from '@shared/task-board/presses';
 import type { BoardActLine } from '@shared/task-board/model';
 import { WAKE_DROP_MS, type WakeSource } from '../net/wake';
@@ -38,7 +40,7 @@ import { ActsFile, type ActsFiles, type KeptAct } from './acts-file';
 import { signedTransport, type Unusable } from './transport';
 
 /** The kinds the app reads and presses. */
-export const KINDS: readonly string[] = [STORE_KINDS.task];
+export const KINDS: readonly string[] = [STORE_KINDS.task, STORE_KINDS.question];
 
 export const NOT_CONNECTED = 'Not connected to the hub: nothing was sent.';
 export const SIGNED_OUT = 'Signed out: nothing was sent.';
@@ -79,7 +81,20 @@ export type StoreDeps = {
   log(line: string): void;
 };
 
-export interface Store {
+/** An act kept and not settled, as main's own readers take it. `sending`: it is on its way now, so nothing is known of it. */
+export type StandingAct = KeptAct & { sending: boolean };
+
+/** What main itself reads of the store (./waits.ts), of what a window is given. */
+export interface StoreReading {
+  connection(): StoreConnection;
+  machines(): WindowMachine[];
+  records(machine: string, kind: string): StoreRead[];
+  acts(): StandingAct[];
+  /** Something of it moved. */
+  onChanged(listener: () => void): () => void;
+}
+
+export interface Store extends StoreReading {
   /** What a window is given: the whole, under the number of the last change. */
   held(): StoreHeld;
   press(act: StoreActInput): Promise<StorePressed>;
@@ -89,17 +104,30 @@ export interface Store {
   file(input: { machine: string; kind: string; record: string; sha256: string; offset: number }): Promise<StorePage>;
   /** A window has told that this act was not applied. */
   told(press: string): void;
+  /** A picture of an answer to `machine`, sent up before the press that names it by its hash. */
+  upload(machine: string, bytes: Uint8Array): Promise<StoreUploaded>;
   close(): Promise<void>;
 }
+export type StoreUploaded = { ok: true; sha256: string } | { ok: false; message: string };
 
 /** What windows were told of one machine and kind's records: each one's digest. */
 type Told = Map<string, string>;
 const at = (machine: string, kind: string) => `${machine}\n${kind}`;
 
-/** What became of an answered act of `kind`: `applied`, `refused`, or `unread`, an answer this build does not read. */
-function endOf(kind: string, act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): 'applied' | 'refused' | 'unread' {
+/** What became of an answered act: `applied`, `refused`, `open` (its Mac has it, and says later what came of it), or
+ * `unread`, an answer this build does not read. */
+function endOf(act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): 'applied' | 'refused' | 'open' | 'unread' {
   if (!('receipt' in fate)) return 'refused';
-  if (kind !== STORE_KINDS.task) return 'unread';
+  if (act.kind === STORE_KINDS.question) {
+    const { sheet } = fate.receipt as { sheet?: unknown };
+    if (sheet === 'fell-back' || sheet === 'none') return 'refused';
+    if (sheet !== 'appended') return 'unread';
+    // One step of the session reads every line of a Send, so its lines are judged together, once each has its verdict.
+    const words = act.lines.map((line) => (Object.hasOwn(fate.verdicts, line.key) ? fate.verdicts[line.key]!.verdict : null));
+    if (words.includes(null)) return 'open';
+    return words.every((word) => word === 'applied' || word === 'retracted') ? 'applied' : 'refused';
+  }
+  if (act.kind !== STORE_KINDS.task) return 'unread';
   const press: StorePress<BoardActLine> = { key: act.press, record: act.record, recorded: null, lines: act.lines as unknown as BoardActLine[], standing: fate };
   const verdict = receiptOf(press);
   return verdict === null ? 'unread' : verdict.verdict === 'applied' ? 'applied' : 'refused';
@@ -110,6 +138,30 @@ const taskOf = (read: StoreRead | undefined): { title: string; state: string } =
   const { title, state } = (typeof body === 'object' && body !== null ? body : {}) as { title?: unknown; state?: unknown };
   return { title: typeof title === 'string' ? title : '', state: typeof state === 'string' ? state : '' };
 };
+
+/** What a kept act is told by: a task's title, or the first question a Send answers. */
+function titleOf(kind: string, read: StoreRead | undefined, lines: readonly PressLine[]): string {
+  if (kind !== STORE_KINDS.question) return taskOf(read).title;
+  const model = read === undefined ? null : (copiedQuestions(read)?.model ?? null);
+  const named = new Set(questionsNamed(lines).values());
+  const question = model?.open.find((q) => named.has(q.id));
+  return question === undefined ? '' : questionLine(question);
+}
+
+/** Whether what `act` was for is settled in the copy, so that nothing is lost where the act never arrived: a closed task;
+ * a Send none of whose questions waits now, or a take back alone, which holds no words of the owner's. `whole`: the kind's
+ * records are all read, so that a sheet missing from them has nothing left to say. */
+function settledBeside(act: KeptAct, read: StoreRead | undefined, whole: boolean): boolean {
+  if (act.kind !== STORE_KINDS.question) {
+    const { state } = taskOf(read);
+    return state !== '' && state !== 'open';
+  }
+  const named = [...questionsNamed(act.lines).values()];
+  if (named.length === 0) return true;
+  if (read === undefined) return whole;
+  const word = copiedQuestions(read)?.word;
+  return word !== undefined && !word.items.some((item) => named.includes(item.request.requestId));
+}
 
 /** An index's entry less the records it names, which are the copy's to reconcile by: a window is sent the records. */
 function standingOf(entry: StoreIndexKind): KindStanding {
@@ -260,6 +312,7 @@ class Run {
     if (key !== undefined) {
       if (pressed.sent === 'unknown') this.#unknown.add(key);
       this.#sending.delete(key);
+      this.on.changed();
       if (pressed.sent === 'no') {
         this.#refuse(key);
         return { sent: 'no', message: this.#clockOff() ? CLOCK_OFF : pressed.message, press: key };
@@ -289,18 +342,19 @@ class Run {
     const { machine, kind, record, lines } = act;
     const name = this.copy.machines().find((m) => m.ref === machine)?.name ?? machine;
     try {
-      await this.file.add({ press, machine, name, kind, record, title: taskOf(this.record(machine, kind, record)).title, lines, at: new Date(this.now()).toISOString() });
+      await this.file.add({ press, machine, name, kind, record, title: titleOf(kind, this.record(machine, kind, record), lines), lines, at: new Date(this.now()).toISOString() });
     } catch (error) {
       this.deps.log(`an act could not be kept: ${(error as Error).message}`);
       throw new Error('This Mac could not keep a note of the act: nothing was sent.', { cause: error });
     }
+    this.on.changed(); // it is on its way
   }
 
   // ---- What became of each act ---------------------------------------------------------------------------------------
 
   /**
    * Settles each kept act whose end is known: one applied, taken back, or answered in words this build does not read
-   * (which its card draws) is forgotten; one refused is told. One the copy knows nothing of is asked for by its key,
+   * (which its card draws) is forgotten; one its Mac has and has not judged yet stays; one refused is told. One the copy knows nothing of is asked for by its key,
    * whatever else reads, and a miss there is an act not applied, told unless its record is closed already.
    */
   judge(): void {
@@ -315,7 +369,9 @@ class Run {
   }
 
   #end(act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): void {
-    if (('end' in fate && fate.end === 'cancelled') || endOf(act.kind, act, fate) !== 'refused') return this.file.drop(act.press);
+    const end = 'end' in fate && fate.end === 'cancelled' ? 'applied' : endOf(act, fate);
+    if (end === 'open') return;
+    if (end !== 'refused') return this.file.drop(act.press);
     this.#tell(act, fate);
   }
 
@@ -370,12 +426,12 @@ class Run {
    * record, or by its absence once its kind is read whole. */
   #miss(act: KeptAct): void {
     const record = this.record(act.machine, act.kind, act.record);
+    const machine = this.copy.machines().find((m) => m.ref === act.machine);
     if (record === undefined) {
-      const machine = this.copy.machines().find((m) => m.ref === act.machine);
       if (machine?.store && (!machine.indexed || (machine.kinds.some((k) => k.kind === act.kind) && !this.copy.read(act.machine, act.kind)))) return;
     }
-    const { state } = taskOf(record);
-    if (state !== '' && state !== 'open') this.file.drop(act.press);
+    const whole = machine?.kinds.some((k) => k.kind === act.kind && k.status.on) === true && this.copy.read(act.machine, act.kind);
+    if (settledBeside(act, record, whole)) this.file.drop(act.press);
     else this.#tell(act, null);
   }
 
@@ -403,6 +459,20 @@ class Run {
   told(press: string): void {
     this.#refused.delete(press);
     if (this.untold.delete(press)) this.on.changed();
+  }
+
+  /** The acts not settled, each with whether it is on its way now. One refused as it came in is none. */
+  standing(): StandingAct[] {
+    return this.file.acts().flatMap((act) => (this.#refused.has(act.press) || this.untold.has(act.press) ? [] : [{ ...act, sending: this.#sending.has(act.press) }]));
+  }
+
+  async upload(machine: string, bytes: Uint8Array): Promise<StoreUploaded> {
+    if (this.connection.state !== 'up') return { ok: false, message: this.#clockOff() ? CLOCK_OFF : NOT_CONNECTED };
+    try {
+      return { ok: true, sha256: await this.acts.upload(machine, bytes) };
+    } catch (error) {
+      return { ok: false, message: refusalWords(error) };
+    }
   }
 
   // ---- What a window reads -------------------------------------------------------------------------------------------
@@ -518,16 +588,21 @@ export function createStore(deps: StoreDeps): Store {
     return change;
   }
 
+  const listeners = new Set<() => void>();
+
   function flush(): void {
     queued = false;
-    if (closed || !asked) return;
-    const change = moved();
-    if (change !== null) deps.emit(change);
+    if (closed) return;
+    if (asked) {
+      const change = moved();
+      if (change !== null) deps.emit(change);
+    }
+    for (const listener of [...listeners]) listener();
   }
 
   /** Tells the windows soon: a read settles in several steps, which are one change. */
   function changed(): void {
-    if (queued || !asked) return;
+    if (queued || (!asked && listeners.size === 0)) return;
     queued = true;
     setTimeout(flush, 0);
   }
@@ -664,6 +739,15 @@ export function createStore(deps: StoreDeps): Store {
   void deps.loaded.then(read, read);
 
   return {
+    connection,
+    machines: () => run?.machines() ?? [],
+    records: (machine, kind) => run?.records(machine, kind) ?? [],
+    acts: () => run?.standing() ?? [],
+    onChanged(listener) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    upload: async (machine, bytes) => run?.upload(machine, bytes) ?? { ok: false, message: SIGNED_OUT },
     held() {
       if (!asked) {
         asked = true;
@@ -700,6 +784,7 @@ export function createStore(deps: StoreDeps): Store {
     async close() {
       if (closed) return;
       closed = true;
+      listeners.clear();
       offSession();
       offLinks();
       offWake?.();

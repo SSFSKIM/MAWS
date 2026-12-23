@@ -27,12 +27,17 @@
 //   channel's endpoint does not serve the sheet) says every held session null and holds none; any other end keeps what
 //   is held; after either the feed is asked again only when the channel's listing changes. A machine that leaves the
 //   roster is said gone, session by session.
+// - The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6): beside the summaries, what
+//   each says of its record's questions is kept as the link's word (`words`), which outlives the summary: a session the
+//   feed no longer lists has nothing open there, and a word is what tells a settled question from one never heard of.
+//   Only a channel without the sheet, or the machine's leaving, lets the words go with everything else.
 import { ipcError, type IpcErrorCode } from '@shared/ipc/errors';
 import { refusalReason } from '@shared/ipc/remote-unavailable';
 import { REGISTRY } from '@shared/ipc/registry';
 import type { CommandInput, CommandName, CommandResult, EventName, EventPayload } from '@shared/ipc/schema';
 import { codecOf } from '@shared/ipc/validate';
 import type { MachineRef } from '@shared/machine/ref';
+import type { LinkWord } from '@shared/attention/offline';
 import { SheetPutResultSchema, SheetSummarySchema, type SheetPutResult, type SheetSummary } from '@shared/sheet/model';
 import { NEUTRAL_DOOR, RemoteSheetBodySchema } from '@shared/sheet/view';
 import { budgetedMs } from '../machines/budgets';
@@ -47,6 +52,10 @@ export const SHEET_OVER_LINK: ReadonlySet<CommandName> = new Set<CommandName>(['
 
 export interface RemoteSheets {
   dispatch(link: RemoteLink, name: CommandName, input: unknown): Promise<CommandResult<CommandName>>;
+  /** H8: the machine's last word on each record's questions, by its storage session; none for one never heard of. */
+  words(machine: MachineRef): ReadonlyMap<string, LinkWord>;
+  /** H8: some word of the machine's moved. */
+  onWords(listener: (machine: MachineRef) => void): () => void;
   stop(): void;
 }
 
@@ -138,6 +147,7 @@ type Feed = {
 
 /** Ends after which the feed is opened again on the same channel. */
 const REOPENS: ReadonlySet<string> = new Set(['behind', 'unavailable']);
+const NO_WORDS: ReadonlyMap<string, LinkWord> = new Map();
 const omitted = (value: unknown) => isObject(value) && value.omitted !== undefined;
 
 export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
@@ -146,14 +156,39 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   const feeds = new Map<MachineRef, Feed>();
   /** What each machine's feed said, by engine session id, in the order it said them; kept across a link made again. */
   const held = new Map<MachineRef, Map<string, SheetSummary>>();
+  /** H8: the words, by machine and storage session (`LinkWord`), kept as `held` is and past a session's leaving it. */
+  const words = new Map<MachineRef, Map<string, LinkWord>>();
+  const wordListeners = new Set<(machine: MachineRef) => void>();
   let stopped = false;
 
   const say = (machine: MachineRef, session: string, summary: SheetSummary | null) => deps.emit(machine, 'sheet.changed', { session, summary });
+  const worded = (machine: MachineRef) => {
+    for (const listener of [...wordListeners]) listener(machine);
+  };
+
+  /**
+   * H8: takes a summary's word, or (null) that the feed no longer lists the session: nothing open, at its last mark. A
+   * summary with no open ids (an older build's, an unreadable record's) says nothing, so the word before it stands; and a
+   * session never worded that leaves says nothing either.
+   */
+  function hear(machine: MachineRef, session: string, summary: SheetSummary | null): void {
+    const of = words.get(machine) ?? new Map<string, LinkWord>();
+    const before = of.get(session);
+    if (summary === null) {
+      if (before === undefined) return;
+      of.set(session, { mark: before.mark, open: [], heard: before.heard, gone: true });
+    } else {
+      if (summary.openIds === undefined || summary.unreadable) return;
+      of.set(session, { mark: summary.mark ?? null, open: summary.openIds, heard: [...new Set([...(before?.heard ?? []), ...summary.openIds])] });
+    }
+    words.set(machine, of);
+  }
 
   /** Every session held for the machine said gone, and none held. */
   function forget(machine: MachineRef): void {
     const sessions = held.get(machine);
     held.delete(machine);
+    if (words.delete(machine)) worded(machine);
     for (const session of sessions?.keys() ?? []) say(machine, session, null);
   }
 
@@ -163,8 +198,12 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     const before = held.get(machine) ?? new Map<string, SheetSummary>();
     const now = new Map(summaries.map((summary) => [summary.session, summary]));
     held.set(machine, now);
+    for (const summary of now.values()) hear(machine, summary.session, summary);
+    // a summary that didn't read is no word of its session's leaving, so none is taken as gone from such a snapshot
+    if (summaries.length === sent) for (const session of [...(words.get(machine)?.keys() ?? [])]) if (!now.has(session)) hear(machine, session, null);
     for (const [session, summary] of now) say(machine, session, summary);
     for (const session of before.keys()) if (!now.has(session)) say(machine, session, null);
+    worded(machine);
   }
 
   function change(machine: MachineRef, session: string, summary: SheetSummary | null): void {
@@ -172,7 +211,9 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
     held.set(machine, sessions);
     if (summary === null) sessions.delete(session);
     else sessions.set(session, summary);
+    hear(machine, session, summary);
     say(machine, session, summary);
+    worded(machine);
   }
 
   /** The feed opened again after `delay`, from where it stands now (the backoff, or at once). */
@@ -303,6 +344,11 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
   }
 
   return {
+    words: (machine) => words.get(machine) ?? NO_WORDS,
+    onWords(listener) {
+      wordListeners.add(listener);
+      return () => void wordListeners.delete(listener);
+    },
     async dispatch(link, name, input) {
       switch (name) {
         case 'sheet.list': {
@@ -326,6 +372,8 @@ export function createRemoteSheets(deps: RemoteSheetsDeps): RemoteSheets {
       for (const feed of feeds.values()) close(feed);
       feeds.clear();
       held.clear();
+      words.clear();
+      wordListeners.clear();
     },
   };
 }

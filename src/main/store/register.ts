@@ -3,7 +3,7 @@
 import type { MainHandler } from '../ipc/router';
 import type { Store } from './store';
 
-type StoreCommand = 'org.store.read' | 'org.store.press' | 'org.store.again' | 'org.store.cancel' | 'org.store.file' | 'org.store.told';
+type StoreCommand = 'org.store.read' | 'org.store.press' | 'org.store.again' | 'org.store.cancel' | 'org.store.file' | 'org.store.told' | 'org.store.upload';
 
 export function registerStoreHandlers(deps: { register<N extends StoreCommand>(name: N, handler: MainHandler<N>): void; store: Store }): void {
   const { register, store } = deps;
@@ -13,4 +13,5 @@ export function registerStoreHandlers(deps: { register<N extends StoreCommand>(n
   register('org.store.cancel', ({ machine, press }) => store.cancel(machine, press));
   register('org.store.file', (input) => store.file(input));
   register('org.store.told', ({ press }) => store.told(press));
+  register('org.store.upload', ({ machine, content }) => store.upload(machine, content));
 }

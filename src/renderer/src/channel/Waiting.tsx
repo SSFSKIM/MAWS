@@ -35,13 +35,14 @@ const sessionsStore = readable(useSessions); // perf-under-load M7: read while s
 export function Waiting({ project }: { project: string }) {
   const bySession = useWhileShown(attentionStore, (s) => s.bySession);
   const greyed = useWhileShown(attentionStore, (s) => s.greyed);
+  const answerable = useWhileShown(attentionStore, (s) => s.answerable); // H8
   const records = useWhileShown(sessionsStore, (s) => selectListRecords(s).records); // perf-under-load M7 (board 951): the row a record files under, which no append moves
   const projects = useWhileShown(sessionsStore, (s) => s.projects);
   const listed = useWhileShown(sessionsStore, (s) => s.listed);
   const index = useWhileShown(sessionsStore, (s) => selectOrgIndex(s, ipc.localMachine));
   const summaries = useSheets((s) => s.summaries);
   const memories = useSheets((s) => s.memories);
-  const items = waitingFor({ project, index, projects, records, listed, bySession, greyed });
+  const items = waitingFor({ project, index, projects, records, listed, bySession, greyed, answerable });
   const held = heldSheets(items, { project, index, projects, records, listed, greyed, summaries, held: (id) => selectSheetHeld({ summaries, memories }, id, 'unsettled') });
   if (items.length === 0 && held.length === 0) return null;
   return (

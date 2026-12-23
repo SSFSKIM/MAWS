@@ -7,6 +7,9 @@
 // as main says it in `remote.attention`, replaces that machine's partition whole, and says whether main holds it greyed
 // (from its link's `down` until the next snapshot, through an `up` before it): a greyed partition's items are drawn and
 // never counted (`selectGreyedNeedsYou` beside `selectNeedsYou`). Greying is main's word alone, never read from the roster.
+// The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 6): greying is an item's. On a
+// greyed session an item main names `answerable` is not greyed: it can be answered through the hub, so it is drawn and
+// counted as any other (`isGreyed`), beside one that only its Mac could take.
 import { create } from 'zustand';
 import type { RequestAnswer } from '@shared/engine/answers';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -44,6 +47,10 @@ export interface AttentionState {
   textDrafts: Map<AttentionId, string>;
   // P5 O7 M6: the sessions of every machine whose attention main holds greyed.
   greyed: ReadonlySet<AppSessionId>;
+  // H8: of the greyed sessions' items, those that can be answered all the same; and the question records whose sheet the
+  // store draws now, by `storedKey`.
+  answerable: ReadonlySet<AttentionId>;
+  stored: ReadonlyMap<string, StoredRecord>;
   // UX wave U1b (Interfaces §G, decisions 8 and 21): what is known of a question's answer before the transcript's own row
   // carries it, by the addressed session and the call: the answers this window sent, a dismissal, or a settlement's
   // words. Memory, per window. The ruling of 2026-11-15 on M1's D-2: a receipt lasts until the row carries its own
@@ -88,6 +95,15 @@ export interface AttentionState {
   setElicitationDraft(id: AttentionId, values: FormValues): void;
   setTextDraft(id: AttentionId, text: string | null): void; // null: the box closed, its text gone
 }
+
+/** H8: a question record of another machine whose sheet the store draws: its storage session, the row it stands on, the
+ * questions the copy lists that a later word settled, and those that wait which the copy has not. */
+export type StoredRecord = { machine: MachineRef; session: string; row: AppSessionId; settled: readonly string[]; beside: readonly string[] };
+export const storedKey = (machine: MachineRef, session: string): string => `${machine}\n${session}`;
+const NONE_ANSWERABLE: ReadonlySet<AttentionId> = new Set();
+/** H8: whether an item is greyed: its session's machine is offline, and it cannot be answered through the hub. */
+export const isGreyed = (state: { greyed: ReadonlySet<AppSessionId>; answerable?: ReadonlySet<AttentionId> }, item: Pick<AttentionItem, 'id' | 'appSessionId'>): boolean =>
+  state.greyed.has(item.appSessionId) && state.answerable?.has(item.id) !== true;
 
 /** UX wave U1b (Interfaces §G): what is known of a question's answer before the transcript's own row carries it. */
 export type Receipt = { answers: Record<string, string> } | { dismissed: true } | { settled: string };
@@ -191,6 +207,7 @@ interface Partition {
 
   buffer: Map<AppSessionId, AttentionItem[]> | null;
   greyed: boolean; // P5 O7 M6: as main last said it in `remote.attention`
+  answerable: ReadonlySet<AttentionId>; // H8: likewise
   // P5 O7 M6 (M6c fix wave 1): main's feed speaks for this machine (a first `remote.attention` came), for the page's life:
   // a snapshot begun for it (an RL2 machine the roster brought up before the org rows named it) buffers nothing, and its
   // answer, late or failed, writes nothing, so it can neither bring back an item the feed cleared nor erase one it holds.
@@ -208,7 +225,7 @@ export function createAttentionStore() {
   const partitions = new Map<MachineRef, Partition>();
   const partition = (machine: MachineRef): Partition => {
     let p = partitions.get(machine);
-    if (!p) partitions.set(machine, (p = { sessions: new Set(), mirrored: new Map(), feed: new Map(), buffer: null, greyed: false, fed: false }));
+    if (!p) partitions.set(machine, (p = { sessions: new Set(), mirrored: new Map(), feed: new Map(), buffer: null, greyed: false, answerable: NONE_ANSWERABLE, fed: false }));
     return p;
   };
   // C6.2 (Z11): a session's list, `current` kept where it holds the same items: a mirrored session's is the mirror's items
@@ -276,6 +293,8 @@ export function createAttentionStore() {
       textDrafts: new Map(),
       elicitationDrafts: new Map(),
       greyed: new Set(),
+      answerable: NONE_ANSWERABLE,
+      stored: new Map(),
       receipts: new Map(),
       deliveries: new Map(),
       settling: new Map(),
@@ -314,7 +333,7 @@ export function createAttentionStore() {
       // Main's word, newer than anything an `attention.list` of the machine still outstanding could say (an RL2 machine's
       // roster can come up before its rows say it is listed): from here the feed alone speaks for the partition (`fed`),
       // so that list's buffered changes are dropped and its answer will write nothing.
-      applyRemote({ machine, items, greyed: grey }) {
+      applyRemote({ machine, items, greyed: grey, answerable, stored }) {
         const p = partition(machine);
         const before = [...p.sessions];
         const bySession = new Map(get().bySession);
@@ -322,7 +341,17 @@ export function createAttentionStore() {
         p.buffer = null;
         p.fed = true;
         p.greyed = grey;
-        set({ bySession, version: get().version + 1, pendingReplacements: buffered(), greyed: greyedAfter(p, before), ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession) });
+        const none = p.answerable.size === 0 && answerable === undefined;
+        p.answerable = answerable === undefined ? NONE_ANSWERABLE : new Set(answerable);
+        const kept = [...get().stored].filter(([, record]) => record.machine !== machine);
+        set({
+          ...(none ? {} : { answerable: new Set([...partitions.values()].flatMap((q) => [...q.answerable])) }),
+          ...(kept.length === get().stored.size && (stored ?? []).length === 0 ? {} : { stored: new Map([...kept, ...(stored ?? []).map((record) => [storedKey(machine, record.session), { ...record, machine }] as const)]) }),
+          bySession,
+          version: get().version + 1,
+          pendingReplacements: buffered(), greyed: greyedAfter(p, before),
+          ...forgetSettled(get(), bySession), ...forgetClosedDrafts(get(), bySession), ...forgetClosedDeliveries(get().deliveries, bySession),
+        });
       },
       applyNotified({ delivery }) {
         if (delivery !== 'in-app') set({ notificationDelivery: delivery });
@@ -520,7 +549,7 @@ export function selectWaitingAgents(state: Pick<AttentionState, 'bySession'>, ap
 // split in two: `selectNeedsYou`'s are live, the ones every count and ⌘⇧J read; `selectGreyedNeedsYou`'s are a greyed
 // machine's, drawn after them and counted nowhere.
 type RecordsInput = { records: ReadonlyMap<AppSessionId, SessionRecord>; recordsVersion: number; listed?: ReadonlyMap<AppSessionId, ListedSession> };
-type AttentionInput = Pick<AttentionState, 'bySession' | 'version' | 'greyed'>;
+type AttentionInput = Pick<AttentionState, 'bySession' | 'version' | 'greyed'> & Partial<Pick<AttentionState, 'answerable'>>;
 interface RowsMemo { attention: number; records: number; listed: RecordsInput['listed']; live: NeedsYouRow[]; greyed: NeedsYouRow[] }
 const rowsMemo = new WeakMap<object, WeakMap<RecordsInput['records'], RowsMemo>>(); // attention map, then records map
 function needsYouRows(state: AttentionInput, sessions: RecordsInput): RowsMemo {
@@ -528,7 +557,7 @@ function needsYouRows(state: AttentionInput, sessions: RecordsInput): RowsMemo {
   if (!byRecords) rowsMemo.set(state.bySession, (byRecords = new WeakMap()));
   const memo = byRecords.get(sessions.records);
   if (memo && memo.attention === state.version && memo.records === sessions.recordsVersion && memo.listed === sessions.listed) return memo;
-  const rows = needsYou(state.bySession, sessions.records, { listed: sessions.listed, greyed: state.greyed });
+  const rows = needsYou(state.bySession, sessions.records, { listed: sessions.listed, greyed: state.greyed, answerable: state.answerable });
   const next = { attention: state.version, records: sessions.recordsVersion, listed: sessions.listed, live: rows.filter((r) => !r.greyed), greyed: rows.filter((r) => r.greyed) };
   byRecords.set(sessions.records, next);
   return next;

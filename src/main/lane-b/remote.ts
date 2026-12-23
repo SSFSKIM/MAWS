@@ -151,7 +151,7 @@ import { chooserTimings, openTiming, type ChooserRead, type OpenTiming } from '.
 import { createSpawnAttempts } from './remote-spawn';
 import { readFileInPages, readInPages } from './remote-files-read';
 import { createRemoteOutsideFiles } from './remote-outside-files';
-import { createRemoteSheets, SHEET_OVER_LINK } from './remote-sheet';
+import { createRemoteSheets, SHEET_OVER_LINK, type RemoteSheets } from './remote-sheet';
 import { createRemoteForwards, REMOTE_FORWARDS_TIMING, type RemoteForwards, type RemoteForwardsTiming } from './remote-forward';
 import { createRemotePty, PTY_NAMES, REMOTE_PTY_TIMING, type RemotePtyTiming } from './remote-pty';
 import { uploadInParts } from './remote-upload';
@@ -285,7 +285,9 @@ export interface RemoteLaneB {
     at: RemoteForwards['at'];
   };
   /** P5 O7 M6: every RL2 machine's attention, from its feed, for the badge and the notifier. */
-  attention: Pick<RemoteAttention, 'machines' | 'machine' | 'onChange' | 'sayAgain'>;
+  attention: Pick<RemoteAttention, 'machines' | 'machine' | 'onChange' | 'sayAgain' | 'join'>;
+  /** The hosted store's H8: each machine's word on its questions, from its `sheet` feed. */
+  sheetWords: Pick<RemoteSheets, 'words' | 'onWords'>;
   /** P5 O7 M5a: `remote.openCopy` (main's handler's) and a remote artifact's files for Save As (src/main/library/files.ts). */
   artifacts: Pick<RemoteArtifacts, 'openCopy' | 'files' | 'scheme' | 'assets' | 'copyInto'>; // P5 O7 M5b: scheme, assets; UX wave U6b-2: copyInto
   /** Every subscription, feed, stream and forwarded port's listener closed: before the links, in the shutdown order. */
@@ -1194,7 +1196,8 @@ export function createRemoteLaneB(deps: RemoteLaneBDeps): RemoteLaneB {
       chooser(deps.remote(machine)?.name ?? machine, read, startedAt, answeredAt);
     },
     artifacts: { openCopy: (input, client) => artifacts.openCopy(input, client), files: (machine) => artifacts.files(machine), scheme: artifacts.scheme, assets: (machine) => artifacts.assets(machine), copyInto: (...args) => artifacts.copyInto(...args) },
-    attention: { machines: () => attention.machines(), machine: (machine) => attention.machine(machine), onChange: (listener) => attention.onChange(listener), sayAgain: () => attention.sayAgain() },
+    attention: { machines: () => attention.machines(), machine: (machine) => attention.machine(machine), onChange: (listener) => attention.onChange(listener), sayAgain: () => attention.sayAgain(), join: (waits) => attention.join(waits) },
+    sheetWords: { words: (machine) => sheets.words(machine), onWords: (listener) => sheets.onWords(listener) },
     replay(machine, app) {
       const lane = machines.get(machine)?.lanes.get(app);
       if (lane?.open === true) lane.session.replay();
