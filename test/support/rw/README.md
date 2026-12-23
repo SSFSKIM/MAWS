@@ -142,10 +142,11 @@ ordinal and row number (8 digits each), then cycle A–Z and end with LF to reac
 size. For 16 B stream additions use just the pair of numbers (stream, addition); for a key
 use one ASCII letter. Use synthetic scratch profiles and isolated projects, not a copied home.
 
-- Mac client, 10 open tabs among 20 sessions split evenly between lanes, two reachable machines,
+- Mac client, 10 sessions open (each in its own space, the ones shown last) among 20 split evenly between lanes, two reachable machines,
   one additional enrolled but silent machine and a second authorized responder. Small = 32
   records × 256 B; long = 32,768 × 256 B. Latest and older page = 32 consecutive records.
   First-open cases have ready service/link but no client content or active subscription.
+  Switch goes aside by another open session's sidebar row, and its clock starts at the press on the subject's row.
   Switch with a viewer attached; reattach after the last viewer leaves; reopen after a full
   client restart with eligible trusted recent state. Launch and restart start at process request,
   window at the first interactive shell. Preserve the selected session, anchor, draft and panels.
@@ -550,7 +551,7 @@ hardware collection still run in isolated mode on its Mac.
 
 - [Native rig](../../../e2e/support/rw/rig.ts) and [load](../../../e2e/support/rw/journeys.ts):
   replay engines publish only their own scratch presence. The 20-session
-  workload includes ten real tabs; on browser cases background B records
+  workload keeps ten sessions open; on browser cases background B records
   stay dormant instead of launching more browsers. The silent enrollment is
   verified before stopping its daemon. Local-only and signed-out controls
   use no hub. The offline authority exception sets up an org-bound view,
