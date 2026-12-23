@@ -52,6 +52,9 @@
     "id": "cell:toolu_01ADVdMxLsbLibjw1MgLepqS",
     "kind": "cell",
     "label": "Ran `sleep 120 && echo DONE > bg.txt` in 2s",
+    "outcome": {
+      "ended": "stopped"
+    },
     "paths": [],
     "runExpanded": true,
     "startedAt": "2026-09-29T15:33:47.595Z",

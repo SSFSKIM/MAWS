@@ -992,11 +992,12 @@ test('a closed turn’s line says what came of it and its run what was done, and
   await play(page, 0);
   await expect(divider).toHaveText('45s · 1 file +2 −1');
   await expect(divider).toHaveAttribute('aria-expanded', 'false');
-  await page.getByRole('button', { name: 'Turn summary' }).click();
+  const trigger = page.getByRole('button', { name: 'Turn summary' });
+  await trigger.click();
   const summary = page.locator('.transcript-popover');
   await expect(summary).toContainText('Read and edited parser.ts, ran a command, searched code');
   await expect(summary).not.toContainText('tool call');
-  await page.keyboard.press('Escape');
+  await trigger.click(); // the keyboard is held off (blockHumanInput)
   await expect(summary).toHaveCount(0);
   await divider.click();
   const run = page.locator('[data-kind="group"] .transcript-run-line');
@@ -2618,7 +2619,8 @@ test('find: a match is brought into view through what folds it: a finished turn,
   await findOne(page, bar, 'amber lantern', 'a finished turn’s commentary (the turn opens)', { row: 'text:msg-find-3:0' });
   await expect(turnLine(2), 'find opened the turn').toHaveAttribute('aria-expanded', 'true');
 
-  // a call's line in a closed run: the turn open, as a reader opens it, and its run drawn closed
+  // a call's line in a closed run, whose own line names two others of its calls: the turn open, as a reader opens it, and
+  // its run drawn closed
   await page.evaluate(() => (window as unknown as HarnessWindow).__maws_harness.expandTurn(2));
   const run = page.locator('[data-row-id="group:cell:toolu_find_flume"] .transcript-run-line');
   await expect(run, 'the run is drawn closed').toHaveAttribute('aria-expanded', 'false');
@@ -3981,7 +3983,7 @@ test('the tool rows, as the picture has them', async ({ harness }, testInfo) => 
   line(/^Sign the release build The signing certificate “Acme Inc\.” expired on 2026-12-20 ?1m 04s$/);
   line(/^Put a task on your board: Renew the signing certificate/);
   line(/^14m 20s · 3 files \+33 ?−7 · 412 tests passed ?·? ?#214 ?·? ?signing the release build failed/);
-  line(/^Sent to Started suite-runner on studio ?Run the whole test suite/);
+  line(/^Started suite-runner on studio ?Run the whole test suite/);
   line(/^Sent to planner and nightly-build ?1 not delivered/);
   for (const text of closed) {
     expect(text, 'a message is its words, never its tool').not.toMatch(/Used (?:MessageAgent|AgentRegistry|SpawnThread|ListEnv)/);
