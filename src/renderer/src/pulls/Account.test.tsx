@@ -14,7 +14,7 @@ import { resetPulls } from './store';
 const REF = { repository: 'harbor/atlas', number: 7 };
 const account = (over: Partial<PullAccount> = {}): PullAccount => ({
   head: oid('c7'), base: 'main', at: '2026-12-23T08:00:00Z', sentence: 'The map draws at once.', scenes: [{ when: 'you open the map', before: 'it stayed grey for a while', now: 'it is there at once' }],
-  same: 'What the map shows.', unread: { files: [], more: 0 }, ...over,
+  same: 'What the map shows.', unread: { description: false, files: [], more: 0 }, ...over,
 });
 const state = (over: Partial<PullAccountState> = {}): PullAccountState => ({ account: null, writing: null, failed: null, missing: null, ...over });
 let fake: ReturnType<typeof fakeClient>;
@@ -59,7 +59,7 @@ it('is written on a press alone, once, of the commit shown, and can be stopped',
 
 it('shows what was written, says who wrote it and what was not read whole', async () => {
   const box = await open();
-  await come(state({ account: account({ scenes: [...account().scenes, { when: 'the map is empty', before: null, now: 'a line says so' }], unread: { files: ['big/table.json'], more: 2 } }) }));
+  await come(state({ account: account({ scenes: [...account().scenes, { when: 'the map is empty', before: null, now: 'a line says so' }], unread: { description: false, files: ['big/table.json'], more: 2 } }) }));
   expect(box.textContent).toContain('The map draws at once.');
   expect(within(box).getAllByRole('term').map((each) => each.textContent), 'a new thing has no before').toEqual(['When', 'Before', 'Now', 'When', 'Now']);
   expect(box.textContent).toContain('Stays the same: What the map shows.');
@@ -83,7 +83,10 @@ it('keeps the old one, marked, when the commit shown is another, and offers to w
   expect(box.textContent).toContain('The map draws at once.');
   await userEvent.click(button(box, 'Write it again')!);
   expect(fake.invoked('pulls.writeAccount')).toHaveLength(1);
-  expect(box.textContent, 'the old one stands while the new is written').toContain('The map draws at once.');
+  for (const next of [now, { ...now, writing: null, failed: { head: oid('c7'), why: 'timeout' as const, detail: null } }]) {
+    await come(next);
+    expect(box.textContent, 'the old one stands, and still says it is old').toMatch(/Out of date\. .*The map draws at once\./);
+  }
 });
 
 it('writes nothing over commits that were not looked at', async () => {

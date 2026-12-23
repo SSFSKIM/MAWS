@@ -180,6 +180,7 @@ export const ACCOUNT = {
   now: 'Now',
   same: 'Stays the same:',
   by: (time: string) => `Written by a model from the description and the changed lines, ${time}. It can be wrong.`,
+  descriptionCut: 'Only the start of the description was read.',
   unread: (count: number) => `Not read in full: ${some(count, 'file')}`,
   unreadMore: (count: number) => `and ${count} more`,
 } as const;

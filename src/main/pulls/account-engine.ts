@@ -3,8 +3,9 @@
 // no MCP server, no skill, no hook, no plugin, no project's or person's instructions, and writes no transcript; the
 // material goes in on its input. What it may do is answer, once, in a bounded number of words. The person's own settings
 // file is still read, since the machine route's account and address come from it, and what else it says is switched off
-// here. Checked against 2.1.357 by reading the request it makes: one, with an empty tool list, holding this prompt, this
-// material and the engine's own note on the empty folder.
+// here. The engine also reads files its input mentions (`@path`) by itself, tools or none: that is off here, and the
+// material holds no mention (account-text.ts). Checked against 2.1.357 by reading the request it makes: one, with an empty
+// tool list, holding this prompt, this material and the engine's own note on the empty folder.
 import type { ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,8 +19,10 @@ import { killGroup, runProgram, type KillFn, type SpawnFn } from './run';
 
 export const MODEL = 'sonnet'; // the engine's alias, so a person's own choice for it holds
 export const TIMEOUT_MS = 180_000;
-const ANSWER_TOKENS = 6_000; // its thinking included
-const ANSWER_BYTES = 1024 * 1024;
+// An answer is ended by the size of what the engine prints of it, about 40 bytes a token: one that reached the model's own
+// bound would have the engine ask for the rest, a second call.
+export const ANSWER_BYTES = 400 * 1024;
+const ANSWER_TOKENS = 32_000; // never reached first
 
 /** The engine of this Mac and the way its sessions reach a model. */
 export interface Engine { bin: string; route: Route; relayUrl: string }
@@ -28,9 +31,12 @@ export type Asked = { ok: true; answer: string } | { ok: false; why: 'engine' | 
 
 export interface AskDeps { captured(): Promise<Record<string, string>>; spawn?: SpawnFn | undefined; kill?: KillFn | undefined }
 
+// In the environment and in the settings, which come after a person's own
+const ALONE = { CLAUDE_CODE_DISABLE_ATTACHMENTS: '1', CLAUDE_CODE_PLUGIN_DIRS: '', CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '0', CLAUDE_CODE_MAX_RETRIES: '2' };
+
 export const argumentsOf = (system: string, route: Route): string[] => [
   '-p',
-  '--output-format', 'json',
+  '--output-format', 'stream-json', '--verbose', '--include-partial-messages', // its events as they come, whose size bounds the answer
   '--model', MODEL,
   '--effort', 'low',
   '--max-turns', '1',
@@ -46,9 +52,9 @@ export const argumentsOf = (system: string, route: Route): string[] => [
   '--settings', JSON.stringify({
     disableAllHooks: true,
     outputStyle: 'default',
+    crossSessionInbound: 'refuse', // while it runs, other sessions of this Mac could write to it
     env: {
-      CLAUDE_CODE_PLUGIN_DIRS: '',
-      CLAUDE_CODE_ENABLE_FUNCTION_HOOKS: '0',
+      ...ALONE,
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(ANSWER_TOKENS),
       DISABLE_PROMPT_CACHING: '1', // nothing reads it a second time, and writing a cache costs more
       ...(route === 'direct' && directSettings()),
@@ -60,7 +66,7 @@ export async function ask(engine: Engine, { system, text }: { system: string; te
   const stopped: Asked = { ok: false, why: 'stopped', detail: null };
   const env = capturedEnvironment(await deps.captured());
   routeEnvironment(env, engine.route, engine.relayUrl);
-  Object.assign(env, { CLAUDE_CODE_ENTRYPOINT: OWN_ENTRYPOINT, TERM: 'dumb', DISABLE_AUTOUPDATER: '1' });
+  Object.assign(env, ALONE, { CLAUDE_CODE_ENTRYPOINT: OWN_ENTRYPOINT, TERM: 'dumb', DISABLE_AUTOUPDATER: '1' });
   const cwd = await mkdtemp(join(tmpdir(), 'maws-account-'));
   const children = new Set<ChildProcess>();
   const end = () => { for (const { pid } of children) if (pid !== undefined) (deps.kill ?? killGroup)(pid, 'SIGTERM'); };
@@ -69,6 +75,7 @@ export async function ask(engine: Engine, { system, text }: { system: string; te
     if (stop.aborted) return stopped;
     const run = await runProgram({ program: engine.bin, argv: argumentsOf(system, engine.route), cwd, env, input: text, timeoutMs: TIMEOUT_MS, bytes: ANSWER_BYTES, keep: 'all', children, spawn: deps.spawn, kill: deps.kill });
     if (stop.aborted) return stopped;
+    if (run.failure === 'overflow') return { ok: false, why: 'engine', detail: 'The answer ran too long' };
     if (run.failure === 'timeout') return { ok: false, why: 'timeout', detail: null };
     const said = resultOf(run.stdout.toString('utf8'));
     if (said !== null && said.is_error !== true && said.subtype === 'success' && typeof said.result === 'string') return { ok: true, answer: said.result };
@@ -80,9 +87,11 @@ export async function ask(engine: Engine, { system, text }: { system: string; te
   }
 }
 
+// The last event says how it ended.
 function resultOf(out: string): Record<string, unknown> | null {
   try {
-    return record(JSON.parse(out));
+    const last = record(JSON.parse(out.trimEnd().split('\n').at(-1)!));
+    return last?.type === 'result' ? last : null;
   } catch {
     return null;
   }

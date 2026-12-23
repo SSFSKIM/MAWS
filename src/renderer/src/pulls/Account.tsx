@@ -43,11 +43,11 @@ export function Account() {
   const old = account !== null && (fresh || account.head !== head.oid || account.base !== base);
   const press = (words: string) => <button type="button" disabled={data === undefined || fresh} onClick={write} className={SECONDARY}>{words}</button>;
 
+  const again = !writing && missing === null && failed === null; // else the line above it says what there is to do
   let line = null; // what is under way or in the way, over the account there is
   if (writing) line = <Line icon={<span className={SPINNER} />} words={ACCOUNT.writing}><button type="button" onClick={stop} className={SECONDARY}>{ACCOUNT.stop}</button></Line>;
   else if (missing !== null) line = <Line words={ACCOUNT.missing(missing)}><button type="button" disabled={isFetching} onClick={() => void refetch()} className={SECONDARY}>{VIEW.tryAgain}</button></Line>;
   else if (failed !== null) line = <Line words={ACCOUNT.failed(failed)}>{data === undefined ? <button type="button" disabled={isFetching} onClick={() => void refetch()} className={SECONDARY}>{VIEW.tryAgain}</button> : press(VIEW.tryAgain)}</Line>;
-  else if (old) line = <Line words={fresh ? ACCOUNT.oldFresh : account.head === head.oid ? ACCOUNT.oldBase(account.base) : ACCOUNT.old(account.head)}>{!fresh && press(ACCOUNT.again)}</Line>;
 
   return (
     <section aria-label={ACCOUNT.title} className={BOX}>
@@ -60,6 +60,7 @@ export function Account() {
         <h3 className="m-0 text-ui font-semibold">{ACCOUNT.title}</h3>
       )}
       {line}
+      {old && <Line words={fresh ? ACCOUNT.oldFresh : account!.head === head.oid ? ACCOUNT.oldBase(account!.base) : ACCOUNT.old(account!.head)}>{!fresh && again && press(ACCOUNT.again)}</Line>}
       {account !== null && <Written account={account} old={old} />}
     </section>
   );
@@ -88,6 +89,7 @@ function Written({ account: { sentence, scenes, same, unread, at }, old }: { acc
       {same !== null && <p className="mt-2.5 mb-0 border-t border-border pt-2.5"><span className="text-fg-muted">{ACCOUNT.same}</span> {same}</p>}
       <div className="mt-2.5 text-ui-sm text-fg-muted">
         {ACCOUNT.by(dateFormats().dateTime(Date.parse(at)))}
+        {unread.description && ` ${ACCOUNT.descriptionCut}`}
         {count > 0 && (
           <details>
             <summary className={`${LINK} w-fit`}>{ACCOUNT.unread(count)}</summary>

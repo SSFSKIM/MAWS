@@ -221,7 +221,7 @@ export const PullAccountSchema = z.strictObject({
   sentence: Words(600),
   scenes: z.array(z.strictObject({ when: Words(400), before: Words(400).nullable() /* a new thing has none */, now: Words(400) })).max(5),
   same: Words(400).nullable(), // what stays as it was, where that matters
-  unread: z.strictObject({ files: z.array(z.string().max(300)).max(20), more: z.number().int().nonnegative() }), // MAWS's own count of what the model was not given whole
+  unread: z.strictObject({ description: z.boolean(), files: z.array(z.string().max(300)).max(20), more: z.number().int().nonnegative() }), // MAWS's own count of what the model was not given whole
 });
 export type PullAccount = z.infer<typeof PullAccountSchema>;
 export const PullAccountStateSchema = z.strictObject({
