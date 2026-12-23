@@ -128,7 +128,7 @@ test('what it changes is written on a press, by an engine with no tools, kept by
     page.on('request', (request) => requests.push(request.url()));
     let view = await openOne(page, 'Fix a typo in the README');
     const box = () => view.getByRole('region', { name: 'What changes' });
-    await expect(box()).toContainText('A model writes it, on this Mac.');
+    await expect(box()).toContainText('written by Claude.');
     expect(scene.written(), 'nothing is written by itself').toEqual([]);
     await box().getByRole('button', { name: 'What changes' }).click();
     await expect(box().getByRole('button', { name: 'Stop' })).toBeVisible();

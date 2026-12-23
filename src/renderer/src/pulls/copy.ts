@@ -166,7 +166,7 @@ export const VIEW = {
 /** "What changes" (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md). */
 export const ACCOUNT = {
   title: 'What changes',
-  offer: 'A short account in plain words. A model writes it, on this Mac.',
+  offer: 'A short account in plain words, written by Claude.',
   writing: 'Reading the change and writing. It goes on if you leave.',
   stop: 'Stop',
   again: 'Write it again',

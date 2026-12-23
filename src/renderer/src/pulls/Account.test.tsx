@@ -55,7 +55,7 @@ const button = (box: HTMLElement, name: string) => within(box).queryByRole('butt
 
 it('is written on a press alone, once, of the commit shown, and can be stopped', async () => {
   const box = await open();
-  expect(box.textContent).toContain('A model writes it, on this Mac.');
+  expect(box.textContent).toContain('written by Claude.');
   expect(fake.invoked('pulls.writeAccount')).toEqual([]);
   await userEvent.click(button(box, 'What changes')!);
   expect(fake.invoked('pulls.writeAccount')).toEqual([{ ...REF, head: oid('c7'), base: 'main', baseOid: oid('b0') }]);
