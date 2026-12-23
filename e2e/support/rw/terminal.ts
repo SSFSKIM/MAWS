@@ -122,8 +122,10 @@ function pageFinish(n:Native,s:Target,host:Awaited<ReturnType<Native['producer']
   return async()=>{
     const result=await host.finish();
     if (host.reader && prior && n.observe.started) {
-      sameSide(host.reader,prior,await pageReader(n,s));
-      if (result.final.fault==='ambiguous') throw new Error('the switch lost the reader it was armed for');
+      const current=await pageReader(n,s);
+      sameSide(host.reader,prior,current);
+      // The page still on a reader the host says closed is the rig's disagreement. Any other loss of it is the attempt's failure.
+      if (host.reader==='attached' && current===prior && result.final.fault==='ambiguous') throw new Error('page and host disagree on the kept reader');
     }
     const read=disk??afterCurrent?.();
     const executor=read ? read(result.executor) : result.executor;

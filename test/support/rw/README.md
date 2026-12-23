@@ -291,7 +291,7 @@ pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 stale'
 
 Use a producer with both peer extensions for the full `X2:` selection
 (doperpowers `e4de082a880dcc083e0e3b1c68f1e676842af115` includes both).
-`A/switch` needs `853e8de58f031b92c214d2fa215dae664156a416` or later, which
+`A/switch` needs `1f92076c2afef16ba3136b9fb015f4a412fd7960` or later, which
 says whether the switch found its reader open.
 These are opt-in and fail if the other source is missing. X2 first reconnects
 the supervised producer on an empty and a populated endpoint; the latter must

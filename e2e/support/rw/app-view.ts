@@ -180,6 +180,11 @@ export async function views(n: Native, kind: string, s: Subject) {
         // A stream answered after this is one the page had to open again.
         await until(async()=>(await reader(page)).answer>0);
         await page.evaluate(()=>{ (window as unknown as ReaderWindow).__rwReader.cut=true; });
+        // Read before the app closes, so a switch that failed says it too.
+        n.defer?.(async()=>{
+          const seen=await reader(page).catch(()=>null);
+          if (seen) n.diagnostics?.({reader:seen.reopened ? 'detached' : 'attached'});
+        });
       }
       await start();
       await target.click();
@@ -325,7 +330,6 @@ export async function views(n: Native, kind: string, s: Subject) {
     if (!proof.length || !await auditWindow(page,s.ordinal,olderEnd)) o.unproven('page');
   }
   if (updated && !await updated) throw new Error('freshness input failed');
-  if (returning) n.diagnostics?.({reader:(await reader(page)).reopened ? 'detached' : 'attached'});
   const witness = long && n.scene ? await reader(page) : {seq:cursor??0,missing:replaced,snapshot:replaced};
   if (kind!=='older') o.effect('observed',n.cell.scene.bytes);
   return synchronized(n,s,index,events=>{

@@ -8,7 +8,7 @@ umask 077
 cd "$(dirname "$0")/.."
 dir=$1
 shift
-export RW_SMINOS_PIN=853e8de58f031b92c214d2fa215dae664156a416 RW_SMINOS_ROOT=$dir/sminos GIT_TERMINAL_PROMPT=0 MAWS_E2E_QUIET=1
+export RW_SMINOS_PIN=1f92076c2afef16ba3136b9fb015f4a412fd7960 RW_SMINOS_ROOT=$dir/sminos GIT_TERMINAL_PROMPT=0 MAWS_E2E_QUIET=1
 RW_MAWS_PIN=$(git rev-parse HEAD)
 export RW_MAWS_PIN
 mkdir -p "$dir"
