@@ -22,7 +22,8 @@ import { listedModelsOf, openComposerWidget, useComposerStore } from '../../stor
 import { useSessions } from '../../stores/sessions';
 import { routeOf, useModelCatalogue } from '../../composer/list-models'; // UX wave U4a M5
 import { machineOf } from '@shared/machine/address';
-import { workingFolder } from '@shared/sessions/working-folder';
+import { runFolder } from '@shared/sessions/working-folder';
+import { GONE, useGone } from '../../sessions/gone-folder';
 import { useSettings } from '../../stores/settings';
 import { useTranscriptStore } from '../../stores/transcript';
 import { useSessionWindows, useUsage } from '../../stores/usage';
@@ -161,7 +162,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
   // UX wave U4a (decision 19): the catalogue the composer's chip names the model from before any menu has listed the
   // engine's models (C10's `engine.models` for the session's route and folder), so the Main row reads the chip's name
   const live = status?.process === 'ready';
-  const modelNames = useModelCatalogue(machineOf(appSessionId), routeOf(status, record), live, status?.cwd ?? workingFolder(record).cwd);
+  const modelNames = useModelCatalogue(machineOf(appSessionId), routeOf(status, record), live, status?.cwd ?? runFolder(record).cwd);
   const held = useModelRequests((s) => heldModel(s, appSessionId, status)) ?? null; // the request the chip and the selector read
   // the transcript's state only while it holds rows for the session (the reviews count is omitted otherwise)
   const transcript = useTranscriptStore((s) => (s.entries[appSessionId]?.rows.length ? s.entries[appSessionId].state : undefined));
@@ -214,6 +215,7 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
 
   return (
     <div data-session-info={appSessionId} className="h-full overflow-auto p-3 text-ui text-fg">
+      <GoneFacts record={record} />
       {/* P2-A M3: not live, the owner's Refresh starts the session; the 30 s reads follow at ready */}
       {!live && !firstLaunch && !driven && !remote && (
         <div className="mb-2">
@@ -223,6 +225,20 @@ function SessionInfoBody({ appSessionId, visible, record }: { appSessionId: AppS
       {sections.map((section) => (
         <SectionFold key={section.title} appSessionId={appSessionId} section={section} folds={folds} />
       ))}
+    </div>
+  );
+}
+
+// The session's checkout where it is gone (Session info names a folder only then): which, its branch, and where it runs now.
+function GoneFacts({ record }: { record: SessionRecord }) {
+  const gone = useGone(record);
+  if (gone === null) return null;
+  return (
+    <div role="note" data-gone-folder={gone.path} className="mb-2 flex flex-col gap-0.5 text-ui-sm text-fg-muted">
+      <p className="m-0 text-ui text-fg">{GONE.title(gone)}</p>
+      <p className="m-0 font-mono break-all">{gone.path}</p>
+      {gone.branch !== null && <p className="m-0 break-all">{`⎇ ${gone.branch}`}</p>}
+      <p className="m-0 wrap-anywhere">{GONE.runs(gone)}</p>
     </div>
   );
 }
