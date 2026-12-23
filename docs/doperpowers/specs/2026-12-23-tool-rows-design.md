@@ -40,7 +40,30 @@ The to-human view keeps its fold and its summaries; opened, it shows these rows.
 ## Progress
 
 - 2026-12-23: approved; the build starts from this commit.
+- 2026-12-23: built as bound on `ux-tool-rows`, over `ux-staging-8`; one whole-branch review, its findings fixed.
 
 ## Outcomes & Retrospective
 
-To be written when it is built.
+**Built.** Every binding point and every provisional one. Added on the way, from what the app already holds and with no read of its own: how a pull request or a board task a line names stands now.
+
+**Held against real sessions.** Eleven were read through the model, not in the app. A closed line reads "Ran a command" only where the call has no description, title or known shape.
+
+**What the build settled**
+- A failure is repaired only by steps known to have gone through. A pipe, a `;` or a `||` hides a step's result, and a check over fewer files, or one step of several, answers nothing. This leaves some repaired failures red; the other error hides one that stands.
+- A check whose exit code a pipe took fails by its own words ("error TS", "Build failed", a printed exit code). Where they say nothing, the line keeps the model's words and the call repairs nothing.
+- An exit code is not always a verdict: a search or a listing that found nothing, a pipe closed early and a watcher's end are none.
+- A pull request, a merge and a board task are rows of their own, whatever run they were made in, since they go on standing.
+- A refused call keeps its exact command; a relay to a listed session goes through this session's MessageAgent.
+
+**What differs from the picture**
+- A failed call that stands alone has no ✕: its words are red already. The mark is inside an opened run.
+- Names carry no `@`. A listed session's "held" reason is the line's title. An agent alone is its own line, not a list of one.
+- An inbound message says how long after the question it came, and keeps Reply.
+
+**Left**
+- A message opens and closes with no motion.
+- A send's own `summary` is shown nowhere.
+- A background command stopped after the last turn reads "in the background" when it is read from the file, since its end is only a queued notice.
+- Facts are copied with a line but not searched.
+
+**Looking back.** Reading outcomes from a command line needed a model of it (which step ran, whose exit code this is) rather than patterns over its text; the first version compared words, and the review found six ways it could hide a failure. Reading real sessions found more wrong lines than the tests did.
