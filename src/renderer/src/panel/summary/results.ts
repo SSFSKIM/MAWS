@@ -6,7 +6,7 @@ import type { ArtifactKind } from '@shared/artifacts/entity';
 import type { LibraryRow } from '@shared/ipc/schema/library';
 import type { TranscriptState } from '../../transcript/model/reduce';
 import { turnRows } from '../../transcript/model/derive';
-import { turnActivity } from '../../transcript/model/activity';
+import { turnActivity, type TurnActivity } from '../../transcript/model/activity';
 import { presentationOf } from '../../transcript/model/classify';
 import type { TurnId } from '../../transcript/model/rows';
 
@@ -21,15 +21,29 @@ const KEPT_FOR_AGENTS = /(^|\/)(\.claude|\.git|node_modules)\/|(^|\/)(claude|age
 const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 const kindOf = (path: string): 'document' | 'picture' | 'file' => (PICTURE.test(path) ? 'picture' : DOCUMENT.test(path) ? 'document' : 'file');
 
-/** The files its loaded turns handed over, and the documents and pictures they wrote, by path, the newest first. */
-export function filesMade(state: TranscriptState | undefined): Made[] {
-  if (state === undefined) return [];
+const NONE: readonly Made[] = [];
+const memo = new WeakMap<TranscriptState['memo'], { turns: readonly TurnActivity[]; made: readonly Made[] }>();
+
+/** The files its loaded turns handed over, and the documents and pictures they wrote, by path, the newest first: the same
+ *  list while they are the same, whatever else the session did. */
+export function filesMade(state: TranscriptState | undefined): readonly Made[] {
+  if (state === undefined) return NONE;
+  const turns = turnActivity(state);
+  const kept = memo.get(state.memo);
+  if (kept?.turns === turns) return kept.made;
+  const next = filesOf(state, turns);
+  const made = kept !== undefined && JSON.stringify(kept.made) === JSON.stringify(next) ? kept.made : next;
+  memo.set(state.memo, { turns, made });
+  return made;
+}
+
+function filesOf(state: TranscriptState, turns: readonly TurnActivity[]): readonly Made[] {
   const byPath = new Map<string, Made>();
   const put = (path: string, title: string, at: string) => {
     const made: Made = { kind: kindOf(path), id: `file:${path}`, title, at: Date.parse(at), path };
     if (!((byPath.get(path)?.at ?? 0) > made.at)) byPath.set(path, made);
   };
-  for (const turn of turnActivity(state)) {
+  for (const turn of turns) {
     for (const { path, use, at, edit } of turn.files) {
       if (use !== 'edited' || edit === null) continue;
       if (edit.change === 'delete') byPath.delete(path);
@@ -37,7 +51,7 @@ export function filesMade(state: TranscriptState | undefined): Made[] {
     }
     for (const row of handed(state, turn.turnId)) put(row.path, row.name, row.at);
   }
-  return [...byPath.values()].sort((a, b) => b.at - a.at);
+  return byPath.size === 0 ? NONE : [...byPath.values()].sort((a, b) => b.at - a.at);
 }
 
 // Files handed over by a call of their own: the engine's `SendUserFile`, and MAWS's retired tool, whose rows name them.

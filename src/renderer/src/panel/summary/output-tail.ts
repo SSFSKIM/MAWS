@@ -55,6 +55,32 @@ async function readTail(session: AppSessionId, path: string, known: number): Pro
   return { text: lastLines(page.content), bytes: page.bytes };
 }
 
+// Another machine's terminal session's, over the page's subscription of it; its module loads with the first one asked for.
+function followRemote(session: AppSessionId, taskId: string, running: boolean, say: (tail: Tail) => void): () => void {
+  let release: (() => void) | null = null;
+  let over = false;
+  void import('../../lane-a/remote-source').then(({ holdRemoteTranscript, remoteTranscriptOf }) => {
+    if (over) return;
+    const plane = remoteTranscriptOf(session);
+    const letGo = holdRemoteTranscript(session, plane);
+    const place = () => say(tailOfView(plane.outputs.state.getState().open.get(taskId)));
+    const off = plane.outputs.state.subscribe(place);
+    plane.outputs.open(taskId);
+    place();
+    const timer = running ? setInterval(() => plane.outputs.refresh(taskId), REREAD_MS) : null;
+    release = () => {
+      if (timer !== null) clearInterval(timer);
+      off();
+      plane.outputs.close(taskId);
+      letGo();
+    };
+  });
+  return () => {
+    over = true;
+    release?.();
+  };
+}
+
 export function useOutputTail(session: AppSessionId, node: TaskNode, open: boolean): { tail: Tail; again: () => void } {
   const shown = useShown() && open;
   const remote = isRemoteLaneA(session);
@@ -65,30 +91,7 @@ export function useOutputTail(session: AppSessionId, node: TaskNode, open: boole
   const { taskId } = node;
   useEffect(() => {
     if (!shown) return;
-    if (remote) {
-      let release: (() => void) | null = null;
-      let over = false;
-      void import('../../lane-a/remote-source').then(({ holdRemoteTranscript, remoteTranscriptOf }) => {
-        if (over) return;
-        const plane = remoteTranscriptOf(session);
-        const letGo = holdRemoteTranscript(session, plane);
-        const place = () => setTail(tailOfView(plane.outputs.state.getState().open.get(taskId)));
-        const off = plane.outputs.state.subscribe(place);
-        plane.outputs.open(taskId);
-        place();
-        const timer = running ? setInterval(() => plane.outputs.refresh(taskId), REREAD_MS) : null;
-        release = () => {
-          if (timer !== null) clearInterval(timer);
-          off();
-          plane.outputs.close(taskId);
-          letGo();
-        };
-      });
-      return () => {
-        over = true;
-        release?.();
-      };
-    }
+    if (remote) return followRemote(session, taskId, running, setTail);
     if (path === null) return;
     let over = false;
     let known = 0;

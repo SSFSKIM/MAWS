@@ -59,7 +59,8 @@ export function saidAndDone(state: TranscriptState | undefined): SaidAndDone {
   const turn = state.turns.get(id)!;
   const kept = memo.get(state.memo);
   if (kept !== undefined && kept.order === state.order && kept.last === turn.version && kept.value.turn?.turnId === id) return kept.value;
-  const value = { turn: lastTurnOf(state, turn), said: lastSaid(state), asked: lastAsked(state) };
+  const next: SaidAndDone = { turn: lastTurnOf(state, turn), said: lastSaid(state), asked: lastAsked(state) };
+  const value = kept !== undefined && JSON.stringify(kept.value) === JSON.stringify(next) ? kept.value : next; // a change that says nothing new draws nothing
   memo.set(state.memo, { order: state.order, last: turn.version, value });
   return value;
 }

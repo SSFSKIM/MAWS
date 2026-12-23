@@ -18,10 +18,18 @@ import { saidAndDone, type SaidAndDone } from './last-turn';
 const transcripts = readable(useTranscriptStore);
 
 function hold(session: AppSessionId): () => void {
-  if (isRemoteLaneA(session)) return holdTranscript(session);
+  if (isRemoteLaneA(session)) return once(holdTranscript(session));
   void useTranscriptStore.getState().attach(session, ipcSource(session));
-  return () => useTranscriptStore.getState().detach(session);
+  return once(() => useTranscriptStore.getState().detach(session));
 }
+// A hidden surface's hold is let go again when it is shown (`useHoldsWhileShown`): a second detach would take the chat's own.
+const once = (release: () => void) => {
+  let held = true;
+  return () => {
+    if (held) release();
+    held = false;
+  };
+};
 
 /** Holds the session's transcript while what calls it is on screen. */
 export function useSessionTranscript(session: AppSessionId): void {

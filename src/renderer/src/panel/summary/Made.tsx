@@ -31,8 +31,7 @@ export function MadeCard({ appSessionId }: { appSessionId: AppSessionId }) {
   const filter = useMemo(() => ({ appSessionId, lineage: true }), [appSessionId]);
   useHoldsWhileShown(listed && !offline ? [appSessionId] : [], (key) => watchLibraryList({ appSessionId: key as AppSessionId, lineage: true }));
   const read = useWhileShown(libraryStore, (s) => libraryList(s, filter));
-  const state = useWhileShown(transcripts, (s) => s.entries[appSessionId]?.state);
-  const files = useMemo(() => filesMade(state), [state]);
+  const files = useWhileShown(transcripts, (s) => filesMade(s.entries[appSessionId]?.state));
   const all = useMemo(() => madeOf(read.value?.rows ?? NO_ROWS, files), [read.value, files]);
   const [inside, setInside] = useState(false);
   const made = useHeldWhile(all, inside);

@@ -14,7 +14,7 @@ import { resetLaneAStore } from '../stores/lane-a';
 import { registerCloseGuard, registerAction, runAction } from '../keymap/actions-runtime';
 import type { PanelHostProps } from '../panel/host-slot';
 import { persistLayout, useLayout } from '../stores/layout';
-import { cardColumnNow, useCardColumnShown } from './shell-view';
+import { cardColumnNow, useCardColumnShown, useShellView } from './shell-view';
 import { useSessions } from '../stores/sessions';
 import { useMachines } from '../stores/machines';
 import { useSettings } from '../stores/settings';
@@ -324,8 +324,7 @@ describe('toolbar', () => {
     const floatingCards = screen.getByRole('complementary', { name: 'Session cards' });
     expect(region('main').contains(floatingCards)).toBe(true);
     expect(region('panel').contains(floatingCards)).toBe(false);
-    expect(['Environment', 'Context', 'Connectors'].map((name) => within(within(floatingCards).getByRole('region', { name })).getAllByRole('button')[0].getAttribute('aria-expanded'))).toEqual(['true', 'false', 'false']);
-    expect(within(floatingCards).queryByRole('region', { name: 'Artifacts' })).toBeNull();
+    expect(within(floatingCards).getAllByRole('region').map((card) => card.getAttribute('aria-label'))).toEqual(['Now', 'Environment']);
     await user.click(screen.getByRole('button', { name: 'Toggle sidebar' }));
     expect(sidebar).toHaveBeenCalledOnce();
     await user.click(cards);
@@ -446,15 +445,15 @@ describe('another machine’s terminal session in the toolbar', () => {
   });
 
   // UX wave U8b (UC-9): only listed, it has no record here, so the column holds no record card; the owner's decision
-  // (2026-12-06): it holds its listing's thin card in their place, so the column it is given is never blank.
-  it('has the card column with its listing’s card and no record card, and Session cards toggles it', async () => {
+  // (2026-12-06): it holds what its listing says in their place, so the column it is given is never blank.
+  it('has the card column with how it stands and what its listing says of where it is, and Session cards toggles it', async () => {
     const user = userEvent.setup();
     renderShell();
     act(() => useLayout.setState({ ...showing(withActive(sessionTab(REMOTE))) }));
     const icon = within(screen.getByRole('banner')).getByRole('button', { name: 'Session cards' });
     expect([icon.getAttribute('aria-pressed'), (icon as HTMLButtonElement).disabled]).toEqual(['true', false]);
     const cards = screen.getByRole('complementary', { name: 'Session cards' });
-    expect(within(cards).queryAllByRole('region').map((card) => card.getAttribute('aria-label'))).toEqual(['Session']);
+    expect(within(cards).queryAllByRole('region').map((card) => card.getAttribute('aria-label'))).toEqual(['Now', 'Environment']);
     expect(within(cards).getByText(/^Runs outside MAWS on /)).toBeTruthy();
     await user.click(icon);
     expect(screen.queryByRole('complementary', { name: 'Session cards' })).toBeNull();
@@ -528,11 +527,12 @@ describe('shell actions', () => {
     expect(useLayout.getState().regions.sidebar.collapsed).toBe(false);
     runAction('panel.maximize');
     expect(useLayout.getState().regions.panel).toMatchObject({ maximized: true, collapsed: false });
-    runAction('panel.toggle'); // the cards action replaces a surface with session cards
-    expect(useLayout.getState().regions.panel).toMatchObject({ maximized: false, collapsed: false });
-    runAction('panel.toggle'); // and toggles the cards closed
-    expect(useLayout.getState().regions.panel.collapsed).toBe(true);
-    runAction('surface.terminal'); // select a real surface again: cards themselves never maximize
+    runAction('panel.toggle'); // the cards action opens the session's cards over a surface that leaves them no room, which stays as it was
+    expect(useShellView.getState().cardsOver).toBe(A);
+    expect(useLayout.getState().regions.panel).toMatchObject({ maximized: true, collapsed: false });
+    runAction('panel.toggle'); // and closes them again
+    expect(useShellView.getState().cardsOver).toBeNull();
+    expect(useLayout.getState().regions.panel).toMatchObject({ maximized: true, collapsed: false });
     useLayout.getState().setPanel({ collapsed: true });
     runAction('panel.maximize'); // maximizing a hidden selected surface shows it
     expect(useLayout.getState().regions.panel).toMatchObject({ maximized: true, collapsed: false });
@@ -1203,6 +1203,7 @@ describe('the /btw card’s place', () => {
     useLayout.setState({ ...showing(withActive(sessionTab(A))) });
   });
   afterEach(() => {
+    cleanup(); // while main still answers: what the cards hold is given back at the unmount
     vi.unstubAllGlobals();
     delete (window as { maws?: unknown }).maws;
   });
@@ -1246,11 +1247,13 @@ describe('the /btw card’s place', () => {
     expect(column()!.contains(btwCards()[0])).toBe(true);
   });
 
-  it('with a side surface open, or too little room for the column, the card is over the pane’s corner and no column holds one', () => {
+  it('with a side surface that leaves the cards no room, or too little room for the column, the card is over the pane’s corner and no column holds one', () => {
     mount();
     opened(A, 'for A');
     expect(drawn()).toEqual([['foot', 'for A']]);
-    act(() => openSurface());
+    act(() => openSurface()); // a narrow tool: the chat and the cards both fit beside it
+    expect(drawn()).toEqual([['foot', 'for A']]);
+    act(() => useLayout.getState().setPanelWidth(620)); // dragged wide: the line stands for the cards
     expect(column()).toBeNull();
     expect(drawn()).toEqual([['corner', 'for A']]);
     act(() => useLayout.setState({ panelBySession: new Map() }));

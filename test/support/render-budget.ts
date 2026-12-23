@@ -58,17 +58,22 @@ const OWN_ROW = "the appended session's own row only";
 // M7: C's sidebar reads 100, every one C's own `SessionRow`; the whole surface's count cannot say so, so its ceiling
 // stays the count, and render-count.test.tsx counts each row apart and holds case C to that row alone.
 
+// The right sidebar (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md): its Now card counts the seconds of the
+// session in front while it works, whichever session a case streams; a leaf of its own, the one commit the cards add.
+const CLOCK = "the working session's clock only, once a second";
+const clock = (): Ceiling => ({ target: CLOCK, max: 2, since: 'b40b426fd' });
+
 export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>> = {
-  A: { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7(132, STREAMING_ROW), composer: at(100, 0), channel: at(0, 0), cards: m7(0, 0), panel: m7(0, 0) },
+  A: { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7(132, STREAMING_ROW), composer: at(100, 0), channel: at(0, 0), cards: clock(), panel: m7(0, 0) },
   B: {
-    sidebar: at(0, 0), tabs: at(0, 0), transcript: at(2, 0), composer: at(0, 0), channel: at(0, 0), cards: at(0, 0), panel: at(0, 0),
+    sidebar: at(0, 0), tabs: at(0, 0), transcript: at(2, 0), composer: at(0, 0), channel: at(0, 0), cards: clock(), panel: at(0, 0),
     // per batch of deltas alone for a session with no mounted reader: one pre-scan, no validation, no listener run (M3's
     // target, reached; the pre-scans exactly one per batch)
     'ipc.prescan': { target: BATCHES, max: BATCHES, since: M3_READ_AT, exact: true },
     'ipc.validate': { target: 0, max: 0, since: M3_READ_AT },
     'ipc.listener': { target: 0, max: 0, since: M3_READ_AT },
   },
-  C: { sidebar: at(100, OWN_ROW), tabs: m7(0, 0), transcript: at(3, 0), composer: at(0, 0), channel: m7(0, 0), cards: at(0, 0), panel: at(0, 0) },
+  C: { sidebar: at(100, OWN_ROW), tabs: m7(0, 0), transcript: at(3, 0), composer: at(0, 0), channel: m7(0, 0), cards: clock(), panel: at(0, 0) },
   'A, covered': { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7r1(0, 0), composer: m7r1(0, 0), channel: at(0, 0), cards: m7(0, 0), panel: m7(0, 0) },
   'A, hidden': { sidebar: m7(0, 0), tabs: m7(0, 0), transcript: m7r1(0, 0), composer: m7r1(0, 0), channel: at(0, 0), cards: m7(0, 0), panel: m7(0, 0) },
 };
@@ -82,7 +87,7 @@ export const RENDER_BUDGET: Record<RenderCase, Partial<Record<Reading, Ceiling>>
  *   catch-up drew, the composer's anchored menus measuring their anchors, and the sidebar's marks (`sidebar/tree.ts`):
  *   the row that is selected again draws by itself, so no other row of the list does.
  * - `highlight`: the code highlighter's answer to a fence the catch-up drew new, a commit of its own after it.
- * - `clockTick`: the working turn's clock, which ticks at each whole second on a shown transcript.
+ * - `clockTick`: the working turn's clock, which ticks at each whole second on a shown transcript and on its session's cards.
  * Nothing else commits in that second.
  */
 export const RETURN_BUDGET = {
@@ -90,5 +95,5 @@ export const RETURN_BUDGET = {
   exactCatchUp: ['transcript', 'composer'] as readonly Surface[],
   measure: { transcript: 1, composer: 1, sidebar: 1 } as Partial<Record<Surface, number>>,
   highlight: { transcript: 1 } as Partial<Record<Surface, number>>,
-  clockTick: { transcript: 1 } as Partial<Record<Surface, number>>,
+  clockTick: { transcript: 1, cards: 1 } as Partial<Record<Surface, number>>,
 };

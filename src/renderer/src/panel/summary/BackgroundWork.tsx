@@ -72,8 +72,8 @@ function useDriven(appSessionId: AppSessionId): boolean {
   return controls !== null && controls.turn() !== null;
 }
 function useLiveHere(appSessionId: AppSessionId): boolean {
-  const status = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId) ?? null);
-  return !useDriven(appSessionId) && status !== null;
+  const known = useWhileShown(sessionsStore, (s) => s.engine.get(appSessionId) !== undefined);
+  return !useDriven(appSessionId) && known;
 }
 
 export const openBackground = (appSessionId: AppSessionId, params: Omit<BackgroundParams, 'appSessionId'> = {}) =>

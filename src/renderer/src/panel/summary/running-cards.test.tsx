@@ -4,6 +4,7 @@
 // product singletons; the panel host's `addTool` is spied. What each lists is ./agents-model.test.ts's and
 // ./background-model.test.ts's.
 import { QueryClientProvider } from '@tanstack/react-query';
+import { ARTIFACT_KINDS } from '@shared/artifacts/entity';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { secondClockTimers } from '../../app/second-clock'; // perf-under-load M7
 import { SLOW_TICK_MS } from '../../tools/agents/subagents/shared';
@@ -131,7 +132,7 @@ beforeEach(() => {
   bridge = fakeClient({
     'git.watch': GIT, 'git.unwatch': undefined, 'layout.get': { value: null }, 'layout.set': undefined, 'laneA.watch': { watch: 'w1' }, 'laneA.unwatch': null,
     'session.observedFacts': { version: 1, appSessionId: bareOf(A), engineSessionId: null, writtenAt: T, source: 'journal', launches: [], engineVersion: null, model: null, effort: null, mode: null, outputStyle: null, plugins: null, contextUsage: null, complete: true },
-    'peers.watch': undefined, 'peers.list': { ok: true, revision: 1, readAt: T, spawner: null, spawned: [] }, 'library.list': { rows: [], counts: {} }, 'session.events': { events: [], lastSeq: 0, complete: true },
+    'peers.watch': undefined, 'peers.list': { ok: true, revision: 1, readAt: T, spawner: null, spawned: [] }, 'library.list': { rows: [], counts: Object.fromEntries(ARTIFACT_KINDS.map((kind) => [kind, 0])) }, 'session.events': { events: [], lastSeq: 0, complete: true },
   });
   useCardChoices.setState({ open: new Map() });
   useBackgroundFailures.setState({ heard: new Map(), seen: new Set() });
