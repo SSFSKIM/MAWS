@@ -426,6 +426,46 @@ and unpaired hardware substitutions. It cannot create a full baseline from
 an isolated diagnostic, mixed topologies or missing peer coverage. A broken
 setup invalidates its collection; do not retry and select the better result.
 
+### The small baseline
+
+The owner's ruling of 2026-12-22 replaces the full roster, for the baseline, with 400 slots:
+`cold-long`, `switch`, `send`, `stop` and `short-drop` for A and B over `macos/direct/quick` and
+`macos/relay/quick`, 20 attempts each ([Delivery order](../../../docs/doperpowers/specs/2026-12-20-remote-workstation-design.md#delivery-order)).
+It is its own run, `rw-small.1`. The slot command, private manifests, claims, load windows and attempt
+checks are the ones above; only these differ:
+
+```sh
+node --experimental-strip-types test/support/rw/collect.ts small-schedule   # 400 lines of {key,ordinal}, in order
+node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUTPUT"
+```
+
+- `header.json` says `"version":"rw-small.1"`. A slot outside the 400 is then refused before it is
+  claimed. Every claim carries the header, so `assemble`, `freeze`, `compare` and `rw8` refuse this
+  evidence, and `small-report` refuses theirs.
+- Run the slots in the printed order: one attempt of every cell per round of 20, the producers
+  alternating and the route changing every other slot. Over the 20 rounds each cell takes each place
+  in the round once, so drift on a machine is not charged to one cell. A partial run stops best at
+  the end of a round.
+- `small-report` reads `header.json`, `rig.json`, `builds.json` and the shards from that directory. Per
+  cell it gives the median and `p95NearWorst` (the 19th of 20 attempts, not a tail estimate) of each
+  milestone. A failed or timed-out attempt stays in `n` at X1's charge of at least 60 s and is listed
+  in `failed`. An attempt whose window or evidence was not valid is in no figure: `invalid` gives its
+  ordinal, the reason and, if one was recorded, the outcome. Read those outcomes, since a void can
+  otherwise hide a failure.
+- An invalid window voids its own slot: nothing in this run is matched against another cell of it. A
+  claimed slot is still never repeated, so a void leaves its cell short and the run `incomplete`.
+- Exit 1 and `incomplete` while any slot is missing or void; exit 2 for evidence that does not belong.
+  Complete paired evidence says `small-measured`, never an X1 verdict. There is no local control, so
+  no excess, target or speedup is judged.
+
+**Quiet admission is per slot.** One admission cannot cover a run of slots under the current rules, even
+with continuous sampling. Admission has to follow a slot's own setup, and every slot needs a fresh
+profile, so the next app, daemon and 20-session scene would start inside the window the admission
+opened. The host's sampler is also tied to one slot: it lives in the helper process that serves the
+slot, answers only that slot's barrier, and must arm within 30 s of its second quiet read. Sharing
+would take a reset that starts no process and is proven not to leak, a host sampler outliving the
+helper, and a load record naming the slots it covers.
+
 For the peer-sender schedule use `collect.ts peer-schedule` instead. The
 same slot entry accepts `RW_MODE=isolated` and a local peer key, e.g.
 `RW_KEY=peer/stop:local`. This requires the companion `peer_local.py` in the

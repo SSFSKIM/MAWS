@@ -155,3 +155,12 @@ export const roster = catalog.flatMap(scene => {
   }));
 });
 export type Cell = typeof roster[number];
+
+// The small baseline (owner ruling 2026-12-22): these cells of X1 at half its attempts. A name of its
+// own, so nothing collected for it reads as, or joins, an rw-x1.1 run.
+export const smallVersion = 'rw-small.1';
+export const smallAttempts = 20;
+const smallJourneys = ['cold-long', 'switch', 'send', 'stop', 'short-drop'];
+export const smallRoster: Cell[] = roster.filter(({ scene, path }) => (scene.owner === 'A' || scene.owner === 'B') &&
+  smallJourneys.includes(scene.id.split('/')[1]) && ['macos/direct/quick', 'macos/relay/quick'].includes(path))
+  .map(cell => ({ ...cell, count: smallAttempts }));

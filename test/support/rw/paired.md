@@ -227,6 +227,29 @@ RW_OUTPUT=/rig/private/evidence \
 pnpm exec playwright test -c e2e/rw.config.ts -g 'native slot'
 ```
 
+For the [small baseline](README.md#the-small-baseline) the slots come from
+`collect.ts small-schedule` and the header names `rw-small.1`. Between slots
+both actors are staged afresh, which this harness does not do; `restage`
+below stands for the operator's own step. A slot that exits nonzero is
+recorded as void or missing, and the run goes on.
+
+```sh
+set -e
+node --experimental-strip-types test/support/rw/collect.ts small-schedule >/rig/private/plan.jsonl
+while IFS= read -r slot <&3; do
+  restage
+  RW_KEY="$(jq -r .key <<<"$slot")" RW_ORDINAL="$(jq -r .ordinal <<<"$slot")" \
+  RW_MODE=paired RW_PAIRED_MANIFEST=/rig/private/client.json \
+  RW_COLLECTION=0123456789abcdef0123456789abcdef RW_OUTPUT=/rig/private/evidence \
+  pnpm exec playwright test -c e2e/rw.config.ts -g 'native slot' || true
+done 3</rig/private/plan.jsonl
+node --experimental-strip-types test/support/rw/collect.ts small-report /rig/private/evidence
+```
+
+`short-drop` needs the `control/` profile; the other four journeys need only `p/`.
+The first round of 20 is the pilot: each sidecar's `phases` gives that slot's
+setup, measurement, audit and teardown time.
+
 Pilot a fresh `A/lost-reply:linux/relay/quick` separately. Use the actual
 catalog OS and path for each slot. Keep the collection constant across its
 schedule, never reuse a failed ordinal. Re-stage fresh profiles for the next
