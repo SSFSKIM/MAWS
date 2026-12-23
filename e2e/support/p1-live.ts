@@ -19,10 +19,10 @@ type Env = Record<string, string | undefined>;
 // ---- the caps ----------------------------------------------------------------------------------------------------------
 
 // Each sitting's own cap (Design §5). The A-47 case is S4's: Decision Log 23 hands it to S4, whose one paid case leaves
-// room, while S3 already holds back its side thread's allocation and its side question's reservation. S2(b), (c) and (d)
-// (the listing's Message between two sessions, a peer message into a terminal session, the teammate attempt) are three
-// sittings of their own, each with its cap.
-export const SITTING_CAP_USD = { s2b: 0.15, s2c: 0.15, s2d: 0.2, s3: 0.5, s4: 0.4, s6: 0.3 } as const;
+// room, while S3 already holds back its side thread's allocation and its side question's reservation. S2(b) and (c)
+// (the listing's Message between two sessions, a peer message into a terminal session) are sittings of their own, each
+// with its cap.
+export const SITTING_CAP_USD = { s2b: 0.15, s2c: 0.15, s3: 0.5, s4: 0.4, s6: 0.3 } as const;
 export type Sitting = keyof typeof SITTING_CAP_USD;
 
 // The run's cap when MAWS_P1_LIVE_MAX_USD is unset: S3's, S4's and S6's caps summed (the Interfaces' default; S2's cases
@@ -30,7 +30,7 @@ export type Sitting = keyof typeof SITTING_CAP_USD;
 export const DEFAULT_CAP_USD = 1.2;
 
 // The sitting each case's scratch directory (`<run root>/<case>`) spends for.
-export const CASE_SITTING = { s2b: 's2b', s2c: 's2c', s2d: 's2d', s3: 's3', 's4-browser': 's4', 's4-oopif': 's4', a47: 's4', s6: 's6' } as const satisfies Record<string, Sitting>;
+export const CASE_SITTING = { s2b: 's2b', s2c: 's2c', s3: 's3', 's4-browser': 's4', 's4-oopif': 's4', a47: 's4', s6: 's6' } as const satisfies Record<string, Sitting>;
 export type CaseName = keyof typeof CASE_SITTING;
 
 // MAWS_P1_LIVE_MAX_USD, the run's cap in US$; a value that is not a positive amount stops the run before it spends.
@@ -160,7 +160,7 @@ export const forkOverspend = (receiptedUsd: number, allocationUsd: number): stri
 // One S1 attempt's `maxBudgetUsd`: what the sitting's cap leaves, shared by the attempts still to run, so the three fit.
 export const attemptBudget = (capUsd: number, spentUsd: number, attemptsLeft: number): number => usd4(Math.max(0, capUsd - spentUsd) / attemptsLeft);
 
-// ---- a terminal session's spend (S2(c), S2(d)) ----------------------------------------------------------------------------
+// ---- a terminal session's spend (S2(c)) ----------------------------------------------------------------------------
 
 // An interactive terminal session takes no `--max-budget-usd` and writes no result frame, so while it runs its spend is
 // bounded from its transcript: every assistant message since `sinceMs` (once per message id) priced at Haiku 4.5's list
@@ -179,7 +179,7 @@ export function terminalUsdBound(records: readonly unknown[], sinceMs: number): 
 }
 
 // The engine's own figure for a terminal session: the last `Total cost:` its `/cost` printed on the screen, or null. The
-// screen is cursor-addressed, so once its escapes are stripped the spaces may be gone ("Totalcost:$0.0082", S2(d)).
+// screen is cursor-addressed, so once its escapes are stripped the spaces may be gone ("Totalcost:$0.0082").
 export function costShown(screen: string): number | null {
   const all = [...screen.matchAll(/Total\s*cost:\s*\$([0-9]+(?:\.[0-9]+)?)/g)];
   return all.length === 0 ? null : Number(all.at(-1)![1]);

@@ -22,8 +22,8 @@ const resizeEntry = (target: Element, height: number): ResizeObserverEntry => ({
   contentRect: new DOMRectReadOnly(0, 0, 390, height),
 });
 
-// Only layout is supplied: the real list and virtualizer decide what to scroll and when to follow. Browser coverage
-// in desk-web/e2e/stream-scroll.spec.ts exercises actual wheel/touch-like input and measured streaming Markdown.
+// Only layout is supplied: the real list and virtualizer decide what to scroll and when to follow. The app's
+// own scrolling and measured streaming Markdown are e2e/transcript.spec.ts's follow-mode cases.
 async function scene(ios = false, observedMeasurements = ios) {
   const observers = new Set<{ targets: Set<Element>; callback: ResizeObserverCallback; observer: ResizeObserver }>();
   const heights = new WeakMap<Element, number>();

@@ -3,8 +3,8 @@
 // findings.txt), on ARMED as the state machine builds it (unconditional, its first key replacing the text). It runs only
 // with MAWS_IME_LIVE=1, in a GUI hold: the app comes up foreground (its window key, as an owner's launch), and for each
 // case the spec prepares the deck, has the case's presses and keys made, then records what the page saw (the trace, the
-// model, the clipboard) in `<dir>/<case>.result.json`. L1's trace becomes the fixture the simulated cases replay
-// (e2e/fixtures/ime/l1-hangul.json). Two drivers:
+// model, the clipboard) in `<dir>/<case>.result.json`. L1's trace is kept beside
+// it (`<dir>/l1-hangul.json`). Two drivers:
 // - cua's engine keystroke probe (MAWS_IME_PROBE_CMD set): the spec drives itself. Its presses are Playwright's; its keys
 //   go through the probe, which posts plain macOS key codes (no flags, no Unicode string) at the HID tap to the front
 //   window, so the Korean 2-Set input method composes them as a keyboard's. MAWS_IME_PROBE_CMD is the JSON array the

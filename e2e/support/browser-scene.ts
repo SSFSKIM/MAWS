@@ -8,10 +8,7 @@
 // - `tabState` reads a tab as main records it (`browser.tabs.list`) and its view as Electron holds it (the seam's
 //   `__maws_browser.tab`, which reports the view's own state alone: visible, bounds, attached, window, owner);
 // - `pageAt` is the Playwright page of a view (a WebContentsView's page is one of `electronApp.windows()`), matched by URL,
-//   so a case reads the page's own DOM; `preloadRuns` counts the browser preload's runs in each of its frames (over CDP);
-// - `shootBrowser` writes `e4a-<surface>-<theme>.png` under docs/doperpowers/evidence/p1-e4a/ when MAWS_E4A_SHOTS=1. A
-//   view is not in the renderer's screenshot, so the shown page's own screenshot is laid into the pane first, where the
-//   view draws, and taken out after.
+//   so a case reads the page's own DOM; `preloadRuns` counts the browser preload's runs in each of its frames (over CDP).
 import { openSurface } from './shell';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,8 +16,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { BrowserTab } from '@shared/browser/tab';
 import type { AppSessionId } from '@shared/graph/ids';
 import { invoke, value } from './c7-replay';
-import { clearToasts, closeScene, launchScene, scratchProject, type Scene, type Scratch } from './maws-tools';
-import { REPO_ROOT } from './launch';
+import { closeScene, launchScene, scratchProject, type Scene, type Scratch } from './maws-tools';
 import { startBrowserServer, type BrowserServer } from './browser-server';
 import { blinkInner, displayScale, timesFactor } from './zoom'; // UX wave U6b-5b: decision 27's rule; Blink's reading
 
@@ -329,44 +325,6 @@ export async function hiddenAfter(s: Scene, tabId: string, act: 'palette' | 'ove
       }),
     { id, tabId },
   );
-}
-
-// ---- evidence -------------------------------------------------------------------------------------------------------
-
-export const SHOTS = process.env.MAWS_E4A_SHOTS === '1' ? join(REPO_ROOT, 'docs/doperpowers/evidence/p1-e4a') : null;
-const THEMES = ['light', 'dark'] as const;
-
-// `e4a-<surface>-<theme>.png` in each theme, then back to light. With `page`, that view's own screenshot is laid into
-// `pane` for the shot (where the view draws over the renderer), and removed after.
-export async function shootBrowser(s: Scene, surface: string, opts: { pane?: Locator; page?: Page } = {}): Promise<void> {
-  if (SHOTS === null) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await clearToasts(s.page);
-  await s.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); // no focus ring left from the last click
-  for (const theme of THEMES) {
-    value(await invoke(s.page, 'settings.set', { theme }));
-    await expect(s.page.locator('html')).toHaveAttribute('data-theme', theme);
-    if (opts.page && opts.pane) {
-      const picture = `data:image/png;base64,${(await opts.page.screenshot()).toString('base64')}`;
-      await opts.pane.evaluate(
-        (el, src) =>
-          new Promise<void>((resolve) => {
-            const img = document.createElement('img');
-            img.dataset.e4aShot = '';
-            img.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;z-index:5;pointer-events:none';
-            img.onload = () => resolve();
-            img.src = src;
-            el.appendChild(img);
-          }),
-        picture,
-      );
-    }
-    await s.page.waitForTimeout(250);
-    await s.page.screenshot({ path: join(SHOTS, `e4a-${surface}-${theme}.png`) });
-    if (opts.pane) await opts.pane.evaluate((el) => el.querySelector('img[data-e4a-shot]')?.remove());
-  }
-  value(await invoke(s.page, 'settings.set', { theme: 'light' }));
-  await expect(s.page.locator('html')).toHaveAttribute('data-theme', 'light');
 }
 
 // U12a: the window's picture with the view's page laid into `pane`, where the view draws (a view is not in the

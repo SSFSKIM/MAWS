@@ -413,7 +413,7 @@ Today no e2e group runs a real `claude plugin` mutation or an engine-driven OAut
 ### M2 — The catalog
 
 At the end, the main process holds a normalised, joined catalog of the seeds, the engine's marketplaces and listing, the directory's plugins and servers, and plugin-details, per `cwd`, cached on disk and served over the `catalog.*` IPC (Interfaces).
-- A unit test loads the recorded fixtures and checks the item count, the joins, the route precedence, installed-here-versus-elsewhere for two `cwd`s, `runsOnYourComputer` for a stdio-only, a remote-only and an unknown item, the publisher chain, the category axis coverage, deterministic pagination across a tie, and the engine-read invalidation on `plugins.changed`.
+- A unit test loads the recorded fixtures and checks the item count, the joins, the route precedence, installed-here-versus-elsewhere for two `cwd`s, `runsOnYourComputer` for a stdio-only, a remote-only and an unknown item, the publisher chain, deterministic pagination across a tie, and the engine-read invalidation on `plugins.changed`.
 - A dev-only command prints a summary of the live catalog. The milestone runs it once against the real sources and records the counts in Surprises & Discoveries beside the 2026-10-25 numbers.
 
 - **Touches:**

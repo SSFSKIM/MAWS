@@ -25,10 +25,9 @@ describe('the discover e2e’s keychain reach', () => {
   it('(a)(b)(c) gives every custody in the discover spec its scratch root and engine environment, and guards its engine runs', () => {
     const spec = read('e2e/discover-connectors.spec.ts');
     const custodies = spec.match(/engineKeychainCustody\([^;]*;/g) ?? [];
-    expect(custodies.length).toBeGreaterThanOrEqual(3);
+    expect(custodies.length).toBeGreaterThanOrEqual(2);
     for (const call of custodies) expect(call).toMatch(/scratchRoot:[\s\S]*engineEnv:/);
     expect(spec).not.toMatch(/\b(execFileSync|spawnSync|execSync)\b/);
-    expect(spec).toMatch(/guardKeychain\('the sign-in spike'/);
     expect(spec).toMatch(/guardKeychain\(`claude \$\{args\.join/);
     expect(spec).toMatch(/assertEngineProcessKeychainEnv\(pid, engine\.scratch\.configDir\)/);
   });

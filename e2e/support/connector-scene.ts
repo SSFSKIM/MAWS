@@ -1,5 +1,5 @@
-// P3-H H4: the product-app scene of the connector e2e runs (e2e/connectors.spec.ts's product cases and
-// e2e/connectors-soak.spec.ts). The built app, detached host, on a scratch profile that owns everything the run touches:
+// P3-H H4: the product-app scene of the connector e2e runs (e2e/connectors.spec.ts's product cases).
+// The built app, detached host, on a scratch profile that owns everything the run touches:
 // its user data, a scratch HOME and engine config home (no credentials, the scratch project's trust accepted, onboarding
 // done), the scratch project directory, and the fixture MCP server's call log. The fixture server is configured in the
 // scratch config home (user scope, as an owner's own server is), so any session the engine starts there has it. The

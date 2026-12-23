@@ -1,4 +1,4 @@
-// Two tabs of one browser share one memory (M4; T19): a draft typed in one is in a second opened on the same address;
+// Two tabs of one browser share one memory (M4; T19):
 // two tabs editing different cards do not undo each other, however late each hears of the other; a tab whose model is
 // older than another tab's draft leaves that draft alone; a Send's stored entry keeps its keys through the other tab's
 // writes, and a reload sends those same keys again; unpairing in one shows the pairing screen in the other, and an

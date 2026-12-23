@@ -78,5 +78,4 @@ export function terminalEnvironment(config: string, loginShell: Env, runner: Env
 
 // The engine's arguments for one `claude -p` exchange on `model` (printRun) and for an interactive terminal on `model`
 // (ptyEngine); `args` follow (a resume, more flags).
-export const printArgs = (prompt: string, model: string, args: string[] = []): string[] => ['-p', prompt, '--model', model, '--max-budget-usd', '0.5', '--output-format', 'stream-json', '--verbose', ...args];
 export const ptyArgs = (model: string, args: string[]): string[] => ['--model', model, ...args];

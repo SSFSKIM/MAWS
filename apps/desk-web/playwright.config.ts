@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test';
 // Linux Playwright's own Chromium, which the gate's desk-web job installs. One worker: each test owns a hub double and
 // a browser, and the Mac runs these under the load rule.
 //
-// The phone's layout cases (tagged @layout in e2e/phone.spec.ts) run again in WebKit with an iPhone's viewport, where
+// The cases tagged @layout (e2e/chunk-recovery.spec.ts) run again in WebKit with an iPhone's viewport, where
 // the gate's Linux job installs Playwright's WebKit (DESK_E2E_WEBKIT=1 elsewhere, once WebKit is installed): the
 // engine of the owner's phone, short of the phone itself.
 const webkit = process.platform === 'linux' || process.env.DESK_E2E_WEBKIT === '1';

@@ -245,7 +245,7 @@ test('the channel dropped: the view reads disconnected, then current again on a 
   await settles(page, 'rq-drop');
 });
 
-/** SIDEWAYS and fitsTheWidth as e2e/phone.spec.ts checks a phone's layout. */
+/** What may scroll sideways on its own; `fitsTheWidth` holds everything else to the phone's width. */
 const SIDEWAYS = 'pre, code, .transcript-output, .transcript-diff, table';
 async function fitsTheWidth(target: Page) {
   const overflow = await target.evaluate((sideways) => {

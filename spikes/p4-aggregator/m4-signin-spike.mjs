@@ -2,8 +2,8 @@
 // MAWS drive the engine's own MCP sign-in over a ready session's control client, against M1's engine-mode OAuth fixture?
 // Its deliverable is a verdict: promote (path A or B) or discard.
 //
-// Runs only on the Mac mini through the gate (Decision Log 6), from e2e/discover-connectors.spec.ts, which owns what this
-// script must not: the OAuth fixture (engine mode), the scratch CLAUDE_CONFIG_DIR, and the Keychain custody of the one item
+// It ran only on the Mac mini through the gate (Decision Log 6), from a case of e2e/discover-connectors.spec.ts since
+// deleted (git history has it; the verdict is in findings-m4.txt), which owned what this script must not: the OAuth fixture (engine mode), the scratch CLAUDE_CONFIG_DIR, and the Keychain custody of the one item
 // that directory names (claimed before this runs, released after every engine it started has exited). The engine runs
 // under the runner's HOME, since a scratch HOME hides the login keychain (Decision Log 5). Nothing here reads or removes a
 // Keychain item.

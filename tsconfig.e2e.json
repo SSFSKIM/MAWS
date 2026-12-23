@@ -146,7 +146,6 @@
     "src/renderer/src/harness/widgets/api.ts",
     "src/renderer/src/settings-tab/copy.ts", // P5 O8 M4a Task 8: the Org page spec reads the page's own words
     "src/renderer/src/channel/copy.ts", // P5 O8 M7a Task 3: the channel spec reads the tab's own words
-    "src/renderer/src/sessions/share/copy.ts", // P5 O8 M6b Task 3: the share spec reads the sheet's own words
     "src/renderer/src/sidebar/registry-copy.ts", // the project registry's M11: the registry spec reads the page's own words
     "src/renderer/src/sheet/host.ts", // the hosted store's H8: src/shared/store-client/hosts/ answers these two interfaces, types alone
     "src/renderer/src/task-board/host.ts",
@@ -233,7 +232,6 @@
     "test/support/panel-child-tail.ts",
     "test/support/plugin-cli-stub.ts",
     "test/support/plugins-audit.ts",
-    "test/support/prerun-commands.ts",
     "test/support/probe-file.ts",
     "test/support/process-group.ts", // the widgets spec's Stop case reads its CLI's process group through the shared probe
     "test/support/r3-surface.ts",

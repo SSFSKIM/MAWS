@@ -20,7 +20,7 @@ const sideQuestionReservation = (id: string): Charge => ({ key: 's3-btw', case: 
 
 describe('the caps', () => {
   it('holds each sitting to its own cap (Design §5) and the run to MAWS_P1_LIVE_MAX_USD, their sum when unset', () => {
-    expect(SITTING_CAP_USD).toEqual({ s2b: 0.15, s2c: 0.15, s2d: 0.2, s3: 0.5, s4: 0.4, s6: 0.3 });
+    expect(SITTING_CAP_USD).toEqual({ s2b: 0.15, s2c: 0.15, s3: 0.5, s4: 0.4, s6: 0.3 });
     expect(DEFAULT_CAP_USD).toBeCloseTo(0.5 + 0.4 + 0.3, 10); // S3, S4 and S6; S2's cases run with the variable set
     expect(capUsd({})).toBe(1.2);
     expect(capUsd({ MAWS_P1_LIVE_MAX_USD: '0.5' })).toBe(0.5);
@@ -42,9 +42,9 @@ describe('the caps', () => {
   });
 
   it('gives each S2 case its own sitting, every sitting counted from zero', () => {
-    expect(CASE_SITTING).toMatchObject({ s2b: 's2b', s2c: 's2c', s2d: 's2d' });
+    expect(CASE_SITTING).toMatchObject({ s2b: 's2b', s2c: 's2c' });
     const spent = spentBySitting({ s2c: 0.004 }, [{ key: 's2c:terminal', case: 's2c', label: 'the terminal session', usd: 0.07 }]);
-    expect(spent.sittings).toEqual({ s2b: 0, s2c: expect.closeTo(0.074, 10), s2d: 0, s3: 0, s4: 0, s6: 0 });
+    expect(spent.sittings).toEqual({ s2b: 0, s2c: expect.closeTo(0.074, 10), s3: 0, s4: 0, s6: 0 });
     expect(spent.run).toBeCloseTo(0.074, 10);
   });
 
@@ -121,10 +121,10 @@ describe('the caps', () => {
   });
 
   it('allocates the smaller of the sitting’s and the run’s remainders', () => {
-    const spent = { sittings: { s2b: 0, s2c: 0, s2d: 0, s3: 0.16, s4: 0.07, s6: 0 }, run: 0.23 };
+    const spent = { sittings: { s2b: 0, s2c: 0, s3: 0.16, s4: 0.07, s6: 0 }, run: 0.23 };
     expect(budgetOf('s3', spent, 1.2)).toEqual({ sitting: 's3', sittingLeft: 0.34, runLeft: 0.97, usd: 0.34 });
     expect(budgetOf('s3', spent, 0.3)).toEqual({ sitting: 's3', sittingLeft: 0.34, runLeft: 0.07, usd: 0.07 });
-    expect(budgetOf('s6', { sittings: { s2b: 0, s2c: 0, s2d: 0, s3: 0, s4: 0, s6: 0.35 }, run: 0.35 }, 1.2).usd).toBe(0);
+    expect(budgetOf('s6', { sittings: { s2b: 0, s2c: 0, s3: 0, s4: 0, s6: 0.35 }, run: 0.35 }, 1.2).usd).toBe(0);
   });
 
   it('refuses a case once either remainder is spent, or when what is left does not cover what the case reserves', () => {
@@ -173,7 +173,7 @@ describe('a paid call’s charge', () => {
   });
 });
 
-// S2(c) and S2(d): an interactive terminal session takes no budget flag and writes no result frame; what it spent is
+// S2(c): an interactive terminal session takes no budget flag and writes no result frame; what it spent is
 // bounded from its transcript while it runs and read from /cost's screen at its end.
 describe('a terminal session’s spend', () => {
   const assistant = (id: string, at: string, usage: Record<string, number>) => ({ type: 'assistant', timestamp: at, message: { id, model: 'claude-haiku-5-5', usage } });
@@ -196,7 +196,7 @@ describe('a terminal session’s spend', () => {
     expect(costShown('> /cost\n  ⎿  Total cost:            $0.0123\n     Total duration (API): 4.1s\n')).toBe(0.0123);
     expect(costShown('Total cost:            $0.0100\nmore\nTotal cost:            $0.0412\n')).toBe(0.0412);
     expect(costShown('no cost here')).toBeNull();
-    // the cursor-addressed screen of S2(d)'s terminal, its spaces gone once the escapes are stripped
+    // a cursor-addressed terminal's screen, its spaces gone once the escapes are stripped
     expect(costShown('Usagebymodel:\nTotalcost:$0.0082Totalduation(API):8s')).toBe(0.0082);
   });
 

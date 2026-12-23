@@ -65,7 +65,6 @@ function registerHarnessTools(): void {
   const tools = [
     terminalTool, // C9's, registered here as App.tsx registers it (the stand-in fold, ruling O2)
     stubTool('harness-stub', { title: 'Stub' }), // the harness-only probe tool
-    stubTool('harness-single', { title: 'Single', multiInstance: false, menu: false }), // C11: the single-instance probe, in place of Session info's stand-in (C11's real tool, registered above)
     stubTool('log', { title: 'Log', menu: false, pinnable: false }), // the transient case
     childTranscriptTool, // harness-only: C6's child transcript inside the region (R7, M4)
     editorTool, // P3-G (M3): harness-only, registers a full X32 registration for the header's e2e

@@ -1,7 +1,6 @@
 // Telling a lapsed sign-in from a dead network, from the browser alone: what `/api/me` answers, read as Access and the
 // Worker answer it, and the sockets' failed connects driving the probe. That a socket refused by Access reports its
-// failures is the browser suite's (e2e/access.spec.ts): Node's WebSocket raises no close after a refused handshake,
-// where a browser always does.
+// failures is not shown here: Node's WebSocket raises no close after a refused handshake, where a browser always does.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { admissionOf, connectFailed, connectOpened, probeAdmission, useAccess, watchAccess, type Admission } from './access';
 import { hubJson } from './http';

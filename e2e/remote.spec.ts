@@ -4951,7 +4951,7 @@ test('U6f: with B’s endpoint listing no rl2.outside-files, Open File… is dis
 //
 // Cases 1 to 3 run once for each kind, in one scene per kind with a session per case; 4, 7, 8 and 9 for the terminal session
 // alone; 5 and 6 hold a session of each kind in a scene of their own, B restarted in place (`b.restart`). Notices are
-// read as the window hears them (`attention.notified`, the way e2e/c12-prerun.spec.ts collects them), A's window in front
+// read as the window hears them (`attention.notified`), A's window in front
 // from before A first hears of B: a sheet question of another machine is told in-app only, and only while the app is
 // focused.
 const SHEET_PROJECT = 'e2e-remote-sheet'; // sminos's project id for the folder of B's terminal sessions

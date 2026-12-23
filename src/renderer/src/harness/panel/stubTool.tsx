@@ -1,6 +1,6 @@
 // Harness-only panel tools (C8a, M1): `stubTool(id, opts)` stands in for a sibling's tool until it registers, and the
 // probe tool `harness-stub` is one. The body prints what the host hands it (`<id> · <instanceId> · <session> · pinned ·
-// visible · focus <n>`), counts `+1` clicks in its state, can refuse one close and then confirm it inline, and is
+// visible · focus <n>`), can refuse one close and then confirm it inline, and is
 // taller than the panel, keeping its scroll offset in its state so it returns where it was after the host unmounts it.
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { bareOf } from '@shared/machine/address';
@@ -10,7 +10,7 @@ import type { PanelTool, PanelToolContext, PanelToolInit } from '../../panel/too
 // The body renders from `view`, an immutable snapshot replaced on every change: the React Compiler memoises a render on
 // its inputs, so a body reading the mutable state object itself would keep showing the first values it saw.
 export class StubState {
-  view = { counter: 0, vetoed: false }; // vetoed: the last close was refused; the body offers "Close anyway"
+  view = { vetoed: false }; // vetoed: the last close was refused; the body offers "Close anyway"
   scrollTop = 0;
   confirmed = false; // the next close passes
   private readonly listeners = new Set<() => void>();
@@ -26,9 +26,6 @@ export class StubState {
     this.view = { ...this.view, ...patch };
     this.listeners.forEach((listener) => listener());
   }
-  increment() {
-    this.update({ counter: this.view.counter + 1 });
-  }
   refuse() {
     this.update({ vetoed: true });
   }
@@ -42,7 +39,6 @@ export class StubState {
 
 interface StubProbe {
   instances: Map<string, StubState>; // live instances by tab id, in creation order
-  opens: number;
   vetoNext: boolean;
 }
 
@@ -51,7 +47,7 @@ const probes = new Map<string, StubProbe>();
 const probeOf = (toolId: string): StubProbe => {
   let probe = probes.get(toolId);
   if (!probe) {
-    probe = { instances: new Map(), opens: 0, vetoNext: false };
+    probe = { instances: new Map(), vetoNext: false };
     probes.set(toolId, probe);
   }
   return probe;
@@ -78,9 +74,6 @@ export function stubTool(id: string, opts: StubOptions): PanelTool<StubState, un
       probe.instances.set(init.instanceId, state);
       return state;
     },
-    open() {
-      probe.opens += 1;
-    },
     async beforeClose(state) {
       if (state.confirmed) return true;
       if (!probe.vetoNext) return true;
@@ -99,10 +92,8 @@ export function stubTool(id: string, opts: StubOptions): PanelTool<StubState, un
 export function stubProbe(toolId: string, unregister: () => void) {
   const probe = probeOf(toolId);
   return {
-    counter: () => [...probe.instances.values()].at(-1)?.view.counter ?? 0,
     vetoNextClose: () => void (probe.vetoNext = true),
     instances: () => [...probe.instances.keys()],
-    opens: () => probe.opens,
     unregister,
   };
 }
@@ -127,12 +118,6 @@ function StubBody({ state, ctx }: { state: StubState; ctx: PanelToolContext }) {
       <p data-testid="stub-line" className="font-mono text-ui-sm text-fg-muted">
         {line}
       </p>
-      <div className="mt-2 flex items-center gap-2">
-        <button type="button" onClick={() => state.increment()} className="rounded-sm border border-border px-2 py-0.5 hover:bg-bg-hover">
-          +1
-        </button>
-        <span data-testid="stub-counter">{view.counter}</span>
-      </div>
       {view.vetoed && (
         <p role="status" className="mt-2 flex items-center gap-2 text-fg-muted">
           This tab asked to stay open.

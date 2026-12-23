@@ -761,7 +761,7 @@ test.describe.serial('S3: deliverables, a side thread, Send to main and /btw thr
 
 // ---- S6: ten row Resumes ---------------------------------------------------------------------------------------------------
 
-// The engine's view during a stall, as the C3 row's "Closes when" asks (e2e/c3-stall.spec.ts's capture): its process and
+// The engine's view during a stall, as the C3 row's "Closes when" asks: its process and
 // children (a `security` child is the Keychain lookup the row suspects), open files and a `sample`.
 function captureStall(dir: string, pid: number): void {
   mkdirSync(dir, { recursive: true });

@@ -2,7 +2,7 @@
 // e2e/support/scratch-env.ts): the app's launch and the C12 pre-run's terminal engine.
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_AUTH_TOKEN, RELAY_URL } from '../../src/engine-host/launch';
-import { launchEnvironment, printArgs, ptyArgs, terminalEnvironment } from '../../e2e/support/scratch-env';
+import { launchEnvironment, ptyArgs, terminalEnvironment } from '../../e2e/support/scratch-env';
 
 // A runner inside a Claude session (Decision Log 22's list), with what must stay.
 const PARENT_SESSION = {
@@ -89,8 +89,6 @@ describe('terminalEnvironment', () => {
 
 describe("the terminal engine's arguments", () => {
   it('run on the model the caller names', () => {
-    expect(printArgs('hi', 'haiku')).toEqual(['-p', 'hi', '--model', 'haiku', '--max-budget-usd', '0.5', '--output-format', 'stream-json', '--verbose']);
-    expect(printArgs('hi', 'sonnet', ['--resume', 's1']).slice(2, 4)).toEqual(['--model', 'sonnet']);
     expect(ptyArgs('haiku', ['--resume', 's1'])).toEqual(['--model', 'haiku', '--resume', 's1']);
   });
 });

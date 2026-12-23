@@ -340,19 +340,12 @@ test('credentialed groups and local live/owner launches never enable raw process
   const env = Object.fromEntries(['LIVE_E2E', 'LIVE_GUARD_E2E', 'MAC_SECRET_E2E'].map((key) => [key, new RegExp(`^  ${key}: (.+)$`, 'm').exec(workflow)[1]]));
   const replay = { syntheticEngineBin: '/scratch/replay-engine', env: { MAWS_E2E: '1', MAWS_E2E_ENGINE_BIN: '/scratch/replay-engine' } };
   for (const group of Object.values(env).join(' ').split(/\s+/)) assert.equal(captureAllowed({ ...replay, file: 'ordinary.spec.ts', env: { ...replay.env, ...env, MAWS_E2E_GROUP: group } }), false, group);
-  for (const file of ['tools-live.spec.ts', 'document-provisional-live.spec.ts', 'c12-prerun.spec.ts', 'connectors-oauth.spec.ts', 'discover.spec.ts']) assert.equal(captureAllowed({ ...replay, file }), false, file);
+  for (const file of ['tools-live.spec.ts', 'document-provisional-live.spec.ts', 'connectors-oauth.spec.ts', 'discover.spec.ts']) assert.equal(captureAllowed({ ...replay, file }), false, file);
   assert.equal(captureAllowed({ ...replay, file: 'ordinary.spec.ts', realEngine: true }), false);
   assert.equal(captureAllowed({ ...replay, file: 'ordinary.spec.ts', ownerConfigHome: true }), false);
   assert.equal(captureAllowed({ ...replay, file: 'ordinary.spec.ts', env: { ...replay.env, MAWS_LIVE_DOCUMENT: '1' } }), false);
   assert.equal(captureAllowed({ ...replay, file: 'machines.spec.ts', env: { ...replay.env, ...env, MAWS_E2E_GROUP: 'machines' } }), true);
   for (const file of ['daemon-idle.spec.ts', 'delivery.spec.ts', 'deliverables.spec.ts']) assert.equal(captureAllowed({ ...replay, file }), true, file);
-});
-
-test('c3-stall activated with an installed engine and no realEngine option cannot publish raw evidence', () => {
-  assert.equal(captureAllowed({ file: 'c3-stall.spec.ts', env: {
-    MAWS_E2E: '1', MAWS_C3_STALL: '1', MAWS_E2E_ENGINE_BIN: '/Users/runner/.local/share/claude/versions/2.1.309',
-    MAWS_HARNESS: '0', CLAUDE_CONFIG_DIR: '/private/tmp/maws-c3-stall/h4/config',
-  } }), false);
 });
 
 test('only the chosen test-owned synthetic engine enables evidence, not an unknown override', () => {
