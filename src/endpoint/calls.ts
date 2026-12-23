@@ -107,7 +107,7 @@ import { remoteDaemonStatus, type DaemonStatus } from '@shared/ipc/schema/daemon
 import { SESSION_SEARCH_LIMIT, SESSION_SEARCH_SESSIONS_MAX } from '@shared/ipc/schema/session';
 import { HISTORY_LIMIT_MAX, type HostEntry } from '@shared/ipc/schema/channel';
 import { NEUTRAL_DOOR } from '@shared/sheet/view';
-import { holdsArtifact, type ArtifactRanks, type CachedPlacement } from './artifacts';
+import { holdsArtifact, holdsLinked, type ArtifactRanks, type CachedPlacement } from './artifacts';
 import { holdsToSchema, type SessionRanks } from './authorize';
 import { marksFor } from './board-mark';
 import type { ChannelCursors } from './channel-cursors';
@@ -764,7 +764,7 @@ export class Calls {
         if (owner) return true;
         const placement = isObject(receipt) && isText(receipt.artifactId, 128) ? placed.get(receipt.artifactId) : undefined;
         if (placement === undefined || !placement.current() || placement.resolved.kind !== 'artifact') return false;
-        return holdsArtifact(placement.resolved, false, (session) => ranks.holds(session, 'view'));
+        return holdsArtifact(placement.resolved, false, (session) => holdsLinked(ranks, session, 'view'));
       };
       return { ok: true, output: { ...(result.output as Fields), receipts: receipts.filter(viewable) } };
     };
@@ -848,7 +848,7 @@ export class Calls {
       this.#heard.delete(heard);
       if (!ranks.current()) return { ok: false, code: 'unavailable' };
       const seen = (id: string): Placement[] => [...(listed.has(id) ? [listed.get(id)!] : []), placed.get(id) ?? null, ...(heard.get(id) ?? [])];
-      const kept = (id: string | null) => id !== null && seen(id).every((placement) => ranks.holds(placement, grade));
+      const kept = (id: string | null) => id !== null && seen(id).every((placement) => (m.name === 'library.list' ? holdsLinked(ranks, placement, grade) : ranks.holds(placement, grade)));
       // a sheet item goes where the check admits it on its own engine session in this step, and only on the keeper the
       // item names (A-F2, `admitsItem`); one the check cannot judge (the bindings unreadable) is withheld (N23). Any other
       // item goes by its app session's placements, a blocking task's mark only to one of the machine's owners (MAWS

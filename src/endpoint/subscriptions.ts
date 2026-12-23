@@ -563,8 +563,10 @@ export const viewerOf = (channel: RemoteChannel): string => `${channel.device}/$
 
 /** Whether a record change of `changed` can move what `target` rests on. */
 function concerns(target: SessionTarget, changed: SessionTarget): boolean {
-  if (target.lane !== changed.lane) return false;
-  return target.session === changed.session || (target.lane === 'B' && changed.lane === 'B' && changed.appSessionId !== '' && target.appSessionId === changed.appSessionId);
+  // 2026-12-23: a terminal session's feed, whatever lane the change is on: MAWS may have taken the session over
+  const named = target.lane === 'A' && target.appSessionId !== undefined;
+  if (target.lane !== changed.lane && !named) return false;
+  return target.session === changed.session || (target.appSessionId !== undefined && changed.lane === 'B' && changed.appSessionId !== '' && target.appSessionId === changed.appSessionId);
 }
 
 const byteLength = (message: unknown): number => Buffer.byteLength(JSON.stringify(message));

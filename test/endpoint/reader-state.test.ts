@@ -560,7 +560,7 @@ describe('every record a member is sent carries their own reading', () => {
   });
 
   // A supplementary guard: what the offered commands answer and the events carry, by their schemas. Only the record's
-  // carry reader fields (`unread`, `lastSeen`): `session.get`'s and `session.reader.update`'s answers, the record acts' since
+  // carry reader fields (`unread`, `lastSeen`): `session.get`'s, `session.terminalRecord`'s and `session.reader.update`'s answers, the record acts' since
   // UX wave U9 (`session.update`, `session.rename`, each answering the caller's reading, and the archived read
   // `session.list`, cut per record), and `session.changed`;
   // `ownerChannel.changed` is the owner channel's own, which no feed carries. `pinned` beside them is also an artifact
@@ -579,10 +579,10 @@ describe('every record a member is sent carries their own reading', () => {
     const outputs = new Map(offered.map((name) => [name, json(name, REGISTRY.commands[name].output)]));
     const events = new Map((Object.keys(REGISTRY.events) as Array<keyof typeof REGISTRY.events>).map((name) => [name, json(name, REGISTRY.events[name])]));
     const reading = (text: string) => text.includes('"unread"') || text.includes('"lastSeen"');
-    expect([...outputs].filter(([, text]) => reading(text)).map(([name]) => name)).toEqual(['session.get', 'session.reader.update', 'session.update', 'session.rename', 'session.list']);
+    expect([...outputs].filter(([, text]) => reading(text)).map(([name]) => name)).toEqual(['session.get', 'session.terminalRecord', 'session.reader.update', 'session.update', 'session.rename', 'session.list']);
     expect([...events].filter(([, text]) => reading(text)).map(([name]) => name).sort()).toEqual(['ownerChannel.changed', 'session.changed']);
     const ARTIFACT_PINS = ['artifacts.create', 'artifacts.duplicate', 'artifacts.get', 'artifacts.list', 'artifacts.update', 'library.get', 'library.list'];
-    expect([...outputs].filter(([, text]) => text.includes('"pinned"')).map(([name]) => name).sort()).toEqual(['session.get', 'session.reader.update', 'session.update', 'session.rename', 'session.list', ...ARTIFACT_PINS].sort());
+    expect([...outputs].filter(([, text]) => text.includes('"pinned"')).map(([name]) => name).sort()).toEqual(['session.get', 'session.terminalRecord', 'session.reader.update', 'session.update', 'session.rename', 'session.list', ...ARTIFACT_PINS].sort());
     // Bytes (`pty.attach`'s, an artifact's state and attributions, a terminal's and a browser's frames): no reading in them.
     // `sheet.view`: a question's video entries, each a plain object checked and taken as sent (the question sheet's C9, E1),
     // a record's capture and no reading. `org.store.changed`: main's own, to its windows (the hosted store's H8); no member

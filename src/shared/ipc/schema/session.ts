@@ -389,6 +389,9 @@ const c4Commands = {
     owner: 'machine',
   },
   'session.get': { input: appSession, output: SessionRecordSchema.nullable(), owner: 'machine' },
+  // the record the index keeps of the session whose engine session is `session` now, or null; what a device asks another
+  // machine for a session a terminal holds there (docs/doperpowers/specs/2026-12-23-remote-terminal-records-design.md)
+  'session.terminalRecord': { input: z.strictObject({ session: SessionIdSchema }), output: SessionRecordSchema.nullable(), owner: 'machine' },
   // pin, archive, mark read, C10's rename with provenance
   'session.update': { input: z.strictObject({ appSessionId: AppSessionIdSchema, patch: SessionPatchSchema }), output: SessionRecordSchema, owner: 'machine' },
   // P5 O8 M6a: the reader's own pinned, lastSeen and unread (the context's reader, the owners' when none), never the record
