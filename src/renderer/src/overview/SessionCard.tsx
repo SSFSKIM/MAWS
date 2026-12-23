@@ -28,7 +28,7 @@ import { storedOn } from '../tools/sheet/stored';
 import { selectSheetHeldKey, sheetKey, useSheets } from '../stores/sheet';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
-import { BoardLine } from '../attention/BoardLine'; // the Task Board's B3 M3
+import { TaskLine } from '../attention/other-board'; // the Task Board's B3 M3
 
 type PaneIndex = 0 | 1;
 
@@ -181,7 +181,7 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
         </div>
         {changed && <p role="status" className="m-0 rounded-sm bg-bg-hover p-3 text-ui text-fg">The request changed. Select this session again to review it.</p>}
         {!showSheet && summaryLine}
-        {tasks.map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} />)}
+        {tasks.map((task) => <TaskLine key={task.id} item={task} actions={actions} />)}
         {card}
         {showSheet && <SheetInPlace appSessionId={appSessionId} chosen={chosen} className={REQUEST_FRAME} fallback={summaryLine} />}
         {digest?.lastAssistantLine && (

@@ -63,6 +63,7 @@ interface SheetProps {
   live?: boolean | null; // whether a process holds the session (the consumer's summary's `live`; the model does not carry it); absent or null: not known
   tooLarge?: SheetTooLarge; // a remote view's stubs; absent: none (every local surface)
   elsewhere?: ReadonlySet<string>; // H8: the questions the Mac's other road lists, whose drafts are kept though this model does not
+  aged?: boolean; // H8: false where what is around a sheet says itself how old its Mac's copy is, and the sheet does not; absent: it does
   inView?: boolean; // C9's E11: false while the surface stays mounted unseen, which unmounts each running preview; absent: in view
 }
 
@@ -109,7 +110,7 @@ function useMinute(active: boolean): number {
 }
 
 export function SessionSheet(props: SessionSheetProps) {
-  const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true, elsewhere } = props;
+  const { model, memory, onMemory, host, focus = null, density = 'full', unavailable = null, live = null, tooLarge = NONE_TOO_LARGE, inView = true, elsewhere, aged = true } = props;
   const stored = isStoreSheet(props) ? props : null;
   const machine = stored?.machine;
   const presses = stored?.presses ?? NO_PRESSES;
@@ -125,7 +126,7 @@ export function SessionSheet(props: SessionSheetProps) {
   const mac = machine?.name ?? S.thisMac;
   const takes = copy === undefined ? ({ takes: true } as const) : sheetTakes(copy);
   const now = useMinute(copy !== undefined);
-  const behind = copy === undefined ? null : behindLine(copy, mac, now);
+  const behind = copy === undefined || !aged ? null : behindLine(copy, mac, now);
   const pressed = door === null ? cardPresses(model, { presses, settling, mac, live }) : under.length > 0 ? carriedCards(model, under.filter((press) => memory.over?.has(press.key) !== true), carried!.mac, live) : null;
   const hiddenWords = door === null ? hiddenSettling(model, settling, mac) : null;
   const retracting = door === null ? retractsOut(model.session, presses) : null;

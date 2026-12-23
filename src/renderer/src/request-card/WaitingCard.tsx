@@ -12,13 +12,15 @@
 // The question sheet's C6.2 (Z13): a session of another machine's sheet is found by its sheet key, as the side sheet finds it.
 // The Task Board's B3 M3 (docs/doperpowers/plans/2026-11-29-task-board-b3-maws-app.md N10, Q12; frame 6): a task is one
 // line, its mark, its title cut with an ellipsis and how long it has waited, among the others by age; choosing it shows
-// this machine's board at the task. Another machine's task has no board here: its line reads the same and opens nothing.
+// this machine's board at the task. Another machine's task whose Mac's tasks are not here (../attention/other-board.ts)
+// reads the same and opens nothing.
 import { useEffect } from 'react';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId } from '@shared/graph/ids';
 import { headingOf } from '@shared/attention/headings';
 import { taskOfItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
 import { AttentionSymbol } from '../ui/AttentionSymbol';
+import { useOtherBoard } from '../attention/other-board'; // the hosted store's H8
 import { boardOpenOf } from '../attention/BoardLine'; // the Task Board's B3 M3
 import { ipc } from '../ipc/client';
 import { questionOfItem } from '@shared/attention/sheet-item';
@@ -115,11 +117,11 @@ function SheetLine({ item, from, age, onChoose }: { item: AttentionItem; from: s
 }
 
 // A task's line (N10): the mark, the title cut with an ellipsis, and its age; choosing it shows this machine's board at
-// the task. Where there is no board to open (another machine's task, or a mount that registers no opener) it is drawn
+// the task. Where there is no board to open (another machine's task not here, or a mount that registers no opener) it is drawn
 // the same, as no control.
 function TaskLine({ item, age }: { item: AttentionItem; age: string }) {
   const heading = headingOf(item);
-  const open = boardOpenOf(useRegisteredActions(), item.id, ipc.localMachine);
+  const open = boardOpenOf(useRegisteredActions(), item.id, ipc.localMachine, useOtherBoard(item.id));
   const body = (
     <>
       <span aria-hidden className={`shrink-0 ${TONE_CLASS[heading.tone]}`}>

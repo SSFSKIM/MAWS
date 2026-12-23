@@ -41,6 +41,7 @@ import { useSessions } from '../../stores/sessions';
 import { selectSheetSessions, selectSheetSummary, useSheets } from '../../stores/sheet';
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { sheetKnownOf, useSheetKnown } from './known';
+import { showInMain } from './in-main';
 import { useSheetInView } from './in-view';
 import { drawsStored, storedOn, storedRecord, storedSummary, waitingOn } from './stored';
 import { shownSheet, useSessionSheet } from './use-session-sheet';
@@ -244,12 +245,13 @@ const servesSheet = (appSessionId: AppSessionId): boolean => useMachines.getStat
 /**
  * The session's sheet in the side column, at `questionId` when one is named: the app's `openSheet`. Another machine's
  * session has its sheet where that machine's endpoint serves it (its roster entry lists `rl2.sheet`, Z16); elsewhere its
- * open shows nothing more than the session it already shows. `session`: the engine session of the record the question
+ * open shows nothing more than the session it already shows. One the main area draws is shown there (H8, ./in-main.ts). `session`: the engine session of the record the question
  * is on, where the opener's item names one (board 940: a continued session's two records).
  */
 export function openSheet(appSessionId: AppSessionId, questionId: string | null, session?: string): void {
   if (!usePanelHost.getState().tools.has(SHEET_TOOL_ID)) return;
   const remote = isAddress(appSessionId) && machineOf(appSessionId) !== ipc.localMachine;
+  if (remote && showInMain(appSessionId, questionId, session === undefined ? null : addressOf(machineOf(appSessionId), session))) return; // H8: its chat's place draws it
   if (remote && !servesSheet(appSessionId) && !drawsStored(appSessionId)) return; // H8: a sheet the store draws needs no link
   const key = session === undefined ? undefined : remote ? addressOf(machineOf(appSessionId), session) : session;
   panelHost.addTool<SheetToolParams>(SHEET_TOOL_ID, { appSessionId, params: { ...(questionId !== null && { at: questionId }), ...(key !== undefined && { session: key }) }, activate: true });

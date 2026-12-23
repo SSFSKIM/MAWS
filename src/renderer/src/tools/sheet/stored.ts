@@ -101,6 +101,14 @@ export function copiedOf(key: string | null): Copied | null {
   });
 }
 
+/** Whether a press of the record's is still under way: on its way to its Mac, of unknown arrival, or (`queued`) in the
+ * record with no verdict for one of its lines yet. */
+export const underWay = (key: string, queued: boolean): boolean =>
+  (pressesNow(key)?.presses ?? []).some(({ standing, lines }) => {
+    if (standing.state === 'waiting' || standing.state === 'handed' || standing.state === 'unknown') return true;
+    return queued && standing.state === 'answered' && 'receipt' in standing && standing.receipt.sheet === 'appended' && lines?.some((line) => !Object.hasOwn(standing.verdicts, line.key)) === true;
+  });
+
 export const useCopied = (key: string | null): Copied | null => useSyncExternalStore(otherMacs.subscribe, () => copiedOf(key));
 
 /** The store's records on a row, as main last named them, by sheet key. */

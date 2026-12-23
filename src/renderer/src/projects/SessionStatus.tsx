@@ -9,7 +9,7 @@ import { previewLine } from '@shared/owner/preview';
 import { workingBranch } from '@shared/sessions/working-folder';
 import { phaseWords, useMachineMark } from '../app/machine-mark';
 import { useSlot } from '../app/slots';
-import { BoardLine } from '../attention/BoardLine';
+import { TaskLine } from '../attention/other-board';
 import { ipc } from '../ipc/client';
 import { requestFor } from '../overview/SessionCard';
 import { useSessionControls } from '../session/controls/controls-for';
@@ -121,7 +121,7 @@ function Waits({ listing, title }: { listing: Listing; title: string }) {
   const said = waits && !answerable && !changed && line !== null ? <p className={`m-0 text-prose [overflow-wrap:anywhere] ${placed.why === 'error' ? 'text-danger' : 'text-fg'}`}>{line}</p> : null;
   return (
     <>
-      {pending.filter((item) => isBoardItem(item.id)).map((task) => <BoardLine key={task.id} item={task} local={ipc.localMachine} actions={actions} />)}
+      {pending.filter((item) => isBoardItem(item.id)).map((task) => <TaskLine key={task.id} item={task} actions={actions} />)}
       {changed && (
         <div role="status" className="flex items-center gap-2 rounded-sm bg-bg-hover px-3 py-2 text-ui text-fg">
           <span className="flex-1">{STATUS.another}</span>

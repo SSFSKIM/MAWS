@@ -15,7 +15,7 @@ import type { AttentionItem } from '@shared/graph/attention';
 import type { AppSessionId } from '@shared/graph/ids';
 import { isSheetItem } from '@shared/attention/sheet-item';
 import { isBoardItem } from '@shared/attention/board-item'; // the Task Board's B3 M3
-import { BoardLine } from '../attention/BoardLine'; // the Task Board's B3 M3
+import { TaskLine } from '../attention/other-board'; // the Task Board's B3 M3
 import { useRegisteredActions } from '../transcript/view/registry'; // the Task Board's B3 M3
 import { MachineChip } from '../app/MachineChip';
 import { ipc } from '../ipc/client';
@@ -84,7 +84,7 @@ function TaskCard({ item }: { item: AttentionItem }) {
         <span className="truncate font-medium text-fg">{title}</span>
         <MachineChip address={item.appSessionId} />
       </div>
-      <BoardLine item={item} local={ipc.localMachine} actions={actions} />
+      <TaskLine item={item} actions={actions} />
     </div>
   );
 }

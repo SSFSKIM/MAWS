@@ -8,3 +8,12 @@ export const HOLDER_NOTICE = {
 
 // A restored tab whose session is not read yet.
 export const LOADING_SESSION = 'Loading session…';
+
+// What waits in a session whose Mac is offline (the hosted store's H8), beside the sheet's own words and the phase's.
+export const OFFLINE = {
+  session: (mac: string) => `A session on ${mac}`, // one nothing lists, whose only name is its question
+  request: (mac: string) => `It can be answered once ${mac} is back.`,
+  other: (mac: string) => `It can go on once ${mac} is back.`, // an error, an interrupted turn
+  task: (mac: string) => `It can be opened once ${mac} is back.`,
+  unseen: (mac: string) => `It waits for you. What it asks shows once ${mac} is back.`,
+} as const;
