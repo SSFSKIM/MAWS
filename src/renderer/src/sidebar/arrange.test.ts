@@ -13,7 +13,7 @@ const id = (name: string) => name as AppSessionId;
 const listing = (name: string, place: Placed['place'] | 'quiet', over: Partial<Omit<Listing, 'placed'>> & Partial<Placed> = {}): Listing => {
   const { why = place === 'attention' ? 'addressed' : null, since = null, wakesAt = null, ...rest } = over;
   return {
-    id: id(name), running: false, activeAt: 0, group: 'orchard' as GroupKey, inAttention: true, inProject: true, mine: true,
+    id: id(name), running: false, activeAt: 0, askedAt: 0, group: 'orchard' as GroupKey, inAttention: true, inProject: true, mine: true,
     placed: { place: place === 'quiet' ? 'snoozed' : place, quiet: place === 'quiet', why, since, wakesAt, changesAt: null }, ...rest,
   };
 };
@@ -59,6 +59,13 @@ describe('the Attention view’s lists', () => {
     ], { ...plain, records: known, leading: new Set([id('new')]), open: all });
     expect(drawn(lists.working.groups[0].rows)).toEqual(['pinned', 'new', 'runs']);
     expect(drawn(lists.attention.groups[0].rows)).toEqual(['waits', 'pinned-wait']);
+  });
+
+  it('orders the work by what the person last asked for, so that no project moves as its sessions work, stop and start', () => {
+    const at = (runs: boolean, activeAt: number) => attentionLists([
+      listing('first', 'working', { running: runs, activeAt, askedAt: 9 }), listing('second', 'working', { running: true, activeAt: 15, askedAt: 5, group: 'relay' as GroupKey }),
+    ], { ...plain, open: all }).working.groups.map(({ key }) => key);
+    expect([at(true, 10), at(true, 20), at(false, 10)]).toEqual([['orchard', 'relay'], ['orchard', 'relay'], ['orchard', 'relay']]);
   });
 });
 
@@ -107,7 +114,12 @@ describe('the open project', () => {
   });
 
   it('sorts by recency inside each place, never a working session above a waiting one', () => {
-    expect(drawn(projectLists(rows, { ...arranging, sort: 'recency' }).top)).toEqual(['waits', 'idle', 'runs']);
+    expect(drawn(projectLists(rows, { ...arranging, sort: 'recency' }).top)).toEqual(['waits', 'runs', 'idle']);
+  });
+
+  it('keeps the order of what runs while it is active, whatever the sort', () => {
+    const busy = (first: number, second: number) => [listing('asked-now', 'working', { running: true, askedAt: 9, activeAt: first }), listing('asked-before', 'working', { running: true, askedAt: 5, activeAt: second })];
+    for (const sort of ['priority', 'recency'] as const) for (const given of [busy(10, 20), busy(20, 10)]) expect(drawn(projectLists(given, { ...arranging, sort }).top)).toEqual(['asked-now', 'asked-before']);
   });
 
   it('cuts the work and never the waits', () => {
