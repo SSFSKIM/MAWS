@@ -34,7 +34,7 @@ const GUTTER: Record<GutterName, ReactNode> = {
 };
 /** What kind of act a line is, in the 16 px left of its text; a line of the plain work has none. */
 export function GutterMark({ name }: { name: GutterName }) {
-  return <span className="transcript-gutter" aria-hidden="true" data-gutter={name} data-find-skip=""><Mark className="size-3.5">{GUTTER[name]}</Mark></span>;
+  return <span className="transcript-gutter" aria-hidden="true" data-gutter={name} data-find-skip=""><Mark className="size-3">{GUTTER[name]}</Mark></span>;
 }
 
 const HOLD_MS = 2000;

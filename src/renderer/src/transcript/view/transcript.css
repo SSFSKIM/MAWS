@@ -651,8 +651,9 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-fact { flex: none; color: var(--fg-faint); font-size: var(--text-ui-sm); font-variant-numeric: tabular-nums; }
 .transcript-fact[data-tone="good"] { color: var(--success); }
 .transcript-fact[data-tone="bad"] { color: var(--danger); }
-/* A line's mark hangs in the glyph slot left of its text, as a status mark does (board ticket 852) */
-.transcript-gutter { display: inline-flex; flex: none; width: 14px; margin: 0 1px 0 -21px; color: var(--fg-muted); }
+/* A line's mark hangs in the glyph slot left of its text, as a status mark does (board ticket 852): in the 16 px that are
+   the column's whole padding where it is narrow */
+.transcript-gutter { display: inline-flex; flex: none; width: 12px; margin: 0 -2px 0 -16px; color: var(--fg-muted); }
 .transcript-cell-line:has(> .transcript-gutter)::before, .transcript-run-line:has(> .transcript-gutter)::before { content: none; }
 /* In an opened run the facts stand in one column at the line's end */
 .transcript-tool-block .transcript-cell-label { flex: 0 1 auto; }
@@ -796,7 +797,7 @@ button.transcript-chip:focus-visible { outline: 2px solid var(--focus); outline-
 .transcript-subagent { padding: 1px 0 6px; color: var(--fg-muted); font-size: var(--text-ui); }
 .transcript-subagent-one { display: flex; align-items: center; min-width: 0; }
 .transcript-subagent-one > .transcript-list-line { flex: 1; min-width: 0; margin: 0 -8px; }
-.transcript-subagent-one > .transcript-gutter { z-index: 1; }
+.transcript-subagent-one > .transcript-gutter { z-index: 1; margin-right: 4px; } /* this line has no gap to give back */
 .transcript-agent-mark { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 12px; color: var(--fg-muted); font-size: var(--text-ui-sm); }
 .transcript-agent-mark[data-status="finished"] { color: var(--success); }
 .transcript-agent-mark[data-status="finished_with_errors"] { color: var(--danger); }
@@ -1013,7 +1014,7 @@ button.transcript-line-words:focus-visible { outline-width: 2px; outline-style: 
 .transcript-consent .transcript-not-sent { flex: none; font-size: var(--text-ui-sm); }
 /* UX wave U3 end */
 .transcript-peer { padding: 1px 0 7px; }
-.transcript-peer-line-of { display: flex; align-items: center; gap: 7px; min-width: 0; line-height: 24px; color: var(--fg-muted); font-size: var(--text-ui); }
+.transcript-peer-line-of { display: flex; align-items: center; gap: 6px; min-width: 0; line-height: 24px; color: var(--fg-muted); font-size: var(--text-ui); }
 .transcript-peer > .transcript-lifecycle { flex-wrap: wrap; padding-bottom: 4px; } /* the desk's agent runs (desk-web StreamView) */
 .transcript-peer-text { min-width: 0; } /* the desk's agent runs */
 .transcript-peer-who { min-width: 0; color: var(--fg); overflow-wrap: anywhere; }

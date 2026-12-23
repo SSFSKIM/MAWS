@@ -76,14 +76,14 @@ function MachineLine({ machine, project }: { machine: ListedMachine; project: st
   const counts = known !== null && known.open !== null ? LISTING.sessions(known.working ?? 0, known.open) : null;
   // asked as it stands when the line is drawn; it draws again when what is known of the machine changes
   const start = online === true ? (actions.known?.newSessionOn(machine.name, from) ?? null) : null;
-  const says = online === true ? counts : online === false ? (known?.since != null ? LISTING.offlineSince(whenWords(known.since)) : machine.since === null ? LISTING.offline : LISTING.offlineSince(machine.since)) : null;
+  const says = online === true ? counts : online === false ? (known?.since != null ? LISTING.offlineSince(whenWords(known.since)) : machine.since === null ? LISTING.offline : LISTING.offlineSince(/^\d{4}-\d\d-\d\dT/.test(machine.since) ? whenWords(machine.since) : machine.since)) : null;
   return (
     <li data-name={machine.name}>
       <ListLine
         mark={<StateDot state={online === true ? 'on' : online === false ? 'off' : 'unknown'} />}
         name={known?.here === true ? LISTING.here : machine.name}
         says={joined(says, machine.retired ? LISTING.retired : null)}
-        fact={machine.hasProject === true ? LISTING.hasProject(project) : machine.canStart === false ? machine.why : null}
+        fact={machine.hasProject === true ? LISTING.hasProject(project) : machine.canStart === false && online !== false ? machine.why : null}
         acts={start === null ? null : <ListAct label={LISTING.newSessionOn(machine.name)} onClick={start}>{LISTING.newSession}</ListAct>}
       />
     </li>
