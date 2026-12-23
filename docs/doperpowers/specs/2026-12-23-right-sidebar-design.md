@@ -10,10 +10,11 @@ The owner directs many sessions and reads outcomes, not code. Beside a conversat
 
 1. **The cards never disappear because a tab opened.** With room (a chat of at least 540 px beside tab and cards) they stand beside it. Without room, one line over the tab gives the state, the activity and time, and counts of what waits, runs and failed; pressing it opens the same cards over the tab, Escape or a press outside closes them. A person who closed the sidebar still sees nothing.
 2. **The order is outcome first:** Now; what waits on the person (requests, blocked calls, tasks); Agents; Made; Pull requests; Background; then the quiet lines Environment and Context. A usage limit and a connector appear only when one is near or broken. A card with nothing in it is not drawn.
+   **Answering from a card** (2026-12-23, the owner's picture; charter §5.1 and its Decision Log of that date). A waiting permission has Allow and Deny on the card, and a task Open and Done. Allow is the chat form's "Allow once" and Deny its plain Deny: nothing lasting is given from a card. They are there only while the card shows the whole of what is asked, uncut, in at most some eight lines: a shell command, or a tool that only reads. They answer only the pointer's own press on a block that has stood where it is, whole and uncovered, for a moment, so a request that came or moved under the pointer is never answered; a key on either goes to the request, and neither is a default. Anything longer, of another kind, or with an argument the card does not say has Review, which goes to it. Done does what the Tasks page's Done does, by the same path; a task with a note begun has only Open.
 3. **Now** says the activity and how long the turn has run; the current step when the session keeps steps; the last message written to the person, else the last line, and when. When stopped: that it finished, was stopped or failed, when and how long it took, and every failure still standing by the tool rows' rule, each press going to its row.
 4. **Made** lists artifacts, documents, pictures and files handed to the person, newest first, after the turn and the session end. Source files are not results; the card does not claim to list every changed file.
 5. **Pull requests** lists every one the session opened, each with the one thing in its way. Merged and closed ones fold into a count. Pressing opens its tab; acting on it keeps today's questions.
-6. **Agents** keep a card of their own (the owner, 2026-12-23: a tree apart from other background work, opened and closed often). It is the whole tree: each agent's mark, name, one line of what it does or found, and time; an arrow opens the agents under it, pressing the agent opens its own transcript. Folded, its heading still says how many run, wait and failed. Whether it is folded, and which branches are open, is kept for the session. It stays, folded, after the last agent ends, until the session's next turn that starts none.
+6. **Agents** keep a card of their own (the owner, 2026-12-23: a tree apart from other background work, opened and closed often). It is the whole tree: each agent's mark, name, one line of what it does or found, and time; an arrow opens the agents under it, pressing the agent opens its own transcript. Folded, its heading still says how many run, wait and failed. Whether it is folded, and which branches are open, is kept for the session, across restarts. A branch is closed until the person opens it, with the number running under it; a control on the heading, or its ⌥-click, opens or closes all of them. It stays, folded, after the last agent ends, until the session's next turn that starts none.
 7. **Background** is one list of the rest: commands, sessions it started, scheduled prompts, in the order they started, so nothing moves under the pointer. A command's row opens its last output in place, live while visible; Stop is on the row, behind the existing question where there is one. Finished ones fold into a count; a failure stays named until seen.
 8. **Five states, one component, every card and tab:** reading; nothing yet; could not read, with the reason and Try again; the other machine is away, with when it was last seen and what will come back; not offered there, with why and what to do. Never a blank, a dash, or a wait without an end. A remembered count holds the place while reading, so cards do not jump.
 9. **Nothing here costs an idle session anything.** What is not on screen reads nothing; a hidden sidebar holds no watch.
@@ -55,7 +56,23 @@ What was settled in building it (2026-12-23):
 ## Progress
 
 - 2026-12-23: approved. Built on `ux-right-panel` (the cards, the line, the five states) and `ux-pr-changes` (What changes).
+- 2026-12-23: the cards, the line and the five states are built, reviewed once, and looked at beside the picture in both themes.
+- 2026-12-23: `ux-tool-rows` merged. What still fails is named in Now from the turn's own last line in the conversation, so the card and the line cannot disagree.
 
 ## Outcomes & Retrospective
 
-To be written when it is built.
+What a person sees that the picture does not show, and why:
+
+- **Titles.** The block of what waits is called "Waiting for you", the words the app had for it, and holds the tasks that block the work too. The session's other tasks stand in "Tasks for you" under it, three at most.
+- **While it waits for the person, Now's time is the wait's**, since the oldest request, and not the turn's: beside "Waiting for you" the turn's would read as the wait. A blocking task or a question on the sheet does not make a working turn read as waiting; the box under Now says those.
+- **Allow and Deny stand only where the card shows the whole request.** Everything else has "Review", which goes to the chat (Binding 2; the charter's Decision Log). Only a pointer's press on a block that stood still counts, so a card that moves under the hand answers nothing.
+- **No Stop on a scheduled prompt or a session it started.** Stop is on commands alone; a prompt's row goes to the call that made it and a session's row to that session.
+- **Two halves of a split are two chats.** The cards beside a tab need 540 px for each, so with a split they become the line sooner.
+- **Sources** in Context are the latest ones, from the loaded part of the conversation, and the heading says so.
+- **A usage limit is said only of an account the session is known to spend.** For a session nobody verified, and for one that another machine's relay serves, nothing is said.
+
+Provisional, as built: a published artifact does not open its tab by itself.
+
+What each card holds while it is on screen: the session's one transcript attachment, shared with the chat; the watch of its agents and tasks; its bridge; the listing of the sessions it started; its library list; its pull requests' states; the task board; git on its checkout; and an open command's output, read again every two seconds while it runs. Off screen, none.
+
+What building it taught: the render budget found more than the reading did. Cards that redrew at every frame, a hold given back twice, and lists drawn again though they said the same were all invisible in the code and plain in the count. The scene of a session on another machine whose bridge has not joined was wrong more than once; "not heard yet" has to be its own answer, never "not running".

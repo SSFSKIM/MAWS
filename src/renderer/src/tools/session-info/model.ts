@@ -90,7 +90,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 export function budgetRows(budget: BudgetState | null, digest: SessionDigest | null): InfoRow[] {
   const sessions = budget === null ? 0 : budget.blocked.length + budget.settling + budget.candidates;
   const line = (b: BudgetState) => (b.enabled ? BUDGET.budgetLine(b.totalKiB, b.limitKiB, sessions) : BUDGET.budgetOffLine(b.totalKiB, sessions));
-  const rows: InfoRow[] = [{ label: BUDGET.budgetLabel, value: budget === null ? NONE : line(budget) }];
+  const rows: InfoRow[] = [{ label: BUDGET.budgetLabel, value: budget === null ? NONE : line(budget), ...(budget !== null && { note: INFO.budgetScope }) }];
   if (digest?.released) rows.push({ label: BUDGET.releasedLabel, value: BUDGET.releasedLine(digest.released) });
   return rows;
 }
@@ -134,8 +134,11 @@ function observedRow<T>(label: string, observed: NonNullable<SessionInfoInput['o
   return { label, value: NONE };
 }
 // A session MAWS never ran, at rest: what is known of it is its transcript's. The rows of a process, a gateway, rules and
-// tools name what no terminal reports, so they are left out rather than drawn as dashes.
+// tools name what no terminal reports, so they are left out. What a transcript can say and this one does not stays, and
+// is named with why (`unknown.ts`).
 const neverRunHere = ({ status, observed }: SessionInfoInput): boolean => status === null && !!observed?.facts && observed.facts.launches.length === 0;
+const TOLD_BY_TRANSCRIPT: readonly string[] = [INFO.main, INFO.effort, INFO.outputStyle, INFO.mode];
+const told = (section: InfoSection): InfoSection => ({ ...section, rows: section.rows.filter((row) => row.value !== NONE || TOLD_BY_TRANSCRIPT.includes(row.label)) });
 const known = (section: InfoSection): InfoSection => ({ ...section, rows: section.rows.filter((row) => row.value !== NONE) });
 
 // The row of what a driven session's bridge has not said yet, from its transcript; null where that says nothing. An
@@ -385,5 +388,5 @@ export function sessionInfoSections(input: SessionInfoInput): InfoSection[] {
     return [engineSection(input), ...(unavailable ? [unavailable] : []), model!, known(gatewaySection(input)), ...rest];
   }
   const sections = [engineSection(input), modelSection(input), gatewaySection(input), permissionsSection(input), usageSection(input), hooksSection(input)];
-  return neverRunHere(input) ? sections.map(known).filter((section) => section.rows.length > 0) : sections;
+  return neverRunHere(input) ? sections.map(told).filter((section) => section.rows.length > 0) : sections;
 }

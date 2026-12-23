@@ -11,6 +11,7 @@ import type { RemoteViewState } from '@shared/ipc/schema/browser';
 import { addressOf } from '@shared/machine/address';
 import { at, OTHER_MACHINE } from '../../../../../../test/support/machine';
 import { useMachines } from '../../../stores/machines';
+import { useSessions } from '../../../stores/sessions';
 import { browserTab, T1, T2, T3 } from '../../../test-support/browser';
 import { installFakeMain, ok } from '../../../test-support/code';
 import { BROWSER_COPY } from '../copy';
@@ -95,6 +96,19 @@ describe('the agent’s tabs on another machine’s session', () => {
     expect(document.querySelector('[data-browser-remote-url]')!.textContent).toBe('http://127.0.0.1:5173/dev server'); // the chip's description names it too
     expect(screen.queryByRole('textbox', { name: BROWSER_COPY.address }), 'no address field, find or comments on a screencast tab').toBeNull();
     expect(document.querySelector('[data-browser-agent-unavailable]'), 'the view’s states, not the capability’s notice').toBeNull();
+  });
+
+  it('asks for no agent browser of a session a terminal runs there, and claims nothing of one', async () => {
+    useSessions.setState({ listed: new Map([[R, { lane: 'A' } as never]]) });
+    try {
+      await shown();
+      expect(main.callsOf('browser.remote.open')).toEqual([]);
+      expect(screen.queryByRole('group', { name: C.group('studio') })).toBeNull();
+      expect(screen.queryByRole('button', { name: C.reconnect })).toBeNull();
+      expect(document.querySelector('[data-browser-pane]'), 'the person’s own tabs still work').not.toBeNull();
+    } finally {
+      act(() => useSessions.setState({ listed: new Map() }));
+    }
   });
 
   it('keeps the person’s own tab when one is shown, and shows the agent’s tab picked from the group; a chip of the person’s goes back', async () => {
@@ -391,6 +405,7 @@ describe('the view’s words', () => {
     expect(remoteStatus({ kind: 'ended', end: 'class' }, unavailable('main’s words'), 'B')).toBe(C.ended.class);
     expect(remoteStatus({ kind: 'ended', end: 'closed' }, unavailable('main’s words'), 'B')).toBe(C.ended.closed('B'));
     expect(remoteStatus({ kind: 'ended', end: 'no-link' }, unavailable('main’s words'), 'B')).toBe(C.ended.noLink('B'));
-    expect(remoteStatus({ kind: 'ended', end: 'failed' }, unavailable('main’s words'), 'B')).toBe(C.ended.failed('B'));
+    expect(remoteStatus({ kind: 'ended', end: 'failed' }, unavailable('main’s words'), 'B', true), 'shown before').toBe(C.ended.failed('B'));
+    expect(remoteStatus({ kind: 'ended', end: 'failed' }, unavailable('main’s words'), 'B', false), 'never shown: it did not stop').toBe(C.ended.notShown('B'));
   });
 });

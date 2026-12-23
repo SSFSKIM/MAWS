@@ -173,7 +173,9 @@ describe('the card column’s card, Waiting for you', () => {
     expect(lines[1].querySelector('[aria-hidden]')!.textContent).toBe('◐');
     expect(lines[1].querySelector('[aria-hidden]')!.className).toContain('text-warning');
     expect(lines[1].textContent).toContain('Bash: make check');
-    expect(lines[1].textContent).toContain('waiting ');
+    expect(lines[1].textContent, 'the heading says that it waits: the age alone').not.toContain('waiting');
+    expect(lines[1].lastElementChild!.textContent).toMatch(/^(now|\d+[mhdwy]|\d+mo)$/);
+    expect(lines[1].querySelector('[data-waiting-title]')!.className).toContain('line-clamp-2');
     expect(lines[1].textContent).not.toContain('from ');
     expect(lines[2].textContent).toContain('from A subagent');
     expect(lines.map((line) => line.title)).toEqual(['Which colour?', 'Bash: make check', 'Bash: make lint']);
@@ -243,11 +245,9 @@ describe('a sheet question in Waiting for you', () => {
     expect(lines[0]!.textContent).toContain('Sentence of q4?');
     expect(lines[0]!.textContent).not.toContain('from ');
     expect(lines[1]!.textContent).toContain('from reviewer');
-    expect(lines[1]!.textContent).toContain('waiting ');
-    // "from <agent>" is whole or not at all: never cut, and always in the line's name and its tip (board ticket 815: a tip
-    // keyboard focus opens, where the line wrapped the asker out of sight; no system title)
-    const from = lines[1]!.querySelector<HTMLElement>('[data-waiting-from]')!;
-    expect([from.textContent, from.className.includes('truncate'), from.className.includes('whitespace-nowrap')]).toEqual(['from reviewer', false, true]);
+    // the asker has a line of its own under the question, and is in the line's name and its tip (board ticket 815: a tip
+    // keyboard focus opens; no system title)
+    expect(lines[1]!.querySelector('[data-waiting-from]')!.textContent).toBe('from reviewer');
     expect(lines[1]!.hasAttribute('title')).toBe(false);
     expect(within(card()!).getByRole('button', { name: /Sentence of q7\? from reviewer/ })).toBe(lines[1]);
     act(() => lines[1]!.focus());
@@ -348,7 +348,7 @@ describe('a task in Waiting for you', () => {
     expect(all.map((line) => line.dataset.waitingCardLine)).toEqual([prompt.id, taskItem('t7', 0).id]); // oldest first: the scene's prompt is older
     const mark = all[1]!.querySelector('[aria-hidden]')!;
     expect([mark.textContent, mark.className.includes('text-warning')]).toEqual(['□', true]);
-    expect(all[1]!.textContent).toMatch(/^□Title of t7waiting /);
+    expect(all[1]!.textContent).toMatch(/^□Title of t7 (now|\d)/);
   });
 
   // The branch review of B3a: the count holds the session's tasks with its requests, so it is named by both
@@ -409,7 +409,8 @@ describe('a task in Waiting for you', () => {
     render(<WaitingCard appSessionId={APP} />);
     const line = cardLine(theirs.id);
     expect(line.tagName).not.toBe('BUTTON');
-    expect(line.textContent).toMatch(/^□Title of t7waiting /);
+    expect(line.textContent).toMatch(/^□Title of t7 (now|\d)/);
+    expect(within(card()!).queryAllByRole('button'), 'no Done through this machine’s door').toEqual([]);
     fireEvent.click(line);
     expect(boards).toEqual([]);
   });
@@ -423,7 +424,7 @@ describe('a task in Waiting for you', () => {
     render(<WaitingCard appSessionId={APP} />);
     const line = cardLine(ours.id);
     expect(line.tagName).not.toBe('BUTTON');
-    expect(line.textContent).toMatch(/^□Title of t7waiting /);
+    expect(line.textContent).toMatch(/^□Title of t7 (now|\d)/);
   });
 });
 

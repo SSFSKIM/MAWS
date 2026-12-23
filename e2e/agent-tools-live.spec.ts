@@ -971,7 +971,7 @@ test('live: the agent tools over a real session (acceptance item 4, steps i to x
         const bg = await probe(p2, (p) => p.background());
         note('x', { headings: lists.headings, notes: lists.notes, disk: lists.disk.map((r) => ({ agentId: r.agentId, title: r.title, line: r.line, depth: r.depth })), drillIn: drill, background: bg });
         expect(lists.disk.map((r) => r.line)).toEqual(lists.disk.map(() => '')); // the word cut (T167): no second line
-        expect(bg.notes).toContain('Shells and monitors are known only while the session runs here');
+        expect(bg.notes).toContain('Commands and monitors are known only while this session runs');
         if (STEPS.has('v')) expect(bg.notes).toContain('Nothing running');
         expect(bg.tasks.label).toBeNull();
       });

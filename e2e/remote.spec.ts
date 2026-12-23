@@ -99,7 +99,7 @@ import type { PlaneRow } from './support/fake-sminos'; // 2026-11-06
 import { answered, BUTTON, FIELD, startPages } from './support/headless-browser'; // P5 O17 M10
 import { connectorControl, writeCuaEngine, type ConnectorControl } from '../test/support/cua-engine'; // P5 O17 M10
 import { unfoldInfoGroup } from './support/session-info';
-import { activeMainTab, backToTabs, hideSurface, mainTabById, mainTabs, moveSideTab, openSurface, sessionCard, showSessionCards, sideColumn, sideGroup, sideTab, surface } from './support/shell';
+import { activeMainTab, backToTabs, cardHeading, hideSurface, mainTabById, mainTabs, moveSideTab, openSurface, sessionCard, showSessionCards, sideColumn, sideGroup, sideTab, surface, unfoldSessionCard } from './support/shell';
 import { backgroundAgentRecords, backgroundBashRecords, turnEndRecords, userRecord } from './support/lane-a'; // UX wave U8b M9
 import { seedTranscript, SIDE_QUESTION, SideJournal, slugOf, transcript } from './support/side-replay';
 import { listHeading, newChatIn, openFolds, openProject, projectLine, projectRow, showProjectList, showView, sidebarOf, waitingRow } from './support/sidebar';
@@ -276,6 +276,8 @@ function keepMainLines(launch: MawsLaunch): void {
 const mainSaid = (page: Page) => (mainLines.get(page) ?? []).slice(-60).join('\n');
 
 const main = (page: Page) => page.locator('[data-region="main"]');
+// Words of the conversation itself: the session's cards, beside it, say the last of them too
+const chatText = (page: Page, text: string) => main(page).locator('[data-transcript-scroller]').getByText(text);
 // A transcript artifact row's heading, which is the press that opens it, "Open" its description (the word cut, T103).
 const artifactOpener = (row: Locator, title: string) => row.getByRole('button', { name: new RegExp(`^(Artifact|Updated artifact) ${title}( · v\\d+)?$`) });
 const composerOf = (page: Page) => main(page).getByRole('textbox', { name: 'Message' });
@@ -705,7 +707,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       expect(await tabIds(), 'and keeps every tab it found, Diagnostics among them').toEqual(expect.arrayContaining(before));
       await expect(activeMainTab(page), 'the new tab is in front').toHaveAttribute('data-tab-id', `session:${address}`);
       await expect(main(page).locator(`[data-guest-header="${address}"]`), 'a guest: its header names it').toBeVisible();
-      await expect(main(page).getByText(FIRST_REPLY).first(), `B's history in the new tab\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, FIRST_REPLY).first(), `B's history in the new tab\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
 
       const opened = await tabIds();
       await row.click({ button: 'right' });
@@ -729,7 +731,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await expect(main(page).locator('[data-guest-header]')).toHaveCount(0);
     });
     await row.click();
-    await expect(main(page).getByText(FIRST_REPLY).first(), `B's history in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
+    await expect(chatText(page, FIRST_REPLY).first(), `B's history in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
 
     // A sends: B's engine is written A's words, and its reply reaches A as it streams, deltas first.
     await composerOf(page).click();
@@ -737,7 +739,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await page.keyboard.press('Enter');
     await expect.poll(async () => JSON.stringify(await writtenOnB()), { timeout: 60_000, message: `B's transcript records A's send\n${mainSaid(page)}` }).toContain(SECOND);
     // While B's engine holds before the whole message, A's pane draws the streamed prefix, and only that.
-    await expect(main(page).getByText(SECOND_PARTIAL).first(), `the streamed text in A's pane before the whole reply\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
+    await expect(chatText(page, SECOND_PARTIAL).first(), `the streamed text in A's pane before the whole reply\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
     await expect(main(page).getByText(SECOND_REPLY)).toHaveCount(0);
     // P5 O7 M10 (a busy remote session's state): mid-turn, its tab open here, A holds its record with no digest, and the
     // row reads B's listing. sminos's observer restates the session busy at its turn's start; the scene plays that.
@@ -745,7 +747,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await scene.sminos.list({ ...listing, state: 'busy' });
     await expect(row.getByRole('img', { name: 'Running', exact: true }), `B's row says that it runs mid-turn, from its listing\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
     await b.request('session.getContextUsage', { appSessionId: app, detail: 'summary' }); // lets B's engine go on
-    await expect(main(page).getByText(SECOND_REPLY).first(), 'the whole reply in A’s pane').toBeVisible({ timeout: 60_000 });
+    await expect(chatText(page, SECOND_REPLY).first(), 'the whole reply in A’s pane').toBeVisible({ timeout: 60_000 });
     const onA = await batchedEvents(page, b.ref, app);
     const deltas = onA.filter((e): e is Extract<SessionEvent, { kind: 'assistant.block.delta' }> => e.kind === 'assistant.block.delta');
     const onB = (await b.request<{ events: SessionEvent[] }>('session.events', { appSessionId: app, afterSeq: null, limit: null })).events;
@@ -765,7 +767,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await expect(card).toContainText(`echo ${APPROVED}`);
     await card.getByRole('button', { name: 'Allow once', exact: true }).click();
     await expect(card).toBeHidden({ timeout: 30_000 });
-    await expect(main(page).getByText(THIRD_REPLY).first(), `the turn goes on on B\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 60_000 });
+    await expect(chatText(page, THIRD_REPLY).first(), `the turn goes on on B\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 60_000 });
     await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
 
     // A pasted image goes with the message, inline, and B's engine is written it.
@@ -778,7 +780,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await expect
       .poll(async () => (await writtenOnB()).filter((c): c is Block[] => Array.isArray(c)).map((blocks) => blocks.map((x) => [x.type, x.source?.media_type ?? null])), { timeout: 60_000, message: 'B’s transcript records the image' })
       .toContainEqual([['image', 'image/png'], ['text', null]]);
-    await expect(main(page).getByText(IMAGE_REPLY).first()).toBeVisible({ timeout: 60_000 });
+    await expect(chatText(page, IMAGE_REPLY).first()).toBeVisible({ timeout: 60_000 });
     await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
 
     await test.step('M4: a dropped text file goes up to B’s desk-uploads, and the message names its path there', async () => {
@@ -796,7 +798,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       expect(JSON.stringify(await writtenOnB()), 'the text went with it').toContain(UPLOAD_TEXT);
       expect(uploadedFiles(checkout, app), 'one file under B’s desk-uploads for the session').toHaveLength(1);
       expect(readFileSync(join(checkout, mention!), 'utf8'), 'the named path holds the dropped bytes').toBe(DROPPED.content);
-      await expect(main(page).getByText(UPLOAD_REPLY).first()).toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, UPLOAD_REPLY).first()).toBeVisible({ timeout: 60_000 });
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
     });
 
@@ -989,7 +991,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
         })
         .toContainEqual([shell!.label, 'terminal']);
       await page.reload();
-      await expect(main(page).getByText(UPLOAD_REPLY).first(), `B's session in A's pane after the reload\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, UPLOAD_REPLY).first(), `B's session in A's pane after the reload\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
       await openSurface(page, 'Terminal');
       terminal = await shownTerminal(page);
       const reattached = terminal;
@@ -1000,7 +1002,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
           throw new Error(`${error instanceof Error ? error.message : String(error)}\n${await terminalSaid(page, reattached)}\n${mainSaid(page)}\nB's log:\n${bPtyLines()}`);
         });
       const bars = surface(page, 'terminal');
-      await expect(bars.getByRole('status', { name: 'terminal pending' }), 'the tab adopted its shell').toHaveCount(0, { timeout: 30_000 });
+      await expect(bars.locator('[data-terminal-pending]'), 'the tab adopted its shell').toHaveCount(0, { timeout: 30_000 });
       await expect(bars.getByRole('status', { name: 'previous shell' }), 'no lost-shell line: the shell is the same').toHaveCount(0);
       expect((await shellsOnB()).map((p) => p.ptyId), 'still the one shell on B').toEqual([shell!.ptyId]);
     });
@@ -1132,7 +1134,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
     await expect(rowAgain).toBeVisible({ timeout: 30_000 });
     await hoverMachineLine(again, rowAgain, B_NAME); // W70: the name alone; the direct carrier is machines.list's, read above
     await rowAgain.click();
-    await expect(main(again).getByText(IMAGE_REPLY).first(), `B's history over the direct carrier\n${mainSaid(again)}`).toBeVisible({ timeout: 60_000 });
+    await expect(chatText(again, IMAGE_REPLY).first(), `B's history over the direct carrier\n${mainSaid(again)}`).toBeVisible({ timeout: 60_000 });
 
     await test.step('M5a: B’s session’s artifacts list and read in A, a rename shows in B’s library, a PDF export of B’s saves on A, an HTML file and a PDF of B’s checkout are drawn from a copy and the page opens as a copy, one past the copy’s bound shows its row, nothing is created, and the Browser tool reads B’s reason', async () => {
       const sessionTab = mainTabById(again, `session:${address}`);
@@ -1143,7 +1145,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await composerOf(again).click();
       await again.keyboard.type(MAKE_ASK);
       await again.keyboard.press('Enter');
-      await quoting(expect(main(again).getByText(MADE_REPLY).first(), 'B’s reply once its artifacts are made').toBeVisible({ timeout: 60_000 }), () => `${mainSaid(again)}\nB's log:\n${bLines(/artifact|tool|maws|replay/i)}`);
+      await quoting(expect(chatText(again, MADE_REPLY).first(), 'B’s reply once its artifacts are made').toBeVisible({ timeout: 60_000 }), () => `${mainSaid(again)}\nB's log:\n${bLines(/artifact|tool|maws|replay/i)}`);
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
       type Linked = { artifacts: { id: string; title: string; kind: string }[] };
       const linked = (await b.request<Linked>('artifacts.list', { filter: { appSessionId: app } })).artifacts;
@@ -1321,7 +1323,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await composerOf(again).click();
       await again.keyboard.type(PLAN_ASK);
       await again.keyboard.press('Enter');
-      await quoting(expect(main(again).getByText(PLAN_MADE).first(), 'B’s reply once the plan is made').toBeVisible({ timeout: 60_000 }), () => `${mainSaid(again)}\nB's log:\n${bLines(/artifact|tool|maws|replay/i)}`);
+      await quoting(expect(chatText(again, PLAN_MADE).first(), 'B’s reply once the plan is made').toBeVisible({ timeout: 60_000 }), () => `${mainSaid(again)}\nB's log:\n${bLines(/artifact|tool|maws|replay/i)}`);
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
       type Linked = { artifacts: { id: string; title: string; kind: string }[] };
       const linked = (await b.request<Linked>('artifacts.list', { filter: { appSessionId: app } })).artifacts;
@@ -1636,7 +1638,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       expect(bareOf(first), 'the tab moved to the session B started').toBe(spawnedApp);
       // B's sminos records it later with the spawner as owner (its M11 record), and the record taking over changes nothing
       await listOnB(SPAWNED_SESSION, spawnedApp, checkout, 'B’s spawned session');
-      await expect(main(again).getByText(SPAWN_REPLY).first(), `the new session's reply in A's pane\n${mainSaid(again)}\nB's log:\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 60_000 });
+      await expect(chatText(again, SPAWN_REPLY).first(), `the new session's reply in A's pane\n${mainSaid(again)}\nB's log:\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 60_000 });
       expect(JSON.stringify(await writtenOn(bareOf(first))), 'B’s new session was written the brief').toContain(SPAWN_BRIEF);
       type Spawned = { directory: string; launchedBy?: { member: string } };
       const record = await b.request<Spawned | null>('session.get', { appSessionId: bareOf(first) });
@@ -1671,7 +1673,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       const worktreeApp = await listSpawned(WORKTREE_SESSION, worktree, 'B’s worktree session');
       const second = bareOf(await movedTo(again, b.ref, first, bSaid));
       expect(second, 'the tab moved to the session B started').toBe(worktreeApp);
-      await expect(main(again).getByText(WORKTREE_REPLY).first(), `the worktree session's reply in A's pane\n${mainSaid(again)}\nB's log:\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 120_000 });
+      await expect(chatText(again, WORKTREE_REPLY).first(), `the worktree session's reply in A's pane\n${mainSaid(again)}\nB's log:\n${b.log().slice(-3000)}`).toBeVisible({ timeout: 120_000 });
       type Spawned = { worktree: { path: string } | null };
       expect((await b.request<Spawned | null>('session.get', { appSessionId: second }))?.worktree?.path, 'B’s session runs in the new worktree').toBe(worktree);
       const written = await writtenOn(second);
@@ -1717,7 +1719,7 @@ test('A reaches B’s mawsd over RL2, through the hub and then directly, and dri
       await expect(card).toContainText(`echo ${WAITING_FIRST}`);
       await card.getByRole('button', { name: 'Allow once', exact: true }).click();
       await expect(card).toBeHidden({ timeout: 30_000 });
-      await quoting(expect(main(again).getByText(WAITING_REPLY).first(), 'the turn goes on on B').toBeVisible({ timeout: 60_000 }), () => b.log().slice(-3000));
+      await quoting(expect(chatText(again, WAITING_REPLY).first(), 'the turn goes on on B').toBeVisible({ timeout: 60_000 }), () => b.log().slice(-3000));
       await expect(row, 'answered: nothing in it waits any more').toHaveCount(0, { timeout: 30_000 });
       await expect.poll(() => dockBadge(againApp), { timeout: 30_000, message: 'answered: gone from the dock badge' }).toBe('');
       await expect.poll(waitingTurnOver, { timeout: 30_000 }).toBe(true);
@@ -2254,7 +2256,7 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
       await option.dblclick();
       await expect(chooser).toHaveCount(0);
       await quoting(expect(composerOn(on), 'Resume… opened it in the pane').toBeVisible({ timeout: 60_000 }), async () => `${await paneSaid(on)}\n${mainSaid(on)}`);
-      await expect(main(on).getByText(M8_REPLY).first(), 'with its history').toBeVisible({ timeout: 60_000 });
+      await expect(chatText(on, M8_REPLY).first(), 'with its history').toBeVisible({ timeout: 60_000 });
     };
 
     await test.step('acceptance 4: the session spawned on B leads the group’s rows while its first turn runs, stays first after it ends on screen, above the rows in work and the stale unread ones, and comes back through Resume…', async () => {
@@ -2280,7 +2282,7 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
       await b.request('session.update', { appSessionId: spawnedApp, patch: { title: { text: M8_TITLE, source: 'user' } } });
       await scene!.sminos.list({ engine: M8_SPAWNED, app: spawnedApp, owners: [scene!.member], project: PROJECT, title: M8_TITLE, cwd: checkout });
       expect(bareOf(await movedTo(page, b.ref, null, bSaid)), 'the New chat tab moved to the session B started').toBe(spawnedApp);
-      await expect(main(page).getByText(M8_PARTIAL).first(), `its first turn runs in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, M8_PARTIAL).first(), `its first turn runs in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
       await expect(main(page).getByText(M8_REPLY), 'held mid-reply: the turn still runs').toHaveCount(0);
       await quoting(expect(spawnedRowOf(page), 'the spawned session among the group’s rows').toBeVisible({ timeout: 60_000 }), async () => `the group's rows: ${(await shownRowsOf(page).allTextContents()).join(' | ')}\n${mainSaid(page)}`);
       const shownAfter = Date.now() - ranAt;
@@ -2294,7 +2296,7 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
       await page.mouse.move(700, 400);
       await b.request('session.getContextUsage', { appSessionId: spawnedApp, detail: 'summary' }); // lets B's engine go on
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
-      await expect(main(page).getByText(M8_REPLY).first(), 'the turn’s end on screen').toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, M8_REPLY).first(), 'the turn’s end on screen').toBeVisible({ timeout: 60_000 });
       // A's own status has the turn over (the reply's text arrives before it): the composer's Stop, which reads the status
       // the read marks watch (lane-b/read-marks.ts), is Send again, so no turn end can reach A once the session is left
       await expect(main(page).locator('[data-submit-state]'), 'A has the turn over, on screen').toHaveAttribute('data-submit-state', 'send', { timeout: 30_000 });
@@ -2369,7 +2371,7 @@ test('M8: a session spawned on B leads a full project past its cap and stays amo
       await quoting(expect(capsuleOn(page2), 'and on A2, which answered nothing').toHaveAttribute('data-ask-state', 'answered', { timeout: 60_000 }), async () => `${await paneSaid(page2)}\n${mainSaid(page2)}`);
       const { events } = await b.request<{ events: SessionEvent[] }>('session.events', { appSessionId: spawnedApp, afterSeq: null, limit: null });
       expect(events.filter((e): e is Extract<SessionEvent, { kind: 'maws.ask.answered' }> => e.kind === 'maws.ask.answered').map((e) => e.askId), 'B recorded the answer once').toEqual([askId]);
-      await expect(main(page).getByText(M8_ASK_REPLY).first(), 'the turn goes on on B').toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, M8_ASK_REPLY).first(), 'the turn goes on on B').toBeVisible({ timeout: 60_000 });
       await expect.poll(turnOverOnB, { timeout: 30_000 }).toBe(true);
     });
 
@@ -2704,7 +2706,7 @@ test('M9: "+ Session" on B with no registered checkout sets its folder up there:
       address = addressOf(b.ref, spawnedApp);
       await scene!.sminos.list({ engine: M9_SPAWNED, app: spawnedApp, owners: [scene!.member], project: PROJECT, title: M9_TITLE, cwd: bCheckout });
       expect(bareOf(await movedTo(page, b.ref, null, bSaid)), 'the New chat tab moved to the session B started').toBe(spawnedApp);
-      await expect(main(page).getByText(M9_REPLY).first(), `its turn in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, M9_REPLY).first(), `its turn in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
       expect((await b.request<{ directory: string } | null>('session.get', { appSessionId: spawnedApp }))?.directory, 'it runs in the folder set up on B').toBe(bCheckout);
       await openProject(page, A_PROJECT);
       const row = projectRow(page, A_PROJECT).locator(`[role="treeitem"][data-tree-id="s:${address}"]`);
@@ -2912,7 +2914,7 @@ test('machine first: a New chat tab with no project starts on B, in a folder wit
       folderAddress = addressOf(b.ref, app);
       await scene!.sminos.list({ engine: MF_FOLDER_SESSION, app, owners: [scene!.member], ...MF_FOLDER_LISTED, cwd: folder });
       expect(bareOf(await movedTo(page, b.ref, null, bSaid)), 'the New chat tab moved to the session B started').toBe(app);
-      await expect(main(page).getByText(MF_FOLDER_REPLY).first(), `its turn in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, MF_FOLDER_REPLY).first(), `its turn in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
       const record = await recordOnB(app);
       expect(record?.directory, 'it runs in the folder on B').toBe(folder);
       expect(record?.projectId, 'in the project B registered for the folder').toBe((await projectsOnB()).find((p) => p.directory === folder)?.id);
@@ -2948,7 +2950,7 @@ test('machine first: a New chat tab with no project starts on B, in a folder wit
       const address = addressOf(b.ref, app);
       await scene!.sminos.list({ engine: MF_HOME_SESSION, app, owners: [scene!.member], ...MF_HOME_LISTED, cwd: bHome });
       expect(bareOf(await movedTo(page, b.ref, folderAddress, bSaid)), 'the second New chat tab moved to the session B started').toBe(app);
-      await expect(main(page).getByText(MF_HOME_REPLY).first(), `its turn in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, MF_HOME_REPLY).first(), `its turn in A's pane\n${mainSaid(page)}`).toBeVisible({ timeout: 60_000 });
       expect(await recordOnB(app), 'it runs in B’s home, in no project').toMatchObject({ directory: bHome, projectId: null });
       await underB(address, 'its row under B’s machine row, where another machine’s sessions in no project sit');
       console.log(`[e2e:remote] machine first: ${folderAddress} in ${folder}, ${address} in B's home, both under B's machine row`);
@@ -3160,7 +3162,7 @@ async function terminalAgent(opts: { root: string; aUserData: string; bEnv?: Rec
   const row = sessionRow(page, addressOf(b.ref, TERMINAL.engine));
   await expect(row, `the terminal session's row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
   await row.click();
-  await quoting(expect(main(page).getByText(TERMINAL_REPLY).first(), 'the terminal session’s own transcript in A’s pane').toBeVisible({ timeout: 60_000 }), said);
+  await quoting(expect(chatText(page, TERMINAL_REPLY).first(), 'the terminal session’s own transcript in A’s pane').toBeVisible({ timeout: 60_000 }), said);
   await openSurface(page, 'Agents');
   const tool = surface(page, 'subagents');
   const agentRow = tool.locator(`[data-agent-row="${agent}"]`);
@@ -3272,7 +3274,7 @@ async function terminalPanel(opts: { root: string; aUserData: string; bEnv?: Rec
   const row = sessionRow(page, addressOf(b.ref, PANEL_TERMINAL.engine));
   await expect(row).toBeVisible({ timeout: 30_000 });
   await row.click();
-  await quoting(expect(main(page).getByText(PANEL_REPLY).first(), 'the terminal session’s transcript in A’s pane').toBeVisible({ timeout: 60_000 }), said);
+  await quoting(expect(chatText(page, PANEL_REPLY).first(), 'the terminal session’s transcript in A’s pane').toBeVisible({ timeout: 60_000 }), said);
   return { scene, page, checkout, said };
 }
 
@@ -3286,10 +3288,9 @@ test('the right sidebar of B’s terminal session: its folder, branch, files and
     const treeRow = (path: string) => files.locator(`[role="treeitem"][data-kind][data-path="${path}"]`);
 
     await test.step('the Environment card: the session’s folder on B and its branch', async () => {
-      await showSessionCards(page);
-      const card = sessionCard(page, 'Environment');
-      await quoting(expect(card, 'the card of the record B gave').toContainText(checkout, { timeout: 60_000 }), said);
-      await quoting(expect(card, 'the branch, read on B').toContainText('trunk', { timeout: 60_000 }), said);
+      const card = await unfoldSessionCard(page, 'Environment');
+      await quoting(expect(card.getByTestId('card-folder'), 'the card of the record B gave').toHaveText(checkout, { timeout: 60_000 }), said);
+      await quoting(expect(cardHeading(card), 'the branch, read on B, in the heading too').toHaveText(`${B_NAME} · trunk`, { timeout: 60_000 }), said);
     });
 
     await test.step('Files: B’s checkout, a file made there meanwhile, and one read and saved on B', async () => {
@@ -3330,9 +3331,11 @@ test('the right sidebar of B’s terminal session, where B’s endpoint lists no
   const held: TerminalHeld = { scene: null, a: null };
   try {
     const { page, said } = await terminalPanel({ root, aUserData, bEnv: { MAWS_E2E_ENDPOINT_WITHOUT: 'rl2.terminal-records' } }, held); // an endpoint of an earlier build
-    await showSessionCards(page);
-    await quoting(expect(sessionCard(page, 'Session'), 'the reason, naming B').toContainText(`MAWS on ${B_NAME} is too old to send this session’s files`, { timeout: 60_000 }), said);
-    await expect(sessionCard(page, 'Environment')).toHaveCount(0);
+    const card = await unfoldSessionCard(page, 'Environment');
+    await quoting(expect(card, 'the reason, naming B').toContainText(`MAWS on ${B_NAME} is too old to send this session’s files`, { timeout: 60_000 }), said);
+    await expect(cardHeading(card), 'where it runs').toContainText(B_NAME);
+    await expect(card.getByTestId('card-folder'), 'and no folder').toHaveCount(0);
+    await expect(sessionCard(page, 'Now'), 'how it stands is said all the same').toBeVisible();
   } finally {
     await held.a?.cleanup();
     await held.scene?.stop();
@@ -3510,7 +3513,7 @@ async function laneBOpened(opts: { root: string; aUserData: string; journal: Sid
   await expect(row, `B's row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
   if (opts.open !== false) {
     await row.click();
-    await quoting(expect(main(page).getByText(opts.firstReply).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+    await quoting(expect(chatText(page, opts.firstReply).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
   }
   return { scene, b, page, electron: a.app, turnOver, sendOnB, app, bProject, projectId: project.id /* UX wave U10b */ };
 }
@@ -3530,7 +3533,7 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       await sendOnB(`Write long reply ${turn}.`);
       await expect.poll(turnOver, { timeout: 60_000 }).toBe(true);
     }
-    await quoting(expect(main(page).getByText(`B’s reply ${PLACE_TURNS}, paragraph 12.`).first(), 'B’s last reply in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+    await quoting(expect(chatText(page, `B’s reply ${PLACE_TURNS}, paragraph 12.`).first(), 'B’s last reply in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
 
     let place = await scrollUp(page);
     await composerOf(page).click();
@@ -3563,7 +3566,7 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       expect(await alertsSeen(page), 'no error drawn in the pane').toEqual([]);
       const scroller = main(page).locator('[data-transcript-scroller]').first();
       await scroller.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
-      await expect(main(page).getByText(WHILE_DOWN_REPLY).first(), 'the reply below, once scrolled to').toBeVisible({ timeout: 30_000 });
+      await expect(chatText(page, WHILE_DOWN_REPLY).first(), 'the reply below, once scrolled to').toBeVisible({ timeout: 30_000 });
     });
 
     await test.step('a second down and up with the reader at the end: the reply that arrives is in view', async () => {
@@ -3575,7 +3578,7 @@ test('U9 A4, a session MAWS runs on B: its tab keeps its pane through the link�
       scene.aHub.restore();
       await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 120_000, message: `A's link to B comes up again
 ${mainSaid(page)}` }).toBe('up');
-      await expect(main(page).getByText(SECOND_DOWN_REPLY).first(), 'the reply that arrived').toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, SECOND_DOWN_REPLY).first(), 'the reply that arrived').toBeVisible({ timeout: 60_000 });
       await expect.poll(() => lastRowInView(page), { timeout: 10_000, message: 'the last row in view: the reader still follows' }).toBe(true);
       expect(await paneErrors(page)).toEqual([]);
     });
@@ -3621,7 +3624,7 @@ test('U9 A4, a terminal session of B’s: its recordless pane stays through the 
     const row = sessionRow(page, addressOf(b.ref, engine));
     await expect(row).toBeVisible({ timeout: 30_000 });
     await row.click();
-    await quoting(expect(main(page).getByText(`B’s reply ${PLACE_TURNS}, paragraph 12.`).first(), 'the terminal session’s transcript in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+    await quoting(expect(chatText(page, `B’s reply ${PLACE_TURNS}, paragraph 12.`).first(), 'the terminal session’s transcript in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
 
     let place = await scrollUp(page);
     await composerOf(page).click();
@@ -3653,7 +3656,7 @@ test('U9 A4, a terminal session of B’s: its recordless pane stays through the 
       expect(await alertsSeen(page), 'no error drawn in the pane').toEqual([]);
       const scroller = main(page).locator('[data-transcript-scroller]').first();
       await scroller.evaluate((node) => node.scrollTo({ top: node.scrollHeight }));
-      await expect(main(page).getByText(WHILE_DOWN_REPLY).first(), 'the rows below, once scrolled to').toBeVisible({ timeout: 30_000 });
+      await expect(chatText(page, WHILE_DOWN_REPLY).first(), 'the rows below, once scrolled to').toBeVisible({ timeout: 30_000 });
     });
 
     await test.step('a second down and up with the reader at the end: the rows that arrive are in view', async () => {
@@ -3665,7 +3668,7 @@ test('U9 A4, a terminal session of B’s: its recordless pane stays through the 
       scene.aHub.restore();
       await expect.poll(async () => (await machineOf(page, b.ref))?.state, { timeout: 120_000, message: `A's link to B comes up again
 ${mainSaid(page)}` }).toBe('up');
-      await expect(main(page).getByText(SECOND_DOWN_REPLY).first(), 'the row that arrived').toBeVisible({ timeout: 60_000 });
+      await expect(chatText(page, SECOND_DOWN_REPLY).first(), 'the row that arrived').toBeVisible({ timeout: 60_000 });
       await expect.poll(() => lastRowInView(page), { timeout: 10_000, message: 'the last row in view: the reader still follows' }).toBe(true);
       expect(await paneErrors(page)).toEqual([]);
     });
@@ -3684,7 +3687,7 @@ async function stoppableOpened(root: string, aUserData: string, held: TerminalHe
   journal.stoppedTurn(STOP_DELTAS);
   const opened = await laneBOpened({ root, aUserData, journal, first: 'Get ready to count.', firstReply: STOP_FIRST_REPLY, title: 'B’s counting session' }, held);
   await opened.sendOnB('Count slowly.');
-  await quoting(expect(main(opened.page).getByText('Counting on B: 1, 2,').first(), 'the running turn’s text in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(opened.page));
+  await quoting(expect(chatText(opened.page, 'Counting on B: 1, 2,').first(), 'the running turn’s text in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(opened.page));
   await expect(primaryOf(opened.page), 'the composer offers Stop').toHaveText('Stop', { timeout: 30_000 });
   return opened;
 }
@@ -3792,7 +3795,7 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
 
     await test.step('Fork from the row’s menu, the session shown: A goes to the fork’s own space, on B’s address, a fork of the session on B', async () => {
       await row.click();
-      await quoting(expect(main(page).getByText(ACTS_REPLY).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+      await quoting(expect(chatText(page, ACTS_REPLY).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
       expect(await shownSessionOf(page)).toBe(address);
       await (await menuItemOfRow(page, row, 'Fork')).click();
       await quoting(expect.poll(async () => ![null, address].includes(await shownSessionOf(page)), { timeout: 60_000, message: 'another session’s space is shown' }).toBe(true), () => mainSaid(page));
@@ -3803,7 +3806,7 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
       // the source's space is as it was, and the fork's is come back to for the archive below
       await row.click();
       await expect.poll(() => shownSessionOf(page)).toBe(address);
-      await quoting(expect(main(page).getByText(ACTS_REPLY).first(), 'the source’s history again').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+      await quoting(expect(chatText(page, ACTS_REPLY).first(), 'the source’s history again').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
       // sminos lists the fork as it lists every session of B's: B's machine row keeps a row once the source is archived
       await scene.sminos.list({ engine: ACTS_FORK, app: bare, owners: [scene.member], project: bProject, title: 'B’s fork', cwd: join(root, 'b-checkout') });
       await quoting(arrivedRow(page, b.ref, forked!), () => `the fork’s row in A’s sidebar\n${mainSaid(page)}`);
@@ -3869,11 +3872,11 @@ test('U9 A8, A9, A10: from A, Rename… on B’s listed row renames it on B; For
 
 // UX wave U8b (docs/doperpowers/plans/2026-11-12-ux-wave-U8b-column-and-tabs.md; A2 and A7, M6 and M8; X-168 and the
 // architect's ruling of 2026-11-13, Decision Log 13): a terminal session on B whose turn ended while an agent it started
-// in the background still works, beside a shell it runs in the background. A's card column for it draws the Subagents
-// card from B's plane (the subagent tree its plane transcript keeps) and the Background tasks card from the jobs its
+// in the background still works, beside a shell it runs in the background. A's card column for it draws the Agents
+// card from B's plane (the subagent tree its plane transcript keeps) and the Background card from the jobs its
 // lane A watch carries. A pause of A's link to B changes nothing. Then B's sminos says the session has no live process
 // (its presence, `record: null`) while B is up: the agent ended with the session, whatever B last reported of it, so the
-// row of its Agent call in the transcript folds with the ended turn, the Subagents card leaves, and the Subagents panel
+// row of its Agent call in the transcript folds with the ended turn, the Agents card folds to its count, and the Agents panel
 // lists it under Done, ended with the session. The scene sends the presence alone, not the tree a current sminos derives
 // again beside it once the process is gone, so the exit holds against a tree that still says running (M6 decision 5).
 // What becomes of the shell is not asserted: on this route its end is the jobs B's plane derives, which the scene leaves.
@@ -3881,7 +3884,7 @@ const GONE = { engine: 'b0c0d0e0-0000-4000-8000-0000000000c2', title: 'B’s ter
 const GONE_AGENT = { agentId: 'ab5e2e000000000c2', description: 'Count the files on B', prompt: 'Count every file of the checkout.', at: '2026-11-06T10:00:02.000Z' };
 const GONE_SHELL = { taskId: 'bwatch0c2', command: 'sleep 600', description: 'Watch the build on B', at: '2026-11-06T10:00:01.000Z' };
 
-test('X-168 on B’s terminal session: the Subagents and Background tasks cards from B’s plane; a pause of the link changes nothing; its presence with no live record ends its agent: the transcript’s row folds, the Subagents card leaves, the panel reads ended with the session', async () => {
+test('X-168 on B’s terminal session: the Agents and Background cards from B’s plane; a pause of the link changes nothing; its presence with no live record ends its agent: the transcript’s row folds, the Agents card folds to its count, the panel reads ended with the session', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-remote-la-gone-')));
   const aUserData = mkdtempSync(join(tmpdir(), 'maws-ra-la-gone-'));
   const held: TerminalHeld = { scene: null, a: null };
@@ -3924,18 +3927,18 @@ test('X-168 on B’s terminal session: the Subagents and Background tasks cards 
     const row = sessionRow(page, addressOf(b.ref, GONE.engine));
     await expect(row, `the terminal session's row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
     await row.click();
-    await quoting(expect(main(page).getByText('It is working in the background.').first(), 'the terminal session’s transcript in A’s pane').toBeVisible({ timeout: 60_000 }), said);
+    await quoting(expect(chatText(page, 'It is working in the background.').first(), 'the terminal session’s transcript in A’s pane').toBeVisible({ timeout: 60_000 }), said);
     const agentRow = main(page).locator('.transcript-subagent', { hasText: GONE_AGENT.description });
-    const subagentsCard = sessionCard(page, 'Agents');
+    const agentsCard = sessionCard(page, 'Agents');
     const backgroundCard = sessionCard(page, 'Background');
-    const onCard = subagentsCard.locator(`[data-agent-row="${GONE_AGENT.agentId}"]`);
+    const onCard = agentsCard.locator(`[data-agent-row="${GONE_AGENT.agentId}"]`);
 
     await test.step('the turn ended while its agent works: its row stays in view, and the column has a card for each kind of running work', async () => {
       await quoting(expect(agentRow, 'the agent’s call stays in view under the ended turn').toBeVisible({ timeout: 60_000 }), said);
       await showSessionCards(page);
-      await quoting(expect(onCard, 'the agent on the Subagents card, from B’s subagent tree').toContainText(GONE_AGENT.description, { timeout: 60_000 }), said);
-      await expect(subagentsCard.getByRole('button', { name: 'Agents 1 running', exact: true })).toBeVisible();
-      await quoting(expect(backgroundCard.locator(`[data-task-id="${GONE_SHELL.taskId}"]`), 'the shell on the Background tasks card, from the session’s lane A watch').toContainText(GONE_SHELL.description, { timeout: 60_000 }), said);
+      await quoting(expect(onCard, 'the agent on the Agents card, from B’s subagent tree').toContainText(GONE_AGENT.description, { timeout: 60_000 }), said);
+      await expect(agentsCard.getByRole('button', { name: 'Agents 1 running', exact: true })).toBeVisible();
+      await quoting(expect(backgroundCard.locator(`[data-background-row="${GONE_SHELL.taskId}"]`), 'the shell on the Background card, from the session’s lane A watch').toContainText(GONE_SHELL.description, { timeout: 60_000 }), said);
       await expect(backgroundCard.getByRole('button', { name: 'Background 1 running', exact: true })).toBeVisible();
     });
 
@@ -3946,8 +3949,8 @@ test('X-168 on B’s terminal session: the Subagents and Background tasks cards 
       // mounted under one status line, so the agent's row stays in view beside its card.
       await quoting(expect(linkLine(page), 'the status line above the kept pane').toHaveText(RECONNECTING, { timeout: 60_000 }), () => mainSaid(page));
       await expect(agentRow, 'the agent’s row stays in the kept pane while the link is down').toBeVisible();
-      await expect(onCard, 'the agent stays on the Subagents card while the link is down').toBeVisible();
-      await expect(onCard, 'the link down says nothing of the process: the agent still works').toContainText('Working');
+      await expect(onCard, 'the agent stays on the Agents card while the link is down').toBeVisible();
+      await expect(onCard, 'the link down says nothing of the process: the agent still works').toHaveAttribute('data-state', 'running');
       scene.aHub.restore();
       await expect.poll(linkState, { timeout: 120_000, message: `A's link to B comes up again\n${mainSaid(page)}` }).toBe('up');
       await expect(agentRow).toBeVisible();
@@ -3958,7 +3961,8 @@ test('X-168 on B’s terminal session: the Subagents and Background tasks cards 
       expect(await linkState(), 'B is up').toBe('up');
       plane.presence(null);
       await quoting(expect(agentRow, 'the agent’s row folds with the ended turn').toHaveCount(0, { timeout: 60_000 }), said);
-      await expect(subagentsCard, 'nothing of the session’s runs as an agent: the Subagents card leaves').toHaveCount(0, { timeout: 30_000 });
+      await expect(agentsCard.getByRole('button', { name: 'Agents 1 done', exact: true }), 'nothing of the session’s runs as an agent: the Agents card folds to its count').toHaveAttribute('aria-expanded', 'false', { timeout: 30_000 });
+      await expect(onCard).toHaveCount(0);
       await openSurface(page, 'Agents');
       const tool = surface(page, 'subagents');
       const done = tool.locator('section[data-section="done"]');
@@ -4088,7 +4092,7 @@ test('U6b-3a G3, a session on B: A’s Files shows B’s changed files and marks
 
     // A opens B's session, then Files
     await sessionRow(page, addressOf(b.ref, app)).click();
-    await quoting(expect(main(page).getByText(CHANGED_REPLY).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+    await quoting(expect(chatText(page, CHANGED_REPLY).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
     await openSurface(page, 'Files');
     const files = surface(page, 'files');
     const heading = files.locator('[data-files-changed]');
@@ -4483,7 +4487,7 @@ async function runningOnB(opts: { root: string; aUserData: string; journals: (di
     const row = sessionRow(page, addressOf(b.ref, s.app));
     await expect(row, `B's row in A's sidebar\n${mainSaid(page)}`).toBeVisible({ timeout: 30_000 });
     await row.click();
-    await quoting(expect(main(page).getByText(s.first).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
+    await quoting(expect(chatText(page, s.first).first(), 'B’s history in A’s pane').toBeVisible({ timeout: 60_000 }), () => mainSaid(page));
     await expect(shownPrimary(page), 'B’s turn runs: the composer offers Stop').toHaveText('Stop', { timeout: 30_000 });
   };
   const turnRuns = async (app: string) => { const s = await status(app); return s !== null && s.process === 'ready' && s.turn !== null; };
@@ -5435,7 +5439,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         await quoting(expect.poll(() => sheetLinesOf(rows.first()), { timeout: 60_000, message: 'q2 closed, after the feed’s change' }).toEqual(['q1 | Auth method | → OAuth', 'q2 | Migration | → Yes']), s.said);
 
         await openRowOnA(page, b.ref, s.address(cold));
-        await quoting(expect(main(page).getByText(cold.reply).first(), 'the cold session’s transcript').toBeVisible({ timeout: 60_000 }), s.said);
+        await quoting(expect(chatText(page, cold.reply).first(), 'the cold session’s transcript').toBeVisible({ timeout: 60_000 }), s.said);
         await quoting(expect.poll(() => sheetLinesOf(rows.first()), { timeout: 60_000, message: 'the cold session’s receipts' }).toEqual(['q1 | Auth method | → OAuth', 'q2 | Migration | → Yes']), s.said);
         expect(await listed(), 'still no summary of it').not.toContain(cold.engine);
         expect(s.a.consoleErrors()).toEqual([]);
@@ -5648,7 +5652,7 @@ test.describe('the question sheet of a session on B (C6.2)', () => {
         const runRow = await waitingRowOnA(page, s.address(run));
         await quoting(expect(runRow, 'the MAWS-run session’s question under Needs attention').toBeVisible({ timeout: 60_000 }), s.said);
         await runRow.click();
-        await quoting(expect(main(page).getByText(run.reply).first(), 'its session opens').toBeVisible({ timeout: 60_000 }), s.said);
+        await quoting(expect(chatText(page, run.reply).first(), 'its session opens').toBeVisible({ timeout: 60_000 }), s.said);
         await page.mouse.move(700, 20); // off the list, which under the pointer lists no new call
         await page.waitForTimeout(2_000); // what the sheet would have opened by
         await expect(sheetToolOf(page), 'no side sheet').toHaveCount(0);

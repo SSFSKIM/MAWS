@@ -91,7 +91,7 @@ test('the tree matches the recording’s metas, grows as the agents start, and f
   const { player, depth } = await openDepth(page, hub, { growTree: true });
   await depth.getByTestId('depth-tab-subagents').click();
   const tree = depth.getByTestId('depth-subagents');
-  await expect(tree).toContainText('No agents yet'); // the word cut (N158)
+  await expect(tree).toContainText('No agents to show');
 
   // The first `Agent` call: its meta, then its row.
   player.advanceTo((item) => item.kind === 'subagents' && item.body.subagents.length === 2);

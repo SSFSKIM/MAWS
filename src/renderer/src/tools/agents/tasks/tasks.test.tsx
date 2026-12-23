@@ -5,6 +5,7 @@
 // `show_pane` bridge alike, a pinned tab on another session included. No edit control exists.
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { applyRemoteTerminal, resetTerminalRecords } from '../../../lane-a/terminal-records';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type { AppSessionId, RequestId, SessionId } from '@shared/graph/ids';
 import type { EventPayload } from '@shared/ipc/schema';
@@ -132,14 +133,34 @@ describe('the Tasks tool', () => {
     expect(body()!.textContent).not.toContain('session list');
     lists['list-a'] = new Error('permission denied');
     act(() => tasksChanged.forEach((l) => l({ listId: 'list-a' })));
-    await waitFor(() => expect(within(body()!).getByText('Tasks unavailable: permission denied')).toBeTruthy());
+    await waitFor(() => expect(within(body()!).getByText('permission denied')).toBeTruthy());
+    lists['list-a'] = [task('2', 'pending', 'Run tests')];
+    fireEvent.click(within(body()!).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(rows()).toEqual(['Run tests']));
   });
 
-  it('reads No list yet until the engine reports its list (the word cut, T233), and reads nothing', () => {
+  it('reads No tasks yet until the engine reports its list, and reads nothing', () => {
     seedEngine([[A, live(A, null)]]);
     render(<TestHost />);
     addTasks(A);
-    expect(within(body()!).getByText('No list yet')).toBeTruthy();
+    expect(within(body()!).getByText('No tasks yet')).toBeTruthy();
+    expect(tasksCalls).toEqual([]);
+  });
+
+  // the right sidebar's five states (2026-12-23): its tasks are on that machine's disk, so none is claimed here
+  it('says why a session a terminal runs on another machine has no tasks here, never that it has none', () => {
+    seedEngine([]);
+    useSessions.setState((s) => {
+      const records = new Map(s.records);
+      records.delete(A);
+      return { records, listed: new Map([[A, { lane: 'A' } as never]]) };
+    });
+    applyRemoteTerminal({ appSessionId: A, standing: 'too-old', record: null });
+    onTestFinished(() => (useSessions.setState({ listed: new Map() }), resetTerminalRecords()));
+    render(<TestHost />);
+    addTasks(A);
+    expect(body()!.querySelector('[data-standing]')!.getAttribute('data-standing')).toBe('not-offered');
+    expect(body()!.textContent).toContain('Tasks can’t be shown');
     expect(tasksCalls).toEqual([]);
   });
 

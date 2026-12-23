@@ -1793,7 +1793,7 @@ test.describe('sessions', () => {
       const [id] = await indexed(page, [sid]);
       await (await sidebarRow(page, { appSessionId: id! })).click();
       const main = page.locator('[data-region="main"]');
-      await expect(main.getByText('It is working in the background.').first(), 'the session’s transcript drawn').toBeVisible({ timeout: 20_000 });
+      await expect(main.locator('[data-transcript-scroller]').getByText('It is working in the background.').first(), 'the session’s transcript drawn').toBeVisible({ timeout: 20_000 });
 
       // the agent's row, under its turn's line unfolded (the line is unfolded only where it was folded); its name opens the
       // drill-in, which draws the child's own transcript
@@ -1926,7 +1926,7 @@ test.describe('sessions', () => {
       const ELSEWHERE = 'https://example.org';
       const [LOCAL_ROW, ELSEWHERE_ROW, COLUMN] = [6, 9, 4]; // where the shell prints each, one-based as the cursor moves are
       const { page, handedOut, tabsAt, sessionTabs } = await loopbackLaunch({ sid: '5e551011-0000-4000-8000-0000000000f2', reply: 'The app runs in the terminal.' });
-      await expect(page.locator('[data-region="main"]').getByText('The app runs in the terminal.')).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator('[data-region="main"] [data-transcript-scroller]').getByText('The app runs in the terminal.')).toBeVisible({ timeout: 20_000 });
       await openSurface(page, 'Terminal');
       const shown = surface(page, 'terminal').locator('[data-terminal-id]:visible');
       await expect(shown, 'one terminal in view').toHaveCount(1, { timeout: 20_000 });

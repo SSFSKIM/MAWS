@@ -26,10 +26,11 @@ import { journalToEvents } from '../../transcript/dev/journal';
 import type { SessionEvent } from '@shared/graph/events';
 import { accessibleDescription, accessibleText } from '../../test-support/accessible-text';
 import { A, B, probeTool, resetPanelStores } from '../../test-support/panel';
-import { SUMMARY_COPY } from '../copy';
+import { CARDS_COPY, SUMMARY_COPY } from '../copy';
 import { applyRemoteTerminal, resetTerminalRecords } from '../../lane-a/terminal-records';
 import type { TerminalStanding } from '@shared/ipc/schema/remote';
 import { panelHost, registerPanelTool } from '../host';
+import { SESSION_STANDING } from '../session-standing';
 import { filesTool } from '../../tools/code/files/FilesTool'; // UX wave U6b-1
 import { useHasSources } from './Sources';
 import { Summary } from './Summary';
@@ -57,6 +58,9 @@ const cardNames = () => screen.queryAllByRole('region').filter((r) => r.tagName 
 const list = () => screen.getByLabelText('Session cards');
 const summaryOf = (id: AppSessionId) => <QueryClientProvider client={queryClient}><Summary appSessionId={id} /></QueryClientProvider>;
 const mount = () => render(summaryOf(A));
+// a session whose engine reported how full its context is, so its Context card stands
+const FULL = { percent: 21.4, totalTokens: 42_812, maxTokens: 200_000, autoCompactThreshold: 167_000 };
+const reported = () => act(() => useSessions.setState({ engine: new Map([[A, status(A)]]), digests: new Map([[A, digest(A, { context: FULL })]]) }));
 // UX wave U8b (M4, §C.1): a request of the session that waits on its answer, and an open item that asks for none
 const waiting = (id: AppSessionId, requestId: string | null = 'req-1') => item(id, 'permission', T0, { request: { requestId: requestId as never, toolUseId: null, taskId: null, agentId: null } });
 const setAttention = (items: ReturnType<typeof item>[]) => act(() => useAttention.setState((s) => ({ bySession: new Map(items.length ? [[items[0]!.appSessionId, items]] : []), version: s.version + 1 })));
@@ -85,28 +89,31 @@ afterEach(() => {
 });
 
 describe('floating session cards', () => {
-  // UX wave U8b (A1, UC-9): the column's cards, their order and their folds.
-  it('holds Environment open, then Context and Connectors folded, in that order, and no Artifacts card', async () => {
+  // The right sidebar (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md): what a session with nothing to tell but
+  // where it works has, and no card for what it has not.
+  it('a session with nothing but its folder has Now and Environment; its context is a card once something reported it', async () => {
     mount();
     await waitFor(() => expect(fake.invoked('git.watch')).toEqual([{ directory: DIR }]));
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors']);
-    expect(['Environment', 'Context', 'Connectors'].map(isOpen)).toEqual([true, false, false]);
-    expect(within(region('Environment')).getByText('This Mac')).toBeTruthy();
-    expect(fake.invoked('library.list')).toEqual([]);
+    expect(cardNames()).toEqual(['Now', 'Environment']);
+    expect(within(region('Environment')).getByText('⎇ main')).toBeTruthy();
+    reported();
+    expect(cardNames()).toEqual(['Now', 'Environment', 'Context']);
+    expect(isOpen('Context')).toBe(false);
   });
 
-  it('a folded card mounts none of its detail and makes no read; opening one opens only it', async () => {
+  it('a folded card mounts none of its detail; opening one opens only it', async () => {
     act(() => useLayout.setState({ cardsOpen: [] }));
+    reported();
     mount();
     await waitFor(() => expect(fake.invoked('git.watch')).toEqual([{ directory: DIR }]));
-    expect(screen.getAllByRole('button', { expanded: false })).toHaveLength(3);
-    expect(screen.queryByText('This Mac')).toBeNull();
+    expect(['Environment', 'Context'].map(isOpen)).toEqual([false, false]);
+    expect(within(region('Environment')).getByRole('button', { expanded: false }).textContent).toBe('EnvironmentThis Mac · main'); // folded, it still says where
+    expect(screen.queryByTestId('card-folder')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Details…' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Manage connectors…' })).toBeNull();
     expect(fake.invoked('scm.pr.state')).toEqual([]);
     await open('Context');
     expect(within(region('Context')).getByRole('button', { name: 'Details…' })).toBeTruthy();
-    expect(['Environment', 'Context', 'Connectors'].map(isOpen)).toEqual([false, true, false]);
+    expect(['Environment', 'Context'].map(isOpen)).toEqual([false, true]);
     expect(useLayout.getState().cardsOpen).toEqual(['context']);
   });
 
@@ -152,6 +159,7 @@ describe('floating session cards', () => {
 
   // UX wave U8b (A6, O-10): Details… alone, and Sources only when there is a source to list.
   it('the opened Context card has Details… and no other button, and no Sources part while there is no source', async () => {
+    reported();
     mount();
     await open('Context');
     const context = region('Context');
@@ -170,7 +178,7 @@ describe('floating session cards', () => {
   });
 
   // UX wave U8b (UC-9, §C.1): the two slots, first in the column and at its foot.
-  it('draws the waiting card first only while a request of the session waits, and the foot under the last card', async () => {
+  it('draws the waiting card under Now only while a request of the session waits, and the foot under the last card', async () => {
     registerSlot('sessionCardWaiting', ({ appSessionId }) => <section aria-label="Waiting requests">{appSessionId}</section>);
     registerSlot('sessionCardFoot', ({ appSessionId }) => <div data-testid="card-foot">{appSessionId}</div>);
     mount();
@@ -183,19 +191,18 @@ describe('floating session cards', () => {
     setAttention([waiting(B)]); // another session's
     expect(screen.queryByRole('region', { name: 'Waiting requests' })).toBeNull();
     setAttention([waiting(A)]);
-    expect(list().firstElementChild).toBe(screen.getByRole('region', { name: 'Waiting requests' }));
-    expect(cardNames()).toEqual(['Waiting requests', 'Environment', 'Context', 'Connectors']);
+    expect(cardNames()).toEqual(['Now', 'Waiting requests', 'Environment']);
     setAttention([{ ...waiting(A), state: 'confirmed' as const }]);
     expect(screen.queryByRole('region', { name: 'Waiting requests' })).toBeNull();
   });
 
   // UX wave U1b (M5, §E): the request card's own card in that slot, registered as the app registers it.
-  it('draws the request card module’s Waiting for you first, above Environment, with the count past one', () => {
+  it('draws the request card module’s Waiting for you under Now, above Environment, with the count past one', () => {
     offs.push(connectRequestCard());
     const second = { ...waiting(A, 'req-2'), id: `${waiting(A).id}-2` as ReturnType<typeof waiting>['id'] };
     setAttention([waiting(A), second]);
     mount();
-    expect(cardNames()).toEqual(['Waiting for you', 'Environment', 'Context', 'Connectors']);
+    expect(cardNames()).toEqual(['Now', 'Waiting for you', 'Environment']);
     expect(within(region('Waiting for you')).getByRole('heading', { name: 'Waiting for you 2 requests' }).textContent).toBe('Waiting for you 2'); // the word cut (N111)
     setAttention([]);
     expect(screen.queryByRole('region', { name: 'Waiting for you' })).toBeNull();
@@ -203,11 +210,11 @@ describe('floating session cards', () => {
 
   // Seen 2026-11-23: a session whose folder the index does not know (directory '') threw in Environment, and with nothing
   // to catch it the window went blank. It has no checkout: no git entry and no watch, and its cards draw.
-  it('a session with no known folder draws its cards with no git facts and watches nothing', async () => {
+  it('a session with no known folder draws its cards, says it has no folder, and watches nothing', async () => {
     act(() => useSessions.setState((s) => ({ records: new Map([...s.records, [A, record(A, { projectId: P, directory: '' })]]) })));
     mount();
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors']);
-    expect(within(region('Environment')).getByText('This Mac')).toBeTruthy();
+    expect(cardNames()).toEqual(['Now', 'Environment']);
+    expect(within(region('Environment')).getByText(SESSION_STANDING.noFolder)).toBeTruthy();
     expect(screen.queryByTestId('card-failed')).toBeNull();
     expect(fake.invoked('git.watch')).toEqual([]);
   });
@@ -219,7 +226,7 @@ describe('floating session cards', () => {
     });
     mount();
     expect(screen.getByTestId('card-failed').textContent).toBe(SUMMARY_COPY.cardFailed('Foot'));
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors']);
+    expect(cardNames()).toEqual(['Now', 'Environment']);
     expect(errors.mock.calls.some((call) => String(call[0]).includes('the Foot card failed to draw'))).toBe(true);
   });
 
@@ -227,19 +234,19 @@ describe('floating session cards', () => {
     setAttention([waiting(A)]);
     mount();
     expect(list().parentElement!.children).toHaveLength(1);
-    expect([...list().children].map((child) => child.getAttribute('aria-label'))).toEqual(['Environment', 'Context', 'Connectors']);
+    expect([...list().children].map((child) => child.getAttribute('aria-label'))).toEqual(['Now', 'Environment']);
   });
 
   // UX wave U8b (UC-9): another machine's terminal session that is only listed has no record, so no record card; the
   // owner's decision (2026-12-06): its listing's thin card in their place.
-  it('gives a listed terminal session without a record the column and its slots, and its listing’s card for the record cards', () => {
+  it('gives a listed terminal session without a record the column and its slots, and its listing’s Environment for the record’s', () => {
     const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
     const LANE_B = addressOf(OTHER_MACHINE, 'eng-b' as AppSessionId);
     useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A' }), appId: REMOTE }], [LANE_B, { ...remoteRow(OTHER_MACHINE, 'eng-b'), appId: LANE_B }]]) });
     registerSlot('sessionCardFoot', ({ appSessionId }) => <div data-testid="card-foot">{appSessionId}</div>);
     const view = render(summaryOf(REMOTE));
     expect(list()).toBeTruthy();
-    expect(cardNames()).toEqual(['Session']);
+    expect(cardNames()).toEqual(['Now', 'Environment']);
     expect(screen.getByTestId('card-foot').textContent).toBe(REMOTE);
     expect(fake.invoked('git.watch')).toEqual([]);
     view.rerender(summaryOf(LANE_B)); // a listed session of the other lane has its record or nothing
@@ -279,14 +286,12 @@ describe('floating session cards', () => {
 
   it('reads sampled context without presenting an unknown sample as zero', async () => {
     mount();
-    expect(within(region('Context')).getByRole('button', { expanded: false }).textContent).toBe('Context'); // the word cut (P52): no "Not reported"
+    expect(screen.queryByRole('region', { name: 'Context' }), 'nothing reported it').toBeNull();
+    reported();
     await open('Context');
-    expect(within(region('Context')).getByText('—')).toBeTruthy(); // P174
-    expect(within(region('Context')).queryByText('Not observed yet')).toBeNull();
-    act(() => useSessions.setState({ engine: new Map([[A, status(A)]]), digests: new Map([[A, digest(A, { context: { percent: 21.4, totalTokens: 42_812, maxTokens: 200_000, autoCompactThreshold: 167_000 } })]]) }));
     expect(within(region('Context')).getByText('42,812 of 200,000 tokens')).toBeTruthy();
     expect(within(region('Context')).getByText('Autocompacts at 167,000 tokens')).toBeTruthy();
-    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toContain('21%');
+    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context21% of 200k');
   });
 
   it('reads a terminal session’s context from its bridge, as the composer’s ring does, over an old sample', async () => {
@@ -299,10 +304,10 @@ describe('floating session cards', () => {
     });
     mount();
     await open('Context');
-    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context');
+    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context110k tokens used');
     expect(within(region('Context')).getByText('110,000 tokens used')).toBeTruthy(); // the window not known yet: nothing said of it
     act(() => noteLaneAReading(A, { of: usage, answer: { categories: [], totalTokens: 110_000, maxTokens: 550_000, percentage: 20, autoCompactThreshold: 517_000, isAutoCompactEnabled: true, model: 'claude-opus-5-6' } }));
-    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context20%');
+    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context20% of 550k');
     expect(within(region('Context')).getByText('110,000 of 550,000 tokens')).toBeTruthy();
     expect(within(region('Context')).getByText('Autocompacts at 517,000 tokens')).toBeTruthy();
     act(() => resetLaneAStore());
@@ -322,6 +327,7 @@ describe('floating session cards', () => {
     act(() => useSessions.setState((s) => ({ engine: new Map(), digests: new Map(), records: new Map(s.records).set(A, terminal('2026-12-01T10:00:00.000Z')) })));
     mount();
     expect(await within(region('Environment')).findByText('Opus 5.6 High')).toBeTruthy();
+    expect(within(region('Context')).getByRole('button', { expanded: false }).textContent).toBe('Context20% of 550k · last');
     await open('Context');
     expect(within(region('Context')).getByText('110,000 of 550,000 tokens')).toBeTruthy();
     expect(within(region('Context')).getByText(/^as of /)).toBeTruthy();
@@ -329,7 +335,7 @@ describe('floating session cards', () => {
     act(() => useSessions.setState((s) => ({ records: new Map(s.records).set(A, terminal('2026-12-01T10:05:00.000Z')) }))); // the transcript grew
     expect(await within(region('Context')).findByText('110,000 tokens used')).toBeTruthy();
     act(() => applyLaneAState(A, laneAState(A, { model: 'claude-opus-5-6[1m]' }))); // a live bridge's word stands, or nothing does
-    expect(within(region('Context')).queryByText('110,000 tokens used')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Context' })).toBeNull();
     act(() => resetLaneAStore());
   });
 
@@ -350,80 +356,32 @@ describe('floating session cards', () => {
     expect(within(region('Context')).getByText('90,000 of 200,000 tokens')).toBeTruthy();
   });
 
-  it('shows the reported MCP states, never guesses that every listed connector is connected', async () => {
-    act(() => useSessions.setState({ engine: new Map([[A, { ...status(A), mcpServers: [{ name: 'github', status: 'connected', source: 'project' }, { name: 'sentry', status: 'needs-auth', source: null }] }]]) }));
+  // The right sidebar, Binding 2: what is as it should be is not a card.
+  it('names only the connectors that are broken, each with what may mend it, and no card once none is', async () => {
+    const report = (servers: { name: string; status: string }[], process: 'ready' | 'exited' = 'ready') => act(() => useSessions.setState({ engine: new Map([[A, { ...status(A, { process }), mcpServers: servers.map((server) => ({ ...server, source: 'project' })) }]]) }));
+    report([{ name: 'github', status: 'connected' }, { name: 'calendar', status: 'disabled' }, { name: 'mail', status: 'pending' }]);
     mount();
-    await open('Connectors');
-    const connectors = region('Connectors');
-    expect(within(connectors).getByText('github')).toBeTruthy();
-    expect(within(connectors).getByText('Sign in needed')).toBeTruthy();
-    expect(within(connectors).getByRole('button', { expanded: true }).textContent).toContain('1 connected');
-    act(() => useSessions.setState({ engine: new Map([[A, { ...status(A, { process: 'exited' }), mcpServers: [{ name: 'github', status: 'connected', source: null }] }]]) }));
-    expect(within(connectors).getByRole('button', { expanded: true }).textContent).toBe('Connectors1 last reported'); // the word cut (P62): the heading says it
-    expect(within(connectors).queryByText('Last reported by this session')).toBeNull();
-  });
-
-  it('surfaces connector problems before other states and folds only connected rows, including after a live change', async () => {
-    const user = userEvent.setup();
-    const server = (name: string, state = 'connected') => ({ name, status: state, source: 'project' });
-    const report = (last = 'connected') => act(() => useSessions.setState({ engine: new Map([[A, { ...status(A), mcpServers: [
-      server('mail'), server('calendar', 'disabled'), server('docs'), server('files'), server('chat'),
-      server('wiki', last), server('logs', 'failed'), server('bugs', 'needs-auth'),
-    ] }]]) }));
-    report();
-    mount();
+    expect(screen.queryByRole('region', { name: 'Connectors' })).toBeNull();
+    report([{ name: 'github', status: 'connected' }, { name: 'logs', status: 'failed' }, { name: 'bugs', status: 'needs-auth' }]);
     const connectors = within(region('Connectors'));
-    expect(connectors.getByRole('button', { expanded: false }).textContent).toContain('2 issues');
-    await open('Connectors');
-    const names = () => connectors.getAllByRole('listitem').map((li) => li.querySelector('[tabindex]')?.textContent);
-    expect(names()).toEqual(['logs', 'bugs', 'calendar', 'mail', 'docs', 'files']);
-    const more = connectors.getByRole('button', { name: 'Show 2 more', expanded: false });
-    act(() => more.focus());
-    await user.keyboard('{Enter}');
-    expect(names()).toEqual(['logs', 'bugs', 'calendar', 'mail', 'docs', 'files', 'chat', 'wiki']);
-    await user.tab();
-    expect(document.activeElement).toBe(connectors.getByText('chat'));
-    await user.tab({ shift: true });
-    await user.keyboard(' ');
-    expect(connectors.queryByText('wiki')).toBeNull();
-    report('failed');
-    expect(names()).toEqual(['wiki', 'logs', 'bugs', 'calendar', 'mail', 'docs', 'files']);
-    expect(connectors.getByRole('button', { name: 'Show 1 more', expanded: false })).toBe(more);
-  });
-
-  it('keeps empty connector metadata unknown even when a ready session has events', async () => {
-    mount();
-    await open('Connectors');
-    const connectors = region('Connectors');
-    // the word cut (P52, P62): nothing reported says nothing, neither in the heading nor in the card
-    expect(within(connectors).queryByRole('list')).toBeNull();
-    act(() => useSessions.setState({ engine: new Map([[A, { ...status(A, { process: 'ready' }), lastEventSeq: 5, mcpServers: [] }]]) }));
-    expect(within(connectors).queryByRole('list')).toBeNull();
-    expect(within(connectors).getByRole('button', { expanded: true }).textContent).toBe('Connectors');
-    expect(within(connectors).queryByText(/not reported|No MCP servers reported/i)).toBeNull();
-  });
-
-  // the word cut (P63): "Manage…" and "Plugins…", "Manage connectors…" still the first's name, no tooltip while they
-  // work; greyed, each keeps the keyboard and gives its reason as its description
-  it('names the two buttons as before with shorter words, and gives a greyed one’s reason to the keyboard', async () => {
-    mount();
-    await open('Connectors');
-    const connectors = region('Connectors');
-    const manage = within(connectors).getByRole('button', { name: 'Manage connectors…', description: 'Open the session to manage its connectors' });
-    expect(manage.textContent).toBe('Manage…');
-    expect(manage.getAttribute('aria-disabled')).toBe('true');
-    expect(manage.hasAttribute('disabled')).toBe(false);
-    expect(within(connectors).getByRole('button', { name: 'Plugins…', description: 'Open the session to manage its plugins' }).getAttribute('aria-disabled')).toBe('true');
-    act(() => useComposerStore.setState({ focusTargets: new Map([[A, { openWidget: () => {} } as never]]) }));
-    const ready = within(connectors).getByRole('button', { name: 'Manage connectors…' });
-    expect(ready.getAttribute('aria-disabled')).toBeNull();
-    expect(ready.getAttribute('aria-describedby')).toBeNull();
-    expect(ready.title).toBe('');
+    expect(connectors.getByText(/^logs:/)).toBeTruthy();
+    expect(connectors.getByText('bugs: Sign in needed')).toBeTruthy();
+    expect(connectors.queryByText(/github/)).toBeNull();
+    expect(connectors.queryByRole('button', { name: 'Sign in…' }), 'no composer to open it in').toBeNull();
+    const widgets: unknown[] = [];
+    act(() => useComposerStore.setState({ focusTargets: new Map([[A, { openWidget: (...asked: unknown[]) => void widgets.push(asked) } as never]]) }));
+    await userEvent.setup().click(connectors.getByRole('button', { name: 'Sign in…' }));
+    expect(widgets).toHaveLength(1);
+    await userEvent.setup().click(connectors.getByRole('button', { name: 'Reconnect' }));
+    expect(fake.invoked('session.mcpReconnect')).toEqual([{ appSessionId: MAIN.A, serverName: 'logs' }]);
+    report([{ name: 'logs', status: 'failed' }], 'exited'); // its process ended: what it last said is not how they are
+    expect(screen.queryByRole('region', { name: 'Connectors' })).toBeNull();
   });
 
   it('keeps transcript Sources actionable inside Context instead of losing them with the old section', async () => {
     const events = journalToEvents(loadSyntheticJournal('exploration-and-web'));
     await act(() => useTranscriptStore.getState().attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve(events as SessionEvent[]) }));
+    reported();
     offs.push(registerPanelTool(filesTool)); // UX wave U6b-1: the file row opens beside the chat, as a tab of Files
     mount();
     await open('Context');
@@ -443,23 +401,22 @@ describe('floating session cards', () => {
     expect(document.getElementById(mcp.getAttribute('aria-describedby')!)?.textContent).toBe('Source only');
   });
 
-  it('keeps plugin status lines and reload controls within Connectors', async () => {
+  it('keeps plugin status lines and reload controls, at the end of Environment', async () => {
     const observedAt = '2026-10-01T10:00:00.000Z';
     const plugins = [{ name: 'mods-probe', path: '/p/probe', source: null, version: null }];
     act(() => useSessions.setState({ engine: new Map([[A, { ...status(A), plugins, pluginsObservedAt: observedAt }]]) }));
     const event = { id: `${A}:L:1:0`, sessionId: 's', at: observedAt, seq: 1, agentId: null, parentToolUseId: null, kind: 'plugin.status', plugin: 'mods-probe', text: 'watching the build' } as SessionEvent;
     await act(() => useTranscriptStore.getState().attach(A, { subscribe: () => () => {}, snapshot: () => Promise.resolve([event]) }));
     mount();
-    await open('Connectors');
-    const connectors = region('Connectors');
-    expect(within(connectors).getByText('mods-probe · watching the build')).toBeTruthy();
-    expect(within(connectors).getByText('1 plugin')).toBeTruthy(); // the word cut (P65): and no "Loaded now"
-    expect(within(connectors).queryByText('Loaded now')).toBeNull();
-    await userEvent.setup().click(within(connectors).getByRole('button', { name: 'Reload plugins' }));
+    const environment = region('Environment');
+    expect(within(environment).getByText('mods-probe · watching the build')).toBeTruthy();
+    expect(within(environment).getByText('1 plugin')).toBeTruthy(); // the word cut (P65): and no "Loaded now"
+    expect(within(environment).queryByText('Loaded now')).toBeNull();
+    await userEvent.setup().click(within(environment).getByRole('button', { name: 'Reload plugins' }));
     expect(fake.invoked('session.reloadPlugins')).toEqual([{ appSessionId: MAIN.A }]);
     await act(() => fake.reply('session.reloadPlugins', { opId: 'op-1' }));
     act(() => fake.event('session.operation', { appSessionId: MAIN.A, opId: 'op-1', command: 'session.reloadPlugins', late: false, outcome: { ok: true, value: { commands: [], agents: [], plugins: [{ name: 'mods-probe' }], error_count: 0 } } }));
-    await userEvent.setup().click(within(connectors).getByRole('button', { name: 'Reload skills' }));
+    await userEvent.setup().click(within(environment).getByRole('button', { name: 'Reload skills' }));
     expect(fake.invoked('session.reloadSkills')).toEqual([{ appSessionId: MAIN.A }]);
   });
 
@@ -467,11 +424,10 @@ describe('floating session cards', () => {
   it('draws the plugins header as the count alone live, and the count and its age when last observed', async () => {
     const observedAt = '2026-10-01T10:00:00.000Z';
     const plugins = [{ name: 'mods-probe', path: '/p/probe', source: null, version: null }];
-    const header = () => within(region('Connectors')).getByText(/^\d+ plugins?$/).parentElement!;
+    const header = () => within(region('Environment')).getByText(/^\d+ plugins?$/).parentElement!;
     const textNodes = (el: Element) => [...el.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
     act(() => useSessions.setState({ engine: new Map([[A, { ...status(A, { process: 'ready' }), plugins, pluginsObservedAt: observedAt }]]) }));
     mount();
-    await open('Connectors');
     const live = header();
     expect([...live.children].map((child) => child.textContent)).toEqual(['1 plugin', 'Reload pluginsReload skills']);
     expect(textNodes(live)).toEqual([]);
@@ -492,15 +448,15 @@ describe('floating session cards', () => {
 });
 
 // The owner's decision (2026-12-06): a session started outside MAWS on another machine reaches this window as a listed
-// lane A row and no record, and its column draws one thin card of what that row holds, where the record cards stand.
+// lane A row and no record: its Now says how it stands, and its Environment what that row holds, where the record's stands.
 describe('the card of another machine’s session that runs outside MAWS', () => {
   const REMOTE = addressOf(OTHER_MACHINE, 'eng-r' as AppSessionId);
   const ORG = 'repo:maws' as OrgKey;
   const maws = project(at('maws' as ProjectId), 2, { name: 'MAWS', org: { key: ORG, name: 'MAWS', source: 'remote', smnsId: null } });
   const listing = (over: Partial<ListedSession> = {}): ListedSession => ({ ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held', orgKey: ORG, state: 'busy' }), appId: REMOTE, ...over });
   const setListing = (over: Partial<ListedSession> = {}) => act(() => useSessions.setState({ listed: new Map([[REMOTE, listing(over)]]) }));
-  // each fact's label and its words as the accessibility tree reads them (the state's glyph is the word's picture)
-  const facts = () => [...region('Session').querySelectorAll('dd')].map((dd) => [dd.previousElementSibling!.textContent, accessibleText(dd)]);
+  const where = () => accessibleText(within(region('Environment')).getByRole('button', { expanded: true }));
+  const stands = () => region('Now').getAttribute('data-stand');
   beforeEach(() => {
     useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Mac mini', local: false, state: 'up', since: '2026-12-05T10:00:00Z', generation: 1 }]);
     useSessions.setState((s) => ({ projects: new Map([...s.projects, [maws.id, maws]]) }));
@@ -508,13 +464,14 @@ describe('the card of another machine’s session that runs outside MAWS', () =>
   });
   afterEach(() => useMachines.setState({ roster: 'unread', machines: new Map(), loaded: new Set() }));
 
-  it('names its machine, its project, its state as the sidebar words it, and that this window holds no record of it', () => {
+  it('names its machine and its project, how it stands as the sidebar has it, and why there is no more', () => {
     render(summaryOf(REMOTE));
-    expect(cardNames()).toEqual(['Session']);
-    expect(facts()).toEqual([['Machine', 'Mac mini'], ['Project', 'MAWS'], ['State', 'Working']]);
-    expect(within(region('Session')).getByText('Runs outside MAWS on Mac mini, so this window holds no record of it.')).toBeTruthy();
-    expect(within(region('Session')).queryAllByRole('button'), 'it has no actions').toEqual([]);
+    expect(cardNames()).toEqual(['Now', 'Environment']);
+    expect(where()).toBe('EnvironmentMac mini · MAWS');
+    expect(stands()).toBe('working');
+    expect(within(region('Environment')).getByText(SUMMARY_COPY.runsOutside('Mac mini'))).toBeTruthy();
     expect(fake.invoked('git.watch')).toEqual([]);
+    expect(fake.invoked('library.list'), 'its machine sends none of what it made').toEqual([]);
   });
 
   // 2026-12-23: its machine's record of it draws the record's cards, about that machine's folder; while there is none
@@ -523,34 +480,42 @@ describe('the card of another machine’s session that runs outside MAWS', () =>
     const say = (standing: TerminalStanding, held: SessionRecord | null = null) => act(() => applyRemoteTerminal({ appSessionId: REMOTE, standing, record: held }));
     render(summaryOf(REMOTE));
     say('too-old');
-    expect(cardNames()).toEqual(['Session']);
-    expect(within(region('Session')).getByText(SUMMARY_COPY.noRecord['too-old']('Mac mini'))).toBeTruthy();
+    expect(cardNames()).toEqual(['Now', 'Environment']);
+    expect(within(region('Environment')).getByText(SUMMARY_COPY.noRecord['too-old']('Mac mini'))).toBeTruthy();
     say('no-access');
-    expect(within(region('Session')).getByText(SUMMARY_COPY.noRecord['no-access']('Mac mini'))).toBeTruthy();
+    expect(within(region('Environment')).getByText(SUMMARY_COPY.noRecord['no-access']('Mac mini'))).toBeTruthy();
     say('held', record(REMOTE, { projectId: maws.id }));
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors']);
+    expect(cardNames()).toEqual(['Now', 'Environment']);
+    expect(within(region('Environment')).getByTestId('card-folder')).toBeTruthy();
     await waitFor(() => expect(fake.invoked('git.watch')).toEqual([{ directory: `/work/${REMOTE}` }]));
     expect(useSessions.getState().records.has(REMOTE), 'the sessions store holds none: the window still knows it for a terminal’s').toBe(false);
   });
 
+  it('with no bridge there, stands as its listing says, whatever the engine’s record alone reads as', () => {
+    act(() => applyLaneAState(REMOTE, laneAState(REMOTE, { bridge: 'none', turn: { running: true, unknown: false } })));
+    setListing({ state: 'waiting' });
+    render(summaryOf(REMOTE));
+    expect(stands()).toBe('waiting');
+    act(() => resetLaneAStore());
+  });
+
   it('follows its row: a new state, a project the sidebar files it under no longer, an offline machine', () => {
     render(summaryOf(REMOTE));
-    setListing({ state: 'idle' });
-    expect(facts()).toEqual([['Machine', 'Mac mini'], ['Project', 'MAWS'], ['State', 'Idle']]);
     setListing({ state: 'stopped' });
-    expect(facts().at(-1)).toEqual(['State', 'Stopped']);
-    // filed under its machine's own row (its project not a row here), it names no project: the machine line names the row
+    expect(stands()).not.toBe('working');
+    // filed under its machine's own row (its project not a row here), it names no project: the machine names the row
     setListing({ state: 'stopped', orgKey: null });
-    expect(facts()).toEqual([['Machine', 'Mac mini'], ['State', 'Stopped']]);
+    expect(where()).toBe('EnvironmentMac mini');
     act(() => useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'Mac mini', local: false, state: 'down', since: '2026-10-28T10:00:00Z', generation: 1 }]));
-    expect(facts()[0]).toEqual(['Machine', 'Mac mini · offline']);
+    expect(where()).toBe('EnvironmentMac mini · offline');
+    expect(stands()).toBe('away');
   });
 
   it('is not drawn for a session with a record: the record’s cards are', () => {
     act(() => useSessions.setState((s) => ({ records: new Map([...s.records, [REMOTE, record(REMOTE, { projectId: maws.id })]]) })));
     render(summaryOf(REMOTE));
-    expect(cardNames()).toEqual(['Environment', 'Context', 'Connectors']);
-    expect(screen.queryByRole('region', { name: 'Session' })).toBeNull();
+    expect(cardNames()).toEqual(['Now', 'Environment']);
+    expect(within(region('Environment')).getByTestId('card-folder')).toBeTruthy();
   });
 });
 
@@ -617,19 +582,18 @@ describe('the Environment card follows the agent', () => {
     await act(() => fake.reply('git.watch', { ...GIT, repoRoot: REPO }, 0)); // the launch folder's answer, late
     expect(within(env()).queryByText('⎇ main')).toBeNull();
     expect(within(env()).queryByTestId('change-line')).toBeNull();
-    expect(within(env()).getAllByText(SUMMARY_COPY.pending).length).toBeGreaterThan(0); // the pending heading
-    expect(header()).toContain(SUMMARY_COPY.pending);
+    expect(env().querySelector('[data-standing="reading"]')).not.toBeNull();
+    expect(header()).toBe('EnvironmentThis Mac'); // no branch claimed
     await act(() => fake.reply('git.watch', { ...GIT, repoRoot: W1, branch: 'w1' }, 0));
     expect(await within(env()).findByText('⎇ w1')).toBeTruthy();
     expect(header()).toContain('w1');
     expect(movedFrom()?.textContent).toBe('moved from repo');
   });
 
-  // the word cut ("Seen on the scratch build and to be put right"): why git has no status is said once, in the heading
   it.each([
-    ['a failed watch', 'spawn git ENOENT', SUMMARY_COPY.gitUnavailable],
+    ['a failed watch', 'spawn git ENOENT', CARDS_COPY.environment.gitFailed],
     ['a folder outside a repository', 'not a git repository', SUMMARY_COPY.notRepository],
-  ])('says why there is no branch once, in the heading, after %s', async (_what, message, words) => {
+  ])('says why there is no branch, in the card, after %s', async (_what, message, words) => {
     fake = fakeClient({
       'git.unwatch': undefined, 'layout.get': { value: null }, 'layout.set': undefined,
       'session.observedFacts': { version: 1, appSessionId: MAIN.A, engineSessionId: null, writtenAt: '2026-10-01T00:00:00Z', source: 'journal', launches: [], engineVersion: null, model: null, effort: null, mode: null, outputStyle: null, plugins: null, contextUsage: null, complete: true },
@@ -640,7 +604,6 @@ describe('the Environment card follows the agent', () => {
     mount();
     await waitFor(() => expect(fake.invoked('git.watch')).toEqual([{ directory: REPO }]));
     await act(() => fake.fail('git.watch', message));
-    await waitFor(() => expect(header()).toContain(words));
-    expect(env().textContent!.split(words)).toHaveLength(2); // the words once
+    expect(await within(env()).findByText(words)).toBeTruthy();
   });
 });

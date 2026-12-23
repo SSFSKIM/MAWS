@@ -27,7 +27,7 @@ import { sidebarRow } from './support/sidebar';
 import { stubLaunchReady, writeStubEngine } from './support/stub-engine';
 import { latencyBudgets } from './support/latency';
 import { otherThemeColours } from './support/panel-support';
-import { hideSurfaces, openSurface, sessionCard, sessionCards, showSessionCards, sideColumn, surface } from './support/shell';
+import { cardFold, cardHeading, cardTitles, expectCardsStand, hideSideColumn, hideSurfaces, openSurface, sessionCard, sessionCards, showSessionCards, sideColumn, surface } from './support/shell';
 import { FINISHED_TURN_LINE } from './support/turn-line'; // the word cut (T1)
 
 const DIR_A = '/tmp/maws-harness/a'; // session A's directory in the harness scenario
@@ -50,23 +50,15 @@ const startedBy = (starter: string, taskId: string, description: string): Backgr
 const exitAt = (at: string): Partial<EngineSessionStatus> => ({ process: 'exited', exit: { code: 0, signal: null, reason: 'unknown', at, release: null }, backgroundTasks: [] });
 const SIBLING = listed('e2e-sibling-agent', 'local_agent', 'A sibling the main loop dispatched');
 const STOP_TASK = { shell: 'ba3cr5gnx', agent: 'ac2bd8a00d8e492f4', workflow: 'wkmzd07jp' };
-// The card column: the record's three cards, above the two for running work; the cards by title in order (the column's
-// scrolling list); the three's boxes, read once the Environment card's own read has answered (a read that lands redraws
-// the card, which is no move a card below it made). Session A's directory is no repository, so git's answer says so in
-// the card's heading and no push or pull request row follows it.
-const ABOVE = ['Environment', 'Context', 'Connectors'] as const;
-const cardTitles = (page: Page) => sessionCards(page).locator('div[aria-label="Session cards"] > section').evaluateAll((cards) => cards.map((card) => card.getAttribute('aria-label')));
-// The word cut (P67): a running card's heading draws its title and a bare count, "Agents 3"; the heading's button is
-// named with the count's meaning, "Agents 3 running".
-async function expectRunningHeading(card: Locator, title: 'Agents' | 'Background', running: number): Promise<void> {
-  await expect(card.locator('h3')).toHaveText(`${title} ${running}`);
-  await expect(card.locator('h3').getByRole('button')).toHaveAccessibleName(`${title} ${running} running`);
+// The right sidebar (docs/doperpowers/specs/2026-12-23-right-sidebar-design.md, Bindings 6 and 7): what the Agents or the
+// Background card says it holds, drawn at its heading's right and part of the heading's name, so it says it folded too.
+async function expectHeading(card: Locator, title: 'Agents' | 'Background', says: string, open: boolean): Promise<void> {
+  await expect(cardHeading(card)).toHaveText(says);
+  await expect(cardFold(card)).toHaveAccessibleName(`${title} ${says}`);
+  await expect(cardFold(card)).toHaveAttribute('aria-expanded', String(open));
 }
-const boxesOf = (page: Page) => Promise.all(ABOVE.map((name) => sessionCard(page, name).boundingBox()));
-async function settledBoxes(page: Page): Promise<Awaited<ReturnType<typeof boxesOf>>> {
-  await expect(sessionCard(page, 'Environment').locator('h3'), 'the Environment card’s git read has answered').toHaveText(/Not a git repository|Git unavailable/);
-  return boxesOf(page);
-}
+// Nothing in a card moves while the pointer is in it: a scene that waits for a card to fold takes the pointer out first.
+const pointerAway = (page: Page) => page.mouse.move(1, 1);
 // The UX wave's U8b end
 
 type HarnessWindow = { __maws_harness?: { page?: string; panel?: PanelHarnessApi; agents?: AgentsHarnessApi } };
@@ -479,7 +471,7 @@ test.describe('the #panel harness: the agent tools', () => {
     await expect.poll(async () => (await h.log())?.path).toBe(spillPath);
     const logs = async () => (await h.tabs()).filter((tab) => tab.toolId === 'log');
     const [first] = await logs();
-    await showSessionCards(h.page);
+    await hideSideColumn(h.page);
     await h.agents('clickTranscriptFullLog', 1);
     await expect(surface(h.page, 'log'), 'the Log in view').toBeVisible();
     await expect(sideColumn(h.page).locator(`[data-side-strip] [data-tab-id="${first.id}"]`).getByRole('tab'), 'the same tab, selected').toHaveAttribute('aria-selected', 'true');
@@ -524,7 +516,7 @@ test.describe('the #panel harness: the agent tools', () => {
     const fresh = freshLogs[0].id;
     expect(logIds).not.toContain(fresh);
     await expect.poll(async () => (await h.log())?.path).toBe(AGENTS_STOP_SHELL_TAIL.outputFile);
-    await showSessionCards(h.page);
+    await hideSideColumn(h.page);
     await h.open('background');
     await h.agents('output', AGENTS_STOP_SHELL_TAIL.taskId);
     await expect(surface(h.page, 'log'), 'the Log in view').toBeVisible();
@@ -554,7 +546,7 @@ test.describe('the #panel harness: the agent tools', () => {
     await expect.poll(tasks).toMatchObject({ heading: 'Tasks', rows: ['Task 2'], earlier: 1 });
     await h.agents('patchStatus', 'A', { taskListId: null });
     await expect.poll(tasks, 'no list known: no Tasks section').toEqual({ heading: '', label: null, rows: [], earlier: 0, unavailable: null });
-    expect((await h.background())!.notes, 'and no line about it').not.toContain('No list yet'); // the word cut (T233): the panel's words
+    expect((await h.background())!.notes, 'and no line about it').not.toContain('No tasks yet'); // the panel's words
     await h.panel('setStatus', 'A', null);
     await h.panel('setSession', 'A', { engineSessionId: 'sess-1' as never });
     // the word cut (T230): the disk-only session's list is no longer labelled `session list`
@@ -572,7 +564,7 @@ test.describe('the #panel harness: the agent tools', () => {
     await h.open('subagents');
     await expect.poll(async () => (await h.subagents())?.headings).toEqual(['Earlier 2']); // the word cut (T158): was On disk
     const lists = (await h.subagents())!;
-    expect(lists.notes).toContain('Status is known only while the session runs here');
+    expect(lists.notes).toContain('What each agent is doing is known only while this session runs');
     expect(lists.disk, 'Earlier is folded at first (the UX wave\'s U8b)').toEqual([]);
     await h.unfold('subagents', 'disk');
     // the word cut (T167): a row of unknown status has no second line
@@ -586,7 +578,7 @@ test.describe('the #panel harness: the agent tools', () => {
     // The UX wave's U8b (M7 decision 2): the past run is under Done, the shells' note at the top, nothing running.
     await h.open('background');
     await expect.poll(async () => (await h.background())?.headings).toEqual(['Done 1 · 1 workflow']);
-    expect((await h.background())!.notes).toEqual(['Shells and monitors are known only while the session runs here', 'Nothing running']);
+    expect((await h.background())!.notes).toEqual(['Commands and monitors are known only while this session runs', 'Nothing running']);
     await h.unfold('background', 'done');
     await expect.poll(async () => (await h.background())?.workflows).toEqual([expect.objectContaining({ status: 'completed', summary: 'Done' })]);
     const view = (await h.background())!;
@@ -668,8 +660,8 @@ test.describe('the #panel harness: the agent tools', () => {
   });
 
   // A7 (item 359): an agent whose own run has ended while shells it started still run stays under Running with its
-  // outcome word and how many run, and is under Done once the last of them ends. No agent runs, so no Agents card;
-  // its shells are rows of the Background card. The word cut (T169): "N tasks running".
+  // outcome word and how many run, and is under Done once the last of them ends. No agent runs, so the Agents card is
+  // folded to its count; the shells are rows of the Background card. The word cut (T169): "N tasks running".
   test('A7: an ended agent kept under Running by its shells reads finished · N tasks running, then moves to Done', async ({ maws }) => {
     const h = await Harness.open(maws);
     await h.load('A', 'pass1/subagent'); // both agents finished
@@ -683,14 +675,16 @@ test.describe('the #panel harness: the agent tools', () => {
     await h.agents('patchStatus', 'A', { backgroundTasks: shells });
     await expect.poll(async () => (await lists())?.agents.map((row) => row.line)).toEqual(['finished · 2 tasks running']);
 
-    await test.step('the column: the Background card lists the two shells, and there is no Agents card', async () => {
+    await test.step('the column: the Background card lists the two shells, and the Agents card is folded to its count', async () => {
       await showSessionCards(h.page);
+      await pointerAway(h.page);
       const card = sessionCard(h.page, 'Background');
-      await expectRunningHeading(card, 'Background', 2);
-      await expect(card.locator('[data-task-id]')).toHaveCount(2);
-      await expect(sessionCard(h.page, 'Agents')).toHaveCount(0);
+      await expectHeading(card, 'Background', '2 running', true);
+      await expect(card.locator('[data-background-row]')).toHaveCount(2);
+      await expectHeading(sessionCard(h.page, 'Agents'), 'Agents', '2 done', false);
       await h.agents('patchStatus', 'A', exitAt('2026-10-01T10:00:00.000Z')); // the shells end with the process
-      await expect(card, 'the card leaves with the last running task').toHaveCount(0);
+      await expectHeading(card, 'Background', '2 finished', false);
+      await expect(card.locator('[data-background-row]'), 'folded with the last running task').toHaveCount(0);
     });
     await h.open('subagents');
     await expect.poll(async () => (await lists())?.headings).toEqual(['Done 2']);
@@ -699,72 +693,88 @@ test.describe('the #panel harness: the agent tools', () => {
     h.expectQuietConsole();
   });
 
-  // A2, the Background card: drawn last while a task runs, so its coming and going moves nothing above it.
-  test('A2: a running shell draws the Background card last in the column; it leaves when the shell ends and nothing above it moves', async ({ maws }) => {
+  // A2, the Background card: a command's row opens its last output in place, and the panel's Log for the whole of it; once
+  // the last command ends the card keeps its place and folds to its count.
+  test('A2: a running shell draws the Background card; its row opens its last output in place, and once it ends the card folds to a count where it stands', async ({ maws }) => {
     const h = await Harness.open(maws);
     const { taskId } = AGENTS_STOP_SHELL_TAIL;
     await h.load('A', 'events/agents-stop-shell', { releaseTo: AGENTS_STOP_SHELL_TAIL.first }); // the shell runs
+    await h.agents('fakeFs', { spills: { [AGENTS_STOP_SHELL_TAIL.outputFile]: 'first line\nlast line\n' } });
     await showSessionCards(h.page);
     const card = sessionCard(h.page, 'Background');
-    await expectRunningHeading(card, 'Background', 1);
-    await expect(card.locator('[data-task-id]')).toHaveCount(1);
-    await expect(card.locator(`[data-task-id="${taskId}"] [data-part="description"]`)).toHaveText(SHELL.description);
-    await expect(sessionCard(h.page, 'Agents'), 'no agent runs').toHaveCount(0);
-    expect(await cardTitles(h.page), 'the card stands last').toEqual([...ABOVE, 'Background']);
+    const row = card.locator(`[data-background-row="${taskId}"]`);
+    const output = card.locator('[data-part="output"]');
+    const ORDER = ['Now', 'Background', 'Environment'];
+    await expectHeading(card, 'Background', '1 running', true);
+    await expect(card.locator('[data-background-row]')).toHaveCount(1);
+    await expect(row).toContainText(SHELL.description);
+    await expect(sessionCard(h.page, 'Agents'), 'no agent ran').toHaveCount(0);
+    expect(await cardTitles(sessionCards(h.page)), 'what runs, above where it runs').toEqual(ORDER);
 
-    await test.step('a press on its row opens the panel at that shell, and the column gives way', async () => {
-      await card.locator(`[data-task-id="${taskId}"]`).click();
-      await expect(surface(h.page, 'background').locator(`[data-shell="${taskId}"]`)).toHaveAttribute('data-selected', 'true');
-      await expect(sessionCards(h.page)).toBeHidden();
+    await test.step('a press on its row opens its last output in place, "Open all of it" its Log, and a second press closes it', async () => {
+      const press = row.getByRole('button').first();
+      await expect(press).toHaveAttribute('aria-expanded', 'false');
+      await press.click();
+      await expect(press).toHaveAttribute('aria-expanded', 'true');
+      await expect(output.locator('pre')).toHaveText('first line\nlast line');
+      await expect(sideColumn(h.page), 'no panel opens for it').toHaveCount(0);
+      await output.getByRole('button', { name: 'Open all of it', exact: true }).click();
+      await expect.poll(async () => (await h.log())?.path).toBe(AGENTS_STOP_SHELL_TAIL.outputFile);
+      await expectCardsStand(h.page, 'the cards stay beside the Log, or behind the line over it');
+      await showSessionCards(h.page);
+      if (await press.getAttribute('aria-expanded') === 'true') await press.click(); // still open where the column stayed
+      await expect(output).toHaveCount(0);
     });
 
-    await showSessionCards(h.page);
-    await expect(card).toBeVisible();
-    const nodes = await Promise.all(ABOVE.map((name) => sessionCard(h.page, name).elementHandle()));
-    const before = await settledBoxes(h.page);
+    await pointerAway(h.page);
+    const nodes = await Promise.all((['Now', 'Background', 'Environment'] as const).map((name) => sessionCard(h.page, name).elementHandle()));
     for (const n of AGENTS_STOP_SHELL_TAIL.batches) await h.release(n); // the recorded stop's frames: the shell ends
-    await expect(card, 'the card leaves with the shell').toHaveCount(0);
-    expect(await cardTitles(h.page)).toEqual([...ABOVE]);
-    expect(await boxesOf(h.page), 'nothing above it moved').toEqual(before);
-    expect(await Promise.all(nodes.map((node) => node!.evaluate((el) => el.isConnected))), 'the cards above are the same nodes').toEqual([true, true, true]);
+    await expectHeading(card, 'Background', '1 finished', false);
+    await expect(row, 'folded').toHaveCount(0);
+    expect(await cardTitles(sessionCards(h.page)), 'every card where it was').toEqual(ORDER);
+    expect(await Promise.all(nodes.map((node) => node!.evaluate((el) => el.isConnected))), 'the same nodes').toEqual([true, true, true]);
+    await cardFold(card).click();
+    await card.getByRole('button', { name: '1 finished', exact: true }).click();
+    await expect(row, 'what ended opens in place').toContainText(SHELL.description);
     h.expectQuietConsole();
   });
 
   // A2, the Agents card: two first-level agents, the outer one running the inner one, and a sibling the status lists.
-  test('A2: the Agents card opens the agent under a row from its (+1), its sibling keeping its place, and a press on a row opens that agent in the panel', async ({ maws }) => {
+  test('A2: the Agents card opens the agent under a row from its arrow, its sibling keeping its place, a press on a row opens that agent in the panel, and one that ends keeps its row', async ({ maws }) => {
     const h = await Harness.open(maws);
     const { outer, inner } = E7_NESTED_AGENTS;
     await h.load('A', 'pass3/nested-agents', { releaseTo: E7_NESTED_AGENTS.innerStart + 1 });
     await h.agents('patchStatus', 'A', { backgroundTasks: [SIBLING] }); // a second first-level agent, running
     await showSessionCards(h.page);
     const card = sessionCard(h.page, 'Agents');
-    const rowsOf = () => card.locator('[data-agent-row]').evaluateAll((rows) => rows.map((row) => `${(row as HTMLElement).dataset.depth}:${(row as HTMLElement).dataset.agentRow}`));
-    await expectRunningHeading(card, 'Agents', 3); // every running agent, the nested one too
+    const rowsOf = () => card.locator('[data-agent-row]').evaluateAll((rows) => rows.map((row) => `${(row as HTMLElement).dataset.level}:${(row as HTMLElement).dataset.agentRow}`));
+    await expectHeading(card, 'Agents', '3 running', true); // every running agent, the nested one too
     await expect(card.locator('[data-agent-row]'), 'first-level agents only').toHaveCount(2);
     const firstLevel = await rowsOf();
-    expect([...firstLevel].sort(), 'the two roots, each at depth 0').toEqual([`0:${outer}`, `0:${SIBLING.taskId}`].sort());
+    expect([...firstLevel].sort(), 'the two roots, each at the first level').toEqual([`0:${outer}`, `0:${SIBLING.taskId}`].sort());
     await expect(card.locator(`[data-agent-row="${SIBLING.taskId}"] [data-part="under"]`), 'nothing runs under the sibling').toHaveCount(0);
     await expect(sessionCard(h.page, 'Background'), 'no background task runs').toHaveCount(0);
     const outerRow = card.locator(`[data-agent-row="${outer}"]`);
     const title = await outerRow.locator('[data-part="title"]').innerText();
     const disclosure = outerRow.locator('[data-part="under"]');
-    await expect(disclosure).toHaveText('(+1)');
+    const underCount = outerRow.locator('[data-part="under-count"]');
+    await expect(underCount).toHaveText('+1');
     await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
     await expect(disclosure).toHaveAccessibleName(`1 agent running under ${title}`);
     await outerRow.locator('[data-part="open"]').focus();
     await h.page.keyboard.press('Tab');
     await expect(disclosure, 'two keyboard stops, the row first').toBeFocused();
     await disclosure.click();
-    await expect(card.locator(`[data-agent-row="${inner}"]`), 'the inner agent beneath the row').toHaveAttribute('data-depth', '1');
+    await expect(card.locator(`[data-agent-row="${inner}"]`), 'the inner agent beneath the row').toHaveAttribute('data-level', '1');
     await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-    await expect(disclosure, 'opened: the arrow turned and no count').toHaveText('');
+    await expect(underCount, 'opened: the arrow turned and no count').toHaveCount(0);
     await expect(disclosure).toHaveAccessibleName(`Agents under ${title}`);
     expect(await rowsOf(), 'the inner agent comes in under its row; the sibling keeps its place').toEqual(firstLevel.flatMap((row) => (row === `0:${outer}` ? [row, `1:${inner}`] : [row])));
 
     await test.step('a press on the nested row opens that agent; the panel shows the same row opened', async () => {
       await card.locator(`[data-agent-row="${inner}"] > [data-part="open"]`).click();
       await expect.poll(async () => (await h.drillIn())?.agentId).toBe(inner);
-      await expect(sessionCards(h.page), 'the column gives way').toBeHidden();
+      await expectCardsStand(h.page, 'the cards stay beside the panel, or behind the line over it');
       await h.agents('back');
       await expect.poll(async () => (await h.agents('tree'))?.filter(({ agentId }) => agentId !== SIBLING.taskId).map(({ agentId, depth, under }) => ({ agentId, depth, under }))).toEqual([
         { agentId: outer, depth: 0, under: { count: '', expanded: true } },
@@ -774,15 +784,19 @@ test.describe('the #panel harness: the agent tools', () => {
     });
 
     await showSessionCards(h.page);
+    await pointerAway(h.page);
+    const whole = await rowsOf();
+    expect([...whole].sort(), 'the branch is open still').toEqual([...firstLevel, `1:${inner}`].sort());
+    const stateOf = (agentId: string) => card.locator(`[data-agent-row="${agentId}"]`).getAttribute('data-state');
     await h.agents('releaseThrough', 'A', E7_NESTED_AGENTS.innerFinish);
-    await expectRunningHeading(card, 'Agents', 2);
-    await expect(card.locator('[data-agent-row]')).toHaveCount(2);
-    await expect(outerRow.locator('[data-part="under"]'), 'no agent runs under it: neither count nor arrow').toHaveCount(0);
+    await expectHeading(card, 'Agents', '2 running · 1 done', true);
+    expect([await stateOf(outer), await stateOf(inner), await rowsOf()], 'one that ends keeps its row, its mark alone changed').toEqual(['running', 'done', whole]);
     await h.agents('releaseThrough', 'A', E7_NESTED_AGENTS.outerFinish);
-    await expectRunningHeading(card, 'Agents', 1);
-    expect(await rowsOf(), 'the sibling alone').toEqual([`0:${SIBLING.taskId}`]);
+    await expectHeading(card, 'Agents', '1 running · 2 done', true);
+    expect([await stateOf(outer), await rowsOf()]).toEqual(['done', whole]);
     await h.agents('patchStatus', 'A', exitAt('2026-10-01T10:00:00.000Z')); // the sibling ends with the process
-    await expect(card, 'the card leaves with the last running agent').toHaveCount(0);
+    await expectHeading(card, 'Agents', '3 done', false);
+    await expect(card.locator('[data-agent-row]'), 'folded after the last agent').toHaveCount(0);
     h.expectQuietConsole();
   });
   // The UX wave's U8b end
@@ -892,7 +906,7 @@ test.describe('the #panel harness: the agent tools', () => {
         async () => {
           await h.load('A', 'events/agents-stop-shell', { releaseTo: AGENTS_STOP_SHELL_TAIL.first });
           await showSessionCards(h.page);
-          await expect(sessionCard(h.page, 'Background').locator('[data-task-id]')).toHaveCount(1);
+          await expect(sessionCard(h.page, 'Background').locator('[data-background-row]')).toHaveCount(1);
         },
       ],
     ];
@@ -990,7 +1004,7 @@ test.describe('E7: the orchestration views', () => {
     await bothThemes(h, 'g1-widget', h.region);
     const liveFacts = widgetFacts(await widget());
     // the transcript's workflow ref, on the live session, opens the same widget
-    await showSessionCards(h.page);
+    await hideSideColumn(h.page);
     await h.agents('clickTranscriptSubagent', 1);
     await expect(surface(h.page, 'background')).toBeVisible();
     await expect.poll(async () => widgetFacts(await widget()), 'the ref opens the run it names').toEqual(liveFacts);
@@ -999,7 +1013,7 @@ test.describe('E7: the orchestration views', () => {
       await h.load('A', 'pass2/workflow'); // the same run recorded live: its Workflow call names the run's ids
       await h.agents('clearStatus', 'A');
       await h.agents('fixtureFs', 'workflow-disk');
-      await showSessionCards(h.page);
+      await hideSideColumn(h.page);
       await h.agents('clickTranscriptSubagent', 1); // the workflow ref
       await expect(surface(h.page, 'background')).toBeVisible();
       await expect.poll(async () => widgetFacts(await widget()), 'the disk snapshot reads as the live frames did').toEqual(liveFacts);

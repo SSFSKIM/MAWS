@@ -7,11 +7,13 @@ import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
 import type { TabRef } from '@shared/ipc/schema/layout';
+import { useHeldRecord } from '../../../lane-a/terminal-records';
+import { useSessionStanding } from '../../../panel/session-standing';
 import { useShownFolder } from '../../../sessions/gone-folder';
 import { GoneNotice, OfferedFolder } from '../../../sessions/GoneFolder';
-import { useSessions } from '../../../stores/sessions';
 import { useLayout } from '../../../stores/layout';
 import { heldTabs } from '../../../stores/spaces';
+import { Standing } from '../../../ui/standing';
 import { REVIEW_COPY } from '../copy';
 import { parseRef } from './review-model';
 import { useReview } from './review-store';
@@ -77,10 +79,13 @@ function Unavailable({ message, detail }: { message: string; detail: string }) {
 
 export function DiffTab({ tab }: { tab: DiffTabRef }) {
   const ref = parseRef(tab.ref);
-  const { directory, gone, offered } = useShownFolder(useSessions((s) => s.records.get(tab.appSessionId)));
+  const record = useHeldRecord(tab.appSessionId);
+  const { directory, gone, offered } = useShownFolder(record);
+  const standing = useSessionStanding(tab.appSessionId, record, REVIEW_COPY.standing); // why there is no folder to review
   if (!ref) return <Unavailable message={REVIEW_COPY.unavailable(REVIEW_COPY.unknownRef)} detail={tab.ref} />;
+  if (standing !== null) return <Standing state={standing} />;
   if (gone !== null && directory === null) return <GoneNotice appSessionId={tab.appSessionId} gone={gone} />;
-  if (directory === null) return <Unavailable message={REVIEW_COPY.noSession} detail={tab.ref} />;
+  if (directory === null) return null; // unreachable: no folder always has a standing
   return (
     <OfferedFolder appSessionId={tab.appSessionId} offered={offered}>
       <DiffTabBody tab={tab} parsed={ref} directory={directory} />

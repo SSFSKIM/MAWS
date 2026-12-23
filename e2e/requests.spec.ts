@@ -1182,10 +1182,11 @@ test('a prompt’s keys: Esc from no focus, ⌘Enter from the empty composer, �
 
 // Acceptance 6 and 7 in the shell: the card column's first card, "Waiting for you 3" (the word cut, N111: a bare count
 // named "3 requests"), lists the session's waiting
-// requests oldest first (the question, then the two prompts). Its line for the younger prompt opens it at the end and
-// puts the keyboard on the end row, so ⌘Enter answers the younger; the count follows each answer, and once nothing
-// waits the card is absent.
-test('the column’s card lists what waits, oldest first; a line opens its request at the end and the answer is that one’s; with nothing waiting the card is absent', async () => {
+// requests oldest first (the question, then the two prompts). A command the card shows whole has Allow and Deny under its
+// line, for the pointer alone: a key on either goes to the request and answers nothing. The line for the younger prompt
+// opens it at the end and puts the keyboard on the end row, so ⌘Enter answers the younger; the older is denied from the
+// card; the count follows each answer, and once nothing waits the card is absent.
+test('the column’s card lists what waits, oldest first; a line opens its request at the end and the answer is that one’s; a command shown whole is answered from the card by the pointer and by no key; with nothing waiting the card is absent', async () => {
   test.setTimeout(150_000);
   const scene = await discoveredShell(['several requests waiting']);
   try {
@@ -1222,7 +1223,21 @@ test('the column’s card lists what waits, oldest first; a line opens its reque
     expect(question, 'the question is listed').toBeDefined();
     const order = [await addressed(page, question!.id), await itemOf(older), await itemOf(younger)];
     expect(await card.locator('[data-waiting-card-line]').evaluateAll((buttons) => buttons.map((b) => b.getAttribute('data-waiting-card-line'))), 'oldest first').toEqual(order);
-    await expect(card.getByRole('button', { name: /Allow|Deny|Submit/ }), 'the card answers nothing itself').toHaveCount(0);
+    // what the card may answer: a command it shows whole, and never the question, whose way is the chat
+    const actsOf = (item: string) => card.locator(`[data-waiting-card-line="${item}"] + [data-decision-buttons]`);
+    await expect(actsOf(order[1]!).locator('[data-whole-request]'), 'the older command, whole').toHaveText('ls docs');
+    await expect(actsOf(order[2]!).locator('[data-whole-request]'), 'and the younger').toHaveText('make lint');
+    await expect(card.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(2);
+    await expect(card.getByRole('button', { name: 'Deny', exact: true })).toHaveCount(2);
+    await expect(actsOf(order[0]!), 'the question has neither').toHaveCount(0);
+
+    // a key on the younger's Allow, past the wait a press needs, goes to the request and answers nothing
+    await page.waitForTimeout(600);
+    await actsOf(order[2]!).getByRole('button', { name: 'Allow', exact: true }).press('Enter');
+    await expect(open.getByTestId('request-input'), 'the key brought the younger to the end').toHaveText('make lint');
+    expect(await resolvedPermissions(page, id), 'and answered nothing').toEqual([]);
+    await card.locator(`[data-waiting-card-line="${order[1]}"]`).click();
+    await expect(open.getByTestId('request-input')).toHaveText('ls docs');
 
     // the younger's line: opened at the end, the keyboard on its row, and ⌘Enter answers it
     await card.locator(`[data-waiting-card-line="${order[2]}"]`).click();
@@ -1233,8 +1248,11 @@ test('the column’s card lists what waits, oldest first; a line opens its reque
     await expect(card.getByRole('heading')).toHaveText('Waiting for you 2');
     await expect(card.getByRole('heading')).toHaveAccessibleName('Waiting for you 2 requests');
 
-    await open.getByRole('button', { name: 'Deny', exact: true }).click();
-    await expect.poll(() => resolvedPermissions(page, id)).toEqual([[younger, 'allow'], [older, 'deny']]);
+    // the older, denied from the card: a press counts once the block has stood where it is for a moment
+    await expect(async () => {
+      if ((await resolvedPermissions(page, id)).length < 2) await actsOf(order[1]!).getByRole('button', { name: 'Deny', exact: true }).click({ timeout: 1_000 });
+      expect(await resolvedPermissions(page, id)).toEqual([[younger, 'allow'], [older, 'deny']]);
+    }).toPass({ timeout: 15_000, intervals: [600] });
     await expect(card.getByRole('heading'), 'one waits: no count').toHaveText('Waiting for you');
 
     // the question's line goes to its row; answered there, the card is absent

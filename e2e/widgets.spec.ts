@@ -1978,12 +1978,12 @@ test.describe('plugin management (E8)', () => {
     expect(backend.consoleErrors()).toEqual([]);
   });
 
-  test('the Connectors card counts the loaded plugins and reloads mods and skills; /skills reloads skills', async ({ appBackend: backend }) => {
+  test('the Environment card counts the loaded plugins and reloads mods and skills; /skills reloads skills', async ({ appBackend: backend }) => {
     const { page } = backend;
     await holdOperations(backend, true);
-    // The product's window: the session's tab and the Plugins controls inside its floating Connectors card.
+    // The product's window: the session's tab and the Plugins controls at the end of its Environment card.
     await (await sidebarRow(page, { appSessionId: READY })).click();
-    const plugins = await unfoldSessionCard(page, 'Connectors');
+    const plugins = await unfoldSessionCard(page, 'Environment');
     // pass2/real-settings seq 15. The word cut (P65): the line is the count alone, "11 plugins", while it is loaded now
     await expect(plugins.getByText('11 plugins', { exact: true })).toBeVisible();
     await expect(plugins).not.toContainText('Loaded now');

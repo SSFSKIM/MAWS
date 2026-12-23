@@ -8,7 +8,9 @@ import { ReviewIcon } from '../../../ui/workspace-icons';
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
+import { useSessionStanding } from '../../../panel/session-standing';
 import type { PanelTool, PanelToolContext, PanelToolInit } from '../../../panel/tool';
+import { Standing } from '../../../ui/standing';
 import { REVIEW_COPY } from '../copy';
 import type { ReviewParams } from './review-model';
 import { useReview } from './review-store';
@@ -47,6 +49,7 @@ function ReviewBody({ state, ctx }: { state: ReviewState; ctx: PanelToolContext 
   // wave U8c-2: the agent moved); an open() waiting is applied after that. Until then nothing renders, so no read is made
   // for the old scope and nothing chosen in the old folder is applied to the new one; the same session in the same folder
   // keeps its shell mounted while an open() re-targets it (the shell decides no default while the request waits).
+  const standing = useSessionStanding(shown, ctx.session, REVIEW_COPY.standing); // why there is no folder to review
   const synced = useStore(ui, (s) => s.session === shown && s.directory === directory);
   const requested = useStore(ui, (s) => s.request !== null);
   useEffect(() => {
@@ -57,10 +60,9 @@ function ReviewBody({ state, ctx }: { state: ReviewState; ctx: PanelToolContext 
     if (Object.keys(next).length > 0) ui.setState(next);
   }, [ui, shown, directory, synced, requested]);
 
+  if (standing !== null) return <Standing state={standing} />;
   if (shown !== null && gone !== null && directory === null) return <GoneNotice appSessionId={shown} gone={gone} />;
-  if (shown === null || directory === null) {
-    return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{REVIEW_COPY.noSession}</p>;
-  }
+  if (shown === null || directory === null) return null; // unreachable: no folder always has a standing
   if (!synced) return null;
   return (
     <OfferedFolder appSessionId={shown} offered={offered}>

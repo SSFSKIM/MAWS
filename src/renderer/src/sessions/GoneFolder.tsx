@@ -13,9 +13,10 @@ import { SUMMARY_COPY } from '../panel/copy';
 import { INLINE_LINK, prDetails } from '../panel/summary/pr-line';
 import { openPullUrl } from '../pulls/open';
 import { prStateKey } from '../tools/scm/queries';
+import { STANDING_BUTTON } from '../ui/standing';
 import { GONE, useGoneFolders, type Gone, type Offer } from './gone-folder';
 
-const BUTTON = 'shrink-0 rounded-sm bg-bg-hover px-2 py-1 text-ui-sm text-fg outline-accent hover:bg-bg-active focus-visible:outline-2';
+const BACK = 'h-[26px] shrink-0 rounded-md border border-border-strong bg-bg px-2.5 text-ui-sm text-fg outline-accent hover:bg-bg-hover focus-visible:outline-2';
 
 // The module is loaded at the press: a tool's view that imported it would join the shell's cycle.
 const newChatIn = (offer: Offer) => void import('../keymap/actions-runtime').then(({ newChat }) => newChat({ row: offer.projectId }));
@@ -24,15 +25,15 @@ const newChatIn = (offer: Offer) => void import('../keymap/actions-runtime').the
 export function OfferButton({ appSessionId, gone, onTake }: { appSessionId: AppSessionId; gone: Gone; onTake?(): void }) {
   const { offer } = gone;
   if (offer === null) return <p className="m-0 text-ui-sm text-fg-muted">{GONE.noOffer}</p>;
-  if (!offer.here) return <button type="button" className={BUTTON} onClick={() => newChatIn(offer)}>{GONE.newChat}</button>;
-  return <button type="button" className={BUTTON} onClick={onTake ?? (() => useGoneFolders.getState().take(appSessionId, true))}>{GONE.show(offer)}</button>;
+  if (!offer.here) return <button type="button" className={STANDING_BUTTON} onClick={() => newChatIn(offer)}>{GONE.newChat}</button>;
+  return <button type="button" className={STANDING_BUTTON} onClick={onTake ?? (() => useGoneFolders.getState().take(appSessionId, true))}>{GONE.show(offer)}</button>;
 }
 
-/** In the place of a tool's body: what is gone, its branch, and what may be shown instead. */
+/** In the place of a tool's body, drawn as the five states are (../ui/standing.tsx): what is gone, its branch, and what may be shown instead. */
 export function GoneNotice({ appSessionId, gone, children, button }: { appSessionId: AppSessionId; gone: Gone; children?: ReactNode; button?: ReactNode }) {
   return (
-    <div role="status" data-gone-folder={gone.path} className="flex h-full flex-col items-center justify-center gap-2 bg-bg p-6 text-center">
-      <p className="m-0 text-ui text-fg">{GONE.title(gone)}</p>
+    <div role="status" data-gone-folder={gone.path} data-standing="nothing" className="flex h-full min-h-0 flex-col items-center justify-center gap-1 overflow-y-auto p-6 text-center text-ui">
+      <p className="m-0 max-w-80 font-medium text-fg">{GONE.title(gone)}</p>
       <p className="m-0 font-mono text-ui-sm break-all text-fg-muted">{gone.path}</p>
       {gone.branch !== null && <p className="m-0 text-ui-sm break-all text-fg-muted">{SUMMARY_COPY.branch(gone.branch)}</p>}
       {children}
@@ -48,7 +49,7 @@ export function OfferedFolder({ appSessionId, offered, children }: { appSessionI
     <div className="flex h-full min-h-0 flex-col">
       <div role="status" data-offered-folder={offered.path} className="flex shrink-0 items-center gap-2 border-b border-border bg-bg-raised px-3 py-1.5 text-ui-sm text-fg">
         <span className="min-w-0 flex-1 wrap-anywhere">{GONE.showing(offered)}</span>
-        <button type="button" className={BUTTON} onClick={() => useGoneFolders.getState().take(appSessionId, false)}>{GONE.back}</button>
+        <button type="button" className={BACK} onClick={() => useGoneFolders.getState().take(appSessionId, false)}>{GONE.back}</button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col">{children}</div>
     </div>

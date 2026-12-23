@@ -1177,7 +1177,7 @@ test('UX wave U5a: a document’s count ignores a card opened and closed unsent 
     expect(read?.comments.map(({ anchor, text: words }) => ({ kind: anchor.kind, locator: anchor.locator, text: words }))).toEqual([{ kind: 'artifact-comment', locator: U5A_QUOTE, text: U5A_COMMENT }]);
     expect(content[0]!.text, 'one comment’s text, as a single comment has always been written').toBe(commentsMessage(read!.comments, 'main'));
     await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: parent as never })).turn, { timeout: 20_000, message: 'the comment’s turn ended' }).toBeNull();
-    await expect(page.locator('[data-region="main"]').getByText(U5A_REPLY)).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[data-region="main"] [data-transcript-scroller]').getByText(U5A_REPLY)).toBeVisible({ timeout: 20_000 });
     expect(maws.consoleErrors()).toEqual([]);
   } finally {
     await c.cleanup();

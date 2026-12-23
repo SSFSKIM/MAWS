@@ -281,11 +281,11 @@ test('a document’s tab dropped beside an Artifacts tool that shows the same do
   expect(launch!.consoleErrors(), 'the console stays free of errors').toEqual([]);
 });
 
-const regionWidth = (page: Page, region: 'sidebar' | 'main' | 'panel') => page.evaluate((r) => Math.round(document.querySelector(`[data-region="${r}"]`)?.getBoundingClientRect().width ?? -1), region);
+const regionWidth = (page: Page, region: 'sidebar' | 'main' | 'panel' | 'cards') => page.evaluate((r) => Math.round(document.querySelector(`[data-region="${r}"]`)?.getBoundingClientRect().width ?? -1), region);
 
 test('the editor header’s Expand keeps a compressed composer and folds the right panel; reopening and Restore split preserve the draft', async () => {
   test.setTimeout(120_000);
-  const page = await start();
+  const page = await start(undefined, [1280, 820]); // the session's cards one line over the panel's tab, so the split has main's width
   await (await sidebarRow(page, 'Harness A')).click();
   const id = await documentInMain(page, 'B3 expand');
   await menu('pane.split'); // the document into a right pane
@@ -423,6 +423,8 @@ test('a comment draft moves with its document, right sidebar → main space and 
 // beside a session in main after Expand pane, which folds the right panel (P4-B3x, P4 Decision Log 40: the expanded
 // document keeps WR #12's reading column beside the conversation), then after Restore split, the panel back and the tier as it was in the split. What
 // the margin draws in each is asserted; the widths go to the report.
+// The session's cards stand in main's right edge wherever the window has room for them: `cards` is their column's width, 0
+// where they are one line over the panel's tab or the right side is closed.
 // `current`: whether the app has read the layout measured here (ticket 760). The session space and the margin write the widths
 // they last drew from (`data-document-session-width`, `data-margin-measured`), each read the way the app reads it, in
 // the same evaluate as the reading.
@@ -473,7 +475,7 @@ for (const [width, height] of [[1280, 820], [1512, 982]] as const) test(`the doc
   await record.getByRole('complementary', { name: 'Comments' }).locator('article[data-thread]').getByRole('button', { name: 'Reopen' }).click();
   await toolbar.getByRole('button', { name: /^Comments/ }).click();
   await expect(record.getByRole('complementary', { name: 'Comments' })).toHaveCount(0);
-  const widths = async () => ({ sidebar: await regionWidth(page, 'sidebar'), main: await regionWidth(page, 'main'), panel: await regionWidth(page, 'panel') });
+  const widths = async () => ({ sidebar: await regionWidth(page, 'sidebar'), main: await regionWidth(page, 'main'), panel: await regionWidth(page, 'panel'), cards: Math.max(0, await regionWidth(page, 'cards')) });
   const readings: Record<string, unknown> = {};
 
   // (c) the panel floated (⌥⌘B): the panel spans the area, the session's card over its body at the bottom right
@@ -549,14 +551,17 @@ for (const [width, height] of [[1280, 820], [1512, 982]] as const) test(`the doc
   }
   expect(floated.conversation, 'WR #12 reserves the open conversation’s actual default column').toBe(420);
   for (const reading of [alone, closed, split, expanded, restored]) expect(reading.conversation, 'a docked session leaves no conversation column').toBe(0);
-  expect(alone.host, 'the alone document fills its main region').toBe(alone.main);
-  expect(closed.host, 'closing the panel leaves no empty column beside the main document').toBe(closed.main);
+  expect(alone.cards, 'the cards beside the document where it and the panel leave a chat’s width, else their line over the panel').toBe(width === 1280 ? 0 : 296);
+  expect(alone.host + alone.cards, 'the alone document and the cards fill the main region').toBe(alone.main);
+  expect(closed.cards, 'the cards beside the document with the panel closed').toBe(296);
+  expect(closed.host + closed.cards, 'closing the panel leaves no empty column beside the main document').toBe(closed.main);
+  expect(expanded.cards, 'Expand takes the cards with the panel').toBe(0);
   expect(expanded.host, 'the expanded document and conversation fill the whole main region').toBe(expanded.main);
   expect(expanded.main, 'the expanded document has the panel-closed main column').toBe(closed.main);
   expect(alone.sidebar + alone.main + alone.panel, 'docked regions account for the whole window').toBe(width);
   expect(closed.sidebar + closed.main, 'closed-panel regions account for the whole window').toBe(width);
   expect(expanded.scrollBox, 'Expand gives the document every pixel beside the 240px sidebar').toBe(width - 240);
-  expect(gain, 'Expand returns the narrow surface’s full 360 px to the document (UX wave U8b: a narrow tool’s automatic width)').toBe(360);
+  expect(gain, 'Expand returns the narrow surface’s full 360 px to the document (UX wave U8b: a narrow tool’s automatic width), and the cards’').toBe(360 + alone.cards);
   expect(expanded.scrollBox, 'Expand is wider than the preceding split').toBeGreaterThan(split.scrollBox);
 });
 

@@ -64,7 +64,7 @@ describe('the loaded line', () => {
     expect(el.textContent).toContain('Loaded now');
     expect(screen.getByRole('button', { name: 'Reload plugins' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reload skills' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
   });
 
   it('resumable, failed or needing trust with observed facts: as of its age, the problems, and Refresh', () => {
@@ -74,7 +74,7 @@ describe('the loaded line', () => {
       expect(el.textContent).toContain('3 plugins loaded in this session');
       expect(el.textContent).toContain(`as of ${REL.ago(2, 'day')}`); // the word cut (P664)
       expect(screen.getByRole('button', { name: '1 problem' })).toBeTruthy();
-      expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Start the session to refresh this' })).toBeTruthy();
       cleanup();
     }
     expect(acquires()).toEqual([]);
@@ -84,7 +84,7 @@ describe('the loaded line', () => {
     line({ loaded: session(UNKNOWN) });
     expect(document.querySelector('[data-plugins-loaded]')!.firstElementChild!.textContent).toBe('Not observed yet');
     expect(screen.queryByText(/loaded in this session/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start the session to refresh this' })).toBeTruthy();
     cleanup();
     const onShowLoaded = vi.fn();
     line({ onShowLoaded });
@@ -98,26 +98,26 @@ describe('the loaded line', () => {
     acquire = () => new Promise((resolve) => (answer = resolve));
     line({});
     expect(acquires()).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the session to refresh this' }));
     expect(acquires()).toEqual([['session.acquire', { appSessionId: BARE, reason: 'read' }, TEST_MACHINE]]);
     expect(await screen.findByRole('progressbar', { name: 'Starting…' })).toBeTruthy(); // the word cut (P523)
-    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
     await act(async () => answer(READY));
-    expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start the session to refresh this' })).toBeTruthy();
     expect(acquires()).toHaveLength(1);
   });
 
   it('a refusal shows its words on the line and Refresh stays; a docked trust card is pointed at', async () => {
     acquire = async () => ({ status: 'refused', appSessionId: BARE, reason: 'busy', message: 'The session is busy elsewhere' }) as AcquireOutcome;
     const el = line({});
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the session to refresh this' }));
     await waitFor(() => expect(el.textContent).toContain('The session is busy elsewhere'));
-    expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start the session to refresh this' })).toBeTruthy();
     cleanup();
     useReadLoads.setState({ loads: new Map() });
     acquire = async () => ({ status: 'needs_trust', appSessionId: BARE, trust: { directory: '/work/gone', trustKey: '/work/gone', keyKind: 'directory', configPath: '/cfg/.claude.json', trusted: false, source: null, isHome: false, found: [] } }) as AcquireOutcome;
     const again = line({}, 'needs_trust');
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the session to refresh this' }));
     await waitFor(() => expect(again.textContent).toContain('Trust this folder in the session to continue'));
   });
 
@@ -127,7 +127,7 @@ describe('the loaded line', () => {
     };
     invoke.mockImplementationOnce(async () => ({ ok: false, error: { code: 'host_unavailable', message: 'the engine host is not running' } }) as never);
     const el = line({});
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the session to refresh this' }));
     await waitFor(() => expect(el.textContent).toContain('the engine host is not running'));
   });
 
@@ -144,7 +144,7 @@ describe('the loaded line', () => {
   it('starting: the quiet spinner in place of Refresh', async () => {
     line({ availability: 'starting' });
     expect(await screen.findByRole('progressbar', { name: 'Starting…' })).toBeTruthy(); // the word cut (P523)
-    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
   });
 
   it('foreign-held: the facts read-only, the holder named and its actions in place of Refresh', () => {
@@ -154,19 +154,19 @@ describe('the loaded line', () => {
     expect(screen.getByText('Held by terminal · 4242')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Take over here' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
   });
 
   it('archived: the facts and the state in words, no Refresh; a missing directory names it and lets Refresh try again', () => {
     withSession('archived', { archived: true });
     line({ availability: 'archived' });
     expect(screen.getByText('Archived · unarchive it to continue')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
     cleanup();
     withSession('missing_directory');
     const el = line({ availability: 'missing_directory' });
     expect(screen.getByText('Directory not found: /work/gone')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Refresh' })).toBeTruthy(); // main forgets the state at the next attempt
+    expect(screen.getByRole('button', { name: 'Start the session to refresh this' })).toBeTruthy(); // main forgets the state at the next attempt
     expect(el.textContent).toContain(`as of ${REL.ago(2, 'day')}`);
   });
 
@@ -177,7 +177,7 @@ describe('the loaded line', () => {
     const loaded = session(LAST);
     const props: LoadedLineProps = { appSessionId: ID, availability: 'resumable', loaded, reloads: null, onShowLoaded: () => {}, now: NOW };
     const view = render(<LoadedLine {...props} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the session to refresh this' }));
     view.rerender(<LoadedLine {...props} availability="usable" loaded={{ ...loaded, ...NOW_FACTS }} reloads={RELOADS} />);
     expect(await screen.findByRole('progressbar', { name: 'Starting…' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reload plugins' })).toBeNull();

@@ -18,6 +18,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppSessionId, TaskId } from '@shared/graph/ids';
 import type { PanelTool, PanelToolContext } from '../../../panel/tool';
+import { Standing } from '../../../ui/standing';
 import type { Job } from 'desk-hub/protocol';
 import { useDrivenJobs } from '../../../lane-a/jobs/lane-jobs'; // P5 O9 M5
 import { taskNodeOf } from '../../../lane-a/jobs/job-nodes'; // P5 O9 M5
@@ -243,7 +244,7 @@ function BackgroundBody({ state, ctx }: { state: BackgroundHandle; ctx: PanelToo
   useEffect(() => state.follow(ctx.appSessionId), [state, ctx.appSessionId]);
   const { appSessionId } = ctx;
   if (appSessionId === null) {
-    return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{BACKGROUND_COPY.noSession}</p>;
+    return <Standing state={{ kind: 'nothing', title: BACKGROUND_COPY.noSession }} />;
   }
   // Until the follow lands, another session's selection and scroll are not shown over this one.
   const own = snapshot.appSessionId === appSessionId;
