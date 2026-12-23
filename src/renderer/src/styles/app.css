@@ -24,10 +24,13 @@
    self-references; tokens.css must stay unlayered so its declarations win the cascade over them. */
 @theme inline {
   --color-bg: var(--bg);
+  --color-rail: var(--rail);
+  --color-focus: var(--focus);
   --color-bg-raised: var(--bg-raised);
   --color-bg-overlay: var(--bg-overlay);
   --color-bg-hover: var(--bg-hover);
   --color-bg-active: var(--bg-active);
+  --color-scrim: var(--scrim);
   --color-border: var(--border);
   --color-border-strong: var(--border-strong);
   --color-fg: var(--fg);
@@ -55,8 +58,11 @@
   --font-prose: var(--font-prose);
   --font-mono: var(--font-mono);
 
+  /* The half-pixel sizes on whole-pixel lines: 20px and 18px. */
   --text-ui: var(--text-ui);
+  --text-ui--line-height: calc(20 / 13.5);
   --text-ui-sm: var(--text-ui-sm);
+  --text-ui-sm--line-height: calc(18 / 12.5);
   --text-prose: var(--text-prose);
   --text-code: var(--text-code);
 
@@ -114,6 +120,14 @@
     font-family: var(--font-ui);
     font-size: var(--text-ui);
     -webkit-font-smoothing: antialiased;
+    accent-color: var(--accent);
+  }
+
+  /* Change ink and ground together: a release transition also animates theme swaps,
+     leaving light icons on dark paper (or the reverse) for the first frame. */
+  .glyph-control:enabled:active:not([aria-disabled="true"]) {
+    background: var(--bg-active);
+    color: var(--fg);
   }
 }
 

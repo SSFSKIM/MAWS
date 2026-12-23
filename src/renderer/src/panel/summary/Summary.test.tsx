@@ -1,4 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query';
+import { applyLaneAState, noteLaneAUsage, resetLaneAStore, useLaneA, type LaneAUsage } from '../../stores/lane-a';
+import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
 import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -259,6 +261,19 @@ describe('floating session cards', () => {
     expect(within(region('Environment')).getByText('Opus 5.5 High')).toBeTruthy();
   });
 
+  it('names a terminal session’s model from its bridge, whose record knows none, as the composer’s chip does', () => {
+    useSessions.setState((s) => ({ records: new Map(s.records).set(A, record(A, { projectId: P, holder: { kind: 'terminal', pid: 4242 }, model: { requested: null, resolved: null }, effort: null })), engine: new Map() }));
+    act(() => {
+      applyLaneAState(A, laneAState(A, { model: 'claude-opus-5-5[1m]', effort: 'high' }));
+      useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(A, laneACatalog({ models: { options: ['opus'], aliases: { opus: 'claude-opus-5-5[1m]' } } })) }));
+    });
+    mount();
+    const line = within(region('Environment')).getByText('Opus High');
+    expect(accessibleDescription(line)).toBe('claude-opus-5-5[1m]');
+    expect(within(region('Environment')).queryByText(SUMMARY_COPY.modelUnknown)).toBeNull();
+    act(() => resetLaneAStore());
+  });
+
   it('reads sampled context without presenting an unknown sample as zero', async () => {
     mount();
     expect(within(region('Context')).getByRole('button', { expanded: false }).textContent).toBe('Context'); // the word cut (P52): no "Not reported"
@@ -269,6 +284,16 @@ describe('floating session cards', () => {
     expect(within(region('Context')).getByText('42,812 of 200,000 tokens')).toBeTruthy();
     expect(within(region('Context')).getByText('Autocompacts at 167,000 tokens')).toBeTruthy();
     expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toContain('21%');
+  });
+
+  it('reads a terminal session’s context from its bridge, as the composer’s ring does, over an old sample', async () => {
+    act(() => useSessions.setState({ engine: new Map(), digests: new Map([[A, digest(A, { context: { percent: 21.4, totalTokens: 42_812, maxTokens: 200_000, autoCompactThreshold: null } })]]) }));
+    act(() => noteLaneAUsage(A, { context: { percent: 14, window: 550_000 } } as unknown as LaneAUsage));
+    mount();
+    await open('Context');
+    expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context14%');
+    expect(within(region('Context')).getByText('14% of 550k used')).toBeTruthy();
+    act(() => resetLaneAStore());
   });
 
   // perf-under-load M7, review round 1 (board 951): a sample that arrives while the window is hidden draws on return
@@ -294,11 +319,39 @@ describe('floating session cards', () => {
     await open('Connectors');
     const connectors = region('Connectors');
     expect(within(connectors).getByText('github')).toBeTruthy();
-    expect(within(connectors).getByText('needs-auth')).toBeTruthy();
+    expect(within(connectors).getByText('Sign in needed')).toBeTruthy();
     expect(within(connectors).getByRole('button', { expanded: true }).textContent).toContain('1 connected');
     act(() => useSessions.setState({ engine: new Map([[A, { ...status(A, { process: 'exited' }), mcpServers: [{ name: 'github', status: 'connected', source: null }] }]]) }));
     expect(within(connectors).getByRole('button', { expanded: true }).textContent).toBe('Connectors1 last reported'); // the word cut (P62): the heading says it
     expect(within(connectors).queryByText('Last reported by this session')).toBeNull();
+  });
+
+  it('surfaces connector problems before other states and folds only connected rows, including after a live change', async () => {
+    const user = userEvent.setup();
+    const server = (name: string, state = 'connected') => ({ name, status: state, source: 'project' });
+    const report = (last = 'connected') => act(() => useSessions.setState({ engine: new Map([[A, { ...status(A), mcpServers: [
+      server('mail'), server('calendar', 'disabled'), server('docs'), server('files'), server('chat'),
+      server('wiki', last), server('logs', 'failed'), server('bugs', 'needs-auth'),
+    ] }]]) }));
+    report();
+    mount();
+    const connectors = within(region('Connectors'));
+    expect(connectors.getByRole('button', { expanded: false }).textContent).toContain('2 issues');
+    await open('Connectors');
+    const names = () => connectors.getAllByRole('listitem').map((li) => li.querySelector('[tabindex]')?.textContent);
+    expect(names()).toEqual(['logs', 'bugs', 'calendar', 'mail', 'docs', 'files']);
+    const more = connectors.getByRole('button', { name: 'Show 2 more', expanded: false });
+    act(() => more.focus());
+    await user.keyboard('{Enter}');
+    expect(names()).toEqual(['logs', 'bugs', 'calendar', 'mail', 'docs', 'files', 'chat', 'wiki']);
+    await user.tab();
+    expect(document.activeElement).toBe(connectors.getByText('chat'));
+    await user.tab({ shift: true });
+    await user.keyboard(' ');
+    expect(connectors.queryByText('wiki')).toBeNull();
+    report('failed');
+    expect(names()).toEqual(['wiki', 'logs', 'bugs', 'calendar', 'mail', 'docs', 'files']);
+    expect(connectors.getByRole('button', { name: 'Show 1 more', expanded: false })).toBe(more);
   });
 
   it('keeps empty connector metadata unknown even when a ready session has events', async () => {

@@ -23,6 +23,7 @@ import { instanceOf, panelHost } from '../panel/host';
 import type { PanelToolContext } from '../panel/tool';
 import { useLayout } from '../stores/layout';
 import { activeTab, allTabs, sessionOfTab } from '../stores/layout-model';
+import { stripOfSpace } from '../stores/spaces';
 import { useNotices } from '../stores/notices';
 import { useSessions } from '../stores/sessions';
 import { A, B, panelOf, resetPanelStores } from '../test-support/panel';
@@ -145,7 +146,7 @@ describe('the Side pane', () => {
     expect(screen.getByText('Comment on a line to start a thread.')).toBeTruthy(); // the word cut (P419)
   });
 
-  it('the thread view yields to a main tab of the thread, and comes back when that tab closes; it publishes the child only while drawn', async () => {
+  it('the thread view yields to a tab of the thread, in either place, and comes back when that tab closes; it publishes the child only while drawn', async () => {
     withThreads(thread(ONE, '2026-10-06T01:00:00.000Z'));
     act(() => openSideThread(A, ONE));
     mount();
@@ -153,8 +154,10 @@ describe('the Side pane', () => {
     expect(sideChildrenShown()).toEqual(new Map([[A, ONE]]));
     await userEvent.click(screen.getByRole('button', { name: 'Open as tab' }));
     // the word cut (P424): only the button is drawn, the sentence its tooltip and description
-    expect(descriptionOf(screen.getByRole('button', { name: 'Go to tab' }))).toBe('Shown in the main area');
-    expect(accessibleText(document.body)).not.toContain('Shown in the main area');
+    expect(descriptionOf(screen.getByRole('button', { name: 'Go to tab' }))).toBe('Open in a tab of its own');
+    expect(accessibleText(document.body)).not.toContain('Open in a tab of its own');
+    act(() => void useLayout.getState().moveTo(`session:${ONE}`, { place: 'side' }));
+    expect(screen.getByRole('button', { name: 'Go to tab' })).toBeTruthy();
     expect(sideChildrenShown()).toEqual(new Map());
     act(() => useLayout.getState().closeTab(`session:${ONE}`));
     expect(screen.queryByRole('button', { name: 'Go to tab' })).toBeNull();
@@ -242,11 +245,11 @@ describe('the Side pane', () => {
       }
     });
 
-    it('is hidden while a main tab shows the thread', () => {
+    it('is hidden while a tab of its own shows the thread', () => {
       withThreads(thread(ONE, '2026-10-06T01:00:00.000Z', { anchor: ELEMENT }));
-      act(() => useLayout.getState().openTab({ kind: 'session', appSessionId: ONE }));
+      act(() => useLayout.getState().openSession(ONE, { here: true }));
       render(<ThreadView parent={A} child={ONE} visible />);
-      expect(descriptionOf(screen.getByRole('button', { name: 'Go to tab' }))).toBe('Shown in the main area');
+      expect(descriptionOf(screen.getByRole('button', { name: 'Go to tab' }))).toBe('Open in a tab of its own');
       expect(screen.queryByRole('button', { name: SHOW })).toBeNull();
     });
 
@@ -551,11 +554,13 @@ describe('a path in a side thread’s question answers (U6b-4b)', () => {
     expect(filesBeside(A)).toEqual([]);
   });
 
-  it('⌘ opens a main tab for the thread at the line; a path outside the folders makes one read by name for the thread, refused as today', async () => {
+  it('⌘ opens a main tab in the thread’s own space at the line; a path outside the folders makes one read by name for the thread, refused as today', async () => {
     const chip = await chipOf('See [o](/elsewhere/o.md#L12).', '/elsewhere/o.md');
     act(() => void fireEvent.click(chip, { metaKey: true }));
     expect(vi.mocked(openFile).mock.calls).toEqual([[ONE, '/elsewhere/o.md', 12, { main: true, apart: true }]]);
-    const tab = allTabs(useLayout.getState().main).find((t): t is Extract<typeof t, { kind: 'file' }> => t.kind === 'file');
+    expect(shown(), 'the parent stays in front').toBe(A);
+    expect(allTabs(useLayout.getState().main).map((t) => t.id)).toEqual([`session:${A}`]);
+    const tab = allTabs(stripOfSpace(useLayout.getState(), ONE)!).find((t): t is Extract<typeof t, { kind: 'file' }> => t.kind === 'file');
     expect(tab).toMatchObject({ path: '/elsewhere/o.md', line: 12, appSessionId: ONE });
     cleanup();
     render(<FileViewer tab={tab!} />);

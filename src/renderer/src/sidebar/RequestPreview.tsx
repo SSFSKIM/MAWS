@@ -11,6 +11,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import { ATTENTION_HEADINGS, headingOf, type AttentionTone } from '@shared/attention/headings';
 import { isReadOnlyRequest } from '@shared/attention/read-only-tools';
 import type { RequestAnswer } from '@shared/engine/answers';
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import type { Slots } from '../app/slots';
 import { useNow } from '../app/use-now';
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
@@ -100,7 +101,7 @@ export const RequestPreview: Slots['requestCard'] = ({ item, request, placement 
   return (
     <div className="flex flex-col gap-3 text-ui-sm text-fg">
       <div className={`flex items-center gap-1.5 ${TONE[heading.tone]}`}>
-        <span aria-hidden>{heading.char}</span>
+        <AttentionSymbol char={heading.char} />
         <span>{heading.text}</span>
         {request?.agentId && <span className="text-fg-muted">from agent {request.agentId}</span>}
       </div>

@@ -1,0 +1,425 @@
+{
+ "engine": "2.1.355",
+ "places": [
+  "AbovePrompt",
+  "AbovePromptList",
+  "AgentRow",
+  "Ask",
+  "AskUserQuestion",
+  "AssistantMessage",
+  "Backdrop",
+  "BesidePrompt",
+  "BesidePromptList",
+  "CodeBlock",
+  "CommandOutput",
+  "CommandRow",
+  "ContextMenu",
+  "InfoNotice",
+  "Pane",
+  "Placed",
+  "Placeholder",
+  "PromptHint",
+  "SessionMode",
+  "Spinner",
+  "StatusLine",
+  "ToolGroup",
+  "ToolProgress",
+  "ToolResult",
+  "ToolUse",
+  "TurnDuration",
+  "Underlay",
+  "UnderlayList",
+  "UserMessage",
+  "Welcome"
+ ],
+ "elements": {
+  "Box": {
+   "props": [
+    "alignItems",
+    "alignSelf",
+    "anchor",
+    "backgroundColor",
+    "blur",
+    "borderColor",
+    "borderDimColor",
+    "borderStyle",
+    "bottom",
+    "columnGap",
+    "display",
+    "flexDirection",
+    "flexGrow",
+    "flexShrink",
+    "flexWrap",
+    "gap",
+    "height",
+    "hover",
+    "justifyContent",
+    "key",
+    "left",
+    "margin",
+    "marginBottom",
+    "marginLeft",
+    "marginRight",
+    "marginTop",
+    "marginX",
+    "marginY",
+    "minHeight",
+    "minWidth",
+    "mono",
+    "overflow",
+    "overflowX",
+    "overflowY",
+    "padding",
+    "paddingBottom",
+    "paddingLeft",
+    "paddingRight",
+    "paddingTop",
+    "paddingX",
+    "paddingY",
+    "position",
+    "right",
+    "rowGap",
+    "top",
+    "width"
+   ],
+   "hover": [
+    "backgroundColor",
+    "borderColor",
+    "borderDimColor",
+    "borderStyle",
+    "bottom",
+    "display",
+    "left",
+    "right",
+    "scope",
+    "top"
+   ]
+  },
+  "Text": {
+   "props": [
+    "backgroundColor",
+    "bold",
+    "color",
+    "dimColor",
+    "dir",
+    "hover",
+    "inverse",
+    "italic",
+    "maxLines",
+    "mono",
+    "size",
+    "strikethrough",
+    "tabular",
+    "underline",
+    "weight",
+    "wrap"
+   ],
+   "hover": [
+    "backgroundColor",
+    "bold",
+    "color",
+    "dimColor",
+    "inverse",
+    "italic",
+    "scope",
+    "strikethrough",
+    "underline"
+   ]
+  },
+  "Button": {
+   "props": [
+    "action",
+    "autoFocus",
+    "dimColor",
+    "hotkey",
+    "hover",
+    "key",
+    "label",
+    "onPress",
+    "plain",
+    "role",
+    "variant"
+   ]
+  },
+  "Input": {
+   "props": [
+    "autoFocus",
+    "key",
+    "label",
+    "onInput",
+    "onSubmit",
+    "placeholder",
+    "rows",
+    "submitLabel",
+    "value"
+   ]
+  },
+  "Select": {
+   "props": [
+    "autoFocus",
+    "key",
+    "label",
+    "onSelect",
+    "options",
+    "value"
+   ]
+  },
+  "Svg": {
+   "props": [
+    "alt",
+    "height",
+    "isInteractive",
+    "source",
+    "width"
+   ]
+  },
+  "Link": {
+   "props": [
+    "href",
+    "label"
+   ]
+  },
+  "Code": {
+   "props": [
+    "format",
+    "language",
+    "path",
+    "source",
+    "startLine",
+    "wrap"
+   ]
+  },
+  "Markdown": {
+   "props": [
+    "dimColor",
+    "key",
+    "onLinkPress",
+    "pressableLinks",
+    "text"
+   ]
+  },
+  "Progress": {
+   "props": [
+    "color",
+    "label",
+    "max",
+    "value",
+    "valueText"
+   ]
+  },
+  "Client": {
+   "props": [
+    "autoFocus",
+    "flexGrow",
+    "height",
+    "key",
+    "module",
+    "props",
+    "width"
+   ]
+  },
+  "Shader": {
+   "props": [
+    "module",
+    "values"
+   ]
+  },
+  "Image": {
+   "props": [
+    "alt",
+    "columns",
+    "key",
+    "rows",
+    "source"
+   ]
+  }
+ },
+ "values": {
+  "ThemeKey": [
+   "autoAccept",
+   "bashBorder",
+   "claude",
+   "diffAdded",
+   "diffAddedDimmed",
+   "diffAddedWord",
+   "diffRemoved",
+   "diffRemovedDimmed",
+   "diffRemovedWord",
+   "error",
+   "ide",
+   "inactive",
+   "inverseText",
+   "merged",
+   "permission",
+   "planMode",
+   "promptBorder",
+   "remember",
+   "subtle",
+   "success",
+   "suggestion",
+   "text",
+   "warning"
+  ],
+  "Space": [
+   "lg",
+   "md",
+   "sm",
+   "xl",
+   "xs"
+  ],
+  "Box.position": [
+   "absolute",
+   "relative"
+  ],
+  "Box.anchor": [
+   "above"
+  ],
+  "Box.flexDirection": [
+   "column",
+   "column-reverse",
+   "row",
+   "row-reverse"
+  ],
+  "Box.flexWrap": [
+   "nowrap",
+   "wrap",
+   "wrap-reverse"
+  ],
+  "Box.alignItems": [
+   "center",
+   "flex-end",
+   "flex-start",
+   "stretch"
+  ],
+  "Box.alignSelf": [
+   "auto",
+   "center",
+   "flex-end",
+   "flex-start"
+  ],
+  "Box.justifyContent": [
+   "center",
+   "flex-end",
+   "flex-start",
+   "space-around",
+   "space-between",
+   "space-evenly"
+  ],
+  "Box.overflow": [
+   "hidden",
+   "visible"
+  ],
+  "Box.overflowX": [
+   "scroll",
+   "visible"
+  ],
+  "Box.overflowY": [
+   "scroll"
+  ],
+  "Box.display": [
+   "flex",
+   "none"
+  ],
+  "Text.size": [
+   "body",
+   "caption",
+   "footnote",
+   "heading",
+   "title"
+  ],
+  "Text.weight": [
+   "bold",
+   "medium",
+   "regular",
+   "semibold"
+  ],
+  "Text.dir": [
+   "ltr",
+   "rtl"
+  ],
+  "Text.wrap": [
+   "clip",
+   "end",
+   "middle",
+   "truncate",
+   "truncate-end",
+   "truncate-middle",
+   "truncate-start",
+   "wrap"
+  ],
+  "Button.variant": [
+   "primary",
+   "secondary"
+  ],
+  "Button.role": [
+   "dismiss"
+  ],
+  "Code.format": [
+   "diff",
+   "source"
+  ],
+  "Code.wrap": [
+   "truncate-end",
+   "wrap"
+  ]
+ },
+ "calls": [
+  "$.audio.play",
+  "$.audio.speak",
+  "$.prompt.compose",
+  "$.prompt.fill",
+  "$.prompt.media",
+  "$.prompt.paint",
+  "$.prompt.read",
+  "$.prompt.submit",
+  "$.prompt.suggest",
+  "$.theme.clear",
+  "$.theme.set",
+  "$.ui.ask",
+  "$.ui.blit",
+  "$.ui.cancelNotify",
+  "$.ui.close",
+  "$.ui.copy",
+  "$.ui.focus",
+  "$.ui.invalidate",
+  "$.ui.log",
+  "$.ui.notice",
+  "$.ui.notify",
+  "$.ui.open",
+  "$.ui.panes",
+  "$.ui.place",
+  "$.ui.render",
+  "$.ui.resolve",
+  "$.ui.scroll",
+  "$.ui.selection",
+  "$.ui.status",
+  "$.ui.toast",
+  "$.ui.view"
+ ],
+ "events": [
+  "prompt.attachment",
+  "prompt.autocomplete",
+  "prompt.change",
+  "prompt.compose",
+  "prompt.context",
+  "prompt.edit",
+  "prompt.fill",
+  "prompt.mention",
+  "prompt.section",
+  "prompt.submit",
+  "prompt.suggest",
+  "ui.fault",
+  "ui.focus",
+  "ui.input",
+  "ui.key",
+  "ui.message",
+  "ui.offer",
+  "ui.pointer",
+  "ui.press",
+  "ui.render",
+  "ui.resolve",
+  "ui.scroll",
+  "ui.select",
+  "ui.tip"
+ ]
+}

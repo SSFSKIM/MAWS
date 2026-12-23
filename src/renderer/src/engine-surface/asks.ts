@@ -52,7 +52,7 @@ async function answerOf(appSessionId: AppSessionId, ask: Ask): Promise<SurfaceAn
     case 'prompt_read':
       return { ask: 'prompt_read', ...(prompt?.read() ?? { text: '', cursor: 0 }) };
     case 'prompt_fill':
-      return { ask: 'prompt_fill', filled: prompt?.fill(ask.text ?? '', ask.mode ?? 'replace') ?? false };
+      return { ask: 'prompt_fill', filled: prompt?.fill(ask.text ?? '', ask.mode ?? 'replace', ...(ask.cursor === undefined && ask.runs === undefined ? [] : [{ cursor: ask.cursor, runs: ask.runs }])) ?? false };
     case 'prompt_suggest':
       return { ask: 'prompt_suggest', shown: prompt?.suggest(ask.text ?? '') ?? false };
   }

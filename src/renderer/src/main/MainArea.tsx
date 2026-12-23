@@ -15,7 +15,9 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { SplitCardLayer, SplitCardOutline } from '../shell/FloatingCard'; // P4-B3 M2; LC-3: the armed outline
 import { useDragAccepted } from '../shell/transfer'; // P4-B3 M4
 import { useLayout } from '../stores/layout';
-import { currentSet, floatingPane, paneShowsSession } from '../stores/layout-model';
+import { toSide } from '@shared/layout/spaces';
+import { ensureShownInstances, usePanelHost } from '../panel/host';
+import { allTabs, currentSet, floatingPane, paneShowsSession } from '../stores/layout-model';
 import { DropEdge } from './DropEdge';
 import { Pane } from './Pane';
 import { splitLeft, type SplitSessions } from './split';
@@ -27,10 +29,11 @@ export function MainArea() {
   const floated = useLayout((s) => floatingPane(currentSet(s.main)));
   const leftSession = useLayout((s) => paneShowsSession(currentSet(s.main), 0));
   const rightSession = useLayout((s) => paneShowsSession(currentSet(s.main), 1));
-  const edge = useDragAccepted('edge'); // P4-B3: the drop edge is offered only to a drag it takes
+  const edge = useDragAccepted('split'); // P4-B3: the drop edge is offered only to a drag it takes
   const [drag, setDrag] = useState<SplitDragState | null>(null);
   const region = useRef<HTMLDivElement>(null);
   const width = useWidth(region);
+  useToolInstances();
   const sessions: SplitSessions = { left: leftSession, right: rightSession };
   const docked = split && floated === null;
   // A drag the divider cannot finish (the split it sized went from under it) is dropped with it.
@@ -51,6 +54,17 @@ export function MainArea() {
       {docked && drag?.armed && <SplitCardOutline floating={drag.armed === 'left' ? 0 : 1} />}
     </div>
   );
+}
+
+// A tool of this space that stands in the main area gets its instance as its tab is first drawn, as the sidebar's do
+// (`PanelHost`); one that registers later gets it then.
+function useToolInstances(): void {
+  const main = useLayout((s) => s.main);
+  const session = useLayout((s) => s.shown);
+  const tools = usePanelHost((s) => s.tools);
+  useLayoutEffect(() => {
+    ensureShownInstances(allTabs(main).flatMap((tab) => (tab.kind === 'tool' ? [toSide(tab)] : [])), session);
+  }, [main, session, tools]);
 }
 
 // The docked split's columns: the drag's live width while dragged (an armed side at 0), else the stored ratio within the

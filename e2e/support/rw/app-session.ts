@@ -5,7 +5,7 @@ import { addressOf } from '../../../src/shared/machine/address';
 import { delivery, listingFilter, viewProof, type HostMarks } from '../../../test/support/rw/app';
 import type { Executor } from '../../../test/support/rw/observation';
 import { addressed } from '../address';
-import { sidebarOf } from '../sidebar';
+import { sidebarOf, waitingRow } from '../sidebar';
 import { appHost } from './app-host';
 import type { Native } from './native';
 
@@ -29,9 +29,10 @@ export interface Subject { id: string; engine: string; address: string; launch: 
 
 export const state = (n: Native, s: Pick<Subject, 'id'>) => n.host.request<EngineSessionStatus>('session.status', { appSessionId: s.id });
 export const tape = (n: Native, s: Subject) => hostOf(n).trace(s.engine);
-export const notices = (page: Page, s: Subject) => sidebarOf(page).locator(`button[data-needs-you="${s.address}"]`);
+// The session's row while something in it waits, in whichever view lists it: the Attention view, which `supervise` shows, always does.
+export const notices = (page: Page, s: Subject) => waitingRow(page, s.address);
 
-// Show more still caps each project at eight. Sidebar search draws all
+// A project folds its quiet and completed sessions and caps the rest. Sidebar search draws all
 // matches without picking, hovering or subscribing to a session. Titles
 // only filter; the addressed tree item alone selects the intended seat.
 export async function sessionRow(n:Native,s:{id:string;address:string},lane:'A'|'B',page=n.app.page) {

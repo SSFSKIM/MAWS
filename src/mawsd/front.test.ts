@@ -419,6 +419,29 @@ describe('the services front', () => {
     expect(ensure).toHaveBeenCalledTimes(1);
   });
 
+  // The attention sidebar: what the person did with their sessions is kept for the app they sit at
+  it('keeps the person’s triage to the attached app, its windows and its own reads: no other caller asks it or hears of it', async () => {
+    const { served, client, ensure } = front();
+    const entry = { session: '5eed0000-0000-4000-8000-000000000045', state: 'completed', until: null, at: '2026-12-22T10:00:00.000Z', covers: { waits: [], addressedAt: null, errorAt: null }, revision: 1, undoable: true };
+    served.bus.register('triage.list', () => ({ entries: [entry] }) as never);
+    const app = client([...PEER_CAPABILITIES.app]);
+    const others = [['the command line', []], ['another profile’s link', PEER_CAPABILITIES.link]] as const;
+    const refused = { ok: false, error: { code: 'forbidden_sender' } };
+    const rest = others.map(([who, capabilities]) => ({ who, end: client(capabilities) }));
+    for (const { who, end } of rest) {
+      end.ready();
+      for (const [name, input] of [['triage.list', undefined], ['triage.act', { session: entry.session, state: 'completed', until: null, covers: entry.covers, standing: null }]] as const) expect(await end.request(name, input), who).toMatchObject(refused);
+    }
+    expect(await served.dispatch('triage.list', undefined), 'the organisation’s endpoint').toMatchObject(refused);
+    expect(ensure, 'refused before the spine is asked').not.toHaveBeenCalled();
+    app.ready();
+    expect(await app.request('triage.list', undefined, 'page-1')).toMatchObject({ ok: true, value: { entries: [entry] } });
+    expect(await app.request('triage.list'), 'main’s mirror, no page asking').toMatchObject({ ok: true });
+    served.bus.emit('triage.changed', { entry } as never);
+    expect(app.events()).toEqual(['triage.changed']);
+    for (const { who, end } of rest) expect(end.events(), who).toEqual([]);
+  });
+
   it('takes render.answer from a render.client alone, and refuses an id the seam did not post', async () => {
     const { client, render } = front();
     const [plain, renderer] = [client([MACHINE_SPINE_CAPABILITY]), client([RENDER_CLIENT_CAPABILITY])];

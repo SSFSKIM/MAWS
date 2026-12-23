@@ -1,4 +1,5 @@
-// The empty main area after the word cut (W22, W23): no sentence is drawn; the pane's tabpanel is named "No open tabs"
+// The empty main area after the word cut (W22, W23), which only the space of no session shows: a session's keeps its chat
+// (session tabs, Binding 3). No sentence is drawn; the pane's tabpanel is named "No open tabs"
 // for a screen reader, and the area draws its two ways in, Overview (its chord in its tooltip and description) and New
 // chat. A check that read the words as text now reads the named tabpanel, and that the words left the screen.
 import { expect, type Locator, type Page } from '@playwright/test';

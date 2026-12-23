@@ -28,8 +28,8 @@ export interface FrameTheme {
 export const FRAME_HEIGHT_MIN = 16;
 export const FRAME_HEIGHT_MAX = 1200;
 
-// A theme's value as the style may hold it
-const WRITABLE = /^[#A-Za-z0-9 (),.%'"-]{1,64}$/;
+// A theme's value as the style may hold it: these characters alone, and room for a font with its whole family list
+const WRITABLE = /^[#A-Za-z0-9 (),.%'"-]{1,128}$/;
 
 // The frame's own script: its height, and its links (Y27, Y30), its posts naming the frame by `n`.
 const script = (n: number) => `(() => {

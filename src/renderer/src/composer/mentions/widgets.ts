@@ -23,6 +23,9 @@ export const WIDGET_COMMANDS = [
   { name: 'status', description: 'Session and account status' },
   { name: 'compact', description: 'Free up context by summarising the conversation' },
   { name: 'context', description: 'Context usage' },
+  { name: 'complete', description: 'Mark this session completed' }, // the attention sidebar: these three act and draw nothing
+  { name: 'snooze', description: 'Put this session away until a time, or until you wake it', argumentHint: '[3h | 16:30 | tomorrow 9am | friday]' },
+  { name: 'archive', description: 'Take this session out of the lists; it stays under Archived sessions' },
   { name: 'rename', description: 'Rename this session' },
   { name: 'resume', description: 'Resume another session' },
   { name: 'export', description: 'Export the conversation' },

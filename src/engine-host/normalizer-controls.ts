@@ -22,6 +22,7 @@ import type { ControlRequestFrame, ControlResponseFrame } from '@shared/wire/fra
 import { compact, stringOrNull, type Attribution, type EventSink } from './normalizer-support';
 import { isStopCallbackId } from './host-hooks'; // P5 O2 M2
 import { pluginJoinOf } from './plugin-join'; // board ticket 1120
+import { textRunsOf } from './surface-wire'; // the mod client repair's U2
 
 function withoutLastMessage(input: Record<string, unknown>): Record<string, unknown> {
   const rest = { ...input };
@@ -144,7 +145,7 @@ export function mapInboundRequest(inbound: InboundTable, frame: ControlRequestFr
     // the host's refusal when no window does in time); our answer makes no event, the request alone is the record
     case 'ui_copy': {
       const req = UiCopyRequestSchema.parse(request);
-      out.emit({ kind: 'plugin.ask', requestId, ask: 'copy', plugin: req.plugin ?? null, text: req.text, mode: null }, attribution);
+      out.emit({ kind: 'plugin.ask', requestId, ask: 'copy', plugin: req.plugin ?? null, text: req.text, mode: null, ...(req.answers_press !== undefined && { answersPress: req.answers_press }) }, attribution);
       return;
     }
     case 'ui_prompt_read':
@@ -153,7 +154,7 @@ export function mapInboundRequest(inbound: InboundTable, frame: ControlRequestFr
       return;
     case 'ui_prompt_fill': {
       const req = UiPromptFillRequestSchema.parse(request);
-      out.emit({ kind: 'plugin.ask', requestId, ask: 'prompt_fill', plugin: null, text: req.text, mode: req.mode ?? 'replace' }, attribution);
+      out.emit({ kind: 'plugin.ask', requestId, ask: 'prompt_fill', plugin: null, text: req.text, mode: req.mode ?? 'replace', ...(req.cursor !== undefined && { cursor: req.cursor }), ...(req.decorations && { runs: textRunsOf(req.decorations) }), ...(req.answers_press !== undefined && { answersPress: req.answers_press }) }, attribution);
       return;
     }
     case 'ui_prompt_suggest': {
@@ -161,6 +162,9 @@ export function mapInboundRequest(inbound: InboundTable, frame: ControlRequestFr
       out.emit({ kind: 'plugin.ask', requestId, ask: 'prompt_suggest', plugin: null, text: req.text, mode: null }, attribution);
       return;
     }
+    case 'ui_read_selection': // the mod client repair's U2: no graph event, `plugin.ask`'s set of asks being closed; they reach a window as `session.ui.asked`
+    case 'ui_view':
+      return;
     // E1 start: the engine's JSON-RPC traffic for the `maws` server. Only a `tools/call` the server serves is remembered
     // (its answer makes the event), read exactly as the server reads it (src/shared/maws/rpc.ts: another server, a
     // malformed envelope or a notification-like id is never served); the handshake (`initialize`, `notifications/*`,

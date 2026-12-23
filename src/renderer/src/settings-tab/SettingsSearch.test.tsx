@@ -23,6 +23,7 @@ import { grantsOf, REGISTERED, VIEW } from './org/test-support';
 import { scrollTopToLand } from './SettingsSearch';
 import { openEngineUpdate } from './engine-update';
 import { SettingsView } from './SettingsView';
+import { showing } from '../test-support/spaces';
 
 vi.mock('./engine-update', () => ({ openEngineUpdate: vi.fn(() => 'terminal:update') })); // the panel host is not under test here
 
@@ -302,7 +303,7 @@ describe('Search settings: choosing a result', () => {
   });
 
   it('opens the Customize page from its result', () => {
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
     renderView();
     type('marketplace');
     expect(optionTexts()).toEqual(['Customize · Plugins, skills and connectors']);
@@ -310,7 +311,7 @@ describe('Search settings: choosing a result', () => {
     expect(useLayout.getState().destination).toEqual({ kind: 'customize', view: 'mine', show: 'all' }); // UX wave U7b: a page, no tab; U11c: All
     expect(useLayout.getState().main).toBe(LAYOUT_DEFAULTS.main);
     expect(b.sets).toEqual([]);
-    useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null });
+    useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null });
   });
 
   it('lists an Org group the page draws and lands on it; a group it does not draw is no result', async () => {

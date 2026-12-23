@@ -24,8 +24,8 @@ export const PEERS_COPY = {
   unreached: 'MAWS could not reach the listing.', // a `peers.list` the window's client could not have answered
   // M3: the drill-in and its input
   back: '‹ Peers',
-  openInTab: 'Open in tab',
-  tabRestarts: 'Typing in its tab restarts it in MAWS, which runs it from then on', // beside Open in tab, a stopped thread of this Mac
+  goToSession: 'Go to session',
+  tabRestarts: 'Typing in its tab restarts it in MAWS, which runs it from then on', // beside Go to session, a stopped thread of this Mac
   openInItsTab: 'Open in its tab', // a tab of the peer is open in this window
   goToTab: 'Go to tab',
   input: (alias: string) => `Message ${alias}`,

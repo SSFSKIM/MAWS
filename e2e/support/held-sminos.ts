@@ -22,7 +22,7 @@ export interface HeldEntry {
 export interface StandInSminos {
   cli: string; // MAWS_SMINOS_CLI
   home: string; // SMINOS_HOME
-  releases(): string[]; // each call of the command, its arguments
+  releases(): string[]; // each `release` call of the command, its arguments (a session's cards read the Task Board through it too)
   answer(code: number): void; // what a mark answers from now on, a mark waiting for it included
   hold(entry: HeldEntry): void; // a message said to a marked session that no process runs
   held(): HeldEntry[]; // the listing as written
@@ -52,7 +52,7 @@ export function standInSminos(root: string, inbox: string, options: { answer?: n
   };
   if (options.answer !== null) answer(options.answer ?? 0);
   const lines = (path: string) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : []);
-  const releases = () => lines(join(home, 'release-calls'));
+  const releases = () => lines(join(home, 'release-calls')).filter((call) => call.startsWith('release '));
   const marked = (session: string) => {
     const calls = releases();
     return calls.lastIndexOf(`release ${session}`) > calls.lastIndexOf(`release ${session} --end`);

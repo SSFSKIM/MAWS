@@ -2,27 +2,25 @@
 // a shell is marked with the Terminal tool's icon, a workflow with the Subagents tool's, a monitor and a task of another
 // kind with the Background tasks tool's, since the panel's sections and the Background tasks card no longer say the
 // kind. Here, not in either tool's module, so a row draws them without a cycle through its tool.
-import { Icon } from '../../app/IconButton';
+import { Mark } from '../../ui/Mark';
 import { usePanelHost } from '../../panel/host';
 import type { TaskKind } from './model/task-graph';
 
 export function SubagentsIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <circle cx="8" cy="4" r="2" />
-      <circle cx="4" cy="12" r="2" />
-      <circle cx="12" cy="12" r="2" />
-      <path d="M8 6v2M8 8l-3 2.4M8 8l3 2.4" />
-    </Icon>
+    <Mark className={className}>
+      <circle cx="10" cy="4.4" r="2.45" fill="currentColor" fillOpacity=".15" />
+      <circle cx="4.3" cy="15.1" r="2.45" /><circle cx="15.7" cy="15.1" r="2.45" />
+      <path d="M10 7v2.1m0 0-4.6 3.7M10 9.1l4.6 3.7" />
+    </Mark>
   );
 }
 
 export function BackgroundIcon({ className }: { className?: string }) {
   return (
-    <Icon className={className}>
-      <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
-      <path d="M5 6.5h6M5 9.5h3.5" />
-    </Icon>
+    <Mark className={className}>
+      <path d="M2 10h3.5L8 3.4l4.35 13.2L15 10h3" strokeWidth="1.8" />
+    </Mark>
   );
 }
 

@@ -17,6 +17,7 @@ import { formatCwd } from '../composer/frame/LocationChip';
 import { ipc } from '../ipc/client';
 import { branchLabel } from '../sessions/branch-label';
 import type { ProjectEntry } from './derive';
+import type { Rollup } from './ProjectRow';
 import { OpenedByKeyboard, SidebarHoverCard } from './HoverCard';
 import { Tip } from '../ui/tip';
 import { QuietSpinner } from '../ui/spinner';
@@ -27,15 +28,16 @@ import type { MachineRef } from '@shared/machine/ref';
 
 export interface ProjectHoverCardProps {
   entry: ProjectEntry & { project: ProjectRecord };
+  rollup: Rollup;
   open: boolean;
   onOpenChange(open: boolean): void;
   keyboard: boolean; // the row's treeitem holds the keyboard's focus
   children: ReactNode;
 }
 
-export function ProjectHoverCard({ entry, open, onOpenChange, keyboard, children }: ProjectHoverCardProps) {
+export function ProjectHoverCard({ entry, rollup, open, onOpenChange, keyboard, children }: ProjectHoverCardProps) {
   return (
-    <SidebarHoverCard label={entry.name} content={<Body entry={entry} />} open={open} onOpenChange={onOpenChange} keyboardElsewhere={keyboard}>
+    <SidebarHoverCard label={entry.name} content={<Body entry={entry} rollup={rollup} />} open={open} onOpenChange={onOpenChange} keyboardElsewhere={keyboard}>
       {children}
     </SidebarHoverCard>
   );
@@ -44,8 +46,8 @@ export function ProjectHoverCard({ entry, open, onOpenChange, keyboard, children
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
 
-function Body({ entry }: { entry: ProjectEntry & { project: ProjectRecord } }) {
-  const { project, sessions, listed, rollup, lastActivity, registry } = entry;
+function Body({ entry, rollup }: { entry: ProjectEntry & { project: ProjectRecord }; rollup: Rollup }) {
+  const { project, sessions, listed, lastActivity, registry } = entry;
   const now = useNow();
   const view = useLocationView();
   const elapsed = lastActivity === null ? null : Math.max(0, now - lastActivity);

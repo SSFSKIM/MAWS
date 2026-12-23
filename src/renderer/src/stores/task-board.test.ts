@@ -480,3 +480,90 @@ describe('the view', () => {
     expect(s().view, 'the person’s choice stands').toEqual(CHOSEN);
   });
 });
+
+// Sessions' surfaces outside the page (a session's tasks on its cards, the task numbers in its messages)
+describe('a session’s surfaces, watching with the page closed', () => {
+  it('reads the snapshot once where it is stale, then at each change heard; never on an interval, nor a second time for a second watcher', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const release = taskBoard.watch(); // before the link: a surface mounts before the app connects
+    await linked();
+    await fake.reply('taskBoard.board', read([T1, T2], 3));
+    expect(s().open.map((task) => task.id)).toEqual(['t1', 't2']);
+    expect(fake.pending('taskBoard.closed'), 'the closed tasks are not a card’s').toBe(0);
+    const second = taskBoard.watch();
+    release();
+    second();
+    const again = taskBoard.watch();
+    vi.advanceTimersByTime(3 * BOARD_SHOWN_MS);
+    expect(fake.pending('taskBoard.board'), 'held still').toBe(0);
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', read([T2], 4));
+    expect(s().open.map((task) => task.id)).toEqual(['t2']);
+    fake.event('taskBoard.changed', ON(4, { open: 0, blocking: 0 })); // no write: a deferral’s day, an asker that moved
+    expect(fake.pending('taskBoard.board')).toBe(1);
+    await fake.reply('taskBoard.board', read([], 4));
+    again();
+    fake.event('taskBoard.changed', ON(5));
+    expect(fake.pending('taskBoard.board'), 'nobody watches').toBe(0);
+    taskBoard.watch();
+    expect(fake.pending('taskBoard.board'), 'stale since').toBe(1);
+  });
+
+  it('reads nothing while the window is hidden, and once when it is shown', async () => {
+    taskBoard.watch();
+    await linked();
+    await fake.reply('taskBoard.board', read([T1], 3));
+    visible = false;
+    fake.event('taskBoard.changed', ON(4));
+    fake.event('taskBoard.changed', ON(5));
+    expect(fake.pending('taskBoard.board')).toBe(0);
+    visible = true;
+    shown!();
+    expect(fake.pending('taskBoard.board')).toBe(1);
+    await fake.reply('taskBoard.board', read([T1], 5));
+    shown!();
+    expect(fake.pending('taskBoard.board'), 'nothing changed since').toBe(0);
+  });
+
+  it('adds no read to the open page’s own', async () => {
+    taskBoard.watch({ closed: true });
+    await linked();
+    await fake.reply('taskBoard.board', read([T1], 3));
+    await fake.reply('taskBoard.closed', read([DONE], 3));
+    taskBoard.show({ task: null });
+    taskBoard.showClosed(true);
+    await fake.reply('taskBoard.board', read([T1], 3));
+    await fake.reply('taskBoard.closed', read([DONE], 3));
+    taskBoard.watch({ closed: true });
+    fake.event('taskBoard.changed', ON(3, { open: 0, blocking: 0 }));
+    expect([fake.pending('taskBoard.board'), fake.pending('taskBoard.closed')]).toEqual([0, 0]);
+  });
+
+  it('keeps the open tasks through a read that could not be answered', async () => {
+    taskBoard.watch();
+    await linked();
+    await fake.reply('taskBoard.board', read([T1], 3));
+    fake.event('taskBoard.changed', ON(4));
+    await fake.reply('taskBoard.board', { ok: false, why: 'failed', detail: '' });
+    expect(s().open).toEqual([T1]);
+  });
+
+  it('knows every task by its number, a closed one too, reading the closed list again only after a change nobody watched', async () => {
+    taskBoard.watch({ closed: true });
+    await linked();
+    await fake.reply('taskBoard.board', read([T2], 3));
+    await fake.reply('taskBoard.closed', read([DONE], 3));
+    expect([...s().titles.keys()].sort()).toEqual(['t1', 't2']);
+    fake.event('taskBoard.changed', ON(4));
+    expect(fake.pending('taskBoard.closed')).toBe(0);
+    const held = s().titles;
+    await fake.reply('taskBoard.board', read([], 4)); // t2 closed: it was read, so it is known still
+    expect(s().titles).toBe(held);
+    expect(held.get('t2')).toBe(T2.title);
+    visible = false;
+    fake.event('taskBoard.changed', ON(6)); // a task may have opened and closed unread
+    visible = true;
+    shown!();
+    expect(fake.pending('taskBoard.closed')).toBe(1);
+  });
+});

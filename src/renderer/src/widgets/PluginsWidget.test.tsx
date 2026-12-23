@@ -38,6 +38,7 @@ import { useReadLoads } from './read';
 import { forgetKeptOperations } from './plugins/operation';
 import { REL } from '../test-support/relative-time';
 import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
+import { showing } from '../test-support/spaces';
 
 // P2-C's `mods.list` stood in (X20): no rows unless a case gives some
 const NO_MODS = (): BuiltInModsState => ({ read: { state: 'ready', rows: [] }, failure: null, setEnabled: async () => {}, setOverride: async () => {}, setFoldSummaries: async () => {} });
@@ -146,7 +147,7 @@ afterEach(() => {
   useDiscoverStore.setState({ plugins: NO_CHOICES, skills: NO_CHOICES });
   useSessions.setState({ engine: new Map(), records: new Map(), digests: new Map(), projects: new Map() });
   useCustomizeProject.setState({ projectId: undefined });
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   useCustomizePage.setState(useCustomizePage.getInitialState(), true);
   useOpenRequest.setState({ request: null });
   useReadLoads.setState({ loads: new Map() });

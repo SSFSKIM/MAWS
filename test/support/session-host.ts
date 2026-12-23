@@ -305,6 +305,7 @@ export class FakeEngineHost {
         const s = this.table.get(id);
         if (!s) throw new Error(`unknown session ${id}`);
         const reason = input.reason as 'stop' | 'archive';
+        if ((input.ifIdle === true || input.unlessWorking === true) && s.keepAlive.length > 0) return { exited: false, code: null, signal: null, skipped: true };
         if (!this.stopExits) {
           this.setStatus({ ...s, process: 'exiting' });
           return { exited: false, code: null, signal: null };

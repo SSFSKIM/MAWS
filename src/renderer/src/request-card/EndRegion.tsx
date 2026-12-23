@@ -12,12 +12,14 @@
 import { useLayoutEffect, useRef } from 'react';
 import { headingOf } from '@shared/attention/headings';
 import type { AgentId, AppSessionId, AttentionId } from '@shared/graph/ids';
+import { AttentionSymbol } from '../ui/AttentionSymbol';
 import { useAttention } from '../stores/attention';
 import { useTranscriptStore } from '../transcript';
 import { useEndSettling, useWaitingView } from '../transcript/view/waiting-view';
 import { Muted, TONE_CLASS } from './controls';
 import { requesterName } from './requester';
 import { RequestCard } from './RequestCard';
+import { OwnPart } from '../ui/own-look'; // mod client repair, U6
 
 // The owner's card 1 (closed 2026-11-15: "Column width, bordered"): the docked frame's box, the transcript column's
 // width, bordered and raised.
@@ -47,7 +49,7 @@ export function EndRegion({ appSessionId, agentId, readOnly = false }: { appSess
 
   if (atEnd.length === 0 && settling.length === 0) return null;
   return (
-    <div ref={frame} data-request-end={agentId === null ? appSessionId : `${appSessionId}:${agentId}`} data-request-waiting={atEnd.length > 0 ? '' : undefined} className={END_FRAME}>
+    <OwnPart ref={frame} data-request-end={agentId === null ? appSessionId : `${appSessionId}:${agentId}`} data-request-waiting={atEnd.length > 0 ? '' : undefined} className={END_FRAME}>
       {open !== null && <RequestCard key={open.id} item={open} request={null} placement="inline" region="end" keys={agentId === null ? 'pane' : 'row'} askInPlace paneIndex={null} />}
       {others.length > 0 && (
         <div className={`flex flex-col gap-1 ${readOnly ? '' : 'border-t border-border pt-2'} ${open !== null ? 'mt-3' : ''}`} data-also-waiting="">
@@ -58,7 +60,7 @@ export function EndRegion({ appSessionId, agentId, readOnly = false }: { appSess
             const words = (
               <>
                 <span aria-hidden className={TONE_CLASS[heading.tone]}>
-                  {heading.char}
+                  <AttentionSymbol char={heading.char} />
                 </span>
                 <span className="min-w-0 flex-1 truncate">{item.summary}</span>
                 {from !== null && <span className="shrink-0 text-fg-muted">from {from}</span>}
@@ -81,6 +83,6 @@ export function EndRegion({ appSessionId, agentId, readOnly = false }: { appSess
           {entry.summary} · {entry.words}
         </p>
       ))}
-    </div>
+    </OwnPart>
   );
 }

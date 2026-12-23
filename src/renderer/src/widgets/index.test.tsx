@@ -80,8 +80,8 @@ describe('every widget renders its fixture response', () => {
   };
 
   const SELECTOR = ['model', 'effort', 'fast'];
-  // UX wave U4a: `/fork` draws nothing and its mount is the fork itself (ForkWidget.test.tsx)
-  const FRAMED = NAMES.filter((name) => !SELECTOR.includes(name) && name !== 'fork');
+  // `/fork`, `/complete`, `/snooze` and `/archive` draw nothing: their mount is the act itself (ForkWidget.test.tsx, TriageWidgets.test.tsx)
+  const FRAMED = NAMES.filter((name) => !SELECTOR.includes(name) && !['fork', 'complete', 'snooze', 'archive'].includes(name));
 
   // E11's sitting (owner-notes 00-consolidated-plan §2.2): no frame carries a provenance foot.
   it.each(FRAMED)('%s opens with its body and no foot', async (name) => {

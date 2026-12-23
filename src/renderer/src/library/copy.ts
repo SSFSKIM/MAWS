@@ -40,8 +40,6 @@ export const LIBRARY_COPY = {
   noEditor: (kind: ArtifactKind) => `No editor for ${KIND_PLURALS[kind]} yet`,
   inSpace: (name: string) => `in ${name}`,
   edited: (ago: string, by: string) => `Edited ${ago} by ${by}`,
-  beingSaved: (title: string) => `${title} is being saved`, // the replace rule's reasons, toasted as "…, so it stays open"
-  unsaved: (title: string) => `${title} has unsaved changes`,
 };
 
 // ---- the Artifacts tab (M4) --------------------------------------------------------------------------------------------

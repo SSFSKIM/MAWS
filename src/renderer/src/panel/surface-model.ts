@@ -1,33 +1,16 @@
 // UX2-L: visible surfaces are a selection over the existing panel refs, never a second owner of tool instances.
 import type { AppSessionId } from '@shared/graph/ids';
-import { NO_PROJECT, NO_SESSION_SCOPE, type LowerGroup, type PanelSurfaces, type PanelTabRef, type Strip } from '@shared/ipc/schema/layout';
+import { NO_SESSION_SCOPE, type LowerGroup, type PanelTabRef } from '@shared/ipc/schema/layout';
 import type { LayoutState } from '../stores/layout';
-import { activeTab, currentSet, sessionOfTab, sessionsInView } from '../stores/layout-model';
 
-type SurfaceState = Pick<LayoutState, 'panelPinned' | 'panelBySession' | 'panelActiveNoSession' | 'panelSurfaces'>;
+type SurfaceState = Pick<LayoutState, 'panelPinned' | 'panelHome' | 'panelBySession' | 'panelActiveNoSession' | 'panelSurfaces'>;
 export const surfaceScope = (session: AppSessionId | null): string => session ?? NO_SESSION_SCOPE;
 
-type ContextState = Pick<LayoutState, 'main' | 'panelSurfaces' | 'knownSession'>;
+// The session whose space is shown, which the right sidebar, its icons and the shortcuts speak of; null: the home space.
+export const surfaceSession = (state: Pick<LayoutState, 'shown'>): AppSessionId | null => state.shown;
 
-export function surfaceSession(state: ContextState): AppSessionId | null {
-  const inView = sessionsInView(state.main).find((session) => state.knownSession(session)); // the focused pane's, else the other pane's
-  if (inView !== undefined) return inView;
-  const sessions = currentSet(state.main).panes.flatMap((pane) => pane.tabs.flatMap((tab) => {
-    const session = sessionOfTab(tab);
-    return session !== null && state.knownSession(session) ? [session] : [];
-  }));
-  const remembered = state.panelSurfaces.contexts[NO_PROJECT]; // U13a: the strip's one entry
-  return sessions.find((session) => session === remembered) ?? sessions[0] ?? null;
-}
-
-export function rememberSurfaceContext(state: Pick<ContextState, 'panelSurfaces' | 'knownSession'>, main: Strip): PanelSurfaces {
-  const session = sessionOfTab(activeTab(main));
-  if (session === null || !state.knownSession(session) || state.panelSurfaces.contexts[NO_PROJECT] === session) return state.panelSurfaces;
-  return { ...state.panelSurfaces, contexts: { ...state.panelSurfaces.contexts, [NO_PROJECT]: session } };
-}
-
-export function surfaceRefs(state: Pick<SurfaceState, 'panelPinned' | 'panelBySession'>, session: AppSessionId | null): PanelTabRef[] {
-  return [...state.panelPinned, ...(session === null ? [] : (state.panelBySession.get(session)?.tabs ?? []))];
+export function surfaceRefs(state: Pick<SurfaceState, 'panelPinned' | 'panelHome' | 'panelBySession'>, session: AppSessionId | null): PanelTabRef[] {
+  return [...state.panelPinned, ...(session === null ? state.panelHome : (state.panelBySession.get(session)?.tabs ?? []))];
 }
 
 // Invalid/stale ids are ignored without rewriting saved scopes, so a temporarily unavailable context never resets it.

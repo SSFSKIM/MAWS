@@ -132,6 +132,29 @@ describe('the list (K2 to K5)', () => {
   });
 });
 
+// A board in long use: its open tasks' numbers run from two digits to three
+describe('ids of any length, and a read on its way', () => {
+  it('gives every id one column as wide as the longest, the second line under the title', () => {
+    render(<Surface host={recordingHost()} board={snapshot([pinTask({ id: 't44', title: 'Run the checks' }), pinTask({ id: 't113', title: 'Review the lesson' })])} />);
+    const list = document.querySelector<HTMLElement>('[data-task-list]')!;
+    expect(list.style.getPropertyValue('--task-id')).toBe('max(24px, 3.65ch)');
+    for (const id of ['t44', 't113']) {
+      const entry = document.querySelector(`[data-task-row="${id}"]`)!;
+      expect([...entry.querySelectorAll('span')].find((span) => span.textContent === id)!.className).toContain('w-(--task-id)');
+      expect(entry.querySelector('[data-task-who]')!.closest('.text-ui-sm')!.className).toContain('var(--task-id)');
+    }
+  });
+
+  it('says the first read is on its way, and draws it once it is in', async () => {
+    const { rerender } = render(<Surface host={recordingHost()} board={null} />);
+    expect(screen.getByRole('status', { name: 'Reading the tasks…' })).toBeTruthy();
+    expect(await screen.findByRole('progressbar', { name: 'Reading the tasks…' })).toBeTruthy();
+    rerender(<Surface host={recordingHost()} board={snapshot(TASKS)} />);
+    expect(screen.queryByRole('status', { name: 'Reading the tasks…' })).toBeNull();
+    expect(row('t7')).toBeTruthy();
+  });
+});
+
 describe('the layout (K1)', () => {
   it('stands the card beside the list at 900 px of its own width and more', () => {
     wide();

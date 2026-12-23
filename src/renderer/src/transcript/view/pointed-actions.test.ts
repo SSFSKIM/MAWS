@@ -68,7 +68,6 @@ const POINTED = [
 
 // Parts hidden at rest that stay hidden where nothing can point, each for its reason.
 const EXCEPTIONS = new Map([
-  ['.transcript-run-line > .transcript-chevron', 'the run’s line is itself the control; its chevron only marks that a tap opens it'],
   ['.transcript-cell-line > .transcript-chevron', 'a call’s line is itself the control; a closed lone line draws its chevron by a touch rule of its own'],
   ['.transcript-mermaid:not([data-drawn]) > .transcript-mermaid-diagram', 'a diagram is hidden only until Mermaid has drawn it, not until it is pointed at'],
   // UX wave U3b, landing 2 (M10): the find bar's count is sized for its widest value by two words never drawn

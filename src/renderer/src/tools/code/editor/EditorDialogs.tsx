@@ -9,7 +9,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { Sheet, SheetForm } from '../../../sessions/Sheet';
 import { PRIMARY, SECONDARY } from '../../../sessions/ui';
 import { EDITOR_COPY } from '../copy';
-import { useViewer } from '../viewer/viewer-store';
+import { sessionless, useViewer } from '../viewer/viewer-store';
 
 export type CloseChoice = 'save' | 'discard' | 'cancel';
 
@@ -57,6 +57,10 @@ export function EditorDialogs() {
 // question offers only Don't save and Cancel, and Cancel, which keeps the tab and its edits, holds the keyboard.
 function CloseSheet({ open }: { open: Extract<EditorDialog, { kind: 'close' }> }) {
   const locked = useViewer((s) => (s.entries.get(open.tabId)?.locked ?? null) !== null);
+  const asNew = useViewer((s) => {
+    const entry = s.entries.get(open.tabId);
+    return entry !== undefined && sessionless(entry);
+  });
   return (
     <Sheet title={EDITOR_COPY.closeTitle(open.name)} onClose={() => open.answer('cancel')} data-editor-close={open.tabId}>
       {locked ? (
@@ -76,7 +80,7 @@ function CloseSheet({ open }: { open: Extract<EditorDialog, { kind: 'close' }> }
           focusSubmit
           canSubmit
           onSubmit={() => open.answer('save')}
-          submitLabel={EDITOR_COPY.save}
+          submitLabel={asNew ? EDITOR_COPY.saveAs : EDITOR_COPY.save}
           submitClass={PRIMARY}
           extra={
             <button type="button" className={SECONDARY} onClick={() => open.answer('discard')}>

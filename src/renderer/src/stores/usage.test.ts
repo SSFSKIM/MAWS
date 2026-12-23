@@ -166,12 +166,21 @@ describe('usage store: connectUsage', () => {
   it('subscribes before it asks, and asks with the engine ids of the open session tabs', async () => {
     const { fake, usage, sessions, layout } = setup();
     layout.getState().openSession(at('a') as AppSessionId);
-    layout.getState().openSession(at('c') as AppSessionId, { how: 'tab' });
+    layout.getState().openSession(at('c') as AppSessionId); // shown now, with no engine id yet; the one shown before it is open still
     const off = connectUsage(fake.client, { usage, sessions, layout });
     expect(fake.calls.slice(0, 2)).toEqual(['on settings.usageChanged', 'invoke settings.usage']);
     expect(fake.invoked('settings.usage')).toEqual([{ engineSessionIds: ['eng-a'] }]);
     await fake.reply('settings.usage', { ...SNAP, pinsFor: { 'eng-a': 'other' } });
     expect(usage.getState().pinsFor).toEqual({ 'eng-a': 'other' });
+    off();
+  });
+
+  it('asks for a chat that stands in the right sidebar', async () => {
+    const { fake, usage, sessions, layout } = setup();
+    layout.getState().openSession(at('a') as AppSessionId);
+    layout.getState().openSession(at('b') as AppSessionId, { here: { place: 'side' } });
+    const off = connectUsage(fake.client, { usage, sessions, layout });
+    expect(fake.invoked('settings.usage')).toEqual([{ engineSessionIds: ['eng-a', 'eng-b'] }]);
     off();
   });
 

@@ -6,6 +6,9 @@ export const ORIGIN_LABEL: Record<SlashOrigin, string> = { engine: 'Engine', ski
 export type SlashItem = { name: string; title: string; description: string; argumentHint: string | null; origin: SlashOrigin; note?: string; action: { kind: 'text' | 'widget' } | { kind: 'unavailable'; hint: string } };
 export type CommandAction = { kind: 'command'; route: Route } | { kind: 'widget'; name: 'model' | 'compact' } | { kind: 'unavailable'; reason: string };
 const PANEL = "opens a panel in the terminal; it would hold the session's queue";
+const TERMINAL = 'only works in the terminal';
+// The bridge's reasons that tell a person nothing: its roadmap, what was measured, or that alone. The rest say why.
+const plain = (reason: string | undefined) => (reason === undefined || /\bcomes? with (M\d|a later milestone)|not measured on this engine|^the terminal's own$/.test(reason) ? TERMINAL : reason);
 const words = (text: string, machine: string) => text.replaceAll('<machine>', machine);
 export function formRoute(entry: Catalog['commands'][number], args: string): Route | null {
   const trimmed = args.trim();
@@ -25,10 +28,10 @@ export function formRoute(entry: Catalog['commands'][number], args: string): Rou
   return route;
 }
 function action(route: Route, machine: string): CommandAction {
-  if (!route.enabled) return { kind: 'unavailable', reason: words(route.reason ?? 'not measured on this engine', machine) };
+  if (!route.enabled) return { kind: 'unavailable', reason: words(plain(route.reason), machine) };
   if (route.class === 'routed' && (route.to === 'model' || route.to === 'compact')) return { kind: 'widget', name: route.to };
   if (route.class === 'run' || route.class === 'run-prompt') return { kind: 'command', route: { ...route, ...(route.outlives && { outlives: words(route.outlives, machine) }) } };
-  return { kind: 'unavailable', reason: words(route.reason ?? (route.class === 'panel' ? PANEL : route.class === 'follow' ? 'changes the session id; following comes with M4' : route.class === 'routed' ? `use ${route.to ?? 'the dedicated control'} instead; comes with a later milestone` : route.class === 'local' ? 'not available in this desk yet' : 'run it from the terminal'), machine) };
+  return { kind: 'unavailable', reason: words(plain(route.reason ?? (route.class === 'panel' ? PANEL : undefined)), machine) };
 }
 export function commandRoute(catalog: Catalog | null, name: string, args: string, machine: string): CommandAction {
   // These are the desk's existing controls, including when there is no remote catalog.
@@ -36,7 +39,7 @@ export function commandRoute(catalog: Catalog | null, name: string, args: string
     ? { kind: 'unavailable', reason: catalog?.commands.find((c) => c.name === name)?.route.reason ?? `use Model instead: /${name} saves a default for new sessions` }
     : { kind: 'widget', name: 'model' };
   if (name === 'compact') return args.trim()
-    ? { kind: 'unavailable', reason: 'use Compact instead; compact instructions come with M2' }
+    ? { kind: 'unavailable', reason: 'use Compact instead: /compact with no instructions' }
     : { kind: 'widget', name: 'compact' };
   if (!catalog) return { kind: 'unavailable', reason: 'the command catalog has not arrived yet' };
   const entry = catalog.commands.find((c) => c.name === name);

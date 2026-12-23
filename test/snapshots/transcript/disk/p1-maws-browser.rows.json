@@ -286,6 +286,17 @@
     "waitedMs": null
   },
   {
+    "at": "2026-10-07T12:10:22.301Z",
+    "durationMs": 2079,
+    "id": "think:msg_011CfnrRj8xJifLzyQVQb3id:0",
+    "kind": "thinking",
+    "live": false,
+    "messageUuid": "6ac99af9-60af-442c-b90a-75c27ccb6cda",
+    "recordedMs": 2079,
+    "text": "",
+    "turnId": "turn:bdf06f09-8d65-4de0-9359-33d196190398"
+  },
+  {
     "at": "2026-10-07T12:10:22.302Z",
     "blockIndex": 1,
     "id": "text:msg_011CfnrRj8xJifLzyQVQb3id:1",

@@ -23,6 +23,7 @@ import { useCustomizeProject } from '../open';
 import { useCustomizePage, useOpenRequest } from '../page';
 import { useDiscoverStore } from './store';
 import { item } from './test-items';
+import { showing } from '../../test-support/spaces';
 
 const A = at('project-quay' as ProjectId);
 const QUAY = '/tmp/discover-all/quay';
@@ -143,7 +144,7 @@ beforeEach(() => {
   window.maws = bridge;
   useSessions.setState({ projects: new Map([[A, project(A, 0, { name: 'Quay', directory: QUAY })]]), records: new Map(), engine: new Map() });
   useCustomizeProject.setState({ projectId: A }, true);
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
 });
 afterEach(() => {
   cleanup();
@@ -152,7 +153,7 @@ afterEach(() => {
   resetCatalogStore();
   useSessions.setState({ projects: new Map(), records: new Map(), engine: new Map() });
   useCustomizeProject.setState({ projectId: undefined }, true);
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   useLibraryStore.setState(useLibraryStore.getInitialState());
   useDiscoverStore.setState(useDiscoverStore.getInitialState(), true);
   useCustomizePage.setState(useCustomizePage.getInitialState(), true);

@@ -59,7 +59,7 @@ import { appliedInCopy, drawnPress } from './press-words';
 import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import type { BoardPart, BoardPartsProps, BoardStub, TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
-import { behindOf, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, FLAG_RANK } from './TaskList';
+import { behindOf, Reading, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, FLAG_RANK } from './TaskList';
 import { cutTo, fullOf } from './words';
 
 export const BOARD_WIDE_PX = 900; // K1: the board's own width at which the card stands beside the list
@@ -529,7 +529,7 @@ export function TaskBoard(props: TaskBoardProps) {
       // not read yet: where the list is not beside it, why the board could not be read stands in the card's place
       if (wide) return null;
       if (board !== null && !board.ok) return <ReadNote read={board} />;
-      return board === null && trouble !== null ? <ReadNote trouble={trouble} /> : null;
+      return board !== null ? null : trouble !== null ? <ReadNote trouble={trouble} /> : <Reading />;
     }
     const { task, set, files, links, namesDeferral } = chosenCard;
     const key = chosen;

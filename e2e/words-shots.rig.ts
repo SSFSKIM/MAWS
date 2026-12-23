@@ -44,7 +44,7 @@
 //
 // The question sheet's C3 M6 (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md, "The look") added launch
 // 17 and the `qs-` scenes: the built look of the sheet's surfaces for the owner's first sight of them, the carried
-// draft's card and the calm Needs you row first. Master has no sheet, so the scenes have no before. One launch alone:
+// draft's card and the calm row under Needs attention first. Master has no sheet, so the scenes have no before. One launch alone:
 //
 //   WORDS_OUT=$HOME/maws-words/qs WORDS_ONLY='qs-*' pnpm shots:words
 //
@@ -117,7 +117,7 @@ import { goToFile } from './support/go-to-file';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { startModelStub } from './support/model-stub';
-import { sidebarRow } from './support/sidebar';
+import { showView, sidebarRow } from './support/sidebar';
 import { BUILD_BOX_KEY, BUILD_BOX_REF, buildBoxLink, freshLinuxHost, GPU_1_REF, makeSshAddScene, memberRegistry, OLD_BUILD, SCENE_BUILD, sceneOrg, SSH_CHANGED_KEY, type FakeHost, type SceneEnroll, type SshAddScene } from './support/ssh-add-scene'; // board ticket 934's launches
 import { ADD, failureWords, pendingWords } from '../src/renderer/src/machines-add/copy'; // board ticket 934's launches
 import { LINKS_FILE } from '../src/main/ssh-add/links'; // board ticket 934's launches
@@ -839,11 +839,8 @@ const byM4 = (words: { m4: string; master: string }) => (m4Cut() ? words.m4 : wo
 // Words of renderer modules the e2e project does not list (tsconfig.e2e.json), written here with their source, each as
 // its build has it
 const M4_WORDS = {
-  // projects/ProjectsView.tsx: master's sentence at the list's top, which M4 removed (W129)
-  projectsSentence: 'Choose projects to keep in your sidebar. Hiding a project does not delete its sessions.',
-  // sidebar/project-groups.ts: the head of the projects the sidebar lists, on the Projects page and in Add project (W130)
+  // sidebar/project-groups.ts: the head of the projects the sidebar lists, in Add project (W130)
   inSidebar: { m4: 'In sidebar', master: 'Sidebar projects' },
-  hideFromSidebar: 'Hide from sidebar', // projects/ProjectsView.tsx, a row's button, the same on both builds (W132)
   // sidebar/AddProject.tsx: the dialog's description, drawn on master and kept for assistive technology alone on M4 (W135)
   addProjectSentence: 'Your sidebar projects come first. Add a hidden or discovered project, or choose a folder.',
   addProject: 'Add project', // sidebar/AddProject.tsx, the + button's name, both builds
@@ -1249,10 +1246,9 @@ const sidebar = (page: Page) => page.locator('[data-region="sidebar"]');
 const pane = (page: Page) => page.locator('[data-region="main"] [data-pane="0"]');
 const box = (page: Page) => pane(page).locator('[data-composer] [contenteditable="true"]').first();
 const cards = (page: Page) => page.locator('[data-region="main"] [data-region="cards"]:not([inert])');
-// The sidebar's destinations by place, never by name: the first nav's own buttons are New chat, Projects, Artifacts,
-// Customize (sidebar/Sidebar.tsx). Artifacts also has a menu id (View › Artifacts), which the rig uses.
+// The sidebar's destinations. Artifacts also has a menu id (View › Artifacts), which the rig uses.
 async function destination(page: Page, which: 'projects' | 'customize') {
-  await sidebar(page).locator('nav').first().locator(':scope > button').nth(which === 'projects' ? 1 : 3).click();
+  await sidebar(page).getByRole('navigation', { name: 'App destinations' }).getByRole('button', { name: which === 'projects' ? 'Projects' : 'Customize', exact: true }).click();
   await expect(page.locator('[data-region="page"]')).toBeVisible();
 }
 async function library(app: ElectronApplication, page: Page) {
@@ -1453,6 +1449,8 @@ test('scenario: sidebar, Overview, waiting sessions, pages, Customize, Settings,
   try {
     await size(maws);
     await light(page);
+    await expect(sidebar(page).getByTestId('sidebar-tree')).toBeVisible({ timeout: 30_000 });
+    await showView(page, 'Projects'); // the pictures' own view, which each scene that shows another one leaves again
     await expect(sidebar(page).locator('[data-kind="project"]').first()).toBeVisible({ timeout: 30_000 });
     await page.waitForTimeout(1500);
     await dismissToasts(page);
@@ -1486,19 +1484,11 @@ test('scenario: sidebar, Overview, waiting sessions, pages, Customize, Settings,
     });
     await reset(page);
 
-    // the sidebar fully expanded: every project open
-    const expandAll = async () => {
-      for (const row of await sidebar(page).locator('[data-kind="project"]').all()) {
-        if ((await row.getAttribute('aria-expanded')) === 'false') await row.locator('[data-project-line]').first().click().catch(() => undefined);
-      }
-      await page.waitForTimeout(500);
-    };
     // U1b: a request stands at the end of the conversation, the message box under it
     const request = () => pane(page).locator('[data-request-end] [data-request-card]').first();
 
     await shot(page, { id: 'session-approval', title: 'A session waiting on an approval', how: 'Click a session marked as waiting in the sidebar', state: 'The session asks to run a command; the approval stands at the end of the empty conversation with the message box under it; the right column opens on Waiting for you; every project open in the sidebar', folders: ['request-card', 'composer', 'attention', 'session', 'transcript', 'sidebar', 'shell', 'panel'] }, async () => {
       await openSession(page, SID.approval, SID.idle);
-      await expandAll();
       await expect(request()).toBeVisible({ timeout: 15_000 });
     });
     await shot(page, r2({ id: 'r2-deny-reason-scenario', title: 'An approval with the deny-with-reason field open', how: 'Click the deny-with-reason field of an approval card', state: 'The waiting approval, its reason field focused, nothing typed', folders: ['request-card'] }), async () => {
@@ -1545,7 +1535,7 @@ test('scenario: sidebar, Overview, waiting sessions, pages, Customize, Settings,
       await soft(cards(page), 'the card column');
     });
     await shot(page, { id: 'sidebar-hover', title: 'Sidebar, pointer on a session row', how: 'Hover a session row in the sidebar', state: 'The hover card of a waiting session', folders: ['sidebar', 'sessions', 'attention'], hover: true }, async () => {
-      await sidebar(page).locator(`[role="treeitem"][data-menu$="${SID.question}"]`).first().hover();
+      await (await sidebarRow(page, { appSessionId: SID.question })).hover();
       await soft(page.locator('[data-hover-card]'), 'the hover card');
       await page.waitForTimeout(800);
     }, { check: () => inView(page.locator('[data-hover-card]'), 'the waiting session’s hover card') });
@@ -1554,11 +1544,12 @@ test('scenario: sidebar, Overview, waiting sessions, pages, Customize, Settings,
       await sidebar(page).locator('[data-kind="project"] [data-project-line]').first().hover();
       await page.waitForTimeout(1200);
     });
-    await shot(page, m0({ id: 'm0-needs-you-hover', title: 'Sidebar, pointer on a Needs you row', how: 'Hover the question’s row under Needs you in the sidebar', state: 'The waiting question’s row with its quick reply', folders: ['sidebar', 'attention'], hover: true }), async () => {
+    await shot(page, m0({ id: 'm0-needs-you-hover', title: 'Sidebar, pointer on a session that needs the person', how: 'Hover the question’s row under Needs attention in the sidebar', state: 'The waiting question’s row with Snooze and Complete, its card open', folders: ['sidebar', 'attention'], hover: true }), async () => {
       await page.mouse.move(W - 2, H - 2);
-      await sidebar(page).locator(`[data-needs-you$="${SID.question}"]`).first().hover();
+      await showView(page, 'Attention');
+      await sidebar(page).locator(`[data-place="attention"][data-menu$="${SID.question}"]`).first().hover();
       await page.waitForTimeout(1200);
-    });
+    }, { after: () => showView(page, 'Projects') });
     await shot(page, m0({ id: 'm0-sidebar-search', title: 'Sidebar, searching', how: 'Type in the sidebar’s search field', state: '“sidebar” typed: the matching sessions and the row that searches in conversations', folders: ['sidebar'] }), async () => {
       await sidebar(page).locator('nav input').first().fill('sidebar');
       await page.waitForTimeout(1200);
@@ -1820,35 +1811,27 @@ const m4Meta = (id: string, rows: string, title: string, how: string, state: str
 async function m4Scenario(app: ElectronApplication, page: Page, SID: Record<'running' | 'idle', string>, open: (command: string, rest?: string, session?: string) => Promise<void>) {
   const meta = m4Meta;
 
-  // ---- Acceptance 1's Projects page: its title, each project's folder path under its name, Hide from sidebar, and no
-  // sentence at its top (W6, W129 to W132)
+  // ---- Acceptance 1's Projects page: its title, and a card for each project with its folder's path under its name (W6;
+  // docs/doperpowers/specs/2026-12-22-attention-sidebar-design.md, "The Projects page", took the place of W129 to W132)
   const projectsPage = () => page.locator('[data-region="page"]');
-  await shot(page, meta('m4-projects', 'W6, W129, W130, W131, W132', 'Projects (Acceptance 1)', 'Projects in the sidebar', 'The page’s title in the title bar, the projects the sidebar lists under their head (“In sidebar” on M4, master “Sidebar projects”), each with its folder path under its name and Hide from sidebar; no sentence at the list’s top on M4', ['projects', 'sidebar', 'app']), async () => {
+  await shot(page, meta('m4-projects', 'W6', 'Projects (Acceptance 1)', 'Projects in the sidebar', 'The page’s title in the title bar, and a card for each project: its name, its folder’s path under it, what its sessions want and its counts', ['projects', 'sidebar', 'app']), async () => {
     await reset(page);
     await destination(page, 'projects');
   }, {
     check: async () => {
-      // the title drawn (both builds draw the Projects page's name; Customize's and Artifacts' stay hidden on M4)
+      // the title drawn (the Projects page's name; Customize's and Artifacts' stay hidden)
       const title = page.locator('[data-toolbar] [data-page-title] h1');
       await expect(title, 'the page’s title in the title bar').toHaveText('Projects', { timeout: 3_000 });
       await expect(title, 'the title drawn, not kept for assistive technology').not.toHaveClass(/\bsr-only\b/);
       await drawnText(title, 'the page’s title');
-      const listed = projectsPage().locator(`ul[aria-label="${byM4(M4_WORDS.inSidebar)}"]`);
-      await inView(listed, 'the projects the sidebar lists, under their head');
-      const first = listed.locator(':scope > li').first();
-      // the folder path drawn under the name: the line whose title is the folder shows the folder itself
-      const path = first.locator('div[title^="/"]').first();
-      await inView(path, 'the first project’s folder path under its name');
-      await expect(path, 'the folder path’s words').toHaveText((await path.getAttribute('title'))!, { timeout: 3_000 });
-      await drawnText(path, 'the folder path');
-      const hide = first.getByRole('button', { name: new RegExp(`^${literal(M4_WORDS.hideFromSidebar)}: `) });
-      await inView(hide, 'its Hide from sidebar');
-      await expect(hide, 'Hide from sidebar in words on the button').toHaveText(M4_WORDS.hideFromSidebar, { timeout: 3_000 });
-      await drawnText(hide, 'Hide from sidebar');
-      await paintedWords(hide, M4_WORDS.hideFromSidebar, 'Hide from sidebar'); // the label itself, not the button's box alone
-      const sentence = projectsPage().getByText(M4_WORDS.projectsSentence, { exact: true });
-      if (m4Cut()) await expect(sentence, 'no sentence at the list’s top').toHaveCount(0);
-      else await inView(sentence, 'master’s sentence at the list’s top');
+      const card = projectsPage().locator('li:has([data-project-card])').first();
+      await inView(card, 'the first project’s card');
+      // the folder's path drawn under the name: the line whose title is the path shows the path itself
+      const path = card.locator('span[title]').first();
+      await inView(path, 'its folder’s path under its name');
+      await expect(path, 'the path’s words').toHaveText((await path.getAttribute('title'))!, { timeout: 3_000 });
+      await drawnText(path, 'the folder’s path');
+      await expect(projectsPage().getByRole('button', { name: 'Select', exact: true }), 'what several are taken out with').toBeVisible({ timeout: 3_000 });
     },
   });
   await reset(page);
@@ -1856,6 +1839,7 @@ async function m4Scenario(app: ElectronApplication, page: Page, SID: Record<'run
   // ---- Add project, the + by the sidebar's projects (W135, W136, W130): its groups; master's description at its top
   await shot(page, meta('m4-add-project', 'W135, W136, W130', 'Add project', 'The + by PROJECTS in the sidebar', 'The dialog’s groups, the projects the sidebar lists greyed under their head (“In sidebar” on M4, with no tag on each row); master’s description at the top, undrawn on M4', ['sidebar']), async () => {
     await closeOverlays(page);
+    await showView(page, 'Projects');
     await sidebar(page).getByRole('button', { name: M4_WORDS.addProject, exact: true }).first().click();
     await expect(page.getByRole('dialog').first()).toBeVisible({ timeout: 10_000 });
   }, {
@@ -2000,6 +1984,7 @@ async function m4Scenario(app: ElectronApplication, page: Page, SID: Record<'run
   // ---- the sidebar's sort menu (W49): on M4 straight onto its two orders; master's first line "Sort sessions by"
   await shot(page, meta('m4-sidebar-sort-menu', 'W49', 'Sidebar, the sort menu open', 'The sort button by PROJECTS in the sidebar', 'The menu’s two orders, Priority and Recency; master’s first line “Sort sessions by” above them', ['sidebar']), async () => {
     await closeOverlays(page);
+    await showView(page, 'Projects');
     await sidebar(page).getByRole('button', { name: M4_WORDS.sortSessions, exact: true }).first().click();
     await expect(page.getByRole('menu').first()).toBeVisible({ timeout: 5_000 });
   }, {
@@ -3331,6 +3316,7 @@ test('round 2: recorded transcripts, menus and popovers around a session', async
     });
     await reset(page);
     await shot(page, r2({ id: 'r2-project-menu', title: 'A project row’s menu', how: 'Right-click a project in the sidebar', state: 'The menu of the scratch project', folders: ['sidebar'] }), async () => {
+      await showView(page, 'Projects');
       await sidebar(page).locator('[data-kind="project"] [data-project-line]').first().click({ button: 'right' });
       await expect(page.locator('[role="menu"]').first()).toBeVisible({ timeout: 5_000 });
     });
@@ -5755,28 +5741,12 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
     });
     await reset(page);
 
-    // ---- the archive sheet (W146) of a session on this Mac: what archiving does in its shortest words on M4
-    await shot(page, m4Meta('m4-archive-sheet', 'W146', 'The archive sheet', 'Right-click a session in the sidebar, Archive', 'The sheet’s paragraph: on M4 “Stops it and hides it. Find it again under Archived sessions.”; master’s sentence on the engine process, the project, the transcript and the worktree', ['sessions', 'sidebar']), async () => {
-      await closeOverlays(page);
-      const row = await sidebarRow(page, { appSessionId: idOf('archive') });
-      await row.click({ button: 'right' });
-      await page.getByRole('menuitem', { name: M4_WORDS.archive, exact: true }).click();
-      await expect(page.getByRole('dialog').first()).toBeVisible({ timeout: 10_000 });
-      await pointerAside(page);
-    }, {
-      check: async () => {
-        const sheet = page.getByRole('dialog').first();
-        if (m4Cut()) await inView(sheet.getByText(M4_WORDS.archiveBody.m4, { exact: true }), 'the sheet’s paragraph');
-        else await inView(sheet.getByText(new RegExp(`^${literal(M4_WORDS.archiveBody.master)}`)), 'master’s paragraph');
-      },
-      after: () => closeOverlays(page),
-    });
-
     // ---- the worktrees window (W155): a linked worktree no session uses, with nothing under it on M4
     const worktrees = () => page.getByRole('dialog').first().locator('ul[aria-label="Worktrees"]');
     const spare = () => worktrees().locator(':scope > li').filter({ hasText: orphan }).first();
     await shot(page, m4Meta('m4-worktrees-orphan', 'W155', 'The worktrees window, a worktree no session uses', 'Right-click the project in the sidebar, Worktrees…', 'The main checkout with its sessions, and the linked worktree mods-spike with no session: nothing under it on M4 (master: Sessions, then “No session”)', ['sessions', 'sidebar']), async () => {
       await closeOverlays(page);
+      await showView(page, 'Projects');
       await sidebar(page).locator('[data-kind="project"] [data-project-line]').first().click({ button: 'right' });
       await page.getByRole('menuitem', { name: M4_WORDS.worktreesItem, exact: true }).click();
       await expect(spare(), 'the linked worktree’s row').toBeVisible({ timeout: 15_000 });
@@ -5833,8 +5803,8 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
     await reset(page);
 
     // ---- a start under way (P523), in Session info's Refresh line, one of the M3 surfaces the dialogs' spinner reaches:
-    // Refresh pressed on a session nothing runs, its launch held by the engine binary that writes nothing. Last, since the
-    // start ends refused once the host gives up on it.
+    // Refresh pressed on a session nothing runs, its launch held by the engine binary that writes nothing. Last with the
+    // archive sheet, since each start ends refused once the host gives up on it.
     const gesture = () => surface(page, 'session-info').locator('[data-dormant-gesture]').first();
     await shot(page, m4Meta('m4-session-info-starting', 'P523', 'Session info while a start runs', 'A session nothing runs, View › More surfaces › Session info, Refresh pressed (its launch held: the engine binary writes nothing)', 'The Refresh line while the start runs: on M4 the quiet spinner named Starting… in the button’s place; master’s words “Starting…”', ['tools/session-info', 'widgets', 'panel']), async () => {
       await closeOverlays(page);
@@ -5848,6 +5818,30 @@ test('the word cut’s M4: the mods’ rows, Customize’s plugin and skill rows
         if (m4Cut()) await inView(gesture().getByRole('progressbar', { name: M4_WORDS.starting, exact: true }), 'the quiet spinner');
         else await inView(gesture().locator('[role="status"]').filter({ hasText: new RegExp(`^${literal(M4_WORDS.starting)}$`) }), 'master’s Starting…');
       },
+    });
+    await reset(page);
+
+    // ---- the archive sheet (W146) of a session on this Mac: what archiving does in its shortest words on M4. The sheet
+    // asks only over work under way, so its session is one whose start is held, as the scene above holds its own.
+    await shot(page, m4Meta('m4-archive-sheet', 'W146', 'The archive sheet', 'Session info’s Refresh pressed on a session nothing runs (its launch held), then right-click it in the sidebar, Archive', 'The sheet’s paragraph: on M4 “Stops it and hides it. Find it again under Archived sessions.”; master’s sentence on the engine process, the project, the transcript and the worktree', ['sessions', 'sidebar']), async () => {
+      await closeOverlays(page);
+      await opened('archive');
+      await sideSurface(app, page, 'session-info');
+      const refresh = gesture().getByRole('button', { name: M4_WORDS.refresh, exact: true });
+      await refresh.click();
+      await expect(refresh, 'its start is under way').toHaveCount(0);
+      const row = await sidebarRow(page, { appSessionId: idOf('archive') });
+      await row.click({ button: 'right' });
+      await page.getByRole('menuitem', { name: M4_WORDS.archive, exact: true }).click();
+      await expect(page.getByRole('dialog').first()).toBeVisible({ timeout: 10_000 });
+      await pointerAside(page);
+    }, {
+      check: async () => {
+        const sheet = page.getByRole('dialog').first();
+        if (m4Cut()) await inView(sheet.getByText(M4_WORDS.archiveBody.m4, { exact: true }), 'the sheet’s paragraph');
+        else await inView(sheet.getByText(new RegExp(`^${literal(M4_WORDS.archiveBody.master)}`)), 'master’s paragraph');
+      },
+      after: () => closeOverlays(page),
     });
   } finally {
     await maws.cleanup();
@@ -8475,15 +8469,15 @@ test('board 815: tooltips the keyboard reaches', async () => {
 // which runs it with this Node whatever PATH the shell has and refuses a Send on demand. Every scene reaches its state by
 // the steps of e2e/support/sheet-look.ts, which e2e:lane-a's two built-look cases take and assert:
 //   sheet   the pin's `batch` record (q1 and q3 the main conversation's, q2 the subagent reviewer's) beside the two calls
-//           that asked q1 and q3: Needs you, the waiting card, the side sheet at q2, q1's draft carried over its
+//           that asked q1 and q3: its row under Needs attention, the waiting card, the side sheet at q2, q1's draft carried over its
 //           rewrite, q3's Send refused, then queued;
 //   rows    the same record seeded as its own and made one call's, beside that call: its row at rest, then its receipts;
 //   forms   a transcript alone: calls that added two questions, revised both, did nothing, and were refused whole.
-// The records are seeded when their scenes begin, as the cases seed theirs, so Needs you holds the one session the case's
+// The records are seeded when their scenes begin, as the cases seed theirs, so Needs attention holds the one session the case's
 // picture holds. The scenes run in order and build on each other; a step that ran already leaves the state as it was.
 // ======================================================================================================================
 const QS_IDS = ['qs-needs-you-calm', 'qs-waiting-card', 'qs-side-sheet', 'qs-carried-draft', 'qs-refused-send', 'qs-queued-stopped', 'qs-row-rest', 'qs-row-receipts', 'qs-row-forms'];
-test('the question sheet: the calm Needs you row, the waiting card, the side sheet, a carried draft, a refused Send, the row’s lines and head lines', async () => {
+test('the question sheet: the calm row under Needs attention, the waiting card, the side sheet, a carried draft, a refused Send, the row’s lines and head lines', async () => {
   test.setTimeout(600_000);
   if (!QS_IDS.some(wanted)) return;
   const repo = makeRepo('orbit');
@@ -8527,7 +8521,7 @@ test('the question sheet: the calm Needs you row, the waiting card, the side she
     // ---- the sheet session: its record seeded now, as the case seeds it ------------------------------------------------
     look.seedSheetRecord(maws.sminosHome);
     await expect.poll(() => items(SESSIONS.sheet), { timeout: 15_000, message: 'the sheet session’s three questions waiting' }).toBe(3);
-    await shot(page, meta('qs-needs-you-calm', 'Needs you, a session whose waiting items are all sheet questions', 'The sheet session’s record seeded; no session opened yet', 'The sidebar’s Needs you row of the stopped session: its mark in the calm info tone, where every row today uses the warning tone', ['attention', 'sidebar']), async () => {
+    await shot(page, meta('qs-needs-you-calm', 'Needs attention, a session whose waiting items are all sheet questions', 'The sheet session’s record seeded; no session opened yet', 'The stopped session’s row under Needs attention in the sidebar: its mark in the calm info tone, where every row today uses the warning tone', ['attention', 'sidebar']), async () => {
       await reset(page);
     }, { check: () => look.calmRow(page, sid.sheet!) });
     await shot(page, meta('qs-waiting-card', 'The “Waiting for you” card with the sheet’s question lines', 'The sheet session opened, its cards shown', 'Three lines, each the calm question mark, the sentence that asks and its age; the subagent’s with “from reviewer”; nothing opened in the side column', ['request-card', 'attention', 'panel']), async () => {

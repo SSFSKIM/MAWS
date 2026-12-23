@@ -274,14 +274,15 @@ describe('a run folded while its thought streams', () => {
 });
 
 describe('a thought after a single call', () => {
-  it('while the turn is open, a line and the live label under it; at the close, the call’s row and then the thought’s, the thought’s only if it has text', async () => {
+  it('while the turn is open, a line and the live label under it; at the close, the call’s row and then the thought’s, its time alone when it has no text', async () => {
     for (const text of ['Checking once more.', '']) {
       const s = await scene((b) => command(b, 't1'));
       s.step((b) => delta(b, 'm2', 0, ''));
       expect(s.order()).toEqual(['group group:cell:t1']);
       expect(s.run().querySelector(':scope > .transcript-thinking [data-shimmer]')).not.toBeNull();
       s.step((b) => { thought(b, 'm2', 0, text, 4_000); b.text('m2', 1, 'Done.'); b.end(['u1']); });
-      expect(s.order()).toEqual(text ? ['cell cell:t1', 'thinking think:m2:0', 'assistant_text text:m2:1'] : ['cell cell:t1', 'assistant_text text:m2:1']);
+      expect(s.order()).toEqual(['cell cell:t1', 'thinking think:m2:0', 'assistant_text text:m2:1']);
+      expect(document.querySelector('[data-kind="thinking"] button') === null).toBe(text === '');
       cleanup();
     }
   });
@@ -312,15 +313,19 @@ describe('an opened run’s thought lines', () => {
     expect(short.blocks()).toEqual(['calls cell:t1,cell:t2']);
   });
 
-  it('a thought of 12 s with no text has no chevron, and its label starts where a line with a chevron starts its label', async () => {
+  it('a thought’s label starts its line like a run’s text, with a chevron after it only where there is text to open', async () => {
     const s = await scene((b) => { command(b, 't1'); thought(b, 'm2', 0, '', 12_000); command(b, 't2', 'm2', 1); });
     s.toggle();
     const line = s.run().querySelector('.transcript-thinking')!;
     expect(line.querySelector('button')).toBeNull();
-    expect(line.querySelector('svg.transcript-chevron')).toBeNull();
-    const box = line.querySelector('.transcript-disclosure')!;
-    expect(box.firstElementChild?.className).toBe('transcript-chevron'); // the chevron's box, kept empty
-    expect(box.textContent).toBe('Thought for 12s');
+    expect(line.querySelector('.transcript-chevron')).toBeNull();
+    expect(line.querySelector('.transcript-disclosure')!.firstChild?.textContent).toBe('Thought for 12s');
+    cleanup();
+    const open = await scene((b) => { command(b, 't1'); thought(b, 'm2', 0, 'Look here.', 12_000); command(b, 't2', 'm2', 1); });
+    open.toggle();
+    const box = open.run().querySelector('.transcript-thinking button.transcript-disclosure')!;
+    expect(box.firstChild?.textContent).toBe('Thought for 12s');
+    expect(box.lastElementChild?.classList.contains('transcript-chevron')).toBe(true);
   });
 
   it('a thought that streamed for 12 s on an event with no recorded duration has no line inside a run, and reads Thought for 12s as a row outside one', async () => {

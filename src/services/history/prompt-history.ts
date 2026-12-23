@@ -14,11 +14,21 @@ import { mkdir, open as openFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { HistoryEntry, PastedContent } from '@shared/composer/history-entry';
 import type { AppSessionId } from '@shared/graph/ids';
+import { awaitsChatFolder, isAwaitedChatFolder } from '@shared/machine/chat-folder';
+import type { SetupIntent } from '@shared/sessions/intent';
 import { jsonLines, readTail, type OpenFile } from '@shared/fs/read-tail';
 
 export const HISTORY_TAIL_BYTES = 512 * 1024; // the terminal's file: bodies past 1024 characters live in its paste cache
 export const OWN_HISTORY_TAIL_BYTES = 8 * 1024 * 1024; // MAWS's own file keeps bodies inline (up to 1 MiB each)
 const PASTE_HASH = /^[0-9a-f]{16}$/;
+
+// The folder an unstarted session's prompt is filed under: what the window said, but for a chat in no project (2026-12-22),
+// which the window sent before it had its folder: the one its intent holds since its start made it, or none known.
+export function historyProject(said: string | null, intent: Pick<SetupIntent, 'location'> | null): string | null {
+  if (said === null || !isAwaitedChatFolder(said)) return said;
+  const location = intent?.location ?? null;
+  return location?.kind === 'directory' && !awaitsChatFolder(location) ? location.path : null;
+}
 
 export interface PromptHistoryOptions {
   file: string; // <userData>/prompt-history.jsonl

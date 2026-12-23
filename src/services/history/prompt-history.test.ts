@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HistoryEntrySchema } from '@shared/composer/history-entry';
 import type { AppSessionId } from '@shared/graph/ids';
 import { TEST_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { PromptHistory } from './prompt-history';
+import { historyProject, PromptHistory } from './prompt-history';
 
 // test/fixtures/history: a terminal history in the terminal's record shape and the paste-cache file for its hashed paste
 // (the real filename: the first 16 hex digits of SHA-256 of the 40-line body, then `.txt`).
@@ -46,6 +46,25 @@ it('recalls a newly appended prompt after an incomplete JSON tail', async () => 
   await history().append(APP, 'saved after the crash', {});
   const own = (await history().list(APP, 200)).filter((entry) => entry.source === 'maws');
   expect(own.map((entry) => entry.display)).toEqual(['saved after the crash']);
+});
+
+// 2026-12-22: the first prompt of a chat in no project is recalled in that chat, whose folder the window had not heard of
+it('files a prompt under the folder the chat got, and any other under the folder said', async () => {
+  const awaited = '/Users/someone/MAWS/.new-chat';
+  const own = '/Users/someone/MAWS/2026-12-22-a2b7';
+  const held = (path: string) => ({ location: { kind: 'directory' as const, path } });
+  expect(historyProject(awaited, held(own))).toBe(own);
+  expect(historyProject(awaited, held(awaited))).toBeNull();
+  expect(historyProject(awaited, null)).toBeNull();
+  expect(historyProject('/repo', held(own))).toBe('/repo');
+  expect(historyProject(null, held(own))).toBeNull();
+  await history().append('chat' as AppSessionId, 'the first prompt', {}, historyProject(awaited, held(own)));
+  sessions.chat = { directory: own, engineSessionId: null };
+  try {
+    expect((await history().list('chat' as AppSessionId, 200)).map((entry) => entry.display)).toEqual(['the first prompt']);
+  } finally {
+    delete sessions.chat;
+  }
 });
 
 describe('prompt history merges MAWS and terminal sources with bodies', () => {

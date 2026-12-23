@@ -36,6 +36,12 @@
 /* The phone (§4): iOS zooms the page into any field whose text is under 16 px when it takes focus, so on a phone's
    width the desk's fields type at 16 px. */
 @media (max-width: 767px) {
+  /* Retain the phone's compact scale. The desktop sizes crowd Menu off the 320px bar when the hub status is spelled out. */
+  :root {
+    --text-ui: 13px;
+    --text-ui-sm: 12px;
+  }
+
   textarea,
   input,
   select {
@@ -415,4 +421,11 @@
   --text-numeral: var(--text-numeral);
   --text-label: var(--text-label);
   --color-bg-waiting: var(--bg-waiting);
+  /* The frozen views keep inheriting their line height from text-ui and text-ui-sm, as before MAWS gave those sizes
+     their own (whole pixels at the desktop sizes only). Fractional line boxes make the phone's composer and banners
+     fractional in height, so the channel scroller is too, and WebKit, whose scroll positions are whole pixels, can then
+     put the column-reverse tail at -1: the tail no longer reads 0 and the channel's anchoring fallback holds a reader
+     there as scrolled back. */
+  --text-ui--line-height: initial;
+  --text-ui-sm--line-height: initial;
 }

@@ -5,6 +5,7 @@
 // React Compiler rule) holding the page's own two folds, reset when the session or its working folder changes. The git
 // watch and the branch read are the mounted page's, so `dispose` has nothing to release. No summary: the summary card's
 // row is E6's edit of PushState (Design §6).
+import { BranchIcon as ScmIcon } from '../../ui/icons';
 import { useEffect } from 'react';
 import { useStore } from 'zustand';
 import type { StoreApi } from 'zustand/vanilla';
@@ -23,16 +24,7 @@ function createState({ appSessionId, session }: PanelToolInit): ScmState {
   return { ui: createPageUi(appSessionId, (session && workingFolder(session).path) || null) };
 }
 
-export function ScmIcon({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true" className={className} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
-      <circle cx="4.5" cy="3.5" r="1.5" />
-      <circle cx="4.5" cy="12.5" r="1.5" />
-      <circle cx="11.5" cy="5.5" r="1.5" />
-      <path d="M4.5 5v6M11.5 7c0 2.5-3 3-6.2 4.3" />
-    </svg>
-  );
-}
+export { ScmIcon };
 
 function ScmBody({ state, ctx }: { state: ScmState; ctx: PanelToolContext }) {
   const { ui } = state;

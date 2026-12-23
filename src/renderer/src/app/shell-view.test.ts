@@ -6,6 +6,7 @@ import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
 import { A, B, resetPanelStores, sessionTab } from '../test-support/panel';
 import { cardColumnNow } from './shell-view';
+import { showing } from '../test-support/spaces';
 
 // A split's two panes, each showing one tab, focus on `focused`. A column placed or not is what pads the main area, so a
 // focus move inside a split must not change it while a session is in view (ticket 692: the press that moved focus also moved the
@@ -14,8 +15,9 @@ const document: TabRef = { id: 'diagnostics', kind: 'diagnostics', pinned: false
 const split = (left: TabRef, right: TabRef, focused: 0 | 1): Strip => ({ ...EMPTY_STRIP, panes: [{ tabs: [left], activeTabId: left.id }, { tabs: [right], activeTabId: right.id }], focusedPane: focused });
 const single = (tab: TabRef): Strip => ({ ...EMPTY_STRIP, panes: [{ tabs: [tab], activeTabId: tab.id }], focusedPane: 0 });
 const WIDE = 1440;
+const sessionsOf = (main: Strip) => main.panes.flatMap((pane) => pane.tabs.filter((tab) => tab.kind === 'session'));
 const column = (main: Strip) => {
-  useLayout.setState({ main });
+  useLayout.setState({ ...showing(main, sessionsOf(main).length === 0 ? null : A) });
   const { session, sessionTab: speaks, placed, shown } = cardColumnNow(useLayout.getState(), WIDE);
   return { session, speaks, placed, shown };
 };
@@ -42,9 +44,13 @@ describe('cardColumnNow across the panes of a split', () => {
     expect(column(split(sessionTab(A), document, 1))).toMatchObject({ speaks: false, placed: false, shown: false });
   });
 
-  it('two sessions: the focused pane’s wins, as before', () => {
-    expect(column(split(sessionTab(A), sessionTab(B), 0)).session).toBe(A);
-    expect(column(split(sessionTab(A), sessionTab(B), 1)).session).toBe(B);
+  // Session tabs (Binding 2): the cards are of the session whose space is shown; a guest beside it brings none of its own.
+  it('two sessions: the one whose space is shown, whichever pane has the focus and whichever pane it is in', () => {
+    for (const main of [split(sessionTab(A), sessionTab(B), 0), split(sessionTab(A), sessionTab(B), 1), split(sessionTab(B), sessionTab(A), 0), split(sessionTab(B), sessionTab(A), 1)]) expect(column(main)).toEqual(SPEAKS_OF(A));
+  });
+
+  it('a guest in view with the space’s own chat behind it: no column', () => {
+    expect(column({ ...EMPTY_STRIP, panes: [{ tabs: [sessionTab(A), sessionTab(B)], activeTabId: sessionTab(B).id }] })).toMatchObject({ session: null, placed: false, shown: false });
   });
 
   it('two documents: no column', () => {

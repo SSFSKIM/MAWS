@@ -59,6 +59,15 @@ describe('session glyphs', () => {
     expect(glyphFor(record('s', { holder: { kind: 'background_job', pid: 8, jobId: 'abcd' } }), digest('s', { phase: 'working' }), []).label).toBe('Working');
   });
 
+  it('reads as working in the background while what the turn left goes on, whoever runs the session, its open items first', () => {
+    for (const holder of [{ kind: 'self' }, { kind: 'terminal', pid: 42 }] as const) {
+      const left = digest('s', { phase: 'idle', background: { waiting: 1 } });
+      expect(glyphFor(record('s', { holder, unread: true }), left, [])).toEqual({ char: '●', tone: 'accent', label: 'Working in the background', pulse: true });
+      expect(glyphFor(record('s', { holder }), left, [item('s', 'question', '2026-12-22T10:00:00Z')]).label).toBe('Question');
+      expect(glyphFor(record('s', { holder }), digest('s', { phase: 'idle' }), []).label).toBe('Idle');
+    }
+  });
+
   it('ignores a held peer message and closed items when choosing the glyph', () => {
     expect(glyphFor(record('s'), digest('s'), [item('s', 'held_peer_message', at)]).label).toBe('Idle');
     expect(glyphFor(record('s'), digest('s'), [item('s', 'question', at, { state: 'confirmed' })]).label).toBe('Idle');

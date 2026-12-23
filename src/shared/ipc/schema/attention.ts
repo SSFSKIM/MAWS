@@ -2,6 +2,7 @@
 // (ruling 1 of the wave-2 ledger); C5 adds `attention.notified` and `attention.navigate` as its own block.
 import * as z from 'zod';
 // C3 start
+import { SurfaceNotificationSchema } from '../../engine/surface'; // the mod client repair's U4
 import { AttentionItemSchema } from '../../graph/attention';
 import { SessionEventSchema } from '../../graph/events';
 import { AppSessionIdSchema, RequestIdSchema } from '../../graph/ids';
@@ -39,7 +40,7 @@ const c5Commands = {
 } as const satisfies Record<`attention.${string}`, CommandSpec<z.ZodType, z.ZodType>>;
 const c5Events = {
   // A notification was posted (or would have been: `fallback`, the unsigned-binary case); also what the smoke observes.
-  'attention.notified': z.strictObject({ appSessionId: AppSessionIdSchema, attentionId: AttentionIdSchema.nullable(), delivery: z.enum(['os', 'fallback', 'in-app']), at: z.string(), error: z.string().optional(), reply: z.string().optional() }),
+  'attention.notified': z.strictObject({ appSessionId: AppSessionIdSchema, attentionId: AttentionIdSchema.nullable(), delivery: z.enum(['os', 'fallback', 'in-app']), at: z.string(), error: z.string().optional(), reply: z.string().optional(), mod: SurfaceNotificationSchema.optional() /* a mod's own notification, `attentionId` null */ }),
   'attention.navigate': AttentionNavigateSchema,
 } as const satisfies Record<`attention.${string}`, z.ZodType>;
 // C5 end

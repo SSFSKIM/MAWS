@@ -24,12 +24,14 @@ import { activeTab, currentSet } from '../stores/layout-model';
 import { branchLabel } from '../sessions/branch-label';
 import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { selectListRecords, useSessions, type ListedSession } from '../stores/sessions';
-import { Icon, IconButton, SidebarIcon } from './IconButton';
-import { HiddenHeading } from '../ui/hidden-heading';
+import { OverviewIcon } from '../ui/workspace-icons';
+import { ChevronLeftIcon, IconButton, SidebarIcon } from './IconButton';
 import { NamedGlyph } from '../ui/glyph';
 import { RefusedMenuItem } from '../ui/refused-menu-item';
 import { DESTINATION } from '../destination/copy';
 import { PAGE_TITLE_ID } from '../destination/DestinationPage';
+import { ProjectTitle } from '../projects/ProjectTitle';
+import type { GroupKey } from '../triage/places';
 import { useShellGeometry, useShellView } from './shell-view';
 import { useZoom } from '../stores/zoom'; // UX wave U6b-5b
 import { useSlot } from './slots';
@@ -63,7 +65,7 @@ const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? pat
 // E4a: `browserTitle` is a `browser` tab's page title (else host), when the browser store lists the tab. (E2's
 // `deliverable` tab and its title left with P3-L's cutover, M6b.)
 export function toolbarTitle(
-  tab: TabRef | null,
+  tab: Exclude<TabRef, { kind: 'tool' }> | null,
   records: ReadonlyMap<AppSessionId, SessionRecord>,
   browserTitle: string | null = null, // E4a
   artifactTitle: string | null = null, // P3-L: an `artifact` tab's row title, when the library store holds it
@@ -121,15 +123,20 @@ export function Toolbar() {
   // Preserve a usable, scrolling strip (including New chat) before allocating optional chrome controls.
   const zoom = useZoom((s) => s.factor); // UX wave U6b-5b
   const leading = Math.max(geometry.sidebar || 150, leadingFloor(zoom));
-  const stripRoom = split ? 240 : 180;
+  // Spend surplus over the lights on naming Overview without moving the strip or its drag clearance.
+  const overviewRoom = leading - Math.ceil(LIGHTS_CLEAR_PT / zoom) - 28 - 4 - 12;
+  const countRoom = waiting > 0 ? (waiting > 99 ? 36 : waiting > 9 ? 28 : 20) : 0;
+  const namedOverview = overviewRoom >= 72 + countRoom;
+  const showBoard = !namedOverview || overviewRoom >= 94 + countRoom;
+  const stripRoom = split ? 400 : 284;
   const controlsRoom = geometry.chrome - leading - 16 - stripRoom;
   const surfaceIcons = Math.max(0, Math.floor((controlsRoom - 28 - USAGE_RING_ROOM) / 30));
   const Usage = useSlot('topBarEnd');
 
   return (
-    <header data-toolbar className={`${geometry.mainHidden || destination !== null ? 'col-start-1 col-span-3' : 'col-span-2'} row-start-1 flex h-(--toolbar-h) min-w-0 items-center border-b border-border bg-bg select-none [-webkit-app-region:drag]`}>
+    <header data-toolbar className={`${geometry.sharedHeader || destination !== null ? 'col-start-1 col-span-3' : 'col-span-2'} row-start-1 flex h-(--toolbar-h) min-w-0 items-center border-b border-border bg-bg select-none [-webkit-app-region:drag]`}>
       <div
-        className="flex h-full shrink-0 items-center justify-end gap-2 pr-3 pl-[calc(78px/var(--app-zoom,1))]"
+        className={`flex h-full shrink-0 items-center justify-end pr-3 pl-[calc(78px/var(--app-zoom,1))] ${geometry.sidebar ? 'bg-rail' : ''}`}
         style={{ width: leading }}
       >
         <div className="flex items-center gap-1">
@@ -141,12 +148,13 @@ export function Toolbar() {
             action="tab.overview"
             pressed={overviewOpen}
             onClick={() => useLayout.getState().setOverviewOpen(!overviewOpen)}
-            className="relative"
+            className={namedOverview ? 'relative w-auto! gap-1 px-1 text-ui-sm font-medium' : 'relative'}
           >
-            <BoardIcon />
+            {showBoard && <OverviewIcon className="size-4" />}
+            {namedOverview && <span aria-hidden>Overview</span>}
             {waiting > 0 && (
-              <span aria-hidden data-tone={tone} className={`absolute -right-1 -bottom-1 rounded-sm bg-bg-raised px-0.5 text-ui-sm leading-none tabular-nums ${WAITING_TONE_CLASS[tone]}`}>
-                ◐{waiting}
+              <span aria-hidden data-tone={tone} className={`inline-flex min-w-4 items-center justify-center rounded-full px-1 text-ui-sm leading-4 tabular-nums ${namedOverview ? 'bg-bg-active' : 'absolute -right-1.5 -bottom-1 bg-bg-raised'} ${WAITING_TONE_CLASS[tone]}`}>
+                {waiting > 99 ? '99+' : waiting}
               </span>
             )}
           </IconButton>
@@ -168,36 +176,20 @@ export function Toolbar() {
   );
 }
 
-// UX wave U7b: Back and the page's name; Back leaves the page (U6b's history takes it over when it lands). The word cut
-// (W6, the owner's ruling of 2026-11-20): the name is drawn on the Projects page alone; Customize and Artifacts keep it as
-// a hidden heading, which still labels the page's region. The Task Board's B3 M2 (N3): the board's page reads "Tasks"
-// beside Back, as the owner's frame draws it.
-const NAMED_PAGES: ReadonlySet<Destination['kind']> = new Set(['projects', 'taskBoard']);
-
+// UX wave U7b: Back and the page's name; Back leaves the page (U6b's history takes it over when it lands). Every page
+// draws its name, which labels the page's region (the owner's ruling of 2026-12-22, over the word cut's W6).
 function PageTitle({ destination }: { destination: Destination }) {
+  if (destination.kind === 'projects' && destination.project !== undefined) return <ProjectTitle project={destination.project as GroupKey} headingId={PAGE_TITLE_ID} />;
   const name = DESTINATION.names[destination.kind];
   return (
     <div data-page-title className="flex min-w-0 shrink items-center gap-1 pr-2">
       <NamedGlyph label={DESTINATION.back} shortcut={DESTINATION.backChord} onClick={() => useLayout.getState().closeDestination()}>
-        <Icon><path d="M10 3.5 5.5 8l4.5 4.5" /></Icon>
+        <ChevronLeftIcon />
       </NamedGlyph>
-      {NAMED_PAGES.has(destination.kind) ? (
-        <h1 id={PAGE_TITLE_ID} className="m-0 min-w-0 truncate text-ui font-semibold text-fg">{name}</h1>
-      ) : (
-        <HiddenHeading level={1} id={PAGE_TITLE_ID}>{name}</HiddenHeading>
-      )}
+      <h1 id={PAGE_TITLE_ID} className="m-0 min-w-0 truncate text-ui font-semibold text-fg">{name}</h1>
     </div>
   );
 }
-
-const BoardIcon = () => (
-  <Icon>
-    <rect x="2" y="2.5" width="5" height="5" rx="1" />
-    <rect x="9" y="2.5" width="5" height="5" rx="1" />
-    <rect x="2" y="9.5" width="5" height="4" rx="1" />
-    <rect x="9" y="9.5" width="5" height="4" rx="1" />
-  </Icon>
-);
 
 // §5.1's session actions for the session on screen, as its sidebar menus offer them (`sessionActionsFor`: a
 // foreign-live session has none here); "Open" and "Open in new tab" are left out because it is the open tab. A session
@@ -226,7 +218,7 @@ function SessionMenuOverflow({ appSessionId }: { appSessionId: AppSessionId }) {
       {ownable && <AddOwnerMenuItem appSessionId={appSessionId} />}
     </SessionMenu>;
   }
-  const ids = record ? sessionActionsFor(record, { bridged, remote: isRemoteLaneB(record.appId) /* P5 O7 M2 */, remoteReading, mine }).filter((id) => id !== 'open' && id !== 'openInNewTab') : [];
+  const ids = record ? sessionActionsFor(record, { bridged, remote: isRemoteLaneB(record.appId) /* P5 O7 M2 */, remoteReading, mine }).filter((id) => id !== 'open' && id !== 'openHereMain' && id !== 'openHereSide') : [];
   return <SessionMenu disabled={!record && !shareable && !elsewhere}>
     {record && ids.map((id) => <SessionMenuItem key={id} id={id} appSessionId={record.appId} label={id === 'pin' && record.pinned ? 'Unpin' : SESSION_ACTIONS[id]} />)}
     {(record || elsewhere) && <OpenInSubmenu appSessionId={appSessionId} menu="dropdown" /> /* UX wave U6b-4a: the working folder; disabled for another machine */}

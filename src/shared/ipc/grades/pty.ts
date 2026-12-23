@@ -13,6 +13,7 @@ export const grades = {
   'pty.attach': 'shell',
   'pty.list': 'shell',
   'pty.foreground': 'shell',
+  'pty.idle': 'shell',
   'pty.openLink': 'client',
   'pty.recaptureEnv': 'internal', // P5 O2 M4: main's and mawsd's, never a remote caller's
   // P5 O7 M3: `pty.listFor` is a terminal read, `shell` as `pty.list`, reached remotely only as an act; the ledger and the

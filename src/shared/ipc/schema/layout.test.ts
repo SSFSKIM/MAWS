@@ -3,9 +3,10 @@ import * as z from 'zod';
 import type { AgentId, AppSessionId } from '../../graph/ids';
 import type { MachineRef } from '../../machine/ref';
 import { BoardViewSchema, DEFAULT_BOARD_VIEW } from '../../task-board/view'; // the Task Board's B6 M4
+import { FRAME_FILES_MAX, FRAME_SOURCES_MAX } from '../../client-frame/protocol'; // the mod client repair's U5
 import { SEALED_DOCUMENT_MAX } from '../../sealed-frame/policy'; // the Task Board's B7
 import { fitsSealedDocument } from './layout'; // the Task Board's B7
-import { commands, DestinationSchema, StoredDestinationSchema, EMPTY_STRIP, events, ExportFolderSchema, LAYOUT_DEFAULTS, type LayoutMain, type LayoutMainV1, LayoutKeySchema, LayoutMainSchema, PanelActiveNoSessionSchema, PanelParamsSchema, PanelSurfacesSchema, LayoutRegionsSchema, PanelPinnedSchema, PanelSessionStateSchema, storedMain, storedMainSchema, storedPanelSurfacesSchema, storedRegionsSchema, type Strip, stripOf, type TabRef, TabRefSchema, type TabTarget, tabId, UsageBannersSchema, retiredFront, pageAtStart, type Destination, QuitWaitSchema, BtwSizeSchema, FILES_TREE_EXPANDED_MAX, FilesTreeSchema, WindowZoomSchema, ZOOM_MAX, ZOOM_MIN } from './layout'; // the Task Board's B3 M2: the destination's schemas; C7: UsageBannersSchema; C12: QuitWaitSchema; UX wave U13a: the strip
+import { type ClosedTab, commands, DestinationSchema, StoredDestinationSchema, EMPTY_STRIP, events, ExportFolderSchema, LAYOUT_DEFAULTS, type LayoutMain, type LayoutMainV1, type MainTabRef, LayoutKeySchema, LayoutMainSchema, PanelActiveNoSessionSchema, PanelParamsSchema, PanelSurfacesSchema, LayoutRegionsSchema, PanelPinnedSchema, PanelSessionStateSchema, storedMain, storedMainSchema, storedPanelSurfacesSchema, storedRegionsSchema, type Strip, stripOf, type TabRef, TabRefSchema, type TabTarget, tabId, UsageBannersSchema, retiredFront, pageAtStart, type Destination, QuitWaitSchema, BtwSizeSchema, FILES_TREE_EXPANDED_MAX, FilesTreeSchema, WindowZoomSchema, ZOOM_MAX, ZOOM_MIN } from './layout'; // the Task Board's B3 M2: the destination's schemas; C7: UsageBannersSchema; C12: QuitWaitSchema; UX wave U13a: the strip
 
 // P5 O6 M2 (OX2): a layout holds addresses; one written before O6 held bare ids, every one the local machine's, and reads
 // lifted with it.
@@ -541,10 +542,11 @@ describe('layout value shapes', () => {
     });
   });
 
-  it('owns get, set, list, openExternal and setEnabledActions in main', () => {
+  it('owns get, set, commit, list, openExternal and setEnabledActions in main', () => {
     expect(Object.fromEntries(Object.entries(commands).map(([name, spec]) => [name, spec.owner]))).toEqual({
       'layout.get': 'main',
       'layout.set': 'main',
+      'layout.commit': 'main', // session tabs, 2026-12-22: several keys in one write
       'layout.list': 'main',
       'layout.openExternal': 'main',
       'layout.setEnabledActions': 'main',
@@ -561,10 +563,32 @@ describe('layout value shapes', () => {
       'layout.frameFile': 'main', // UX wave U6b-2: a file frame's token, issued to the asking page
       'layout.releaseFrame': 'main', // UX wave U6b-2: its release by that page
       'layout.sealedFrame': 'main', // the Task Board's B7: a sealed frame's token, for a document the page hands
+      'layout.codeFrame': 'main', // the mod client repair's U5: a code frame's token, for the modules the page hands
       'layout.openInApps': 'main', // UX wave U6b-4a: the apps Open in lists
       'layout.openIn': 'main', // UX wave U6b-4a: the hand-off, after main's files.admit
+      'layout.ground': 'main', // mod client repair, U6: the page colour of a mod's look
       'layout.zoom': 'main', // UX wave U6b-5b: the window's zoom, stepped, returned to 100 % or read
     });
+  });
+
+  it('a code frame takes its modules by name, bounded together', () => {
+    const { input } = commands['layout.codeFrame'];
+    const file = (size: number) => ({ key: 'surface:///a.ts', source: 'a'.repeat(size) });
+    expect(input.safeParse({ files: [file(0)] }).success).toBe(true);
+    expect(input.safeParse({ files: [file(FRAME_SOURCES_MAX - 1), file(1)] }).success).toBe(true);
+    expect(input.safeParse({ files: [file(FRAME_SOURCES_MAX), file(1)] }).success).toBe(false);
+    for (const files of [[], Array.from({ length: FRAME_FILES_MAX + 1 }, () => file(0)), [{ key: '', source: '' }], [{ ...file(0), url: 'x' }]]) expect(input.safeParse({ files }).success).toBe(false);
+  });
+
+  // Session tabs (docs/doperpowers/specs/2026-12-22-session-tabs-design.md, Binding 7): the spaces' keys, and the write
+  // that carries several keys at once; no key of main's own is refused here (main refuses those, `layout/store.ts`).
+  it('names a key per space, and takes several keys in one write, a null among them for a key to drop', () => {
+    for (const key of ['spaces', 'spaces.projected', 'space.@home', `space.${L}/app-1`]) expect(LayoutKeySchema.safeParse(key).success, key).toBe(true);
+    for (const key of ['space.', 'space.a.b', 'spaces.other']) expect(LayoutKeySchema.safeParse(key).success, key).toBe(false);
+    const { input } = commands['layout.commit'];
+    expect(input.safeParse({ entries: [{ key: 'spaces', value: { any: 1 } }, { key: `space.${L}/app-1`, value: null }] }).success).toBe(true);
+    expect(input.safeParse({ entries: [{ key: 'space.a.b', value: null }] }).success).toBe(false);
+    expect(input.safeParse({ entries: [{ key: 'spaces', value: 1, also: 2 }] }).success).toBe(false);
   });
 
   // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, Interfaces §D): a file frame's issue,
@@ -684,14 +708,15 @@ describe('layout value shapes', () => {
 describe('the one strip, read from and stored as main.tabs', () => {
   const OTHER = 'OtherMachineRef0000000' as MachineRef;
   const sid = (n: number, machine: MachineRef = L) => `${machine}/s${n}` as AppSessionId;
-  const tabOf = (target: TabTarget, pinned = false) => ({ ...target, id: tabId(target), pinned }) as TabRef;
+  const tabOf = (target: TabTarget, pinned = false) => ({ ...target, id: tabId(target), pinned }) as MainTabRef;
   const on = (n: number, machine: MachineRef = L, pinned = false) => tabOf({ kind: 'session', appSessionId: sid(n, machine) }, pinned);
   const file = (path: string) => tabOf({ kind: 'file', machine: L, path, line: null, appSessionId: null });
   const agent = (n: number, agentId: string) => tabOf({ kind: 'agent', appSessionId: sid(n), agentId: agentId as AgentId });
   const artifact = (artifactId: string) => tabOf({ kind: 'artifact', machine: L, artifactId });
   const channel = tabOf({ kind: 'channel', project: 'invented-channel' });
   const diagnostics = tabOf({ kind: 'diagnostics' });
-  const pane = (tabs: TabRef[], active: TabRef | null = tabs[0] ?? null) => ({ tabs, activeTabId: active?.id ?? '' });
+  const closed = (tab: TabRef): ClosedTab => ({ tab, place: 'main', pane: 0, index: null }); // a stored history says only which tab closed
+  const pane = <T extends TabRef>(tabs: T[], active: TabRef | null = tabs[0] ?? null) => ({ tabs, activeTabId: active?.id ?? '' });
   const SHOWING = 'smns:invented-alpha';
   const MACHINE_ROW = `machine:${OTHER}`;
   const BETA = 'remote:invented-beta';
@@ -730,7 +755,7 @@ describe('the one strip, read from and stored as main.tabs', () => {
         pane([on(3)]),
       ],
       focusedPane: 0, splitRatio: 0.62, floating: { sessionTabId: on(3).id },
-      closedTabs: [on(8), file('/invented/alpha/old.md')],
+      closedTabs: [closed(on(8)), closed(file('/invented/alpha/old.md'))],
     });
     expect(merged).toBe(true);
     expect(canonical).toBe(false);
@@ -750,10 +775,11 @@ describe('the one strip, read from and stored as main.tabs', () => {
 
   it('reads version 1 as the strip it already is', () => {
     const v1: LayoutMainV1 = { version: 1, panes: [pane([on(1)]), pane([on(2)])], focusedPane: 1, splitRatio: 0.4, closedTabs: [on(3)] };
-    expect(stripOf(v1)).toEqual({ strip: { panes: v1.panes, focusedPane: 1, splitRatio: 0.4, closedTabs: [on(3)] }, merged: false, canonical: false });
+    expect(stripOf(v1)).toEqual({ strip: { panes: v1.panes, focusedPane: 1, splitRatio: 0.4, closedTabs: [closed(on(3))] }, merged: false, canonical: false });
   });
 
-  it('stores a strip as version 3 with one set under none, which F’s reader reads whole and which reads back unchanged', () => {
+  // Session tabs, 2026-12-22 (Binding 7): the closed tabs are kept with their space (`space.<key>`), so `main.tabs` holds none.
+  it('stores a strip as version 3 with one set under none and no closed tabs, which F’s reader reads whole and whose tabs read back unchanged', () => {
     const strips: Strip[] = [EMPTY_STRIP, stripOf(StoredMainSchema.parse(fiveSets) as LayoutMain).strip, { panes: [pane([on(1)]), pane([on(2)])], focusedPane: 1, splitRatio: 0.7, closedTabs: [] }];
     for (const strip of strips) {
       const stored = storedMain(strip);
@@ -763,7 +789,7 @@ describe('the one strip, read from and stored as main.tabs', () => {
       expect('floating' in stored.sets.none!).toBe(strip.floating !== undefined);
       expect(LayoutMainSchema.parse(stored)).toEqual(stored);
       expect(StoredMainSchema.parse(stored)).toEqual(stored);
-      expect(stripOf(stored)).toEqual({ strip, merged: false, canonical: true });
+      expect(stripOf(stored)).toEqual({ strip: { ...strip, closedTabs: [] }, merged: false, canonical: true });
     }
     expect(storedMain(EMPTY_STRIP)).toEqual({ version: 3, current: 'none', sets: { none: { panes: [{ tabs: [], activeTabId: '' }], focusedPane: 0, splitRatio: 0.5 } }, closedTabs: [] });
   });

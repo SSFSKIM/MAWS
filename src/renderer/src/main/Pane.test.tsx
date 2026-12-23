@@ -21,7 +21,8 @@ import { useSessions } from '../stores/sessions';
 import { resetShellStores } from '../test-support/shell-stores';
 import { registerAction } from '../keymap/actions-runtime';
 import { accessibleDescription } from '../test-support/accessible-text';
-import { EmptyPane, SessionTab } from './Pane';
+import { EmptyPane } from './Pane';
+import { SessionTab } from './TabBody';
 
 const addressing = addressingOf(REGISTRY);
 const NOW = Date.parse('2026-11-13T09:00:00.000Z');

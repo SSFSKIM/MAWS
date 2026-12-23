@@ -1,7 +1,7 @@
 // The ⌘K palette (charter §5.8; C5 execution document, M5; residue *Command palette*): one searchable list of sessions,
 // projects and every action of the table, in a Radix Dialog with cmdk for the combobox and its keyboard. Sessions are
 // found with the sidebar search's own rule (title, project name, directory), so the two agree. ⏎ opens a session in
-// the focused pane and ⌘⏎ in the split; a project is revealed in the sidebar; an action runs through `runAction`.
+// the focused pane and ⌘⏎ as a tab here; a project is revealed in the sidebar; an action runs through `runAction`.
 // P5 O7 M6 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, M6 "Search"): "Conversations" asks this Mac and each
 // RL2 machine that is up (`search.ts`) and draws each machine's hits under its name ("Sessions" while only this Mac has
 // any); another machine's hit with no record is its listed row. A listed session opens through its lane's opener.
@@ -367,10 +367,10 @@ function Palette({ run }: { run(id: ActionId): void }) {
     </Command.Group>
   );
 
-  const openSession = (appSessionId: AppSessionId, split: boolean) => {
+  const openSession = (appSessionId: AppSessionId, here: boolean) => {
     close();
-    if (!split && openListed(appSessionId)) return; // P5 O7 M6: another machine's listed session, through its lane's opener
-    useLayout.getState().openSession(appSessionId, { split });
+    if (openListed(appSessionId, { here })) return; // P5 O7 M6: another machine's listed session, through its lane's opener
+    useLayout.getState().openSession(appSessionId, { here });
   };
   const reveal = (projectId: ProjectId) => {
     close();
@@ -389,7 +389,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
     setLibraryView({ view: 'all', query: query.trim(), kind: null, spaceId: null, machine: null });
     openArtifacts();
   };
-  // ⌘⏎ on a session opens it in the split, only while its row is drawn; cmdk leaves a key whose default is already taken.
+  // ⌘⏎ on a session opens it as a tab of the space shown, only while its row is drawn; cmdk leaves a key whose default is already taken.
   const onKeyDown = (event: KeyboardEvent) => {
     if (movesSelection(event)) personActs();
     if (event.key !== 'Enter' || !event.metaKey || !value.startsWith('session:') || !rowValues.includes(value)) return;
@@ -487,7 +487,7 @@ function Palette({ run }: { run(id: ActionId): void }) {
   );
 }
 
-function SessionItem({ record, project, snippet, onOpen }: { snippet?: string | null; record: SessionRecord; project: ProjectRecord | null; onOpen(id: AppSessionId, split: boolean): void }) {
+function SessionItem({ record, project, snippet, onOpen }: { snippet?: string | null; record: SessionRecord; project: ProjectRecord | null; onOpen(id: AppSessionId, here: boolean): void }) {
   const now = useNow();
   const digest = useSessions((s) => s.digests.get(record.appId) ?? null);
   const seenAt = useSessions((s) => selectSeenAt(s, record.appId)); // P5 O7 M10
@@ -504,7 +504,7 @@ function SessionItem({ record, project, snippet, onOpen }: { snippet?: string | 
 }
 
 // P5 O7 M6: another machine's session the search found with no record, drawn from its listing as the sidebar's listed row
-function ListedItem({ listed, snippet, onOpen }: { listed: ListedSession; snippet: string | null; onOpen(id: AppSessionId, split: boolean): void }) {
+function ListedItem({ listed, snippet, onOpen }: { listed: ListedSession; snippet: string | null; onOpen(id: AppSessionId, here: boolean): void }) {
   const now = useNow();
   const pending = useAttention((s) => selectPendingOf(s, listed.appId));
   const issued = Date.parse(listed.issued);

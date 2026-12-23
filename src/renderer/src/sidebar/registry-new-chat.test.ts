@@ -45,23 +45,23 @@ describe('a New chat in a project with no folder here', () => {
     expect(registrySpawnTarget(scrape([]), machines)).toBeNull();
   });
 
-  it('opens a New chat tab with no project here, its machine and place already chosen', async () => {
+  it('goes to a New chat with no project here, its machine and place already chosen', async () => {
     const tab = addressOf(TEST_MACHINE, 'new-1' as AppSessionId);
     const asked: unknown[] = [];
     const off = registerSessionCreator(async (projectId) => (asked.push(projectId), tab));
-    // panel sweep#3: the tab opens already the registry project's, so the layout files it in that project's set
+    // panel sweep#3: the chat is shown already the registry project's, so its row and its title are that project's from the first
     const opened: unknown[] = [];
-    const openTab = vi.spyOn(useLayout.getState(), 'openTab').mockImplementation(() => void opened.push(useSessions.getState().unstarted.get(tab)?.registry));
+    const openSession = vi.spyOn(useLayout.getState(), 'openSession').mockImplementation(() => void opened.push(useSessions.getState().unstarted.get(tab)?.registry));
     try {
       const target = { machine: OTHER_MACHINE, name: 'studio', checkout: '/srv/p-studio', key: null, label: 'scrape', registry: 'project-1' };
       expect(await newChatElsewhere(target)).toBe(tab);
       expect(asked).toEqual([null]);
       expect(spawnTargetOf(tab, null)).toEqual(target);
-      expect(useSessions.getState().unstarted.get(tab)).toMatchObject({ projectId: null, registry: 'project-1' }); // the tab's project, for its machine menu
-      expect(opened, 'the registry project is the tab’s when it opens').toEqual(['project-1']);
+      expect(useSessions.getState().unstarted.get(tab)).toMatchObject({ projectId: null, registry: 'project-1' }); // the chat's project, for its machine menu
+      expect(opened, 'the registry project is the chat’s when it is shown').toEqual(['project-1']);
     } finally {
       off();
-      openTab.mockRestore();
+      openSession.mockRestore();
     }
   });
 });

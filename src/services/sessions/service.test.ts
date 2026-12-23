@@ -101,10 +101,14 @@ describe('session service', () => {
         expect(await h.service.patch(id, { projectId: second.id })).toMatchObject({ projectId: second.id, location: { kind: 'directory', path: second.directory }, trust: 'unanswered', trustKey: null });
       });
 
-      it('"Don\'t work in a project" (null) runs in the home directory; an unknown project is refused naming the field', async () => {
+      it('"Don\'t work in a project" (null) awaits a folder of its own, which no caller can name; an unknown project is refused naming the field', async () => {
         const project = h.index.projects.add(h.work);
         const { appSessionId: id } = await h.service.create({ projectId: project.id, location: null });
-        expect(await h.service.patch(id, { projectId: null })).toMatchObject({ projectId: null, location: { kind: 'directory', path: h.env.HOME } });
+        expect(await h.service.patch(id, { projectId: null })).toMatchObject({ projectId: null, location: { kind: 'directory', path: join(h.home, 'MAWS', '.new-chat') } });
+        for (const location of [{ kind: 'directory' as const, path: join(h.home, 'MAWS', '.new-chat') }]) {
+          await expect(h.service.patch(id, { location })).rejects.toMatchObject({ reason: 'invalid', field: 'location' });
+          await expect(h.service.create({ projectId: null, location })).rejects.toMatchObject({ reason: 'invalid', field: 'location' });
+        }
         await expect(h.service.patch(id, { projectId: 'not-a-project' as never })).rejects.toMatchObject({ reason: 'invalid', field: 'projectId' });
       });
 
@@ -879,6 +883,27 @@ describe('session service', () => {
       expect(await h.service.archive(resumed.appId, { onlyIfIdle: true })).toEqual({ status: 'skipped_live', holder: { kind: 'self' } });
       expect(h.host.calledWith('session.stop')).toEqual([]);
       expect(h.index.sessions.get(resumed.appId)!.archived).toBe(false);
+    });
+
+    it('unlessWorking ends a process that only waits with the archive, and stops nothing where the engine host finds work', async () => {
+      h.trustDirectory(h.work);
+      const { appId } = h.index.sessions.upsertFromSummary(summary({ sessionId: sessionIdFor(0xa4), directory: h.work })).record;
+      await h.service.startSession(appId, { message: null, options: {} });
+      await h.settled(appId);
+      const live = h.host.table.get(appId)!;
+      h.host.reserve(appId, { ...live, keepAlive: ['background_tasks'] });
+      expect(await h.service.archive(appId, { unlessWorking: true })).toEqual({ status: 'skipped_live', holder: { kind: 'self' } });
+      expect(h.index.sessions.get(appId)!.archived).toBe(false);
+      expect(h.host.table.get(appId)!.process).toBe('ready');
+      h.host.reserve(appId, { ...live, keepAlive: [] });
+      h.host.stopExits = false; // it may still run: nothing is hidden until its end is known
+      expect(await h.service.archive(appId, { unlessWorking: true })).toEqual({ status: 'skipped_live', holder: { kind: 'self' } });
+      expect(h.index.sessions.get(appId)!.archived).toBe(false);
+      h.host.stopExits = true;
+      h.host.reserve(appId, { ...live, keepAlive: [] });
+      expect(await h.service.archive(appId, { unlessWorking: true })).toEqual({ archived: true });
+      expect(h.host.calledWith('session.stop')).toEqual([1, 2, 3].map(() => ({ appSessionId: appId, reason: 'archive', unlessWorking: true })));
+      expect(h.index.sessions.get(appId)!.archived).toBe(true);
     });
   });
 

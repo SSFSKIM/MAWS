@@ -502,10 +502,8 @@ test('settings: the dialog keeps its columns at the default window, and at the s
 // Close), and about 550 px wide at the window's smallest, 600 px. The index as a row of links, under 512 px, was reached
 // through a split; no window reaches it in the dialog, and `SettingsView.test.tsx` keeps it. O-47: Usage after Gateway.
 const SECTION_ORDER = ['Appearance', 'Notifications', 'Keyboard', 'Voice', 'Browser', 'Artifacts', 'Sessions', 'Gateway', 'Usage', 'Engine', 'Supervisor', 'Org'];
-const NOTE_LINE = 18; // 12 px type at the normal leading
-const NOTE_LINE_WITH_BUTTON = 22; // the box of a button on the line
 // Rows whose line stands at rest on a fresh profile (the word cut keeps them: a consent, the sign-in command and Copy)
-const LINED_ROWS = ['browser.chromeProfile', 'sessions.hooks', 'gateway.directLogin', 'supervisor.stopAll', 'supervisor.stateful'];
+const LINED_ROWS = ['browser.chromeProfile', 'sessions.terminalActs', 'sessions.hooks', 'gateway.directLogin', 'supervisor.stopAll', 'supervisor.stateful'];
 
 // How far the body scrolls sideways, and each element that reaches past its content box unclipped (by tag, test id and
 // class, with its width and how far it reaches, in px): what a failure names. No text and no other attribute is read, as a row may
@@ -552,7 +550,9 @@ const stackingOf = (column: Locator): Promise<Stacking[]> =>
 
 test('settings: the regrouped page; each note one line where the body has its 760 px; rows stack in a 550 px view', async () => {
   test.setTimeout(150_000);
-  const maws = await launchMaws();
+  // An engine config home about as long as a person's own (/Users/<name>/.claude): a line at rest names a folder in it
+  const configHome = mkdtempSync('/tmp/maws-line-');
+  const maws = await launchMaws({ env: { CLAUDE_CONFIG_DIR: configHome } });
   try {
     const { app, page } = maws;
     const resize = async (width: number, height = 900) => {
@@ -578,11 +578,18 @@ test('settings: the regrouped page; each note one line where the body has its 76
     // note waiting, none drawn
     expect((await column.boundingBox())!.width, 'the body has its full 760 px').toBe(760);
     await page.screenshot({ path: test.info().outputPath('settings-760.png') });
+    await expect(column.locator('[data-settings-row="sessions.terminalActs"]'), 'drawn once the spine has answered').toBeVisible();
     const notes = await column.locator('[data-settings-row] [data-settings-note="line"]').evaluateAll((nodes) =>
-      nodes.map((node) => ({ row: node.closest('[data-settings-row]')!.getAttribute('data-settings-row')!, text: node.textContent ?? '', height: node.getBoundingClientRect().height, button: node.querySelector('button') !== null })),
+      nodes.map((node) => ({
+        row: node.closest('[data-settings-row]')!.getAttribute('data-settings-row')!,
+        text: node.textContent ?? '',
+        height: node.getBoundingClientRect().height,
+        // A line with Copy can be taller than the type, but never a second line.
+        singleLine: Math.max(parseFloat(getComputedStyle(node).lineHeight), node.querySelector('button')?.getBoundingClientRect().height ?? 0),
+      })),
     );
     expect(notes.map((note) => note.row), 'the lines that stand at rest').toEqual(expect.arrayContaining(LINED_ROWS));
-    for (const note of notes) expect(note.height, `${note.row}: ${note.text}`).toBeLessThanOrEqual((note.button ? NOTE_LINE_WITH_BUTTON : NOTE_LINE) + 0.5);
+    for (const note of notes) expect(note.height, `${note.row}: ${note.text}`).toBeLessThanOrEqual(note.singleLine + 0.5);
     const waiting = await column.locator('[data-settings-row] [data-row-note]').evaluateAll((nodes) => nodes.map((node) => ({ open: node.hasAttribute('data-open'), height: node.getBoundingClientRect().height })));
     expect(waiting.length, 'the page keeps its notes').toBeGreaterThan(15);
     expect(waiting.filter((note) => note.open || note.height > 0), 'no note is drawn at rest').toEqual([]);
@@ -629,6 +636,7 @@ test('settings: the regrouped page; each note one line where the body has its 76
     expect(maws.consoleErrors()).toEqual([]);
   } finally {
     await maws.cleanup();
+    rmSync(configHome, { recursive: true, force: true });
   }
 });
 
@@ -659,6 +667,14 @@ test('settings: Search settings finds rows by their words; a choice lands under 
     const field = nav.getByRole('combobox', { name: 'Search settings' });
     const options = nav.getByRole('listbox', { name: 'Search settings' }).getByRole('option');
     const option = (name: string, under: string) => options.filter({ has: page.getByText(name, { exact: true }) }).filter({ has: page.getByText(under, { exact: true }) });
+
+    // the empty field shows its whole placeholder
+    const room = await field.evaluate((input: HTMLInputElement) => {
+      const pen = document.createElement('canvas').getContext('2d')!;
+      pen.font = getComputedStyle(input).font;
+      return { text: pen.measureText(input.placeholder).width, field: input.clientWidth };
+    });
+    expect(room.field, 'the placeholder fits its field').toBeGreaterThanOrEqual(room.text);
 
     // ⌘F from a row of the page focuses the field
     await view.getByRole('group', { name: 'Theme', exact: true }).getByText('Theme', { exact: true }).click();

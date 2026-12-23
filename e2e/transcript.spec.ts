@@ -960,6 +960,9 @@ test('an opened run draws each thought of ten seconds or more at its place', asy
     return Math.round(range.getBoundingClientRect().left * 10) / 10;
   }));
   expect(starts).toHaveLength(3);
+  // Each ran 12 s, so each keeps the quarter of the warning colour its live label had reached, still and unswept.
+  const kept = await run.locator('.transcript-thought-warm').evaluateAll((labels) => labels.map((label) => [(label as HTMLElement).dataset.warmth, getComputedStyle(label).animationName, getComputedStyle(label).color === getComputedStyle(label.parentElement!).color]));
+  expect(kept).toEqual([['0.25', 'none', false], ['0.25', 'none', false], ['0.25', 'none', false]]);
   expect(Math.max(...starts) - Math.min(...starts), `label starts ${starts.join(', ')}`).toBeLessThanOrEqual(0.5);
   // A thought opens onto its text.
   const first = run.locator('.transcript-thinking > button.transcript-disclosure').first();
@@ -1525,6 +1528,45 @@ test('a long token in prose wraps in a narrow transcript', async ({ harness }) =
   expect(harness.consoleErrors()).toEqual([]);
 });
 
+// A list item that wraps starts its next line under its text, not under its mark, at every depth and for a two-digit
+// number, with the mark inside the column. The items are put in an answer's prose with the classes Streamdown gives them.
+test('a wrapped list item hangs its mark beside its text', async ({ harness }) => {
+  const { page } = harness;
+  await harnessReady(page);
+  await loadAll(page, 'transcript/edit-and-receipt');
+  const items = await page.evaluate(async () => {
+    const block = document.querySelector('[data-transcript-scroller] .transcript-answer .transcript-prose > *')!;
+    const list = (tag: 'ul' | 'ol', depth: number): HTMLElement => {
+      const element = document.createElement(tag);
+      element.className = `list-inside ${tag === 'ul' ? 'list-disc' : 'list-decimal'} whitespace-normal [li_&]:pl-6`;
+      for (let i = 0; i < (tag === 'ol' ? 12 : 1); i++) {
+        const item = document.createElement('li');
+        item.className = 'py-1 [&>p]:inline';
+        item.append('Open the installed app and check that every session is still there. '.repeat(6));
+        if (depth > 0) item.append(list('ul', depth - 1));
+        element.append(item);
+      }
+      return element;
+    };
+    const lists = [list('ul', 1), list('ol', 0)];
+    block.append(...lists);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return lists.flatMap((element) => Array.from(element.querySelectorAll('li'))).map((item) => {
+      const range = document.createRange();
+      range.selectNodeContents(item.firstChild!);
+      const lefts = Array.from(range.getClientRects()).map((rect) => Math.round(rect.left));
+      return { lines: lefts.length, spread: Math.max(...lefts) - Math.min(...lefts), room: Math.round(lefts[0]! - item.parentElement!.getBoundingClientRect().left) };
+    });
+  });
+  expect(items).toHaveLength(14);
+  for (const item of items) {
+    expect(item.lines, 'the item wraps').toBeGreaterThan(1);
+    expect(item.spread, 'every line starts where the text does').toBeLessThanOrEqual(1);
+    expect(item.room, 'the mark has room inside the column').toBeGreaterThanOrEqual(18);
+  }
+  expect(harness.consoleErrors()).toEqual([]);
+});
+
 // ---- UX wave U3b, landing 1 (docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-rows-find.md, M6) -------------
 // The rows' pixels, which happy-dom cannot hold: the unit tests pin each row's structure, these scenes its widths,
 // heights and overlaps, what hovering moves and what the clipboard gets, on three fixtures written for them
@@ -1683,9 +1725,9 @@ test('a browser call’s time shows on pointing along its line and on its phrase
 });
 
 // Acceptance 1 (O-18; decision 4, R1 to R5, R19, R23): a slash command's output is a dim line led by `⎿` under its
-// command, in the line's own type (12 px at 1.5), with 16 px under it. A one-line output sits on the bubble's side as wide
+// command, in the line's own type (13 px at 1.5), with 16 px under it. A one-line output sits on the bubble's side as wide
 // as its words; one with a line end is a block from the column's left edge after the mark, and opening it moves nothing
-// sideways. Closed, the one drawing is cut at the bottom of its second drawn line (36 px for a paragraph, 40 px for a
+// sideways. Closed, the one drawing is cut at the bottom of its second drawn line (39 px for a paragraph, 43 px for a
 // heading over a line), under a fade of at most a third of a line that ends at the bound; "Show more" opens the same
 // text, each source line on a line of its own. Inside it markdown is drawn at the line's scale; a terminal's grid is
 // preformatted, scrolls sideways and never wraps; an error is in `--danger`; a line standing alone names its command in
@@ -1744,7 +1786,7 @@ test('a command’s output is a dim line under its command, cut at the bottom of
   const renamed = await measure(row('Session renamed to: north gauges'));
   const renameBubble = await boxOf(page.locator('[data-kind="user"]').filter({ hasText: '/rename north gauges' }).locator('[data-bubble]'));
   expect(renamed.text).toBe('Session renamed to: north gauges');
-  expect(renamed.type, 'R1: the line’s type, muted').toMatchObject({ size: '12px', lineHeight: 18, color: muted });
+  expect(renamed.type, 'R1: the line’s type, muted').toMatchObject({ size: '12.5px', lineHeight: 18.75, color: muted });
   expect(renamed.mark.color, 'the lead mark is faint').toBe(faint);
   expect(renamed.under, '16 px under the line').toBe(16);
   expect(renamed.block, 'R2: one line of text is no block').toBe(false);
@@ -1774,11 +1816,11 @@ test('a command’s output is a dim line under its command, cut at the bottom of
   await cost.getByRole('button', { name: 'Show less' }).click();
   expectNear((await measure(cost)).output.height, 2 * closed.type.lineHeight, 'closed again');
 
-  // markdown at the line's scale (/context): a heading over a line is cut at 40 px; open, the heading is the line's size
+  // markdown at the line's scale (/context): a heading over a line is cut at 41.5 px; open, the heading is the line's size
   // in bold, the blocks stand 4 px apart and the table's text is the line's size; no heading marker is drawn
   const context = row('Context Usage').filter({ has: page.locator('table') });
   const shut = await measure(context);
-  expectNear(shut.output.height, 2 * shut.type.lineHeight + 4, 'R19 and R1: a heading over a line, 4 px apart, comes to 40 px');
+  expectNear(shut.output.height, 2 * shut.type.lineHeight + 4, 'R19 and R1: a heading over a line, 4 px apart, comes to 41.5 px');
   await context.getByRole('button', { name: 'Show more' }).click();
   await mounted(page, context);
   const drawn = await context.locator('.transcript-command-output').evaluate((output) => {
@@ -1795,9 +1837,9 @@ test('a command’s output is a dim line under its command, cut at the bottom of
       text: output.textContent ?? '',
     };
   });
-  expect(drawn.heading, 'R1: the heading is the line’s size in bold').toEqual({ size: '12px', lineHeight: '18px', weight: '600' });
+  expect(drawn.heading, 'R1: the heading is the line’s size in bold').toEqual({ size: '12.5px', lineHeight: '18.75px', weight: '600' });
   expect(drawn.gaps, 'R1: blocks stand 4 px apart').toEqual(drawn.gaps.map(() => 4));
-  expect(new Set(drawn.cells), 'R1: the table’s text is the line’s size').toEqual(new Set(['12px']));
+  expect(new Set(drawn.cells), 'R1: the table’s text is the line’s size').toEqual(new Set(['12.5px']));
   expect(drawn.text, 'drawn, not its source').not.toContain('##');
   expect(drawn.text, 'one drawing: opening shows the closed state’s text').toBe(shut.text);
 
@@ -2693,6 +2735,10 @@ test('find: in a narrow column, a call’s cut line is drawn whole for its match
   await expectHidden(page, 'hazel quarry', 'the end of a call’s line the column cuts', /sideways/);
   await findOne(page, bar, 'hazel quarry', 'the end of a call’s line the column cuts');
   await expect(label, 'the label holding the current match is drawn whole').toHaveAttribute('data-whole', '');
+  // With a different scrollbar width the space inside the match can land just beyond the clipping edge.
+  await paneWidth(page, 424);
+  await expectCurrentInView(page, 'hazel quarry', 'the highlight still fits when its space reaches the line break');
+  await paneWidth(page, 420);
 
   // a one-line message the column cuts: its turn open (a peer's messages are its work), its line closed, its body not
   // drawn, its end cut
@@ -3204,7 +3250,7 @@ async function surfaceReplay(fixture: string | ((root: string) => string), body:
     await beforeLaunch?.(pane);
     if (attached) {
       await launchReady(page, id, replayPath, { cwd: repo, ...(seed ? { resume: { sessionId: engineId as never, fork: false } } : {}) });
-      await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).uiSurface).toEqual({ clientId: 'maws-main' });
+      await expect.poll(async () => value(await invoke(page, 'session.status', { appSessionId: id as never })).uiSurface).toMatchObject({ clientId: 'maws-main' });
     }
     await body({ page, id, pane, userData: maws.userData });
     expect(maws.consoleErrors()).toEqual([]);
@@ -3231,7 +3277,7 @@ test('a mod’s band, mode slot, hint and pane draw in the session (R2, pass3/mo
     // the turn as recorded: the mod opens its pane when the turn completes, and the panel shows it as a plugin pane tab
     value(await invoke(page, 'session.send', { appSessionId: id as never, content: 'Reply with exactly MODS_PROBE_OK' }));
     const panel = page.locator('[data-region="panel"]');
-    await expect(panel.getByRole('tab', { name: /Plugin pane · Probe pane/ })).toBeVisible({ timeout: 20_000 });
+    await expect(panel.getByRole('tab', { name: /^Probe pane · / })).toBeVisible({ timeout: 20_000 });
     await expect(panel.locator('[data-plugin-pane="mods-probe-pane"]')).toContainText('MODS_PROBE_PANE picked=one');
     await expect(panel.getByRole('combobox', { name: 'Pick' })).toHaveValue('one');
     await expect(panel.getByRole('link', { name: 'Probe link' })).toHaveAttribute('href', 'https://example.com/mods-probe');
@@ -3250,9 +3296,13 @@ test('a press on a mod’s button reaches the mod and its band redraws (R2, pass
     await expect(pane.locator('.transcript-error[data-scope="plugin"]')).toContainText(['mods-probe: MODS_PROBE_PRESS 1']);
     const dir = join(userData, 'engine-host/journal', id);
     const presses = () => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).flatMap((name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { request?: { subtype: string } } })).filter((r) => r.direction === 'out' && r.frame.request?.subtype === 'ui_press').map((r) => r.frame.request);
-    await expect.poll(presses).toEqual([{ subtype: 'ui_press', plugin: 'mods-probe', handle: 1, key: 'press', surface: 'desktop', client_id: 'maws-main' }]);
+    // named by MAWS anew at each press, which no recording can hold
+    const named = expect.stringMatching(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    await expect.poll(presses).toEqual([{ subtype: 'ui_press', plugin: 'mods-probe', handle: 1, key: 'press', press_id: named, surface: 'desktop', client_id: 'maws-main' }]);
   });
 });
+
+const MOD_CYAN = 'oklch(0.56 0.15 200)'; // a mod's `cyan` in the light theme: `--author-5` (engine-surface/color.ts)
 
 // R3 recorded answers over explicit disk history; no engine process or model turn runs in these tests.
 async function unfoldSeedWork(pane: ReturnType<Page['locator']>) {
@@ -3370,8 +3420,7 @@ test('R3 owner to-human draws every span as Markdown, folds the working record, 
     await expect(report.getByText('to human', { exact: false })).toBeVisible();
     const label = report.locator('[data-surface="text"]').filter({ hasText: 'to human' }).first();
     await expect(label).toHaveCSS('font-weight', '600');
-    const cyan = await label.evaluate((el) => { const probe = document.createElement('span'); probe.style.color = 'var(--term-ansi-cyan)'; el.appendChild(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; });
-    await expect(label).toHaveCSS('color', cyan);
+    await expect(label).toHaveCSS('color', MOD_CYAN);
     const bodies = report.locator('[data-surface="markdown"]');
     await expect(bodies).toHaveText(['First span.', 'Second span.', 'Which path?']);
     await expect(bodies.first().locator('[data-streamdown="strong"]')).toHaveText('span');
@@ -3759,7 +3808,7 @@ for (const { fixture, headers } of sittingReplays) test(`M3 owner sitting preser
     const labels = pane.locator('[data-surface="text"]').filter({ hasText: 'to human' });
     await expect(labels.first()).toHaveCSS('font-weight', '600');
     await expect(labels.first()).toContainText('●');
-    await expect(labels.first()).toHaveCSS('color', 'rgb(5, 152, 188)');
+    await expect(labels.first()).toHaveCSS('color', MOD_CYAN);
     const dir = join(userData, 'engine-host/journal', id);
     const asks = () => readdirSync(dir).filter((name) => name.endsWith('.jsonl')).flatMap((name) => readFileSync(join(dir, name), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { direction: string; frame: { request?: { subtype: string; component: string; instance_id: string; props: { text: string; isFirstOfReply: boolean } } } })).filter((r) => r.direction === 'out' && r.frame.request?.subtype === 'ui_render' && r.frame.request.component === 'AssistantMessage').map((r) => r.frame.request!);
     await expect.poll(() => new Set(asks().map((a) => a.instance_id)).size).toBe(3);

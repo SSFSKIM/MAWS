@@ -53,7 +53,7 @@ it('asks with the tool-use identity and engine question shape, while an unhooked
   mount();
   await waitFor(() => expect(asks()).toHaveLength(1));
   expect(asks()[0]).toMatchObject({ appSessionId: MAIN_APP, component: 'AskUserQuestion', instanceId: question.toolUseId,
-    props: { tool: 'AskUserQuestion', questions: [{ question: 'Where should we deploy?', header: 'Deployment', multiSelect: false, options: [
+    props: { tool: 'AskUserQuestion', tool_use_id: question.toolUseId, questions: [{ question: 'Where should we deploy?', header: 'Deployment', multiSelect: false, options: [
       { label: 'Local' }, { label: 'Cloud', description: 'Managed service' },
     ] }] },
   });
@@ -67,7 +67,7 @@ it('asks with the tool-use identity and engine question shape, while an unhooked
 });
 
 it('an engine slot renders rewritten questions and submits answers against those questions', async () => {
-  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', questions: rewritten }, rewritten: true, hooked: true };
+  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', tool_use_id: question.toolUseId, questions: rewritten }, rewritten: true, hooked: true };
   mount();
   await screen.findByRole('radio', { name: 'Europe' });
   expect(screen.queryByRole('radio', { name: 'Local' })).toBeNull();
@@ -83,7 +83,7 @@ it('rewritten option sets cannot submit a previously picked option that is no lo
   mount();
   await waitFor(() => expect(asks()).toHaveLength(1));
   fireEvent.click(screen.getByRole('radio', { name: 'Local' }));
-  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', questions: [{ ...rewritten[0], question: 'Where should we deploy?' }] }, rewritten: true, hooked: true };
+  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', tool_use_id: question.toolUseId, questions: [{ ...rewritten[0], question: 'Where should we deploy?' }] }, rewritten: true, hooked: true };
   act(() => invalidateSession(APP));
   await screen.findByRole('radio', { name: 'Europe' });
   expect(screen.getByRole('button', { name: 'Submit' }).getAttribute('aria-disabled')).toBe('true'); // board ticket 815: greyed, it keeps the keyboard
@@ -116,7 +116,7 @@ it.each(['option', 'free text'])('preserves a valid %s answer through a header-o
     fireEvent.click(screen.getByRole('radio', { name: 'Other…' }));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Private datacenter' } });
   }
-  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', questions: [{
+  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', tool_use_id: question.toolUseId, questions: [{
     question: 'Where should we deploy?', header: 'Choose deployment', multiSelect: false,
     options: [{ label: 'Local' }, { label: 'Cloud', description: 'Managed service' }],
   }] }, rewritten: true, hooked: true };
@@ -151,7 +151,7 @@ it('a multi-to-single rewrite displays and previews the surviving selection that
   await waitFor(() => expect(asks()).toHaveLength(1));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Local' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Cloud' }));
-  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', questions: [{
+  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', tool_use_id: question.toolUseId, questions: [{
     question: 'Where should we deploy?', header: 'Deployment', multiSelect: false,
     options: [{ label: 'Cloud', preview: '<p>Cloud deployment</p>' }, { label: 'Hybrid' }],
   }] }, rewritten: true, hooked: true };
@@ -173,7 +173,7 @@ it.each(['Private datacenter', ''])('a multi-to-single rewrite keeps Other exclu
   fireEvent.click(screen.getByRole('checkbox', { name: 'Local' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Other…' }));
   fireEvent.change(screen.getByRole('textbox'), { target: { value: text } });
-  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', questions: [{
+  drawing = { tree: { type: 'engine', ref: 0 }, props: { tool: 'AskUserQuestion', tool_use_id: question.toolUseId, questions: [{
     question: 'Where should we deploy?', header: 'Deployment', multiSelect: false,
     options: [{ label: 'Local', preview: '<p>Local deployment</p>' }, { label: 'Cloud' }],
   }] }, rewritten: true, hooked: true };

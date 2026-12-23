@@ -4,7 +4,7 @@
 // the scope toggles and the sessions grouped by when they were last active, each row its title, branch, folder badge and
 // time; on the right the selected session's preview: its cached title, folder, branch, last activity and last answer at
 // once, then the recent turns read lazily for the settled selection (`preview.ts`). A click or the arrows select and
-// preview; Enter or a double click opens the session in the current tab (F2b 2.5's `openSession`), ⌘Enter in a new tab.
+// preview; Enter or a double click goes to the session (`openSession`), ⌘Enter opens it here, as a tab of the shown space.
 // Nothing here launches an engine or marks anything read: opening shows the transcript, and the first Send continues the
 // session (P2-A's acquisition once it lands). The host gives the box (X19's library size) and Esc.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -145,15 +145,14 @@ export function ResumeChooser({ context, close }: ResumeChooserProps) {
     setPicked(appSessionId);
     setSettled(true);
   };
-  const open = (appSessionId: AppSessionId, newTab: boolean) => {
+  const open = (appSessionId: AppSessionId, here: boolean) => {
     close('opened');
     // P5 O7 M8: a listed session with no record opens through its lane's opener, as its sidebar row does
     const row = shown.find((r) => chooserRowId(r) === appSessionId);
     const listed = row !== undefined && isListedChooserRow(row) ? row.listed : null;
     const opener = listed === null ? null : remoteOpenerFor(listed.lane);
-    if (listed !== null && opener !== null) opener(listed, { newTab });
-    else if (newTab) useLayout.getState().openTab({ kind: 'session', appSessionId });
-    else useLayout.getState().openSession(appSessionId);
+    if (listed !== null && opener !== null) opener(listed, { here });
+    else useLayout.getState().openSession(appSessionId, { here });
   };
   const flip = (key: keyof ChooserToggles) => {
     setToggles((t) => ({ ...t, [key]: !t[key] }));
@@ -313,7 +312,7 @@ export function ResumeChooser({ context, close }: ResumeChooserProps) {
           <kbd className="font-ui">⏎</kbd> {COPY.legend.open}
         </span>
         <span>
-          <kbd className="font-ui">⌘⏎</kbd> {COPY.legend.newTab}
+          <kbd className="font-ui">⌘⏎</kbd> {COPY.legend.here}
         </span>
         <span>
           <kbd className="font-ui">esc</kbd> {COPY.legend.close}

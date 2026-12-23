@@ -1,21 +1,22 @@
-// The session actions of §5.1 (open, open in new tab, open in split, pin, rename, fork, archive, delete conversation,
+// The session actions of §5.1 (go to it, open it here in either place, pin, rename, fork, archive, delete conversation,
 // remove worktree): one list for the toolbar's session menu and the sidebar's context menus, each entry enabled only
-// while a handler is registered. C5 registers open, open in new tab, open in split and pin; C10 registers the rest
+// while a handler is registered. C5 registers the opens and pin; C10 registers the rest
 // (residue *Slots*: unregistered actions render disabled).
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
 import type { CommandName } from '@shared/ipc/schema';
 import { createHandlerRegistry } from '../keymap/registry';
+import { SPACE_COPY } from '../shell/copy';
 import { canAttach as canAttachHolder, canTakeOver as canTakeOverHolder } from '../sessions/holder-custody';
 
 export const SESSION_ACTIONS = {
-  open: 'Open',
-  // I2: Open replaces the focused pane's session; this keeps it and opens a tab of its own (Chrome's item)
-  openInNewTab: 'Open in new tab',
+  // Session tabs (2026-12-22): goes to the session's own space; the next two open its conversation as a tab of the space shown
+  open: SPACE_COPY.goTo,
+  openHereMain: SPACE_COPY.openMain,
+  openHereSide: SPACE_COPY.openSide,
   // C10 start: resume a session with no process (a foreign-live row never offers it; a MAWS-live one has nothing to resume)
   resume: 'Resume',
   // C10 end
-  openInSplit: 'Open in split',
   pin: 'Pin',
   rename: 'Rename…',
   fork: 'Fork',
@@ -35,6 +36,8 @@ export const SESSION_ACTIONS = {
 export type SessionActionId = keyof typeof SESSION_ACTIONS;
 export const SESSION_ACTION_IDS = Object.keys(SESSION_ACTIONS) as SessionActionId[];
 
+const OPENS: readonly SessionActionId[] = ['open', 'openHereMain', 'openHereSide'];
+
 // A session held by a terminal or a background job (D-12): shown with its holder, read-only.
 function isForeign(record: SessionRecord): boolean {
   return record.holder.kind === 'terminal' || record.holder.kind === 'background_job';
@@ -45,7 +48,7 @@ const canAttach = (record: SessionRecord): boolean => canAttachHolder(record.hol
 const canTakeOver = (record: SessionRecord): boolean => (record.holder.kind === 'terminal' || record.holder.kind === 'background_job') && canTakeOverHolder(record.holder);
 
 // The actions a session's menus offer, whoever renders them (the sidebar's context menu and hover actions, the
-// toolbar's session menu): a foreign-live session only the two opens, and "Remove worktree…" only with a worktree.
+// toolbar's session menu): a foreign-live session only the opens, and "Remove worktree…" only with a worktree.
 // P5 O9 M5: a foreign-live session MAWS drives through its bridge (`bridged`) shows no holder notice, so its menu adds
 // what the notice carried: Take over in MAWS (where today's Take over applies) and Fork.
 // P5 O7 M2: a lane B session on another machine (`remote`) answers `remoteSessionActions` for a record; `mine` is its
@@ -54,9 +57,9 @@ export function sessionActionsFor(record: SessionRecord, { bridged = false, remo
   if (remote) return remoteSessionActions({ lane: 'B', record: true, mine, remoteReading });
   const notice: SessionActionId[] = bridged && isForeign(record) ? [...(canTakeOver(record) ? (['takeOver'] as const) : []), 'fork'] : [];
   // C10 start: a background job with a known id is attached beside the opens; nothing else holds a job to attach to
-  if (canAttach(record)) return ['open', 'openInNewTab', 'attach', ...notice];
+  if (canAttach(record)) return [...OPENS, 'attach', ...notice];
   // C10 end
-  if (isForeign(record)) return ['open', 'openInNewTab', ...notice];
+  if (isForeign(record)) return [...OPENS, ...notice];
   const offered = SESSION_ACTION_IDS.filter((id) => id !== 'removeWorktree' || record.worktree !== null);
   // C10 start: Attach is a job holder's alone (above); Resume only for a session no process holds (a MAWS-live one has
   // nothing to resume)
@@ -77,7 +80,7 @@ export function sessionActionsFor(record: SessionRecord, { bridged = false, remo
  * case with no record.
  */
 export function remoteSessionActions({ lane, record, mine, remoteReading }: { lane: 'A' | 'B'; record: boolean; mine: boolean; remoteReading: boolean }): SessionActionId[] {
-  const opens: SessionActionId[] = record ? ['open', 'openInNewTab', 'openInSplit'] : [];
+  const opens: SessionActionId[] = record ? [...OPENS] : [];
   if (lane === 'A') return opens;
   return [...opens, ...(record && remoteReading ? (['pin'] as const) : []), ...(mine ? (['rename'] as const) : []), 'fork', ...(mine ? (['archive'] as const) : [])];
 }

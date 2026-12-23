@@ -343,16 +343,16 @@ describe('session info of a session with no live process', () => {
     const hours = ago(3 * 3_600_000);
     backend.script('session.observedFacts', () =>
       facts({
-        model: { value: 'claude-haiku-4-5', at: days, launchId: 'L1' }, effort: { value: 'high', at: hours, launchId: 'L1' }, mode: { value: 'plan', at: hours, launchId: 'L1' },
+        model: { value: 'claude-haiku-4-5-20251001', at: days, launchId: 'L1' }, effort: { value: 'high', at: hours, launchId: 'L1' }, mode: { value: 'plan', at: hours, launchId: 'L1' },
         outputStyle: { value: 'Explanatory', at: days, launchId: 'L1' }, plugins: { value: { plugins: [{ name: 'p', path: '/p', source: null, version: null }], errors: [], warnings: [] }, at: days, launchId: 'L1' },
         contextUsage: { value: { percent: 21.4, totalTokens: 42_812, maxTokens: 200_000, autoCompactThreshold: 167_000 }, at: hours, launchId: 'L1' },
       }),
     );
     mount(ctxOf(READY));
     unfold();
-    await waitFor(() => expect(valueOf('Main')).toBe('claude-haiku-4-5'));
-    expect(tipOf('Main')).toBe(`Last observed ${REL.ago(2, 'day')}`);
-    expect([valueOf('Effort'), tipOf('Effort')]).toEqual(['high', `Last observed ${REL.ago(3, 'hour')}`]); // its own age, not the model's
+    await waitFor(() => expect(valueOf('Main')).toBe('Haiku'));
+    expect(tipOf('Main')).toBe(`claude-haiku-4-5-20251001 · Last observed ${REL.ago(2, 'day')}`);
+    expect([valueOf('Effort'), tipOf('Effort')]).toEqual(['High', `Last observed ${REL.ago(3, 'hour')}`]); // its own age, not the model's
     expect([valueOf('Output style'), tipOf('Output style')]).toEqual(['Explanatory', `Last observed ${REL.ago(2, 'day')}`]);
     expect([valueOf('Plugins'), tipOf('Plugins')]).toEqual(['1 loaded', `Last observed ${REL.ago(2, 'day')}`]);
     expect([valueOf('Mode'), tipOf('Mode')]).toEqual(['Plan', `Last observed ${REL.ago(3, 'hour')}`]);
@@ -367,8 +367,20 @@ describe('session info of a session with no live process', () => {
     mount(ctxOf(READY));
     unfold();
     await waitFor(() => expect(backend.calls.some((c) => c.command === 'session.observedFacts')).toBe(true));
-    for (const label of ['Main', 'Effort', 'Output style', 'Plugins', 'Mode']) expect(valueOf(label)).toBe('—'); // the word cut (P174)
+    for (const label of ['Main', 'Effort', 'Output style', 'Plugins', 'Mode', 'Account', 'MCP']) expect(valueOf(label)).toBe('—'); // the word cut (P174)
+    expect(valueOf('Rules')).toMatch(/^—/); // then its action
     expect(screen.queryByText('Not observed yet')).toBeNull();
+  });
+
+  it('names the model and effort a terminal session reports, over what MAWS last observed', async () => {
+    offline();
+    useSessions.setState({ records: new Map([[READY, { ...record, holder: { kind: 'terminal', pid: 4711 } }]]) });
+    backend.script('session.observedFacts', () => facts({ model: { value: 'claude-haiku-4-5-20251001', at: ago(0), launchId: 'L1' }, effort: { value: 'high', at: ago(0), launchId: 'L1' } }));
+    applyLaneAState(READY, laneAState(READY, { model: 'claude-opus-5-5', effort: 'low' }));
+    mount(ctxOf(READY));
+    unfold();
+    await waitFor(() => expect([valueOf('Main'), valueOf('Effort')]).toEqual([expect.stringMatching(/^opus$/i), 'Low']));
+    resetLaneAStore();
   });
 
   // M3: the Refresh is the owner's gesture; opening the tab starts nothing

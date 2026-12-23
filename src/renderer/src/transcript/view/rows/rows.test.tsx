@@ -162,6 +162,18 @@ describe('live thinking label', () => {
     renderRow(rowOf(store.rows(), 'thinking'), { storeKey: store.key });
     expect(screen.getByRole('button').textContent).toBe('Thought for 8s');
     expect(shimmer()).toBeNull();
+    expect(document.querySelector('[data-warmth]')).toBeNull(); // too short to have warmed
+  });
+
+  it.each([[12_000, 'Thought for 12s', '25%'], [48_000, 'Thought for 48s', '100%']])('a thought of %i ms keeps the warmth it ended with, still and without the shimmer', async (ms, words, warmth) => {
+    const { b } = streaming();
+    b.tick(ms - 100); // the builder's own step ends it at `ms`
+    b.thinking('m1', 0, 'Checking the path.');
+    const store = await storeWith(b.events);
+    renderRow(rowOf(store.rows(), 'thinking'), { storeKey: store.key });
+    const label = screen.getByRole('button', { name: words }).querySelector<HTMLElement>('.transcript-thought-warm')!;
+    expect(label.style.getPropertyValue('--thinking-warmth')).toBe(warmth);
+    expect(shimmer()).toBeNull();
   });
 
   // UX wave U2 (O-29): an active run of one is one line; with no thought streaming it has no live label

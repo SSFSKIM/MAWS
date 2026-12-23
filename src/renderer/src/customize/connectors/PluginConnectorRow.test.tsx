@@ -29,6 +29,7 @@ import { useReadLoads } from '../../widgets/read';
 import { useCustomizeProject } from '../open';
 import { useCustomizePage, useOpenRequest } from '../page';
 import { heard, resetSignIns, startSignInDynamic, useSignIns } from './sign-in';
+import { showing } from '../../test-support/spaces';
 
 const P = at('project-tides' as ProjectId);
 const KEY = 'tide-tables@harbour-market';
@@ -72,7 +73,7 @@ beforeEach(() => {
   backend.script('connectors.signInDynamicServer', () => ({ opId: 'op-1' }));
   backend.script('connectors.signInCancel', () => ({ cancelled: true }));
   window.maws = backend.bridge();
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
 });
 afterEach(async () => {
   cleanup();
@@ -81,7 +82,7 @@ afterEach(async () => {
   resetCatalogStore();
   useReadLoads.setState({ loads: new Map() });
   useSessions.setState({ projects: new Map(), records: new Map(), engine: new Map() });
-  useLayout.setState({ main: LAYOUT_DEFAULTS.main, destination: null, settings: null });
+  useLayout.setState({ ...showing(LAYOUT_DEFAULTS.main), destination: null, settings: null });
   useLibraryStore.setState(useLibraryStore.getInitialState());
   useCustomizeProject.setState({ projectId: undefined }, true);
   useCustomizePage.setState(useCustomizePage.getInitialState(), true);

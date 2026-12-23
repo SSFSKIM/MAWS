@@ -17,11 +17,14 @@ import { latestPluginLine } from '../../model/plugins';
 import type { AppSessionId } from '@shared/graph/ids';
 import { useSpinnerText } from '../../../engine-surface/spinner'; // R2
 import type { CellId, Row, RowId, TurnId } from '../../model/rows';
-import { rowElementId, useTranscriptContext, useWorkMotion } from '../context';
+import { NO_ACTIONS, rowElementId, useRowSession, useTranscriptContext, useWorkMotion } from '../context';
 import { Chevron, LineCounts } from './parts';
+import { shortestFileSuffix } from '../cells/CellLine';
 import { useSecondClock } from '../../../app/second-clock'; // perf-under-load M7
 import { CLOSE_MOTION, OPEN_MOTION } from '../../../ui/disclosure';
-import { UnavailableButton } from '../../../ui/tip'; // ticket 815
+import { Mark } from '../../../ui/Mark';
+import { MoreIcon } from '../../../ui/icons';
+import { Tip, UnavailableButton } from '../../../ui/tip'; // ticket 815
 import { Backdrop } from '../../../sessions/scrim'; // board 523 (U11a): the one scrim
 import { turnDurationMs } from '../../surface/adapters'; // UX wave U2b
 import { readable, useWhileShown } from '../../../app/shown'; // perf-under-load M7
@@ -73,7 +76,13 @@ export function useDividerSummary(row: DividerRowData | undefined, open: boolean
   // DividerDetails)
   const words = row === undefined || spinner !== null ? null : dividerHead({ state: row.state, cause: row.cause, origin: row.origin, opener: row.opener, durationMs, caption: row.caption });
   const head = row === undefined ? null : spinner === null ? words : <span data-plugin-spinner="">{spinner}</span>;
-  const label = row === undefined ? null : row.counts.added > 0 || row.counts.removed > 0 ? <>{head} <LineCounts added={row.counts.added} removed={row.counts.removed} apart={words !== null && row.state !== 'working' && (row.fold ?? 0) > 0} /></> : head;
+  // A caption counts the main loop's edits. Review also lists edits attributed to this turn's agents.
+  const direct = row !== undefined && row.state !== 'working' && row.summary.childAgents > 0;
+  const label = row === undefined ? null : row.counts.added > 0 || row.counts.removed > 0 ? (
+    <>{head} {direct && <span data-find-skip="">· Direct edits </span>}
+      <LineCounts added={row.counts.added} removed={row.counts.removed} apart={!direct && words !== null && row.state !== 'working' && (row.fold ?? 0) > 0} />
+    </>
+  ) : head;
   return { durationMs, controls, label };
 }
 
@@ -91,10 +100,10 @@ function TurnLine({ row }: { row: DividerRowData }) {
   const { durationMs, label } = useDividerSummary(row, false);
   return (
     <>
-      <div className="transcript-divider">
+      <div className="transcript-divider" data-state={row.state}>
         <span className="transcript-turn-line">
           <span className="transcript-chevron" aria-hidden="true" />
-          {label}
+          <span className="transcript-turn-caption">{label}</span>
         </span>
         <DividerDetails row={row} durationMs={durationMs} />
       </div>
@@ -112,7 +121,7 @@ function FoldingDividerRow({ row }: { row: DividerRowData }) {
   const store = useTranscriptStore.getState();
   return (
     <>
-      <div className="transcript-divider">
+      <div className="transcript-divider" data-state={row.state}>
         <button
           type="button"
           className="transcript-disclosure"
@@ -130,7 +139,7 @@ function FoldingDividerRow({ row }: { row: DividerRowData }) {
           }}
         >
           <Chevron />
-          {label}
+          <span className="transcript-turn-caption">{label}</span>
         </button>
         <DividerDetails row={row} durationMs={durationMs} />
       </div>
@@ -184,12 +193,61 @@ function CountLink({ count, noun, cell, turnId, storeKey }: { count: number; nou
 const tokensOf = (usage: DividerRowData['summary']['usage']) =>
   usage === null ? null : usage.inputTokens + usage.outputTokens + usage.cacheReadInputTokens + usage.cacheCreationInputTokens;
 
+const INLINE_FILES = 3;
+
+type ReviewFilesProps = { paths: string[]; review: (path: string) => void };
+
+// Only the preview lives on the virtual row. Compare its names against *all* paths, including those behind More.
+function ReviewFiles({ paths, review }: ReviewFilesProps) {
+  const more = paths.length - INLINE_FILES;
+  return (
+    <div className="transcript-review-files" data-find-skip="">
+      {paths.slice(0, INLINE_FILES).map((path) => {
+        const name = shortestFileSuffix(path, paths);
+        return (
+          <Tip key={path} content={path} description={path}>
+            <button type="button" data-turn-review-path={path} aria-label={`Review ${name}`} onClick={() => review(path)}>
+              {name}
+            </button>
+          </Tip>
+        );
+      })}
+      {more > 0 && (
+        <Popover.Root>
+          <Popover.Trigger aria-label={`${more} more ${more === 1 ? 'file' : 'files'}`}>{more} more</Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content className="transcript-popover transcript-review-more" aria-label="More changed files" align="end" sideOffset={6}>
+              <MoreFiles paths={paths} review={review} />
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+    </div>
+  );
+}
+
+function MoreFiles({ paths, review }: ReviewFilesProps) {
+  return paths.slice(INLINE_FILES).map((path) => (
+    <Popover.Close key={path} data-turn-review-path={path} aria-label={`Review ${path}`} onClick={() => review(path)}>
+      {path}
+    </Popover.Close>
+  ));
+}
+
 function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: number }) {
   const { storeKey, rewind, actions } = useTranscriptContext();
+  const session = useRowSession();
   const [files, setFiles] = useState<string[] | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  // The full path is Review's identity; an empty path there would mean the aggregate action.
+  const paths = row.files?.map(({ path }) => path).filter((path) => path.trim() !== '') ?? [];
+  const count = paths.length;
+  const { turnId } = row;
+  const review = count > 0 && turnId && session && actions.reviewChanges !== NO_ACTIONS.reviewChanges
+    ? (path?: string) => { actions.reviewChanges(turnId, path, session); setMenuOpen(false); }
+    : null;
   const receipt = rowId.receipt(row.turnId!);
   const restoreState = useWhileShown(transcriptStore, (state) => state.entries[storeKey]?.state.ui.receipts.get(receipt)?.state ?? 'applied');
   const working = useWhileShown(transcriptStore, (state) => [...(state.entries[storeKey]?.state.turns.values() ?? [])].some((turn) => turn.state === 'open'));
@@ -227,16 +285,12 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
     <>
     <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
       <Popover.Trigger className="transcript-divider-summary" aria-label="Turn summary">
-        <svg viewBox="0 0 12 12" aria-hidden="true">
-          <circle cx="3" cy="6" r="1" fill="currentColor" />
-          <circle cx="6" cy="6" r="1" fill="currentColor" />
-          <circle cx="9" cy="6" r="1" fill="currentColor" />
-        </svg>
+        <MoreIcon className="size-4" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content className="transcript-popover" side="bottom" align="start" sideOffset={6}>
           <SummaryText row={row} durationMs={durationMs} />
-          {(row.files?.length ?? 0) > 0 && <button type="button" className="transcript-button" onClick={() => { actions.reviewChanges(row.turnId!); setMenuOpen(false); }}>Review changes</button>}
+          {review && <button type="button" className="transcript-button" onClick={() => review()}>Review changes</button>}
           {/* ticket 815: greyed for a reason, it keeps the keyboard, its reason its tip and description */}
           {rewind && (row.files?.length ?? 0) > 0 && <UnavailableButton reason={restoreState === 'undone' ? null : (rewind.unavailable ?? null)}>
             <button type="button" className="transcript-button" disabled={working || busy || restoreState === 'undone'} onClick={() => void preview()}>
@@ -247,6 +301,18 @@ function TurnSummary({ row, durationMs }: { row: DividerRowData; durationMs: num
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+    {review && (
+      <div className="transcript-review-actions">
+        <button type="button" className="transcript-review" data-find-skip="" onClick={() => review()}>
+          <span>Review<span className="transcript-review-word"> changes</span></span>
+          <span className="sr-only"> in {count} {count === 1 ? 'file' : 'files'}</span>
+          <Mark className="size-4">
+            <path d="M4.25 15.75 15.75 4.25M6 4.25h9.75V14" strokeWidth="2" />
+          </Mark>
+        </button>
+        {row.state !== 'working' && <ReviewFiles paths={paths} review={review} />}
+      </div>
+    )}
     <Dialog.Root open={files !== null} onOpenChange={(open) => { if (!open && !busy) { setFiles(null); setError(null); } }}>
       <Dialog.Portal>
         <Dialog.Overlay asChild>

@@ -22,16 +22,19 @@ const SIDE_COLUMN = '#region-panel';
 
 /** The session pane a transcript key acts on now, or null (decision 21): none while a modal dialog owns the focus or the
  *  focus is in a region outside the panes (but a transcript the side column mounts, while the focus is inside it:
- *  Peers M3); else the layout's focused pane, when its tab on screen is a session's and it
- *  mounts a transcript. The focus on the page's body (a click on a transcript's bare area leaves it there) counts as the
- *  focused pane's. A row `picked` in the menu acts on that pane wherever the focus sat: the person asked for the
- *  session's act, and the focus may be stale where a browser page held the keyboard. */
+ *  Peers M3); else the layout's focused pane, when its tab on screen is a session's and it mounts a transcript. The
+ *  focus on the page's body (a click on a transcript's bare area leaves it there) counts as the focused pane's, or, with
+ *  the right sidebar used last, as its conversation's. A row `picked` in the menu acts on that pane wherever the focus
+ *  sat: the person asked for the session's act, and the focus may be stale where a browser page held the keyboard. */
 export function sessionPaneForKeys(picked = false): PaneControls | null {
   if (modalOwnsFocus()) return null;
   const active = document.activeElement;
   if (!picked && active?.closest(SIDE_COLUMN)) return paneControlsHolding(active); // Peers M3
   if (!picked && active?.closest(OUTSIDE_PANES)) return null;
-  if (focusedSession() === null) return null;
+  const session = focusedSession();
+  if (session === null) return null;
+  const beside = document.querySelector<HTMLElement>(`${SIDE_COLUMN} [data-conversation="${CSS.escape(session)}"]`);
+  if (beside !== null) return paneControlsIn(beside);
   const pane = document.getElementById(paneDomId(useLayout.getState().main.focusedPane));
   return pane === null ? null : paneControlsIn(pane);
 }

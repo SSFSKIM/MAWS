@@ -56,6 +56,7 @@ import type { ArtifactOpenAt } from '../../../artifacts/open-at';
 import type { ArtifactEditor, ArtifactEditorProps, ArtifactEditorTarget } from '../../../artifacts/registry';
 import { startArtifactSession } from '../../../artifacts/session-context';
 import { ipc } from '../../../ipc/client';
+import { useRegion } from '../../../panel/region';
 import { openArtifactCopy } from '../../../lane-b/open-copy';
 import { toastFailure } from '../../../library/dialogs';
 import { exportArtifact, saveArtifactCopy, savesCopy, useExportFormats } from '../../../library/export';
@@ -70,8 +71,8 @@ import { machineName } from '../../../stores/org-projects';
 import { useSessions } from '../../../stores/sessions';
 import { openCommentComposer } from '../../code/anchor/anchor';
 import { openFile } from '../../code/open-file';
-import { useMainAreaOnScreen } from '../../../app/shell-view'; // UX wave U6b-2 (Decision Log 35)
 import { FileBody } from '../../code/viewer/FileViewer';
+import { useTabOnScreen } from '../../code/viewer/place'; // UX wave U6b-2 (Decision Log 35)
 import { useViewer, type ArtifactRead } from '../../code/viewer/viewer-store';
 import { ArtifactConnectorsSheet } from './connectors/ConnectorsSheet';
 import { CONNECTORS_COPY } from './connectors/copy';
@@ -169,10 +170,11 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
   // P3-H H4: the page's connectors: shown only while the body and the window's document are, read grants kept current
   const { connectors } = state;
   const pageShown = useDocumentVisible() && visible;
-  // UX wave U6b-2 (Decision Log 35): the file viewer's body is on screen, in the main area while the main area is (the shell's
-  // reading, which a sheet over it is in and the main tab's `visible` is not), beside the chat while the panel says so
-  const mainOnScreen = useMainAreaOnScreen();
-  const fileInView = scope.surface === 'main' ? mainOnScreen : visible;
+  // UX wave U6b-2 (Decision Log 35): the file viewer's body is on screen: an artifact's own tab while the place it stands in is
+  // (the shell's reading, which a sheet over the main area is in and the tab's `visible` is not), the Artifacts tool's while its host says so
+  const onScreen = useTabOnScreen(scope.tabId);
+  const fileInView = scope.surface === 'main' ? onScreen : visible;
+  const region = useRegion(scope.surface);
   useEffect(() => connectors?.setVisible(pageShown), [connectors, pageShown]);
   useEffect(() => () => connectors?.setVisible(false), [connectors]);
   useEffect(() => {
@@ -193,7 +195,7 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
   // P4-B4: a place's version (a retained version's id, a link's `#v<id>`) names the version shown; a place without one, `at`
   const chooseAt = (at: ArtifactOpenAt, location?: ArtifactLocation) => ordered !== null && state.view.setState({ selected: selectionOfOpen(ordered, at, location) });
   // M6b: the places noted for the transcript row's chip; a version asked for from outside, taken once the versions are read
-  const request = useOpenRequest(artifactId, machine, scope.surface);
+  const request = useOpenRequest(artifactId, machine, scope);
   useEffect(() => {
     if (ordered === null) return;
     noteArtifactVersions(artifactId, ordered);
@@ -301,7 +303,7 @@ function ByteViewer({ kind, artifactId, machine, state, scope, visible, onShown 
         )}
         {connectors && connectorSheet && visible && <ArtifactConnectorsSheet tab={connectors} artifact={row ?? null} />}
         {kind === 'html' && (
-          <CommentCardHost hostId={hostId} host="artifact-page" mode={scope.surface === 'panel' ? 'panel' : 'tab'} layout="anchored" accepts={accepts} frame={cardFrame} visible={visible} restoreFocus={restoreFocus} subject={artifactId} /* UX wave U5a: the page's pass */ />
+          <CommentCardHost hostId={hostId} host="artifact-page" mode={region === 'panel' ? 'panel' : 'tab'} layout="anchored" accepts={accepts} frame={cardFrame} visible={visible} restoreFocus={restoreFocus} subject={artifactId} /* UX wave U5a: the page's pass */ />
         )}
       </div>
     </div>

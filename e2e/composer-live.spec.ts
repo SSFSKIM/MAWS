@@ -238,15 +238,18 @@ test('auto mode: interrupt and send, stop and resume behave as labelled', async 
 test('auto mode with an ask rule: the card stands at the transcript’s end beside a free composer, offers Allow once, and ⌘Enter answers in the focused pane only', async () => {
   await withApp('ask', async (live) => {
     const { page, maws } = live;
-    // As the gate in requests.spec.ts: the ask session's tab first, then the other one split into the right pane, then
-    // the ask session's tab again on the left.
+    // As the gate in requests.spec.ts: both sessions started, then the other one opened as a tab beside the ask session's
+    // chat, in its space (session tabs, Bindings 4 and 5), and split into the right pane.
     const ask = await start(live, 'ask', 'repo-b', 0, { permissionMode: 'auto', extraSettings: ASK_RULE });
     const other = await start(live, 'ask-other', 'repo-b', 0, { permissionMode: 'auto' });
-    await maws.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('pane.split')?.click());
     const left = paneAt(page, 0);
     const right = paneAt(page, 1);
-    await expect(right.locator(`[data-composer="${await addressed(page, other.id)}"]`)).toBeVisible();
     await open(page, ask.record, left);
+    await (await sidebarRow(page, { appSessionId: other.id })).click({ modifiers: ['Meta'] });
+    await expect(left.locator(`[data-composer="${await addressed(page, other.id)}"]`)).toBeVisible();
+    await maws.app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('pane.split')?.click());
+    await expect(right.locator(`[data-composer="${await addressed(page, other.id)}"]`)).toBeVisible();
+    await expect(left.locator(`[data-composer="${await addressed(page, ask.id)}"]`), 'the space’s own chat, left of it').toBeVisible();
 
     await send(page, left, 'Use the Bash tool to run exactly `git log --oneline` and tell me what it printed.');
     const frame = left.getByRole('group', { name: 'Approval needed' });

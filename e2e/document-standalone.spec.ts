@@ -1,5 +1,5 @@
 // P3-F1 (fix 2, docs/doperpowers/ledgers/2026-10-17-P3-F1.md; `pnpm e2e:document-app`, the product build,
-// MAWS_HARNESS=0 per launch): a document opened as its own main tab, with no chat shown anywhere in the main area, offers
+// MAWS_HARNESS=0 per launch): a document opened with no session shown, a tab of the home space, offers
 // a new comment card whose session comes from the artifact itself (H's owner-start policy). A document a session made
 // (the recorded `maws` session replayed through C3's replay transport, the host's real tool server creating it) takes
 // that session: Comment opens P2's card naming it, Side thread chosen, nothing started. The owner's own document in no
@@ -20,6 +20,7 @@ import { addressed } from './support/address';
 import { invoke, value } from './support/c7-replay';
 import { asDocumentReplay } from './support/document-replay';
 import { allowNext, closeScene, idle, launchScene, PASS3, recordedCwd, replay, scene, scratchProject, show, type Scene } from './support/maws-tools';
+import { menu } from './support/menu';
 import { SideJournal } from './support/side-replay';
 
 test.describe.configure({ timeout: 120_000 });
@@ -30,7 +31,7 @@ const QUOTE = 'scheduled for Friday';
 // the renderer module is not imported here, its stores being the window's)
 const NO_SESSION_CONTEXT = 'Put this artifact in a Space linked to a folder to start a session for it';
 
-// The document from the library, in an `artifact` main tab: the main area then shows no chat.
+// The document from the library, in an `artifact` main tab of the home space (no session is shown): no chat is on screen.
 async function openAsTab(s: Scene, title: string, artifactId: string): Promise<Locator> {
   await s.page.locator('[data-region="sidebar"]').getByRole('button', { name: 'Artifacts', exact: true }).click();
   await s.page.locator('[data-library]').getByRole('article', { name: title, exact: true }).click({ timeout: 15_000 });
@@ -106,7 +107,7 @@ const comment = (tab: Locator) => tab.getByRole('toolbar', { name: 'Formatting' 
 const marks = (text: Locator) => text.locator('[data-thread]');
 const titleOf = async (page: Page, id: AppSessionId) => value(await invoke(page, 'session.list', {})).sessions.find((record) => record.appId === id)?.title.text ?? '';
 
-test('a document a session made, opened as its own tab with no chat shown: Comment opens the card on that session', async () => {
+test('a document a session made, opened as its own tab with no session shown: Comment opens the card on that session', async () => {
   const repo = recordedCwd(ARTIFACTS);
   const replayed = asDocumentReplay(
     ARTIFACTS,
@@ -129,6 +130,9 @@ test('a document a session made, opened as its own tab with no chat shown: Comme
       const made = artifacts.find((artifact) => artifact.title === 'Plan')!;
       expect(made.createdBy).toEqual({ kind: 'session', appSessionId: id });
 
+      // the session left: ⌘W on its own chat, with none shown before it, goes to the home space (session tabs, Binding 3)
+      await menu(s.maws.app, 'tab.close');
+      await expect(s.page.locator('[data-region="main"] [data-composer]')).toHaveCount(0);
       const tab = await openAsTab(s, 'Plan', made.id);
       const text = tab.locator('.ds-doc .ProseMirror');
       await select(text, QUOTE);

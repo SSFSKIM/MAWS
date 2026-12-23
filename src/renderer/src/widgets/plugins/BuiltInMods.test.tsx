@@ -89,20 +89,30 @@ describe('the built-in mods section', () => {
     expect((screen.getByRole('radio', { name: 'Off' }) as HTMLInputElement).checked).toBe(true);
   });
 
-  // The M4 picture review: what the session's lane waits for is the caption of the override's choices, shown while they
-  // are, never orphaned under the name of a closed row.
-  it.each(['next-launch', 'next-compaction'] as const)('shows what the lane waits for (%s) only while the override’s choices show', async (pending) => {
+  it.each([
+    ['next-launch', 'Applies the next time this session starts'],
+    ['next-compaction', 'Applies after this session’s next compaction'],
+  ] as const)('keeps the timing (%s) visible and described even when the override is folded', async (pending, timing) => {
     render(<BuiltInMods appSessionId={APP} search="" />);
     await act(() => fake.reply('mods.list', [{ ...ROW, pending }]));
     const row = within(section()).getByRole('listitem');
+    const toggle = within(row).getByRole('button', { name: ROW.name });
+    const appSwitch = within(row).getByRole('switch');
     expect(within(row).queryByRole('radiogroup')).toBeNull();
-    expect(row.querySelector('[data-mod-pending]')).toBeNull();
+    expect(accessibleText(row)).toContain(timing);
+    expect(accessibleDescription(toggle)).toContain(timing);
+    expect(accessibleDescription(appSwitch)).toBe(ROW.description + ' ' + timing);
     openRow();
     expect(within(row).getByRole('radiogroup', { name: 'To-human in this session' })).toBeTruthy();
-    expect(row.querySelector('[data-mod-pending]')!.getAttribute('data-mod-pending')).toBe(pending);
+    expect(within(row).getByText(timing)).toBeTruthy();
     openRow();
     expect(within(row).queryByRole('radiogroup')).toBeNull();
-    expect(row.querySelector('[data-mod-pending]')).toBeNull();
+    expect(accessibleText(row)).toContain(timing);
+
+    act(() => fake.event('ownerChannel.changed', { appSessionId: APP, state: {} }));
+    await act(() => fake.reply('mods.list', [ROW]));
+    expect(accessibleText(row)).not.toContain(timing);
+    expect(accessibleDescription(appSwitch)).toBe(ROW.description);
   });
 
   it('the app’s switch is the settings write; a settings or channel change reads the rows again', async () => {
