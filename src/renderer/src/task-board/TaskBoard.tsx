@@ -56,7 +56,7 @@ import type { BoardView } from '@shared/task-board/view';
 import { BOARD_WORDS as W } from './copy';
 import type { StoreBoardHost, TaskBoardHost } from './host';
 import { appliedInCopy, drawnPress } from './press-words';
-import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
+import { actTrouble, again, answered, attach, carriesFiles, checked, closePress, dayBack, detach, fold, hold, opened, press, pressMark, pressQueued, queue, queuedState, recorded, settlePress, staged, taskMemory, unqueue, viewing, wakeChoice, type BoardMemory } from './memory';
 import { keyRef, type BoardPart, type BoardPartsProps, type BoardStub, type TaskRef } from './parts';
 import { NOTE_MAX, StubCard, TaskCard, type Deferral, type TaskAct } from './TaskCard';
 import { behindOf, Reading, ReadNote, TaskList, withFilters, type BoardTab, type BoardUnreadableRead, type ListPart, type RowFlag, FLAG_RANK } from './TaskList';
@@ -310,14 +310,15 @@ export function TaskBoard(props: TaskBoardProps) {
 
   // H7's M3: a line pressed at a store's hub. Recorded, or of unknown arrival, the pending act ends and what the line
   // carried leaves the field (the press is the part's from then on); refused at the hub's intake (`no`), it is a door's
-  // call refused whole: the pending act ends, the field is as it was, and the hub's words are the task's trouble
+  // call refused whole: the pending act ends, the field is as it was, a deferral's day goes back to its menu, and the
+  // hub's words are the task's trouble
   async function sendPress(key: string, part: Part, host: StoreBoardHost, line: BoardActLine): Promise<void> {
     const pairedAt = epoch(part);
     const sent = await host.press(line);
     if (epoch(part) !== pairedAt) return; // the memory the line was pressed in is let go
     if (sent.sent !== 'no') return onMemory((current) => recorded(current, line.key, key));
     const result: BoardActResult = { ok: false, why: 'refused', message: sent.message };
-    onMemory((current) => actTrouble(answered(current, line.key, result, key), line, result, false, key));
+    onMemory((current) => dayBack(actTrouble(answered(current, line.key, result, key), line, result, false, key), key, line));
   }
 
   function act(key: string, task: BoardTask, kind: TaskAct, deferral?: Deferral, names = false): void {

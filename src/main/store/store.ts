@@ -14,9 +14,12 @@
 //   nothing at all before the first ask.
 // - An act is written to the file (./acts-file.ts) before it is sent, and this is the one keeper of its words. It leaves
 //   the file when it is applied. One that ended any other way and still has something for the person (refused, answered in
-//   words this build does not read, or taken back with a note) is `untold`: a window is given it with its lines, after a
-//   reload too, until one says that it showed it or put the note back (`told`), and none is given it from then on. The
+//   words this build does not read, or taken back here with a note) is `untold`: a window is given it with its lines, after
+//   a reload too, until one says that it showed it or put the note back (`told`), and none is given it from then on. The
 //   retries of an act of unknown arrival live here, with the run.
+// - The words of an act taken back return to the device it was taken back on, and to no other. So the act is marked in the
+//   file, or written there where it was pressed elsewhere or before a sign-out, before the cancel leaves; and one the file
+//   holds that another device took back is forgotten.
 //
 // A kind a Mac does not say, over its link, that it sends reads as switched off there, whatever its copy says (section
 // 5): a Mac put back to a build that sends nothing leaves its last copy at the hub. Its last word stands while the link
@@ -140,6 +143,8 @@ class Run {
   connection: StoreConnection = { state: 'connecting' };
   readonly untold = new Map<string, StoreUntold>();
   #answered: string | null = null;
+  /** Acts being taken back: the cancel is `out`, or `failed` and the hub's word on it is still to be had. */
+  readonly #cancelling = new Map<string, 'out' | 'failed'>();
   /** Presses being sent now, and those of unknown arrival this run can send again: neither is judged by a miss. */
   readonly #sending = new Set<string>();
   readonly #unknown = new Set<string>();
@@ -298,21 +303,62 @@ class Run {
     this.#keys.set(act, press);
     this.#sending.add(press);
     const { machine, kind, record, lines } = act;
-    const name = this.copy.machines().find((m) => m.ref === machine)?.name ?? machine;
     try {
-      await this.file.add({ press, machine, name, kind, record, title: taskOf(this.record(machine, kind, record)).title, lines, at: new Date(this.now()).toISOString() });
+      await this.file.add(this.#actOf({ press, machine, kind, record, lines, at: new Date(this.now()).toISOString() }));
     } catch (error) {
       this.deps.log(`an act could not be kept: ${(error as Error).message}`);
       throw new Error('This Mac could not keep a note of the act: nothing was sent.', { cause: error });
     }
   }
 
+  /** An act as the file keeps it, with its Mac's name and its record's title as they are now. */
+  #actOf(act: Omit<KeptAct, 'name' | 'title' | 'back'>): KeptAct {
+    const name = this.copy.machines().find((m) => m.ref === act.machine)?.name ?? act.machine;
+    return { ...act, name, title: taskOf(this.record(act.machine, act.kind, act.record)).title };
+  }
+
+  /** Takes a press back, whoever made it and wherever. The hub erases its words with it, so they are on this device's disk
+   * before the cancel leaves; where they cannot be, none is sent. */
+  async cancel(machine: string, press: string): Promise<void> {
+    this.#cancelling.set(press, 'out');
+    try {
+      await this.#keepBack(machine, press);
+    } catch (error) {
+      this.#cancelling.delete(press);
+      this.deps.log(`an act to take back could not be kept: ${(error as Error).message}`);
+      throw new Error('This Mac could not keep a note of the act: it was not taken back.', { cause: error });
+    }
+    try {
+      await this.acts.cancelPress(machine, press);
+      this.#cancelling.delete(press);
+    } catch (error) {
+      this.#cancelling.set(press, 'failed'); // the hub may have had it all the same
+      throw error;
+    } finally {
+      this.judge();
+    }
+  }
+
+  async #keepBack(machine: string, press: string): Promise<void> {
+    const kept = this.file.acts().find((act) => act.press === press);
+    if (kept !== undefined) return carriesWords(kept) ? this.file.takingBack(press) : undefined;
+    for (const kind of KINDS) {
+      const found = this.copy.presses(machine, kind).find((held) => held.key === press);
+      if (found === undefined || found.standing.state === 'answered') continue;
+      const { record, lines, recorded } = found;
+      if (record === null || lines === null || !carriesWords({ lines })) return;
+      await this.file.add({ ...this.#actOf({ press, machine, kind, record, lines, at: recorded ?? new Date(this.now()).toISOString() }), back: 'added' });
+      return;
+    }
+  }
+
   // ---- What became of each act ---------------------------------------------------------------------------------------
 
   /**
-   * Settles each kept act whose end is known: one applied, or taken back with nothing written in it, is forgotten; any
-   * other is told. One the copy knows nothing of is asked for by its key, whatever else reads, and a miss there is an act
-   * not applied, told unless its record is closed already.
+   * Settles each kept act whose end is known: one applied, or taken back elsewhere or with nothing written in it, is
+   * forgotten; any other is told. One the copy knows nothing of is asked for by its key, whatever else reads, and a miss
+   * there is an act not applied, told unless its record is closed already. One whose cancel failed is asked for too, since
+   * the hub may have had it. One marked as taken back that still stands was not.
    */
   judge(): void {
     if (this.#over || !this.copy.rostered()) return;
@@ -321,19 +367,25 @@ class Run {
       const fate = this.copy.fate(act.machine, act.press);
       // Its Mac may have answered before the hub's own answer to the sending of it is here.
       if (fate?.state === 'answered') this.#end(act, fate);
+      else if (this.#cancelling.get(act.press) === 'failed') this.#ask(act);
       else if (fate === null && !this.#sending.has(act.press) && !this.#unknown.has(act.press)) this.#ask(act);
+      else if (fate !== null && !this.#cancelling.has(act.press)) this.file.notTakenBack(act.press);
     }
   }
 
   #end(act: KeptAct, fate: Extract<PressFate, { state: 'answered' }>): void {
-    const over = 'end' in fate && fate.end === 'cancelled' ? !carriesWords(act) : endOf(act.kind, act, fate) === 'applied';
+    const cancelled = 'end' in fate && fate.end === 'cancelled';
+    // One kept only to be taken back, which its Mac answered first, is not this device's to tell.
+    const over = cancelled ? act.back === undefined || !carriesWords(act) : act.back === 'added' || endOf(act.kind, act, fate) === 'applied';
     if (over) return this.file.drop(act.press);
     this.#tell(act, fate);
   }
 
   #tell(act: KeptAct, fate: StoreUntold['fate']): void {
     if (!this.file.acts().some((a) => a.press === act.press)) return; // told meanwhile
-    this.untold.set(act.press, { ...act, fate });
+    const told = { ...act, fate };
+    delete told.back; // the file's own
+    this.untold.set(act.press, told);
     this.on.offered(act.press);
     this.on.changed();
   }
@@ -352,7 +404,9 @@ class Run {
     this.client.fate(act.machine, press).then(
       (view) => {
         this.#asking.delete(press);
-        if (!this.#over) this.copy.noteFate(act.machine, view);
+        if (this.#over) return;
+        if (this.#cancelling.get(press) === 'failed') this.#cancelling.delete(press);
+        this.copy.noteFate(act.machine, view);
       },
       (error: unknown) => {
         if (this.#over) return;
@@ -697,7 +751,7 @@ export function createStore(deps: StoreDeps): Store {
     press: async (act) => (run === null ? { sent: 'no', message: SIGNED_OUT } : run.press(act)),
     again: (press) => run?.acts.again(press),
     async cancel(machine, press) {
-      await run?.acts.cancelPress(machine, press);
+      await run?.cancel(machine, press);
     },
     async file({ machine, kind, record, sha256, offset }) {
       const named = run?.record(machine, kind, record)?.envelope.bytes.find((b) => b.sha256 === sha256);
