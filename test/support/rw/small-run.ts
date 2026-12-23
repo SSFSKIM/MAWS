@@ -1,13 +1,16 @@
 // The small baseline on one Mac (README.md, "On one Mac"): each slot is its own Playwright process with its own scratch
 // profiles; this stages the collection once, picks the slots and says how each ended.
 //   small-run.ts DIR --rounds N --minutes M      with RW_MAWS_PIN, RW_SMINOS_ROOT and RW_SMINOS_PIN set
-// Exit 0 when the rounds are done or the time is up, 1 for a harness fault, 2 when it could not start.
+// Exit 0 when the rounds are done or the time is up, 1 for a harness fault, 2 when it could not start, 3 for a loaded Mac.
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { loadavg } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { QUIET_LOAD_BELOW, QUIET_READ_EVERY_MS } from '../../../e2e/support/quiet.ts';
 import { admission, opened, pathOf, readRig, sidecar, slot, verifyHardware } from './collection.ts';
 import { EvidenceError, requireEvidence } from './evidence.ts';
 import { hardware, outputDigest, type Hardware } from './paired.ts';
@@ -50,32 +53,51 @@ export function owed(dir:string,collection:string,rounds:number) {
   return work.filter(w=>next.includes(w.ordinal));
 }
 
-export function runSlots(work:Work[],{minutes,run,say,now=()=>performance.now()}:{
-  minutes:number;run:(item:Work)=>{line:string;fault:boolean;refused:boolean};say:(line:string)=>void;now?:()=>number;
-}) {
-  const end=now()+minutes*60_000;
-  let faults=0, row=0;
+type End={line:string;fault:boolean;refused:boolean;load:boolean};
+const system={
+  now:()=>performance.now(),
+  sleep:async(ms:number)=>{ await wait(ms); },
+  load:()=>+loadavg()[0]!.toFixed(2),
+};
+
+/** Runs the slots there is time for. Exit 0 when they are done or the time is up, 1 for the harness, 3 for the Mac's load. */
+export async function runSlots(work:Work[],{minutes,run,say,now,sleep,load}:{
+  minutes:number;run:(item:Work)=>Promise<End>;say:(line:string)=>void;
+}&typeof system) {
+  const last=now()+(minutes-slotMinutes)*60_000; // the last moment a slot may start
+  let faults=0;
+  const row={fault:0,load:0}; // with no result between them
+  const stopped=(exit:number,why:string,rest:number)=>{
+    say('stopped: '+why+'; '+rest+' '+(rest===1 ? 'slot' : 'slots')+' of this call not started');
+    return {faults,exit};
+  };
   for (const [i,item] of work.entries()) {
-    if (now()+slotMinutes*60_000>end) {
-      say('time limit: '+(work.length-i)+' slots of this call not started');
+    const rest=work.length-i;
+    if (now()>last) {
+      say('time limit: '+rest+' slots of this call not started');
       break;
     }
-    const {line,fault,refused}=run(item);
-    say(line);
-    if (fault) faults++;
-    row=fault ? row+1 : 0;
-    if (refused) break; // so would every later one be, and none has been used up
-    if (row===2) {
-      say('stopped: two harness faults in a row; '+(work.length-i-1)+' slots of this call not started');
-      break;
+    // Before the claim, while waiting costs no slot. One quiet read is enough: the slot's own admission is still the rule.
+    for (let first=true;load()>=QUIET_LOAD_BELOW;first=false) {
+      if (now()+QUIET_READ_EVERY_MS>last) return stopped(3,'the Mac stayed loaded (load '+load()+') for the time this call had',rest);
+      if (first) say('waiting for quiet: load '+load());
+      await sleep(QUIET_READ_EVERY_MS);
     }
+    const end=await run(item);
+    say(end.line);
+    if (end.fault) { faults++; row.fault++; }
+    else if (end.load) row.load++;
+    else row.fault=row.load=0;
+    if (end.refused) break; // so would every later one be, and none has been used up
+    if (row.fault===2) return stopped(1,'two harness faults in a row',rest-1);
+    if (row.load===2) return stopped(3,'the Mac was too loaded for two slots in a row',rest-1);
   }
-  return faults;
+  return {faults,exit:faults ? 1 : 0};
 }
 
 const root=fileURLToPath(new URL('../../..',import.meta.url));
 
-function runSlot(dir:string,collection:string,{key,ordinal}:Work) {
+async function runSlot(dir:string,collection:string,{key,ordinal}:Work):Promise<End> {
   const s=slot(collection,key,ordinal);
   const log=openSync(join(dir,'logs',key.replace(/[/:]/g,'-')+'-'+ordinal+'.log'),'w',0o600);
   const start=performance.now();
@@ -94,7 +116,7 @@ function runSlot(dir:string,collection:string,{key,ordinal}:Work) {
     phases.map(([name,ms])=>name.replace('Ms','')+' '+seconds(ms)).join(', ')})${ping}`};
 }
 
-function main() {
+async function main() {
   const {positionals:[dir,...extra],values}=parseArgs({allowPositionals:true,options:{rounds:{type:'string'},minutes:{type:'string'}}});
   const rounds=Number(values.rounds), minutes=Number(values.minutes);
   requireEvidence(dir && isAbsolute(dir) && !extra.length && Number.isInteger(rounds) && rounds>0 && minutes>0,
@@ -106,13 +128,14 @@ function main() {
   const {collection}=stage(dir,{harness,product,sminos},hardware(outputDigest(resolve(RW_PRODUCT_ROOT))));
   const work=owed(dir,collection,rounds);
   console.log(`one Mac, simulated network: ${work.length} slots to run`);
-  const faults=runSlots(work,{minutes,run:item=>runSlot(dir,collection,item),say:line=>console.log(new Date().toISOString().slice(11,19)+'Z '+line)});
+  const {faults,exit}=await runSlots(work,{...system,minutes,run:item=>runSlot(dir,collection,item),
+    say:line=>console.log(new Date().toISOString().slice(11,19)+'Z '+line)});
   console.log(`${unclaimed(dir,collection).length} of 400 slots still unclaimed, ${faults} harness faults in this call`);
-  if (faults) process.exitCode=1;
+  process.exitCode=exit;
 }
 
 if (process.argv[1]===fileURLToPath(import.meta.url)) {
-  try { main(); } catch (error) {
+  try { await main(); } catch (error) {
     console.error(error instanceof EvidenceError ? error.message : error);
     process.exitCode=2;
   }

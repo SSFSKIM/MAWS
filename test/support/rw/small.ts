@@ -60,16 +60,17 @@ function why(record:Sidecar,host:{target?:{valid?:boolean}}|null) {
   return record.window ? 'evidence or cleanup refused' : 'stopped before the last observation';
 }
 
-/** How a slot of a one-Mac run ended. Its fault is the harness's: neither the product's result nor the Mac's load. */
+/** How a slot of a one-Mac run ended. A fault is the harness's: neither the product's result nor the Mac's load. */
 export function slotEnd(dir:string,s:ReturnType<typeof slot>) {
-  if (!existsSync(sidecar(dir,s))) return {end:'refused before its claim',fault:true,refused:true};
+  if (!existsSync(sidecar(dir,s))) return {end:'refused before its claim',fault:true,refused:true,load:false};
   const record=read(sidecar(dir,s)) as Sidecar;
   if (record.valid!==true) {
     const reason=why(record,null);
-    return {end:'void: '+reason,fault:!['no quiet admission','load on the Mac'].includes(reason),refused:false};
+    const load=['no quiet admission','load on the Mac'].includes(reason);
+    return {end:'void: '+reason,fault:!load,refused:false,load};
   }
   const [{outcome}]=read(pathOf(dir,s)) as [{outcome:string}];
-  return {end:[outcome,record.route].filter(Boolean).join(', '),fault:false,refused:false};
+  return {end:[outcome,record.route].filter(Boolean).join(', '),fault:false,refused:false,load:false};
 }
 
 const settings={

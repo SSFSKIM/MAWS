@@ -403,46 +403,69 @@ test('a call takes whole rounds in order, finishing a stopped one first', () => 
   expect(owed(dir,mine,2)).toEqual(smallSchedule().slice(7,40));
 });
 
-test('no slot starts that the time left cannot finish, and only a harness fault is counted', () => {
+type End=Partial<Awaited<ReturnType<Parameters<typeof runSlots>[1]['run']>>>;
+/** A call over the round's first six slots on a clock of its own: 3 minutes a slot, and the Mac's load as `load` has it. */
+async function call(minutes:number,ends:End[],{load=()=>0}:{load?:(now:number)=>number}={}) {
   let now=0;
-  const work=smallSchedule().slice(0,6), ran:string[]=[], said:string[]=[];
-  const run=(ends:{fault:boolean;refused?:boolean}[])=>(item:{key:string})=>{
-    ran.push(item.key);
-    now+=3*60_000;
-    return {line:item.key,refused:false,...ends[ran.length-1]};
-  };
-  const good={fault:false};
-  expect(runSlots(work,{minutes:slotMinutes+4,now:()=>now,say:line=>said.push(line),run:run([good,good])})).toBe(0);
-  expect(ran).toHaveLength(2);
-  expect(said.at(-1)).toMatch(/time limit.*4/);
-  ran.length=0;
-  expect(runSlots(work,{minutes:600,now:()=>now,say:()=>{},run:run([good,{fault:true},good,good,good,good])})).toBe(1);
-  expect(ran).toHaveLength(6);
+  const ran:string[]=[], said:string[]=[];
+  const outcome=await runSlots(smallSchedule().slice(0,6),{minutes,now:()=>now,say:line=>{ said.push(line); },
+    load:()=>load(now),sleep:async ms=>{ now+=ms; },
+    run:async item=>{
+      ran.push(item.key);
+      now+=3*60_000;
+      return {line:item.key,fault:false,refused:false,load:false,...ends[ran.length-1]};
+    }});
+  return {...outcome,ran:ran.length,said,now};
+}
+const fault={fault:true}, loaded={load:true};
+
+test('no slot starts that the time left cannot finish, and only a harness fault is counted', async () => {
+  const short=await call(slotMinutes+4,[]);
+  expect(short).toMatchObject({faults:0,exit:0,ran:2});
+  expect(short.said.at(-1)).toMatch(/time limit.*4/);
+  expect(await call(600,[{},fault])).toMatchObject({faults:1,exit:1,ran:6});
   // Two in a row are the rig's, and each one uses up its slot.
-  ran.length=0;
-  expect(runSlots(work,{minutes:600,now:()=>now,say:line=>said.push(line),run:run([{fault:true},good,{fault:true},{fault:true},good,good])})).toBe(3);
-  expect(ran).toHaveLength(4);
-  expect(said.at(-1)).toMatch(/two harness faults in a row.*2/);
+  const twice=await call(600,[fault,{},fault,fault]);
+  expect(twice).toMatchObject({faults:3,exit:1,ran:4});
+  expect(twice.said.at(-1)).toMatch(/two harness faults in a row.*2/);
   // Refused before its claim: every later slot would be, and none has been used up.
-  ran.length=0;
-  expect(runSlots(work,{minutes:600,now:()=>now,say:()=>{},run:run([good,{fault:true,refused:true}])})).toBe(1);
-  expect(ran).toHaveLength(2);
+  expect(await call(600,[{},{fault:true,refused:true}])).toMatchObject({faults:1,exit:1,ran:2});
+});
+
+test('a loaded Mac is waited out before a slot is claimed, for as long as the call could still finish one', async () => {
+  const minute=60_000;
+  const waited=await call(60,[],{load:now=>now<10*minute ? 9 : 1});
+  expect(waited).toMatchObject({faults:0,exit:0,ran:6,now:(10+6*3)*minute});
+  expect(waited.said.filter(line=>/waiting for quiet: load 9/.test(line))).toHaveLength(1);
+  // It never comes: no slot is used up, and the call does not end as if its rounds were done.
+  const never=await call(60,[],{load:()=>9});
+  expect(never).toMatchObject({faults:0,exit:3,ran:0});
+  expect(never.now).toBeLessThanOrEqual((60-slotMinutes)*minute);
+  expect(never.said.at(-1)).toMatch(/stopped: the Mac stayed loaded.*6 slots/);
+});
+
+test('two slots in a row lost to load end the call, and a load void is no answer to a harness fault', async () => {
+  const twice=await call(600,[{},loaded,{},loaded,loaded]);
+  expect(twice).toMatchObject({faults:0,exit:3,ran:5});
+  expect(twice.said.at(-1)).toMatch(/stopped: the Mac was too loaded for two slots in a row; 1 slot/);
+  expect(await call(600,[fault,loaded,fault])).toMatchObject({faults:2,exit:1,ran:3});
+  expect(await call(600,[loaded,fault,loaded])).toMatchObject({faults:1,exit:3,ran:3});
 });
 
 test('how a slot ended: a failed action and a loaded Mac are results, a slot with neither is the harness\'s fault', () => {
   const dir=staged(isolated);
   const end=(key:string,ordinal=0)=>slotEnd(dir,slot(collection,key,ordinal));
   const keys=smallRoster.map(c=>c.key);
-  expect(end(keys[0])).toEqual({end:'refused before its claim',fault:true,refused:true});
+  expect(end(keys[0])).toEqual({end:'refused before its claim',fault:true,refused:true,load:false});
   record(dir,keys[0],0,{},undefined,isolated);
-  expect(end(keys[0])).toMatchObject({end:'ok',fault:false});
+  expect(end(keys[0])).toMatchObject({end:'ok',fault:false,load:false});
   record(dir,keys[1],0,{more:{started:true,route:'link down'}},{...trial(cellOf(keys[1]),0,900),outcome:'failed'},isolated);
   expect(end(keys[1])).toMatchObject({end:'failed, link down',fault:false});
   record(dir,keys[2],0,{valid:false,load:{...quiet,valid:false}},undefined,isolated);
-  expect(end(keys[2])).toMatchObject({end:'void: load on the Mac',fault:false});
+  expect(end(keys[2])).toMatchObject({end:'void: load on the Mac',fault:false,load:true});
   for (const [i,more,reason,fault] of [[3,{started:false,quiet:false},'no quiet admission',false],
     [4,{started:false},'stopped before the last observation',true],[5,{started:true,window},'evidence or cleanup refused',true]] as const) {
     writeFileSync(sidecar(dir,slot(collection,keys[i],0)),JSON.stringify({valid:false,...more}));
-    expect(end(keys[i])).toMatchObject({end:'void: '+reason,fault});
+    expect(end(keys[i])).toMatchObject({end:'void: '+reason,fault,load:!fault});
   }
 });

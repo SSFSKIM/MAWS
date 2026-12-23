@@ -501,9 +501,12 @@ Elsewhere, `scripts/rw-small.sh <dir> --rounds <n> --minutes <n>` runs the same 
   the report's `setting` says one Mac and simulated network. A two-machine header refuses all of it.
 - **Load.** The one Mac's quiet admission and Rule B window decide each slot, with the app, the host and the 20
   sessions all on it.
+  Before a slot is claimed the runner waits for a load under 5, while that costs no slot.
 - **Exit.** 0 when the rounds are done, or when the time left is under the 17 minutes one slot may take; 1 when a
-  slot was the harness's fault, neither a result nor a loaded Mac (two in a row end the call, as each uses up a slot); 2 when it could not start. Each slot's Playwright
-  output is in `evidence/logs`, private as the rest.
+  slot was the harness's fault, neither a result nor a loaded Mac; 2 when it could not start; 3 when the Mac was too
+  loaded: it did not get quiet in the call's time, or two slots were lost to load. Two faults, or two load voids, with no
+  result between them end the call, as each uses up a slot. Each slot's Playwright output is in `evidence/logs`,
+  private as the rest.
 
 **Quiet admission is per slot.** One admission cannot cover a run of slots under the current rules, even
 with continuous sampling. Admission has to follow a slot's own setup, and every slot needs a fresh
