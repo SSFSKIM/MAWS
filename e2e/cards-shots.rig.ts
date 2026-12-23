@@ -18,7 +18,7 @@ import { cardsScene, FINISHED, GONE, NEEDS, QUIET, WORKING, type CardsScene } fr
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { clearToasts } from './support/maws-tools';
 import { startRemoteScene, type RemoteScene } from './support/remote-scene';
-import { closeSideTab, openSurface, sessionCards, sideColumn, sideTab, unfoldSessionCard } from './support/shell';
+import { openSurface, sessionCards, sideColumn, surfaceRow, unfoldSessionCard } from './support/shell';
 import { openFolds, projectLine, showProjectList, showView, sidebarRow } from './support/sidebar';
 import { seedTranscript } from './support/side-replay';
 
@@ -69,7 +69,7 @@ const SCENES: { name: string; width?: number; draw(page: Page, scene: CardsScene
       await open(page, 'Environment', false);
       await open(page, 'Context', false);
       await expect(cards(page).getByRole('button', { name: /^Allow/ })).toBeVisible();
-      await expect(cards(page).getByRole('button', { name: /^Review/ }).first()).toBeVisible();
+      await expect(cards(page).locator('button', { hasText: /^Review/ }).first()).toBeVisible(); // the pointer's alone: a reader has the line above it
       await expect(cards(page)).toContainText('Approve the release in the store');
     },
   },
@@ -95,8 +95,6 @@ const SCENES: { name: string; width?: number; draw(page: Page, scene: CardsScene
     name: 'line',
     draw: async (page) => {
       await show(page, WORKING);
-      for (const tab of await sideTab(page, /./).all()) await closeSideTab(page, (await tab.getAttribute('aria-label')) ?? (await tab.innerText()));
-      await expect(sessionCards(page)).toBeVisible();
       await cards(page).getByRole('button', { name: /^#214 / }).click();
       await expect(page.getByRole('region', { name: /^Pull request / }).getByRole('heading', { name: 'Keep rows with an empty date' })).toBeVisible();
       await expect(page.locator('[data-cards-line]')).toBeVisible();
@@ -110,19 +108,26 @@ const SCENES: { name: string; width?: number; draw(page: Page, scene: CardsScene
       await expect(card(page, 'Agents')).toBeVisible();
     },
   },
-  { name: 'narrow', width: 900, draw: async (page) => {
-    await closeEverything(page);
-    await page.locator('[data-cards-icon]').getByRole('button').click();
-    await expect(cards(page)).toBeVisible();
-  } },
-  { name: 'narrow-tab', width: 900, draw: async (page) => {
-    await page.keyboard.press('Escape');
-    await openSurface(page, 'Files');
-  } },
+  {
+    name: 'narrow',
+    width: 900,
+    draw: async (page) => {
+      await hideTabs(page);
+      await openCards(page);
+    },
+  },
+  {
+    name: 'narrow-tab',
+    width: 900,
+    draw: async (page) => {
+      await page.keyboard.press('Escape');
+      await openSurface(page, 'Files');
+    },
+  },
   {
     name: 'states-nothing-and-could-not-read',
     draw: async (page, scene) => {
-      await closeEverything(page);
+      await hideTabs(page);
       scene.offline(true);
       await show(page, QUIET);
       await expect(card(page, 'Pull requests')).toContainText(/could not|couldn’t|offline/i);
@@ -145,10 +150,19 @@ const SCENES: { name: string; width?: number; draw(page: Page, scene: CardsScene
   },
 ];
 
-async function closeEverything(page: Page) {
+async function hideTabs(page: Page) {
   await page.keyboard.press('Escape');
-  if (!await sideColumn(page).count()) return;
-  for (const tab of await sideTab(page, /./).all()) await closeSideTab(page, (await tab.getAttribute('aria-label')) ?? (await tab.innerText()));
+  if (await sideColumn(page).count()) await sideColumn(page).getByRole('button', { name: 'Hide side column', exact: true }).first().click();
+  await expect(sideColumn(page)).toHaveCount(0);
+}
+async function openCards(page: Page) {
+  const icon = page.locator('[data-cards-icon]').getByRole('button');
+  if (await icon.count()) await icon.click();
+  else {
+    await surfaceRow(page).getByRole('button', { name: 'More surfaces', exact: true }).click();
+    await page.getByRole('menuitem', { name: /^Session cards/ }).click();
+  }
+  await expect(cards(page)).toBeVisible();
 }
 
 async function resize(maws: MawsLaunch, width: number, height: number) {
