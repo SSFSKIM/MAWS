@@ -1209,7 +1209,7 @@ describe('the rows a list mounts as it opens', () => {
     first.unmount();
     const sizes = leave.mock.calls[0]![1];
     expect(seen.every((index) => sizes.get(`row-${index}`) === ROW)).toBe(true);
-    const guess = vi.fn((_row: Row) => 40);
+    const guess = vi.fn<(row: Row) => number>(() => 40);
     open(rows, { sizes, estimate: guess });
     expect(guess.mock.calls.map(([row]) => at(row.id)).filter((index) => seen.includes(index))).toEqual([]);
   });

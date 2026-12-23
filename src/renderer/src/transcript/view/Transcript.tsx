@@ -258,21 +258,20 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
   // from its closed height.
   // Ticket 1046: it starts from what an earlier mount measured, so a transcript shown again is placed at its own heights
   // and not at guesses that its rows then correct one by one.
-  const [startSizes] = useState(() => new Map(sizes));
-  const measured = useRef(startSizes);
+  const [measured] = useState(() => new Map(sizes));
   const growthPending = useRef(false); // an observed growth whose follow runs once the observer's delivery is done
   const followGrowth = useRef<() => void>(() => undefined);
   // New functions invalidate the virtualiser's measurements, so they change only with the rows.
   const getItemKey = useCallback((index: number) => rows[index].id, [rows]);
-  const estimateSize = useCallback((index: number) => measured.current.get(rows[index].id) ?? estimate(rows[index]), [rows, estimate]);
+  const estimateSize = useCallback((index: number) => measured.get(rows[index].id) ?? estimate(rows[index]), [rows, estimate, measured]);
   const measure = useCallback((element: Element, entry: ResizeObserverEntry | undefined, instance: Parameters<typeof measureElement>[2]) => {
     // Notice a return or browser clamp to the DOM end before measurement moves it or anchoring replaces the offset.
     const scroller = scrollRef.current;
     if (scroller && domEndGap(scroller) <= DOM_END_SLACK) readScroll(instance.getTotalSize());
     const size = measureElement(element, entry, instance);
     const id = element.getAttribute('data-row-id');
-    const before = id === null ? undefined : measured.current.get(id);
-    if (id !== null) measured.current.set(id, size);
+    const before = id === null ? undefined : measured.get(id);
+    if (id !== null) measured.set(id, size);
     // A row the observer saw grow while the reader follows is followed once this observer delivery has been measured
     // whole (a microtask: before the frame paints, and after every row of the delivery is in the virtualiser's total),
     // not after the sizer's height commits on a re-render a frame or two later, while a streamed answer overflowing it
@@ -285,7 +284,7 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       });
     }
     return size;
-  }, [readScroll]);
+  }, [readScroll, measured]);
 
   // React Compiler skips this component (the hook returns functions it cannot memoise); the list memoises by hand.
   // eslint-disable-next-line react-hooks/incompatible-library -- see above
@@ -533,9 +532,9 @@ export function TranscriptList({ rows, renderRow, onFollowChange, handle, classN
       const offset = element.scrollTop;
       const item = virtualizer.getVirtualItemForOffset(offset);
       const row = item === undefined ? undefined : rowsRef.current[item.index];
-      onLeave({ following: followingRef.current, offset, signature: scrollSignature(rowsRef.current), anchor: row?.id ?? null }, measured.current);
+      onLeave({ following: followingRef.current, offset, signature: scrollSignature(rowsRef.current), anchor: row?.id ?? null }, measured);
     };
-  }, [onLeave, virtualizer]);
+  }, [onLeave, virtualizer, measured]);
 
   // E11 (W-C): the viewport changing height with no scroll and no row change (the composer below growing with an
   // attention notice) moves the end out of view; a following reader is kept at the end. Only a change of height acts:
