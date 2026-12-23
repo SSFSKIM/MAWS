@@ -215,6 +215,8 @@ export const ACTIONS = {
   'page.taskBoard':          { title: 'Open Tasks as a tab',         chord: null,        sink: 'renderer', menu: null, scope: 'app' },
   'page.projects':           { title: 'Open Projects as a tab',      chord: null,        sink: 'renderer', menu: null, scope: 'app' },
   'page.pulls':              { title: 'Open Pull requests as a tab', chord: null,        sink: 'renderer', menu: null, scope: 'app' },
+  'page.library':            { title: 'Open Artifacts as a tab',     chord: null,        sink: 'renderer', menu: null, scope: 'app' },
+  'page.customize':          { title: 'Open Customize as a tab',     chord: null,        sink: 'renderer', menu: null, scope: 'app' },
 } as const satisfies Record<string, ActionSpec>;
 
 export type ActionId = keyof typeof ACTIONS;

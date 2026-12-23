@@ -104,7 +104,8 @@ function Tools({ view, show }: { view: PageView; show: CustomizeShow }) {
 function MineTools({ show, addCustom }: { show: CustomizeShow; addCustom: ReactNode }) {
   const { openDialog } = usePlace();
   const text = useCustomizePage((s) => s.search);
-  const search = (label: string) => ({ label, value: text, onChange: (next: string) => useCustomizePage.setState({ search: next }) });
+  const here = useCustomizePage.useHere();
+  const search = (label: string) => ({ label, value: text, onChange: (next: string) => here.setState({ search: next }) });
   switch (show) {
     case 'all':
       return (

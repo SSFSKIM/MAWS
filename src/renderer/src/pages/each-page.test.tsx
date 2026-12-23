@@ -4,12 +4,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ARTIFACT_KINDS } from '@shared/artifacts/entity';
 import type { ProjectId } from '@shared/graph/ids';
 import { commands as pullCommands } from '@shared/ipc/names/pulls';
 import type { PreloadBridge } from '@shared/ipc/schema';
+import type { LibraryRow } from '@shared/ipc/schema/library';
 import { project, record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at } from '../../../../test/support/machine';
+import { createWidgetBackend } from '../../../../test/support/widget-backend';
+import { registerSlot } from '../app/slots';
+import { useCustomizeProject } from '../customize/open';
+import { Library } from '../library/Library';
+import { resetLibrary } from '../library/store';
+import { resetLibraryView, useLibraryView } from '../library/view';
 import { registerPanelTool } from '../panel/host';
 import { ToolBody } from '../panel/ToolBody';
 import * as pullData from '../pulls/fixtures';
@@ -19,7 +27,7 @@ import { pullTool } from '../pulls/PullTool';
 import { resetPulls } from '../pulls/store';
 import { useLayout } from '../stores/layout';
 import { useSessions } from '../stores/sessions';
-import { placeOfTab, toolRefs } from '../stores/spaces';
+import { heldTabs, placeOfTab, toolRefs } from '../stores/spaces';
 import { A, resetPanelStores } from '../test-support/panel';
 import { openPageTab, pageToolId } from './open';
 import { pageTools } from './PageTab';
@@ -92,5 +100,58 @@ describe('Pull requests', () => {
     cleanup();
     drawn(<PullsPage />);
     expect(screen.getByRole('radio', { name: 'Open' }).getAttribute('aria-checked')).toBe('true');
+  });
+});
+
+describe('Artifacts', () => {
+  const PLAN = '00000000-0000-4000-8000-000000000001';
+  const row: LibraryRow = { id: PLAN, kind: 'document', title: 'Launch plan', createdBy: { kind: 'human' }, createdAt: 1, updatedAt: 1, lastViewedAt: null, pinned: false, agentEditsAsSuggestions: false, revision: 1, lastEditor: { kind: 'human' }, lastEditedAt: 1, sessions: [] };
+  // happy-dom has no layout, and the list draws the rows its scroller has room for
+  const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
+  beforeEach(() => {
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get(this: HTMLElement) { return this.hasAttribute('data-library-scroller') ? 4000 : 0; } });
+    resetLibrary();
+    resetLibraryView();
+    registerSlot('artifactsLibrary', Library);
+    answering({ 'library.list': { rows: [row], counts: { ...Object.fromEntries(ARTIFACT_KINDS.map((kind) => [kind, 0])), document: 1 } }, 'library.spaces': { spaces: [] }, 'library.get': { row } });
+  });
+  afterEach(() => {
+    cleanup();
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', offsetHeight);
+  });
+
+  it('opens one beside the conversation, and is left apart from the page', async () => {
+    const user = userEvent.setup();
+    tab('library');
+    await user.click(await screen.findByRole('article', { name: 'Launch plan' }));
+    const [opened] = heldTabs(layout()).filter(({ tab }) => tab.kind === 'artifact');
+    expect(opened).toMatchObject({ space: A, place: 'side', tab: { artifactId: PLAN } });
+    await user.click(screen.getByRole('radio', { name: 'Pinned' }));
+    expect(stored('library')).toEqual({ at: { kind: 'library' }, state: { view: { view: 'pinned', kind: null, spaceId: null, machine: null } } });
+    expect(useLibraryView.getState().view, 'the page’s').toBe('all');
+  });
+});
+
+describe('Customize', () => {
+  it('goes between its lists in the tab, about the project picked there', async () => {
+    const backend = createWidgetBackend({ root: process.cwd(), statuses: [] });
+    for (const [command, answer] of Object.entries({
+      'customization.inventory': { skills: [], servers: [], warnings: [], serversRead: true },
+      'plugins.env': { binary: null, binaryError: 'Unavailable', configHome: '/config', globalConfig: '/config/.claude.json' },
+      'plugins.list': { plugins: [] },
+      'marketplaces.list': { marketplaces: [] },
+      'mods.list': [],
+      'catalog.home': { featured: null, shelves: [], categories: [], total: 0 },
+      'catalog.query': { items: [], nextCursor: null, total: 0, restarted: false },
+      'catalog.sources': [],
+    })) backend.script(command as never, () => answer as never);
+    window.maws = backend.bridge();
+    const user = userEvent.setup();
+    tab('customize');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'User configuration');
+    await user.click(screen.getByRole('radio', { name: 'Skills' }));
+    await user.click(screen.getByRole('radio', { name: 'Discover' }));
+    expect(stored('customize')).toEqual({ at: { kind: 'customize', view: 'discover', show: 'skills' }, state: { place: { projectId: null } } });
+    expect([layout().destination, useCustomizeProject.getState()], 'the page’s').toEqual([null, { projectId: undefined }]);
   });
 });

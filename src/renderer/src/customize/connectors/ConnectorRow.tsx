@@ -22,7 +22,7 @@ import { OperationLine, useManage } from '../../widgets/plugins/manage';
 import { TextButton } from '../../widgets/parts';
 import { ItemImage } from '../image/ItemImage';
 import { KindWord, NoLastControl, NoMenu } from '../KindWord';
-import { openMine } from '../open';
+import { useOpenMine } from '../open';
 import { CONNECTORS as C } from './copy';
 import type { AskIn } from './manage';
 import { pluginRowViewOf, type PluginRowState } from './plugin-row';
@@ -53,7 +53,7 @@ export interface ConnectorRowProps {
 
 // What the row draws and sends for its kind: the name drawn and its marks, the words after the name, the second line, the
 // server a sign-in is kept for, where a file sign-in runs, and the removal.
-function partsOf(row: ConnectorRowModel, cwd: string | null, pluginName: string) {
+function partsOf(row: ConnectorRowModel, cwd: string | null, pluginName: string, openMine: ReturnType<typeof useOpenMine>) {
   switch (row.kind) {
     case 'configured': {
       const own = row.scope === 'app';
@@ -80,7 +80,8 @@ function partsOf(row: ConnectorRowModel, cwd: string | null, pluginName: string)
 
 export function ConnectorRow({ row, askIn, shadow, cwd, place, session, live, liveRead, posture, fingerprint, revision, iconUrl, kindWord = false, plugin }: ConnectorRowProps) {
   const { ops } = useManage();
-  const { shown, marks, after, second, own, target, kept, remove, runIn } = partsOf(row, cwd, plugin?.name ?? '');
+  const openMine = useOpenMine();
+  const { shown, marks, after, second, own, target, kept, remove, runIn } = partsOf(row, cwd, plugin?.name ?? '', openMine);
   // P5 O7 M5c: the result of the machine its Sign in runs on (a session's address names it; none, this Mac)
   const machine = signInMachineOf(row.kind === 'plugin' ? (plugin?.state.signIn ?? null) : session);
   const named = useSignIns((s) => (kept === null ? null : (s.byServer.get(signInKeyOf({ ...kept, machine })) ?? null)));

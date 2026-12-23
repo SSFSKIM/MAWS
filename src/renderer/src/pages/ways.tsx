@@ -53,12 +53,11 @@ export function PageAsTab({ destination }: { destination: Destination }) {
   return <NamedGlyph label={PAGES.asTab} onClick={() => openPageTab(destination.kind, { at: destination, like: 'page' })}><PanelIcon className="size-4" /></NamedGlyph>;
 }
 
-type AsTab = (typeof PAGE_KINDS)[number];
-const actionOf = (kind: AsTab): ActionId => `page.${kind}`;
+const actionOf = (kind: PageKind): ActionId => `page.${kind}`;
 
 /** Keeps the palette's rows there while they can run. */
 export function connectPageActions(): () => void {
-  const on = new Map<AsTab, () => void>();
+  const on = new Map<PageKind, () => void>();
   const update = () => {
     const front = useLayout.getState().shown !== null;
     for (const kind of PAGE_KINDS) {

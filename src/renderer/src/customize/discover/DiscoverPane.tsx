@@ -18,7 +18,7 @@ import { cardTabOf, KindLines, QueryGrid, ShelfHeading } from './DiscoverGrid';
 import { DiscoverHome, SortControl } from './DiscoverHome';
 import { FilterRow } from './DiscoverToolbar';
 import { useCatalogItem } from './read';
-import { filtering, NO_CHOICES, queryOf, setChoices, useDiscoverStore } from './store';
+import { filtering, NO_CHOICES, queryOf, useDiscoverStore, useSetChoices } from './store';
 import { OperationLine, useManage } from '../../widgets/plugins/manage';
 import { factsOf } from '../../widgets/plugins/operation';
 import { CATALOG_KEY } from './add';
@@ -61,6 +61,7 @@ function LeftResult({ opKey, cwd }: { opKey: string; cwd: string | null }) {
 // count the page raises) returns it to the list, with the list's scroll and the card's focus as Back returns them.
 export function DiscoverPane({ tab, cwd, onOpenInstalled, onDetail, toList = 0 }: { tab: Tab; cwd: string | null; onOpenInstalled(item: CatalogItem): void; onDetail?(open: boolean): void; toList?: number }) {
   const choices = useDiscoverStore((s) => s[tab]);
+  const setChoices = useSetChoices();
   const [opened, setDetail] = useState<{ item: CatalogItem; as: CatalogKindTab } | null>(null);
   const detail = opened?.item ?? null;
   const [listed, setListed] = useState(toList);
