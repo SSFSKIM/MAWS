@@ -52,6 +52,7 @@
 //   answered all the same (`answerable`); and after it is back, a record whose answer is still under way. What the feed
 //   holds is never changed by it. While it adds nothing, everything is said as before; while it adds something the whole
 //   of the machine is said (`remote.attention`), a change of one session included.
+import { taskOfItem } from '@shared/attention/board-item';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { isSheetSession } from '@shared/sheet/model';
 import type { AttentionItem } from '@shared/graph/attention';
@@ -155,7 +156,8 @@ export interface RemoteAttentionDeps {
 
 /**
  * The question sheet's C6.2, Z9's table for one item of a body in the listed shape, sent in the wire group `group`: the
- * row it is said under, or null where none places it yet (held back). Only a sheet item moves: a terminal session listed
+ * row it is said under, or null where none places it yet (held back). Only a sheet item and a blocking task's mark move
+ * (H8: the mark by the session its task asks from, as the copy's is placed offline, ../store/waits.ts): a terminal session listed
  * at its engine session takes it (the machine names a terminal session's item by its index's app session, which no
  * listing carries); else the wire group's app session, where a MAWS-run session is listed there or this app holds it.
  * Every other item stays in its wire group. C8 (N21): a moved conversation's item names the session that keeps its
@@ -165,7 +167,11 @@ export interface RemoteAttentionDeps {
  */
 export function rowOfItem(item: AttentionItem, group: string, placed: { laneOf(session: string): 'A' | 'B' | null; holds(app: string): boolean }): string | null {
   const question = questionOfItem(item.id);
-  if (question === null) return group;
+  if (question === null) {
+    if (taskOfItem(item.id) === null) return group;
+    if (typeof item.sessionId === 'string' && placed.laneOf(item.sessionId) === 'A') return item.sessionId;
+    return placed.laneOf(group) === 'B' || placed.holds(group) ? group : null;
+  }
   const keeper = typeof item.sessionId === 'string' && isSheetSession(item.sessionId) ? item.sessionId : question.session;
   if (keeper !== question.session) {
     if (placed.laneOf(keeper) === 'A') return keeper;
