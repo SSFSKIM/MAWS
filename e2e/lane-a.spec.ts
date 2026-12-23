@@ -1097,7 +1097,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(heading, 'nothing counts it as waiting').toHaveAccessibleName('Needs attention, 0');
     await expect.poll(() => badge(maws)).toBe('');
     await expect(receipt, 'still held').toHaveCount(1);
-    await expect(main(page).getByRole('button', { name: 'Needs your input. Scroll to the request' }), 'nor the jump button').toHaveCount(0);
     await expect(end(page), 'the receipt goes after SETTLED_MS, and the end row with it').toHaveCount(0, { timeout: 8_000 });
     await expect(main(page).locator(END_ROW)).toHaveCount(0);
     const stood = await page.evaluate(() => {
@@ -3781,7 +3780,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const cards = await showSessionCards(page);
     const line = cards.getByRole('region', { name: 'Waiting for you', exact: true }).locator(`[data-waiting-card-line="${await addressed(page, 'board:t1')}"]`);
     await expect(line).toContainText(`${TASK_MARK}Log in to the cloud console`);
-    await expect(main(page).getByRole('button', { name: 'Needs your input. Scroll to the request' }), 'a task raises no jump pill').toHaveCount(0);
     const tabs = await mainTabs(page);
     await line.click();
     await expect(taskCard(page, 't1'), 'the board at t1').toBeVisible({ timeout: 15_000 });

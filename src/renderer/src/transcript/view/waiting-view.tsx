@@ -1,17 +1,14 @@
 // UX wave U1b (docs/doperpowers/plans/2026-11-15-ux-wave-U1b-requests-in-transcript.md, Interfaces §C and §D; decisions
 // 1, 5, 6, 13, 19 and 20): what one mounted transcript knows of its session's waiting requests, and its one operation
 // on them. The list with each request's place (`placed`: in its call's waiting row, or at the transcript's end), which
-// request's card is open at the end (`open`), the element each request is drawn in (`track`), and `show`, the one way to
-// a waiting request: every "Also waiting" line, and every caller from outside through `waitingViewsOf`, goes through it.
+// request's card is open at the end (`open`), and `show`, the one way to a waiting request: every "Also waiting" line, and
+// every caller from outside through `waitingViewsOf`, goes through it.
 // `Transcript` builds it (`useTranscriptWaiting`) and provides it to its rows, so the host's drawing reads it from inside
 // a row (the end region, `request-card/EndRegion.tsx`). The end row is one row with no turn, appended after every other
 // row while a request is placed at the end or a settling receipt is held there (§G), so the virtual list measures,
 // follows and anchors it as any row. A transcript whose store key names no session lists nothing.
-// M5: which requests are out of view, for the jump button (§D): a tracked element in view is one an `IntersectionObserver`
-// rooted at the list's scroll element says intersects it; a request whose element no transcript row has mounted is out of
-// view; one whose element was just tracked counts as in view until the observer's first word on it, so a request arriving
-// in view raises no pill for a frame. And a request asked for from outside before its transcript was mounted
-// (`showWaiting`, §E) is shown by the first transcript of its key to mount, once its rows carry the session's waiting forms.
+// M5: a request asked for from outside before its transcript was mounted (`showWaiting`, §E) is shown by the first
+// transcript of its key to mount, once its rows carry the session's waiting forms.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { AttentionItem } from '@shared/graph/attention';
 import type { AgentId, AppSessionId, AttentionId, ToolUseId } from '@shared/graph/ids';
@@ -29,11 +26,10 @@ const transcriptStore = readable(useTranscriptStore); // perf-under-load M7: rea
 export interface WaitingView {
   placed: readonly Placed[]; // this transcript's list with places (§A)
   open: AttentionId | null; // the request whose card is open at the end; null: none is placed there
-  track(id: AttentionId, element: HTMLElement | null): void; // the element a request is drawn in; null when it unmounts
   show(id: AttentionId): 'shown' | 'gone'; // show this waiting request
 }
 
-const NOTHING: WaitingView = { placed: [], open: null, track: () => {}, show: () => 'gone' };
+const NOTHING: WaitingView = { placed: [], open: null, show: () => 'gone' };
 const WaitingContext = createContext<WaitingView>(NOTHING);
 const NO_SETTLING: readonly Settling[] = [];
 const EndSettlingContext = createContext<readonly Settling[]>(NO_SETTLING);
@@ -76,7 +72,6 @@ const LAND_FRAMES = 10; // how many frames `show` waits for the row it scrolled 
 interface ListHandle {
   scrollToIndex(index: number, align: 'start' | 'center' | 'end'): void;
   scrollToEnd(): void;
-  readonly scrollElement: HTMLElement | null;
 }
 
 type Shower = Pick<WaitingView, 'show'>;
@@ -94,18 +89,6 @@ export function whenWaitingViewMounts(key: string, then: (view: Shower) => void)
 }
 
 const sameCalls = (a: ReadonlySet<ToolUseId>, b: ReadonlySet<ToolUseId>) => a.size === b.size && [...a].every((call) => b.has(call));
-const NO_IDS: ReadonlySet<AttentionId> = new Set();
-// `ids` added to `set` (`on`) or taken from it; the same set when nothing changes
-function withIds(set: ReadonlySet<AttentionId>, ids: readonly AttentionId[], on: boolean): ReadonlySet<AttentionId> {
-  if (ids.every((id) => set.has(id) === on)) return set;
-  const next = new Set(set);
-  for (const id of ids) {
-    if (on) next.add(id);
-    else next.delete(id);
-  }
-  return next;
-}
-
 /**
  * The waiting view of one mounted transcript, and its rows with the end row appended when one is due. `rows` are the
  * rows the transcript draws (after its tail, its view's projection and its first-row cut); `agent` is null for a session's
@@ -115,7 +98,6 @@ export function useTranscriptWaiting({ storeKey, agent, rows, list, idPrefix }: 
   view: WaitingView;
   settling: readonly Settling[];
   rows: Row[];
-  outOfView: AttentionId | null; // the oldest request of `placed` out of view (§D, the jump button); null: none is
 } {
   const session = sessionOf(storeKey);
   const requests = useWhileShown(attentionStore, (s) => (session === null ? NO_ITEMS : selectWaitingRequests(s, session)));
@@ -152,63 +134,6 @@ export function useTranscriptWaiting({ storeKey, agent, rows, list, idPrefix }: 
   useLayoutEffect(() => {
     latest.current = { placed, open, rows: withEnd };
   });
-  // §D, *in view*: the element each request is drawn in, what the observer last said of each element, and, as state, the
-  // requests drawn in a mounted element and those of them the observer says are out of the scroller.
-  const elements = useRef(new Map<AttentionId, HTMLElement>());
-  const seen = useRef(new WeakMap<HTMLElement, boolean>());
-  const observer = useRef<IntersectionObserver | null>(null);
-  const [tracked, setTracked] = useState<ReadonlySet<AttentionId>>(NO_IDS);
-  const [hidden, setHidden] = useState<ReadonlySet<AttentionId>>(NO_IDS);
-  const release = useCallback((element: HTMLElement | undefined) => {
-    if (element !== undefined && ![...elements.current.values()].includes(element)) observer.current?.unobserve(element);
-  }, []);
-  const track = useCallback(
-    (id: AttentionId, element: HTMLElement | null) => {
-      const before = elements.current.get(id);
-      if (element !== null) {
-        elements.current.set(id, element);
-        if (before !== element) {
-          release(before);
-          observer.current?.observe(element);
-        }
-        const known = seen.current.get(element);
-        setTracked((now) => withIds(now, [id], true));
-        setHidden((now) => withIds(now, [id], known === false));
-        return;
-      }
-      elements.current.delete(id);
-      // let go a microtask later, so a region that tracks again in the same commit (the end's, as its list changes)
-      // never reads as out of view in between
-      queueMicrotask(() => {
-        if (elements.current.get(id) !== before) release(before); // tracked again elsewhere meanwhile: the old one goes
-        if (elements.current.has(id)) return;
-        setTracked((now) => withIds(now, [id], false));
-        setHidden((now) => withIds(now, [id], false));
-      });
-    },
-    [release],
-  );
-  useLayoutEffect(() => {
-    if (session === null) return; // a transcript that lists nothing watches nothing
-    const idsOf = (element: Element) => [...elements.current].filter(([, held]) => held === element).map(([id]) => id);
-    const watch = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          seen.current.set(entry.target as HTMLElement, entry.isIntersecting);
-          const ids = idsOf(entry.target);
-          if (ids.length > 0) setHidden((now) => withIds(now, ids, !entry.isIntersecting));
-        }
-      },
-      { root: list.current?.scrollElement ?? null },
-    );
-    observer.current = watch;
-    for (const element of new Set(elements.current.values())) watch.observe(element);
-    return () => {
-      watch.disconnect();
-      observer.current = null;
-    };
-  }, [list, session]);
-
   // decision 19, in this order and synchronously up to the scroll: the request as placed now, else 'gone' and nothing
   // else; at the end, it is the open one; the scroll; once its row is mounted, the keyboard on that row, when it still
   // waits (and at the end is still the open one).
@@ -269,8 +194,6 @@ export function useTranscriptWaiting({ storeKey, agent, rows, list, idPrefix }: 
     };
   }, [storeKey, read, show]);
 
-  const view = useMemo<WaitingView>(() => ({ placed, open, track, show }), [placed, open, track, show]);
-  // decision 8a (5): a request closed as answered elsewhere is drawn nowhere and is not gone to
-  const outOfView = placed.find((p) => deliveries.get(p.item.id)?.phase !== 'closed' && (!tracked.has(p.item.id) || hidden.has(p.item.id)))?.item.id ?? null;
-  return { view, settling, rows: withEnd, outOfView };
+  const view = useMemo<WaitingView>(() => ({ placed, open, show }), [placed, open, show]);
+  return { view, settling, rows: withEnd };
 }
