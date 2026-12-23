@@ -1,12 +1,13 @@
 // A JavaScript dialog on a tab under a cua lease (the in-app browser spec of 2026-10-08, "Dialogs (after spike S1)";
 // P1 A-53, amending A-42): the `-run-dialog` wrap (agent/dialogs.ts) hands the dialog here, which shows nothing and
-// answers nothing at first: it holds Electron's callback and lets CDP decide. S1 measured on Electron 44.4.5 that the
-// lease receives `Page.javascriptDialogOpening` while the callback is held, that the vendor's
-// `Page.handleJavaScriptDialog` answers the page and `Page.javascriptDialogClosed` follows, and that the held callback
-// called once afterwards is an inert no-op. A dialog nobody answers within DIALOG_DEFAULT_MS gets A-42's defaults (alert
-// dismissed, confirm false) through the held callback, never through CDP (S1: an unanswered dialog stays open for good,
-// and collecting the callback answers nothing); Chromium then emits the `Closed` event itself, so a cell that ignores
-// dialogs cannot hang the tab. Each dialog's type, a capped excerpt and its answer are told to the windows.
+// answers nothing at first: it holds Electron's callback and lets CDP decide. S1 measured on Electron 44.4.5 (and
+// again on 44.13.3, 2026-12-22) that the lease receives `Page.javascriptDialogOpening` while the callback is held,
+// that the vendor's `Page.handleJavaScriptDialog` answers the page and `Page.javascriptDialogClosed` follows, and that
+// the held callback called once afterwards is an inert no-op. A dialog nobody answers within DIALOG_DEFAULT_MS gets
+// A-42's defaults (alert dismissed, confirm false) through the held callback, never through CDP (S1: an unanswered
+// dialog stays open for good, and collecting the callback answers nothing); Chromium then emits the `Closed` event
+// itself, so a cell that ignores dialogs cannot hang the tab. Each dialog's type, a capped excerpt and its answer are
+// told to the windows.
 import type { BrowserActivity } from '@shared/browser/activity';
 import { BROWSER_DIALOG_EXCERPT_MAX_CHARS } from '@shared/browser/dialog';
 import type { RunDialogCallback, RunDialogInfo } from '../agent/dialogs';
