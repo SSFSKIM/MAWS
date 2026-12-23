@@ -36,7 +36,7 @@ export function smallWitness(dir:string,s:ReturnType<typeof slot>) {
   return {
     slot:{
       started(){ facts.started=true; },
-      witnessed(trials:{outcome:string}[],route:string|null){
+      witnessed(trials:{outcome:string;[more:string]:unknown}[],route:string|null){
         save(dir,s,trials);
         failed=trials.some(t=>t.outcome!=='ok');
         if (route) facts.route=route;

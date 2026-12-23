@@ -82,10 +82,10 @@ function runSlot(dir:string,collection:string,{key,ordinal}:Work) {
   const {end,...rest}=slotEnd(dir,s);
   const read=(file:string)=>JSON.parse(readFileSync(file,'utf8'));
   const seconds=(ms:number)=>(ms/1000).toFixed(1);
-  const phases=rest.refused ? {} : Object.entries<number>(read(sidecar(dir,s)).phases ?? {});
+  const phases=rest.refused ? [] : Object.entries((read(sidecar(dir,s)) as {phases?:Record<string,number>}).phases ?? {});
   const ping=opened(dir,s) ? ', ping '+read(pathOf(dir,s))[0].probe.rtt.join(' ')+' ms' : '';
   return {...rest,line:`${key}#${ordinal} ${end}: ${seconds(performance.now()-start)} s (${
-    [...phases].map(([name,ms])=>name.replace('Ms','')+' '+seconds(ms)).join(', ')})${ping}`};
+    phases.map(([name,ms])=>name.replace('Ms','')+' '+seconds(ms)).join(', ')})${ping}`};
 }
 
 function main() {

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { admission, assemble, attest, readRig, save, schedule, sidecar, slot } from './collection';
+import type { Hardware } from './paired';
 import { evaluate } from './run';
 import { attempts, roster, roundTripMs, smallAttempts, smallRoster, smallVersion, version, type Cell } from './scenarios';
 import { Observation } from './observation';
@@ -323,7 +324,7 @@ test('a one-Mac run names itself and its simulated round trip, complete or not, 
   expect(()=>smallReport(two,header)).toThrow(/simulated/);
 });
 
-const seen={...mac,out};
+const seen:Hardware={...mac,platform:'macos',out};
 const own={harness:pin,product:pin,sminos:pin};
 function fresh() {
   const dir=join(mkdtempSync(join(tmpdir(),'rw-small-')),'evidence');
