@@ -111,6 +111,7 @@ test.describe('sessions available on demand (P2-A)', () => {
     await open(page, appId);
     const info = await sessionInfo(page);
     // the model is its transcript's, with when it was written; one line names what the transcript does not tell
+    await unfoldInfoGroup(info, 'Model');
     await expect(valueOf(info, 'Main').locator('[tabindex="0"]')).toHaveAccessibleDescription(/ · Last observed /);
     const unknown = info.locator('[data-info-unknown="neverRun"]');
     await expect(unknown).toContainText('effort');
