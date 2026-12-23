@@ -59,6 +59,8 @@ export const TABLE: readonly Row[] = [
   ['warning', 'role-warning-600', 'role-warning-300'],
   ['danger', 'role-danger-600', 'role-danger-250'],
   ['info', 'role-pro-600', 'role-pro-300'],
+  ['thinking-warm', 'role-warning-600', 'role-warning-300'],
+  ['compaction', 'role-pro-600', 'role-pro-300'],
   ['diff-add-bg', 'text-git-added/14|role-success-450/14', 'text-git-added/15|role-success-450/16'],
   ['diff-del-bg', 'text-git-removed/12|role-danger-450/12', 'text-git-removed/16|role-danger-450/16'],
   // code, as Desktop colours it: keywords by the accent, strings by success, literals by pro, names by danger,

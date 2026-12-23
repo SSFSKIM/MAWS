@@ -214,6 +214,7 @@
 - **Not included:** tabs in the side column instead of stacking (the rest of O-36): answered by the owner on 2026-11-12 and built by U8 with U6.
 
 ## l2-transcript-10 · The jump button says when a request waits
+- **Taken out (the owner, 2026-12-23: "This thing on the bottom is not needed").** The pill below is gone, and the round button keeps its ordinary rule in every case: none for a reader at the end, the arrow or the working dots for one who scrolled away. A request out of view is still found by the waiting-requests card, the sidebar's Needs you, a notification and ⇧⌘J. Where another section here names the jump button among the ways to a request (A7 above, the purpose, l4-approvals-08, O-17), read it without. The rest of this section is the record of what was ruled in.
 - **Today:** a round button appears only when the reader has scrolled away from the transcript's end. It shows an arrow, or three dots while the turn works, and scrolls to the end (`src/renderer/src/transcript/view/Transcript.tsx`). It knows nothing of requests. The owner marked the follow behaviour keep and accepted this addition.
 - **After:** the button has a second state. A request is *out of view* when the place it is drawn (its row's form, or the open card at the end) does not intersect the transcript's viewport.
 
