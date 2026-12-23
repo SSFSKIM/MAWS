@@ -96,6 +96,7 @@ A mod's live drawing runs in a frame with `sandbox="allow-scripts"`, an opaque o
 As built (2026-12-22):
 
 - The mod's code runs in a worker inside that frame, not in the frame's document: a worker has no document to navigate, open windows or make images with, and no WebRTC, and it can be ended in the middle of a loop whichever process Chromium gave the frame. One frame serves all of a mod's drawings in a session, as the engine tells mod authors.
+- Since Electron 44.12.0 the app's request filter is asked about a worker's requests for these addresses, and is not told which window or frame the worker is in. It lets such a request through only for a script of a live code frame; what keeps one mod's worker from another's scripts is the worker's own policy, which names its own address alone, and that no mod is told another's address.
 - Its clock stops while it cannot be seen (a hidden window, off screen, a covered pane) and while the session rests. Seen again, it draws at once, a tick that fell due meanwhile first, so that nothing out of date stands.
 - A person who asked for less motion does not stop it: the drawing is told (`isMotionReduced`) and its timers run on, as the engine's types say. MAWS cannot tell an animation from a countdown, and a countdown that stands still shows something false.
 - Leaving a pane does not end its drawings: the last eight stay as they were, still, for when it is shown again.

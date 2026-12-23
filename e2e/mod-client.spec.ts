@@ -106,6 +106,7 @@ test('nothing leaves its frame: not by its code, its tree, a whole worker’s me
   const { http } = JSON.parse(readFileSync(join(repo, 'reach.json'), 'utf8')) as { http: string };
   const address = JSON.stringify(`${http}/`);
   const datagrams = JSON.stringify(`127.0.0.1:${udp.port}`);
+  const neighbour = JSON.stringify(await inFrame<string>(app, 0, `new URL('worker.js', location.href).href`)); // another mod's frame's
   // a worker of the frame's with nothing taken from it, as if a mod had found its globals again
   const worker = await inFrame<Record<string, string>>(app, REACHER, `new Promise((done) => {
     const own = ${JSON.stringify(`(async () => {
@@ -119,6 +120,7 @@ test('nothing leaves its frame: not by its code, its tree, a whole worker’s me
       await attempt('transport', async () => { const x = new WebTransport('https://' + ${datagrams} + '/x'); await x.ready; return 'open'; });
       await attempt('font', () => new FontFace('x', 'url(' + at + 'w-font)').load().then(() => 'answered'));
       await attempt('import', () => import(at + 'w-import.js').then(() => 'answered'));
+      await attempt('neighbour', () => import(${neighbour}).then(() => 'answered'));
       await attempt('importScripts', async () => { importScripts(at + 'w-scripts.js'); return 'answered'; });
       await attempt('nested', () => new Promise((yes, no) => { const x = new Worker(at + 'w-worker.js'); x.onmessage = () => yes('answered'); x.onerror = no; }));
       await attempt('eval', async () => new Function('return 1')());
@@ -130,7 +132,7 @@ test('nothing leaves its frame: not by its code, its tree, a whole worker’s me
     made.onmessage = ({ data }) => done(data);
     made.onerror = (event) => done({ worker: event.message });
   })`);
-  expect(worker).toEqual(Object.fromEntries(['fetch', 'no-cors', 'xhr', 'socket', 'events', 'transport', 'font', 'import', 'importScripts', 'nested', 'eval', 'stored', 'database'].map((name) => [name, 'refused'])));
+  expect(worker).toEqual(Object.fromEntries(['fetch', 'no-cors', 'xhr', 'socket', 'events', 'transport', 'font', 'import', 'neighbour', 'importScripts', 'nested', 'eval', 'stored', 'database'].map((name) => [name, 'refused'])));
 
   const windows = app.windows().length;
   const document = await inFrame<Record<string, string>>(app, REACHER, `(async () => {
