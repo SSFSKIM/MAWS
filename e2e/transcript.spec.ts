@@ -27,7 +27,6 @@ import { invoke, launchReady, turnsJournal, value } from './support/c7-replay';
 import { idle, scene, show } from './support/maws-tools'; // UX wave U6b-5b
 import { zoomTo } from './support/zoom'; // UX wave U6b-5b
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
-import { rowOf } from './support/request-keys';
 import { sidebarRow } from './support/sidebar';
 import { openSurface, unfoldSessionCard } from './support/shell';
 import { FINISHED_TURN_LINE } from './support/turn-line';
@@ -1150,7 +1149,6 @@ const questionsOf = (page: Page): Promise<HarnessQuestion[]> => page.evaluate(()
 const raise = (page: Page, call: string): Promise<string> => page.evaluate((c) => (window as unknown as HarnessWindow).__maws_harness.raise(c), call);
 const lower = (page: Page, id: string) => page.evaluate((i) => (window as unknown as HarnessWindow).__maws_harness.lower(i), id);
 const scrollToTurn = (page: Page, n: number) => page.evaluate((turn) => (window as unknown as HarnessWindow).__maws_harness.scrollToTurn(turn), n);
-const PILL = 'Needs your input. Scroll to the request';
 // The reader leaves follow mode as a wheel turned upward leaves it (the list releases on that intent).
 const leaveFollow = (page: Page) =>
   page.evaluate(() => document.querySelector<HTMLElement>('[data-transcript-scroller]')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -200 })));
@@ -1181,8 +1179,7 @@ const placeOf = (page: Page, rowId: string) =>
 // of a transcript of several hundred rows, an asynchronous question raised for a call whose row stands just above the viewport (mounted
 // by the list's overscan, so its form mounts there and the row grows) and one for a call far below leave the reader's
 // first visible row where it was, to the pixel. The form scrolled out (the list unmounts its row) and back holds what was
-// picked in it: the draft is held by the request, not by the row. With requests waiting out of view the jump button is
-// the pill, and it goes to the oldest of them.
+// picked in it: the draft is held by the request, not by the row.
 test('an asynchronous question raised above and below a reader mid-transcript moves nothing they see, and its form scrolled away and back keeps its draft', async ({ harness }) => {
   test.setTimeout(90_000);
   const { page } = harness;
@@ -1223,14 +1220,9 @@ test('an asynchronous question raised above and below a reader mid-transcript mo
   expect(Math.abs(after!.offset - before!.offset), `the reader's first row stays to the pixel (scrollTop ${scrolled} → ${await scrollerTop(page)})`).toBeLessThanOrEqual(1);
   expect(await placeOf(page, above.row), 'the grown row is still above the reader').toBe('above');
 
-  // Two requests wait out of view: the jump button is the pill, and it goes to the older, the keyboard on its row.
-  const pill = page.getByRole('button', { name: PILL });
-  await expect(pill).toBeVisible();
-  await expect(pill).toHaveAttribute('data-state', 'input');
-  await expect(pill).toHaveText(/^◐\s*Needs you$/); // the word cut (N109): its words; its name keeps the sentence
-  await pill.click();
-  await expect(form, 'the pill shows the oldest request out of view').toBeInViewport();
-  await expect(rowOf(form), 'and puts the keyboard on its row').toBeFocused();
+  // The reader scrolls back up to the first question.
+  await scrollToTurn(page, above.turn);
+  await expect(form, 'the form stands in its row').toBeInViewport();
 
   // A pick in the form, the form scrolled out until the list unmounts its row, and back: the pick is still there.
   const thursday = form.getByRole('radio', { name: /Thursday/ });
@@ -1246,41 +1238,35 @@ test('an asynchronous question raised above and below a reader mid-transcript mo
   expect(harness.consoleErrors()).toEqual([]);
 });
 
-// Acceptance 6 (the jump button's request state, §D): with the reader at the end, following, an asynchronous question
-// that waits in a row far above (the agent having gone on past it) makes the jump button the pill, though the reader is at the end; the pill scrolls to the question and puts
-// the keyboard on its row; once no request waits the pill is gone, and the reader, away from the end, has the round
-// button back.
-test('an asynchronous question waiting far above a reader at the end: the pill reads Needs you, goes to it, and goes once it no longer waits', async ({ harness }) => {
+// A question that waits in a row far above a reader at the end (the agent having gone on past it) leaves the end as it
+// was: nothing stands over it (the owner took the "Needs you" pill out on 2026-12-23) and the reader still follows.
+// Scrolled to, the question has its form, and the button is the round one; once it no longer waits the row draws its receipt.
+test('an asynchronous question waiting far above a reader at the end puts nothing over the end, and its form stands in its row', async ({ harness }) => {
   test.setTimeout(90_000);
   const { page } = harness;
   await harnessReady(page);
   await blockHumanInput(page);
   await loadAll(page, QUESTIONS);
   expect((await metrics(page)).following, 'the reader at the end').toBe(true);
-  await expect(page.getByRole('button', { name: /^Jump to latest/ }), 'following, nothing out of view: no button').toHaveCount(0);
+  const jump = page.locator('.transcript-jump');
+  await expect(jump, 'following: no button').toHaveCount(0);
   const [, waiting] = (await questionsOf(page)).filter((question) => !question.dismissed);
   const id = await raise(page, waiting.call);
-
-  const pill = page.getByRole('button', { name: PILL });
-  await expect(pill, 'at the end, the pill: the request is out of view').toBeVisible();
-  await expect(pill).toHaveAttribute('data-state', 'input');
-  await expect(pill, 'the word cut (N110): no tooltip; its name says where it goes').not.toHaveAttribute('title');
-  await expect(pill).toHaveText(/^◐\s*Needs you$/);
-  expect((await metrics(page)).following, 'a request waiting above moves no follower').toBe(true);
+  await settle(page, 500);
+  await expect(jump, 'a request waiting above raises no button').toHaveCount(0);
+  expect((await metrics(page)).following, 'and moves no follower').toBe(true);
   expect(await distanceFromEnd(page), 'the reader is still at the end').toBeLessThanOrEqual(80);
 
-  await pill.click();
+  await leaveFollow(page);
+  await scrollToTurn(page, waiting.turn);
   const form = page.locator(`[data-waiting-form="${id}"]`);
-  await expect(form, 'the pill scrolls to the question').toBeInViewport();
+  await expect(form).toBeInViewport();
   await expect(form.getByRole('group', { name: 'Question waiting' })).toBeVisible();
-  await expect(rowOf(form), 'and puts the keyboard on its row').toBeFocused();
-  await expect(pill, 'in view, the request needs no pill').toHaveCount(0);
 
   await lower(page, id);
   await expect(form, 'no longer waiting, the row draws its receipt').toHaveCount(0);
   await expect(page.locator(`[data-row-id="question:${waiting.call}"] .transcript-question`)).toBeVisible();
-  await expect(pill, 'nothing waits: no pill').toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^Jump to latest/ }), 'away from the end, the round button').toBeVisible();
+  await expect(jump, 'away from the end, the round button').toHaveAccessibleName(/^Jump to latest/);
   expect(harness.consoleErrors()).toEqual([]);
 });
 
@@ -1310,7 +1296,7 @@ test('a dismissed question’s receipt shows each header whole beside Dismissed'
   expect(harness.consoleErrors()).toEqual([]);
 });
 
-// W8 (T1): a streaming thinking block's label in the CLI's words (tier and time; the word cut's T37 took the effort out) and colour (the warning colour
+// W8 (T1): a streaming thinking block's label in the CLI's words (tier and time; the word cut's T37 took the effort out) and colour (its warning yellow, --thinking-warm,
 // from 20 s), under Codex's shimmer, static under reduced motion. UX wave U2 (O-27; the owner's answer "The label
 // only"): the label reads nothing else while the thought runs, and its summary is read by opening the line; a thought
 // streaming in a folded run has its line under the run's. With MAWS_W8_SHOTS=1 it also writes the screenshots the wave
@@ -1337,7 +1323,7 @@ test('a streaming thought reads its label under the shimmer, warm from 20 s, and
         const computed = getComputedStyle(element);
         // The warning colour as the label mixes it: wholly the theme's --warning, read in the same colour space.
         const probe = document.createElement('span');
-        probe.style.backgroundColor = 'color-mix(in oklab, var(--warning) 100%, var(--fg))';
+        probe.style.backgroundColor = 'color-mix(in oklab, var(--thinking-warm) 100%, var(--fg))';
         element.parentElement!.append(probe);
         const warning = getComputedStyle(probe).backgroundColor;
         probe.remove();

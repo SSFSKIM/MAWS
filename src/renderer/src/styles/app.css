@@ -42,6 +42,7 @@
   --color-warning: var(--warning);
   --color-danger: var(--danger);
   --color-info: var(--info);
+  --color-compaction: var(--compaction);
   --color-diff-add-bg: var(--diff-add-bg);
   --color-diff-del-bg: var(--diff-del-bg);
   /* P3-B: the author colours (bg-author-3, text-author-3, ...) */

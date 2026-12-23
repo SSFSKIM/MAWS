@@ -112,6 +112,57 @@ describe('where a thought goes, and the run’s id', () => {
   });
 });
 
+// Engine 2.1.28x on, a terminal's thinking (`thinkingDisplay: "updates"`): one message holds the thought with its time and no
+// text, then its summary, written in some 35 ms as a thinking block of its own. Drawn apart, the summary read "Thought".
+describe('a thought written as two blocks, its time and then its summary, is one', () => {
+  const thoughts = (rows: Row[]) => work(rows).flatMap((row) => (row.kind === 'thinking' ? [{ id: row.id, uuid: row.messageUuid, text: row.text, live: row.live, durationMs: row.durationMs, recordedMs: row.recordedMs }] : []));
+
+  it('alone, and after a run of one call: the summary’s row, with the whole time', () => {
+    const b = builder();
+    b.turn('u1');
+    thought(b, 'm1', 0, '', 14_000);
+    thought(b, 'm1', 1, 'Read the parser first.', 35);
+    command(b, 't1', 'm1', 2);
+    thought(b, 'm2', 0, '', 4_000);
+    thought(b, 'm2', 1, 'It passes.', 12);
+    b.text('m2', 2, 'Done.');
+    b.end(['u1']);
+    expect(thoughts(drawn(b.events))).toEqual([
+      { id: rowId.think(api('m1'), 1), uuid: uuid('m1-u1'), text: 'Read the parser first.', live: false, durationMs: 14_035, recordedMs: 14_035 },
+      { id: rowId.think(api('m2'), 1), uuid: uuid('m2-u1'), text: 'It passes.', live: false, durationMs: 4_012, recordedMs: 4_012 },
+    ]);
+  });
+
+  it('while the summary streams the thought counts on from the time it had, in a run too', () => {
+    const b = builder();
+    b.turn('u1');
+    thought(b, 'm1', 0, '', 14_000);
+    streams(b, 'm1', 1, 'Read the');
+    const started = Date.parse(b.events.at(-1)!.at);
+    const [row] = work(drawn(b.events));
+    expect(row).toMatchObject({ kind: 'thinking', id: rowId.think(api('m1'), 1), live: true, at: new Date(started - 14_000).toISOString() });
+    expect(work(drawn(b.events))).toHaveLength(1);
+  });
+
+  it('two thoughts with text of their own stay two, each with its own time; one with no time known has none', () => {
+    const b = builder();
+    b.turn('u1');
+    thought(b, 'm1', 0, 'First.', 2_000);
+    thought(b, 'm1', 1, 'Second.', 7);
+    thought(b, 'm1', 2, '', 3_000);
+    b.text('m1', 3, 'Done.');
+    b.end(['u1']);
+    expect(thoughts(drawn(b.events)).map(({ text, durationMs }) => [text, durationMs])).toEqual([['First.', 2_000], ['Second.', 7], ['', 3_000]]);
+    const old = builder();
+    old.turn('u1');
+    thought(old, 'm1', 0, '');
+    thought(old, 'm1', 1, 'Read it.');
+    old.text('m1', 2, 'Done.');
+    old.end(['u1']);
+    expect(thoughts(drawn(old.events)).map(({ text, durationMs }) => [text, durationMs])).toEqual([['Read it.', null]]);
+  });
+});
+
 // obs23 (the owner's ruling "js + failed join", 2026-11-29, superseding E13's lone `js` call): a computer-use `js` call
 // and a failed call are steps of their run, so the calls between two texts read as one run; a denied or auto-denied
 // call still stands alone, for the person may have to act on it; and a failed call alone in its run keeps its own line.
@@ -211,7 +262,7 @@ describe('runSegments: an opened run’s blocks and thought lines', () => {
     const live = runOf((b) => { command(b, 't1'); command(b, 't2'); thought(b, 'm3', 0, 'Settled.', 2_000); streams(b, 'm3', 1, 'Still going'); }, true);
     expect(live.state).toBe('active');
     expect(segmentsOf(live.cells, true)).toEqual(['calls t1,t2', 'thought 2000 "Settled." live']);
-    expect(runSegments(live.cells, true).at(-1)).toMatchObject({ kind: 'thought', id: 'cell:think:m3:0', live: { block: 'm3:1', at: live.cells.at(-1)!.startedAt } });
+    expect(runSegments(live.cells, true).at(-1)).toMatchObject({ kind: 'thought', id: 'cell:think:m3:0', live: { block: 'm3:1', at: new Date(Date.parse(live.cells.at(-1)!.startedAt) - 2_000).toISOString() } }); // it counts on from the settled two seconds
     expect(segmentsOf(live.cells, false), 'the same cells in a run that is not active').toEqual(['calls t1,t2']);
   });
 });

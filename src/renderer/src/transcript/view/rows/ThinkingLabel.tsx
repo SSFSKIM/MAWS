@@ -1,7 +1,7 @@
 // The live thinking label (W8, T1; the owner: "copy claude cli's style … with yellow color change when the thinking
 // gets longer", and Codex's light sweep over "Thinking"). While a thinking block streams its label reads the CLI's tier
 // and the time it has run (copy.ts, `liveThinkingLabel`; the word cut, T37: no effort), ticking once a second, and turns toward
-// the warning colour between 10 and 20 s as the CLI's does (`thinkingWarmth`); Codex's shimmer sweeps the text while it
+// the CLI's warning yellow between 10 and 20 s as the CLI's does (`thinkingWarmth`); Codex's shimmer sweeps the text while it
 // is live, static under reduced motion (transcript.css, `.transcript-shimmer`). UX wave U2 (O-27; the owner's answer
 // "The label only"): it reads the label and nothing else for as long as the thought runs; the summary's text is read by
 // opening the line (Thinking.tsx). A finished thought keeps the colour it had reached, still (the owner's note of
@@ -13,7 +13,7 @@ import { useWorkingMs } from './parts';
 
 const warmthStyle = (warmth: number) => ({ '--thinking-warmth': `${warmth * 100}%` }) as CSSProperties;
 
-// Text under the shimmer, in its own colour turned `warmth` of the way to the warning colour.
+// Text under the shimmer, in its own colour turned `warmth` of the way to `--thinking-warm`.
 export function Shimmer({ children, warmth = 0 }: { children: ReactNode; warmth?: number }) {
   return (
     <span className="transcript-shimmer" data-shimmer="" data-warmth={warmth} style={warmthStyle(warmth)}>

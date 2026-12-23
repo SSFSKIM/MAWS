@@ -360,7 +360,7 @@ function Body({ appSessionId, reply }: { appSessionId: AppSessionId; reply: Quic
         </p>
       )}
       {doing && (
-        <p data-testid="hover-activity" className="m-0 truncate text-fg-muted">
+        <p data-testid="hover-activity" className={`m-0 truncate ${compacting ? 'text-compaction' : 'text-fg-muted'}`}>
           {doing}
         </p>
       )}

@@ -216,8 +216,9 @@ export const shellFooter = (status: 'done' | 'error' | 'stopped', exitCode: numb
 // Whether a finished thought's time is one its label says.
 export const saysTime = (durationMs: number | null): durationMs is number => durationMs !== null && durationMs >= SHORTEST_FIGURE_MS;
 
-// A block that never streamed (disk history) has no duration: `Thought`, never a live-looking `Thinking`; nor does one
-// measured under a second (P5 O7 M10's follow-up: its start and end read together).
+// `Thought` alone where no time is known: history an engine before 2.1.287 wrote, or a block under a second, which some
+// providers' thoughts are, their text sent whole at its end. The time since the entry before it is no stand-in: measured
+// over recorded thoughts it runs over by a median of 2 s, and at worst by the minutes a retry or a sleep took.
 export const thinkingLabel = (live: boolean, durationMs: number | null) => (live ? 'Thinking' : saysTime(durationMs) ? `Thought for ${duration(durationMs)}` : 'Thought');
 
 // W8 (T1): a streaming block's label in the CLI's words (Claude Code 2.1.283, `cli.pretty.js`): the tier by how long the
@@ -226,7 +227,7 @@ export const thinkingLabel = (live: boolean, durationMs: number | null) => (live
 const THINKING_TIERS: readonly (readonly [number, string])[] = [[45_000, 'Deep in thought'], [30_000, 'Thinking some more'], [20_000, 'Thinking more'], [10_000, 'Still thinking']];
 export const thinkingTier = (elapsedMs: number) => THINKING_TIERS.find(([from]) => elapsedMs >= from)?.[1] ?? 'Thinking';
 export const liveThinkingLabel = (elapsedMs: number) => `${thinkingTier(elapsedMs)} · ${duration(elapsedMs)}`;
-// How far the label has turned to the warning colour: not before 10 s, wholly from 20 s, in eighths (the spinner's
+// How far the label has turned to the CLI's warning yellow (`--thinking-warm`): not before 10 s, wholly from 20 s, in eighths (the spinner's
 // thinking intensity, `Tn` at :521172-521179, which colours its thinking text toward the theme's warning by `pC`'s
 // eighths, :655065-655068, through `Do` at :521347 and the colour at :521357).
 export const thinkingWarmth = (elapsedMs: number) => Math.round(Math.min(Math.max((elapsedMs - 10_000) / 10_000, 0), 1) * 8) / 8;
@@ -503,11 +504,6 @@ export const SPILL = {
 export const HYDRATION = { failed: 'Couldn’t load this conversation', retry: 'Retry', loading: 'Loading…' /* the word cut (T111): a quiet spinner's name */ } as const;
 // The long-transcript window: an older page that did not load (lane A's words, session/controls/lane-a.ts)
 export const OLDER = { failed: (reason: string) => `Older messages didn’t load: ${reason}`, retry: 'Retry' } as const;
-
-// UX wave U1b (§D): the jump button while a waiting request is out of view. Its mark is the owner's card 4 of the U1b
-// document's "The look" (closed 2026-11-15: "Waiting glyph ◐"), the waiting glyph, here and nowhere else.
-// The word cut (N109, N110): the sidebar's words for the state; the sentence is its accessible name alone, with no tooltip
-export const NEEDS_INPUT = { mark: '◐', text: 'Needs you', label: 'Needs your input. Scroll to the request' } as const;
 
 // A jump to a message older than what is loaded (the store's `reach`): the pages back to it on their way, and how it ended
 // when it did not land.

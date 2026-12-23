@@ -14,7 +14,7 @@ import 'katex/dist/katex.min.css';
 import 'streamdown/styles.css';
 import type { AgentId } from '@shared/graph/ids';
 import { useTranscriptStore } from '../../stores/transcript';
-import { HYDRATION, NEEDS_INPUT, OLDER, REACH } from '../model/copy';
+import { HYDRATION, OLDER, REACH } from '../model/copy';
 import { QuietSpinner } from '../../ui/spinner'; // the word cut (T111)
 import { Mark } from '../../ui/Mark';
 import { NamedGlyph } from '../../ui/glyph'; // ticket 815
@@ -1009,7 +1009,6 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
   // UX wave U1b (Interfaces §C, §D): the session's waiting requests, each in its call's row or at the end row appended
   // last, after the tail, the projection and the first-row cut; and the transcript's one way to show one of them
   const requests = useTranscriptWaiting({ storeKey, agent: variant === 'child' ? (source.agentId ?? CHILD) : null, rows, list: listRef, idPrefix });
-  const needsInput = requests.outOfView; // the jump button's request state (§D): the oldest waiting request out of view
   // UX wave U2b (§E): which row each time separator and each browser activity under a call follows, over the rows drawn
   useLayoutEffect(() => publishFollows(idPrefix, followsOf(requests.rows)), [idPrefix, requests.rows]);
   useLayoutEffect(() => () => publishFollows(idPrefix, null), [idPrefix]);
@@ -1278,16 +1277,7 @@ export function Transcript({ source, variant, actions, rewind, renderRequest, on
             </button>
           </div>
         )}
-        {needsInput !== null ? (
-          // UX wave U1b (§D, the architect's ruling A1): while a waiting request is out of view, at the end too, the pill in
-          // the round button's place, its right edge and height kept, grown to the left; it goes to the oldest such request
-          <button type="button" className="transcript-jump" data-state="input" aria-label={NEEDS_INPUT.label} onClick={() => requests.view.show(needsInput)}>
-            <span className="transcript-jump-mark" aria-hidden="true">
-              {NEEDS_INPUT.mark}
-            </span>
-            {NEEDS_INPUT.text}
-          </button>
-        ) : !following && (
+        {!following && (
           // W2 (B3): Codex's round scroll-to-bottom button, right of the column; its dots while the turn works
           <NamedGlyph label="Jump to latest" className="transcript-jump" onClick={() => listRef.current?.scrollToEnd()}>
             {working ? (
