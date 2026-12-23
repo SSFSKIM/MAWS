@@ -139,7 +139,7 @@ test('a cold calibration requires independently staged identities but the same h
   expect(()=>matchRpcClients(cell,subject)).toThrow();
   expect(()=>matchRpcClients(fixture().slot.cell,subject,client(2))).toThrow();
   for(const change of [
-    (m:Client)=>{delete m.pair.calibration;},(m:Client)=>{m.pair.head='other';},
+    (m:Client)=>{delete m.pair.calibration;},(m:Client)=>{m.pair.head='other';},(m:Client)=>{m.pair.hub='f'.repeat(64);},
     (m:Client)=>{m.pair.initiator!.ref=subject.pair.ref;},(m:Client)=>{m.pair.pub=subject.pair.initiator!.pub;},
     (m:Client)=>{m.pair.harness='e'.repeat(40);},(m:Client)=>{m.device=subject.device;},
     (m:Client)=>{m.pair.initiator!.platform='linux';},(m:Client)=>{m.roots.scratch=subject.roots.scratch;},

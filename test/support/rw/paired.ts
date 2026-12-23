@@ -3,7 +3,7 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { arch, cpus, release, totalmem } from 'node:os';
-import { lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isIPv4, isIPv6 } from 'node:net';
 import { isDeepStrictEqual } from 'node:util';
@@ -22,7 +22,9 @@ export function tailAddress(ip:string) {
   return (isIPv4(ip) && ip.startsWith('100.') && +ip.split('.')[1] >= 64 && +ip.split('.')[1] < 128) ||
     (isIPv6(ip) && ip.startsWith('fd7a:115c:a1e0:'));
 }
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 const common = z.strictObject({
+  hub:sha256.optional(), // digest of the separate test hub's file (stagedHub); absent, the pinned staging.json
   initiator:machine.optional(), silent:MachineRefSchema.optional(), calibration:z.literal(true).optional(),
   generation:z.string().regex(/^[a-f0-9]{32}$/),
   harness:pin, product:pin, sminos:pin,
@@ -35,7 +37,8 @@ const common = z.strictObject({
 const base = {
   version:z.literal('rw-paired.1'), pair:common,
   roots:z.strictObject({scratch,harness:root,product:root,sminos:root}),
-  out:z.string().regex(/^[a-f0-9]{64}$/),
+  out:sha256,
+  hub:root.optional(),
 };
 const client = z.strictObject({...base,role:z.literal('client'),alias:z.string().regex(/^rw-[a-z0-9][-a-z0-9]{1,48}$/),
   old:z.strictObject({root,pin,out:base.out}).optional(),
@@ -54,6 +57,40 @@ function privatePath(file:string,dir=false) {
   const s = lstatSync(file);
   check(isAbsolute(file) && file === realpathSync(file) && s.uid === process.getuid!() && (s.mode & 0o077) === 0 &&
     (dir ? s.isDirectory() : s.isFile() && s.nlink === 1));
+}
+// A separate, temporary test hub: a private file each actor holds, bound by its digest in the pair.
+// Only the host is written, so https on its own origin is all it can mean.
+const testHub = z.strictObject({
+  host:z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev$/), worker:z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+  org:id, orgGenesis:z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+const deployment = z.object({host:z.string(),worker:z.string(),org:z.object({id:z.string()}),orgGenesis:z.string()});
+
+export function stagedHub(m:Manifest,harness:string):Stage {
+  const deployed = (name:string):unknown => JSON.parse(readFileSync(join(harness,'apps/desk-hub/deploy',name+'.json'),'utf8'));
+  if (!m.hub && !m.pair.hub) return deployed('staging') as Stage;
+  try {
+    check(m.hub && m.pair.hub);
+    privatePath(m.hub);
+    for (let dir = dirname(m.hub);;dir = dirname(dir)) {
+      check(!existsSync(join(dir,'.git')));
+      if (dir === dirname(dir)) break;
+    }
+    const bytes = readFileSync(m.hub);
+    check(createHash('sha256').update(bytes).digest('hex') === m.pair.hub);
+    const {host,worker,org,orgGenesis} = testHub.parse(JSON.parse(bytes.toString('utf8')));
+    check(host.split('.')[0] === worker);
+    for (const name of ['config','staging']) {
+      const shared = deployment.parse(deployed(name));
+      // `<alias>-<worker>` is a preview alias, which reaches that Worker's own objects.
+      check(host !== shared.host && worker !== shared.worker && !worker.endsWith('-' + shared.worker) &&
+        org !== shared.org.id && orgGenesis !== shared.orgGenesis);
+    }
+    return {host,org:{id:org},orgGenesis};
+  } catch {
+    // Fixed text: the file's path and names stay private.
+    throw new Error('expected a private test hub, separate from production and staging, with its digest in the pair');
+  }
 }
 export function readPrivate(file:string):unknown {
   privatePath(file);
@@ -206,7 +243,7 @@ export function preflight(m:Manifest,harness:string) {
     verifyPin(m.roots[key],m.pair[key]);
   }
   check(outputDigest(m.roots.product) === m.out);
-  const stage:Stage = JSON.parse(readFileSync(join(harness,'apps/desk-hub/deploy/staging.json'),'utf8'));
+  const stage = stagedHub(m,harness);
   const userData = checkProfile(m,stage);
   if (m.role === 'client') {
     if (m.old) {

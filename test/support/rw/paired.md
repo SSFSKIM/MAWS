@@ -35,8 +35,9 @@ Each target needs read-only access to the system load and swap counters:
 `vm_stat` on macOS, `/proc/loadavg` and `/proc/vmstat` on Linux.
 
 * Use the staging host, org and genesis named by the pinned harness's
-  `apps/desk-hub/deploy/staging.json`, never the production hub. Only a
-  fixture-only staging account and authorized scratch projects are suitable.
+  `apps/desk-hub/deploy/staging.json`, or a [separate test hub](#a-separate-test-hub);
+  never the production hub. Only a fixture-only staging account and
+  authorized scratch projects are suitable.
   Use supported login and enrollment outside this runner; each client device
   needs its own valid Access session and native Mac device in the current
   membership. Both actors must see the member as an owner of each selected
@@ -123,6 +124,8 @@ in either manifest.
   node --experimental-strip-types --input-type=module -e \
     "import {outputDigest} from './test/support/rw/paired.ts'; console.log(outputDigest(process.argv[1]))" /rig/build
   ```
+* `hub` and `pair.hub` go together and name a [separate test hub](#a-separate-test-hub);
+  omit both for shared staging.
 * Omit optional client devices if not needed. Client upgrade/rollback adds
   `old: {root,pin,out}` for the prior build. It does not update a host.
   For `peer/open` and the five remote peer RPC scenes add `pair.initiator: {name,ref,pub,platform}` and the
@@ -145,6 +148,36 @@ in either manifest.
   starting. Neither proof nor key belongs in logs, a manifest or evidence.
   `peer-claimed` is a one-use marker on both actors: re-stage after any use,
   even if the run was interrupted.
+
+## A separate test hub
+
+To run against a temporary hub instead of shared staging, give each actor
+the same private file, e.g. `/rig/private/hub.json`, holding exactly these
+four fields (synthetic values):
+
+```json
+{"host":"rw-example.example-account.workers.dev","worker":"rw-example","org":"rw-example-org","orgGenesis":"ggggggggggggggggggggggggggggggggggggggggggg"}
+```
+
+It is an owner-only 0600 regular file with one link, at its canonical path,
+outside every Git checkout. Copy it byte for byte, take
+`shasum -a 256 hub.json` (`sha256sum` on Linux), then in **every** actor's
+manifest set `pair.hub` to that digest and the top-level `hub` to the file's
+path on that actor. Actors compare the whole pair, so a client and a target
+staged for different hubs refuse each other at boot; a file edited later no
+longer matches either manifest. One field without the other is refused,
+never read as staging. Subject and calibration pairs must name the same hub.
+
+The host is a name only: the runner uses `https` on its default port. It
+must be the `workers.dev` host of the Worker the file names. The host,
+Worker, org or genesis of the pinned harness's `config.json` (production)
+or `staging.json` is refused, as is a Worker whose name ends in `-` and one
+of theirs, since that is how a preview alias of a shared Worker is spelled.
+Name the temporary Worker accordingly, e.g. a prefix of its own.
+
+The profiles are enrolled at that hub: their registration, access, chain and
+endpoint records have to name its origin, org and genesis, as they otherwise
+name staging's. This harness neither creates nor removes the hub.
 
 ## Check a staged profile offline
 

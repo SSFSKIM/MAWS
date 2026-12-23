@@ -1,13 +1,13 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, linkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { connect, createServer, type AddressInfo } from 'node:net';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { canonicalize } from 'org-protocol';
 import { NativeRoute } from './route';
-import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, producerPython, readManifest, readPrivate, serialControl, verifyAttempt, withCleanup } from './paired';
+import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, producerPython, readManifest, readPrivate, serialControl, stagedHub, verifyAttempt, withCleanup } from './paired';
 import { pressureHost, uploadBytes, uploadFile } from './route-transfer';
 
 const roots: string[] = [];
@@ -131,6 +131,111 @@ test('the staged device, owner, generation, signed target and staging origin mus
   write('binding.json',{generation:pair.generation,role:'client'});
   symlinkSync('/tmp',join(root,'p/claude-config'));
   expect(() => checkProfile(m,stage)).toThrow();
+});
+
+// The shared deployments of a pretend harness checkout, and a separate test hub beside the manifests.
+const deployed = (worker:string) => ({worker,host:worker+'.example-account.workers.dev',org:{id:worker+'-org'},orgGenesis:worker.padEnd(43,'x')});
+const shared = [deployed('fake-hub'),deployed('fake-hub-staging')];
+const separate = {host:'rw-fixture.example-account.workers.dev',worker:'rw-fixture',org:'rw-fixture-org',orgGenesis:'g'.repeat(43)};
+function hubFixture() {
+  const harness = scratch();
+  const deploy = join(harness,'apps/desk-hub/deploy');
+  mkdirSync(deploy,{recursive:true});
+  for (const [i,name] of ['config','staging'].entries()) writeFileSync(join(deploy,name+'.json'),JSON.stringify(shared[i]));
+  const {file,manifest,write,registration,root} = makeManifest();
+  const hub = join(scratch(),'hub.json');
+  const digest = () => createHash('sha256').update(readFileSync(hub)).digest('hex');
+  const put = (data:unknown) => writeFileSync(hub,JSON.stringify(data),{mode:0o600});
+  put(separate);
+  const manifestFor = (patch:object={},pairPatch:object={hub:digest()}) => {
+    write('manifest.json',{...manifest,hub,...patch,pair:{...manifest.pair,...pairPatch}});
+    return readManifest(file,'client');
+  };
+  return {harness,hub,put,manifestFor,write,registration,root,plain:() => { write('manifest.json',manifest); return readManifest(file,'client'); }};
+}
+
+test('without a named test hub the pinned staging file is still the one read', () => {
+  const {harness,plain} = hubFixture();
+  expect(stagedHub(plain(),harness)).toEqual(shared[1]);
+});
+
+test('a named test hub replaces staging, and a profile of either hub is refused at the other', () => {
+  const {harness,manifestFor,write,registration,root} = hubFixture();
+  const m = manifestFor();
+  const named = stagedHub(m,harness);
+  expect(named).toEqual({host:separate.host,org:{id:separate.org},orgGenesis:separate.orgGenesis});
+  expect(() => checkProfile(m,named)).toThrow(); // enrolled at stage.invalid
+  const hub = 'https://'+separate.host;
+  const state = {org:separate.org,members:[member],machines:[machine]};
+  const head = createHash('sha256').update(canonicalize(state)).digest('base64url');
+  write('p/org/registration.json',{...registration,hub,org:separate.org,anchor:{genesis:separate.orgGenesis,head}});
+  write('p/org/access.json',{version:1,kind:'access',token:'synthetic',hub,expires:'2099-01-01T00:00:00Z'});
+  write('p/org/chain.json',{chain:[{state}]});
+  const enrolled = {...m,pair:{...m.pair,head}};
+  expect(checkProfile(enrolled,named)).toBe(join(root,'p'));
+  expect(() => checkProfile(enrolled,stagedHub({...enrolled,hub:undefined,pair:{...enrolled.pair,hub:undefined}},harness))).toThrow();
+});
+
+test('client and target cannot disagree: the digest is in the pair both compare, and one half alone never means staging', () => {
+  const {harness,put,manifestFor} = hubFixture();
+  const m = manifestFor();
+  expect(() => matchPair(m.pair,{...m.pair},'linux/direct/quick')).not.toThrow();
+  for (const hub of ['0'.repeat(64),undefined]) expect(() => matchPair(m.pair,{...m.pair,hub},'linux/direct/quick')).toThrow();
+  const refused = (other:typeof m) => expect(() => stagedHub(other,harness)).toThrow('expected a private test hub');
+  refused(manifestFor({hub:undefined}));
+  refused(manifestFor({},{}));
+  put({...separate,org:'another-org'}); // the file changed after both manifests were written
+  refused(m);
+});
+
+test('the test hub is a private file outside any repository: canonical, 0600, one link, nothing but the four fields', () => {
+  const {harness,hub,put,manifestFor} = hubFixture();
+  const accepted = (m=manifestFor()) => stagedHub(m,harness);
+  const refused = (m=manifestFor()) => expect(() => accepted(m)).toThrow('expected a private test hub');
+  chmodSync(hub,0o640);
+  refused();
+  chmodSync(hub,0o600);
+  symlinkSync(hub,hub+'.alias');
+  refused(manifestFor({hub:hub+'.alias'}));
+  linkSync(hub,hub+'.second');
+  refused();
+  rmSync(hub+'.second');
+  accepted();
+  const repository = join(dirname(hub),'.git');
+  writeFileSync(repository,'gitdir: elsewhere'); // a worktree's .git is a file
+  refused();
+  rmSync(repository);
+  for (const extra of [{account:'fake'},{ownerEmail:'nobody@example.invalid'},{orgGenesis:undefined}]) {
+    put({...separate,...extra});
+    refused();
+  }
+});
+
+test('a test hub naming production or shared staging, by host, Worker, alias, org or genesis, is refused', () => {
+  const {harness,put,manifestFor} = hubFixture();
+  const refused = (patch:object) => {
+    put({...separate,...patch});
+    expect(() => stagedHub(manifestFor(),harness),JSON.stringify(patch)).toThrow('expected a private test hub');
+  };
+  for (const {worker,host,org,orgGenesis} of shared) {
+    for (const patch of [{worker,host},{worker,host:worker+'.other-account.workers.dev'},{worker},{host},{org:org.id},{orgGenesis},
+      {worker:'preview-'+worker,host:'preview-'+worker+'.example-account.workers.dev'}]) refused(patch);
+  }
+  // Only the host's own https origin can be meant: no scheme, port, path, credentials, other domain or loopback.
+  for (const host of ['http://'+separate.host,'https://'+separate.host,separate.host+':8443',separate.host+'/api','user@'+separate.host,
+    'rw-fixture.example.invalid','RW-fixture.example-account.workers.dev','rw-fixture','127.0.0.1','localhost']) refused({host});
+  refused({worker:'rw-other'}); // not the Worker its host names
+});
+
+test('the refusal reads the checkout\'s own deployments', () => {
+  const {put,manifestFor} = hubFixture();
+  const repo = join(__dirname,'../../..');
+  expect(() => stagedHub(manifestFor(),repo)).not.toThrow();
+  for (const name of ['config','staging']) {
+    const {worker,host,org,orgGenesis} = JSON.parse(readFileSync(join(repo,'apps/desk-hub/deploy',name+'.json'),'utf8'));
+    put({worker,host,org:org.id,orgGenesis});
+    expect(() => stagedHub(manifestFor(),repo)).toThrow('expected a private test hub');
+  }
 });
 
 test('paired staging needs current membership, the selected native device and effective machine ownership', () => {
