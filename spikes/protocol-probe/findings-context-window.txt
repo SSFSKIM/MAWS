@@ -17,7 +17,7 @@ Opus 5.6 (claude-opus-5-6), by what is set:
   the first, autoCompactEnabled false          1,000,000   none; the same for DISABLE_AUTO_COMPACT and DISABLE_COMPACT
   the first, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE     550,000   517,000   (no effect)
 
-By model, with autoCompactWindow far above it, so that the figure is the model's own window:
+By model, its own window (what the figure is wherever the configured one is above it):
   1,000,000  opus-5-6, 5-5, 5-1, 5, 4-8, 4-7; sonnet-5-6, 5-5, 5; haiku-5-5; fable-5-2, 5-1, 5; any id with [1m]
     200,000  opus-4-6, opus-4-5-20251101, sonnet-4-6, sonnet-4-5-20250929, sonnet-4-20250514, haiku-4-5-20251001,
              3-7-sonnet
