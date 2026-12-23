@@ -23,6 +23,10 @@
 // first paid request it reads SHEET_LIVE_ENGINE's build and the loaded plugin's VIDEO_ROUTE_BUILDS (2.1.337 its first),
 // and stops, having spent nothing, where the build is not on the list.
 //
+// The closing run (2026-12-23) adds the `[page-answer]` scene, on the scripted model and with no scene before it
+// (`-g '\[page-answer\]'` runs it alone; the page and its browser as `[c9-html]`'s): the app run again with the page on, so
+// the profile's one `mawsd` serves the page and starts the session the page's answers are for (Acceptance 7 and 8).
+//
 // MAWS #974 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-19 and V9) adds two `[held]` scenes, on the
 // scripted model, with no scene before them (`-g '\[held\]'` runs them alone): a session MAWS released to save memory is
 // brought back, once, by a real `sminos say`, the scratch's own sminos daemon holding the message and delivering it. In
@@ -90,7 +94,7 @@ import {
   deliveriesIn, lastUserText, mawsJournal, mawsLiveConfig, mawsScratchRoot, messagesOf, metaRows, outUsers, removeMawsScratch, ringLines, ringRows, settingsOfSpawn, spawnRows, textsOf, writeMawsScratch,
   type JournalRow, type MawsLiveConfig, type MawsScratch,
 } from './support/sheet-live-maws';
-import { columnsPictured, pageDaemon, placedRead, previewsRead } from './support/sheet-live-c9-surfaces';
+import { appsPage, columnsPictured, pageDaemon, placedRead, previewsRead, watchSheet } from './support/sheet-live-c9-surfaces';
 import { LIVE_HTML, liveHtmlShape, liveVideoShape, refusalsShape, videoSetup, withBroadRead, type LiveQuestion } from './support/sheet-live-c9';
 
 const TURN_MS = 180_000; // a scripted turn and what follows it on a loaded Mac
@@ -133,6 +137,8 @@ const Q = {
   old: q('Which harbour comes first?', ['East', 'West']),
   qq: q('Which colour should late sailings use?', ['Amber', 'Grey']),
   flip: q('Which berth should the new route use?', ['North Berth', 'South Berth']),
+  own: q('Which lamp should the pier light first?', ['Green lamp', 'White lamp'], 'Lamp'),
+  scout: q('Which buoy should the survey start from?', ['Buoy One', 'Buoy Two'], 'Buoy'),
 } as const;
 const builtInAsk = { questions: [{ question: 'Which harbour comes first?', header: 'Harbour', options: [{ label: 'East', description: 'The east harbour' }, { label: 'West', description: 'The west harbour' }], multiSelect: false }] };
 const mawsAsk = { blocking: true, questions: [{ id: 'q1', question: 'Proceed with the import?', modality: 'choice', options: [{ label: 'Yes' }, { label: 'No' }] }] };
@@ -233,9 +239,18 @@ const RULES: Rule[] = [
   ['toolu_s16p_ask', () => textTurn('Asked with the built-in.')],
   ['QSM-S16Q ', () => toolTurn('toolu_s16q_ask', SHEET_TOOL, ask(Q.qq))],
   ['toolu_s16q_ask', () => holdOf('s16q')],
+  // 17: session R, MAWS's ask
+  ['QSM-S17 ', () => toolTurn('toolu_s17_ask', 'mcp__maws__ask', mawsAsk)],
+  ['toolu_s17_ask', () => textTurn('Ask answered.')],
   // 18: session V, a new chat set to MAWS's ask, which the flip serves the sheet (C7)
   ['QSM-S18 ', () => toolTurn('toolu_s18_ask', SHEET_TOOL, ask(Q.flip))],
   ['toolu_s18_ask', () => textTurn('Asked on the sheet.')],
+  // [page-answer]: session Y, a question of its own and one of its subagent's, which ends
+  ['QSM-S21 ', () => toolTurn('toolu_s21_ask', SHEET_TOOL, ask(Q.own))],
+  ['toolu_s21_ask', () => toolTurn('toolu_s21_agent', 'Agent', { description: 'harbour scout', subagent_type: 'general-purpose', prompt: 'QSM-SUB21 ask your question, then finish.', run_in_background: true })],
+  ['toolu_s21_agent', () => textTurn('Asked, and started the scout.')],
+  ['QSM-SUB21 ', () => toolTurn('toolu_sub21_ask', SHEET_TOOL, ask(Q.scout))],
+  ['toolu_sub21_ask', () => textTurn('SUB 21 DONE')],
   // 19: sessions W1 to W3, served MAWS's ask under the e2e seam, each using it once before the flip (C7, decision 1)
   ['QSM-S19A ', () => toolTurn('toolu_s19a_ask', 'mcp__maws__ask', mawsAsk)],
   ['QSM-S19B ', () => toolTurn('toolu_s19b_ask', 'mcp__maws__ask', mawsAsk)],
@@ -1567,7 +1582,7 @@ test('scene 16: under a sminos that does not know the form: the built-in asks, n
   });
 });
 
-test('scene 17: the channel shows q1 and its outcome once (A.m)', async ({ w }) => {
+test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS asks with ask (A.m, A.n)', async ({ w }) => {
   await scene(w, 's17', async (note) => {
     const a = need(w, 'A');
     // the channel's project is sminos's id of the session's checkout, as MAWS's org-project join derives it
@@ -1587,7 +1602,30 @@ test('scene 17: the channel shows q1 and its outcome once (A.m)', async ({ w }) 
     });
     expect(forQ1.map((e) => (e as { kind?: string }).kind).sort(), 'one question entry and one answered entry for q1').toEqual(['answered', 'question']);
     note('channel', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind) });
-    // A.n, a session set to MAWS still asking with `ask`, ended at C7's flip: scene 18 holds what such a session gets now
+    // A.n: a session whose stored question tool is MAWS's is served `ask`, and no sheet, while C7's flip is held (the
+    // owner, 2026-12-23; the charter's Decision Log). Under the flip it is served the sheet, which scene 18 holds. Its
+    // launch is told by the proof alone: every launch's settings name the sminos home (#974)
+    const r = await startSession(w, 'R', 29, 'QSM-S17 Ask with MAWS’s ask.', { mawsTools: FULL_MAWS_TOOL_SET });
+    await show(w, r);
+    const form = w.page.locator('[data-region="main"] section.transcript-ask').last().locator('.transcript-ask-form [data-hover-ask]');
+    await expect(form, 'the ask in its form').toBeVisible({ timeout: TURN_MS });
+    const offered = toolNames(mainRequestsOf(w, r)[0]!).filter(isQuestionTool);
+    expect(offered, 'the maws session’s request offers ask, and no other question tool').toEqual(['mcp__maws__ask']);
+    const inits = initTools(w, r);
+    expect(inits.length, 'an init frame').toBeGreaterThan(0);
+    expect(inits.at(-1), 'its init lists ask').toContain('mcp__maws__ask');
+    expect(inits.at(-1), 'and no sheet').not.toContain(SHEET_TOOL);
+    expect(servedOf(w, r), 'its spawn: MAWS’s question tool, and no proof of a sheet').toEqual({ question: 'maws', proof: false });
+    await form.getByRole('radio', { name: 'Yes' }).click();
+    await form.getByRole('button', { name: 'Submit', exact: true }).click();
+    const answeredRequest = await until('the ask answered', TURN_MS, () => requestsOf(w, r).find((x) => tailOf(x).includes('toolu_s17_ask')) ?? null);
+    await idle(w, r);
+    // the answer the person chose, in the tool's result the model was sent
+    const result = messagesOf(answeredRequest.body).flatMap((x) => (Array.isArray(x.content) ? (x.content as { type?: string; tool_use_id?: string; content?: unknown }[]) : [])).find((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_s17_ask');
+    const resultText = textsOf(result?.content).join('\n');
+    expect(resultText, 'the chosen answer reached the model').toMatch(/\bYes\b/);
+    expect(hasRecord(w, r), 'and it has no sheet record').toBe(false);
+    note('ask', { offered, init: inits.at(-1)!.filter(isQuestionTool), served: servedOf(w, r), askResult: resultText.slice(0, 400), record: hasRecord(w, r) });
   });
 });
 
@@ -1972,6 +2010,87 @@ test('scene 18: a new chat set to MAWS’s ask is served the sheet and no ask: i
     const stored = (await record(w, v))?.mawsTools ?? null;
     expect(stored, 'the record holds the set the launch served').toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
     note('V', { served, init: inits.at(-1)!.filter(isQuestionTool), stored, questions: state(w, v).questions.map((x) => x.id) });
+  });
+});
+
+// The closing run's scene (Acceptance 7 and 8, on the page): a MAWS-run session with an open question of its own and one of
+// a subagent's that has ended is released, and the person answers both from the page, which the app's own mawsd serves, in
+// one Send. It rests on no scene before it; it runs the app again with the page on, as 19 runs it again without.
+test('scene page: [page-answer] a released session’s own question and its ended subagent’s, answered from the page in one Send: it starts, one ring carries each once, the page shows the outcomes, and both surfaces say who asked', async ({ w, browser }) => {
+  await scene(w, 'page-answer', async (note) => {
+    await w.relaunch({ MAWS_SHEET_PAGE: '1', MAWS_SHEET_PORT: '0' });
+    const y = await startSession(w, 'Y', 28, 'QSM-S21 Ask, and start a scout.', { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }); // "Default", whatever a launch does with MAWS's own tool
+    await until('both asked', TURN_MS, () => (hasRecord(w, y) && state(w, y).questions.length === 2) || null);
+    await until('the scout done and its turn ended', TURN_MS, () => mainRequestsOf(w, y).some((r) => r.raw.includes('SUB 21 DONE')) || null);
+    await idle(w, y);
+    const own = state(w, y).questions.find((x) => x.question === Q.own.question)!.id;
+    const scout = state(w, y).questions.find((x) => x.question === Q.scout.question)!.id;
+    const FROM = SHEET_WORDS.from('harbour scout');
+    // the app's cards: the subagent's says who asked, the session's own says nothing of it
+    await openCard(w, y, scout);
+    await expect(cardOf(w.page, scout), 'the app’s card says who asked').toContainText(FROM);
+    await expect(cardOf(w.page, own), 'and the session’s own names no asker').not.toContainText('from ');
+    const app = { [scout]: await cardOf(w.page, scout).innerText(), [own]: await cardOf(w.page, own).innerText() };
+    await w.page.screenshot({ path: join(w.cfg.out, 'page-answer-app.png') });
+    note('the app’s cards', { app });
+
+    const released = await release(w, y);
+    const before = counts(w, y);
+    const outsBefore = outUsers(journal(w, y)).length;
+    note('released', { hostLog: released, holder: (await record(w, y))?.holder.kind, open: [own, scout].map((id) => [id, state(w, y).closed[id] ?? 'open']) });
+
+    await releasing(async (hold) => {
+      const daemon = await appsPage(w.s);
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      hold('the page’s browser context', () => context.close());
+      const page = await context.newPage();
+      await daemon.open(page, y.sid);
+      const card = (id: string) => page.locator(`article[data-sheet-question="${id}"]`);
+      await expect(card(scout), 'the page’s card says who asked').toContainText(FROM, { timeout: 20_000 });
+      await expect(card(own), 'and the session’s own names no asker').not.toContainText('from ');
+      const read = { [scout]: await card(scout).innerText(), [own]: await card(own).innerText() };
+      await page.screenshot({ path: join(w.cfg.out, 'page-answer-page.png') });
+      // opening the page started nothing: the answer is what does
+      expect(await noProcess(w, y), 'still no process with the page open').toBe(true);
+      expect(counts(w, y).spawns, 'nothing started by the page’s being read').toBe(before.spawns);
+      const sheet = await watchSheet(page);
+      const at = inbox(w, y).length;
+      await card(own).getByRole('radio', { name: 'White lamp', exact: true }).click();
+      await card(scout).getByRole('radio', { name: 'Buoy Two', exact: true }).click();
+      await page.getByRole('button', { name: SHEET_WORDS.send(2), exact: true }).click();
+      const lines = await until('the Send’s two lines', 30_000, () => {
+        const got = inbox(w, y).slice(at).filter((l) => l.kind === 'answer');
+        return got.length === 2 ? got : null;
+      });
+      expect(lines.map((l) => l.by), 'both the page’s').toEqual(['page', 'page']);
+      const keys = Object.fromEntries(lines.map((l) => [String(l.id), keyOf(l)]));
+      note('sent from the page', { url: daemon.url.replace(/\d+$/, '<port>'), page: read, lines: lines.map(({ id, picks, by, key }) => ({ id, picks, by, key })) });
+
+      await until('Y started', 120_000, async () => counts(w, y).spawns > before.spawns && !(await noProcess(w, y)));
+      await until('both delivered', TURN_MS, () => [own, scout].every((id) => state(w, y).closed[id]?.deliveredAt !== undefined) || null);
+      await until('the ring’s request', TURN_MS, () => heldOnce(w, y, keys[own]!).count > 0 || null);
+      await idle(w, y);
+      await keep(w, y, true);
+      expect(counts(w, y).spawns - before.spawns, 'started once').toBe(1);
+      expect(outUsers(journal(w, y)).slice(outsBefore).map((o) => o.text), 'nothing sent but one ring').toEqual([SHEET_RING]);
+      expect(counts(w, y).rings - before.rings, 'one ring').toBe(1);
+      const held = [heldOnce(w, y, keys[own]!), heldOnce(w, y, keys[scout]!)];
+      expect(held.map((h) => h.count), 'each answer once').toEqual([1, 1]);
+      expect(held[0]!.message, 'in the one message').toBe(held[1]!.message);
+      const carrier = textsOf(messagesOf(mainRequestsOf(w, y).at(-1)!.body)[held[0]!.message!]!.content).join('\n');
+      for (const words of [Q.own.question, 'White lamp', Q.scout.question, 'Buoy Two', 'while this session was stopped']) expect(carrier, `the envelope holds ${words}`).toContain(words);
+      expect(carrier, 'the subagent’s named as one that has ended').toMatch(/from the subagent harbour scout.*which has ended/);
+
+      await expect(page.getByText(SHEET_WORDS.empty), 'the page’s sheet empty once both are delivered').toBeVisible({ timeout: 30_000 });
+      const seen = await sheet.seen();
+      const outcomes = [...new Set(seen.flatMap((s) => s.cards).filter((c) => c.startsWith('outcome ')))];
+      log('page-answer/the page’s cards over time', { seen });
+      expect(outcomes, 'the page showed each answer’s outcome').toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`^outcome ${own} .*White lamp.*${SHEET_WORDS.accepted}`)), expect.stringMatching(new RegExp(`^outcome ${scout} .*Buoy Two.*${SHEET_WORDS.accepted}`))]));
+      await page.screenshot({ path: join(w.cfg.out, 'page-answer-delivered.png') });
+      await show(w, y);
+      await expect.poll(() => lineFor(w.page, own), { timeout: 15_000, message: 'the app’s row is the receipt' }).toBe(`${own} | Lamp | ${SHEET_ROW.arrow} White lamp`);
+      note('delivered', { spawns: counts(w, y).spawns - before.spawns, rings: counts(w, y).rings - before.rings, held, envelope: carrier.split('\n').filter((l) => l.includes('White lamp') || l.includes('Buoy Two')), outcomes, receipt: await lineFor(w.page, own) });
+    });
   });
 });
 

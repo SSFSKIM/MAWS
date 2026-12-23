@@ -291,6 +291,10 @@ A forced renderer GC and a heap reading mark every window's edge. The counted sc
 - *switch:* the parts of a tab switch, timed apart over twenty switches: the `session.events` round trip, validation and copy, reduce and derive, markdown parse, measurement and layout, the composer's remount, query refetches;
 - *prices:* each spawned command form run 20 times under `/usr/bin/time -l`, user plus system time. `sminos` is priced at the cost map's measured 0.135 s, since the fake board is Node.
 
+One more runs only when asked for alone (MAWS #1049; §9), in launches of its own with none of the load, and never in the whole set:
+
+- *terminals:* what unshown terminal tabs cost. Two launches, each with 0, 1, 5 and 10 terminals open, unshown and holding the app's whole scrollback, then all closed: each process's memory after a collection (DL-67), its CPU over 30 s idle, with a line a second arriving in each (at 5 and 10) and with twenty (at 10), the probe off. It gives a slope per terminal and process for each launch, with their mean and spread, against §2's floor.
+
 Summaries only leave a diagnostic: names of constructors and functions with sizes and times, never strings, paths or contents (DL-12).
 
 **What the mini cannot measure, and what does instead.** The real engine's tree under a person's plugins and MCP servers, hidden browser tabs on real pages, and the daemons on a real profile are M17's. How long a real engine takes to resume is M16's.
@@ -1070,6 +1074,8 @@ The diagnostics (at M1; after #940; for an after-reading a milestone names):
     scripts/ci-gate.sh . --gates e2e:load-diag --runner macos
     gh run download <run id> -n measured-e2e-load-diag
 
+What unshown terminals cost (MAWS #1049): the same group at a commit, made for the run and never landed, that adds `MAWS_LOAD_DIAG_ONLY=terminals` beside `MAWS_LOAD_DIAG=1` in `package.json`'s `e2e:load-diag`, since `scripts/ci-gate.sh` passes no caller's environment to a job. The costs are printed in the job's log and written to `test-results/load/diag/terminals.json`.
+
 A landing's comparison, base against tested against base; the tested arm is the checkout itself, so no product is pinned:
 
     scripts/ci-gate.sh . --gates e2e:load-ab --runner macos --peer-exact <the master commit merged onto>
@@ -1164,7 +1170,7 @@ Gauges: `timers` (active timers, from `process.getActiveResourcesInfo()`, Node-s
 
 **§B. The scene** (M1).
 
-Groups: `e2e:load-counts`, `e2e:load`, `e2e:load-stress`, `e2e:load-ab`, `e2e:load-ab-idle`, `e2e:load-ab-stream`, `e2e:load-diag`. Switches, set by the package scripts: `MAWS_LOAD_COUNTS=1` or `MAWS_LOAD_PERF=1`; `MAWS_LOAD_WINDOWS` (a comma list of the window names recorded; default all; the built scene's earlier windows are played unrecorded); `MAWS_LOAD_SESSIONS` (10); `MAWS_LOAD_TABS` (5); `MAWS_LOAD_DIAG=1`; `MAWS_LOAD_AB=1` (an A/B/A over `MAWS_E2E_PEER_ROOT`); `MAWS_E2E_WINDOW_SIZE=1728x1080`. The pinned product: `MAWS_LOAD_HEAD_PRODUCT` alone (unset: the tested arm is the checkout); `LOAD_HEAD_PRODUCT` in `test/support/load.ts` holds Landing 1's merge commit for its look-back to set there. Refused at the start: `MAWS_LOAD_COUNTS=1` with `MAWS_LOAD_AB=1` (the counted budget holds the tested build alone), and a mix the scene cannot build (fewer than four tabs, or no session without a tab). Gate: `PEER_NAMED_E2E` in `gate.yml`.
+Groups: `e2e:load-counts`, `e2e:load`, `e2e:load-stress`, `e2e:load-ab`, `e2e:load-ab-idle`, `e2e:load-ab-stream`, `e2e:load-diag`. Switches, set by the package scripts: `MAWS_LOAD_COUNTS=1` or `MAWS_LOAD_PERF=1`; `MAWS_LOAD_WINDOWS` (a comma list of the window names recorded; default all; the built scene's earlier windows are played unrecorded); `MAWS_LOAD_SESSIONS` (10); `MAWS_LOAD_TABS` (5); `MAWS_LOAD_DIAG=1`; `MAWS_LOAD_DIAG_ONLY` (`terminals`: that diagnostic alone in place of the whole set, refused outside a diag run; no script sets it); `MAWS_LOAD_AB=1` (an A/B/A over `MAWS_E2E_PEER_ROOT`); `MAWS_E2E_WINDOW_SIZE=1728x1080`. The pinned product: `MAWS_LOAD_HEAD_PRODUCT` alone (unset: the tested arm is the checkout); `LOAD_HEAD_PRODUCT` in `test/support/load.ts` holds Landing 1's merge commit for its look-back to set there. Refused at the start: `MAWS_LOAD_COUNTS=1` with `MAWS_LOAD_AB=1` (the counted budget holds the tested build alone), and a mix the scene cannot build (fewer than four tabs, or no session without a tab). Gate: `PEER_NAMED_E2E` in `gate.yml`.
 
 *The stub's contract, wrapper.* The engine's environment is constructed by the host, so nothing reaches the stub from the app's environment: `writeLatencyEngine`'s options bake each switch into the wrapper script it writes, as they bake `MAWS_LATENCY_STUB_VERSION` today. Load mode adds `load: { profile: string; counts: string; noSamples: boolean }`, which become `MAWS_LATENCY_STUB_LOAD` (the profile file), `MAWS_LATENCY_STUB_COUNTS_FILE` (a directory: one counts file per stub process, `<session id>-<pid>.json`, beside the driver's `request` token file, which each stub polls every 200 ms and answers as the counts' `ack`, under its own `launch` id; the exit's write sets `exited`) and `MAWS_LATENCY_STUB_NO_SAMPLES`.
 

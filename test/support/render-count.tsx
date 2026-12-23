@@ -333,6 +333,7 @@ export function sceneMain(root: string): SceneMain {
     'org.projects': () => ({ projects: [], keys: {}, moved: {}, removals: [], seen: {} }),
     'org.projectActs': () => ({ asks: [] }),
     'org.view': () => null,
+    'org.store.read': () => ({ n: 0, connection: { state: 'off' }, machines: [], records: [], untold: [] }),
     'org.channel.open': () => channelAnswer(),
     'org.channel.close': () => undefined,
     'session.launchMode': () => ({ mode: 'index' }),

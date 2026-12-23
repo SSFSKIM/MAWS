@@ -162,6 +162,7 @@
     "src/renderer/src/tools/agents/copy.ts",
     // UX wave U2a (M5): the reasoning scene reads the thinking tier from the transcript's copy (decision 17), with what
     // the copy imports
+    "src/renderer/src/terminal/constants.ts", // MAWS #1049: the terminals diagnostic fills the app's own scrollback
     "src/renderer/src/transcript/model/agent-listing.ts",
     "src/renderer/src/transcript/model/classify.ts",
     "src/renderer/src/transcript/model/copy.ts",
@@ -215,6 +216,7 @@
     "test/support/load-failure.ts", // perf-under-load M1: a failed reading by step and code (DL-12)
     "test/support/load-diag-math.ts", // perf-under-load M1: the diagnostics' arithmetic
     "test/support/load-memory.ts", // MAWS #1048: the diagnostics' memory section
+    "test/support/load-terminals.ts", // MAWS #1049: what an unshown terminal costs, from the terminals diagnostic
     "test/support/heap-summary.ts", // perf-under-load M1: the owners diagnostic's heap summary
     "test/support/load-release.ts", // perf-under-load M12: the follow-release diagnostic's arithmetic
     "test/support/profile-summary.ts", // perf-under-load M12: main's idle CPU profile by function

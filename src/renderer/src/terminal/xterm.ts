@@ -1,7 +1,8 @@
 // The xterm.js adapter (C9 Interfaces *Terminal renderer adapter*, Residue *Renderer*, *WebGL policy*): xterm 6.0.0
 // with the fit, web-links, unicode-graphemes and serialize addons, and the WebGL addon held only while visible.
-// Nothing from xterm's proposed API beyond what the graphemes addon needs; one guarded internal call, the dated
-// exception of the M5 ruling (`scroll-up.ts`: `CSI S` rows into scrollback).
+// Nothing from xterm's proposed API beyond what the graphemes addon needs. Its internals are touched in three guarded
+// places: the dated exception of the M5 ruling (`scroll-up.ts`: `CSI S` rows into scrollback), a hidden terminal's
+// selection (`paused-selection.ts`), and the event that tells a person's input from a reply, during a replay.
 import { FitAddon } from '@xterm/addon-fit';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes';
@@ -22,7 +23,11 @@ import {
   type TerminalTheme,
 } from './renderer';
 import { imeTraceRequested, installImeTrace } from './ime-trace'; // P2-F S ime-trace, temporary
+import { holdSelectionWhilePaused } from './paused-selection';
 import { installScrollUpIntoScrollback } from './scroll-up';
+
+const FOCUS_IN = '\x1b[I';
+const FOCUS_OUT = '\x1b[O';
 
 const toXtermTheme = (theme: TerminalTheme): ITheme => ({
   background: theme.background,
@@ -64,7 +69,39 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
   terminal.attachCustomKeyEventHandler((ev) => keyFilter(ev));
   installScrollUpIntoScrollback(terminal, { version: xtermVersion, refresh: () => terminal.refresh(0, terminal.rows - 1) });
   terminal.open(element);
+  holdSelectionWhilePaused(terminal, xtermVersion);
   installImeTrace(terminal.textarea!, (cb) => terminal.onData(cb), imeTraceRequested(location.search)); // P2-F S ime-trace, temporary
+
+  // What the emulator sends the pty. In a replay it is asked again what the program's terminal has already answered, so
+  // while one is being parsed only a person's input goes out: xterm says input is one just before it sends it, on an
+  // internal event (without which, on another xterm, a replay's few milliseconds would drop typing too). A mode a replay
+  // restores is no question, though: with focus reporting left on, the program hears the focus as it is now.
+  const dataListeners = new Set<(input: string) => void>();
+  const send = (data: string) => dataListeners.forEach((cb) => cb(data));
+  let replays = 0; // written and not yet parsed
+  let replaying = false; // one is being parsed
+  let typed = false;
+  let focusReport: string | null = null;
+  (terminal as unknown as { _core?: { coreService?: { onUserInput?(cb: () => void): void } } })._core?.coreService?.onUserInput?.(() => (typed = true));
+  terminal.onData((data) => {
+    const byPerson = typed;
+    typed = false;
+    if (!replaying || byPerson) send(data);
+    else if (data === FOCUS_IN || data === FOCUS_OUT) focusReport = data;
+  });
+  const replay = (data: Uint8Array | string, onParsed: () => void) => {
+    replays += 1;
+    terminal.write('', () => (replaying = true));
+    terminal.write(data, () => {
+      replaying = false;
+      replays -= 1;
+      if (replays === 0) {
+        if (focusReport !== null && terminal.modes.sendFocusMode) send(focusReport);
+        focusReport = null;
+      }
+      onParsed();
+    });
+  };
 
   let acceleration: Acceleration = 'dom';
   const accelerationListeners = new Set<(a: Acceleration) => void>();
@@ -77,11 +114,24 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
   // The WebGL addon is loaded after open() and only while the terminal is visible. The addon itself waits three
   // seconds for the browser to restore a lost context before it fires onContextLoss (Residue *WebGL policy*); then
   // it is dropped at once and the DOM renderer continues (the next show retries).
+  // A released context is lost on purpose (ticket 1049): a context merely dropped keeps its GPU memory, about 33 MiB,
+  // until the page's next garbage collection. The addon is disposed first, so it hears no loss to report or to wait out.
   let webgl: WebglAddon | null = null;
   let visible = false;
+  const webglContext = (): WebGL2RenderingContext | null => {
+    // Asking a canvas for the kind of context it already holds returns that context; the addon's other canvases are 2D
+    // and answer null.
+    for (const canvas of element.querySelectorAll('canvas')) {
+      const gl = canvas.getContext('webgl2');
+      if (gl) return gl;
+    }
+    return null;
+  };
   const releaseWebgl = () => {
+    const context = webgl && webglContext();
     webgl?.dispose();
     webgl = null;
+    context?.getExtension('WEBGL_lose_context')?.loseContext();
     setAcceleration('dom');
   };
   const acquireWebgl = () => {
@@ -130,8 +180,11 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
     get acceleration() {
       return acceleration;
     },
-    write: (data, onParsed) => terminal.write(data, onParsed),
-    onData: (cb) => terminal.onData(cb).dispose,
+    write: (data, onParsed, replayed = false) => (replayed ? replay(data, onParsed) : terminal.write(data, onParsed)),
+    onData(cb) {
+      dataListeners.add(cb);
+      return () => dataListeners.delete(cb);
+    },
     onTitle: (cb) => terminal.onTitleChange(cb).dispose,
     onBell: (cb) => terminal.onBell(cb).dispose,
     onAccelerationChange(cb) {
@@ -194,16 +247,8 @@ export function createXtermRenderer(opts: RendererOptions): TerminalRenderer {
       else releaseWebgl();
     },
     simulateContextLoss() {
-      // The addon's canvas is the one WebGL canvas under the container; asking it for the context it already holds
-      // returns that context, whose lose_context extension fires `webglcontextlost` like a real eviction.
-      for (const canvas of element.querySelectorAll('canvas')) {
-        const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
-        const ext = gl?.getExtension('WEBGL_lose_context');
-        if (ext) {
-          ext.loseContext();
-          return;
-        }
-      }
+      // While the addon still draws with it, losing the context fires `webglcontextlost` like a real eviction.
+      webglContext()?.getExtension('WEBGL_lose_context')?.loseContext();
     },
     probe: () => probe,
     dispose() {

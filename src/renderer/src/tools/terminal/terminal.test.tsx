@@ -29,7 +29,7 @@ const registry = vi.hoisted(() => {
   let infos: TerminalInfo[] = [];
   let host: HostState | null = { state: 'ready', pid: 1, restarts: 0, revision: 1 };
   let others = new Map<string, HostState>(); // P5 O7 M3: other machines' pty host states, by machine
-  const renderer = { getSelection: vi.fn(() => 'picked'), hasSelection: vi.fn(() => true), selectAll: vi.fn(), clear: vi.fn(), paste: vi.fn() };
+  const renderer = { getSelection: vi.fn(() => 'picked'), hasSelection: vi.fn(() => true), selectAll: vi.fn(), paste: vi.fn() };
   const publish = () => listeners.forEach((cb) => cb(infos, host));
   let next = 0;
   return {
@@ -94,6 +94,7 @@ const registry = vi.hoisted(() => {
       }),
       mount: vi.fn(),
       unmount: vi.fn(),
+      clear: vi.fn(),
       focus: vi.fn(),
       foreground: vi.fn(async () => ({ process: 'zsh', busy: false })),
       idle: vi.fn(async () => true),
@@ -1031,7 +1032,7 @@ describe('terminal view', () => {
     expect(registry.renderer.selectAll).toHaveBeenCalled();
     open();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Clear' }));
-    expect(registry.renderer.clear).toHaveBeenCalled();
+    expect(registry.terminals.clear).toHaveBeenCalledWith('t1'); // the registry's, which checkpoints what no replay would redo
     open();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Attach selection to chat' }));
     expect(screen.queryByRole('menu', { name: 'terminal' })).toBeNull();

@@ -16,17 +16,19 @@ import type { KindStanding, MachineStanding } from './parts';
  * How main stands with the hub. `off`: signed out, or the hub no longer takes this device. `connecting`: no answer yet.
  * `down`: the last try had no answer it could use, with why, and when the hub last answered (null: not since it began):
  * `unreachable`; `clock`, the hub refuses this Mac's requests as signed at another time than now; `refused`, the
- * organization sign-in has ended or the hub does not take the proof.
+ * organization sign-in has ended or the hub does not take the proof. `kinds`, where any: what other Macs last said over
+ * their links that they send, so a window with nothing of another Mac's knows whether anything is missing.
  */
-export type StoreConnection = { state: 'off' } | { state: 'connecting' } | { state: 'up' } | { state: 'down'; cause: 'unreachable' | 'clock' | 'refused'; since: string | null };
+export type StoreConnection = { state: 'off' } | { state: 'connecting' } | { state: 'up' } | { state: 'down'; cause: 'unreachable' | 'clock' | 'refused'; since: string | null; kinds?: readonly string[] };
 
 /** One kind of one machine, as a window reads it. `loading`: records its index names have not all been read yet. */
 export type WindowKind = KindStanding & { loading: boolean; presses: CopiedPress[] };
 /** `indexed`: the machine's index has been read, so `kinds` is its, not yet-unknown. */
 export type WindowMachine = Omit<MachineStanding, 'kinds'> & { indexed: boolean; kinds: WindowKind[] };
 
-/** An act of this device's that was not applied and has not been told: its press's key, what it was, and its answer;
- * `fate` null where the hub knows no such press. */
+/** An act of this device's that ended with something for the person no window has given them yet: refused, answered in
+ * words this build does not read, or taken back with a note. Its press's key, what it was, and its answer; `fate` null
+ * where the hub knows no such press. A window that showed it, or put the note back, says so (`org.store.told`). */
 export type StoreUntold = { press: string; machine: string; name: string; kind: string; record: string; title: string; lines: PressLine[]; at: string; fate: Extract<PressFate, { state: 'answered' }> | null };
 
 export type StoreHeld = { n: number; connection: StoreConnection; machines: WindowMachine[]; records: Array<{ machine: string; kind: string; records: StoreRead[] }>; untold: StoreUntold[] };
