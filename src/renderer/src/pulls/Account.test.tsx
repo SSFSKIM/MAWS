@@ -1,6 +1,6 @@
 // "What changes" on a pull request's view: its states, one press one ask, and that its words are drawn as text alone.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -20,6 +20,7 @@ const state = (over: Partial<PullAccountState> = {}): PullAccountState => ({ acc
 let fake: ReturnType<typeof fakeClient>;
 let now: PullAccountState;
 let shown = view();
+let queries: QueryClient;
 
 beforeEach(async () => {
   resetShellStores();
@@ -36,13 +37,20 @@ afterEach(() => {
   cleanup();
   delete (window as { maws?: PreloadBridge }).maws;
 });
-async function open(): Promise<HTMLElement> {
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PullView pull={REF} /></QueryClientProvider>);
-  const box = await screen.findByRole('region', { name: 'What changes' });
+/** What is read, or read again for an event, has come and is drawn. */
+const readAll = async () => {
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+  await waitFor(() => expect(queries.isFetching()).toBe(0));
+  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+};
+async function open(): Promise<HTMLElement> {
+  queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={queries}><PullView pull={REF} /></QueryClientProvider>);
+  const box = await screen.findByRole('region', { name: 'What changes' });
+  await readAll();
   return box;
 }
-const come = (next: PullAccountState) => act(async () => { now = next; fake.event('pulls.accountChanged', REF); await new Promise((done) => setTimeout(done, 0)); });
+const come = async (next: PullAccountState) => { now = next; act(() => fake.event('pulls.accountChanged', REF)); await readAll(); };
 const button = (box: HTMLElement, name: string) => within(box).queryByRole('button', { name });
 
 it('is written on a press alone, once, of the commit shown, and can be stopped', async () => {
@@ -94,7 +102,8 @@ it('writes nothing over commits that were not looked at', async () => {
   const box = await open();
   expect(box.textContent).not.toContain('Out of date');
   shown = view({ head: head('d8'), commits: [oid('c7'), oid('d8')] });
-  await act(async () => { fake.event('pulls.changed', { pulls: [REF] }); await new Promise((done) => setTimeout(done, 0)); });
+  act(() => fake.event('pulls.changed', { pulls: [REF] }));
+  await readAll();
   expect(box.textContent).toContain('Out of date. New commits arrived: show them to write it again.');
   expect(within(box).queryAllByRole('button')).toEqual([]);
 });
