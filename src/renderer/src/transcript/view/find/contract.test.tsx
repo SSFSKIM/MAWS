@@ -21,7 +21,6 @@ import { useAttention } from '../../../stores/attention';
 import { useTranscriptStore } from '../../../stores/transcript';
 import { journalToEvents } from '../../dev/journal';
 import { rowsOf, withAllExpanded } from '../../model/derive';
-import { runOfOneCaption } from '../../model/groups';
 import { findPartsOf, fold, matchesIn, type CallLineOf, type FindPart } from '../../model/find';
 import { applyEvents, createState } from '../../model/reduce';
 import type { Cell, Row, RowId, TurnId } from '../../model/rows';
@@ -183,7 +182,7 @@ describe('a call’s line (decision 27, as corrected on 2026-12-02)', () => {
     expect(counted(mounted, 'approval')).toBe(1);
   });
 
-  it('a call alone in its run, held by a permission that names no call of its turn: its run’s caption, as its line draws it', async () => {
+  it('a call alone in its run, held by a permission that names no call of its turn: what it is to do, as its line draws it', async () => {
     const { store } = await callsOf((b) => {
       b.toolUse('mk', 'Bash', { command: 'make check' }, 'm1', 0);
       b.toolUse('pane', 'mcp__maws__show_pane', { pane: 'browser' }, 'm1', 1); // a call that never joins a run: make check stands alone
@@ -196,9 +195,9 @@ describe('a call’s line (decision 27, as corrected on 2026-12-02)', () => {
     const mounted = mount(row, { storeKey: store.key, lineOf: lineFor(store.key) });
     expect(mounted.root.querySelector('[data-held]'), 'the line is held').not.toBeNull();
     const words = wordsOf(mounted, mounted.parts[0]);
-    expect(words).toBe(runOfOneCaption(row as Extract<Row, { kind: 'cell' }>).replaceAll('`', ''));
-    holdsTheContract(mounted, ['ran a command', 'make check', 'running']);
-    expect(counted(mounted, 'make check')).toBe(0);
+    expect(words).toBe('Run make check');
+    holdsTheContract(mounted, ['run make', 'make check', 'running']);
+    expect(counted(mounted, 'make check')).toBe(1);
     expect(counted(mounted, 'running')).toBe(0);
   });
 
@@ -222,11 +221,22 @@ describe('a message’s and a notice’s line (decision 27: the line’s preview
   const message = (fields: Record<string, unknown> = {}) =>
     hand('m1', { kind: 'agent_message', direction: 'from_child', from: null, to: null, flow: 'in', text: 'Gauge readings are in', body: 'Gauge readings are in.\nNorth offset 0.42 mm, south 0.03 mm.', ...fields });
 
-  it('a message: its preview’s words are counted in the opened body only, and the line is no scope', () => {
+  it('a message: its words are counted once, in its body, and its line is no scope', () => {
     const mounted = mount(message());
     holdsTheContract(mounted, ['gauge readings', 'south 0.03', 'offset']);
     expect(counted(mounted, 'gauge readings')).toBe(1);
-    expect(mounted.root.querySelector('.transcript-line-words')?.closest(`[${FIND_PART}]`) ?? null).toBeNull();
+    expect(mounted.root.querySelector('.transcript-peer-line-of')!.querySelector(`[${FIND_PART}]`)).toBeNull();
+  });
+
+  // Closed, the row leaves out the address its line has said already, so what it draws is not what find counts
+  it('a message that opens with an address: a scope only once it is open and drawn whole', () => {
+    const row = message({ body: '@bench the gauge readings are in' });
+    const closed = renderRow(row).container;
+    expect([closed.querySelector('.transcript-peer-body')?.textContent, closed.querySelector(`[${FIND_PART}]`)]).toEqual(['the gauge readings are in', null]);
+    cleanup();
+    const mounted = mount(row);
+    holdsTheContract(mounted, ['@bench', 'gauge readings']);
+    expect(counted(mounted, '@bench')).toBe(1);
   });
 
   it('a hand-back: its report is what is searched', () => {
@@ -237,7 +247,7 @@ describe('a message’s and a notice’s line (decision 27: the line’s preview
   });
 
   it('a message from another session: its send state and its Reply are never marked', () => {
-    const peer = { sender: { name: 'bench', address: 'bench@lab', owners: null }, recipient: null, body: 'Reply when the reply is ready', preview: 'Reply when the reply is ready', summary: null, replyTo: 'bench@lab', result: 'sent', resultText: null };
+    const peer = { sender: { name: 'bench', address: 'bench@lab', session: null, owners: null }, recipient: null, body: 'Reply when the reply is ready', preview: 'Reply when the reply is ready', summary: null, replyTo: 'bench@lab', result: 'sent', resultText: null };
     const mounted = mount(message({ direction: 'between', peer }));
     expect(mounted.root.querySelector('.transcript-peer-reply')).not.toBeNull();
     holdsTheContract(mounted, ['reply', 'sent']);

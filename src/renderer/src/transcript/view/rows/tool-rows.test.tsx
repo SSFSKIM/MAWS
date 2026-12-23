@@ -19,7 +19,7 @@ it('shows each call’s summary without exposing input or output until that call
   useTranscriptStore.getState().expandAll(store.key);
   const view = renderRow(rowOf(store.rows(), 'group'), { storeKey: store.key });
   expect(screen.getByRole('button', { name: 'Checked decimal parsing' })).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Ran /dataviz' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Read the skill dataviz' })).toBeTruthy();
   expect(view.container.textContent).not.toContain('python3');
   expect(view.container.textContent).not.toContain('Loaded skill instructions');
   fireEvent.click(screen.getByRole('button', { name: 'Checked decimal parsing' }));

@@ -3,7 +3,8 @@
 // it. A name opens its session or agent. Whether it got there is said only where it did not, is held or cannot be told.
 // The state is drawn on the newest row that names the party, and on an older one while it is pointed at (binding 5). A
 // peer's name is followed by the owners its sminos frame names, by the sidebar's rule (P5 O15 M2b, §J: a display of the
-// frame, not a verification). A message from another session that can be answered offers Reply at the line's end, on
+// frame, not a verification); every owner with its email, and why a message is held or not confirmed, are tips the keyboard
+// reaches, which stand under the line where nothing points. A message from another session that can be answered offers Reply at the line's end, on
 // hover or focus (always where nothing points, T75), and keeps it while the composer it opens is open (E7).
 // The root keeps the class `transcript-peer` and, for a message between sessions, its `data-peer`, which the live e2e
 // specs and the agents harness select by.
@@ -17,6 +18,7 @@ import { useTranscriptStore } from '../../../stores/transcript';
 import { ownerEntries, ownerIdsOf, ownersLabel } from '../../../sidebar/owners';
 import { readable, useWhileShown } from '../../../app/shown';
 import { Tip } from '../../../ui/tip';
+import { TouchFact } from '../../../ui/touch-fact';
 import { useDisclosure, useRowSession, useTranscriptContext } from '../context';
 import { useSearched } from '../searched';
 import { Chevron } from './parts';
@@ -46,9 +48,13 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
   const parties = partiesOf(row);
   const delivery = deliveryOf(row);
   const words = messageWhole(row);
+  const drawn = open ? words : withoutAddress(words); // closed, its line has already said whom it went to
   const more = hasMore(words) || (delivery !== null && parties.length > 1);
   const later = asked === null ? 0 : Date.parse(row.at) - Date.parse(asked);
   const reply = peer !== null && peer.replyTo !== null && acts === undefined ? peer.replyTo : null; // Peers M3: a mount that withholds the session's acts draws no Reply
+  const everyOwner = owners !== null && owners.every !== owners.label ? owners.every : null; // more than the drawn label
+  const lone = parties.length === 1;
+  const why = delivery === null || (lone && delivery.tone === 'bad') ? null : delivery.why; // a lone failure's stands under the line
   const press = () => {
     if (window.getSelection()?.isCollapsed !== false) toggle(); // a drag over the words selects them
   };
@@ -65,13 +71,11 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
       <div className="transcript-peer-line-of">
         <GutterMark name={row.flow} />
         <span className="sr-only">{`${messageArrowWords(row.flow === 'out' ? '→' : '←')} `}</span>
-        <Tip content={owners !== null && owners.every !== owners.label ? owners.every : null}>
-          <span className="transcript-peer-who">
-            {whoOf(row).map((piece, i) => (piece.party === undefined ? piece.text : <PartyName key={i} party={piece.party} />))}
-            {owners !== null && <span className="transcript-faint" data-owners="">{` ${owners.label}`}</span>}
-          </span>
-        </Tip>
-        {delivery !== null && <FactText tone={delivery.tone}><Tip content={delivery.why}><span className="transcript-peer-state" data-result={peer?.result}>{delivery.text}</span></Tip></FactText>}
+        <span className="transcript-peer-who">
+          {whoOf(row).map((piece, i) => (piece.party === undefined ? piece.text : <PartyName key={i} party={piece.party} />))}
+        </span>
+        {owners !== null && <Tip content={everyOwner} description={everyOwner}><span className="transcript-faint" data-owners="" tabIndex={everyOwner === null ? undefined : 0}>{owners.label}</span></Tip>}
+        {delivery !== null && <FactText tone={delivery.tone}><Tip content={why} description={why}><span className="transcript-peer-state" data-result={peer?.result} tabIndex={why === null ? undefined : 0}>{delivery.text}</span></Tip></FactText>}
         {later >= LATER_MS && <FactText>{MESSAGE.later(Math.floor(later / LATER_MS))}</FactText>}
         {delivery?.tone !== 'bad' && <NowStanding addresses={parties.flatMap((party) => party.address ?? [])} quiet={!newest} />}
         {more && <button type="button" className="transcript-peer-more" aria-expanded={open} aria-label={MESSAGE.open} onClick={toggle}><Chevron /></button>}
@@ -81,9 +85,11 @@ export function AgentMessageRow({ row }: { row: AgentMessageData }) {
           </button>
         )}
       </div>
-      {delivery?.tone === 'bad' && parties.length === 1 && delivery.why !== null && <p className="transcript-peer-error">{delivery.why}</p>}
-      {/* UX wave U3b, landing 2 (decision 27): the one searched part of a message, its words */}
-      <p className="transcript-peer-body" onClick={more ? press : undefined} data-find-part={searched ? 'body' : undefined}>{open || searched ? words : withoutAddress(words)}</p>
+      <TouchFact block className="text-ui-sm [overflow-wrap:anywhere]">{[everyOwner, why].filter((part) => part !== null).join('\n')}</TouchFact>
+      {delivery?.tone === 'bad' && lone && delivery.why !== null && <p className="transcript-peer-error">{delivery.why}</p>}
+      {/* UX wave U3b, landing 2 (decision 27): the one searched part of a message, its words, where it draws them whole
+          (find opens the row on its way to a match) */}
+      <p className="transcript-peer-body" onClick={more ? press : undefined} data-find-part={searched && drawn === words ? 'body' : undefined}>{drawn}</p>
       {open && delivery !== null && parties.length > 1 && (
         <ul className="transcript-peer-parties" aria-label="Who got it">
           {parties.map((party, i) => (
