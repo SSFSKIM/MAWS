@@ -13,7 +13,7 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { machineOf } from '@shared/machine/address';
 import { useShownEffort } from '../composer/effective-effort';
 import { intentBindings } from '../composer/frame/bindings';
-import { aliasOf, bareModel, DEFAULT_ROW, EFFORT_WORDS, modelAsk, rowFor, titleOf } from '@shared/sessions/model-label';
+import { aliasOf, DEFAULT_ROW, EFFORT_WORDS, modelAsk, rowFor, titleOf } from '@shared/sessions/model-label';
 import { useSetupIntent, type ModelListOrigin } from '../composer/setup-intent';
 import { acquireSession, refusalWords } from '../sessions/acquire'; // P2-A
 import { availabilityRefusal, useAvailability } from '../sessions/availability'; // P2-A
@@ -24,7 +24,7 @@ import { isStarting, listedModelsOf, rememberListedModels, setChipView, useCompo
 import { digitOf } from '../statusline/ModeMenu'; // UX wave U4a M5: the menus' one digit rule
 import { useSessions } from '../stores/sessions';
 import { useRemoteUnavailable } from '../lane-b/remote-unavailable'; // P5 O7 M8
-import { readMachineModels, useLaneAContext, useLaneAReading, useLaneAState } from '../stores/lane-a'; // P5 O9 M5
+import { readMachineModels, useLaneAContext, useLaneAState } from '../stores/lane-a'; // P5 O9 M5
 import { useSessionControls } from '../session/controls/controls-for'; // P5 O9 M5
 import { rowRunning } from '../session/controls/lane-a';
 import { tokens } from '../statusline/format';
@@ -415,13 +415,13 @@ function LastKnownList({ at }: { at: string | null }) {
   return SELECTOR.lastKnownAt(age < 60_000 ? SELECTOR.underMinute : formatAgo(age, { narrow: true }));
 }
 
-// The context window in force in a running session, as its engine last said it; null for one that runs nothing, and for a
-// terminal session whose reading was of another model than `id`, the one it is on now.
-function useWindowInForce(appSessionId: AppSessionId, id: string | null): number | null {
+// The context window in force in a running session, as its engine last said it; null for one that runs nothing. Both
+// belong to the model that runs: the engine host samples again as the model changes, and a terminal's reading of another
+// model says no window (`laneAContextOf`).
+function useWindowInForce(appSessionId: AppSessionId): number | null {
   const live = useSessions((s) => (s.engine.get(appSessionId)?.process === 'ready' ? (s.digests.get(appSessionId)?.context?.maxTokens ?? null) : null));
   const terminal = useLaneAContext(appSessionId)?.window?.maxTokens ?? null;
-  const read = useLaneAReading(appSessionId)?.answer.model;
-  return live ?? (id !== null && read !== undefined && bareModel(read) === bareModel(id) ? terminal : null);
+  return live ?? terminal;
 }
 
 function SelectorBody({ name, args, binding, state, error, appSessionId, focusSlider }: { name: Name; args: string; binding: Binding; state: string; error: string | null; appSessionId: AppSessionId; focusSlider: boolean }) {
@@ -462,7 +462,7 @@ function SelectorBody({ name, args, binding, state, error, appSessionId, focusSl
 
   const shownRow = rowFor(binding.models, binding.shown) ?? rowOf(binding.models, binding.shown);
   // the running model's window is the one the engine reports for the session; the others' what the machine's settings give
-  const inForce = useWindowInForce(appSessionId, shownRow?.resolvedModel ?? shownRow?.value ?? null);
+  const inForce = useWindowInForce(appSessionId);
   const running = inForce === null || binding.pending || shownRow === undefined ? null : { value: shownRow.value, window: inForce };
   const { claude, gateway } = presentModels(binding.models.filter((m) => m.value !== DEFAULT_ROW), { autoUnreported: binding.autoUnreported, running });
   // the row checked: the one asked for, else (the session's default) the one it runs or will start on, when that is known

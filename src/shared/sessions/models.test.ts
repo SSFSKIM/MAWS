@@ -55,4 +55,14 @@ describe('the built-in catalogue', () => {
     expect(BUILTIN_MODELS.map((row) => listName(row, BUILTIN_MODELS))).toEqual(['Opus 5.6', 'Opus 5.6', 'Fable 5.2', 'Sonnet 5.6', 'Haiku 5.5']);
     expect(rowFor(BUILTIN_MODELS, 'claude-sonnet-5-6')?.value).toBe('sonnet');
   });
+
+  it('keeps “(1M context)” only on the row it tells from another of the same name', () => {
+    const rows = [
+      { value: 'default', displayName: 'Default (recommended)', resolvedModel: 'claude-opus-5-6' },
+      { value: 'opus', displayName: 'Opus', resolvedModel: 'claude-opus-5-6' },
+      { value: 'opus[1m]', displayName: 'Opus 5.6 (1M context)', resolvedModel: 'claude-opus-5-6[1m]' },
+      { value: 'sonnet[1m]', displayName: 'Sonnet 5.6 (1M context)', resolvedModel: 'claude-sonnet-5-6[1m]' },
+    ];
+    expect(rows.map((row) => listName(row, rows))).toEqual(['Opus 5.6', 'Opus 5.6', 'Opus 5.6 (1M context)', 'Sonnet 5.6']);
+  });
 });

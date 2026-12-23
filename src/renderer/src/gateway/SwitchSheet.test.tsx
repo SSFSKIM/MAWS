@@ -168,6 +168,25 @@ describe('pickDirectModel', () => {
     useSetup.setState({ intents: new Map() });
   });
 
+  it('keeps “(1M context)” on the row it tells from another of the same name, and on no other', async () => {
+    backend.script('engine.models', () => ({
+      models: [
+        { value: 'opus', displayName: 'Opus 5.6', resolvedModel: 'claude-opus-5-6' },
+        { value: 'opus[1m]', displayName: 'Opus 5.6 (1M context)', resolvedModel: 'claude-opus-5-6[1m]' },
+        { value: 'sonnet[1m]', displayName: 'Sonnet 5.6 (1M context)', resolvedModel: 'claude-sonnet-5-6[1m]' },
+      ],
+      source: 'live',
+      at: null,
+    }));
+    wrap(<GatewayDialogs />);
+    const picked = pickDirectModel(ID);
+    const dialog = await screen.findByRole('dialog', { name: 'Choose a Claude model' });
+    await within(dialog).findByRole('radio', { name: /^Sonnet/ });
+    expect(within(dialog).getAllByRole('radio').map((radio) => radio.firstChild?.textContent)).toEqual(['Opus 5.6', 'Opus 5.6 (1M context)', 'Sonnet 5.6']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(await picked).toBeNull();
+  });
+
   // L99 (P2-F): a model's auto verdict is the engine's alone. The built-in list (no engine has answered yet) claims none,
   // as the setup intent's conversion does; an engine-answered list keeps its own.
   it.each([

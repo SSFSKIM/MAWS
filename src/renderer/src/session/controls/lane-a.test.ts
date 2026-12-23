@@ -10,7 +10,7 @@ import { item, record, T0 } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
 import { at } from '../../../../../test/support/machine';
 import { EMPTY_CATALOG } from '../../stores/catalog';
-import { applyLaneAState, connectLaneA, resetLaneAStore, useLaneA } from '../../stores/lane-a';
+import { applyLaneAState, connectLaneA, laneAModelsOf, readMachineModels, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { laneACatalog, laneAState } from '../../lane-a/test-support/lane-a-state';
 import { resetUploadFollows } from '../../lane-a/uploads';
 import { resetLaneAWatches } from '../../lane-a/watches';
@@ -313,12 +313,14 @@ describe('the chips', () => {
     expect(new Set(rows.map((r) => r.resolvedModel)).size).toBe(rows.length);
   });
 
-  it('reads the machine’s list beside the catalog, for the route a terminal takes there, and names the chip from it', async () => {
+  it('reads the machine’s list for the session shown, for the route a terminal takes there, and names the chip from it', async () => {
     const state = laneAState(APP, { model: 'claude/vendor/some-model[1m]' });
     const fake = fakeClient({ 'laneA.list': { states: [state] }, 'laneA.catalog': laneACatalog({ models: { options: OPTIONS, aliases: MAPPED } }), 'engine.models': { models: MACHINE, source: 'cached', at: null } });
     useSessions.setState((s) => ({ records: new Map(s.records).set(APP, rec) }));
     const off = connectLaneA(fake.client);
-    await vi.waitFor(() => expect(useLaneA.getState().models.get(APP)).toBeDefined());
+    await vi.waitFor(() => expect(useLaneA.getState().catalogs.has(APP)).toBe(true));
+    readMachineModels(APP);
+    await vi.waitFor(() => expect(laneAModelsOf(APP)).not.toBeNull());
     expect(fake.invoked('engine.models')).toEqual([{ refresh: false, route: 'machine', cwd: '/work/here' }]);
     const { model } = laneAControls(state, rec, { appSessionId: APP, client: fake.client }).bindings();
     expect(model.label).toBe('Some Model');

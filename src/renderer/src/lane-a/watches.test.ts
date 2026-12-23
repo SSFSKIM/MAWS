@@ -8,7 +8,7 @@ import { addressOf } from '@shared/machine/address';
 import { record } from '../../../../test/support/builders';
 import { fakeClient } from '../../../../test/support/fake-client';
 import { at, OTHER_MACHINE } from '../../../../test/support/machine';
-import { applyLaneAState, contextOf, resetLaneAStore, useLaneA } from '../stores/lane-a';
+import { applyLaneAState, laneAContextOf, resetLaneAStore, useLaneA } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { laneAState } from './test-support/lane-a-state';
 import { opMessagesOf, readLaneA, resetLaneAWatches, watchLaneA, type PlaneEvent } from './watches';
@@ -31,11 +31,27 @@ afterEach(() => vi.useRealTimers());
 describe('the context reading', () => {
   const breakdown = (totalTokens: number) => ({ categories: [], totalTokens, maxTokens: 550_000, percentage: 0, autoCompactThreshold: 517_000, isAutoCompactEnabled: true, model: 'claude-opus-5-6' });
   const usage = (tokens: number) => ({ context: { tokens, window: 1_000_000, percent: Math.round(tokens / 10_000) }, cost: { usd: 1 } });
-  const contextNow = () => contextOf(useLaneA.getState().usage.get(A) ?? null, useLaneA.getState().readings.get(A) ?? null);
+  const contextNow = () => {
+    const s = useLaneA.getState();
+    const context = laneAContextOf(s.states.get(A), s.catalogs.get(A), s.usage.get(A) ?? null, s.readings.get(A) ?? null);
+    return context && { totalTokens: context.totalTokens, window: context.window };
+  };
+  const answered = (totalTokens: number, over: Record<string, unknown> = {}) => ({ ok: true, result: { context: { breakdown: { ...breakdown(totalTokens), ...over } } } });
+  async function read(model = 'claude-opus-5-6[1m]') {
+    const fake = fakeClient({ 'laneA.watch': { watch: 'w-1' } });
+    applyLaneAState(A, laneAState(A, { model }));
+    watchLaneA(A, () => {}, { client: fake.client });
+    await settle();
+    const plane = (...messages: unknown[]) => fake.event('laneA.plane', { appSessionId: A, watch: 'w-1', messages });
+    plane(msg('snapshot', { streaming: [], usage: usage(275_000) }, 0));
+    await fake.reply('laneA.read', answered(275_000));
+    expect(contextNow()).toMatchObject({ totalTokens: 275_000, window: { maxTokens: 550_000 } });
+    return { fake, plane };
+  }
 
   it('is asked at the snapshot and after each turn’s usage, one at a time, and gives the window in force', async () => {
     const fake = fakeClient({ 'laneA.watch': { watch: 'w-1' } });
-    applyLaneAState(A, laneAState(A));
+    applyLaneAState(A, laneAState(A, { model: 'claude-opus-5-6[1m]' }));
     watchLaneA(A, () => {}, { client: fake.client });
     await settle();
     fake.event('laneA.plane', { appSessionId: A, watch: 'w-1', messages: [msg('snapshot', { streaming: [], usage: usage(100_000) }, 0)] });
@@ -60,6 +76,50 @@ describe('the context reading', () => {
     fake.event('laneA.plane', { appSessionId: A, watch: 'w-1', messages: [msg('usage', usage(100_000))] });
     await settle();
     expect(contextNow()).toEqual({ totalTokens: 100_000, window: null });
+  });
+
+  it('says no window of a model the session has left, and reads again for the one it is on', async () => {
+    const { fake, plane } = await read();
+    plane(msg('usage', usage(280_000))); // asked while the session was on the model it is leaving
+    applyLaneAState(A, laneAState(A, { model: 'claude-haiku-5-5' }));
+    expect(contextNow()).toEqual({ totalTokens: 280_000, window: null });
+    await fake.reply('laneA.read', answered(280_000));
+    expect(contextNow()).toEqual({ totalTokens: 280_000, window: null });
+    expect(fake.invoked('laneA.read')).toHaveLength(3);
+    await fake.reply('laneA.read', answered(280_000, { maxTokens: 200_000, model: 'claude-haiku-5-5-20260901' }));
+    expect(contextNow()).toMatchObject({ totalTokens: 280_000, window: { maxTokens: 200_000 } });
+  });
+
+  it.each([
+    ['a compaction the bridge ran has ended', msg('compact', { rpc: 'rpc-1', phase: 'end' }, null)],
+    ['the transcript gains a compaction’s boundary', msg('row', { row: { type: 'system', subtype: 'compact_boundary' } })],
+  ])('forgets the figures and reads again when %s, dropping an answer already on its way', async (_, message) => {
+    const { fake, plane } = await read();
+    plane(msg('usage', usage(500_000)));
+    plane(message);
+    expect(contextNow()).toBeNull();
+    await fake.reply('laneA.read', answered(500_000)); // of the conversation before it
+    expect(contextNow()).toBeNull();
+    expect(fake.invoked('laneA.read')).toHaveLength(3);
+    await fake.reply('laneA.read', answered(33_000));
+    expect(contextNow()).toMatchObject({ totalTokens: 33_000, window: { percent: 6, maxTokens: 550_000 } });
+  });
+
+  it('holds only while the terminal is driven, and is gone once MAWS has run the session itself', async () => {
+    const holder = (kind: 'self' | 'terminal') => useSessions.setState({ records: new Map([[A, { ...record('app-a'), holder: kind === 'self' ? { kind } : { kind, pid: 4242 } } as SessionRecord]]) });
+    const held = laneAState(A, { model: 'claude-opus-5-6[1m]' });
+    holder('terminal');
+    await read();
+    applyLaneAState(A, laneAState(A, { bridge: 'observer', model: 'claude-opus-5-6[1m]' })); // no page watches it for a moment
+    expect(contextNow()).toBeNull();
+    applyLaneAState(A, held);
+    expect(contextNow()).toMatchObject({ totalTokens: 275_000, window: { maxTokens: 550_000 } }); // nothing lost by it
+    applyLaneAState(A, null);
+    holder('self');
+    holder('terminal');
+    applyLaneAState(A, held);
+    expect(contextNow()).toBeNull(); // the conversation moved on: nothing until the terminal says more
+    useSessions.setState({ records: new Map() });
   });
 });
 

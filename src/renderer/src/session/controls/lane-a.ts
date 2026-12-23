@@ -53,7 +53,7 @@ import { watchLaneA } from '../../lane-a/watches';
 import { branchLabel } from '../../sessions/branch-label';
 import { canTakeOver } from '../../sessions/holder-custody'; // not record-ops: its imports reach the terminal stack
 import type { SessionCatalog } from '../../stores/catalog';
-import { holdPendingSend, noteLaneASettlement, useLaneA } from '../../stores/lane-a';
+import { holdPendingSend, laneAModelsOf, noteLaneASettlement, useLaneA } from '../../stores/lane-a';
 import { READER } from '../../sessions/share/copy';
 import { learnReaderGrade, whomToAsk } from '../../sessions/share/reader';
 import { pastWindow, RACE } from '../../lane-a/race';
@@ -371,7 +371,7 @@ export function laneAControls(state: LaneAState, record: SessionRecord | null, {
   }
 
   const runs = () => stateNow().override?.model ?? stateNow().model;
-  const machineModels = () => (useLaneA.getState().models.get(appSessionId) as readonly ModelInfo[] | undefined) ?? null;
+  const machineModels = () => laneAModelsOf(appSessionId) as readonly ModelInfo[] | null;
   const models = () => modelRows(catalogNow(), machineModels(), runs());
   const current = () => ({ model: stateNow().override?.model ?? null, effort: stateNow().override?.effort ?? null });
 

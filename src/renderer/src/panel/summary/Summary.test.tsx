@@ -290,7 +290,10 @@ describe('floating session cards', () => {
     act(() => useSessions.setState({ engine: new Map(), digests: new Map([[A, digest(A, { context: { percent: 21.4, totalTokens: 42_812, maxTokens: 200_000, autoCompactThreshold: null } })]]) }));
     // the pushed usage counts against the most the model can hold; the engine's reading names the window in force
     const usage: LaneAUsage = { context: { tokens: 110_000, percent: 11, window: 1_000_000 }, cost: null };
-    act(() => noteLaneAUsage(A, usage));
+    act(() => {
+      applyLaneAState(A, laneAState(A, { model: 'claude-opus-5-6[1m]' }));
+      noteLaneAUsage(A, usage);
+    });
     mount();
     await open('Context');
     expect(within(region('Context')).getByRole('button', { expanded: true }).textContent).toBe('Context');

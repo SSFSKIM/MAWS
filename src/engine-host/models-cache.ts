@@ -52,6 +52,29 @@ export interface ModelEnvSources {
   // the worktree's `.claude/settings.json` and `.claude/settings.local.json` texts (null: not tracked) in place of the
   // cwd's, the local one beneath the store the worktree reads at the main checkout (local-store.ts linkedWorktreeStore)
   project?: { settings: string | null; local: string | null };
+  // what one answer already read, so that the readers behind it parse each file once: the global config can be a megabyte.
+  // Made for one answer and dropped with it, never kept: the files change.
+  files?: SettingsFiles;
+}
+export type SettingsFiles = Map<string, Promise<SettingsRead>>;
+export type SettingsRead = { value: unknown } | { value?: undefined; failed: 'missing' | 'unreadable' };
+
+// A settings file as JSON, or why there is none.
+export function readSettingsFile(file: string, files?: SettingsFiles): Promise<SettingsRead> {
+  const held = files?.get(file);
+  if (held !== undefined) return held;
+  const read = readFile(file, 'utf8').then(
+    (text): SettingsRead => {
+      try {
+        return { value: JSON.parse(text) as unknown };
+      } catch {
+        return { failed: 'unreadable' };
+      }
+    },
+    (error: NodeJS.ErrnoException): SettingsRead => ({ failed: error.code === 'ENOENT' || error.code === 'ENOTDIR' ? 'missing' : 'unreadable' }),
+  );
+  files?.set(file, read);
+  return read;
 }
 
 // The key a launch's catalogue lives under. The engine applies the global config's `env` over its spawn environment,
@@ -79,7 +102,7 @@ export async function catalogueKey(engineVersion: string, gateway: 'gateway' | '
 // `launch`, this launch's (then the project, local and flag settings). A file that is missing sets nothing; one that is
 // there and cannot be read as settings sets nothing too, and is told to `unreadable`.
 export async function layeredEnv(sources: ModelEnvSources, pick: (name: string) => boolean, unreadable: (file: string) => void): Promise<{ shared: Record<string, string>; launch: Record<string, string> }> {
-  const read = (file: string) => settingsEnv(file, pick, unreadable);
+  const read = (file: string) => settingsEnv(file, pick, unreadable, sources.files);
   const given = sources.project;
   // a tracked text (null: none) told as the branch's file, `unreadable` naming it under the worktree's `.claude`
   const textEnv = (text: string | null, name: string) => (text === null ? {} : settingsTextEnv(text, `${name} at the branch's ref`, pick, unreadable));
@@ -160,7 +183,7 @@ async function unmodelledSource(env: Record<string, string>): Promise<string | n
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 // P5 O7 M9 end
 
-function envOf(env: unknown, pick: (name: string) => boolean): Record<string, string> {
+export function envOf(env: unknown, pick: (name: string) => boolean): Record<string, string> {
   if (!isRecord(env)) return {};
   const picked: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
@@ -184,28 +207,33 @@ async function globalConfigEnv(env: Record<string, string>, read: (file: string)
 }
 
 // A settings file's picked env; a missing file sets none, and so does one that is unreadable or malformed (told).
-async function settingsEnv(file: string, pick: (name: string) => boolean, unreadable: (file: string) => void): Promise<Record<string, string>> {
-  let text: string;
-  try {
-    text = await readFile(file, 'utf8');
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') unreadable(file);
+async function settingsEnv(file: string, pick: (name: string) => boolean, unreadable: (file: string) => void, files?: SettingsFiles): Promise<Record<string, string>> {
+  const read = await readSettingsFile(file, files);
+  if ('failed' in read) {
+    if (read.failed === 'unreadable') unreadable(file);
     return {};
   }
-  return settingsTextEnv(text, file, pick, unreadable);
+  return settingsValueEnv(read.value, file, pick, unreadable);
 }
 
 function settingsTextEnv(text: string, file: string, pick: (name: string) => boolean, unreadable: (file: string) => void): Record<string, string> {
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(text) as unknown;
-    if (parsed !== null && !isRecord(parsed)) throw new Error('not an object');
-    if (namesPolicyHelper(parsed)) unreadable(`${file} (names a policy helper)`); // P5 O7 M9: effectiveBaseUrl's fail-closed rule
-    return envOf(isRecord(parsed) ? parsed.env : undefined, pick);
+    parsed = JSON.parse(text) as unknown;
   } catch {
     unreadable(file);
     return {};
   }
+  return settingsValueEnv(parsed, file, pick, unreadable);
+}
+
+function settingsValueEnv(parsed: unknown, file: string, pick: (name: string) => boolean, unreadable: (file: string) => void): Record<string, string> {
+  if (parsed !== null && !isRecord(parsed)) {
+    unreadable(file);
+    return {};
+  }
+  if (namesPolicyHelper(parsed)) unreadable(`${file} (names a policy helper)`); // P5 O7 M9: effectiveBaseUrl's fail-closed rule
+  return envOf(isRecord(parsed) ? parsed.env : undefined, pick);
 }
 
 export class ModelsCache {

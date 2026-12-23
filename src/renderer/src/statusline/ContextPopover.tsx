@@ -10,7 +10,7 @@
 import type { SessionRecord } from '@shared/graph/session';
 import type { GetContextUsageResponse } from '@shared/wire/control';
 import { compactSession, useSessionControls } from '../session/controls/controls-for'; // P5 O9 M4
-import { useLaneAContext, useLaneAReading } from '../stores/lane-a'; // P5 O9 M5
+import { useLaneAContext } from '../stores/lane-a'; // P5 O9 M5
 import { useCommand } from '../ipc/query';
 import { FRESHNESS, useObservedFacts } from '../sessions/observed'; // P2-A
 import { useSessionCatalog } from '../stores/catalog';
@@ -75,7 +75,7 @@ export function ContextPopoverBody({ record, close }: { record: SessionRecord; c
   const controls = useSessionControls(id);
   const driven = controls !== null && controls.turn() !== null;
   const drivenContext = useLaneAContext(id);
-  const drivenReading = useLaneAReading(id)?.answer ?? null; // the engine's own breakdown, through the bridge
+  const drivenReading = drivenContext?.answer ?? null; // the engine's own breakdown, through the bridge
   const compactable = driven ? controls.capability('compact').available : live && catalog.commands.some((c) => c.name === 'compact') && !catalog.terminalOnly.includes('compact');
 
   const compact = async () => {

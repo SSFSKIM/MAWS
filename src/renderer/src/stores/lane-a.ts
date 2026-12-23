@@ -27,7 +27,7 @@
 // `laneA.changed` from any machine is applied, after the list of its machine when one is on its way.
 import type { Job } from 'desk-hub/protocol';
 import { holderOrigin, type LaneAAgent } from '@shared/lane-a/agents';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { SessionRecord } from '@shared/graph/session';
@@ -35,6 +35,7 @@ import type { CommandResult, MawsBridge } from '@shared/ipc/schema';
 import type { DeliveryKey, LaneACatalog, LaneADelivery, LaneAState } from '@shared/ipc/schema/lane-a';
 import { machineOf } from '@shared/machine/address';
 import type { MachineRef } from '@shared/machine/ref';
+import { bareModel } from '@shared/sessions/model-label';
 import type { ModelCatalogueEntry } from '@shared/sessions/models';
 import { contextTotal, type GetContextUsageResponse } from '@shared/wire/control';
 import { ipc } from '../ipc/client';
@@ -76,7 +77,7 @@ export interface LaneAStore {
   uploads: ReadonlyMap<AppSessionId, readonly LaneAUpload[]>; // M7: the composer's uploads, until they went on or are dismissed
   usage: ReadonlyMap<AppSessionId, LaneAUsage>; // the latest `usage` a watch of this page heard (its snapshot's, then each turn's)
   readings: ReadonlyMap<AppSessionId, LaneAReading>; // the engine's own context reading, asked through the bridge after each of those
-  models: ReadonlyMap<AppSessionId, readonly ModelCatalogueEntry[]>; // the models the session's machine lists (`readMachineModels`)
+  models: ReadonlyMap<string, readonly ModelCatalogueEntry[]>; // the models each machine lists for a directory (`readMachineModels`)
   jobs: ReadonlyMap<AppSessionId, readonly Job[]>; // the latest jobs a watch of this page heard (its snapshot's, then each `subagents`)
   agents: ReadonlyMap<AppSessionId, NotedAgents>; // UX wave U8d: the latest subagents a watch of this page heard, beside the jobs
   told: ReadonlyMap<AppSessionId, ReadonlyMap<string, RequestSettlement>>; // M6: settlements an answer of this page was told, by request
@@ -114,7 +115,8 @@ export interface LaneAUsage {
 
 // The engine's `get_context_usage` answer for a terminal session, which the bridge's `read usage` carries: the window in
 // force and where auto-compact runs, which the pushed `usage` does not say (its `window` is the most the model can hold).
-// `of`: the usage it was read after, whose tokens it counts; a later one's are newer than the reading's.
+// `of`: the usage it was read after, whose tokens it counts; a later one's are newer than the reading's. It is read through
+// `laneAContextOf` alone, which says whether it still holds.
 export interface LaneAReading {
   answer: GetContextUsageResponse;
   of: LaneAUsage | null;
@@ -214,27 +216,50 @@ function readCatalog(appSessionId: AppSessionId, state: LaneAState): void {
     if (!result.ok || result.value === null || !useLaneA.getState().states.has(appSessionId)) return;
     const body = result.value;
     useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(appSessionId, body) }));
-    readMachineModels(appSessionId);
   });
 }
 
 // The models a session started where this one runs would list: its machine's own list (`engine.models`), which names each
 // with its version and holds the person's gateway models and custom option, none of which the bridge's catalog does. This
 // machine is asked for the route a terminal takes there, what its settings reach (`machine`); another for its default. A
-// list that is the app's built-in one stands for no machine and is not kept, and a failed read keeps what was read. Read
-// with each catalog, and again as the model menu opens.
-export function readMachineModels(appSessionId: AppSessionId): void {
-  if (catalogClient === null) return;
-  const machine = machineOf(appSessionId);
+// list that is the app's built-in one stands for no machine and is not kept, and a failed read keeps what was read. Read as
+// a session's chip is shown and as its model menu opens, once for a machine and directory in `MODELS_STALE_MS`.
+const MODELS_STALE_MS = 10_000;
+const modelReads = new Map<string, number>(); // when each was last asked, in flight or answered
+function placeKey(appSessionId: AppSessionId): { key: string; cwd: string | null } {
   const cwd = useSessions.getState().records.get(appSessionId)?.directory || null;
-  const ask = { refresh: false, ...(machine === catalogClient.localMachine && { route: 'machine' as const }), ...(cwd !== null && { cwd }) };
-  void catalogClient.invoke('engine.models', ask, { machine }).then((result) => {
-    if (!result.ok || result.value.source === 'builtin' || result.value.models.length === 0 || !useLaneA.getState().states.has(appSessionId)) return;
+  return { key: JSON.stringify([machineOf(appSessionId), cwd]), cwd };
+}
+export function readMachineModels(appSessionId: AppSessionId): void {
+  const client = catalogClient;
+  if (client === null || !useLaneA.getState().states.has(appSessionId)) return;
+  const { key, cwd } = placeKey(appSessionId);
+  const now = Date.now();
+  const asked = modelReads.get(key);
+  if (asked !== undefined && now - asked < MODELS_STALE_MS) return;
+  modelReads.set(key, now);
+  const machine = machineOf(appSessionId);
+  const ask = { refresh: false, ...(machine === client.localMachine && { route: 'machine' as const }), ...(cwd !== null && { cwd }) };
+  void client.invoke('engine.models', ask, { machine }).then((result) => {
+    if (!result.ok) return void modelReads.delete(key); // asked again at the next showing
+    if (result.value.source === 'builtin' || result.value.models.length === 0) return;
     const { models } = result.value;
-    useLaneA.setState((s) => ({ models: new Map(s.models).set(appSessionId, models) }));
+    useLaneA.setState((s) => ({ models: new Map(s.models).set(key, models) }));
   });
 }
-export const useLaneAModels = (appSessionId: AppSessionId): readonly ModelCatalogueEntry[] | null => useLaneA((s) => s.models.get(appSessionId) ?? null);
+export const laneAModelsOf = (appSessionId: AppSessionId): readonly ModelCatalogueEntry[] | null => useLaneA.getState().models.get(placeKey(appSessionId).key) ?? null;
+export function useLaneAModels(appSessionId: AppSessionId): readonly ModelCatalogueEntry[] | null {
+  const cwd = useSessions((s) => s.records.get(appSessionId)?.directory || null);
+  return useLaneA((s) => (s.states.has(appSessionId) ? (s.models.get(JSON.stringify([machineOf(appSessionId), cwd])) ?? null) : null));
+}
+/** Reads the list while a terminal session's chip is shown. */
+export function useMachineModels(appSessionId: AppSessionId): void {
+  const driven = useLaneA((s) => s.states.has(appSessionId));
+  const cwd = useSessions((s) => s.records.get(appSessionId)?.directory || null);
+  useEffect(() => {
+    if (driven) readMachineModels(appSessionId);
+  }, [driven, appSessionId, cwd]);
+}
 
 // One session's state as main reports it; null: the session left lane A.
 export function applyLaneAState(appSessionId: AppSessionId, state: LaneAState | null): void {
@@ -277,27 +302,56 @@ export function noteLaneAReading(appSessionId: AppSessionId, reading: LaneAReadi
   useLaneA.setState((s) => ({ readings: new Map(s.readings).set(appSessionId, reading) }));
 }
 
+// The model a terminal session runs: the one MAWS set, by the id the terminal maps an alias to, else its latest request's.
+const runningModel = (state: LaneAState | undefined, catalog: LaneACatalog | undefined): string | null => {
+  const set = state?.override?.model ?? null;
+  return set === null ? (state?.model ?? null) : (catalog?.models.aliases[set] ?? set);
+};
+// An id without its context tag and date, which one report of a model has and another leaves off.
+const plainModel = (id: string): string => bareModel(id).replace(/-\d{8}$/, '');
+export const laneARunningModel = (s: Pick<LaneAStore, 'states' | 'catalogs'>, appSessionId: AppSessionId): string | null => runningModel(s.states.get(appSessionId), s.catalogs.get(appSessionId));
+
 // How full a terminal session's context is: the tokens in it, and the window in force with where it compacts, once the
-// engine's reading gave them. Without that reading (a bridge that serves no `usage` read) the tokens stand alone: the
-// pushed `window` and `percent` are of the most the model can hold, which is not where the session's context ends.
+// engine's reading gave them. The one rule for every place that shows either: what is said belongs to the session while its
+// terminal's bridge drives it, to the conversation as it stands (a compaction or another holder forgets both,
+// `forgetLaneAContext`) and to the model it runs now. So the window, and the engine's answer it came with, are null while
+// no reading of that model is in, and on a bridge that serves none: the pushed `window` and `percent` are of the most the
+// model can hold, which is not where the session's context ends.
 export interface LaneAContext {
   totalTokens: number;
   window: { percent: number; maxTokens: number; autoCompactThreshold: number | null } | null;
+  answer: GetContextUsageResponse | null;
 }
-export function contextOf(usage: LaneAUsage | null, reading: LaneAReading | null): LaneAContext | null {
-  if (reading === null) return usage?.context.tokens === undefined ? null : { totalTokens: usage.context.tokens, window: null };
+export function laneAContextOf(state: LaneAState | undefined, catalog: LaneACatalog | undefined, usage: LaneAUsage | null, reading: LaneAReading | null): LaneAContext | null {
+  if (state?.bridge !== 'live' && state?.bridge !== 'starting') return null;
+  const running = runningModel(state, catalog);
+  if (reading === null || (running !== null && plainModel(reading.answer.model) !== plainModel(running))) return usage?.context.tokens === undefined ? null : { totalTokens: usage.context.tokens, window: null, answer: null };
   const { maxTokens, autoCompactThreshold, isAutoCompactEnabled } = reading.answer;
   const read = contextTotal(reading.answer).totalTokens;
   const totalTokens = reading.of === usage ? read : (usage?.context.tokens ?? read);
   const window = maxTokens > 0 ? { percent: (totalTokens / maxTokens) * 100, maxTokens, autoCompactThreshold: isAutoCompactEnabled ? (autoCompactThreshold ?? null) : null } : null;
-  return { totalTokens, window };
+  return { totalTokens, window, answer: reading.answer };
 }
 export const useLaneAUsage = (appSessionId: AppSessionId): LaneAUsage | null => useLaneA((s) => s.usage.get(appSessionId) ?? null);
-export const useLaneAReading = (appSessionId: AppSessionId): LaneAReading | null => useLaneA((s) => s.readings.get(appSessionId) ?? null);
 export function useLaneAContext(appSessionId: AppSessionId): LaneAContext | null {
+  const state = useLaneA((s) => s.states.get(appSessionId));
+  const catalog = useLaneA((s) => s.catalogs.get(appSessionId));
   const usage = useLaneAUsage(appSessionId);
-  const reading = useLaneAReading(appSessionId);
-  return useMemo(() => contextOf(usage, reading), [usage, reading]);
+  const reading = useLaneA((s) => s.readings.get(appSessionId) ?? null);
+  return useMemo(() => laneAContextOf(state, catalog, usage, reading), [state, catalog, usage, reading]);
+}
+
+/** The conversation is no longer the one the figures were read of (it was compacted, or MAWS ran it): neither holds. The
+ *  cost stands: it is the session's. */
+export function forgetLaneAContext(appSessionId: AppSessionId): void {
+  const { usage, readings } = useLaneA.getState();
+  const held = usage.get(appSessionId);
+  if (held?.context.tokens === undefined && !readings.has(appSessionId)) return;
+  useLaneA.setState((s) => {
+    const left = new Map(s.readings);
+    left.delete(appSessionId);
+    return { readings: left, ...(held !== undefined && { usage: new Map(s.usage).set(appSessionId, { ...held, context: { window: held.context.window } }) }) };
+  });
 }
 
 // The session's background shells and monitors as main derives them from its transcript (M5). They outlast the watch
@@ -347,6 +401,9 @@ export const useLaneAAgents = (appSessionId: AppSessionId): readonly LaneAAgent[
 useSessions.subscribe((state, before) => {
   if (state.records === before.records) return;
   for (const [appSessionId, noted] of useLaneA.getState().agents) if (fenced(appSessionId, noted.origin)) forgetLaneAAgents(appSessionId);
+  // a session MAWS runs moves on from what its terminal said of its context
+  for (const appSessionId of useLaneA.getState().usage.keys()) if (state.records.get(appSessionId)?.holder.kind === 'self') forgetLaneAContext(appSessionId);
+  for (const appSessionId of useLaneA.getState().readings.keys()) if (state.records.get(appSessionId)?.holder.kind === 'self') forgetLaneAContext(appSessionId);
 });
 
 // P5 O9 M6: what an answer was told of its request's settlement (`not_pending`), kept while the session is in lane A.
@@ -447,6 +504,7 @@ export function connectLaneA(client: MawsBridge = ipc): () => void {
 // Tests: the store and its reads back to empty.
 export function resetLaneAStore(): void {
   reading.clear();
+  modelReads.clear();
   catalogClient = null;
   useLaneA.setState(empty());
 }

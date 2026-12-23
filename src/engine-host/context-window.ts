@@ -20,13 +20,12 @@
 // 1M context (`[1m]`, on the row or on the id a setting maps the alias to), since the engine's model table is its own.
 // `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is the window of a model the engine does not recognise, which a gateway may also declare,
 // so such a row says nothing either.
-import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { configFilePath } from '@shared/engine/config-dir';
 import { EFFECTIVE_WINDOW } from '@shared/sessions/models';
 import { bareModel } from '@shared/sessions/model-label';
 import { localSettingsFiles } from './local-store';
-import { layeredEnv, type ModelEnvSources } from './models-cache';
+import { envOf, layeredEnv, readSettingsFile, type ModelEnvSources, type SettingsFiles } from './models-cache';
 import { managedSettings, managedSettingsDir } from './session-start-hooks';
 
 const LONG_CONTEXT = 1_000_000; // what `[1m]` asks for
@@ -46,14 +45,6 @@ const windowOf = (value: unknown): Window | undefined => (value === 'auto' ? 'au
 // a model as a `modelSettings` key names it: the context tag and a dated id's date are ignored
 const settingsKey = (id: string): string => bareModel(id).replace(/-\d{8}$/, '');
 
-async function readSettings(file: string): Promise<unknown> {
-  try {
-    return JSON.parse(await readFile(file, 'utf8')) as unknown;
-  } catch {
-    return null; // missing or malformed: it configures nothing
-  }
-}
-
 // CLAUDE_CODE_AUTO_COMPACT_WINDOW as the engine reads it: tokens, or a size with `k` or `m`; a bare 100 to 1000 is
 // thousands; one under the minimum is the minimum; null for none and for what it ignores.
 function envWindow(text: string | undefined): number | null {
@@ -68,18 +59,23 @@ function envWindow(text: string | undefined): number | null {
 
 export async function withEffectiveWindows<M extends Row>(models: readonly M[], sources: WindowSources): Promise<M[]> {
   const { env: spawn, cwd } = sources;
-  const { launch: env } = await layeredEnv(sources, (name) => WINDOW_ENV.test(name), () => {});
+  const files: SettingsFiles = sources.files ?? new Map();
+  const readSettings = async (file: string): Promise<unknown> => (await readSettingsFile(file, files)).value ?? null; // missing or malformed: it configures nothing
+  const picked = (name: string) => WINDOW_ENV.test(name);
+  const directory = sources.systemRoot === undefined ? managedSettingsDir(sources.platform) : join(sources.systemRoot, managedSettingsDir(sources.platform));
+  const managed = await managedSettings(directory);
+  // the managed settings' environment is over every other, as the engine applies it (effectiveBaseUrl's rule too)
+  const env: Record<string, string> = Object.assign({}, (await layeredEnv({ ...sources, files }, picked, () => {})).launch, ...managed.map((settings) => envOf(isRecord(settings) ? settings.env : undefined, picked)));
   if (on(env.DISABLE_COMPACT) || on(env.DISABLE_AUTO_COMPACT) || on(env.CLAUDE_CODE_DISABLE_1M_CONTEXT)) return [...models];
   const home = spawn.HOME || null;
   const configDir = spawn.CLAUDE_CONFIG_DIR || (home === null ? null : join(home, '.claude'));
   const restricted = on(spawn.CLAUDE_CODE_RESTRICTED); // no setting source of the user's or the project's is read
-  const files = restricted ? [] : [...(configDir === null ? [] : [join(configDir, 'settings.json')]), ...(cwd === null ? [] : [join(cwd, '.claude', 'settings.json'), ...(await localSettingsFiles(cwd, home))])];
-  const directory = sources.systemRoot === undefined ? managedSettingsDir(sources.platform) : join(sources.systemRoot, managedSettingsDir(sources.platform));
-  const layers = [...(await Promise.all(files.map(readSettings))), ...(await managedSettings(directory))].filter(isRecord);
+  const paths = restricted ? [] : [...(configDir === null ? [] : [join(configDir, 'settings.json')]), ...(cwd === null ? [] : [join(cwd, '.claude', 'settings.json'), ...(await localSettingsFiles(cwd, home))])];
+  const layers = [...(await Promise.all(paths.map(readSettings))), ...managed].filter(isRecord);
 
   let general: Window | undefined;
   let perModel = new Map<string, Window>();
-  let enabled = await legacyEnabled(spawn);
+  let enabled = await legacyEnabled(spawn, readSettings);
   for (const settings of layers) {
     const own = new Map<string, Window>();
     for (const [key, value] of Object.entries(isRecord(settings.modelSettings) ? settings.modelSettings : {})) {
@@ -107,7 +103,7 @@ export async function withEffectiveWindows<M extends Row>(models: readonly M[], 
 }
 
 // `/config`'s auto-compact switch as older engines kept it, in the global config file, beneath every settings source.
-async function legacyEnabled(env: Record<string, string>): Promise<boolean> {
+async function legacyEnabled(env: Record<string, string>, readSettings: (file: string) => Promise<unknown>): Promise<boolean> {
   if (!env.HOME && !env.CLAUDE_CONFIG_DIR) return true;
   const config = await readSettings(configFilePath(env));
   return !(isRecord(config) && config.autoCompactEnabled === false);

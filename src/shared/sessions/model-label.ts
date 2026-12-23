@@ -146,7 +146,8 @@ export function modelName(id: string | null, rows: readonly Row[], state: { effo
 // A catalogue row's name in a list: `default` is named by the model it runs (its own display name is the engine's
 // "Default (recommended)", which MAWS never shows), and the list marks it with the Default badge.
 export function listName(row: Row, rows: readonly Row[]): string {
-  if (row.value !== DEFAULT_ROW) return titleOf(row);
+  // "(1M context)" stays only where it tells the row from another of the same title; `default` is always one row's twin
+  if (row.value !== DEFAULT_ROW) return row.displayName !== unsized(row.displayName) && rows.some((other) => other !== row && other.value !== DEFAULT_ROW && titleOf(other) === titleOf(row)) ? row.displayName : titleOf(row);
   const target = defaultTarget(rows);
   return (target && titleOf(target)) ?? aliasOf(DEFAULT_ROW, rows) ?? row.value;
 }

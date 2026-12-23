@@ -45,7 +45,7 @@ import { GetContextUsageResponseSchema } from '@shared/wire/control';
 import { ipc } from '../ipc/client';
 import type { Job } from 'desk-hub/protocol';
 import type { LaneAAgent } from '@shared/lane-a/agents';
-import { laneAAgentsWatchEnded, laneAJobsWatchEnded, noteLaneAAgents, noteLaneAJobs, noteLaneAReading, noteLaneAUsage, useLaneA, type LaneAUsage } from '../stores/lane-a';
+import { forgetLaneAContext, laneAAgentsWatchEnded, laneAJobsWatchEnded, laneARunningModel, noteLaneAAgents, noteLaneAJobs, noteLaneAReading, noteLaneAUsage, useLaneA, type LaneAUsage } from '../stores/lane-a';
 import { learnReaderGrade, readerGradeOf, useReader } from '../sessions/share/reader';
 import { isRemoteLaneA } from './remote-session';
 import { clearCompacting, noteCompacting } from '../stores/compacting'; // UX wave U3b (M4)
@@ -76,7 +76,9 @@ interface Entry {
   early: Payload[]; // what arrived while the open was in flight, its watch id not known yet
   log: SessionMessage[] | null; // the latest snapshot and what followed it, for a consumer that comes later
   overflowed: boolean; // the log was let go past LOG_MAX: a later consumer needs a fresh snapshot
-  reading: 'out' | 'again' | null; // the context reading in flight, and whether usage has moved since it was asked
+  // the context reading in flight: `again` when more usage came since it was asked, `void` when the conversation was
+  // compacted or the model changed, so that what it answers is of neither
+  reading: 'out' | 'again' | 'void' | null;
   off: () => void;
 }
 
@@ -123,7 +125,9 @@ function receive(appSessionId: AppSessionId, entry: Entry, payload: Payload): vo
       for (const message of messages) {
         const usage = message.kind === 'usage' ? message.body : message.kind === 'snapshot' ? (message.body as { usage?: unknown }).usage : null;
         if (usage && typeof usage === 'object' && 'context' in usage) noteLaneAUsage(appSessionId, usage as LaneAUsage);
+        if (compacted(message)) forgetLaneAContext(appSessionId);
         if (message.kind === 'usage' || message.kind === 'snapshot') readContext(appSessionId, entry);
+        else if (compacted(message)) readContext(appSessionId, entry, true);
         if (message.kind !== 'snapshot' && message.kind !== 'subagents') continue;
         const { jobs, subagents, origin } = message.body as { jobs?: unknown; subagents?: unknown; origin?: unknown };
         if (Array.isArray(jobs)) noteLaneAJobs(appSessionId, jobs as Job[]);
@@ -158,26 +162,35 @@ function receive(appSessionId: AppSessionId, entry: Entry, payload: Payload): vo
   // the session's `paused` is a remote link's transport state (M9): the state's link reason says it, and nothing is redrawn
 }
 
+// A message after which the conversation is shorter: the end of a compaction the bridge ran, or the boundary the engine
+// writes for any (typed in the terminal, or its own inside a turn).
+function compacted(message: SessionMessage): boolean {
+  if (message.kind === 'compact') return (message.body as { phase?: unknown }).phase === 'end';
+  if (message.kind !== 'row') return false;
+  const { row } = message.body as { row?: { type?: unknown; subtype?: unknown } };
+  return row?.type === 'system' && row.subtype === 'compact_boundary';
+}
+
 // The engine's own context reading (`get_context_usage`'s summary, a local estimate that asks no API), read through the
-// bridge at the snapshot and after each turn's usage: the pushed usage names the most the model can hold, and only this
-// names the window in force and where auto-compact runs. One read at a time per watch; a bridge that serves none leaves
-// the tokens alone.
-function readContext(appSessionId: AppSessionId, entry: Entry): void {
+// bridge at the snapshot, after each turn's usage, after a compaction and when the model changes: the pushed usage names
+// the most the model can hold, and only this names the window in force and where auto-compact runs. One read at a time
+// per watch; a bridge that serves none leaves the tokens alone.
+function readContext(appSessionId: AppSessionId, entry: Entry, moved = false): void {
   if (entry.watch === null) return;
   if (entry.reading !== null) {
-    entry.reading = 'again';
+    entry.reading = moved || entry.reading === 'void' ? 'void' : 'again';
     return;
   }
   entry.reading = 'out';
   const of = useLaneA.getState().usage.get(appSessionId) ?? null;
   void entry.client.invoke('laneA.read', { appSessionId, watch: entry.watch, kind: 'usage', args: { breakdown: 'summary' } }).then((result) => {
-    const again = entry.reading === 'again';
+    const { reading } = entry;
     entry.reading = null;
-    if (result.ok && result.value.ok) {
+    if (reading !== 'void' && result.ok && result.value.ok) {
       const answer = GetContextUsageResponseSchema.safeParse((result.value.result as { context?: { breakdown?: unknown } } | null)?.context?.breakdown);
       if (answer.success) noteLaneAReading(appSessionId, { answer: answer.data, of });
     }
-    if (again) readContext(appSessionId, entry);
+    if (reading !== 'out') readContext(appSessionId, entry);
   });
 }
 
@@ -230,6 +243,7 @@ function entryFor(appSessionId: AppSessionId, client: MawsBridge, agentId: strin
   });
   const offStore = useLaneA.subscribe((state, before) => {
     if (state.states.get(appSessionId) !== before.states.get(appSessionId)) open(appSessionId, entry);
+    if (agentId === null && laneARunningModel(state, appSessionId) !== laneARunningModel(before, appSessionId)) readContext(appSessionId, entry, true);
   });
   // board 525: a refused read forgotten is asked again
   const offReader = useReader.subscribe((state, before) => {

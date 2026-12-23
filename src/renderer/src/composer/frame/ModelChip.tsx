@@ -6,6 +6,7 @@ import { Popover } from 'radix-ui';
 import { Tip } from '../../ui/tip';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
+import { useMachineModels } from '../../stores/lane-a';
 import { closeChipWidget, requestChipWidget, useComposerStore } from '../../stores/composer';
 import { SELECTOR } from '../../widgets/copy';
 import { slashWidget, useRegisteredWidgets } from '../mentions/widgets';
@@ -23,6 +24,7 @@ const chipWidget = (name: string) => {
 
 export function ModelChip({ appSessionId, binding, onOpen, onClosed }: { appSessionId: AppSessionId; binding: ModelBinding; onOpen?(): void; onClosed?(): void }) {
   useRegisteredWidgets(); // the chip opens once C11's registrations land
+  useMachineModels(appSessionId); // a terminal session's names are its machine's
   const open = useComposerStore((s) => s.chipWidgets.get(appSessionId) ?? null);
   const nonce = open?.nonce ?? null;
   // an open menu reads the engine's models (the composer's `onOpen`), however it was opened
