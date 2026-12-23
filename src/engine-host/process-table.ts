@@ -58,7 +58,7 @@ import type { EngineSessionStatus } from '@shared/engine/status';
 import type { BudgetState } from '@shared/ipc/schema/engine';
 import type { ClientRef } from '@shared/ipc/client'; // P5 O2 M2
 import { defaultBudgetKiB, evaluate, EXITED_ROWS_MAX, onlyWaits, type BudgetPolicy, type BudgetVerdict } from './budget';
-import type { ReleaseTarget, ReleaseVerdict } from './release-gate'; // MAWS #974
+import type { ReleaseCause, ReleaseTarget, ReleaseVerdict } from './release-gate'; // MAWS #974
 import type { AdoptedEngine, AdoptedHome } from './adopted-home'; // MAWS #1131
 import { IdleRelease, type IdleReleasePolicy, type InterestAttention } from './idle-release'; // P5 O2 M2; M14: InterestAttention
 import type { LiveRow } from './live-ledger'; // E10
@@ -203,7 +203,7 @@ export class ProcessTable {
   private readonly gate: Gate | null;
   // MAWS #974 (release-gate.ts): sminos asked before a release stops a row (`releaseAsk`), each row's ask in flight
   // (`asking`), and the end of a mark an archive met in flight (`releaseEnd`)
-  private readonly releaseAsk: ((target: ReleaseTarget) => Promise<ReleaseVerdict>) | null;
+  private readonly releaseAsk: ((target: ReleaseTarget, cause: ReleaseCause) => Promise<ReleaseVerdict>) | null;
   private readonly releaseEnd: ((target: ReleaseTarget) => void) | null;
   private readonly asking = new WeakMap<EngineSession, { target: ReleaseTarget; verdict: Promise<ReleaseVerdict> }>();
   // MAWS #1131 (adopted-home.ts): the proof of the sminos home of an adopted row whose launch names none, its engine's
@@ -224,7 +224,7 @@ export class ProcessTable {
 
   // O16 M5: `gate`, the engine host's (absent: no observer, ever); `psSync`, the reap's step's tree read (by default `ps`
   // itself, or, when a test injects the sampler's `ps`, that sampler's last output: the test's process world)
-  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */; releaseAsk?: (target: ReleaseTarget) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void /* MAWS #974 */; adoptedHome?: (engine: AdoptedEngine) => Promise<AdoptedHome> /* MAWS #1131 */ } = {}) {
+  constructor(opts: { ps?: () => Promise<string>; psDetail?: (pids: readonly number[]) => Promise<string> /* perf-under-load M10 */; sampleMs?: number; log?: (message: string) => void; totalMemBytes?: number; exitedRowsMax?: number /* C12 */; procStartOf?: (pid: number) => string | null /* E10 */; gate?: Gate; psSync?: () => string /* O16 M5 */; isAlive?: (pid: number) => boolean /* P5 O16 panel fix wave 1 follow-up */; attentionGraceMs?: number /* perf-under-load M14: a test's grace */; releaseAsk?: (target: ReleaseTarget, cause: ReleaseCause) => Promise<ReleaseVerdict> /* MAWS #974 */; releaseEnd?: (target: ReleaseTarget) => void /* MAWS #974 */; adoptedHome?: (engine: AdoptedEngine) => Promise<AdoptedHome> /* MAWS #1131 */ } = {}) {
     this.ps = opts.ps ?? census;
     // perf-under-load M10: a test's injected `ps` is its whole process world, census and detail alike
     this.psDetail = opts.psDetail ?? (opts.ps ? null : readDetail);
@@ -714,7 +714,7 @@ export class ProcessTable {
   // MAWS #974: the idle release's ask (idleDue), and the row handed to its reap on an answer that lets it stop; MAWS
   // #1131: for an adopted row whose home was proven (`adopted`), only a command's answer lets it stop
   private idleAsk(session: EngineSession, reap: Reap, adopted: boolean): void {
-    const { target, verdict } = this.askRelease(session);
+    const { target, verdict } = this.askRelease(session, 'idle');
     void verdict.then((answer) => {
       if (this.reapOf(session) !== reap || !this.idle.handing(session)) return;
       const moved = session.status().engineSessionId !== target.engineSessionId;
@@ -775,7 +775,11 @@ export class ProcessTable {
     const reap = this.reapOf(session);
     if (reap === undefined || reap.state !== 'idle') return; // a reap of its own under way: the next sample may pick it
     this.releasing = session; // published with the verdict that picked it (evaluateBudget)
-    const { target, verdict } = this.asking.get(session) ?? this.askRelease(session); // one ask per row: an idle one in flight is the budget's too
+    this.budgetAsk(session, reap, this.asking.get(session) ?? this.askRelease(session, 'budget')); // one ask per row: an idle one in flight is the budget's too
+  }
+
+  // MAWS #974: the budget's stop on the answer to its ask (budgetDue)
+  private budgetAsk(session: EngineSession, reap: Reap, { target, verdict }: { target: ReleaseTarget; verdict: Promise<ReleaseVerdict> }): void {
     void verdict.then((answer) => {
       if (this.releasing !== session || this.reapOf(session) !== reap) return;
       if (session.status().engineSessionId !== target.engineSessionId) {
@@ -786,17 +790,20 @@ export class ProcessTable {
         this.log(`budget release of ${target.appSessionId}: not stopped: the budget no longer calls for it (off, lifted, or the total under it since sminos was asked)`);
         return this.budgetReapEnded(session);
       }
+      // an idle ask it shared kept the session for a message sminos holds, and marked nothing: the budget stops it all the
+      // same, so it asks for the mark itself
+      if (answer.awaiting) return this.budgetAsk(session, reap, this.askRelease(session, 'budget'));
       if (!answer.marked && answer.why !== null) this.log(`budget release of ${target.appSessionId}: not marked with sminos (${answer.why}); stopped anyway, the bound being hard`);
       if (!reap.due('budget', target.engineSessionId)) this.budgetReapEnded(session);
     });
   }
 
   // MAWS #974: sminos asked about the row now (its ask kept while in flight, for `retired`); never rejects
-  private askRelease(session: EngineSession): { target: ReleaseTarget; verdict: Promise<ReleaseVerdict> } {
+  private askRelease(session: EngineSession, cause: ReleaseCause): { target: ReleaseTarget; verdict: Promise<ReleaseVerdict> } {
     const status = session.status();
     const home = this.homeOf(session); // MAWS #1131
     const target: ReleaseTarget = { appSessionId: status.appSessionId, engineSessionId: status.engineSessionId, sminosRoots: session.sminosRoots(), cwd: status.cwd, home: home === 'unknown' ? null : home }; // the budget's best-known home where it is not known
-    const verdict = this.releaseAsk!(target).catch((error: unknown): ReleaseVerdict => ({ stop: false, marked: false, answered: false, why: `the ask failed: ${error instanceof Error ? error.message : String(error)}` }));
+    const verdict = this.releaseAsk!(target, cause).catch((error: unknown): ReleaseVerdict => ({ stop: false, marked: false, answered: false, why: `the ask failed: ${error instanceof Error ? error.message : String(error)}` }));
     const asked = { target, verdict };
     this.asking.set(session, asked);
     void verdict.then(() => {
