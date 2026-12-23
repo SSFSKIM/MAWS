@@ -23,6 +23,16 @@
 // first paid request it reads SHEET_LIVE_ENGINE's build and the loaded plugin's VIDEO_ROUTE_BUILDS (2.1.337 its first),
 // and stops, having spent nothing, where the build is not on the list.
 //
+// The closing run (2026-12-23) adds the `[page-answer]` scene, on the scripted model and with no scene before it
+// (`-g '\[page-answer\]'` runs it alone; the page and its browser as `[c9-html]`'s): the app run again with the page on, so
+// the profile's one `mawsd` serves the page and starts the session the page's answers are for (Acceptance 7 and 8).
+//
+// MAWS #974 (docs/doperpowers/specs/2026-12-02-perf-under-load-design.md, DL-19 and V9) adds two `[held]` scenes, on the
+// scripted model, with no scene before them (`-g '\[held\]'` runs them alone): a session MAWS released to save memory is
+// brought back, once, by a real `sminos say`, the scratch's own sminos daemon holding the message and delivering it. In
+// the first the app is open with no tab for the session; in the second it has quit, and only its `mawsd` runs, the
+// machine's services unloaded. e2e/supervisor.spec.ts's (n″) holds the same against a stand-in for sminos.
+//
 // Every scene but 12, 13 and 20 is answered by the scripted model (e2e/support/model-stub.ts's script, below), so it
 // spends nothing and every request the model was sent is on record; 12, 13 and 20 go on to the gateway's real model under
 // the smallest model and the run's cap, each request priced from its own usage numbers.
@@ -70,7 +80,7 @@ import { invoke, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { offersTool, textTurn, toolTurn, type ModelRequest, type ModelStub, type StubAnswer, type StubTurn } from './support/model-stub';
 import { composer, newChatTab } from './support/prestart';
-import { processesNaming } from './support/processes';
+import { isAlive, processesNaming } from './support/processes';
 import { cardOf, sheetWaitingRow, rowLines, sheetRows, sheetTool } from './support/sheet-look';
 import { menu } from './support/menu';
 import { mainTabs } from './support/shell';
@@ -84,7 +94,7 @@ import {
   deliveriesIn, lastUserText, mawsJournal, mawsLiveConfig, mawsScratchRoot, messagesOf, metaRows, outUsers, removeMawsScratch, ringLines, ringRows, settingsOfSpawn, spawnRows, textsOf, writeMawsScratch,
   type JournalRow, type MawsLiveConfig, type MawsScratch,
 } from './support/sheet-live-maws';
-import { columnsPictured, pageDaemon, placedRead, previewsRead } from './support/sheet-live-c9-surfaces';
+import { appsPage, columnsPictured, pageDaemon, placedRead, previewsRead, watchSheet } from './support/sheet-live-c9-surfaces';
 import { LIVE_HTML, liveHtmlShape, liveVideoShape, refusalsShape, videoSetup, withBroadRead, type LiveQuestion } from './support/sheet-live-c9';
 
 const TURN_MS = 180_000; // a scripted turn and what follows it on a loaded Mac
@@ -127,6 +137,8 @@ const Q = {
   old: q('Which harbour comes first?', ['East', 'West']),
   qq: q('Which colour should late sailings use?', ['Amber', 'Grey']),
   flip: q('Which berth should the new route use?', ['North Berth', 'South Berth']),
+  own: q('Which lamp should the pier light first?', ['Green lamp', 'White lamp'], 'Lamp'),
+  scout: q('Which buoy should the survey start from?', ['Buoy One', 'Buoy Two'], 'Buoy'),
 } as const;
 const builtInAsk = { questions: [{ question: 'Which harbour comes first?', header: 'Harbour', options: [{ label: 'East', description: 'The east harbour' }, { label: 'West', description: 'The west harbour' }], multiSelect: false }] };
 const mawsAsk = { blocking: true, questions: [{ id: 'q1', question: 'Proceed with the import?', modality: 'choice', options: [{ label: 'Yes' }, { label: 'No' }] }] };
@@ -227,9 +239,18 @@ const RULES: Rule[] = [
   ['toolu_s16p_ask', () => textTurn('Asked with the built-in.')],
   ['QSM-S16Q ', () => toolTurn('toolu_s16q_ask', SHEET_TOOL, ask(Q.qq))],
   ['toolu_s16q_ask', () => holdOf('s16q')],
+  // 17: session R, MAWS's ask
+  ['QSM-S17 ', () => toolTurn('toolu_s17_ask', 'mcp__maws__ask', mawsAsk)],
+  ['toolu_s17_ask', () => textTurn('Ask answered.')],
   // 18: session V, a new chat set to MAWS's ask, which the flip serves the sheet (C7)
   ['QSM-S18 ', () => toolTurn('toolu_s18_ask', SHEET_TOOL, ask(Q.flip))],
   ['toolu_s18_ask', () => textTurn('Asked on the sheet.')],
+  // [page-answer]: session Y, a question of its own and one of its subagent's, which ends
+  ['QSM-S21 ', () => toolTurn('toolu_s21_ask', SHEET_TOOL, ask(Q.own))],
+  ['toolu_s21_ask', () => toolTurn('toolu_s21_agent', 'Agent', { description: 'harbour scout', subagent_type: 'general-purpose', prompt: 'QSM-SUB21 ask your question, then finish.', run_in_background: true })],
+  ['toolu_s21_agent', () => textTurn('Asked, and started the scout.')],
+  ['QSM-SUB21 ', () => toolTurn('toolu_sub21_ask', SHEET_TOOL, ask(Q.scout))],
+  ['toolu_sub21_ask', () => textTurn('SUB 21 DONE')],
   // 19: sessions W1 to W3, served MAWS's ask under the e2e seam, each using it once before the flip (C7, decision 1)
   ['QSM-S19A ', () => toolTurn('toolu_s19a_ask', 'mcp__maws__ask', mawsAsk)],
   ['QSM-S19B ', () => toolTurn('toolu_s19b_ask', 'mcp__maws__ask', mawsAsk)],
@@ -237,6 +258,10 @@ const RULES: Rule[] = [
   ['toolu_s19', () => textTurn('Ask answered. I will start the import once the harbour is chosen.')],
   // 20: sessions X1 to X3, the control: new chats after the flip, a first turn of the same kind with no ask
   ['QSM-S20', () => textTurn('I will start the import once the harbour is chosen.')],
+  // [held]: sessions Z1 and Z2, a turn before the release, the message that brings the session back, and one after it
+  ['QSM-HELD-FIRST ', () => textTurn('Ready to wait.')],
+  ['QSM-HELD-WAKE ', () => textTurn('Back for the held message.')],
+  ['QSM-HELD-NEXT ', () => textTurn('And here for the next one.')],
 ];
 
 // The work folder a request belongs to: the one of the run's folders its body names (its cwd), or none (a side request)
@@ -1557,7 +1582,7 @@ test('scene 16: under a sminos that does not know the form: the built-in asks, n
   });
 });
 
-test('scene 17: the channel shows q1 and its outcome once (A.m)', async ({ w }) => {
+test('scene 17: the channel shows q1 and its outcome once; a session set to MAWS asks with ask (A.m, A.n)', async ({ w }) => {
   await scene(w, 's17', async (note) => {
     const a = need(w, 'A');
     // the channel's project is sminos's id of the session's checkout, as MAWS's org-project join derives it
@@ -1577,7 +1602,30 @@ test('scene 17: the channel shows q1 and its outcome once (A.m)', async ({ w }) 
     });
     expect(forQ1.map((e) => (e as { kind?: string }).kind).sort(), 'one question entry and one answered entry for q1').toEqual(['answered', 'question']);
     note('channel', { q1Entries: forQ1.map((e) => (e as { kind?: string }).kind) });
-    // A.n, a session set to MAWS still asking with `ask`, ended at C7's flip: scene 18 holds what such a session gets now
+    // A.n: a session whose stored question tool is MAWS's is served `ask`, and no sheet, while C7's flip is held (the
+    // owner, 2026-12-23; the charter's Decision Log). Under the flip it is served the sheet, which scene 18 holds. Its
+    // launch is told by the proof alone: every launch's settings name the sminos home (#974)
+    const r = await startSession(w, 'R', 29, 'QSM-S17 Ask with MAWS’s ask.', { mawsTools: FULL_MAWS_TOOL_SET });
+    await show(w, r);
+    const form = w.page.locator('[data-region="main"] section.transcript-ask').last().locator('.transcript-ask-form [data-hover-ask]');
+    await expect(form, 'the ask in its form').toBeVisible({ timeout: TURN_MS });
+    const offered = toolNames(mainRequestsOf(w, r)[0]!).filter(isQuestionTool);
+    expect(offered, 'the maws session’s request offers ask, and no other question tool').toEqual(['mcp__maws__ask']);
+    const inits = initTools(w, r);
+    expect(inits.length, 'an init frame').toBeGreaterThan(0);
+    expect(inits.at(-1), 'its init lists ask').toContain('mcp__maws__ask');
+    expect(inits.at(-1), 'and no sheet').not.toContain(SHEET_TOOL);
+    expect(servedOf(w, r), 'its spawn: MAWS’s question tool, and no proof of a sheet').toEqual({ question: 'maws', proof: false });
+    await form.getByRole('radio', { name: 'Yes' }).click();
+    await form.getByRole('button', { name: 'Submit', exact: true }).click();
+    const answeredRequest = await until('the ask answered', TURN_MS, () => requestsOf(w, r).find((x) => tailOf(x).includes('toolu_s17_ask')) ?? null);
+    await idle(w, r);
+    // the answer the person chose, in the tool's result the model was sent
+    const result = messagesOf(answeredRequest.body).flatMap((x) => (Array.isArray(x.content) ? (x.content as { type?: string; tool_use_id?: string; content?: unknown }[]) : [])).find((b) => b.type === 'tool_result' && b.tool_use_id === 'toolu_s17_ask');
+    const resultText = textsOf(result?.content).join('\n');
+    expect(resultText, 'the chosen answer reached the model').toMatch(/\bYes\b/);
+    expect(hasRecord(w, r), 'and it has no sheet record').toBe(false);
+    note('ask', { offered, init: inits.at(-1)!.filter(isQuestionTool), served: servedOf(w, r), askResult: resultText.slice(0, 400), record: hasRecord(w, r) });
   });
 });
 
@@ -1636,7 +1684,7 @@ test('scene c9: [c9-html] real model: a MAWS-run session asks with two HTML prev
 // sheet-live-c9.ts's LIVE_VIDEO): a picture and a recording placed in its context, a second recording not placed, two HTML
 // previews and a Markdown one. Before its first paid request it reads the engine's build and the loaded plugin's
 // VIDEO_ROUTE_BUILDS and stops, having spent nothing, where the build is not on it; then it writes the files into the
-// folder the session is launched in (videoSetup, which test/support/sheet-live-c9.test.ts runs in the unit gate). The
+// folder the session is launched in (videoSetup). The
 // app's side sheet and then a page paired to the same scratch machine read the question by the same steps, in the
 // acceptance's order (placedRead, then previewsRead); then a second turn asks for a recording outside that folder and a
 // text under a video's name, each refused, with nothing of either under the sheet's directory. It rests on no scene
@@ -1710,6 +1758,215 @@ test('scene c9v: [c9-video] real model: a MAWS-run session asks one question wit
   });
 });
 
+// ---- MAWS #974, a held message brings a released session back ---------------------------------------------------------------
+/** The scratch's own sminos daemon, as every machine with sminos runs one (`sminos daemon run`): it holds what is said to a
+ * released session, lists it for MAWS, and delivers it once the session runs. It derives nothing, and the `claude` on its
+ * PATH lists the agents and refuses the rest, so a session that comes back was started by MAWS. It runs from the plugin's
+ * copy, so its command names the scratch. Answers its end, which waits for it. */
+async function sminosDaemon(w: World): Promise<() => Promise<void>> {
+  // the engine's folder of running sessions, there on any machine that has run one: a sminos daemon started before it
+  // exists hears of a session's return only at its sweep, up to a minute later, past this rig's idle time
+  mkdirSync(join(w.s.config, 'sessions'), { recursive: true, mode: 0o700 });
+  const shims = join(w.s.root, 'daemon-bin');
+  mkdirSync(shims, { recursive: true });
+  writeFileSync(join(shims, 'claude'), `#!/bin/sh\n[ "$1" = agents ] && exec '${w.cfg.engine}' "$@"\necho "the live check: sminos starts no engine" >&2\nexit 64\n`, { mode: 0o755 });
+  const env = { PATH: `${shims}:${process.env.PATH ?? '/usr/bin:/bin'}`, HOME: w.s.home, CLAUDE_CONFIG_DIR: w.s.config, SMINOS_HOME: w.s.sminosHome, SMINOS_DERIVE_EVERY: '0', LANG: process.env.LANG ?? 'en_US.UTF-8' };
+  const child = spawn(join(w.s.plugins.main, 'bin/sminos'), ['daemon', 'run'], { cwd: w.s.root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  child.stdout.on('data', (chunk: Buffer) => void (output += chunk.toString()));
+  child.stderr.on('data', (chunk: Buffer) => void (output += chunk.toString()));
+  const ended = new Promise<void>((done) => child.once('exit', () => done()));
+  const daemonLog = join(w.s.sminosHome, 'daemon.log');
+  const end = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    const late = setTimeout(() => child.kill('SIGKILL'), 10_000);
+    await ended;
+    clearTimeout(late);
+    if (existsSync(daemonLog)) copyFileSync(daemonLog, join(w.cfg.out, 'sminos-daemon.log'));
+  };
+  await until('the scratch’s sminos daemon', 30_000, () => {
+    if (child.exitCode !== null) throw new Error(`the scratch’s sminos daemon exited ${child.exitCode}: ${output.slice(-2_000)}`);
+    return (existsSync(daemonLog) && readFileSync(daemonLog, 'utf8').includes(`daemon run started (pid ${child.pid},`)) || null;
+  }).catch(async (error: unknown) => {
+    await end();
+    throw error;
+  });
+  return end;
+}
+
+type HeldRow = { session: string; key: string; kind: string; owed: string };
+/** What `released/held.json` listed while it was watched, each change with its time. */
+function watchHeldFile(w: World): { seen: { at: string; held: HeldRow[] }[]; end(): void } {
+  const path = join(w.s.sminosHome, 'released', 'held.json');
+  const seen: { at: string; held: HeldRow[] }[] = [];
+  const read = () => {
+    let held: HeldRow[] = [];
+    try {
+      held = (JSON.parse(readFileSync(path, 'utf8')) as { held: HeldRow[] }).held;
+    } catch {
+      // no file: nothing held
+    }
+    if (JSON.stringify(held) !== JSON.stringify(seen.at(-1)?.held ?? [])) seen.push({ at: new Date().toISOString(), held });
+  };
+  const timer = setInterval(read, 50);
+  return { seen, end: () => (read(), clearInterval(timer)) };
+}
+
+/** The requests that brought the model a text (it is in what the request adds), and how often the last request holds it. */
+function reached(w: World, sess: Session, text: string): { requests: number[]; inHistory: number } {
+  const requests = mainRequestsOf(w, sess);
+  const last = requests.at(-1);
+  const all = last === undefined ? '' : messagesOf(last.body).flatMap((m) => textsOf(m.content)).join('\n');
+  return { requests: requests.filter((r) => tailParts(r).text.includes(text)).map((r) => r.n), inHistory: all.split(text).length - 1 };
+}
+/** Whether the session's current launch answered with `reply` and its turn ended. */
+function answeredWith(w: World, sess: Session, reply: string): boolean {
+  const rows = journal(w, sess);
+  const launch = rows.slice(rows.findLastIndex((r) => r.direction === 'meta' && r.frame.event === 'spawn'));
+  const at = launch.findIndex((r) => r.direction === 'in' && r.frame.type === 'assistant' && textsOf((r.frame.message as { content?: unknown }).content).join('\n').includes(reply));
+  return at >= 0 && launch.slice(at).some((r) => r.direction === 'in' && r.frame.type === 'result');
+}
+const TWICE_MS = 12_000; // past two passes of the sminos daemon (5 s each): a second delivery, or a second start, falls in it
+const HELD_ROWS = ['The early ferry is cancelled.', 'Back for the held message.', 'The noon ferry runs.', 'And here for the next one.'];
+
+/**
+ * Both scenes from the released session on: `sminos say` from a shell is held; MAWS starts the session by itself, once,
+ * writing nothing to it; the message reaches the model once and is answered; a second message, said to the session now
+ * running, arrives the ordinary way. `unopened` throws if the session is open in the app; it is asked at every look.
+ */
+async function broughtBack(w: World, sess: Session, engine: number, unopened: () => void | Promise<void>, stay: () => Promise<unknown>, note: (step: string, evidence?: Record<string, unknown>) => void): Promise<void> {
+  const say = (text: string) => sminos(w, ['say', '--to', `@${sess.sid.slice(0, 8)}`, '--json', text], undefined, sess.dir);
+  const spawns = () => spawnRows(journal(w, sess)).length;
+  await expect.poll(() => ({ engine: isAlive(engine), naming: processesNaming(sess.sid).map((p) => p.command) }), { timeout: 10_000, message: 'the released engine is gone, and every process of the session' }).toEqual({ engine: false, naming: [] });
+  await unopened();
+  const [spawnsBefore, outsBefore] = [spawns(), outUsers(journal(w, sess)).length];
+  const member = async () => {
+    const listed = await sminos(w, ['list', '--all', '--json'], undefined, sess.dir);
+    const row = (JSON.parse(listed.stdout) as { session: string; state: string; released?: boolean }[]).find((m) => m.session === sess.sid);
+    return { state: row?.state, released: row?.released };
+  };
+  await expect.poll(member, { timeout: 10_000, message: 'sminos keeps it a member, stopped and released' }).toEqual({ state: 'stopped', released: true });
+
+  const WAKE = `QSM-HELD-WAKE ${HELD_ROWS[0]}`;
+  const file = watchHeldFile(w);
+  const at = Date.now();
+  let answeredAt: number;
+  let first: Ran;
+  try {
+    first = await say(WAKE);
+    expect(first.status, `sminos say: ${first.stdout}${first.stderr}`).toBe(0);
+    expect(first.stdout, 'sminos holds it').toContain('held:lane');
+    await until('the held message answered', 60_000, async () => {
+      await unopened();
+      return answeredWith(w, sess, HELD_ROWS[1]!) || null;
+    });
+    answeredAt = Date.now();
+    await stay();
+    await until('nothing held any more', 30_000, async () => (JSON.parse((await sminos(w, ['owed', '--lane', '--json'])).stdout) as { held: unknown[] }).held.length === 0 || null);
+    await new Promise((resolve) => setTimeout(resolve, TWICE_MS));
+  } finally {
+    file.end();
+  }
+  await unopened();
+  const reader = stampedLines(join(w.s.userData, 'mawsd', 'mawsd.log'), `[held reader] ${sess.appId}: `, at);
+  const evidence = { said: JSON.parse(first.stdout) as unknown, saidAt: new Date(at).toISOString(), heldFile: file.seen, reader: reader.map((l) => ({ at: new Date(l.at).toISOString(), line: l.line })), spawnedAfterMs: atOf(metaRows(journal(w, sess), 'spawn').at(-1)) - at, answeredAfterMs: answeredAt - at, spawns: spawns() - spawnsBefore, wrote: outUsers(journal(w, sess)).slice(outsBefore), reached: reached(w, sess, WAKE) };
+  log(`${sess.scene}/read`, evidence);
+  expect(file.seen.flatMap((x) => x.held).filter((x) => x.session === sess.sid && x.kind === 'say').length, 'the listing MAWS reads named it').toBeGreaterThan(0);
+  expect(evidence.spawns, 'started once').toBe(1);
+  expect(evidence.wrote, 'MAWS wrote no message to it').toEqual([]);
+  expect(evidence.reached, 'the message reached the model once').toEqual({ requests: [expect.any(Number)], inHistory: 1 });
+  expect(reader.length === 1 && reader[0]!.line.endsWith('started for what sminos holds for it (1 held)'), `the held reader’s one line: ${JSON.stringify(reader)}`).toBe(true);
+  note('brought back', evidence);
+
+  const NEXT = `QSM-HELD-NEXT ${HELD_ROWS[2]}`;
+  const second = await say(NEXT);
+  expect(second.status, `sminos say: ${second.stdout}${second.stderr}`).toBe(0);
+  expect(second.stdout, 'not held: the session runs').not.toContain('held:lane');
+  await until('the next message answered', 60_000, async () => {
+    await unopened();
+    return answeredWith(w, sess, HELD_ROWS[3]!) || null;
+  });
+  expect(reached(w, sess, NEXT), 'the next message once').toEqual({ requests: [expect.any(Number)], inHistory: 1 });
+  expect(reached(w, sess, WAKE).inHistory, 'and still one of the first').toBe(1);
+  expect(spawns() - spawnsBefore, 'in the same process').toBe(1);
+  note('the next message', { said: JSON.parse(second.stdout) as unknown, reached: reached(w, sess, NEXT), spawns: spawns() - spawnsBefore });
+}
+
+/** What the person finds when they open the session: each message and each answer in its transcript once. */
+async function openedOnce(w: World, sess: Session, picture: string): Promise<string[]> {
+  await show(w, sess);
+  const rows = w.page.locator('[data-region="main"] .transcript-row');
+  await expect(rows.filter({ hasText: HELD_ROWS[3]! }).first(), 'the transcript drawn').toBeVisible({ timeout: 15_000 });
+  await w.page.screenshot({ path: join(w.cfg.out, picture) });
+  for (const text of HELD_ROWS) await expect(rows.filter({ hasText: text }), `the transcript shows “${text}” once`).toHaveCount(1);
+  return rows.allInnerTexts();
+}
+
+test('scene held: [held] a session MAWS released is brought back once by a real sminos say, with no tab opened for it; the next message arrives as usual (#974, V9)', async ({ w }) => {
+  await scene(w, 'held', async (note) => {
+    const end = await sminosDaemon(w);
+    try {
+      const z = await startSession(w, 'Z1', 30, 'QSM-HELD-FIRST Wait for word.');
+      await until('its first turn', TURN_MS, () => answeredWith(w, z, 'Ready to wait.') || null);
+      await idle(w, z);
+      const engine = (await status(w, z)).pid!;
+      const line = await release(w, z);
+      note('released', { host: line, exit: metaRows(journal(w, z), 'exit').at(-1), engine, engineAlive: isAlive(engine) });
+      const tab = mainTabs(w.page).locator(`[role="tab"][data-tab-id*="${z.appId}"]`);
+      const unopened = async () => {
+        if ((await tab.count()) > 0) throw new Error('a tab of the session is open: the message must bring it back without one');
+      };
+      await broughtBack(w, z, engine, unopened, () => keep(w, z, true), note);
+      note('opened', { rows: await openedOnce(w, z, 'held-opened.png') });
+    } finally {
+      await end();
+    }
+  });
+});
+
+test('scene held daemon: [held] the same with the app quit: mawsd alone, its services unloaded, brings the session back once (#974, V9)', async ({ w }) => {
+  await scene(w, 'held-daemon', async (note) => {
+    // the profile's mawsd is a private one: it leaves an idle time after the app does unless a session runs, where an
+    // owner's stays. So the idle time is longer here and the services' quiet period short, and the message comes between.
+    await w.relaunch({ MAWS_E2E_SUPERVISOR_IDLE_MS: '20000', MAWS_SPINE_QUIET_MS: '2000', MAWS_E2E_ATTENTION_GRACE_MS: '1000' });
+    const end = await sminosDaemon(w);
+    try {
+      const z = await startSession(w, 'Z2', 31, 'QSM-HELD-FIRST Wait for word.');
+      await until('its first turn', TURN_MS, () => answeredWith(w, z, 'Ready to wait.') || null);
+      await idle(w, z);
+      const engine = (await status(w, z)).pid!;
+      const line = await release(w, z);
+      const app = w.maws.app.process().pid!;
+      const mawsdLog = join(w.s.userData, 'mawsd', 'mawsd.log');
+      const quitAt = Date.now();
+      await w.maws.app.close();
+      const unloaded = await until('the services unloaded', 30_000, () => stampedLines(mawsdLog, '[spine] released', quitAt)[0] ?? null);
+      const daemons = () => processesNaming(w.s.userData).filter((p) => /^mawsd(\s|$)/.test(p.command)).map((p) => p.pid);
+      const daemon = daemons();
+      expect(isAlive(app), 'the app has quit').toBe(false);
+      expect(daemon, 'its mawsd runs').toHaveLength(1);
+      note('released, then the app quit', { host: line, exit: metaRows(journal(w, z), 'exit').at(-1), engine, engineAlive: isAlive(engine), appAlive: isAlive(app), unloaded: unloaded.line });
+      const saidFrom = Date.now();
+      const unopened = () => {
+        if (isAlive(app)) throw new Error('the app runs: mawsd alone must bring the session back');
+      };
+      await broughtBack(w, z, engine, unopened, async () => undefined, note);
+      const woke = stampedLines(mawsdLog, '[held watch] ', saidFrom).map((l) => l.line);
+      expect(woke[0], 'mawsd’s watch loaded the services for it').toContain('sminos holds 1 message for a session MAWS released');
+      expect(daemons(), 'the same mawsd throughout').toEqual(daemon);
+      note('mawsd alone', { woke, loads: stampedLines(mawsdLog, '[spine] ', saidFrom).map((l) => l.line) });
+      // the app again: each message in the transcript once, and nothing delivered or started again
+      const before = { spawns: counts(w, z).spawns, requests: mainRequestsOf(w, z).length };
+      await w.relaunch();
+      const rows = await openedOnce(w, z, 'held-daemon-opened.png');
+      expect({ spawns: counts(w, z).spawns, requests: mainRequestsOf(w, z).length }, 'nothing again').toEqual(before);
+      note('the app again', { rows });
+    } finally {
+      await end();
+    }
+  });
+});
+
 // ---- C7, the flip ---------------------------------------------------------------------------------------------------------
 /** A question tool's name: the built-in, sminos's (the sheet's, or today's), MAWS's `ask`; never a Task tool's. */
 const isQuestionTool = (name: string) => /(^|__)AskUserQuestion$|^mcp__maws__ask$/.test(name);
@@ -1753,6 +2010,87 @@ test('scene 18: a new chat set to MAWS’s ask is served the sheet and no ask: i
     const stored = (await record(w, v))?.mawsTools ?? null;
     expect(stored, 'the record holds the set the launch served').toEqual({ ...FULL_MAWS_TOOL_SET, question: 'engine' });
     note('V', { served, init: inits.at(-1)!.filter(isQuestionTool), stored, questions: state(w, v).questions.map((x) => x.id) });
+  });
+});
+
+// The closing run's scene (Acceptance 7 and 8, on the page): a MAWS-run session with an open question of its own and one of
+// a subagent's that has ended is released, and the person answers both from the page, which the app's own mawsd serves, in
+// one Send. It rests on no scene before it; it runs the app again with the page on, as 19 runs it again without.
+test('scene page: [page-answer] a released session’s own question and its ended subagent’s, answered from the page in one Send: it starts, one ring carries each once, the page shows the outcomes, and both surfaces say who asked', async ({ w, browser }) => {
+  await scene(w, 'page-answer', async (note) => {
+    await w.relaunch({ MAWS_SHEET_PAGE: '1', MAWS_SHEET_PORT: '0' });
+    const y = await startSession(w, 'Y', 28, 'QSM-S21 Ask, and start a scout.', { mawsTools: { ...FULL_MAWS_TOOL_SET, question: 'engine' } }); // "Default", whatever a launch does with MAWS's own tool
+    await until('both asked', TURN_MS, () => (hasRecord(w, y) && state(w, y).questions.length === 2) || null);
+    await until('the scout done and its turn ended', TURN_MS, () => mainRequestsOf(w, y).some((r) => r.raw.includes('SUB 21 DONE')) || null);
+    await idle(w, y);
+    const own = state(w, y).questions.find((x) => x.question === Q.own.question)!.id;
+    const scout = state(w, y).questions.find((x) => x.question === Q.scout.question)!.id;
+    const FROM = SHEET_WORDS.from('harbour scout');
+    // the app's cards: the subagent's says who asked, the session's own says nothing of it
+    await openCard(w, y, scout);
+    await expect(cardOf(w.page, scout), 'the app’s card says who asked').toContainText(FROM);
+    await expect(cardOf(w.page, own), 'and the session’s own names no asker').not.toContainText('from ');
+    const app = { [scout]: await cardOf(w.page, scout).innerText(), [own]: await cardOf(w.page, own).innerText() };
+    await w.page.screenshot({ path: join(w.cfg.out, 'page-answer-app.png') });
+    note('the app’s cards', { app });
+
+    const released = await release(w, y);
+    const before = counts(w, y);
+    const outsBefore = outUsers(journal(w, y)).length;
+    note('released', { hostLog: released, holder: (await record(w, y))?.holder.kind, open: [own, scout].map((id) => [id, state(w, y).closed[id] ?? 'open']) });
+
+    await releasing(async (hold) => {
+      const daemon = await appsPage(w.s);
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      hold('the page’s browser context', () => context.close());
+      const page = await context.newPage();
+      await daemon.open(page, y.sid);
+      const card = (id: string) => page.locator(`article[data-sheet-question="${id}"]`);
+      await expect(card(scout), 'the page’s card says who asked').toContainText(FROM, { timeout: 20_000 });
+      await expect(card(own), 'and the session’s own names no asker').not.toContainText('from ');
+      const read = { [scout]: await card(scout).innerText(), [own]: await card(own).innerText() };
+      await page.screenshot({ path: join(w.cfg.out, 'page-answer-page.png') });
+      // opening the page started nothing: the answer is what does
+      expect(await noProcess(w, y), 'still no process with the page open').toBe(true);
+      expect(counts(w, y).spawns, 'nothing started by the page’s being read').toBe(before.spawns);
+      const sheet = await watchSheet(page);
+      const at = inbox(w, y).length;
+      await card(own).getByRole('radio', { name: 'White lamp', exact: true }).click();
+      await card(scout).getByRole('radio', { name: 'Buoy Two', exact: true }).click();
+      await page.getByRole('button', { name: SHEET_WORDS.send(2), exact: true }).click();
+      const lines = await until('the Send’s two lines', 30_000, () => {
+        const got = inbox(w, y).slice(at).filter((l) => l.kind === 'answer');
+        return got.length === 2 ? got : null;
+      });
+      expect(lines.map((l) => l.by), 'both the page’s').toEqual(['page', 'page']);
+      const keys = Object.fromEntries(lines.map((l) => [String(l.id), keyOf(l)]));
+      note('sent from the page', { url: daemon.url.replace(/\d+$/, '<port>'), page: read, lines: lines.map(({ id, picks, by, key }) => ({ id, picks, by, key })) });
+
+      await until('Y started', 120_000, async () => counts(w, y).spawns > before.spawns && !(await noProcess(w, y)));
+      await until('both delivered', TURN_MS, () => [own, scout].every((id) => state(w, y).closed[id]?.deliveredAt !== undefined) || null);
+      await until('the ring’s request', TURN_MS, () => heldOnce(w, y, keys[own]!).count > 0 || null);
+      await idle(w, y);
+      await keep(w, y, true);
+      expect(counts(w, y).spawns - before.spawns, 'started once').toBe(1);
+      expect(outUsers(journal(w, y)).slice(outsBefore).map((o) => o.text), 'nothing sent but one ring').toEqual([SHEET_RING]);
+      expect(counts(w, y).rings - before.rings, 'one ring').toBe(1);
+      const held = [heldOnce(w, y, keys[own]!), heldOnce(w, y, keys[scout]!)];
+      expect(held.map((h) => h.count), 'each answer once').toEqual([1, 1]);
+      expect(held[0]!.message, 'in the one message').toBe(held[1]!.message);
+      const carrier = textsOf(messagesOf(mainRequestsOf(w, y).at(-1)!.body)[held[0]!.message!]!.content).join('\n');
+      for (const words of [Q.own.question, 'White lamp', Q.scout.question, 'Buoy Two', 'while this session was stopped']) expect(carrier, `the envelope holds ${words}`).toContain(words);
+      expect(carrier, 'the subagent’s named as one that has ended').toMatch(/from the subagent harbour scout.*which has ended/);
+
+      await expect(page.getByText(SHEET_WORDS.empty), 'the page’s sheet empty once both are delivered').toBeVisible({ timeout: 30_000 });
+      const seen = await sheet.seen();
+      const outcomes = [...new Set(seen.flatMap((s) => s.cards).filter((c) => c.startsWith('outcome ')))];
+      log('page-answer/the page’s cards over time', { seen });
+      expect(outcomes, 'the page showed each answer’s outcome').toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`^outcome ${own} .*White lamp.*${SHEET_WORDS.accepted}`)), expect.stringMatching(new RegExp(`^outcome ${scout} .*Buoy Two.*${SHEET_WORDS.accepted}`))]));
+      await page.screenshot({ path: join(w.cfg.out, 'page-answer-delivered.png') });
+      await show(w, y);
+      await expect.poll(() => lineFor(w.page, own), { timeout: 15_000, message: 'the app’s row is the receipt' }).toBe(`${own} | Lamp | ${SHEET_ROW.arrow} White lamp`);
+      note('delivered', { spawns: counts(w, y).spawns - before.spawns, rings: counts(w, y).rings - before.rings, held, envelope: carrier.split('\n').filter((l) => l.includes('White lamp') || l.includes('Buoy Two')), outcomes, receipt: await lineFor(w.page, own) });
+    });
   });
 });
 

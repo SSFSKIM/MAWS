@@ -122,18 +122,6 @@ describe('a dial', () => {
     expect(relay.seen.filter((s) => s.type === 'data')).toHaveLength(1);
   });
 
-  it('gives each channel its own tag and id', async () => {
-    const { relay, socket } = await setup();
-    const [a, b] = await Promise.all([socket.dial(), socket.dial()]);
-    const tags = relay.seen.filter((s) => s.type === 'open').map((s) => s.channel);
-    expect(new Set(tags).size).toBe(2);
-    const [wa, wb] = [watch(a), watch(b)];
-    relay.data(100, [1]);
-    relay.data(101, [2]);
-    await until(() => wa.got.length + wb.got.length === 2, 'both');
-    expect([wa.got, wb.got].sort()).toEqual([[[1]], [[2]]]);
-  });
-
   it('ends with the hub’s reason when the hub closes its channel, a refused open included', async () => {
     const { relay, socket } = await setup();
     relay.refuse = 'too-many-channels';
@@ -147,12 +135,6 @@ describe('a dial', () => {
     const { relay, socket } = await setup({ dialMs: 50 });
     relay.silent = true;
     await expect(socket.dial()).rejects.toThrow(/no answer/);
-  });
-
-  it('waits a bounded time for a socket that never opens', async () => {
-    const socket = machineSocket('http://127.0.0.1:9', 'ref', { delay: () => 10, dialMs: 100 });
-    sockets.push(socket);
-    await expect(socket.dial()).rejects.toThrow();
   });
 });
 

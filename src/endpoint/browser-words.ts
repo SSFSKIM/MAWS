@@ -8,7 +8,7 @@
 import type { ScreencastClose, StreamRefusal } from 'org-protocol';
 import type { BrowserRefusalReason } from '@shared/browser/screencast';
 
-export const BROWSER_WORDS: Readonly<Record<BrowserRefusalReason, { refused: StreamRefusal; closed?: ScreencastClose }>> = {
+const BROWSER_WORDS: Readonly<Record<BrowserRefusalReason, { refused: StreamRefusal; closed?: ScreencastClose }>> = {
   // the engine's own end of a subscription (browserEngine.ended), or of an open it refused
   tab_closed: { refused: 'unknown', closed: 'tab-closed' }, // a tab no longer held: a fresh inventory may name another
   view_gone: { refused: 'unknown', closed: 'view-gone' },

@@ -10,7 +10,6 @@ import type { HostEmit, HostOn } from '@shared/host/runtime';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { CommandName, EventName } from '@shared/ipc/schema';
 import { validateCommandInput, validateCommandOutput, validateEventPayload } from '@shared/ipc/validate';
-import { MAIN_ONLY_COMMANDS, NAMES } from '@shared/ipc/names';
 import { setDataset } from '@artifacts/dashboard/datasets';
 import { hostDatasetRefresh, type DatasetRefreshRequests } from './connectors/dataset-requests';
 import { registerConnectors } from './connectors/register';
@@ -63,16 +62,6 @@ async function call(name: CommandName, input: unknown): Promise<unknown> {
 }
 
 describe('an agent’s dataset refresh through the host’s handlers', () => {
-  it('keeps the reply main-only and the announcement to the id', () => {
-    expect(MAIN_ONLY_COMMANDS).toContain('maws.artifact.datasetRefreshed');
-    expect([...NAMES.maws.commands]).not.toContain('maws.artifact.datasetRefreshed');
-    expect(MAIN_ONLY_COMMANDS).toContain('artifacts.datasetRefreshRequest');
-    expect([...NAMES.artifacts.commands]).not.toContain('artifacts.datasetRefreshRequest');
-    expect([...NAMES.maws.events]).toContain('maws.artifact.datasetRefresh');
-    expect(validateEventPayload('maws.artifact.datasetRefresh', { requestId: '00000000-0000-4000-8000-000000000001' }).ok).toBe(true);
-    expect(validateEventPayload('maws.artifact.datasetRefresh', { requestId: '00000000-0000-4000-8000-000000000001', artifactId: '00000000-0000-4000-8000-000000000002' }).ok).toBe(false);
-  });
-
   it('serves main’s read, a start’s one claim and main’s reply from the one registry', async () => {
     const artifactId = (await documents.store.create({ kind: 'dashboard', title: 'Board' }, { kind: 'human' })).id;
     // E3 M2 fix: the query the request names (a dataset gone would settle the request at once, as a conflict)

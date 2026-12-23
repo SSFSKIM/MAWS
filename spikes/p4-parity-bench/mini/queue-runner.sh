@@ -11,6 +11,8 @@
 #   queue-runner.sh QUEUE
 #
 # BENCH_QUEUE_CMD replaces the bench's playwright invocation (tests only).
+# The bench's spec, e2e/bench-edit-live.spec.ts, left master on 2026-12-23: run the arm in a checkout that still has it
+# (BENCH_REPO, or MAWS_BENCH_REPO per request).
 set -u
 queue=${1:?usage: queue-runner.sh QUEUE}
 repo=${BENCH_REPO:-${0:A:h:h:h:h}}

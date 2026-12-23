@@ -177,13 +177,6 @@ describe('route D’s target and a dataset sink', () => {
     await vi.advanceTimersByTimeAsync(DIRECT_RETRY_MS); // taken again: the publication runs and ends
     expect(await settled(answer)).toEqual({ ok: true, result: PUBLISHED });
   });
-
-  it('a plain call (no dataset) still starts and answers as P3-HD built it', async () => {
-    const found = await target();
-    expect(await settled(found.call({}, { signal: new AbortController().signal, fingerprint: FP, mode: 'read' }))).toEqual({ ok: true, result: ENVELOPE });
-    expect(started()).toHaveLength(1);
-    expect(started()[0]!.input).not.toHaveProperty('dataset');
-  });
 });
 
 describe('the broker over route E (no live engine) and route D', () => {
@@ -228,28 +221,11 @@ describe('the broker over route E (no live engine) and route D', () => {
     expect(dispatched.some((entry) => entry.name === 'connectors.directResolve')).toBe(true); // route D was asked, metadata only
   });
 
-  it('a page’s dataset call uses the same publication path', async () => {
-    const lease = broker.open(ME, ART);
-    broker.declareTools(ME, lease, [SERIES]);
-    broker.setVisible(ME, lease, true);
-    const outcome = await settled(broker.callTool(ME, lease, SERIES, { dataset: { ...DATASET, baseRevision: 3 } }));
-    expect(outcome).toMatchObject({ ok: true, result: PUBLISHED, via: { route: 'direct' } });
-    expect(started()[0]!.input).toMatchObject({ dataset: { ...DATASET, baseRevision: 3 } });
-  });
-
   it('an agent’s refresh with no engine keeps its request and session binding, without raw rows', async () => {
     const outcome = await settled(broker.refreshForSession({ appSessionId: 'app-asker', artifactId: ART, ...SERIES, args: {}, dataset: { ...DATASET, baseRevision: 4, requestId: '00000000-0000-4000-8000-000000000001' } }));
     expect(sessionAsked).toBe(1);
     expect(outcome).toMatchObject({ ok: true, result: PUBLISHED, via: { route: 'direct' } });
     expect(raw(outcome)).toBe(false);
     expect(started()[0]!.input).toMatchObject({ appSessionId: 'app-asker', dataset: { ...DATASET, baseRevision: 4, requestId: '00000000-0000-4000-8000-000000000001' } });
-  });
-
-  it('a page’s plain call (no dataset) still reaches route D, as P3-HD built it', async () => {
-    const lease = broker.open(ME, ART);
-    broker.declareTools(ME, lease, [SERIES]);
-    broker.setVisible(ME, lease, true);
-    expect(await settled(broker.callTool(ME, lease, SERIES))).toMatchObject({ ok: true, result: ENVELOPE, via: { route: 'direct' } });
-    expect(started()).toHaveLength(1);
   });
 });

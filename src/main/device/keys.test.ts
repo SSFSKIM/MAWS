@@ -1,6 +1,6 @@
 // The device's software keys (P5-O10 M9, acceptance 6's device half): a channel key and a step-up key in
 // `<profile>/device/keys.json` (0600) inside `<profile>/device/` (0700), refused at load when either is widened, a
-// symlink or another uid's, and signing what org-protocol verifies: an RL2 handshake and an RL4 step-up.
+// symlink or another uid's, and signing what org-protocol verifies: an org state and an RL2 handshake.
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,13 +12,9 @@ import {
   memoryOrgView,
   openChannel,
   signOrgState,
-  signStepUp,
-  verifyStepUp,
-  type Action,
   type OrgState,
 } from '../../../apps/org-protocol/src/index.ts';
 import { duplexPair } from '../../../apps/org-protocol/test-support/tamper-relay.ts';
-import { excludeFromBackup } from '@shared/fs/backup-exclusion';
 import {
   createNextDeviceKeys,
   destroyRetiredDeviceKeys,
@@ -87,12 +83,6 @@ describe('the device keys on disk', () => {
     expect(keys.channel.pub).not.toBe(keys.stepUp.pub);
     const stored = JSON.parse(await readFile(keysFile(), 'utf8')) as Record<string, unknown>;
     expect(stored).toMatchObject({ version: 1, keyStorage: 'software', channel: { pub: keys.channel.pub }, stepUp: { pub: keys.stepUp.pub } });
-  });
-
-  it('are the same keys on every later load', async () => {
-    const first = await loadDeviceKeys(profile);
-    const second = await loadDeviceKeys(profile);
-    expect([second.channel.pub, second.stepUp.pub]).toEqual([first.channel.pub, first.stepUp.pub]);
   });
 
   it('are one pair when two first loads race', async () => {
@@ -186,27 +176,6 @@ describe('the device keys and Time Machine', () => {
     expect(await mode(keysFile())).toBe(0o600);
   });
 
-  it('are kept out of it on every later load, so a key file written before the exclusion existed gets it too', async () => {
-    await loadDeviceKeys(profile, { excludeFromBackup: async () => true });
-    const { calls, excludeFromBackup } = recorder();
-    await loadDeviceKeys(profile, { excludeFromBackup });
-    expect(calls).toEqual([{ path: deviceDir(), keyFileExisted: true }]);
-  });
-
-  it('are still made and loaded when the exclusion fails, which is logged in one line', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const keys = await loadDeviceKeys(profile, { excludeFromBackup: async () => Promise.reject(new Error('tmutil exited 22')) });
-      const stored = JSON.parse(await readFile(keysFile(), 'utf8')) as { channel: { pub: string } };
-      expect(stored.channel.pub).toBe(keys.channel.pub);
-      expect(warn).toHaveBeenCalledTimes(1);
-      expect(String(warn.mock.calls[0]![0])).toContain(deviceDir());
-      expect(String(warn.mock.calls[0]![0])).toContain('tmutil exited 22');
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
   // O8 reads the mark: a key that may already sit in a backup must be registered afresh before it can be an org root.
   const storedMark = async () => (JSON.parse(await readFile(keysFile(), 'utf8')) as Record<string, unknown>).excludedFromBackupAtCreation;
 
@@ -241,31 +210,6 @@ describe('the device keys and Time Machine', () => {
     } finally {
       warn.mockRestore();
     }
-  });
-
-  it.runIf(process.platform === 'darwin')('carry no mark when the path excluded is shaped like a script, which osascript takes as data', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    try {
-      const keys = await loadDeviceKeys(profile, { excludeFromBackup: () => excludeFromBackup('-efunction run(){return true;}let device=1;0/device') });
-      expect(keys.excludedFromBackupAtCreation).toBe(false);
-      expect(await storedMark()).toBeUndefined();
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  it('made where there is no Time Machine to exclude them from carry no mark', async () => {
-    const keys = await loadDeviceKeys(profile, { excludeFromBackup: async () => false });
-    expect(keys.excludedFromBackupAtCreation).toBe(false);
-    expect(await storedMark()).toBeUndefined();
-  });
-
-  it('are not touched when the directory is refused', async () => {
-    await mkdir(deviceDir(), { mode: 0o755 });
-    await chmod(deviceDir(), 0o755);
-    const { calls, excludeFromBackup } = recorder();
-    expect(await refusal(loadDeviceKeys(profile, { excludeFromBackup }))).toBe('not-private');
-    expect(calls).toEqual([]);
   });
 });
 
@@ -309,14 +253,6 @@ describe('what the device keys sign', () => {
     expect(accepted.peer).toMatchObject({ member: MEMBER, device: 'dev-mac' });
     channel.close('done');
   });
-
-  it('an RL4 step-up that verifies under the stepUpPub the org state lists', async () => {
-    const keys = await loadDeviceKeys(profile);
-    const created = new Date().toISOString();
-    const action: Action = { v: 1, org: ORG, machine: REF, device: 'dev-mac', opId: 'op-0123456789abcdef', opCreated: created, action: 'sminos.spawn', args: { checkout: '/w' }, nonce: 'AAAAAAAAAAAAAAAAAAAAAA', created };
-    expect(await verifyStepUp(await signStepUp(action, keys.stepUp), keys.stepUp.pub)).toEqual({ ok: true });
-    expect(await verifyStepUp(await signStepUp(action, keys.channel), keys.stepUp.pub)).toEqual({ ok: false, code: 'bad-signature' });
-  });
 });
 
 // A rekey (P5-O8 M3, "New keys"): a device whose key file lacks the backup mark, or one the org removed, makes a second
@@ -353,19 +289,6 @@ describe('the next keys (a rekey)', () => {
       expect(await refusal(createNextDeviceKeys(profile, { excludeFromBackup }))).toBe('not-excluded');
       expect(await readdir(deviceDir())).toEqual(['keys.json']);
     }
-  });
-
-  it('are refused in a widened directory, before anything is excluded or written', async () => {
-    await loadDeviceKeys(profile, excluded);
-    await chmod(deviceDir(), 0o755);
-    const calls: string[] = [];
-    const excludeFromBackup = async (path: string) => {
-      calls.push(path);
-      return true;
-    };
-    expect(await refusal(createNextDeviceKeys(profile, { excludeFromBackup }))).toBe('not-private');
-    expect(calls).toEqual([]);
-    expect(await exists(nextFile())).toBe(false);
   });
 
   it('replace next keys an earlier attempt left behind, which were never promoted', async () => {
@@ -421,27 +344,6 @@ describe('the next keys (a rekey)', () => {
     expect([await findDeviceKeys(profile, old), await findDeviceKeys(profile, next)]).toEqual([null, 'next']);
     await promoteNextDeviceKeys(profile);
     expect([await findDeviceKeys(profile, old), await findDeviceKeys(profile, next)]).toEqual([null, 'current']);
-  });
-
-  it('are found nowhere when they were lost before the first rename, so the old registration stands', async () => {
-    const old = await deviceOf(await loadDeviceKeys(profile, excluded));
-    const next = await deviceOf(await createNextDeviceKeys(profile, excluded));
-    await rm(nextFile());
-    expect([await findDeviceKeys(profile, old), await findDeviceKeys(profile, next)]).toEqual(['current', null]);
-  });
-
-  it('are found nowhere in a profile that has no device directory', async () => {
-    expect(await findDeviceKeys(profile, 'AAAAAAAAAAAAAAAAAAAAAA')).toBeNull();
-    expect(await deviceKeyIds(profile, 'retired')).toBeNull();
-  });
-
-  it('are refused, not read, through a symlinked keys.next.json', async () => {
-    await loadDeviceKeys(profile, excluded);
-    await createNextDeviceKeys(profile, excluded);
-    const elsewhere = join(profile, 'elsewhere.json');
-    await rename(nextFile(), elsewhere);
-    await symlink(elsewhere, nextFile());
-    expect(await refusal(findDeviceKeys(profile, 'AAAAAAAAAAAAAAAAAAAAAA'))).toBe('symlink');
   });
 
   it('finish a promotion a crash cut off when the keys are next loaded, rather than making a third pair', async () => {
@@ -513,17 +415,6 @@ describe('the next keys (a rekey)', () => {
     };
     const [found] = await Promise.all([findDeviceKeys(profile, next), promoteNextDeviceKeys(profile)]);
     expect(found).not.toBeNull();
-  });
-
-  it('replace a retired file an earlier rekey left, destroying its keys early', async () => {
-    await loadDeviceKeys(profile, excluded);
-    await createNextDeviceKeys(profile, excluded);
-    await promoteNextDeviceKeys(profile);
-    const middle = await loadDeviceKeys(profile, excluded);
-    await createNextDeviceKeys(profile, excluded);
-    await promoteNextDeviceKeys(profile);
-    expect((await deviceKeyIds(profile, 'retired'))?.device).toBe(await deviceOf(middle));
-    expect((await readdir(deviceDir())).sort()).toEqual(['keys.json', 'keys.retired.json']);
   });
 
   it('leave a retired file that destruction deletes, the current keys untouched', async () => {

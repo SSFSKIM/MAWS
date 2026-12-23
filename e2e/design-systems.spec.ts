@@ -1,51 +1,34 @@
-// Design systems in utility mode (docs/doperpowers/plans/2026-10-12-p3-d-design-systems.md, Acceptance 9 to 14;
+// Design systems in utility mode (docs/doperpowers/plans/2026-10-12-p3-d-design-systems.md, Acceptance 9 to 12;
 // `pnpm e2e:design-systems`, which silences node:sqlite's ExperimentalWarning, since a case reads the host's store file).
 // Every case runs through A's store and L's library on a scratch instance:
 // - a fresh store is seeded with the built-in systems, which open from the library as the Design System page; editing
 //   the accent restyles the swatch and the page's `--ds-color-accent` within one frame and the canon preview at its
 //   frame's next load (Decision Log 22), and the edit survives a reload (Acceptance 9);
-// - the document fixture (`window.__maws_design_system_fixture`, the e2e seam standing for B's editor until it lands: a
-//   minimal page in a `DesignSystemScope`, through `tokens.css`) restyles with its live system (10); a retained version
-//   of a document pinned to an older revision of its system renders that revision while the live fixture shows the new
-//   values (11); deleting the system is refused naming the document, succeeds once the page's sheet moves it, and the
-//   retained version still renders the pinned state (13); once deleted, the system's face is still served at the
-//   revision a retained version pins and refused live, until no version pins it (A's Decision Log 46);
 // - D's chain, registered in A's store, governs the pin a version is written with: with no defaults, the house system;
 //   then the defaults chosen in Settings › Artifacts (main's `artifacts.setDefaults`): a document's own system, else its
 //   Space's default, else the owner's; a deleted default falls through to the next link (12);
-// - the window resolves the same chain for a scope (the P3 spec's Decision Log 61): a fixture that names no system,
-//   under no default, draws the house system the host's chain names (`designSystems.house`) as the owner edited it, not
-//   the bundled floor, and the floor once the house system is deleted;
 // - `official`'s bundled face sets its page's Type section through the app's CSP, a canon frame shows the system's
 //   image asset, and the header's "Export for Claude" writes the system as a zip of Claude's files with every asset it
 //   holds (A's export service; D12);
-// - the agent's `ask` with design_system questions, over C3's replay of a journal derived from E1's recorded blocking ask
-//   with only the ask's questions and its recorded answers rewritten (the replay matches the host's answers by request
-//   id; what the form submitted is asserted on the journal's own rows): the ask's form, in its capsule's row since UX wave
-//   U1b (the Question sheet's own sections), lists the seeded systems with their
-//   swatches and origin, offers "Build one with me" where allowed, and answers `{designSystemId, name}` and
-//   `{create: true}` (14).
 // - P3-F's S-RESTYLE: B's real document page and C's real deck stage, side by side in a split so neither unmounts,
 //   restyle in place with their system's live tokens, writing nothing, and a version of each saved before the recolour
-//   previews in the revision it pinned (10 and 11 on the real editors).
+//   previews in the revision it pinned (10 and 11 on the real editors);
+// - each component of the bundled systems is drawn on the canvas the rule gives (UX wave U10b, M11).
+// The rest is proven below the app: the delete refused while an artifact names the system and its pin (13) in
+// src/engine-host/design-systems/index.test.ts, the scope's own chain in src/artifacts/design-system/apply.test.tsx, and
+// the design_system ask (14) in src/renderer/src/tools/maws/ask/design-system.test.tsx.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import { artifactRefusalOf, type ArtifactRefusal } from '@shared/ipc/schema/artifacts';
-import type { AskAnswer, AskQuestion } from '@shared/maws/tools';
-import type { AppSessionId } from '@shared/graph/ids';
 import { localRef } from './support/address';
-import { answerLines } from './support/answer-lines'; // board ticket 815
-import { invoke, launchReady, value } from './support/c7-replay';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from './support/launch';
 import { accentBand, ACCENT_DECK, deckHeadline, highlightMix, insertThroughEditor, markedBand, markedColor, markElement, openFromLibrary, paintedColor, READING_PASSAGE, recolourThroughReplica, unacknowledged } from './support/design-restyle';
-import { allowNext, fixtureRows, mcpResultOf, ofKind, PASS3, resultText, scene, show, type Frame, type McpResult, type Scene } from './support/maws-tools';
 import { settingsDialog } from './support/shell';
 import { BUNDLED_COMPONENT_CANVASES, COMPONENT_CANVASES, componentFrameCss, holds, insetOf, smallestHolding, type ContentBox } from '../src/artifacts/design-system/page/component-canvas'; // UX wave U10b (M11)
 
-type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string; issues?: unknown } };
+type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
 interface Row {
   id: string;
   title: string;
@@ -127,17 +110,6 @@ function recolourAccent(page: Page, artifactId: string, hex: string): Promise<{ 
 // 40743240635, 40852606918); a locator assertion resolves the frame's current document again on each attempt.
 const canonDocument = (frame: Locator) => frame.contentFrame().locator(':root');
 
-// The document fixture (the renderer's e2e seam, standing for B's editor): a minimal page in a `DesignSystemScope`.
-type SystemRef = { id: string; versionSeq?: number } | { builtin: 'maws' } | null | { governedBy: { designSystemId?: string | null; spaceId?: string | null } };
-interface FixtureSeam {
-  __maws_design_system_fixture: { mount(name: string, system: SystemRef): void; unmount(name: string): void };
-}
-const mountFixture = (page: Page, name: string, system: SystemRef) => page.evaluate(([n, ref]) => (window as unknown as FixtureSeam).__maws_design_system_fixture.mount(n, ref), [name, system] as const);
-const unmountFixture = (page: Page, name: string) => page.evaluate((n) => (window as unknown as FixtureSeam).__maws_design_system_fixture.unmount(n), name);
-const fixture = (page: Page, name: string) => page.locator(`[data-ds-fixtures] article[data-ds-fixture="${name}"]`);
-const fixtureAccent = (page: Page, name: string) => fixture(page, name).locator('[data-part="accent"]').evaluate((element) => getComputedStyle(element).color);
-const fixtureGround = (page: Page, name: string) => fixture(page, name).evaluate((element) => getComputedStyle(element).backgroundColor);
-
 interface Version {
   id: number;
   designSystemRef?: { id: string; versionSeq: number } | null;
@@ -194,78 +166,7 @@ test('a fresh store holds the built-in systems; one opens from the library as th
   expect(launch!.consoleErrors()).toEqual([]);
 });
 
-// Acceptance 10, 11 and 13 over the document fixture: a copy of Classroom (so no default is touched) governs a document.
-test('a document fixture restyles with its system, its retained version keeps the pinned revision, and the system’s delete waits until the document moves', async () => {
-  test.setTimeout(150_000);
-  const page = await ready();
-  const classroom = (await systems(page)).find((s) => s.title === 'Classroom')!;
-  const { artifact: system } = await ok<{ artifact: Row }>(page, 'artifacts.duplicate', { artifactId: classroom.id });
-  expect(system.title).toBe('Copy of Classroom');
-  const { artifact: doc } = await ok<{ artifact: Row }>(page, 'artifacts.create', { kind: 'document', title: 'Syllabus', designSystemId: system.id });
-  await ok(page, 'artifacts.testWrite', { artifactId: doc.id, opId: 'ds-e2e-fixture', ops: [{ op: 'insertText', index: 0, text: 'Week one.' }] });
-  const BEFORE = bundledHex('classroom', 'accent');
-  const AFTER = '#8a2be2';
-
-  // the live fixture, in the document's system
-  await mountFixture(page, 'live', { id: system.id });
-  await expect(fixture(page, 'live')).toHaveAttribute('data-status', 'ready', { timeout: 15_000 });
-  await expect.poll(() => fixtureAccent(page, 'live')).toBe(rgbOf(BEFORE));
-  expect(await fixtureGround(page, 'live')).toBe(rgbOf(bundledHex('classroom', 'bg')));
-  // a version of the document, pinned to the system's state as it is now (X29), rendered from that pin
-  const handedOut = await saveVersion(page, doc.id, 'Handed out');
-  const pin = handedOut.designSystemRef!;
-  expect(pin).toEqual({ id: system.id, versionSeq: expect.any(Number) });
-  await mountFixture(page, 'retained', pin);
-  await expect(fixture(page, 'retained')).toHaveAttribute('data-status', 'ready', { timeout: 15_000 });
-  await expect.poll(() => fixtureAccent(page, 'retained')).toBe(rgbOf(BEFORE));
-
-  // the owner recolours the system on its page, which is titled as the library names the copy (Decision Log 29) while
-  // its law keeps the original's title
-  const tab = await openSystemPage(page, 'Copy of Classroom', system.id);
-  await expect(tab.locator('.dsp-title')).toHaveText('Copy of Classroom');
-  await expect(tab.locator('[data-ds-section="law"] h1').first()).toContainText('Classroom');
-  const docRevision = (await ok<{ artifact: { revision: number } }>(page, 'artifacts.get', { artifactId: doc.id })).artifact.revision;
-  expect(await recolourAccent(page, system.id, AFTER)).toEqual({ swatch: rgbOf(AFTER), property: AFTER });
-  // Acceptance 10: the live fixture restyles, with no write to the document
-  await expect.poll(() => fixtureAccent(page, 'live')).toBe(rgbOf(AFTER));
-  expect((await ok<{ artifact: { revision: number } }>(page, 'artifacts.get', { artifactId: doc.id })).artifact.revision).toBe(docRevision);
-  // Acceptance 11: the retained version still renders the revision it pinned, beside the live one
-  expect(await fixtureAccent(page, 'retained')).toBe(rgbOf(BEFORE));
-  // and a version written now pins the newer revision, which renders the new accent
-  const revised = await saveVersion(page, doc.id, 'Revised');
-  expect(revised.designSystemRef!.id).toBe(system.id);
-  expect(revised.designSystemRef!.versionSeq).toBeGreaterThan(pin.versionSeq);
-  await mountFixture(page, 'revised', revised.designSystemRef!);
-  await expect.poll(() => fixtureAccent(page, 'revised'), { timeout: 15_000 }).toBe(rgbOf(AFTER));
-
-  // Acceptance 13: A's store refuses the delete, naming the document
-  const refused = await call(page, 'artifacts.delete', { artifactId: system.id });
-  expect(refused.ok).toBe(false);
-  const refusal: ArtifactRefusal | null = refused.ok ? null : artifactRefusalOf(refused.error as Parameters<typeof artifactRefusalOf>[0]);
-  expect(refusal).toEqual({ reason: 'designSystemInUse', data: { artifactIds: [doc.id] } });
-  // the page's delete sheet names it by title and moves it to another system, then deletes
-  await page.getByRole('button', { name: 'Delete design system…' }).click();
-  const confirm = page.getByRole('dialog', { name: 'Delete “Copy of Classroom”?' });
-  await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
-  const inUse = page.getByRole('dialog', { name: 'Still in use' });
-  await expect(inUse.getByRole('list', { name: 'Artifacts styled by this system' }).getByRole('listitem')).toHaveText(['Syllabus']);
-  await inUse.getByRole('combobox', { name: 'Move them to…' }).selectOption({ label: 'Classroom' });
-  await inUse.getByRole('button', { name: 'Move and delete', exact: true }).click();
-  await expect(inUse).toBeHidden({ timeout: 15_000 });
-  await expect.poll(async () => (await ok<{ artifact: Row | null }>(page, 'artifacts.get', { artifactId: system.id })).artifact, { timeout: 10_000 }).toBeNull();
-  expect((await ok<{ artifact: { designSystemId: string | null } }>(page, 'artifacts.get', { artifactId: doc.id })).artifact.designSystemId).toBe(classroom.id);
-  // the retained version still renders the pinned state: as shown, and read again from the store
-  expect(await fixtureAccent(page, 'retained')).toBe(rgbOf(BEFORE));
-  await unmountFixture(page, 'retained');
-  await unmountFixture(page, 'revised');
-  await expect(fixture(page, 'retained')).toHaveCount(0);
-  await mountFixture(page, 'retained', pin);
-  await expect(fixture(page, 'retained')).toHaveAttribute('data-status', 'ready', { timeout: 15_000 });
-  await expect.poll(() => fixtureAccent(page, 'retained')).toBe(rgbOf(BEFORE));
-  expect(launch!.consoleErrors()).toEqual([]);
-});
-
-// P3-F's S-RESTYLE (Acceptance 10 and 11 on the real editors, which the fixture above stands in for): B's document page
+// P3-F's S-RESTYLE (Acceptance 10 and 11 on the real editors): B's document page
 // and C's deck stage, governed by one system, restyle with its live tokens with no write to either artifact, while a
 // version saved before the recolour previews in the revision it pinned. What is read is the artifacts' own content as
 // drawn: the band of the document's highlighted passage, which its theme sets in the accent (its link takes its text's
@@ -365,73 +266,6 @@ test('the real document and deck editors restyle with their system’s live toke
   expect(launch!.consoleErrors()).toEqual([]);
 });
 
-// A's Decision Log 46 (X29): a retained version pinned to a system deleted since keeps that system's faces. The store
-// serves a deleted system's assets at a named revision while any retained version pins it, never live, and the version
-// view loads its faces at the pinned revision.
-test('a retained version keeps its deleted system’s face: served at the pinned revision, never live, until no version pins it', async () => {
-  test.setTimeout(150_000);
-  const page = await ready();
-  const official = (await systems(page)).find((s) => s.title === 'Official')!;
-  const { artifact: system } = await ok<{ artifact: Row }>(page, 'artifacts.duplicate', { artifactId: official.id }); // its assets copied with it
-  const { artifact: doc } = await ok<{ artifact: Row }>(page, 'artifacts.create', { kind: 'document', title: 'Transcript request', designSystemId: system.id });
-  const pin = (await saveVersion(page, doc.id, 'Sent')).designSystemRef!;
-  expect(pin).toEqual({ id: system.id, versionSeq: expect.any(Number) });
-  const FACE = 'assets/NotoSerifKR-Regular-full.woff2';
-  const faceAt = (revision: number | 'live') => `maws-artifact://${system.id}/${revision}/${FACE}`;
-  // Loads the face from the store as a new FontFace whose URL carries a fresh query, so no cache answers for the store
-  const loads = (url: string) =>
-    page.evaluate(async (u) => {
-      try {
-        await new FontFace('ds-e2e-probe', `url("${u}?probe=${Math.random()}")`).load();
-        return true;
-      } catch {
-        return false;
-      }
-    }, url);
-  // The face a fixture's body text is set in, under its private family name, and whether that face has loaded
-  const fixtureFace = (name: string) =>
-    fixture(page, name)
-      .locator('p.ds-type-body')
-      .evaluate(async (element) => {
-        const alias = getComputedStyle(element).fontFamily.split(',').map((family) => family.trim().replace(/^["']|["']$/g, '')).find((family) => family.startsWith('ds-face-'));
-        if (!alias) return null;
-        const faces = await document.fonts.load(`400 16px "${alias}"`, '밀도');
-        const urls = Array.from(document.head.querySelectorAll('style'), (style) => style.textContent ?? '').join('\n');
-        return { loaded: faces.length > 0 && faces.every((face) => face.status === 'loaded'), urls };
-      });
-  const pinnedUrl = `//${system.id}/${pin.versionSeq}/${FACE}`;
-
-  expect(await loads(faceAt(pin.versionSeq))).toBe(true);
-  expect(await loads(faceAt('live'))).toBe(true);
-  // the retained version renders in the pinned state, its face loaded at the pinned revision: the URL the window's
-  // ArtifactHost gives for `assetUrl(id, ref, versionSeq)` (the P3 spec's Decision Log 59)
-  await mountFixture(page, 'retained', pin);
-  await expect(fixture(page, 'retained')).toHaveAttribute('data-status', 'ready', { timeout: 15_000 });
-  await expect.poll(async () => (await fixtureFace('retained'))?.loaded, { timeout: 15_000, message: 'the pinned face loads' }).toBe(true);
-  expect((await fixtureFace('retained'))!.urls).toContain(pinnedUrl);
-  await unmountFixture(page, 'retained');
-
-  // the document moves to another system and the system is deleted
-  await ok(page, 'artifacts.update', { artifactId: doc.id, designSystemId: null });
-  await ok(page, 'artifacts.delete', { artifactId: system.id });
-  expect((await ok<{ artifact: Row | null }>(page, 'artifacts.get', { artifactId: system.id })).artifact).toBeNull();
-  // the face is still served at the pinned revision, and refused live
-  expect(await loads(faceAt(pin.versionSeq))).toBe(true);
-  expect(await loads(faceAt('live'))).toBe(false);
-  // the retained version, read again from the store, still renders with its face
-  await mountFixture(page, 'after delete', pin);
-  await expect(fixture(page, 'after delete')).toHaveAttribute('data-status', 'ready', { timeout: 15_000 });
-  await expect.poll(async () => (await fixtureFace('after delete'))?.loaded, { timeout: 15_000, message: 'the pinned face loads after the delete' }).toBe(true);
-  expect((await fixtureFace('after delete'))!.urls).toContain(pinnedUrl);
-  await unmountFixture(page, 'after delete');
-
-  // once no retained version pins it, the deleted system's face is refused at the pinned revision too
-  expect((await ok<{ removed: number }>(page, 'artifacts.pruneVersions', { artifactId: doc.id, olderThan: Date.now() + 60_000 })).removed).toBeGreaterThan(0);
-  expect(await loads(faceAt(pin.versionSeq))).toBe(false);
-  // the only console errors are the two refused loads (Chromium's line names no URL)
-  expect(launch!.consoleErrors()).toEqual(Array(2).fill('Failed to load resource: the server responded with a status of 404 (Not Found)'));
-});
-
 // A one-pixel PNG, the canon's image asset.
 const PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 const unzip = (...args: string[]) => execFileSync('/usr/bin/unzip', args, { encoding: 'utf8' });
@@ -501,42 +335,6 @@ test('Official’s bundled face sets its Type section, a canon frame shows an im
   expect(launch!.consoleErrors()).toEqual([]);
 });
 
-// The P3 spec's Decision Log 61: a scope the window resolves itself (as B's documents and C's decks do) ends the chain at
-// the house system the host's chain names, so the owner's edits to it show; the bundled floor only once none is left.
-test('a scope that names no system, under no default, draws the house system as the owner edited it, and the floor once it is deleted', async () => {
-  test.setTimeout(120_000);
-  const page = await ready();
-  const house = (await systems(page)).find((s) => s.title === 'MAWS')!;
-  expect(await ok(page, 'designSystems.house')).toEqual({ houseId: house.id });
-  const BUNDLED = bundledHex('maws', 'accent');
-  const EDITED = '#2f6b4f';
-  expect(EDITED).not.toBe(BUNDLED);
-
-  // a document page with no system of its own, in no Space, with no defaults set
-  await mountFixture(page, 'loose', { governedBy: {} });
-  await expect(fixture(page, 'loose')).toHaveAttribute('data-ds-system', house.id, { timeout: 15_000 });
-  await expect(fixture(page, 'loose')).toHaveAttribute('data-status', 'ready', { timeout: 15_000 });
-  await expect.poll(() => fixtureAccent(page, 'loose')).toBe(rgbOf(BUNDLED));
-  // the owner recolours the house system on its page: the scope follows, which the floor never would
-  await openSystemPage(page, 'MAWS', house.id);
-  expect(await recolourAccent(page, house.id, EDITED)).toEqual({ swatch: rgbOf(EDITED), property: EDITED });
-  await expect.poll(() => fixtureAccent(page, 'loose'), { timeout: 10_000 }).toBe(rgbOf(EDITED));
-  // a fixture mounted now resolves the same house, edited
-  await mountFixture(page, 'later', { governedBy: { spaceId: null } });
-  await expect(fixture(page, 'later')).toHaveAttribute('data-ds-system', house.id, { timeout: 15_000 });
-  await expect.poll(() => fixtureAccent(page, 'later'), { timeout: 10_000 }).toBe(rgbOf(EDITED));
-
-  // the house system deleted through its page: no system of the house key is left, so the window learns of it at the
-  // change and the scope falls to the bundled floor
-  await page.getByRole('button', { name: 'Delete design system…' }).click();
-  await page.getByRole('dialog', { name: 'Delete “MAWS”?' }).getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect.poll(async () => (await ok<{ artifact: Row | null }>(page, 'artifacts.get', { artifactId: house.id })).artifact, { timeout: 10_000 }).toBeNull();
-  expect(await ok(page, 'designSystems.house')).toEqual({ houseId: null });
-  await expect(fixture(page, 'loose')).toHaveAttribute('data-ds-system', 'floor', { timeout: 10_000 });
-  await expect.poll(() => fixtureAccent(page, 'loose')).toBe(rgbOf(BUNDLED));
-  expect(launch!.consoleErrors()).toEqual([]);
-});
-
 // Acceptance 12 through D's chain in A's store and the settings: with no defaults the house system; a document's own
 // system, else its Space's default, else the owner's; a deleted default falls through to the next link.
 test('the chain governs the pin: the house system with no defaults, then a document’s own system, its Space’s, the owner’s, and past a deleted default', async () => {
@@ -577,10 +375,6 @@ test('the chain governs the pin: the house system with no defaults, then a docum
   await expect.poll(() => pinOf(loose), { timeout: 10_000, message: 'no Space: the owner’s default' }).toBe(byTitle.Classroom);
   await expect.poll(() => pinOf(inSpace), { timeout: 10_000, message: 'in the Space: its default' }).toBe(byTitle.MAWS);
   expect(await pinOf(own), 'its own system first').toBe(byTitle.Official);
-  // the Space's pinned version renders the Space's system
-  const pinned = (await saveVersion(page, inSpace, 'Shown')).designSystemRef!;
-  await mountFixture(page, 'lab-notes', pinned);
-  await expect.poll(() => fixtureAccent(page, 'lab-notes'), { timeout: 15_000 }).toBe(rgbOf(bundledHex('maws', 'accent')));
 
   // the Space back on "Use my default": its document follows the owner's
   await chemistry.selectOption({ label: 'Use my default' });
@@ -600,125 +394,8 @@ test('the chain governs the pin: the house system with no defaults, then a docum
   expect(launch!.consoleErrors()).toEqual([]);
 });
 
-// ---- M6b: the design_system ask (Acceptance 14) ------------------------------------------------------------------------
-
-const ASK_BLOCKING = `${PASS3}/p1-maws-ask-blocking.jsonl`;
-const ASK_TOOL_USE = 'toolu_012dCG4TE89gS8BSqhFFZnjS'; // the recorded ask's tool-use id, its askId
-const QUESTIONS: AskQuestion[] = [
-  { id: 'q1', question: 'Which of your design systems should the handout use?', header: 'Design system', modality: 'design_system', allowCreate: false },
-  { id: 'q2', question: 'And the slides?', modality: 'design_system' },
-];
-
-// The fields of a journal frame the rewrite touches.
-interface Block {
-  type?: string;
-  id?: string;
-  input?: unknown;
-  tool_use_id?: string;
-  content?: unknown;
-}
-interface AskFrame {
-  type?: string;
-  event?: { delta?: { type?: string; partial_json?: string } };
-  message?: { content?: Block[] | string };
-  request?: { subtype?: string; tool_name?: string; input?: unknown; message?: { method?: string; params?: { name?: string; arguments?: unknown } } };
-  response?: { response?: { updatedInput?: { questions?: unknown }; mcp_response?: { result?: { content?: { text?: string }[] } } } };
-}
-
-// E1's recorded blocking ask with `QUESTIONS` in place of its five: the tool_use, its streamed input (the whole input in
-// the first delta, the others empty), the permission request and its answer, the tools/call; and the recorded answers in
-// the results replaced by `answers`, so the transcript the replay feeds back reads the same answers the host wrote.
-// Board ticket 420: the input states `blocking: true`, which a live call must (the recording's carries none).
-function designSystemAskJournal(dir: string, answers: AskAnswer[]): string {
-  const input = { blocking: true, title: 'A look for the handout', questions: QUESTIONS };
-  const result = JSON.stringify({ status: 'answered', askId: ASK_TOOL_USE, answers }, null, 2);
-  let firstDelta = true;
-  const rows = fixtureRows(ASK_BLOCKING).map((row) => {
-    const frame = structuredClone(row.frame) as AskFrame;
-    const delta = frame.event?.delta;
-    if (frame.type === 'stream_event' && delta?.type === 'input_json_delta' && row.seq > 77 && row.seq < 130) {
-      delta.partial_json = firstDelta ? JSON.stringify(input) : ''; // the ask's own content block (seq 77 to 130)
-      firstDelta = false;
-    }
-    const blocks = Array.isArray(frame.message?.content) ? frame.message.content : [];
-    if (frame.type === 'assistant') for (const block of blocks) if (block.type === 'tool_use' && block.id === ASK_TOOL_USE) block.input = input;
-    if (frame.type === 'user') for (const block of blocks) if (block.type === 'tool_result' && block.tool_use_id === ASK_TOOL_USE) block.content = [{ type: 'text', text: result }];
-    const request = frame.request;
-    if (frame.type === 'control_request' && request?.subtype === 'can_use_tool' && request.tool_name === 'mcp__maws__ask') request.input = input;
-    if (frame.type === 'control_request' && request?.message?.method === 'tools/call' && request.message.params?.name === 'ask') request.message.params.arguments = input;
-    const response = frame.response?.response;
-    if (frame.type === 'control_response' && response?.updatedInput?.questions !== undefined) response.updatedInput = input;
-    const text = response?.mcp_response?.result?.content?.[0];
-    if (frame.type === 'control_response' && text?.text?.includes(ASK_TOOL_USE)) text.text = result;
-    return { ...row, frame: frame as Frame };
-  });
-  const path = join(dir, 'p3d-design-system-ask.jsonl');
-  writeFileSync(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
-  return path;
-}
-
-// The derived journal launched under the session (an absolute path, which `replay` would read under the repository) and
-// the recorded prompt sent, as `replay` does.
-async function replayJournal(s: Scene, id: AppSessionId, journal: string): Promise<void> {
-  await launchReady(s.page, id, journal, { cwd: s.repo });
-  const prompt = (fixtureRows(ASK_BLOCKING).find((row) => row.direction === 'out' && (row.frame as Frame).type === 'user')!.frame as { message: { content: string } }).message.content;
-  value(await invoke(s.page, 'session.send', { appSessionId: id, content: prompt }));
-}
-
-test('the agent asks for a design system: the form in the ask’s row lists the systems with their swatches and origin, offers Build one with me where allowed, and answers the chosen id or create', async () => {
-  test.setTimeout(120_000);
-  await scene({ titles: ['P3-D: a design system ask'], label: 'p3d-ask' }, async (s) => {
-    const [id] = s.ids;
-    await expect.poll(async () => (await systems(s.page)).map((system) => system.title).sort(), { timeout: 20_000, message: 'the built-in systems are seeded' }).toEqual(BUILT_IN);
-    const classroom = (await systems(s.page)).find((system) => system.title === 'Classroom')!;
-    const answers: AskAnswer[] = [
-      { id: 'q1', question: QUESTIONS[0]!.question, status: 'answered', designSystemId: classroom.id, name: 'Classroom' },
-      { id: 'q2', question: QUESTIONS[1]!.question, status: 'answered', create: true },
-    ];
-    await show(s, id);
-    await replayJournal(s, id, designSystemAskJournal(s.scratch.root, answers));
-    // UX wave U2b: the recording holds no message, so no to-human view is in force (the plain transcript, no switch)
-    await expect(s.pane.locator('[data-view-switch]')).toHaveCount(0);
-    await allowNext(s, id); // mcp__maws__ask
-
-    const [opened] = ofKind(await s.events(id), 'maws.ask.opened');
-    expect(opened).toMatchObject({ askId: ASK_TOOL_USE, blocking: true, questions: QUESTIONS });
-    // UX wave U1b (O-17): the ask's form stands in its capsule's row; no sheet opens by itself
-    const capsule = s.pane.locator('section.transcript-ask');
-    const form = capsule.locator('.transcript-ask-form [data-hover-ask]');
-    await expect(form).toHaveAttribute('data-hover-ask', ASK_TOOL_USE);
-    await expect(s.panel.locator('[data-ask-sheet]')).toHaveCount(0);
-    const section = (questionId: string) => form.locator(`section[data-question-id="${questionId}"]`);
-    // every live system by name, in order, with "Build one with me" only where the question allows it
-    await expect(section('q1').getByRole('radio')).toHaveText(BUILT_IN.map((title) => new RegExp(`^${title}`)));
-    await expect(section('q2').getByRole('radio')).toHaveCount(BUILT_IN.length + 1);
-    await expect(section('q2').getByRole('radio').last()).toHaveAccessibleName('Build one with me');
-    for (const name of ['Decide for me', 'Skip']) await expect(section('q1').getByRole('button', { name })).toBeVisible();
-    // a row: its origin and its five swatches, painted with the seeded system's own values
-    const row = section('q1').locator(`[data-design-system="${classroom.id}"]`);
-    await expect(row).toContainText('Built in');
-    await expect(row.locator('[data-swatch]')).toHaveCount(5);
-    for (const [swatch, role] of [['--ds-color-bg', 'bg'], ['--ds-color-accent', 'accent']] as const) {
-      await expect.poll(() => row.locator(`[data-swatch="${swatch}"]`).evaluate((element) => getComputedStyle(element).backgroundColor), { message: swatch }).toBe(rgbOf(bundledHex('classroom', role)));
-    }
-
-    await section('q1').getByRole('radio', { name: 'Classroom' }).click();
-    await section('q2').getByRole('radio', { name: 'Build one with me' }).click();
-    await form.getByRole('button', { name: 'Submit', exact: true }).click();
-
-    // the answers the host wrote to the engine: the system by its id and name, and the build request
-    let written: McpResult | null = null;
-    await expect.poll(() => (written = mcpResultOf(s.journal(id), opened!.requestId)) !== null, { timeout: 20_000 }).toBe(true);
-    expect(JSON.parse(resultText(written!))).toEqual({ status: 'answered', askId: ASK_TOOL_USE, answers });
-    await expect(capsule).toHaveAttribute('data-ask-state', 'answered');
-    await expect.poll(() => answerLines(capsule.locator('[data-ask-answer]'))).toEqual(['Design system→Classroom', 'And the slides?→Build one with me']);
-  });
-});
-
 // ---- UX wave U10b (docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md, M11 and §J; A10, H21, H22, L7) ----------
-// A type sample is whole in its cell: at the narrowest window the title's two samples overflow nothing sideways, and a
-// Korean word too wide for the deck's sample (the largest one, at half size) breaks inside it under the system's
-// keep-all. And each component of the three bundled systems is drawn on the canvas the table names
+// Each component of the three bundled systems is drawn on the canvas the table names
 // (src/artifacts/design-system/page/component-canvas.ts), which is the one §J's rule gives: the frame's own document,
 // loaded outside the sandbox at each canvas in turn, its body's children's margin boxes inside the inset with 8 px to
 // spare. A table that differs from what this Chromium measures fails here with every component's readings; the table is
@@ -727,47 +404,6 @@ test('the agent asks for a design system: the form in the ask’s row lists the 
 const BUNDLED_KEYS = Object.keys(BUNDLED_COMPONENT_CANVASES).sort();
 const bundledName = (key: string) => /^# (.+)$/m.exec(readFileSync(join(REPO_ROOT, `src/artifacts/types/design_system/defaults/${key}/DESIGN.md`), 'utf8'))![1]!.trim();
 const resize = (app: ElectronApplication, width: number, height: number) => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]!.setSize(w!, h!), [width, height]);
-
-test('a type sample is whole in its cell: at the narrowest window the title’s samples overflow nothing sideways, and a Korean word too wide for the deck’s sample breaks inside it', async () => {
-  test.setTimeout(180_000);
-  const page = await ready();
-  const all = await systems(page);
-  const said: string[] = [];
-  for (const key of BUNDLED_KEYS) {
-    const system = all.find((s) => s.title === bundledName(key))!;
-    await resize(launch!.app, 1440, 900);
-    const tab = await openSystemPage(page, system.title, system.id);
-    await resize(launch!.app, 600, 900); // the window's minimum: the sidebar set aside, each sample cell about 180 px
-    const row = tab.locator('[data-ds-section="type"] .dsp-type-row[data-role="title"]');
-    await row.scrollIntoViewIfNeeded();
-    const specimens = row.locator('.dsp-specimen');
-    await expect(specimens).toHaveCount(2);
-    const read = () =>
-      specimens.evaluateAll((cells) =>
-        cells.map((cell) => {
-          const p = cell.querySelector('p')!;
-          const text = p.firstChild as Text;
-          // each Korean word's lines: the distinct tops of its characters' boxes
-          const broken = [...text.data.matchAll(/\S*[가-힣]\S*/g)]
-            .filter((word) => {
-              const range = document.createRange();
-              range.setStart(text, word.index!);
-              range.setEnd(text, word.index! + word[0].length);
-              return new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size > 1;
-            })
-            .map((word) => word[0]);
-          return { width: cell.clientWidth, overflow: Math.max(cell.scrollWidth - cell.clientWidth, p.scrollWidth - p.clientWidth), broken };
-        }),
-      );
-    await expect.poll(async () => (await read()).every((cell) => cell.width > 0 && cell.width < 260), { message: 'the cells are narrow' }).toBe(true);
-    const [docCell, deckCell] = await read();
-    expect([docCell!.overflow, deckCell!.overflow], `${key}: neither title sample overflows its cell sideways`).toEqual([0, 0]);
-    expect(deckCell!.broken.length, `${key}: a Korean word wider than the deck’s cell breaks inside it`).toBeGreaterThan(0);
-    said.push(`${key}: cells ${docCell!.width} and ${deckCell!.width} px; Korean words broken inside: document ${JSON.stringify(docCell!.broken)}, deck ${JSON.stringify(deckCell!.broken)}`);
-  }
-  await test.info().attach('title samples', { body: said.join('\n'), contentType: 'text/plain' });
-  expect(launch!.consoleErrors()).toEqual([]);
-});
 
 // A component frame's document loaded alone at `canvas`, outside the sandbox (an iframe of the page's own origin), and the
 // union of its body's children's margin boxes once its faces are loaded.

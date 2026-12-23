@@ -1,14 +1,14 @@
-// E3 (M3): the comment composer's sheet (E3 execution document, Acceptance 1 and M3's decisions): the anchor named in
-// its title and locator, Side thread chosen by default, Send disabled until the comment has text, and each destination
-// sent. UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, decision 19): the sheet shows the
-// card's checkbox, "Send to main", its caption as its title; ticked, the comment goes through the session's port.
+// E3 (M3): the comment composer's sheet (E3 execution document, Acceptance 1 and M3's decisions): what the sheet does apart
+// from the form it shares with the card (card/CommentCard.test.tsx): its toasts, its screenshot, a parent on another machine.
+// UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, decision 19): the sheet shows the card's
+// checkbox, "Send to main", its caption as its title; ticked, the comment goes through the session's port.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { accessibleDescription } from '../test-support/accessible-text';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
-import { digest, record, remoteRow, status } from '../../../../test/support/builders';
+import { record, remoteRow, status } from '../../../../test/support/builders';
 import { addressOf } from '@shared/machine/address';
 import { REMOTE_UNAVAILABLE } from '@shared/ipc/remote-unavailable';
 import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
@@ -33,9 +33,9 @@ const ANCHOR = fileLineAnchor('/work/repo/src/x.ts', 42);
 
 let fake: FakeClient;
 
-function withParent(process: 'ready' | 'exited', turn = false) {
+function withParent(process: 'ready' | 'exited') {
   const s = useSessions.getState();
-  const engine = status(PARENT, { process, ...(turn && { turn: { id: 'e1', origin: 'human', startedAt: 'x', acceptedAt: 'x', userMessageUuids: [] } }) } as never);
+  const engine = status(PARENT, { process } as never);
   useSessions.setState({ records: new Map([[PARENT, record(PARENT, { title: { text: 'Q3 plan', source: 'user' } })]]), engine: new Map([[PARENT, engine]]), recordsVersion: s.recordsVersion + 1 });
 }
 
@@ -74,45 +74,6 @@ const show = () => {
 };
 
 describe('the comment composer', () => {
-  it('names the line, defaults to Side thread, and keeps Send disabled until the comment has text', async () => {
-    withParent('ready');
-    show();
-    expect(screen.getByRole('dialog', { name: 'Comment on x.ts:42' })).toBeTruthy();
-    expect(screen.getByText('/work/repo/src/x.ts#L42')).toBeTruthy();
-    expect(box().checked).toBe(false);
-    expect(box().hasAttribute('data-send-to-main')).toBe(true);
-    expect(screen.queryAllByRole('radio')).toEqual([]);
-    const send = screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement;
-    expect(send.disabled).toBe(true);
-    await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), '   ');
-    expect(send.disabled).toBe(true);
-    await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Why twice?');
-    expect(send.disabled).toBe(false);
-    expect(screen.queryByText(/Screenshot/)).toBeNull(); // E5's gutter gives no screenshot: no slot
-  });
-
-  // P2-A (2026-10-09; the execution document §5.6): Send to main is offered for every parent it can start
-  it('Send to main stays enabled for an exited parent, saying it starts the session; off with the reason for one a terminal holds; an archived parent sends neither way; its title follows the running turn', () => {
-    withParent('exited');
-    show();
-    expect(fixed(box())).toBe(false);
-    expect(titleOf(box())).toBe('Starts this session');
-    expect(screen.queryByText('Starts this session', { ignore: '[hidden]' }), 'its caption is its tip alone (decision 19)').toBeNull();
-    expect(fake.invoked('session.acquire')).toEqual([]); // opening the sheet starts nothing
-    act(() => useSessions.setState((s) => ({ records: new Map([[PARENT, { ...record(PARENT), holder: { kind: 'terminal', pid: 42 } }]]), digests: new Map(s.digests).set(PARENT, digest(PARENT, { availability: 'foreign_held' })) })));
-    expect(fixed(box())).toBe(true);
-    expect(titleOf(box())).toBe('Held by terminal · 42');
-    act(() => useSessions.setState((s) => ({ digests: new Map(s.digests).set(PARENT, digest(PARENT, { availability: 'archived' })) })));
-    expect(fixed(box())).toBe(true);
-    expect(screen.getByText('Archived · unarchive it to continue')).toBeTruthy(); // neither state sends: the line under the field
-    cleanup();
-    useCommentComposer.setState({ open: null });
-    useSessions.setState({ digests: new Map() });
-    withParent('ready', true);
-    show();
-    expect(titleOf(box())).toBe('Sends at the next step');
-  });
-
   // P5 O7 M8 ("The offer audit and its contract"): a parent on another machine takes no side thread yet
   // (REMOTE_UNAVAILABLE). UX wave U5a (A1): the checkbox is ticked and locked there, and the comment goes to its main
   // conversation through the session's port, as a typed message does
@@ -152,66 +113,6 @@ describe('the comment composer', () => {
     expect(fake.invoked('session.send')).toEqual([{ appSessionId: PARENT_ID, content: BUILT }]);
     expect(fake.invoked('session.acquire')).toHaveLength(1);
     expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('a refused start keeps the comment in the sheet with its words and Retry; nothing is sent', async () => {
-    withParent('exited');
-    show();
-    await userEvent.click(box());
-    await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Look here{Enter}');
-    await vi.waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
-    await act(() => fake.reply('session.acquire', { status: 'missing_directory', appSessionId: PARENT_ID, directory: '/gone' }));
-    expect(screen.getByRole('alert').textContent).toContain('Directory not found: /gone');
-    expect(fake.invoked('session.send')).toEqual([]);
-    expect((screen.getByRole('textbox', { name: 'Comment' }) as HTMLTextAreaElement).value).toBe('Look here');
-    expect((screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement).disabled).toBe(false);
-  });
-
-  it('a refused start after the sheet closed is a toast with its words', async () => {
-    withParent('exited');
-    show();
-    await userEvent.click(box());
-    await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Look here{Enter}');
-    await vi.waitFor(() => expect(fake.pending('session.acquire')).toBe(1));
-    act(() => useCommentComposer.setState({ open: null }));
-    await act(() => fake.reply('session.acquire', { status: 'needs_trust', appSessionId: PARENT_ID, trust: { directory: '/work/repo', trustKey: '/work/repo', keyKind: 'directory', configPath: '/home/.claude.json', trusted: false, source: null, isHome: false, found: [] } }));
-    expect(useNotices.getState().notices.map((n) => n.text)).toEqual(['The comment was not sent: Trust this folder in the session to continue']);
-    expect(fake.invoked('session.send')).toEqual([]);
-  });
-
-  it('Side thread sends side.thread.open with the comment and no screenshot; Enter sends, Shift+Enter breaks a line', async () => {
-    withParent('ready');
-    show();
-    const field = screen.getByRole('textbox', { name: 'Comment' });
-    await userEvent.type(field, 'Line one{Shift>}{Enter}{/Shift}line two{Enter}');
-    expect(fake.invoked('side.thread.open')).toEqual([{ appSessionId: PARENT_ID, from: { kind: 'comment', anchor: ANCHOR, text: 'Line one\nline two', screenshot: null } }]);
-    await expectSendWaiting('Starting…');
-    await act(() => fake.reply('side.thread.open', { status: 'refused', appSessionId: 'b2222222-2222-4222-8222-222222222222', reason: 'no_engine_session', message: 'This session has not started yet' }));
-    expect(screen.getByRole('alert').textContent).toContain('This session has not started yet');
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Send to main instead' })).toBeTruthy();
-  });
-
-  it('Send to main asks main for the content and closes the sheet; a producer’s screenshot travels as its own field and can be removed', async () => {
-    withParent('ready');
-    render(<CommentComposerHost />);
-    const screenshot = { path: '/user-data/captures/one.png', width: 640, height: 480 };
-    act(() => openComposer({ ...ANCHOR, screenshot }, { appSessionId: PARENT }));
-    // the word cut (P434): with no thumbnail, the word alone, its size its tooltip and description
-    const words = screen.getByText('Screenshot');
-    expect(words.textContent).toBe('Screenshot');
-    expect(descriptionOf(words)).toBe('640 × 480');
-    expect(words.tabIndex).toBe(0);
-    await userEvent.click(box());
-    await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Look here');
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }));
-    expect(fake.invoked('side.comment.content')).toEqual([{ comments: [{ anchor: ANCHOR, text: 'Look here', screenshot }] }]);
-    expect(fake.invoked('session.send')).toEqual([{ appSessionId: PARENT_ID, content: BUILT }]);
-    expect(fake.invoked('side.sendToMain')).toEqual([]);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    act(() => openComposer({ ...ANCHOR, screenshot }, { appSessionId: PARENT }));
-    await userEvent.click(screen.getByRole('button', { name: 'Remove screenshot' }));
-    expect(screen.queryByText('Screenshot')).toBeNull();
   });
 
   // E11 F2b (Q4, owner-decided: "a small image preview"): the screenshot shows as a thumbnail of itself, named as the chip
@@ -326,23 +227,5 @@ describe('the comment composer', () => {
       await act(async () => {});
       expect(toasts()).toEqual([]);
     });
-  });
-
-  it('Retry is disabled once its destination can no longer send (Send to main, the parent archived meanwhile); an exited parent can still be started', async () => {
-    fake = fakeClient({ 'side.comment.content': { content: BUILT }, 'session.queue.list': { entries: [], paused: false } }); // session.send answers when told
-    window.maws = fake.client as unknown as PreloadBridge;
-    withParent('ready');
-    show();
-    await userEvent.click(box());
-    await userEvent.type(screen.getByRole('textbox', { name: 'Comment' }), 'Now{Enter}');
-    await vi.waitFor(() => expect(fake.pending('session.send')).toBe(1));
-    await act(() => fake.fail('session.send', 'Session is not ready (exited)'));
-    const retry = screen.getByRole('button', { name: 'Retry' }) as HTMLButtonElement;
-    expect(retry.disabled).toBe(false);
-    act(() => withParent('exited'));
-    expect(retry.disabled).toBe(false); // P2-A: Retry starts it first
-    act(() => useSessions.setState({ digests: new Map([[PARENT, digest(PARENT, { availability: 'archived' })]]) }));
-    expect(retry.disabled).toBe(true);
-    useSessions.setState({ digests: new Map() });
   });
 });

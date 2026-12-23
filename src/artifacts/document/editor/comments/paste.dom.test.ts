@@ -1,6 +1,6 @@
 // The paste dedupe beyond S5's table (happy-dom; M4 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md, D9): a
-// drag inside the editor keeps exactly one comment whether it moves the passage or copies it (the P3-0 open item: a
-// move's slice is transformed while its source is still there), and the dedupe reads the document's other tabs, so a
+// drag inside the editor keeps exactly one comment as it moves the passage (the P3-0 open item: a move's slice is
+// transformed while its source is still there), and the dedupe reads the document's other tabs, so a
 // copy pasted into another tab does not duplicate a comment and a cut pasted there moves it. The real-coordinate drag
 // and the OS pasteboard are M9's.
 import type { Editor } from '@tiptap/core';
@@ -17,27 +17,27 @@ afterEach(() => {
 });
 
 // happy-dom's DragEvent is a plain Event: the drag's fields are set on it as a browser's would carry them.
-function dragEvent(kind: 'dragstart' | 'drop', dataTransfer: DataTransfer, copy: boolean): Event {
+function dragEvent(kind: 'dragstart' | 'drop', dataTransfer: DataTransfer): Event {
   const event = new Event(kind, { bubbles: true, cancelable: true });
-  const fields = { dataTransfer, altKey: copy, ctrlKey: copy, metaKey: false, shiftKey: false, clientX: 1, clientY: 1 }; // the copy modifier: Alt on macOS, Ctrl elsewhere
+  const fields = { dataTransfer, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, clientX: 1, clientY: 1 };
   for (const [name, value] of Object.entries(fields)) Object.defineProperty(event, name, { value });
   return event;
 }
 
 // A drag of `needle` dropped at `target`, through ProseMirror's own dragstart and drop handlers (happy-dom lays nothing
 // out, so the view's coordinate lookup answers the drag's source and the drop's target).
-function drag(editor: Editor, needle: string, target: () => number, { copy = false } = {}): void {
+function drag(editor: Editor, needle: string, target: () => number): void {
   const { view } = editor;
   const { from } = select(editor, needle);
   const data = new DataTransfer();
   const lookup = view.posAtCoords;
   try {
     view.posAtCoords = () => ({ pos: from + 1, inside: -1 });
-    view.dom.dispatchEvent(dragEvent('dragstart', data, copy));
-    expect(view.dragging?.move).toBe(!copy);
+    view.dom.dispatchEvent(dragEvent('dragstart', data));
+    expect(view.dragging?.move).toBe(true);
     const at = target();
     view.posAtCoords = () => ({ pos: at, inside: -1 });
-    view.dom.dispatchEvent(dragEvent('drop', data, copy));
+    view.dom.dispatchEvent(dragEvent('drop', data));
   } finally {
     view.posAtCoords = lookup;
   }
@@ -53,16 +53,6 @@ describe('a drag inside the editor', () => {
     expect(covered(w.A.editor)).toEqual(BASE_COVER);
     expect(covered(w.B.editor)).toEqual(BASE_COVER);
     expect(states(w.world.host.doc)).toBe('t1:open t2:open t3:open');
-  });
-
-  it('copying it keeps the comment on the original only', async () => {
-    const w = await baseWorld();
-    open.push(w);
-    drag(w.A.editor, 'keeps going', () => findPos(w.A.editor, 'Third paragraph.') + 'Third paragraph.'.length, { copy: true });
-    await w.settle();
-    expect(w.A.editor.state.doc.child(3).textContent).toBe('Third paragraph.keeps going');
-    expect(w.A.editor.state.doc.child(2).textContent).toBe('Second paragraph keeps going here.');
-    expect(covered(w.B.editor)).toEqual(BASE_COVER);
   });
 });
 

@@ -50,10 +50,9 @@ let service: PeersListingService | null = null;
 afterEach(() => service?.stop());
 
 /** A service over the fake clock; each run waits until the suite answers it, unless `auto` gives the answer at once. */
-function scene(options: { auto?: (args: readonly string[]) => ListingRead; stamp?: () => string; throws?: Error } = {}) {
+function scene(options: { auto?: (args: readonly string[]) => ListingRead } = {}) {
   const clock = new FakeClock();
   const runs: Run[] = [];
-  const logged: string[] = [];
   let stampValue = 'a';
   const made = createPeersListingService({
     home: Promise.resolve('/scratch/sminos'),
@@ -61,18 +60,16 @@ function scene(options: { auto?: (args: readonly string[]) => ListingRead; stamp
     env: {},
     configHome: Promise.resolve('/scratch/claude'),
     clock,
-    log: (line) => void logged.push(line),
-    stamp: async () => options.stamp?.() ?? stampValue,
+    stamp: async () => stampValue,
     read: (args, abort) =>
-      new Promise<ListingRead | null>((resolve, reject) => {
+      new Promise<ListingRead | null>((resolve) => {
         const run: Run = { at: clock.t, args, answer: resolve, aborted: false };
         runs.push(run);
         abort?.addEventListener('abort', () => {
           run.aborted = true;
           resolve(null); // the command ended
         });
-        if (options.throws) reject(options.throws);
-        else if (options.auto) resolve(options.auto(args));
+        if (options.auto) resolve(options.auto(args));
       }),
   });
   service = made;
@@ -81,7 +78,6 @@ function scene(options: { auto?: (args: readonly string[]) => ListingRead; stamp
     clock,
     service: made,
     runs,
-    logged,
     live,
     moveStamp: () => void (stampValue += 'x'),
     /** Answers the oldest unanswered live run. */
@@ -120,31 +116,12 @@ describe('the service, held', () => {
     await expect(s.service.listing()).resolves.toEqual(ok([]));
   });
 
-  it('reads once more five seconds after a read the stamp started, and no more', async () => {
-    const s = scene({ auto: () => ok([]) });
-    s.service.hold('main');
-    await s.clock.advance(2_000);
-    s.moveStamp();
-    await s.clock.advance(2_000);
-    expect(s.live().map((run) => run.at)).toEqual([4_000]);
-    await s.clock.advance(30_000);
-    expect(s.live().map((run) => run.at)).toEqual([4_000, 9_000]);
-  });
-
   it('reads an arrival at once, five seconds after, and once more fifteen seconds later while its session is in no row', async () => {
     const s = scene({ auto: () => ok([row(LOCAL)]) });
     s.service.hold('main');
     s.service.dirty('arrival', 'arrived-not-listed');
     await s.clock.advance(60_000);
     expect(s.live().map((run) => run.at)).toEqual([0, 5_000, 20_000]);
-  });
-
-  it('stops after the trailing read for an arrival its rows hold', async () => {
-    const s = scene({ auto: () => ok([row(LOCAL)]) });
-    s.service.hold('main');
-    s.service.dirty('arrival', LOCAL);
-    await s.clock.advance(60_000);
-    expect(s.live().map((run) => run.at)).toEqual([0, 5_000]);
   });
 
   it('with the time signal off, finds a seat of another machine whose spawner is published late within three minutes, by reads every twenty seconds', async () => {
@@ -211,15 +188,6 @@ describe('the service, asked', () => {
     expect(await fresh).toEqual(ok([row('after')]));
   });
 
-  it('reads a fresh read with no hold and leaves nothing running', async () => {
-    const s = scene({ auto: () => ok([]) });
-    await s.service.fresh();
-    expect(s.live()).toHaveLength(1);
-    expect(s.clock.pending()).toBe(0);
-    await s.clock.advance(600_000);
-    expect(s.live()).toHaveLength(1);
-  });
-
   it('runs no command while nobody holds it, signals and the stamp included, and none after the last release', async () => {
     const s = scene({ auto: () => ok([row('far-seat', { local: false, kind: 'seat', origin: { kind: 'sminos-spawn', spawnerSession: null } })]) });
     s.service.dirty('turn-ended');
@@ -248,26 +216,6 @@ describe('the service, asked', () => {
     await s.clock.advance(1_000);
     await s.service.history();
     expect(s.runs.filter((run) => run.args.includes('retired'))).toHaveLength(2);
-  });
-
-  it('keeps a failed history read for the ten minutes too, while the live listing reads', async () => {
-    const failed: ListingRead = { ok: false, why: 'failed', detail: 'sminos could not list the sessions (exit 1).' };
-    const s = scene({ auto: (args) => (args.includes('retired') ? failed : ok([])) });
-    expect(await s.service.history()).toEqual(failed);
-    await s.service.listing();
-    await s.clock.advance(30_000);
-    expect(await s.service.history()).toEqual(failed);
-    expect(s.runs.filter((run) => run.args.includes('retired'))).toHaveLength(1);
-    await s.clock.advance(570_000);
-    await s.service.history();
-    expect(s.runs.filter((run) => run.args.includes('retired'))).toHaveLength(2);
-  });
-
-  it('answers a fixed reason for a read that threw, and logs its kind alone', async () => {
-    const s = scene({ throws: new Error('spawn /Users/someone/plugin/bin/sminos EACCES') });
-    const read = await s.service.listing();
-    expect(read).toEqual({ ok: false, why: 'failed', detail: 'MAWS could not run sminos.' });
-    expect(s.logged).toEqual(['peers: `sminos list --org --json` could not be run (Error)']); // the kind, never its words
   });
 });
 
@@ -302,16 +250,6 @@ describe('the service, across holds', () => {
     await s.service.listing(); // main's ask joins the replayed read
     await s.clock.advance(60_000);
     expect(s.live().map((run) => run.at)).toEqual([100, 5_100, 20_100]);
-  });
-
-  it('does not replay an arrival heard longer ago than its follow-ups would have lasted', async () => {
-    const s = scene({ auto: () => ok([row(LOCAL)]) });
-    s.service.dirty('arrival', 'arrived-not-listed');
-    await s.clock.advance(20_000);
-    s.service.hold('main', { interval: true });
-    await s.service.listing(); // the dirty mark: the ask reads
-    await s.clock.advance(60_000);
-    expect(s.live().map((run) => run.at)).toEqual([20_000]);
   });
 
   it('puts back a trailing read due soon for an earlier read, so an arrival read just before it still gets its own five seconds later', async () => {

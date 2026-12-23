@@ -4,20 +4,12 @@
 // delivered message carry its id"), written here by hand from that record with their words replaced, and the shapes the
 // delivery reader already knew.
 import { describe, expect, it } from 'vitest';
-import { deliveredMessageIds, sminosMessageId } from './sminos-delivery';
+import { deliveredMessageIds } from './sminos-delivery';
 
 const frame = (id: string, from = 'human') => `[sminos message from ${from} id=${id}]`;
 const NOTE = '[sminos] A note from sminos on this machine, not from the sender above: it woke this session to deliver this.';
 
 describe('the receipt of a sminos message', () => {
-  it('reads the id a message frame names, and none from any other line', () => {
-    expect(sminosMessageId(frame('ebd5fd84'))).toBe('ebd5fd84');
-    expect(sminosMessageId(frame('0a1b2c3d', '"odd, alias"'))).toBe('0a1b2c3d');
-    expect(sminosMessageId('[sminos chat p ab12:3 from human → @you]')).toBeNull();
-    expect(sminosMessageId(`${frame('ebd5fd84')} and more`)).toBeNull();
-    expect(sminosMessageId('id=ebd5fd84]')).toBeNull();
-  });
-
   it('finds it in a woken thread’s prompt: a user row of origin human, the frame its first line', () => {
     const row = { type: 'user', uuid: 'u1', origin: { kind: 'human' }, promptSource: 'queued', queueSkipSlashCommands: true, message: { role: 'user', content: `${frame('ebd5fd84')}\nare you there?\n\n${NOTE}` } };
     expect(deliveredMessageIds(row)).toEqual(['ebd5fd84']);

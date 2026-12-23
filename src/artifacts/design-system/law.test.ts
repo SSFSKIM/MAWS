@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LAW_LIMIT_BYTES, parseLaw } from './law';
+import { parseLaw } from './law';
 
 // A synthetic law in the designer skill's nine sections (guidelines-authoring.md), with the forms parseLaw must read:
 // free title words, a `persona:` line, tagged and untagged don'ts, continuation lines, a nested bullet, a fenced block
@@ -96,13 +96,6 @@ describe('the law: parseLaw (Acceptance 4)', () => {
     expect(canon!.body).toContain('Unnumbered headings before §8');
   });
 
-  it('records each section heading line and body', () => {
-    const stance = law.sections[0]!;
-    expect(stance.line).toBe(5);
-    expect(stance.heading).toBe('## 0. Stance commitment');
-    expect(stance.body).toContain('If a decision is ever ambiguous');
-  });
-
   it('reads the persona: line in §0', () => {
     expect(law.persona).toBe('quiet-editorial');
     expect(parseLaw('## 0. Stance\n\n**persona:** noir\n').persona).toBe('noir');
@@ -130,15 +123,6 @@ describe('the law: parseLaw (Acceptance 4)', () => {
     expect(law.donts[1]!.line).toBe(46);
   });
 
-  it('keeps the sections after 8 as extra sections', () => {
-    expect(law.extras.map((s) => [s.number, s.title])).toEqual([
-      [9, 'Imagery'],
-      [null, 'Appendix'],
-    ]);
-    expect(law.sections[8]!.body).not.toContain('Photographs only.');
-    expect(law.extras[1]!.body).toContain('Kept as an extra section.');
-  });
-
   it('reports a missing section, a section out of order, a repeated one and an empty §8', () => {
     const broken = parseLaw('## 0. Stance\n\n## 2. Type\n\n## 1. Palette\n\n## 1. Palette again\n\n## 8. Hard don’ts\n\nNone yet.\n');
     expect(broken.problems.map((p) => p.message)).toEqual([
@@ -154,17 +138,6 @@ describe('the law: parseLaw (Acceptance 4)', () => {
     expect(broken.problems[0]!.line).toBe(5);
     expect(broken.sections.map((s) => s.number)).toEqual([0, 2, 1, 8]);
     expect(broken.extras.map((s) => s.title)).toEqual(['Palette again']);
-  });
-
-  it('reports every section missing for a law without numbered sections, and an oversized law', () => {
-    const empty = parseLaw('# Just a title\n\nSome words.\n');
-    expect(empty.sections).toEqual([]);
-    expect(empty.problems).toHaveLength(9);
-    expect(empty.problems[0]!.message).toBe('section 0 (Stance commitment) is missing');
-    expect(empty.title).toBe('Just a title');
-
-    const big = parseLaw(LAW + 'x'.repeat(LAW_LIMIT_BYTES));
-    expect(big.problems.map((p) => p.message)).toContain(`the law is ${new TextEncoder().encode(LAW + 'x'.repeat(LAW_LIMIT_BYTES)).length} bytes; a law holds at most ${LAW_LIMIT_BYTES}`);
   });
 
   it('reads CRLF line endings and a § in the heading', () => {

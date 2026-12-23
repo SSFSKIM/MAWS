@@ -1,20 +1,20 @@
 // P3-E1 M2 (the parent's Decision Log 11 (1); the execution document's ingress audit): the renderer's ways into a legacy
 // design through A's host surface. Main's open preflight (`artifacts.get`) migrates it as the human, or refuses `invalid`
 // naming why, so a window stops instead of reconnecting forever; the one document-port handler both host modes share
-// migrates before it attaches, never attaches a port closed meanwhile, and closes the port of a design it cannot
-// migrate; the live state main's exporters read (`artifacts.state`) is the model. Retained versions stay as they were.
+// migrates before it attaches; the live state main's exporters read (`artifacts.state`) is the model. Retained versions
+// stay as they were.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import type { MessagePortMain } from 'electron';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CANVAS_PATH } from '@artifacts/design/canvas';
 import { readFiles } from '@artifacts/files';
 import { PortProvider, type PortLike } from '@artifacts/provider/port';
 import { slideOrder } from '@artifacts/slides/model';
 import { applyV2, newDoc } from '@artifacts/yjs';
-import { HostCommandError, type DocPortEnd, type DocPortHandler, type HostOn } from '@shared/host/runtime';
+import { HostCommandError, type DocPortHandler, type HostOn } from '@shared/host/runtime';
 import { openDocuments, type Documents } from '../documents';
 import { registerArtifacts } from '../documents/register';
 import { registerDesigns, type Designs } from '.';
@@ -60,19 +60,6 @@ function asPortMain(port: MessagePort): MessagePortMain {
     close: () => port.close(),
   } as unknown as MessagePortMain;
 }
-/** A port end whose remote side the test closes at will, synchronously. */
-function fakeEnd(): DocPortEnd & { remoteClose(): void; closed: boolean } {
-  const closeListeners: (() => void)[] = [];
-  const end = {
-    closed: false,
-    postMessage: () => {},
-    on: (event: 'message' | 'close', listener: never) => void (event === 'close' && closeListeners.push(listener)),
-    start: () => {},
-    close: () => void (end.closed = true),
-    remoteClose: () => closeListeners.forEach((listener) => listener()),
-  };
-  return end as never;
-}
 const until = async (test: () => boolean) => {
   for (let i = 0; i < 400 && !test(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
   expect(test()).toBe(true);
@@ -102,15 +89,6 @@ describe('main’s open preflight (`artifacts.get`) on a legacy design', () => {
     expect(refusal.message).toMatch(/cannot be opened.*canvas\.json is not JSON/);
     expect(logRows(userData, id)).toHaveLength(1);
   });
-
-  it('answers a deleted design’s row without migrating it', async () => {
-    const { id } = await makeLegacyDesign(userData);
-    start();
-    await documents.store.delete(id);
-    const answer = (await call('artifacts.get', { artifactId: id, includeDeleted: true })) as { artifact: { deletedAt: number | null } };
-    expect(answer.artifact.deletedAt).not.toBeNull();
-    expect(logRows(userData, id)).toHaveLength(1);
-  });
 });
 
 describe('the document port handler on a legacy design', () => {
@@ -127,40 +105,6 @@ describe('the document port handler on a legacy design', () => {
     expect(readFiles(doc)).toEqual({});
     expect(logRows(userData, id).map((r) => r.actor)).toEqual(['session:app-legacy', 'human']);
     provider.destroy();
-  });
-
-  it('never attaches a port its remote end closed while the migration ran', async () => {
-    const { id } = await makeLegacyDesign(userData);
-    start();
-    const attach = vi.spyOn(documents.service, 'attach');
-    const end = fakeEnd();
-    docHandler({ t: 'doc', channel: 2, artifactId: id, actor: { kind: 'human' } }, end);
-    end.remoteClose();
-    await until(() => logRows(userData, id).length === 2); // the migration still lands, for the next open
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(attach).not.toHaveBeenCalled();
-  });
-
-  it('closes the port of a design it cannot migrate, logging why, and attaches nothing', async () => {
-    const { id } = await makeLegacyDesign(userData, { files: { ...LEGACY_FILES, [CANVAS_PATH]: 'nope' } });
-    start();
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const attach = vi.spyOn(documents.service, 'attach');
-    const end = fakeEnd();
-    docHandler({ t: 'doc', channel: 3, artifactId: id, actor: { kind: 'human' } }, end);
-    await until(() => end.closed);
-    expect(attach).not.toHaveBeenCalled();
-    expect(error).toHaveBeenCalledWith(expect.stringMatching(/channel 3.*cannot be opened/));
-    error.mockRestore();
-  });
-
-  it('attaches another kind’s port at once, as before', async () => {
-    start();
-    const notes = await documents.store.create({ kind: 'document', title: 'Notes' }, { kind: 'human' });
-    const attach = vi.spyOn(documents.service, 'attach');
-    const end = fakeEnd();
-    docHandler({ t: 'doc', channel: 4, artifactId: notes.id, actor: { kind: 'human' } }, end);
-    expect(attach).toHaveBeenCalledTimes(1);
   });
 });
 

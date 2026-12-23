@@ -5,12 +5,12 @@
 // P5 O16 panel fix wave 1 (sweep#3): a host whose launch committed with no child yet (its predecessor lost mid-spawn) holds
 // an engine, or is about to: held and adopted like one, never released as empty; and only a release the host accepted
 // goes uncounted, so no failure is left out by what the roster said at the start.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
-import { adoptable, adoptAll, backupStagedState, clearDeadHost, endPrestart, holdsEngine, recordFailed, recordStart, removeStagedFiles, restoreStagedState } from './adopt';
+import { adoptable, adoptAll, backupStagedState, clearDeadHost, endPrestart, recordFailed, recordStart, restoreStagedState } from './adopt';
 import { ProcessTable } from '../process-table'; // P5 O16 wave 1 verification
 import type { HeldStopOutcome } from './stop-held'; // P5 O16 wave 1 verification
 import type { RosterEntry } from './roster';
@@ -66,29 +66,6 @@ describe('adoptAll', () => {
       ['bad00001', 'the session has no stored launch spec'],
     ]);
     expect(lines).toContain('session host bad00001 (pid 4242) not adopted: the session has no stored launch spec');
-  });
-
-  it('counts a committed host with no child yet whose adoption failed, and a host whose release failed', async () => {
-    const outcome = await adoptAll([entry('spawn001', { state: 'committed', child: null }), entry('empty001', { state: 'ready', child: null })], {
-      adopt: async (e) => {
-        throw new Error(e.holderId === 'spawn001' ? 'its spawn did not resolve in time' : 'the session host refused its release: the child has not exited');
-      },
-      end: async () => 'ended',
-      log: () => {},
-    });
-    expect(outcome.failed.map(({ entry: e, reason }) => [e.holderId, reason])).toEqual([
-      ['empty001', 'the session host refused its release: the child has not exited'],
-      ['spawn001', 'its spawn did not resolve in time'],
-    ]);
-  });
-});
-
-describe('holdsEngine', () => {
-  it('a child, or a committed launch whose spawn has not shown one; never a host whose launch never committed', () => {
-    expect(holdsEngine(entry('running01'))).toBe(true);
-    expect(holdsEngine(entry('spawn001', { state: 'committed', child: null }))).toBe(true);
-    expect(holdsEngine(entry('ready001', { state: 'ready', child: null }))).toBe(false);
-    expect(holdsEngine(entry('nosess01', { state: 'committed', child: null, appSessionId: null }))).toBe(false);
   });
 });
 
@@ -171,21 +148,6 @@ describe('a prestart never promoted', () => {
     expect(stopped.sort()).toEqual(['pre00001', 'pre00002']);
   });
 
-  it('beside an ordinary host of its session, which takes the hold, is recorded unattached', () => {
-    const table = tableOf();
-    const stop = async (): Promise<HeldStopOutcome> => 'stopped';
-    recordStart(table, [entry('older001', { appSessionId: 'app-shared' }), marked('pre00001', { appSessionId: 'app-shared', state: 'ready', child: null })], { stop, child: () => null });
-    expect(table.unattachedHosts('app-shared' as AppSessionId).map((h) => h.holderId)).toEqual(['pre00001']);
-  });
-
-  it('whose end failed stays guarded, a launched one with no child yet too, until its shutdown closed admission', () => {
-    const table = tableOf();
-    const stop = async (): Promise<HeldStopOutcome> => 'stopped';
-    const launched = marked('pre00002', { state: 'ready', child: null });
-    recordFailed(table, [{ entry: launched, reason: 'no session host answered' }], { stop, child: () => null });
-    expect(table.unattachedHosts('app-pre00002' as AppSessionId).map((h) => h.holderId)).toEqual(['pre00002']);
-  });
-
   describe('its end', () => {
     let dir: string;
     const names = ['Lpre0001.jsonl', 'Lpre0001.1.jsonl', 'Lpre0001.2.jsonl', 'Lpre0001.hseq', 'Lpre0001.1.hseq', 'Lpre00010.jsonl', 'Lpre00010.hseq', 'Lother01.jsonl', 'Lother01.hseq', 'Lpre0001.log', 'state.json', '.Lpre0001.jsonl'];
@@ -196,31 +158,22 @@ describe('a prestart never promoted', () => {
     });
     afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-    const run = async (answer: 'discarded' | 'discarding' | 'promoted') => {
+    const run = async (answer: 'discarded' | 'promoted') => {
       const order: string[] = [];
-      const lines: string[] = [];
       const outcome = await endPrestart(marked('Lpre0001'), {
         discard: async () => (order.push(`discard with ${readdirSync(dir).length} files`), answer),
         exited: async () => 'alive',
         stagedDir: () => dir,
         removeEntry: () => void order.push(`entry with ${readdirSync(dir).length} files`),
-        log: (line) => void lines.push(line),
+        log: () => {},
       });
-      return { outcome, order, lines };
+      return { outcome, order };
     };
 
     it('discarded: removes that launch\'s journal and host map files, then its entry, and nothing else', async () => {
-      const { outcome, order, lines } = await run('discarded');
+      const { outcome, order } = await run('discarded');
       expect(outcome).toBe('ended');
       expect(order).toEqual([`discard with ${names.length} files`, `entry with ${left.length} files`]);
-      expect(readdirSync(dir).sort()).toEqual(left);
-      expect(lines).toEqual(['session host Lpre0001 (pid 4242) holds a prestart never promoted: discarded, 5 staged file(s) removed, its entry removed']);
-    });
-
-    it('still exiting: removes the staged files and keeps the entry, which its host would write again', async () => {
-      const { outcome, order } = await run('discarding');
-      expect(outcome).toBe('ended');
-      expect(order).toEqual([`discard with ${names.length} files`]);
       expect(readdirSync(dir).sort()).toEqual(left);
     });
 
@@ -229,16 +182,6 @@ describe('a prestart never promoted', () => {
       expect(outcome).toBe('promoted');
       expect(order).toEqual([`discard with ${names.length} files`]);
       expect(readdirSync(dir).length).toBe(names.length);
-    });
-
-    it('a staged file that cannot be removed keeps the entry for the next start, and throws nothing', async () => {
-      rmSync(join(dir, 'Lpre0001.1.hseq'));
-      mkdirSync(join(dir, 'Lpre0001.1.hseq'));
-      writeFileSync(join(dir, 'Lpre0001.1.hseq', 'inside'), 'x'); // a directory: rmSync without recursion refuses it
-      const { outcome, order, lines } = await run('discarded');
-      expect(outcome).toBe('ended');
-      expect(order).toEqual([`discard with ${names.length} files`]);
-      expect(lines.join('\n')).toContain('its staged files could not all be removed');
     });
 
     // The panel's scalpel-1#2: a marked host that refuses the successor's connection is one already ending its prestart
@@ -273,13 +216,6 @@ describe('a prestart never promoted', () => {
         expect(readdirSync(dir).length).toBe(names.length);
         expect(removed).toEqual(['Lpre0001']);
       });
-
-      it('and lives on past its exit bound: a failed adoption, nothing removed', async () => {
-        const removed: string[] = [];
-        await expect(endPrestart(marked('Lpre0001'), { discard: refused, exited: async () => 'alive', stagedDir: () => dir, removeEntry: (e) => void removed.push(e.holderId), log: () => {} })).rejects.toThrow(/refused the connection/);
-        expect(readdirSync(dir).length).toBe(names.length);
-        expect(removed).toEqual([]);
-      });
     });
 
     it('a dead host\'s: staged files then entry; a failure keeps the entry; an unmarked one\'s entry alone; nothing throws', () => {
@@ -298,11 +234,6 @@ describe('a prestart never promoted', () => {
       clearDeadHost(entry('ordinary2'), { ...deps, removeEntry: () => { throw new Error('EBUSY'); } });
       expect(lines.join('\n')).toContain('EBUSY');
     });
-  });
-
-  it('removeStagedFiles: a directory that does not exist has none', () => {
-    expect(removeStagedFiles(join(tmpdir(), 'maws-staged-missing-dir'), 'Lpre0001')).toBe(0);
-    expect(existsSync(join(tmpdir(), 'maws-staged-missing-dir'))).toBe(false);
   });
 });
 

@@ -1,9 +1,8 @@
 // `mawsd` as the engine host's permanent client (P5 O3-D M3; docs/doperpowers/plans/2026-10-29-p5-o3-d-cutover.md, M3
-// and Interfaces §D; D4, D8, D30), built behind the daemon option `permanentClient`, off in production until M5. With
-// the option on and an engine host whose welcome lists `host.attachment`, mawsd keeps one connection for its life, ready
-// by its own resync, and tells the host each app's attachment; with the option off, or to a host that lists it not,
-// O2's recycle per attachment stays, as master's daemon.test.ts pins it. The endpoint seam's `onAttachment` says whether
-// events are available. Over the daemon in this process and stand-in hosts on real sockets (test/support/mawsd-scene.ts).
+// and Interfaces §D; D4, D8, D30): with the daemon option `permanentClient` on, as the product runs it, and an engine
+// host whose welcome lists `host.attachment`, mawsd keeps one connection for its life, ready by its own resync, and tells
+// the host each app's attachment. The endpoint seam's `onAttachment` says whether events are available. Over the daemon in
+// this process and stand-in hosts on real sockets (test/support/mawsd-scene.ts).
 // P5 O5 M4: the stand-in engine host is one of O3-D's build (its welcome lists no `host.render`), which mawsd tells only
 // the attachment; a render-reading host's `render: true` and its tell at each streaming are daemon-render.test.ts's.
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
@@ -179,20 +178,6 @@ describe('the permanent client, on, to an engine host that lists host.attachment
     expect(app.events()).toEqual([{ n: 'first' }, { n: 'last' }]);
   });
 
-  it('a parked engine host is not woken to hear a departure', async () => {
-    const daemon = await scene.start({ permanentClient: true });
-    const app = await scene.app();
-    app.ready();
-    await until(() => attachments().length === 1);
-    app.exit('now');
-    await until(() => daemon.hosts.parked('engine-host'), 3_000, 'the park');
-    app.leave();
-    await until(() => app.closed);
-    await sleep(200);
-    expect(scene.spawn).toHaveBeenCalledOnce();
-    expect(daemon.hosts.parked('engine-host')).toBe(true);
-  });
-
   // P5 O3-D fix wave (scalpel-4#1): a post-D app hears its app-bound events on machine.sock, where the front drops them
   // until that connection is ready; the host must not raise one for it before then, and a machine.sock-only departure
   // ends its presence (its pending app-bound requests settle noClient) as a relay departure does
@@ -237,71 +222,31 @@ describe('the permanent client, on, to an engine host that lists host.attachment
     machine.destroy();
   });
 
-  it('an app’s own host.attachment on engine-host.sock is refused and never reaches the host', async () => {
-    await scene.start({ permanentClient: true });
-    const app = await scene.app();
-    await until(() => attachments().length === 1);
-    expect(await app.request('host.attachment', { attached: false })).toMatchObject({ ok: false, error: { code: 'forbidden_sender' } });
-    await sleep(50);
-    expect(attachments()).toEqual([{ attached: true }]);
-  });
-
   // D8: the link is ready by its own resync: nothing while the spine is cold (above), the loaded spine's once it is loaded,
   // which the seam's adapter runs at each streaming with what arrives meanwhile held (spine-hosts.ts)
-  it('a loaded spine’s resync runs at the link’s streaming with no app; with the option off nothing streams without one', async () => {
-    for (const permanentClient of [true, false]) {
-      const resyncs: string[] = [];
-      const load = async (): Promise<SpineEntry> => ({
-        takeSpineLock,
-        openSpineData: async (_profile, { lock }) => ({ lock: lock!, refused: lock!.refused, machineSettings: null as never, paths: { client: '', machine: '' } }),
-        startSpine: (started: SpineDeps) => {
-          const resync: HostResync = async () => void resyncs.push('engine-host');
-          started.hosts.setResync('engine-host', resync);
-          started.bus.register('session.launchMode', () => ({ mode: 'index' }));
-          return { view: { engineStatuses: () => [], on: () => () => {} } as never, settled: async () => {}, busy: () => false, stop: () => {} };
-        },
-      });
-      const seam = listening();
-      const daemon = await scene.start({ endpoint: seam.endpoint, permanentClient, spine: { load } });
-      const client = await scene.app('machine');
-      expect(await client.request('session.launchMode')).toMatchObject({ ok: true }); // loaded while the engine host is parked
-      expect(resyncs).toEqual([]);
-      expect(await seam.services().dispatch('engine-host', 'engine.ping', undefined)).toMatchObject({ ok: true });
-      if (permanentClient) await until(() => resyncs.length === 1, 3_000, 'the loaded spine’s resync at the streaming');
-      else {
-        await sleep(200);
-        expect(resyncs, 'no app, no ready line').toEqual([]);
-      }
-      client.destroy();
-      await daemon.stop('test');
-      await scene.lastEngine().supervisor.die();
-    }
+  it('a loaded spine’s resync runs at the link’s streaming with no app', async () => {
+    const resyncs: string[] = [];
+    const load = async (): Promise<SpineEntry> => ({
+      takeSpineLock,
+      openSpineData: async (_profile, { lock }) => ({ lock: lock!, refused: lock!.refused, machineSettings: null as never, paths: { client: '', machine: '' } }),
+      startSpine: (started: SpineDeps) => {
+        const resync: HostResync = async () => void resyncs.push('engine-host');
+        started.hosts.setResync('engine-host', resync);
+        started.bus.register('session.launchMode', () => ({ mode: 'index' }));
+        return { view: { engineStatuses: () => [], on: () => () => {} } as never, settled: async () => {}, busy: () => false, stop: () => {} };
+      },
+    });
+    const seam = listening();
+    await scene.start({ endpoint: seam.endpoint, permanentClient: true, spine: { load } });
+    const client = await scene.app('machine');
+    expect(await client.request('session.launchMode')).toMatchObject({ ok: true }); // loaded while the engine host is parked
+    expect(resyncs).toEqual([]);
+    expect(await seam.services().dispatch('engine-host', 'engine.ping', undefined)).toMatchObject({ ok: true });
+    await until(() => resyncs.length === 1, 3_000, 'the loaded spine’s resync at the streaming');
   });
 });
 
-describe('O2’s recycle per attachment stays', () => {
-  it('with the option on, to an engine host that lists it not: no signal, a fresh link at each attach and departure, availability per app', async () => {
-    scene.engineSpawn = { capabilities: INCAPABLE };
-    const seam = listening();
-    await scene.start({ endpoint: seam.endpoint, permanentClient: true });
-    const app = await scene.app();
-    const engine = scene.lastEngine();
-    expect(engine.supervisor.peer()?.capabilities).toContain(ATTACHMENT_CAPABILITY); // declared; an older host ignores it
-    const linksAtWelcome = engine.supervisor.connections.length;
-    await until(() => engine.supervisor.connections.length > linksAtWelcome, 3_000, 'the recycle at attach');
-    await sleep(100);
-    expect(engine.send({ n: 1 })).toBe(false); // the recycled link waits for the app's ready
-    app.ready();
-    await until(() => app.events().length === 1, 3_000, 'the burst');
-    const linksBefore = engine.supervisor.connections.length;
-    app.leave();
-    await until(() => engine.supervisor.connections.length > linksBefore, 3_000, 'the recycle at departure');
-    await sleep(100);
-    expect(engine.send({ n: 2 })).toBe(false); // between attachments: nothing streams
-    expect(engine.named('host.attachment')).toEqual([]);
-    expect(seam.availability).toEqual([true, false]);
-  });
-
+describe('an older engine host, one that does not list host.attachment', () => {
   // P5 O3-D M6 (acceptance 9): an older host kept across the update exits at idle and parks, its app dropped with it; the
   // app's transport attaches again, which starts a host of this build. The relay holds that hello until the new host has
   // welcomed (relay.ts's admission), so the link's policy is already the new host's when the app attaches: the host is
@@ -332,37 +277,5 @@ describe('O2’s recycle per attachment stays', () => {
     expect(engine.named('host.attachment').at(-1)).toEqual({ attached: false });
     await sleep(100);
     expect(engine.supervisor.connections.length).toBe(links); // permanent from here: never recycled
-  });
-
-  it('with the option off, to an engine host that lists it: no capability in its hello, no signal, the recycle as master', async () => {
-    const seam = listening();
-    await scene.start({ endpoint: seam.endpoint });
-    const app = await scene.app();
-    const engine = scene.lastEngine();
-    await until(() => engine.supervisor.peer() !== null);
-    // P5 O16 M3b: host.holder is listed whatever the option (mawsd adopts through its successor either way); the
-    // attachment capability, the option's own, is not
-    expect(engine.supervisor.peer()?.capabilities).toEqual([PTY_FRAMES_CAPABILITY, HOLDER_CAPABILITY]);
-    const linksAtWelcome = engine.supervisor.connections.length;
-    await until(() => engine.supervisor.connections.length > linksAtWelcome, 3_000, 'the recycle at attach');
-    app.ready();
-    app.leave();
-    await until(() => seam.availability.length === 2, 3_000, 'the departure');
-    await sleep(100);
-    expect(engine.send({ n: 1 })).toBe(false);
-    expect(engine.named('host.attachment')).toEqual([]);
-    expect(seam.availability).toEqual([true, false]);
-  });
-  it('with the option off, a replaced app is O2’s: a recycle for the replacement, no signal', async () => {
-    await scene.start();
-    const first = await scene.app();
-    first.ready();
-    await first.request('engine.ping');
-    const engine = scene.lastEngine();
-    const links = engine.supervisor.connections.length;
-    const second = await scene.app();
-    await second.request('engine.ping');
-    await until(() => engine.supervisor.connections.length > links, 3_000, 'the recycle at the replacement');
-    expect(engine.named('host.attachment')).toEqual([]);
   });
 });

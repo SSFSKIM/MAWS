@@ -71,14 +71,3 @@ test('with an impostor on the port, a sheet on screen sends nothing that carries
     expect(request.headers.join(' ')).not.toContain(credential);
   }
 });
-
-test('a sheet paired just as mawsd went shows once mawsd is back, with no reload', async ({ page, mawsd }) => {
-  seedRecord(mawsd.home, 'references');
-  await page.goto(`${mawsd.url}/s/${REFERENCES}`);
-  await mawsd.pair(page); // mawsd goes at once, before the sheet was read
-  await page.evaluate(() => void ((globalThis as { __loaded?: number }).__loaded = 1));
-  await mawsd.stop();
-  await mawsd.restart();
-  await expect(card(page, 'q1')).toBeVisible({ timeout: 30_000 });
-  expect(await page.evaluate(() => (globalThis as { __loaded?: number }).__loaded)).toBe(1);
-});

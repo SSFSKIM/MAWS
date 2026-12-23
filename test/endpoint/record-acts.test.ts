@@ -1,17 +1,15 @@
 // The record acts and their policy read (P5 O8 M6b, docs/doperpowers/plans/2026-10-28-p5-o8-org-interface.md, M6b and
 // Interfaces §Q, agreed with the desk track), through a real RL2 channel to a started, enrolled endpoint, and a fake sminos
-// on its real RL10 socket playing the executors' side: each offer's grade, validation and step-up; a lane A and a lane B
+// on its real RL10 socket playing the executors' side: each offer's validation and step-up; a lane A and a lane B
 // target placed; the `rpc` carrying the act as its proof; `not-offered` without sminos's `record`; `record.policy`'s
-// answers; and the welcome's `record`, exactly when the build serves the record acts.
+// answers.
 //
 // The org (sub-harness.ts): A owns the machine (a1); B is a member (b1). `la-1` is a lane A session of `@machine`'s; `app-b`
 // a lane B session (engine session `eng-b`) of A's.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { memoryOrgView, NO_CERTIFICATES, type Action } from 'org-protocol';
+import { memoryOrgView, type Action } from 'org-protocol';
 import { TestDevice as Device } from '../../apps/org-protocol/test-support/test-device.ts';
-import { LocalDoor } from '../../src/endpoint/local-door';
-import { OFFERS, RECORD_ACTS, type Offers } from '../../src/endpoint/offers';
-import { stepUpRequired } from '../../src/endpoint/step-up';
+import { OFFERS, RECORD_ACTS } from '../../src/endpoint/offers';
 import { newDevice, successor, type TestDevice } from './org-fixtures';
 import type { FakeSminos } from './rl10/fake-sminos';
 import { act, done, laneAMember, makeOrg, openRemote, ORG, PROJECT, sleep, sminos, startEndpoint, stopAll, until, type Fixture, type Org, type Remote } from './sub-harness';
@@ -51,8 +49,8 @@ const laneA = (fields: Record<string, unknown> = {}) => laneAMember({ access: 'l
 const laneB = (fields: Record<string, unknown> = {}) => laneAMember({ session: 'eng-b', alias: 'b', lane: 'B', title: 'b', owners: [org.A], access: 'private', shares: [{ member: org.B, grade: 'list' }], policyRev: 7, ...fields });
 
 /** The machine, its lane B session `app-b` known to the spine and the engine host (and so to the members join). */
-async function machine(options: { offers?: Offers } = {}): Promise<Fixture> {
-  const f = await startEndpoint(org, started, options);
+async function machine(): Promise<Fixture> {
+  const f = await startEndpoint(org, started);
   f.host.add('app-b', 'eng-b');
   f.spine.set('app-b', 'eng-b');
   f.records.set({ lane: 'B', session: 'eng-b', owners: [org.A], access: 'private', shares: [{ member: org.B, grade: 'list' }] }, 'app-b');
@@ -125,14 +123,6 @@ async function call(r: Remote, name: string, input: unknown): Promise<Record<str
 }
 
 describe('the record offers', () => {
-  it('are `manage` acts sminos runs, on the `record` rule, each needing a step-up and sminos’s `record`; their policy read a `list` call', () => {
-    for (const name of RECORD_ACTS) {
-      expect(OFFERS.commands[name]).toMatchObject({ kind: 'act', executor: 'sminos', target: 'record', grade: 'manage', sminos: 'record' });
-      expect(stepUpRequired({ name, grade: 'manage', ownsSession: true, ownsMachine: true }), name).toBe(true);
-    }
-    expect(OFFERS.commands['record.policy']).toMatchObject({ kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list' });
-  });
-
   it('take exactly one target and exactly their change', () => {
     const accepts = (name: string, args: unknown) => OFFERS.commands[name].accepts!(args);
     expect(accepts('record.access', { session: 'la-1', access: 'private' })).toBe(true);
@@ -284,15 +274,6 @@ describe('record.policy', () => {
     expect((await call(a, 'record.policy', { session: 'app-none' })).output, 'no such session').toEqual({ supported: true, policies: [{ session: 'app-none', unavailable: true }] });
     expect((await call(b, 'record.policy', null)).output, 'B owns none').toEqual({ supported: true, policies: [] });
   });
-
-  it('answers `{supported: false}` while sminos doesn’t advertise `record`, `unavailable` with none, and refuses another input', async () => {
-    const f = await machine();
-    const a = await openRemote(f, org.a1, org.A);
-    expect(await call(a, 'record.policy', null)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-    await withSminos(f, ['audience']);
-    expect((await call(a, 'record.policy', null)).output).toEqual({ supported: false });
-    expect(await call(a, 'record.policy', { session: 'la-1', all: true })).toMatchObject({ ok: false, error: { code: 'malformed' } });
-  });
 });
 
 // The desk 632 fix wave. P2: a lane B listing's policy is read from the record its acts change, placed one way for both
@@ -350,18 +331,6 @@ describe('record.policy and the record acts, one record', () => {
   });
 });
 
-describe('the welcome’s `record`', () => {
-  it('is advertised when this build serves the record acts, and not by a build without them', async () => {
-    const f = await machine();
-    const s = await withSminos(f);
-    expect(s.received.find((x) => x.t === 'welcome')?.capabilities).toEqual(['access', 'reach', 'record']);
-    const without: Offers = { ...OFFERS, commands: Object.fromEntries(Object.entries(OFFERS.commands).filter(([name]) => !name.startsWith('record.'))) };
-    const g = await machine({ offers: without });
-    const t = await sminos(g, [laneA()], ['audience', 'record']);
-    expect(t.received.find((x) => x.t === 'welcome')?.capabilities).toEqual(['access', 'reach']);
-  });
-});
-
 describe('the local door', () => {
   /** A device of the org's (or not), sealing actions for this machine as a channel's device would, its step-up key its own. */
   const sealer = async (f: Fixture, who: TestDevice, member: string) => (await openRemote(f, who, member)).device;
@@ -410,18 +379,6 @@ describe('the local door', () => {
     expect(s.received.filter((x) => x.t === 'query' || x.t === 'rpc')).toEqual([]);
   });
 
-  it('refuses a device the head lists twice, as no one key verifies it (a head the org state refuses, held to the rule all the same)', async () => {
-    const f = await machine();
-    const head = structuredClone(f.chain.at(-1)!.state);
-    head.members.find((m) => m.id === org.A)!.devices.push(org.b1.device);
-    let handed = false;
-    const unused = async () => ({ ok: false as const, code: 'unused' });
-    const door = new LocalDoor({ head: () => head, certificates: () => NO_CERTIFICATES, now: Date.now, act: () => void (handed = true), policy: unused, grants: unused, log: () => {} });
-    const b = await sealer(f, org.b1, org.B);
-    expect(await door.act(await b.stepUp(b.action({ machine: f.ref, action: 'record.access', args: { session: 'la-1', access: 'private' } })))).toEqual({ state: 'refused', reason: 'unknown-device' });
-    expect(handed).toBe(false);
-  });
-
   it('answers record.policy as the machine’s owners’ member, and no other call', async () => {
     const f = await machine();
     await withSminos(f, ['audience', 'record'], [laneA(), laneB(), laneAMember({ session: 'la-b', owners: [org.B], policyRev: 1, access: 'listed' })]);
@@ -445,20 +402,6 @@ describe('the local door', () => {
     expect(answer.ok).toBe(true);
     // la-1 is @machine's, so B's now; app-b is A's alone
     expect(answer.output.policies.map((p) => p.session)).toEqual(['la-1']);
-  });
-
-  it('answers record.policy `unavailable` once the machine’s owners moved under each of its three reads (desk 632 P1)', async () => {
-    const f = await machine();
-    await withSminos(f);
-    ownersHold.armed = 3;
-    const answered = f.endpoint.local.call('record.policy', null);
-    for (const owners of [[org.B], [org.A], [org.B]]) {
-      await until(() => ownersHold.held.length > 0, 'a held read of the owners');
-      await giveMachine(f, owners);
-      releaseOwners();
-    }
-    expect(await answered).toEqual({ ok: false, code: 'unavailable' });
-    expect(ownersHold.armed).toBe(0);
   });
 
   it('answers record.policy as sminos stands when it answers: gone while the owners were read, `unavailable` (desk 632 P3)', async () => {

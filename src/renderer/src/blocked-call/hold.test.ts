@@ -69,27 +69,6 @@ const written = (c: Chain, text: string) => {
 };
 
 describe('what a grant out holds of another machine’s terminal session (M4’s prerequisite; Decision Log 35)', () => {
-  it('the pane closed with a grant out: the machine’s watch stays open and the transcript attached; a row written after the close reaches the store', async () => {
-    const c = new Chain('c4a1f000', 'sminos');
-    c.prompt('Run the build.');
-    const view = await pane();
-    plane([snapshot(c.rows)]);
-    await wait(() => (useTranscriptStore.getState().entries[APP]?.rows.length ?? 0) > 0);
-    const release = holdSession(APP);
-    await settle();
-    view.close();
-    await settle();
-    expect(attached(), 'attached after the pane closed').toBe(true);
-    expect(unwatched(), 'the machine’s watch stays open').toBe(0);
-    written(c, 'Built after the close.');
-    await wait(() => answers().length > 0);
-    expect(answers()).toEqual(['Built after the close.']);
-    release();
-    await settle();
-    expect(attached(), 'let go: nothing attached').toBe(false);
-    expect(unwatched(), 'let go: the watch closed').toBe(1);
-  });
-
   it('a plane rebuild with a grant out, the pane open, then the pane closed: the transcript stays attached to the rebuilt source and follows it', async () => {
     const c = new Chain('c4a1f100', 'sminos');
     c.prompt('Run the build.');

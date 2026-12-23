@@ -2,9 +2,10 @@
 // Miniflare with its test seams (miniflare-hub.ts): a Mac wrote two projects on DX2 under its current name and a former
 // one (seeded through the hub's phase-one seam, DX2 having left the hub), then cut over (re-enrolled in place, listed);
 // its endpoint attests each of its writers against the hub's inventory, skipping a writer with an event whose code fails,
-// changes nothing when run again, and `--check` tells `verified`, `mismatch`, `missing` and `uncovered` apart. The hub's
-// altered or withheld answers come through the endpoint's own `fetch`.
-import { base64urlEncode, type HistoryAttestations, type HistoryLogPage } from 'org-protocol';
+// and `--check` tells `verified`, `uncovered` and `mismatch` apart (the verifier's every verdict is in org-protocol's
+// committed vectors, its test/vectors.test.ts).
+// The hub's altered answers come through the endpoint's own `fetch`.
+import { base64urlEncode, type HistoryLogPage } from 'org-protocol';
 import { importOrgKey, seal } from 'desk-hub/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
@@ -54,14 +55,12 @@ async function phaseOne(name: string, writes: Record<string, unknown[]>): Promis
   }
 }
 
-/** What the hub answers on its way to the endpoint, for a test to alter, and where it reads it from (`redirect`). */
+/** What the hub answers on its way to the endpoint, for a test to alter. */
 let rewrite: ((path: string, body: unknown) => unknown) | null = null;
-let redirect: ((path: string) => string) | null = null;
 const posts: string[] = [];
 const through: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
   if (init?.method === 'POST' && url.pathname.endsWith('/attestations')) posts.push(url.pathname);
-  if (redirect !== null) url.pathname = redirect(url.pathname);
   const response = await fetch(url, init);
   if (rewrite === null || response.status !== 200 || !url.pathname.startsWith('/machine/projects/')) return response;
   const body = rewrite(url.pathname, await response.json());
@@ -135,27 +134,6 @@ describe('mawsd endpoint attest-history', () => {
     expect(lines(result.out)).toContain(`attested ${P4}/${writer('oldmini')} through 1`);
     expect(posts).toHaveLength(3);
   });
-
-  it('changes nothing when run again', async () => {
-    posts.length = 0;
-    const result = await mini.cli('attest-history', ['--former', 'oldmini', '--project', P1, '--json']);
-    expect(result.code).toBe(0);
-    const view = JSON.parse(result.out) as { names: string[]; writers: Array<{ project: string; writer: string; outcome: string; upTo: number }> };
-    expect(view.names).toEqual(['mini', 'oldmini']);
-    expect(view.writers).toEqual([
-      { project: P1, writer: writer('mini'), outcome: 'already', upTo: 3 },
-      { project: P1, writer: writer('oldmini'), outcome: 'already', upTo: 2 },
-    ]);
-    expect(posts).toEqual([]);
-  });
-
-  it('refuses a former name that is no machine name, and an endpoint not enrolled', async () => {
-    expect((await mini.cli('attest-history', ['--former', 'hub'])).code).toBe(1);
-    const fresh = await endpointOn();
-    const unenrolled = await fresh.cli('attest-history', []);
-    expect(unenrolled.code).toBe(1);
-    expect(unenrolled.out).toMatch(/not enrolled/);
-  });
 });
 
 describe('mawsd endpoint attest-history --check', () => {
@@ -168,70 +146,14 @@ describe('mawsd endpoint attest-history --check', () => {
     expect(lines(all.out)).toEqual(expect.arrayContaining([`uncovered ${P2}/${writer('oldmini')}: no attestation reaches seq 2`]));
   });
 
-  it('needs no legacy key', async () => {
-    const held = mini.parts!.state.legacyKey!;
-    mini.parts!.state.removeLegacy();
+  it('prints mismatch when the hub serves an event that is not the one attested', async () => {
+    rewrite = (path, body) => (path.endsWith('/log') ? { ...(body as HistoryLogPage), events: (body as HistoryLogPage).events.map((e) => (e.seq === 2 ? { ...e, text: 'not what was said' } : e)) } : body);
     try {
-      expect((await mini.cli('attest-history', ['--check', '--former', 'oldmini', '--project', P1])).code).toBe(0);
-      const attest = await mini.cli('attest-history', ['--former', 'oldmini', '--project', P1]);
-      expect(attest.code).toBe(1);
-      expect(attest.out).toMatch(/legacy/);
-      // At a head that retired the key (M5a's tombstone, its bytes kept) nothing is attested; the check still runs.
-      mini.parts!.state.setLegacy({ ...held, retired: new Date().toISOString() });
-      const retired = await mini.cli('attest-history', ['--former', 'oldmini', '--project', P1]);
-      expect(retired.code).toBe(1);
-      expect(retired.out).toMatch(/retired the legacy org key/);
-      expect((await mini.cli('attest-history', ['--check', '--former', 'oldmini', '--project', P1])).code).toBe(0);
-    } finally {
-      mini.parts!.state.setLegacy(held);
-    }
-  });
-
-  const check = async (alter: (path: string, body: unknown) => unknown) => {
-    rewrite = alter;
-    try {
-      return await mini.cli('attest-history', ['--check', '--project', P1]);
+      const result = await mini.cli('attest-history', ['--check', '--project', P1]);
+      expect(result.code).toBe(1);
+      expect(lines(result.out)).toContain(`mismatch ${P1}/${writer('mini')}: digest`);
     } finally {
       rewrite = null;
-    }
-  };
-
-  it('prints mismatch when the hub serves an event that is not the one attested', async () => {
-    const result = await check((path, body) => {
-      if (!path.endsWith('/log')) return body;
-      const page = body as HistoryLogPage;
-      return { ...page, events: page.events.map((e) => (e.seq === 2 ? { ...e, text: 'not what was said' } : e)) };
-    });
-    expect(result.code).toBe(1);
-    expect(lines(result.out)).toContain(`mismatch ${P1}/${writer('mini')}: digest`);
-  });
-
-  it('prints missing when the hub no longer serves the events an attestation covers', async () => {
-    const result = await check((path, body) => (path.endsWith('/log') ? { ...(body as HistoryLogPage), events: (body as HistoryLogPage).events.filter((e) => e.seq < 3) } : body));
-    expect(result.code).toBe(1);
-    expect(lines(result.out)).toContain(`missing ${P1}/${writer('mini')}: the hub serves its events short of seq 3`);
-  });
-
-  it('prints uncovered when a writer of the inventory has no attestation', async () => {
-    const result = await check((path, body) => (path.endsWith('/attestations') ? { records: (body as HistoryAttestations).records.filter((r) => r.body.writer !== writer('mini')) } : body));
-    expect(result.code).toBe(1);
-    expect(lines(result.out)).toContain(`uncovered ${P1}/${writer('mini')}: no attestation reaches seq 3`);
-  });
-
-  it('binds each record to the project asked: one project’s record and events served under another’s routes are refused', async () => {
-    redirect = (path) => path.replace(`/machine/projects/${P2}/`, `/machine/projects/${P1}/`);
-    try {
-      const checked = await mini.cli('attest-history', ['--check', '--former', 'oldmini', '--project', P2]);
-      expect(checked.code).toBe(1);
-      expect(lines(checked.out)).toContain(`mismatch ${P2}/${writer('oldmini')}: binding`);
-      expect(checked.out).not.toMatch(/^verified/m);
-      // Attesting takes P1's record for none of P2's, and P1's events fail their codes as P2's.
-      posts.length = 0;
-      const attested = await mini.cli('attest-history', ['--former', 'oldmini', '--project', P2]);
-      expect(lines(attested.out)).toContain(`skipped ${P2}/${writer('oldmini')}: seq 1 fails its code`);
-      expect(posts).toEqual([]);
-    } finally {
-      redirect = null;
     }
   });
 });

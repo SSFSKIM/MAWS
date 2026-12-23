@@ -140,6 +140,7 @@ export interface IdleStretch {
   reading: IdleReading;
   valid: boolean;
   reason: string | null;
+  otherWork: string | null; // why the machine's other work voids it (DL-44), null when it does not
 }
 
 /**

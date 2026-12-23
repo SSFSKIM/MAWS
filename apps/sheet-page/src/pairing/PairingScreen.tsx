@@ -10,14 +10,14 @@ import type { Unpaired } from '../unpair';
 const CODE_LENGTH = 8;
 
 // What the person typed, as the field holds it: letters and digits only, upper case, at most eight
-export const codeOf = (typed: string): string =>
+const codeOf = (typed: string): string =>
   typed
     .toUpperCase()
     .replace(/[^0-9A-Z]/g, '')
     .slice(0, CODE_LENGTH);
 
 // The field's text: the dash after the fourth character, once there is a fifth
-export const shownCode = (code: string): string => (code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code);
+const shownCode = (code: string): string => (code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code);
 
 export function refusalOf(answer: Exclude<PairAnswer, { ok: true }>): string {
   switch (answer.why) {

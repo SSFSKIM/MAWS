@@ -130,7 +130,6 @@ it may never be drawn.
 | `join.mjs` | Joins the runs and the machine into the baseline, per cohort |
 | `standin/up.mjs` | The dry run's desk: the local hub, a profile holding the key, two fake machines |
 | `standin/rc-mock.mjs` | A page built to the RC guesses, for the dry run of the RC loads only |
-| `test/harness.test.mjs` | `node --test spikes/desk-latency/test/*.test.mjs` |
 
 Run one load (`pass.mjs` takes build.mjs's arguments, plus the playwright-cli session and the directory), from the
 directory the session was attached from (the live pass's runbook below uses `/tmp/lat` for both):

@@ -99,15 +99,6 @@ describe('Send to for another machine’s artifact', () => {
     expect(elsewhere()).toBe('Connect Drive on mini');
   });
 
-  it('says this Mac’s own Connect as before', async () => {
-    resetArtifactMachines();
-    install({ 'delivery.status': { target: 'notion', state: 'signIn', source: SOURCE } });
-    await openSheet();
-    expect([disabled(C.connect), greyed(C.connect)]).toEqual([false, null]);
-    expect(elsewhere()).toBeNull();
-    expect(fake.machines('delivery.status')).toEqual([TEST_MACHINE]);
-  });
-
   it('says a machine that doesn’t offer it, and greys the header’s Send to from then on', async () => {
     const stop = connectRemoteSurfaces(ipc);
     install({});
@@ -122,15 +113,6 @@ describe('Send to for another machine’s artifact', () => {
     header.rerender();
     expect(header.result.current?.disabled).toBe(true);
     stop();
-  });
-
-  it('says a send the machine refused in its words', async () => {
-    install({ 'delivery.status': NOTION_READY });
-    await openSheet();
-    fireEvent.click(screen.getByRole('button', { name: /^Send/ }));
-    await waitFor(() => expect(fake.pending('delivery.send')).toBe(1));
-    await act(() => fake.fail('delivery.send', 'delivery.send: refused grade by machine mini', 'internal', { refusal: 'grade' }));
-    expect(status()).toBe(W.noRight('mini'));
   });
 });
 

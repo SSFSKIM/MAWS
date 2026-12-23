@@ -883,4 +883,15 @@ describe('the Task Board’s page', () => {
     expect(before.safeParse(stored).success).toBe(false);
     expect(before.nullable().safeParse({ version: 1, destination: { kind: 'projects' } }).success, 'the old reader as it was').toBe(true);
   });
+
+  // The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 3): the Mac a task is on
+  it('names the machine of another Mac’s task alone: a build before it reads that page as none, and this Mac’s as ever', () => {
+    const machine = 'mini-0000000000000b2';
+    const theirs = { version: 1, destination: { kind: 'taskBoard', task: 't7', machine } };
+    expect(StoredDestinationSchema.parse(theirs)).toEqual(theirs);
+    expect(DestinationSchema.safeParse({ kind: 'taskBoard', task: 't7', machine: null }).success, 'never as null').toBe(false);
+    const before = z.strictObject({ version: z.literal(1), destination: z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('library') }), z.strictObject({ kind: z.literal('taskBoard'), task: z.string().regex(/^t[1-9][0-9]*$/).nullable() })]) });
+    expect(before.safeParse(theirs).success).toBe(false);
+    expect(before.safeParse({ version: 1, destination: { kind: 'taskBoard', task: 't7' } }).success).toBe(true);
+  });
 });

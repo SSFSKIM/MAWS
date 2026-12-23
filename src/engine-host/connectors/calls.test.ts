@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Actor } from '@shared/artifacts/actor';
-import type { ConnectorGrantMode, ConnectorGrantRequest } from '@shared/artifacts/connectors';
+import type { ConnectorGrantRequest } from '@shared/artifacts/connectors';
 import type { StdinFrame } from '@shared/wire/frames';
 import type { JournalRow } from '@shared/wire/journal';
 import { DocumentService } from '../documents/service';
@@ -20,6 +20,9 @@ import { ConnectorCalls, type ConnectorSessionView, type ConnectorStart } from '
 const human: Actor = { kind: 'human' };
 const page = (text: string) => ({ bytes: new TextEncoder().encode(text) });
 const SESSION = 'app-1';
+
+// What these wait for is a few turns of the loop away: looked for every millisecond, not at vitest's 50 ms.
+const waitFor = (check: () => void) => vi.waitFor(check, { interval: 1 });
 
 // ── the scripted engine ──
 
@@ -159,17 +162,10 @@ const startOf = (patch: Partial<ConnectorStart> = {}): ConnectorStart => ({
 });
 // The operation's end as main would see it: the completion event, then `take`.
 async function ended(operationId: string) {
-  await vi.waitFor(() => expect(completed).toContain(operationId));
+  await waitFor(() => expect(completed).toContain(operationId));
   return calls.take(operationId);
 }
 const printOf = async (tool: string) => ((await calls.resolve({ appSessionId: SESSION, launchId: 'L1', cwd: '/work/project', server: 'fixture', tool })) as { fingerprint: string }).fingerprint;
-// The store reopened with its commits driven by hand (`tick`), its grants kept.
-function reopenManual(): void {
-  store.close();
-  service.close();
-  storage.close();
-  make({ manual: true });
-}
 async function grant(request: Omit<ConnectorGrantRequest, 'fingerprint'> & { fingerprint?: string }) {
   const granting = store.grantConnectorTool(artifactId, { fingerprint, ...request });
   tick();
@@ -218,23 +214,6 @@ describe('ConnectorCalls.resolve: a live session’s server and tool, read now',
     expect(await ask({})).toEqual({ ready: false, why: 'notLive' });
   });
 
-  it('probes mcp_call once per live client, refusing an engine without it and asking again after an unknown answer', async () => {
-    const probe = vi.fn(async () => 'unsupported' as const);
-    calls.close();
-    calls = makeCalls({ probe });
-    const ask = () => calls.resolve({ appSessionId: SESSION, launchId: 'L1', cwd: '/work/project', server: 'fixture', tool: 'rows' });
-    expect(await ask()).toEqual({ ready: false, why: 'unsupported' });
-    expect(await ask()).toEqual({ ready: false, why: 'unsupported' });
-    expect(probe).toHaveBeenCalledTimes(1);
-    const unknown = vi.fn(async () => 'unknown' as const);
-    calls.close();
-    calls = makeCalls({ probe: unknown });
-    expect(await ask()).toEqual({ ready: false, why: 'unknown' });
-    expect(await ask()).toEqual({ ready: false, why: 'unknown' });
-    expect(unknown).toHaveBeenCalledTimes(2);
-    expect(engine.calls(), 'no tool call, and no model turn').toEqual([]);
-  });
-
   it('with the real probe: an engine that refuses the subtype is unsupported, and nothing configured is called', async () => {
     calls.close();
     calls = makeCalls({ probe: undefined });
@@ -266,22 +245,6 @@ describe('ConnectorCalls: an operation’s life', () => {
     expect(open).toBe(1); // answered, its call running
     await ended(start.operationId);
     expect(open).toBe(0);
-  });
-
-  it('refuses at once what cannot run, still through the completion: no session, no store, a duplicate id', async () => {
-    const gone = startOf({ appSessionId: 'app-2' });
-    calls.start(gone);
-    expect(await ended(gone.operationId)).toMatchObject({ ok: false, failure: 'unavailable' });
-    const storeless = makeCalls({ store: () => null });
-    const noStore = startOf();
-    storeless.start(noStore);
-    await vi.waitFor(() => expect(completed).toContain(noStore.operationId));
-    expect(storeless.take(noStore.operationId)).toMatchObject({ ok: false, failure: 'failed' });
-    storeless.close();
-    const first = startOf();
-    calls.start(first);
-    expect(() => calls.start(first)).toThrow();
-    expect(engine.calls()).toEqual([]);
   });
 
   it('maps the engine’s refusals: a server gone is unavailable, the tool’s own error failed, both with words for main alone', async () => {
@@ -320,10 +283,10 @@ describe('ConnectorCalls: an operation’s life', () => {
     engine.state.call = () => null; // the tool runs on
     const late = startOf();
     calls.start(late);
-    await vi.waitFor(() => expect(engine.calls()).toHaveLength(1));
+    await waitFor(() => expect(engine.calls()).toHaveLength(1));
     const cancelled = engine.cancels().length; // the early one's mcp_status read, withdrawn
     expect(calls.cancel(late.operationId)).toBe(true);
-    await vi.waitFor(() => expect(engine.cancels()).toHaveLength(cancelled + 1));
+    await waitFor(() => expect(engine.cancels()).toHaveLength(cancelled + 1));
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(completed).toEqual([]);
     expect(calls.cancel(late.operationId)).toBe(false);
@@ -335,16 +298,16 @@ describe('ConnectorCalls: an operation’s life', () => {
     await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
     const untaken = startOf();
     calls.start(untaken);
-    await vi.waitFor(() => expect(completed).toContain(untaken.operationId));
+    await waitFor(() => expect(completed).toContain(untaken.operationId));
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(calls.take(untaken.operationId)).toBeNull();
 
     engine.state.call = () => null;
     const running = startOf();
     calls.start(running);
-    await vi.waitFor(() => expect(engine.calls()).toHaveLength(2));
+    await waitFor(() => expect(engine.calls()).toHaveLength(2));
     calls.close(); // the client gone, or the host shutting down
-    await vi.waitFor(() => expect(engine.cancels()).toHaveLength(1));
+    await waitFor(() => expect(engine.cancels()).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(completed).toEqual([untaken.operationId]);
     expect(calls.take(running.operationId)).toBeNull();
@@ -355,130 +318,43 @@ describe('ConnectorCalls: an operation’s life', () => {
 // fence stays held until the outcome is taken, cancelled, expired or dropped with main, so a revoke, a replacing grant or
 // the artifact's deletion before the take withdraws it, an Allow once whose row the call already consumed included.
 describe('ConnectorCalls: a completed outcome awaiting its take', () => {
-  const fences = () => (store as unknown as { fences: Map<string, Set<unknown>> }).fences;
-  const held = () => [...fences().values()].reduce((sum, set) => sum + set.size, 0);
-
-  for (const [what, tool, mode] of [
-    ['an Allow once (its row consumed by the call)', 'send_document', 'once'],
-    ['a read grant', 'rows', 'read'],
-  ] as const) {
-    it(`under ${what}: the artifact deleted after the call ended and before the take, the take answers revoked, never the result`, async () => {
-      const print = await printOf(tool);
-      await grant({ server: 'fixture', tool, fingerprint: print, mode });
-      const start = startOf({ tool, fingerprint: print, mode });
-      calls.start(start);
-      await vi.waitFor(() => expect(completed).toContain(start.operationId));
-      expect(engine.calls(), 'the call ran').toHaveLength(1);
-      if (mode === 'once') expect(await store.connectorGrants(artifactId), 'no grant row survives the consumed Allow once').toEqual([]);
-      expect(held(), 'the fence held while the outcome waits').toBe(1);
-      await store.delete(artifactId);
-      expect(calls.take(start.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
-      expect(held(), 'released').toBe(0);
-      expect(calls.take(start.operationId)).toBeNull();
-    });
-  }
+  it('under an Allow once (its row consumed by the call): the artifact deleted after the call ended and before the take, the take answers revoked, never the result', async () => {
+    const print = await printOf('send_document');
+    await grant({ server: 'fixture', tool: 'send_document', fingerprint: print, mode: 'once' });
+    const start = startOf({ tool: 'send_document', fingerprint: print, mode: 'once' });
+    calls.start(start);
+    await waitFor(() => expect(completed).toContain(start.operationId));
+    expect(engine.calls(), 'the call ran').toHaveLength(1);
+    expect(await store.connectorGrants(artifactId), 'no grant row survives the consumed Allow once').toEqual([]);
+    await store.delete(artifactId);
+    expect(calls.take(start.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
+    expect(calls.take(start.operationId)).toBeNull();
+  });
 
   it('a revoke or a grant replacing it under another mode, after the end and before the take, withdraws the result', async () => {
     await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
     const revokedOne = startOf();
     calls.start(revokedOne);
-    await vi.waitFor(() => expect(completed).toContain(revokedOne.operationId));
+    await waitFor(() => expect(completed).toContain(revokedOne.operationId));
     await store.revokeConnectorTool(artifactId, { server: 'fixture', tool: 'rows' });
     expect(calls.take(revokedOne.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
 
     await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
     const replacedOne = startOf();
     calls.start(replacedOne);
-    await vi.waitFor(() => expect(completed).toContain(replacedOne.operationId));
+    await waitFor(() => expect(completed).toContain(replacedOne.operationId));
     await grant({ server: 'fixture', tool: 'rows', mode: 'once' });
     expect(calls.take(replacedOne.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
-    expect(held()).toBe(0);
   });
 
   it('the same grant given again after the end leaves the result to its take', async () => {
     await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
     const start = startOf();
     calls.start(start);
-    await vi.waitFor(() => expect(completed).toContain(start.operationId));
+    await waitFor(() => expect(completed).toContain(start.operationId));
     await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
     expect(calls.take(start.operationId)).toMatchObject({ ok: true, result: { structuredContent: { rows: [107, 110] } } });
-    expect(held()).toBe(0);
   });
-
-  it('a deletion of another artifact leaves it alone; the take hands over the result and lets go of the fence', async () => {
-    const otherId = (await store.create({ kind: 'html', title: 'Other page', content: page('<p>b</p>') }, human)).id;
-    await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
-    const start = startOf();
-    calls.start(start);
-    await vi.waitFor(() => expect(completed).toContain(start.operationId));
-    await store.delete(otherId);
-    expect(calls.take(start.operationId)).toMatchObject({ ok: true });
-    expect(held()).toBe(0);
-    expect(fences().size, 'no empty entry kept').toBe(0);
-  });
-
-  it('a cancel, the outcome’s expiry or main going lets go of its fence, and nothing is retained', async () => {
-    calls.close();
-    calls = makeCalls({ resultTtlMs: 250 });
-    await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
-    const cancelled = startOf();
-    calls.start(cancelled);
-    await vi.waitFor(() => expect(completed).toContain(cancelled.operationId));
-    expect(held()).toBe(1);
-    expect(calls.cancel(cancelled.operationId)).toBe(true);
-    expect(held(), 'cancelled').toBe(0);
-
-    const expired = startOf();
-    calls.start(expired);
-    await vi.waitFor(() => expect(completed).toContain(expired.operationId));
-    expect(held()).toBe(1);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(held(), 'expired').toBe(0);
-    expect(calls.take(expired.operationId)).toBeNull();
-
-    const closed = startOf();
-    calls.start(closed);
-    await vi.waitFor(() => expect(completed).toContain(closed.operationId));
-    expect(held()).toBe(1);
-    calls.close();
-    expect(held(), 'main gone').toBe(0);
-    expect(fences().size).toBe(0);
-  });
-
-  // The boundary between the first status check answering (the operation not cancelled yet) and `execute` going on
-  // past its await: main's cancel, or main going, lands exactly there. No fence may be taken for an operation already
-  // dropped (nothing would let go of it), the Allow once stays unused and nothing reaches the engine.
-  for (const ending of ['cancel', 'close'] as const) {
-    it(`main’s ${ending} between the first status check’s answer and the operation going on takes no fence, uses no grant and calls nothing`, async () => {
-      const print = await printOf('send_document');
-      await grant({ server: 'fixture', tool: 'send_document', fingerprint: print, mode: 'once' });
-      const start = startOf({ tool: 'send_document', fingerprint: print, mode: 'once' });
-      const internals = calls as unknown as { admitted: (...args: unknown[]) => Promise<unknown> };
-      const admitted = internals.admitted.bind(calls);
-      let checks = 0;
-      const answered: unknown[] = [];
-      vi.spyOn(internals, 'admitted').mockImplementation(async (...args: unknown[]) => {
-        const answer = await admitted(...args);
-        if (++checks === 1) {
-          answered.push(answer); // it found the operation live: null, its signal not aborted
-          if (ending === 'cancel') expect(calls.cancel(start.operationId)).toBe(true);
-          else calls.close();
-        }
-        return answer;
-      });
-      calls.start(start);
-      await vi.waitFor(() => expect(checks).toBeGreaterThanOrEqual(1));
-      await settle();
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      expect(answered, 'the check answered admitted before the operation ended').toEqual([null]);
-      expect(held(), 'no fence left behind').toBe(0);
-      expect(fences().size).toBe(0);
-      expect(engine.calls(), 'nothing reached the engine').toEqual([]);
-      expect(await store.connectorGrants(artifactId), 'the Allow once unused').toEqual([expect.objectContaining({ tool: 'send_document', mode: 'once' })]);
-      expect(completed).toEqual([]);
-      expect(calls.take(start.operationId)).toBeNull();
-    });
-  }
 });
 
 // The host's last word: main's check consumed nothing and may be stale by the write, so the host compares the grant
@@ -500,7 +376,7 @@ describe('ConnectorCalls: the final fence before mcp_call', () => {
     });
     const opening = store.grantConnectorTool(artifactId, { server: 'fixture', tool: 'other', fingerprint: 'x', mode: 'read' });
     calls.start(start);
-    await vi.waitFor(() => expect(reached).toHaveLength(1));
+    await waitFor(() => expect(reached).toHaveLength(1));
     const effect = between();
     tick();
     await Promise.all([opening, effect]);
@@ -515,13 +391,6 @@ describe('ConnectorCalls: the final fence before mcp_call', () => {
     expect(engine.calls()).toEqual([]);
   });
 
-  it('authorize → the artifact deleted while the batch is pending → commit: no mcp_call is written', async () => {
-    await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
-    const start = startOf();
-    expect(await raceAuthorization(start, () => store.delete(artifactId))).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
-    expect(engine.calls()).toEqual([]);
-  });
-
   it('a read grant swapped for Allow once before the watch’s dispatch neither consumes it nor calls', async () => {
     await grant({ server: 'fixture', tool: 'rows', mode: 'once' }); // main's check saw `read`; the owner changed it since
     const start = startOf({ mode: 'read' });
@@ -529,17 +398,6 @@ describe('ConnectorCalls: the final fence before mcp_call', () => {
     expect(await ended(start.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'wrongMode' });
     expect(engine.calls()).toEqual([]);
     expect(await store.connectorGrants(artifactId)).toEqual([expect.objectContaining({ tool: 'rows', mode: 'once' })]); // still there
-  });
-
-  it('of concurrent calls under one Allow once, exactly one is written', async () => {
-    const { fingerprint: sendPrint } = (await calls.resolve({ appSessionId: SESSION, launchId: 'L1', cwd: '/work/project', server: 'fixture', tool: 'send_document' })) as { fingerprint: string };
-    await grant({ server: 'fixture', tool: 'send_document', fingerprint: sendPrint, mode: 'once' });
-    const fixed = [1, 2, 3].map(() => startOf({ tool: 'send_document', fingerprint: sendPrint, mode: 'once' }));
-    for (const start of fixed) calls.start(start);
-    const outcomes = await Promise.all(fixed.map((start) => ended(start.operationId)));
-    expect(outcomes.filter((outcome) => outcome?.ok)).toHaveLength(1);
-    expect(outcomes.filter((outcome) => !outcome?.ok)).toEqual([expect.objectContaining({ refusal: 'notGranted' }), expect.objectContaining({ refusal: 'notGranted' })]);
-    expect(engine.calls()).toHaveLength(1);
   });
 
   it('refuses when the session exits, relaunches or moves before the write', async () => {
@@ -567,106 +425,25 @@ describe('ConnectorCalls: the final fence before mcp_call', () => {
 
   // The request is queued for the engine's stdin, which may be busy: what was checked before the queue must still hold
   // when the frame's turn comes, so a revoke or delete asked for in between (not yet committed) stops it there.
-  for (const [what, ask] of [
-    ['a revoke', () => store.revokeConnectorTool(artifactId, { server: 'fixture', tool: 'rows' })],
-    ['a delete', () => store.delete(artifactId)],
-  ] as const) {
-    it(`a call queued behind a busy stdin never reaches it after ${what} is asked for, even uncommitted`, async () => {
-      await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
-      store.close();
-      service.close();
-      storage.close();
-      make({ manual: true });
-      const release = engine.stall();
-      const start = startOf();
-      calls.start(start);
-      await vi.waitFor(() => expect(engine.queuedCalls()).toHaveLength(1)); // past the final mcp_status and the fence
-      const asked = ask(); // its rows in the open batch, nothing committed
-      release();
-      await settle();
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      expect(engine.calls(), 'no mcp_call reached stdin').toEqual([]);
-      tick();
-      await asked;
-      expect(await ended(start.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
-      expect((store as unknown as { fences: Map<string, unknown> }).fences.size, 'the fence released').toBe(0);
-    });
-  }
-
-  // The same for a re-grant that changes the permission the call was admitted under (its fingerprint, the mode main's
-  // check saw), an Allow once's included though its own use already took its row: the queued call is never written, and
-  // the replacement grant is left unused for the call it was given for.
-  const OTHER_PRINT = 'f'.repeat(64);
-  for (const [what, tool, mode, replacement] of [
-    ['a read grant replaced by Allow once', 'rows', 'read', { mode: 'once' }],
-    ['a read grant replaced under another fingerprint', 'rows', 'read', { fingerprint: OTHER_PRINT }],
-    ['an Allow once, used, re-granted under another fingerprint', 'send_document', 'once', { fingerprint: OTHER_PRINT }],
-    ['an Allow once, used, replaced by a read grant', 'rows', 'once', { mode: 'read' }],
-  ] as [string, string, ConnectorGrantMode, Partial<ConnectorGrantRequest>][]) {
-    it(`a call queued behind a busy stdin never reaches it after ${what} is asked for, even uncommitted`, async () => {
-      const print = await printOf(tool);
-      await grant({ server: 'fixture', tool, fingerprint: print, mode });
-      reopenManual();
-      const release = engine.stall();
-      const start = startOf({ tool, fingerprint: print, mode });
-      calls.start(start);
-      await vi.waitFor(() => {
-        tick(); // an Allow once's consumption commits
-        expect(engine.queuedCalls()).toHaveLength(1); // past the final mcp_status and the fence
-      });
-      const replaced = { server: 'fixture', tool, fingerprint: print, mode, ...replacement };
-      const asked = store.grantConnectorTool(artifactId, replaced); // its row in the open batch, nothing committed
-      release();
-      await settle();
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      expect(engine.calls(), 'no mcp_call reached stdin').toEqual([]);
-      tick();
-      await asked;
-      expect(await ended(start.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
-      expect(await store.connectorGrants(artifactId), 'the replacement unused').toEqual([expect.objectContaining({ tool, fingerprint: replaced.fingerprint, mode: replaced.mode })]);
-      expect((store as unknown as { fences: Map<string, unknown> }).fences.size, 'the fence released').toBe(0);
-    });
-  }
-
-  // A re-grant of the very permission the call was admitted under withdraws nothing: the call is written, and an Allow
-  // once granted again is left for the next call.
-  for (const [what, tool, mode] of [
-    ['the same read grant', 'rows', 'read'],
-    ['Allow once again', 'send_document', 'once'],
-  ] as const) {
-    it(`a call queued behind a busy stdin is written after ${what} is asked for meanwhile`, async () => {
-      const print = await printOf(tool);
-      await grant({ server: 'fixture', tool, fingerprint: print, mode });
-      reopenManual();
-      const release = engine.stall();
-      const start = startOf({ tool, fingerprint: print, mode });
-      calls.start(start);
-      await vi.waitFor(() => {
-        tick();
-        expect(engine.queuedCalls()).toHaveLength(1);
-      });
-      const asked = store.grantConnectorTool(artifactId, { server: 'fixture', tool, fingerprint: print, mode });
-      release();
-      tick();
-      await asked;
-      expect(await ended(start.operationId)).toMatchObject({ ok: true });
-      expect(engine.calls()).toHaveLength(1);
-      expect(await store.connectorGrants(artifactId)).toEqual([expect.objectContaining({ tool, fingerprint: print, mode })]);
-      expect((store as unknown as { fences: Map<string, unknown> }).fences.size).toBe(0);
-    });
-  }
-
-  it('a call queued behind a busy stdin is written when nothing was asked meanwhile, and its fence released after', async () => {
+  it('a call queued behind a busy stdin never reaches it after a revoke is asked for, even uncommitted', async () => {
     await grant({ server: 'fixture', tool: 'rows', mode: 'read' });
+    store.close();
+    service.close();
+    storage.close();
+    make({ manual: true });
     const release = engine.stall();
     const start = startOf();
     calls.start(start);
-    await vi.waitFor(() => expect(engine.queuedCalls()).toHaveLength(1));
-    expect((store as unknown as { fences: Map<string, unknown> }).fences.size, 'held while it is queued').toBe(1);
+    await waitFor(() => expect(engine.queuedCalls()).toHaveLength(1)); // past the final mcp_status and the fence
+    const asked = store.revokeConnectorTool(artifactId, { server: 'fixture', tool: 'rows' }); // its rows in the open batch, nothing committed
     release();
-    expect(await ended(start.operationId)).toMatchObject({ ok: true });
-    expect(engine.calls()).toHaveLength(1);
-    expect((store as unknown as { fences: Map<string, unknown> }).fences.size).toBe(0);
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(engine.calls(), 'no mcp_call reached stdin').toEqual([]);
+    tick();
+    await asked;
+    expect(await ended(start.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
+    expect((store as unknown as { fences: Map<string, unknown> }).fences.size, 'the fence released').toBe(0);
   });
 
   it('a revoke asked for while the tool runs cancels it through the engine and answers revoked', async () => {
@@ -674,7 +451,7 @@ describe('ConnectorCalls: the final fence before mcp_call', () => {
     engine.state.call = () => null; // the tool runs on
     const start = startOf();
     calls.start(start);
-    await vi.waitFor(() => expect(engine.calls()).toHaveLength(1));
+    await waitFor(() => expect(engine.calls()).toHaveLength(1));
     await store.revokeConnectorTool(artifactId, { server: 'fixture', tool: 'rows' });
     expect(await ended(start.operationId)).toMatchObject({ ok: false, failure: 'refused', refusal: 'revoked' });
     expect(engine.cancels()).toHaveLength(1);

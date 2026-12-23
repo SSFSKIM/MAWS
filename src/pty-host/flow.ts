@@ -3,8 +3,9 @@
 // renderer has acknowledged as parsed (`acked`); it pauses the pty when the difference reaches the high watermark and
 // resumes it once an acknowledgement brings it down to the low one. Pure, so the watermark logic is pinned without a
 // pty; `table.ts` applies the effect to node-pty.
+import { HIGH_WATERMARK } from '@shared/terminal/output-window';
 
-export const HIGH_WATERMARK = 256 * 1024;
+export { HIGH_WATERMARK };
 export const LOW_WATERMARK = 64 * 1024;
 
 export type FlowMode = 'flowing' | 'paused';

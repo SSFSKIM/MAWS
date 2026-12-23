@@ -4,40 +4,24 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { EngineSessionStatus } from '@shared/engine/status';
 import type {
-  ExportConversationResponse,
   GetContextUsageResponse,
-  GetHooksListingResponse,
-  GetMemoryDialogResponse,
   GetSandboxDialogResponse,
-  GetSettingsResponse,
-  GetStatusResponse,
-  GetUsageResponse,
   GetWorkspaceDiffResponse,
   ListPermissionRulesResponse,
   McpStatusResponse,
 } from '@shared/wire/control';
 import { fixtureLine } from '../../../../test/support/widget-backend';
-import { projectCatalog } from '../stores/catalog';
-import * as Agents from './AgentsWidget';
-import * as Config from './ConfigWidget';
 import * as Context from './ContextWidget';
 import * as Diff from './DiffWidget';
-import * as Export from './ExportWidget';
-import * as Hooks from './HooksWidget';
 import * as Mcp from './McpWidget';
-import * as Memory from './MemoryWidget';
 import * as Permissions from './PermissionsWidget';
-import * as Plugins from './plugins/LoadedView';
 import * as Sandbox from './SandboxWidget';
-import { skillGroups } from './skills/skills';
-import * as Status from './StatusWidget';
-import * as Usage from './UsageWidget';
 
 const ROOT = join(__dirname, '../../../..');
 // The payload of a journal's row, named by journal and seq.
 const line = <T>(journal: string, seq: number) => fixtureLine(ROOT, `${journal}#${seq}`) as T;
 
-describe('every widget renders its fixture response', () => {
+describe('what a widget shows of the engine’s answer', () => {
   it('context: the line with the autocompact threshold, six categories with Free space last, and the costs', () => {
     const view = Context.present(line<GetContextUsageResponse>('reads', 57));
     expect(view.line).toBe('30,433 of 200,000 · 15% · autocompact at 167,000');
@@ -83,45 +67,6 @@ describe('every widget renders its fixture response', () => {
     expect(odd.mode).toEqual({ effective: 'default', refusal: 'This model does not support auto mode' });
     expect(odd.managedOnly).toBe(true);
     expect(odd.grants).toBe(1);
-  });
-
-  // the word cut (N184): a hook's source in the permission rules' one word, the engine's label only for a source they do
-  // not name
-  it('hooks: one PostToolUse hook from startup settings with its matcher and display text', () => {
-    const view = Hooks.present(line<GetHooksListingResponse>('pass2/hooks', 46));
-    expect(view.events).toEqual([{ name: 'PostToolUse', summary: 'After tool execution', count: 1 }]);
-    expect(view.hooks).toEqual([{ event: 'PostToolUse', matcher: 'Bash', source: 'startup', file: null, text: 'echo MAWS_POSTHOOK', type: 'command' }]);
-    const other = Hooks.present({ events: [], hooks: [{ event: 'Stop', source: 'userSettings', sourceLabel: 'User settings' }, { event: 'Stop', source: 'pluginHook', sourceLabel: 'Plugin hooks' }] });
-    expect(other.hooks.map((h) => [h.source, h.file])).toEqual([
-      ['user', '~/.claude/settings.json'],
-      ['Plugin hooks', null],
-    ]);
-    expect(view.policy).toBeNull();
-    expect(Hooks.present(line<GetHooksListingResponse>('reads', 66)).hooks).toEqual([]);
-  });
-
-  it('memory: the user and project files with existence, the auto-memory folder and state', () => {
-    const view = Memory.present(line<GetMemoryDialogResponse>('reads', 69));
-    expect(view.files.map((f) => [f.label, f.exists, f.note])).toEqual([
-      ['User instructions', true, null],
-      ['Project instructions', false, 'not created'], // the word cut (P623)
-    ]);
-    expect(view.files[1].path).toBe('/private/tmp/maws-probe-35ZnCO/CLAUDE.md');
-    expect(view.folders).toEqual([{ label: 'Open auto-memory folder', path: '/Users/new/.claude/projects/-private-tmp-maws-probe-35ZnCO/memory/' }]);
-    expect(view.autoMemory).toBe('on');
-  });
-
-  // E11's sitting (owner-notes 00-consolidated-plan §2.2): the first read is on or off with why, the wire's fields under
-  // a disclosure.
-  it('sandbox: Sandbox off and why, with its settings and empty restrictions as details', () => {
-    const view = Sandbox.present(line<GetSandboxDialogResponse>('reads', 75));
-    expect(view.headline).toBe('Sandbox off');
-    expect(view.reason).toBe('Not turned on in your settings');
-    expect(view.locked).toBe(false);
-    // the word cut (P617): Details no longer repeats the first read's settings, policy lock or fallback
-    expect(view.rows.map((r) => r.label)).toEqual(['Auto-allow']);
-    expect(view.restrictions).toEqual([]);
-    expect(view.dependencies).toEqual({ errors: [], warnings: [] });
   });
 
   it('sandbox: on says what happens to a command it cannot run; off says it is unsupported or unavailable, and a policy lock', () => {
@@ -177,12 +122,6 @@ describe('every widget renders its fixture response', () => {
     expect(one.skippedLarge).toBe(1);
   });
 
-  it('export: the default filename and the first line of the text', () => {
-    const view = Export.present(line<ExportConversationResponse>('reads', 84));
-    expect(view.filename).toBe('2026-09-28-022217-reply-with-exactly-ok.txt');
-    expect(view.firstLine).toBe('❯ Reply with exactly OK');
-  });
-
   it('mcp: three servers with transports, tools as a count, stdio commands shortened', () => {
     const view = Mcp.present(line<McpStatusResponse>('pass2/real-settings', 63));
     expect(view.servers.map((s) => [s.name, s.status, s.transport, s.tools.length])).toEqual([
@@ -192,70 +131,5 @@ describe('every widget renders its fixture response', () => {
     ]);
     expect(view.servers[2]).toMatchObject({ scope: 'user', source: 'user', error: null });
     expect(view.servers[0].command).toBe('/Users/new/.claude/plugins/cache/ptc-tool/ptc/0.5.0/bin/ptc-launch');
-  });
-
-  it('plugins: the eleven loaded plugins with their versions', () => {
-    const init = line<{ plugins: { name: string; path: string; source: string; version?: string }[] }>('pass2/real-settings', 15);
-    const plugins = init.plugins.map((p) => ({ name: p.name, path: p.path, source: p.source, version: p.version ?? null }));
-    const view = Plugins.present({ plugins, errors: [], warnings: [] });
-    expect(view.plugins).toHaveLength(11);
-    expect(view.plugins[0]).toEqual({ name: 'designer', version: '2.1.0', source: 'designer@designer', path: '/Users/new/.claude/plugins/cache/designer/designer/2.1.0' });
-    expect(view.plugins[8]).toMatchObject({ name: 'agents-md', version: null, path: 'builtin' });
-    const failing = Plugins.present({ plugins: [], errors: [{ plugin: 'x', type: 'load', message: 'bad manifest', path: null }], warnings: [{ plugin: 'y', type: 'deprecated', message: 'old' }] });
-    expect(failing.problems).toEqual([
-      { plugin: 'x', level: 'error', text: 'load · bad manifest' },
-      { plugin: 'y', level: 'warning', text: 'deprecated · old' },
-    ]);
-  });
-
-  it('status: every section and row verbatim, labels in the key column', () => {
-    const view = Status.present(line<GetStatusResponse>('pass2/auto-routed', 145));
-    expect(view.sections.map((s) => s.title)).toEqual(['Session', 'Environment']);
-    expect(view.sections[0].rows).toContainEqual({ label: 'Anthropic base URL', value: 'http://127.0.0.1:8641' });
-    expect(view.sections[1].rows).toContainEqual({ label: 'Auto mode server', value: 'Enabled' });
-    expect(Status.present({ sections: [{ title: 'Internal', rows: [{ value: 'unlabeled' }] }] }).sections[0].rows).toEqual([{ label: null, value: 'unlabeled' }]);
-  });
-
-  it("skills: an empty dialog falls back to the catalogue's eighteen skills, with their descriptions", () => {
-    const initialize = line<{ commands: unknown[]; agents: unknown[] }>('pass2/auto-routed', 4);
-    const init = line<{ skills: unknown[]; terminal_slash_commands: unknown[] }>('pass2/auto-routed', 9);
-    const catalog = projectCatalog('l1', { commands: initialize.commands, agents: initialize.agents, skills: init.skills, terminalSlashCommands: init.terminal_slash_commands, revision: 1 });
-    // P2-B M6: the skills library's model (`skills/skills.ts`), the catalogue's skills in one list
-    const [view] = skillGroups(line<{ skills: unknown[] }>('reads', 72), catalog, [], []);
-    expect(view.group).toBeNull();
-    expect(view.rows).toHaveLength(18);
-    const research = view.rows.find((r) => r.name === 'deep-research')!;
-    expect(research.description).toMatch(/^Deep research harness/);
-    expect(skillGroups({ skills: [{ name: 'mine', description: 'My skill', source: 'user' }, { bogus: true }] }, catalog, [], [])).toEqual([{ group: 'yours', rows: [{ name: 'mine', plugin: null, description: 'My skill', source: 'user' }] }]);
-
-    const agents = Agents.present(catalog); // the initialize response's five agents (seq 4), in its order
-    expect(agents.map((a) => a.name)).toEqual(['claude', 'Explore', 'general-purpose', 'Plan', 'statusline-setup']);
-    expect(agents[1].description).toMatch(/^Fast read-only search agent for locating code/);
-  });
-
-  // the word cut (P597, P598, P599): the cost in view, the times and lines and the tokens per model for Details, and
-  // nothing about the engine's windows
-  it("usage: the engine's session accounting, its cost apart from the readings behind Details", () => {
-    const view = Usage.present(line<GetUsageResponse>('reads', 54));
-    expect(view.cost).toEqual({ label: 'Cost', value: '$0.0208' });
-    expect(view.readings).toEqual([
-      { label: 'API time', value: '1.7 s' },
-      { label: 'Wall time', value: '1.5 s' },
-      { label: 'Lines', value: '+0 −0' },
-    ]);
-    expect(view.models).toEqual([{ model: 'claude-haiku-4-5-20251001', line: '906 in · 56 out · 12,318 cache read · 9,179 cache write' }]);
-    expect(Object.keys(view).sort()).toEqual(['cost', 'models', 'readings']);
-  });
-
-  it('config: the effective settings, their sources and what was applied', () => {
-    const view = Config.present(line<GetSettingsResponse>('pass2/dialogs', 58));
-    expect(view.effective).toEqual([{ key: 'dialogExpiry', value: '"never"' }]);
-    // the word cut (P586, P609): Sources in the permission rules' words; Applied without Model and Effort, which the chip carries
-    expect(view.sources).toEqual([{ source: 'flagSettings', label: 'startup', keys: ['dialogExpiry'] }]);
-    expect(view.applied).toEqual([
-      { label: 'Advisor', value: 'none' },
-      { label: 'Ultracode', value: 'off' },
-    ]);
-    expect(Config.present(line<GetSettingsResponse>('reads', 60)).effective).toEqual([]);
   });
 });

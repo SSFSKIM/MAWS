@@ -124,7 +124,7 @@ const fromLiteral = (text: string): string => (text.includes(LITERAL) ? text.rep
  * as Object.fromEntries defines it, where assigning it would set the prototype (the one inherited setter a fresh object
  * has); two keys the map sends to one keep the first's place and the last's value, as there.
  */
-export const mapStrings = <T>(value: T, map: (text: string) => string): T => {
+const mapStrings = <T>(value: T, map: (text: string) => string): T => {
   if (typeof value === 'string') return map(value) as T;
   if (Array.isArray(value)) return value.map((item) => mapStrings(item, map)) as T; // a hole stays a hole
   if (value === null || typeof value !== 'object') return value;
@@ -164,7 +164,7 @@ const LETTERED_MARKER = /^(\s*[a-zA-Z]+)([.)])(?= {2})/;
 const MARKER_AT_END = new RegExp(`([ \\t])\\^(${ID})$`);
 // `@tiptap/markdown` already backslash-escapes \\ ` * _ [ ] ~ in text and writes & < > as entities; what the dialect adds
 // is escaped here, through a placeholder its escaper leaves alone and `restore` turns into the backslash.
-export function escapeText(text: string, { lineStart, lineEnd, inCell }: { lineStart: boolean; lineEnd: boolean; inCell: boolean }): string {
+function escapeText(text: string, { lineStart, lineEnd, inCell }: { lineStart: boolean; lineEnd: boolean; inCell: boolean }): string {
   let out = text.replace(/==/g, `${ESC}=${ESC}=`).replace(/\+\+/g, `${ESC}+${ESC}+`).replace(/\$\$/g, `${ESC}$${ESC}$`);
   if (inCell) out = out.replace(/\|/g, `${ESC}|`);
   if (lineStart) {
@@ -187,10 +187,9 @@ const restMarks = (node: Json | undefined): Mark[] => (node?.marks ?? []).filter
  * markup a comment's edge splits (`1` and `. x`, `x ` and `^ab`) is escaped as a whole; each escape stays in the run of
  * the character it precedes, inside or outside the comment. Inline code is not escaped (undefined). A reader's line
  * ending is kept, escaped where its next line starts; the canonical one is NEWLINE. P4-R5: the escaped text is sliced back
- * into the runs (built a code unit at a time, it was the host's row-5 step); markdown-runs.test.ts keeps that version as
- * the oracle, hence the exports.
+ * into the runs (built a code unit at a time, it was the host's row-5 step).
  */
-export function escapeRuns(content: Json[], tables: Pick<Tables, 'forReaders'>, { cell, lines }: { cell: boolean; lines: boolean }): (string | undefined)[] {
+function escapeRuns(content: Json[], tables: Pick<Tables, 'forReaders'>, { cell, lines }: { cell: boolean; lines: boolean }): (string | undefined)[] {
   const plain = (node: Json | undefined) => node?.type === 'text' && !(node.marks ?? []).some((mark) => mark.type === 'code');
   const together = (a: Json, b: Json) => {
     const [x, y] = [restMarks(a), restMarks(b)];

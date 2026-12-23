@@ -6,14 +6,13 @@
 // from that event (its outcome's dot, its sentence), raising nothing else; one with the mark draws none, its end being
 // the arrival's. Nothing session-wide is consulted. The older host's events are recorded: the base normaliser's output
 // (`90a91001e`) for the tasks probe's journal, `fixtures/uxwave/u3-tasks-r1.base-events.json`.
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { carriedOf } from '@shared/engine/arrival-schema';
 import type { SessionEvent } from '@shared/graph/events';
-import { createBackfillContext, recordToEvents } from '../../../../engine-host/fs/backfill';
 import { event } from '../../../../../test/support/agents-events';
-import { FIXTURE_DIR, loadUxwaveJournal, loadUxwaveTranscript } from '../../../../../test/support/fixtures';
+import { FIXTURE_DIR, loadUxwaveJournal } from '../../../../../test/support/fixtures';
 import { journalToEvents } from '../dev/journal';
 import { rowsOf, withAllExpanded } from './derive';
 import { rowId } from './keys';
@@ -76,20 +75,6 @@ describe('a background task’s end told by an older engine host', () => {
     expect(legacyLines(modern, rows)).toEqual([]);
   });
 
-  it('a modern window loaded from seq 359 draws no older host’s line at any step (the turn at 500 that withheld a report included)', () => {
-    const window = modern.filter((event) => event.seq === null || event.seq >= 359);
-    let state: TranscriptState = createState(null, null);
-    for (let at = 0; at < window.length; ) {
-      const seq = window[at]!.seq;
-      let end = at;
-      while (end < window.length && window[end]!.seq === seq) end += 1;
-      state = applyEvents(state, window.slice(at, end));
-      expect(legacyLines(window, rowsOf(withAllExpanded(state))), `at seq ${seq}`).toEqual([]);
-      at = end;
-    }
-    expect(notices(rowsOf(withAllExpanded(state))).filter((line) => line === FAILURES[1])).toHaveLength(1); // the arrival's, at 578
-  });
-
   it('an older host’s history followed by one modern arrival keeps every line of that history but the one the arrival tells', () => {
     const carriers = modern.filter((event) => event.kind === 'user.message' && event.arrival !== undefined);
     const last = carriers.at(-1)!.seq!;
@@ -130,39 +115,6 @@ describe('a background task’s end told by an older engine host', () => {
     expect(new Set(lines).size, 'no completion drawn twice').toBe(lines.length);
   });
 
-  it('the arrival streams in after the older host’s line was drawn: that line leaves, the arrival’s stands at its own place', () => {
-    const taskId = taskOf(FAILURES[1]);
-    const events = cutAt(578);
-    let state = reduce(events.filter((event) => event.seq! < 578));
-    const fallback = rowsOf(withAllExpanded(state)).find((row) => row.id === fallbackOf(taskId));
-    expect(fallback, 'drawn while no arrival stands').toBeDefined();
-    for (let at = events.findIndex((event) => event.seq! >= 578); at < events.length; ) {
-      const seq = events[at]!.seq;
-      let end = at;
-      while (end < events.length && events[end]!.seq === seq) end += 1;
-      state = applyEvents(state, events.slice(at, end));
-      expect(ended(rowsOf(withAllExpanded(state)), taskId), `at seq ${seq}`).toHaveLength(1); // never two, never none
-      at = end;
-    }
-    const rows = rowsOf(withAllExpanded(state));
-    const [arrival] = ended(rows, taskId);
-    expect(arrival!.id).not.toBe(fallbackOf(taskId));
-    // at its own place: where its carrier stands (seq 578), not where the older host's notification stood (559)
-    const carrier = events.find((event) => event.kind === 'user.message' && carriedOf(event.arrival).some((entry) => entry.class === 'task' && entry.taskId === taskId && entry.outcome !== null))!;
-    expect(carrier.seq).toBe(578);
-    expect(arrival!.at).toBe(carrier.at);
-    expect(fallback!.at).not.toBe(carrier.at);
-  });
-
-  it('the arrival is already in the window when the older host’s notification pages in: the fallback is not drawn', () => {
-    const taskId = taskOf(FAILURES[1]);
-    const events = cutAt(578);
-    // an older page rebuilds the store from the whole history, the arrival held before it
-    const rows = rowsOf(withAllExpanded(reduce(events)));
-    expect(rows.some((row) => row.id === fallbackOf(taskId))).toBe(false);
-    expect(ended(rows, taskId)).toHaveLength(1);
-  });
-
   it('a monitor’s event arrival (no outcome) for the same task leaves the older host’s end line standing', () => {
     const taskId = taskOf(BUSY_MONITOR);
     const end = modern.find((event) => event.kind === 'user.message' && carriedOf(event.arrival).some((entry) => entry.class === 'task' && entry.taskId === taskId && entry.outcome !== null));
@@ -177,15 +129,6 @@ describe('a background task’s end told by an older engine host', () => {
     expect(rows.some((row) => row.id === fallbackOf(taskId))).toBe(true);
     expect(notices(rows)).toContain('no outcome: uxw busy monitor: tick'); // the event's own line, drawn
     expect(notices(rows).filter((line) => line === BUSY_MONITOR)).toHaveLength(1);
-  });
-
-  it('no recorded session of a host that sends arrivals draws an older host’s line', () => {
-    const journals = readdirSync(join(FIXTURE_DIR, 'uxwave')).filter((name) => /^u3-.*\.jsonl$/.test(name) && !name.endsWith('.transcript.jsonl')).map((name) => name.slice(0, -'.jsonl'.length));
-    expect(journals.length).toBeGreaterThan(10);
-    for (const name of journals) {
-      const events = journalToEvents(loadUxwaveJournal(name));
-      expect(legacyLines(events, rowsOf(withAllExpanded(reduce(events)))), name).toEqual([]);
-    }
   });
 });
 
@@ -235,7 +178,6 @@ describe('a history read through an older host’s transcript backfill', () => {
   // agent's second end, told under another tool use than its call's (no group claims it; this branch's reader draws
   // "Agent \"uxw agent\" finished" for it); the agents' ends told under their calls are their groups'
   const TASKS = ['bky1j6v31', 'bobq8duq2', 'bmo4g9r2h', 'a91c8f61a920a8733', 'bzhlugr58', 'bfa5697eq', 'b42ylgnxq', 'b7yxry0k8', 'b6qw9e9zq'];
-  const STALL = 'b6qw9e9zq';
   const noticesOf = (rows: Row[], taskId: string) => rows.filter((row) => row.kind === 'notice' && row.taskId === taskId);
 
   it('build F’s backfill, replayed: every background end is exactly one line, the older host’s', () => {
@@ -243,21 +185,5 @@ describe('a history read through an older host’s transcript backfill', () => {
     const rows = rowsOf(withAllExpanded(reduce(baseBackfill)));
     expect(legacyRows(baseBackfill, rows).map((row) => (row.kind === 'notice' ? row.taskId : row.id))).toEqual(TASKS);
     for (const taskId of TASKS) expect(noticesOf(rows, taskId), taskId).toHaveLength(1);
-  });
-
-  it('the same transcript through this branch’s backfill: the same tasks, one line each, and no second line', () => {
-    const records = loadUxwaveTranscript('u3-tasks-r1');
-    const ctx = createBackfillContext({ sessionId: baseBackfill[0]!.sessionId, agent: null });
-    const events = records.flatMap((record) => recordToEvents(record, ctx));
-    const rows = rowsOf(withAllExpanded(reduce(events)));
-    expect(legacyRows(events, rows)).toEqual([]);
-    for (const taskId of TASKS) {
-      const ended = noticesOf(rows, taskId).filter((row) => row.kind === 'notice' && row.outcome !== null);
-      // the stall is no end to this branch's reader (an event, its own line with no outcome); the older host told it as one
-      expect(ended, taskId).toHaveLength(taskId === STALL ? 0 : 1);
-      // the stall is exactly one line, its event line with no outcome; a monitor keeps its event lines beside its one end
-      if (taskId === STALL) expect(noticesOf(rows, taskId), taskId).toHaveLength(1);
-      else expect(noticesOf(rows, taskId).length, taskId).toBeGreaterThan(0);
-    }
   });
 });

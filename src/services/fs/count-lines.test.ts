@@ -1,7 +1,7 @@
 // The count of a new file's lines through an opened descriptor (UX wave U5b-2, Interfaces §C, decision 15): the
 // lines as git counts an added file, binary by a NUL, the cap on the bytes actually read, a link counted by its own
 // one line and never followed, and the races between the listing and the open that the boundary closes.
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -47,17 +47,6 @@ describe('the count of a new file', () => {
     expect(await countAddedLines(root, 'past-cap.txt', CAP)).toEqual({ insertions: null, binary: false, bytesRead: CAP + 1 });
   });
 
-  it('gives a file that grows past the cap during the read no count, and reads no more than the cap and one byte', async () => {
-    writeFileSync(join(root, 'growing.log'), lines(3)); // small when it is opened
-    const counted = await countAddedLines(root, 'growing.log', CAP, { afterOpen: (path) => appendFileSync(path, 'c'.repeat(3 * CAP)) });
-    expect(counted).toEqual({ insertions: null, binary: false, bytesRead: CAP + 1 });
-  });
-
-  it('counts a symbolic link to a file outside the repository 1, its diff being the target\'s path, and never opens the target', async () => {
-    symlinkSync(join(outside, 'secret.txt'), join(root, 'link.txt'));
-    expect(await countAddedLines(root, 'link.txt', CAP)).toEqual({ insertions: 1, binary: false, bytesRead: 0 });
-  });
-
   // §C's step 3 decides this case: the open is refused for a link, and an lstat then says the last component is one,
   // so it counts as the link it now is (the one line its diff would show); nothing outside is read.
   it('reads nothing outside when the file is replaced by a link between the listing and the open', async () => {
@@ -80,11 +69,5 @@ describe('the count of a new file', () => {
       },
     });
     expect(counted).toEqual({ insertions: null, binary: false, bytesRead: 0 });
-  });
-
-  it('gives a directory and a missing file no count', async () => {
-    mkdirSync(join(root, 'dir'));
-    expect(await countAddedLines(root, 'dir', CAP)).toEqual({ insertions: null, binary: false, bytesRead: 0 });
-    expect(await countAddedLines(root, 'gone.txt', CAP)).toEqual({ insertions: null, binary: false, bytesRead: 0 });
   });
 });

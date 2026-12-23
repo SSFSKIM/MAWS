@@ -3,7 +3,6 @@
 // doperpowers owns and its bridge loads), and the check a `command` op makes before anything runs — the route a
 // (name, args) takes, or the refusal and its reason. The web never decides a class; this is the machine's word, as the
 // bridge's `routeOf` is.
-import { fileURLToPath } from 'node:url';
 import type { Catalog, Route } from '../src/protocol/session';
 // Imported, not read from beside the module: the fake machine's command runs bundled from a temporary directory.
 import vendored from './dx4/routes-2.1.307.json' with { type: 'json' };
@@ -11,10 +10,7 @@ import vendored from './dx4/routes-2.1.307.json' with { type: 'json' };
 export type RouteEntry = { name: string; bare: Route; withArgs?: Route };
 export type RouteTable = { catalog?: Catalog; engine: string; entries: RouteEntry[]; pluginExceptions: Array<RouteEntry & { plugin: string }> };
 
-/** Where the vendored 2.1.307 table lives (dx4/README.md says where it comes from, and its hash). */
-export const ROUTES_2_1_307 = fileURLToPath(new URL('./dx4/routes-2.1.307.json', import.meta.url));
-
-/** The vendored 2.1.307 table, its plugin exceptions defaulted. */
+/** The vendored 2.1.307 table, its plugin exceptions defaulted (dx4/README.md says where it comes from, and its hash). */
 export function loadRoutes(): RouteTable {
   const table = vendored as unknown as Partial<RouteTable> & Pick<RouteTable, 'engine' | 'entries'>;
   return { catalog: table.catalog, engine: table.engine, entries: table.entries, pluginExceptions: table.pluginExceptions ?? [] };

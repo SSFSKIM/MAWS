@@ -119,7 +119,7 @@ const SUBMODULE = /^modules\/.+\/(?:HEAD|index|reftable(?:\/.*)?)$/;
 
 // A path inside a linked worktree's common dir, relative to it: only what the worktree shares — branch and
 // remote-tracking refs, packed-refs, config. The main worktree's own HEAD and index there are not this worktree's.
-export function classifyCommonPath(sub: string): 'refs' | null {
+function classifyCommonPath(sub: string): 'refs' | null {
   return classifyGitPath(sub) === 'refs' ? 'refs' : null;
 }
 

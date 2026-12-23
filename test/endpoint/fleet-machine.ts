@@ -18,10 +18,9 @@
 // The hosted store's H5 (docs/doperpowers/plans/2026-12-06-hosted-store-h5-messages.md, M7) adds what its scene needs and
 // no other user calls: sminos's `host` message for a session it holds (`host`), sent again at every link as sminos sends
 // a session's last messages after a reconnect; one frame sent and the endpoint's frame naming the same `id` read back
-// (`ask`), which is how a `press?` is asked; the welcome the last link read (`welcome`); and a proxy that refuses the
-// hub link's upgrade alone (`refuseLink`), so a machine enrolls over HTTP and syncs nothing until `mend`.
+// (`ask`), which is how a `press?` is asked; and the welcome the last link read (`welcome`).
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { connect, type Socket } from 'node:net';
 import { join, resolve } from 'node:path';
@@ -83,7 +82,7 @@ export class CaptureProxy {
     readonly url: string,
     readonly bodies: CapturedBody[],
     private readonly sockets: Set<Socket>,
-    private readonly away: { cut: boolean; link: boolean },
+    private readonly away: { cut: boolean },
   ) {}
 
   static async start(upstream: string): Promise<CaptureProxy> {
@@ -91,7 +90,7 @@ export class CaptureProxy {
     const host = `${target.hostname}:${target.port}`;
     const bodies: CapturedBody[] = [];
     const sockets = new Set<Socket>();
-    const away = { cut: false, link: false };
+    const away = { cut: false };
     const server = createServer((req, res) => {
       if (away.cut) return void req.socket.destroy();
       const chunks: Buffer[] = [];
@@ -111,7 +110,7 @@ export class CaptureProxy {
       });
     });
     server.on('upgrade', (req, socket: Socket, head: Buffer) => {
-      if (away.cut || away.link) return void socket.destroy();
+      if (away.cut) return void socket.destroy();
       const up = connect(Number(target.port), target.hostname, () => {
         const lines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
         for (let i = 0; i < req.rawHeaders.length; i += 2) lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i]!.toLowerCase() === 'host' ? host : req.rawHeaders[i + 1]}`);
@@ -140,22 +139,8 @@ export class CaptureProxy {
     for (const s of this.sockets) s.destroy();
   }
 
-  /** The hub link's upgrade refused, and each new one, until `mend` (H5's M7); every other call crosses as before. */
-  refuseLink(): void {
-    this.away.link = true;
-  }
-
   mend(): void {
     this.away.cut = false;
-    this.away.link = false;
-  }
-
-  /** The bodies uploaded from the `from`th on, joined: what a search for a literal string reads. */
-  uploaded(from = 0): string {
-    return this.bodies
-      .slice(from)
-      .map((b) => b.body)
-      .join('\n');
   }
 
   close(): Promise<void> {
@@ -406,12 +391,6 @@ export class FleetMachine {
     return this.#sminos!.next((x) => x.id === frame.id, `the endpoint's answer to ${frame.t} ${frame.id}`, ms);
   }
 
-  /** A member no longer held (and, while linked, said gone). */
-  gone(session: string): void {
-    this.members.delete(session);
-    if (this.linked) this.#sminos!.send({ t: 'member', session, gone: true });
-  }
-
   // --- sminos's commands -------------------------------------------------------------------------------------------
 
   /** What `sminos list --org --json` prints. */
@@ -419,17 +398,9 @@ export class FleetMachine {
     writeFileSync(join(this.files, 'listing.json'), JSON.stringify(rows));
   }
 
-  rows(): Array<Record<string, unknown>> {
-    return JSON.parse(readFileSync(join(this.files, 'listing.json'), 'utf8')) as Array<Record<string, unknown>>;
-  }
-
   /** What `sminos channel show <id> --json` prints. */
   show(id: string, shown: unknown): void {
     writeFileSync(join(this.files, 'channels', `${id}.json`), JSON.stringify(shown));
-  }
-
-  door(fields: Record<string, unknown>): void {
-    writeFileSync(join(this.files, 'door.json'), JSON.stringify({ set: 3, ...fields }));
   }
 
   /** Every run of the scripted sminos, in order. */
@@ -443,31 +414,6 @@ export class FleetMachine {
     } catch {
       return [];
     }
-  }
-
-  /** The runs of `sminos list` and of `sminos channel show`. */
-  reads(): { lists: number; shows: string[] } {
-    const runs = this.runs();
-    return { lists: runs.filter((r) => r.argv[0] === 'list').length, shows: runs.filter((r) => r.argv[0] === 'channel' && r.argv[1] === 'show').map((r) => r.argv[2]!) };
-  }
-
-  /**
-   * Every run of the scripted sminos as it started, before it read anything; throws where the log cannot be read, so that
-   * no absence is concluded from a missing record.
-   */
-  starts(): string[][] {
-    return readFileSync(join(this.files, 'starts.jsonl'), 'utf8')
-      .trim()
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => (JSON.parse(line) as { argv: string[] }).argv);
-  }
-
-  /** The door's runs that started (not `--set`), proved on a start log that holds a known command: the listing's first read. */
-  actsStarted(): number {
-    const starts = this.starts();
-    if (!starts.some((argv) => argv.join(' ') === 'list --org --json')) throw new Error(`${this.name}'s start log holds no listing read: it proves nothing`);
-    return starts.filter((argv) => argv[0] === 'channel' && argv[1] === 'act' && !argv.includes('--set')).length;
   }
 
   /** The door's runs (not `--set`), each with the line it was given. */
@@ -493,20 +439,5 @@ export class FleetMachine {
     } catch {
       return [];
     }
-  }
-
-  /** The door's barrier `name` armed: its next new line waits there. */
-  hold(name: 'before' | 'after'): void {
-    rmSync(join(this.files, `at-${name}`), { force: true });
-    writeFileSync(join(this.files, `hold-${name}`), '');
-  }
-
-  /** The key of the line waiting at the barrier `name`, once one is. */
-  at(name: 'before' | 'after'): Promise<string> {
-    return until(() => (existsSync(join(this.files, `at-${name}`)) ? readFileSync(join(this.files, `at-${name}`), 'utf8') : null), `a line at the door's barrier ${name}`);
-  }
-
-  release(name: 'before' | 'after'): void {
-    rmSync(join(this.files, `hold-${name}`), { force: true });
   }
 }

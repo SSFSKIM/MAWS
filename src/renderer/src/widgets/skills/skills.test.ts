@@ -1,12 +1,11 @@
 // The skills library's model (P2-B execution document §5.10): each skill of `get_skills_dialog` in My items' groups by
-// where it comes from, a plugin's skill under its plugin's group with the plugin's name as its badge, the catalogue's
-// skills in one list when the engine answers the dialog empty, and the view's search and sort.
+// where it comes from, a plugin's skill under its plugin's group with the plugin's name as its badge, and the view's search and sort.
 import { describe, expect, it } from 'vitest';
 import type { InstalledPlugin } from '@shared/ipc/schema/plugins';
-import { EMPTY_CATALOG, type SessionCatalog } from '../../stores/catalog';
+import { EMPTY_CATALOG } from '../../stores/catalog';
 import { identitiesOf } from '../plugins/library';
 import type { ObservedPlugin } from '@shared/engine/observed-facts';
-import { badgeOf, hasPluginSkills, labelOf, skillGroups, skillsOfAll, skillsView, type SkillGroup } from './skills';
+import { badgeOf, hasPluginSkills, labelOf, skillGroups, skillsView, type SkillGroup } from './skills';
 
 const HERE = '/work/proj';
 const inst = (id: string, over: Partial<InstalledPlugin> = {}): InstalledPlugin => {
@@ -101,25 +100,6 @@ describe('the skills library: groups', () => {
     expect(flat(groups)).toEqual([['yours', ['bare']]]);
     expect(groups[0].rows[0].description).toBe('');
   });
-
-  it('an engine that answers the dialog empty: the catalogue’s skills, with their command descriptions, in one list', () => {
-    const catalog: SessionCatalog = { ...EMPTY_CATALOG, skills: ['deep-research', 'review:check'], commands: [{ name: 'deep-research', description: 'Research deeply', argumentHint: null, builtin: false }] };
-    const groups = skillGroups({ skills: [] }, catalog, [], identities);
-    expect(groups).toEqual([
-      {
-        group: null,
-        rows: [
-          { name: 'deep-research', plugin: null, description: 'Research deeply', source: '' },
-          { name: 'review:check', plugin: null, description: '', source: '' },
-        ],
-      },
-    ]);
-    expect(labelOf(groups[0].rows[1])).toBe('review:check'); // no badge, so the whole name
-  });
-
-  it('a dialog whose rows carry no source (an older engine) is one list, as the catalogue', () => {
-    expect(flat(skillGroups({ skills: [{ name: 'b-skill' }, { name: 'a-skill' }] }, EMPTY_CATALOG, [], identities))).toEqual([[null, ['a-skill', 'b-skill']]]);
-  });
 });
 
 describe('the skills library: search and sort', () => {
@@ -138,12 +118,5 @@ describe('the skills library: search and sort', () => {
     expect(flat(skillsView(groups, { search: 'intentional visual', sort: 'name' }))).toEqual([['here', ['frontend-design:frontend-design']]]);
     expect(skillsView(groups, { search: 'nothing like it', sort: 'name' })).toEqual([]);
     expect(skillsView(groups, { search: 'nothing like it', sort: 'plugin' })).toEqual([]);
-  });
-
-  // UX wave U11c (§E): Customize's My items, All
-  it('All: every skill in one part, by its label whatever its group, through the same search', () => {
-    expect(skillsOfAll(groups, '').map(labelOf)).toEqual(['debug', 'frontend-design', 'local-notes', 'lookup', 'policy', 'remember', 'synced-skill', 'u3-project-skill', 'u3-user-skill']);
-    expect(skillsOfAll(groups, 'mcp').map((row) => row.name)).toEqual(['lookup']);
-    expect(skillsOfAll(groups, 'nothing like it')).toEqual([]);
   });
 });

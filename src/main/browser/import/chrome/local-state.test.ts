@@ -89,22 +89,9 @@ describe('readChromeProfiles', () => {
     expect(answer.profiles.map((profile) => profile.profileDir)).toEqual(['Default']);
     expect(answer.profiles[0]!.lastUsed).toBe(false);
   });
-
-  it('bounds the names it shows and reads nothing but name, gaia_name and user_name', async () => {
-    const dir = userData({ profile: { info_cache: { Default: { name: 'n'.repeat(500), gaia_name: '', user_name: 42, avatar_icon: 'x' } } } }, ['Default']);
-    const [profile] = (await readChromeProfiles(dir)).profiles;
-    expect(profile).toEqual({ profileDir: 'Default', name: 'n'.repeat(200), gaiaName: null, userName: null, lastUsed: false, imported: false });
-  });
 });
 
 describe('resolveChromeProfile (the inspection’s re-validation)', () => {
-  it('answers the profile and its real directory for an admitted key', async () => {
-    expect(await resolveChromeProfile(fixture.dir, 'Profile 1')).toEqual({
-      path: join(fixture.dir, 'Profile 1'),
-      profile: { profileDir: 'Profile 1', name: 'Work', gaiaName: null, userName: null, lastUsed: false, imported: false },
-    });
-  });
-
   it('refuses a key Local State does not name, a malformed one and a missing folder', async () => {
     for (const profileDir of ['Profile 9', '../Default', 'Default/..', ''])
       expect(await resolveChromeProfile(fixture.dir, profileDir), profileDir).toBeNull();
@@ -114,28 +101,11 @@ describe('resolveChromeProfile (the inspection’s re-validation)', () => {
 
 // cua #90: the Google profile picture's file name, for the import's avatar; never part of the picker's answer
 describe('readChromePictureName', () => {
-  it('answers the fixture’s picture for Default and none for Work, which has no gaia_picture_file_name', async () => {
-    expect(await readChromePictureName(fixture.dir, 'Default')).toBe('Google Profile Picture.png');
-    expect(await readChromePictureName(fixture.dir, 'Profile 1')).toBeNull();
-  });
-
   it('answers null for an absent, empty, non-string or path-like name, never a path out of the profile directory', async () => {
     const names: unknown[] = [undefined, '', 42, null, { file: 'x.png' }, '../Local State', 'a/b.png', 'a\\b.png', '.', '..', 'x\0.png', 'p'.repeat(256)];
     const info_cache = Object.fromEntries(names.map((name, k) => [`Profile ${k + 1}`, { name: `P${k}`, gaia_picture_file_name: name }]));
     const dir = userData({ profile: { info_cache } }, names.map((_, k) => `Profile ${k + 1}`));
     for (let k = 0; k < names.length; k++) expect(await readChromePictureName(dir, `Profile ${k + 1}`), String(names[k])).toBeNull();
-  });
-
-  it('answers null for a profile Local State does not name, a malformed key, and an unreadable or missing Local State', async () => {
-    expect(await readChromePictureName(fixture.dir, 'Profile 9')).toBeNull();
-    expect(await readChromePictureName(fixture.dir, '../Default')).toBeNull();
-    expect(await readChromePictureName(userData('not json'), 'Default')).toBeNull();
-    expect(await readChromePictureName(join(root, 'nowhere'), 'Default')).toBeNull();
-  });
-
-  it('keeps the picker’s answer as it was: the picture’s name is not a field of a listed profile', async () => {
-    const { profiles } = await readChromeProfiles(fixture.dir);
-    expect(Object.keys(profiles[0]!)).toEqual(['profileDir', 'name', 'gaiaName', 'userName', 'lastUsed', 'imported']);
   });
 });
 

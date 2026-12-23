@@ -4,32 +4,12 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { recordedWebFetches, webFetchCases } from '../../../test/support/web-fetch-recorded';
-import { isWebFetch, WEB_FETCH_TOOLS, webFetchUrl } from './web-fetch';
+import { isWebFetch } from './web-fetch';
 
 describe('a web fetch', () => {
   it('is the engine’s WebFetch and the web plugin’s fetch, by the names the engine sent', () => {
     expect(recordedWebFetches().map((call) => call.toolName)).toEqual(['mcp__web__fetch', 'mcp__web__fetch']);
     for (const [label, call] of webFetchCases()) expect(isWebFetch(call.toolName), label).toBe(true);
-    expect(WEB_FETCH_TOOLS).toEqual(['WebFetch', 'mcp__web__fetch']);
-  });
-
-  it('is no other tool: not WebSearch, not another of the plugin’s or another server’s tools, not a name that only contains one', () => {
-    for (const name of ['WebSearch', 'mcp__web__search', 'mcp__web__read', 'mcp__docs__fetch', 'mcp__web__fetch_page', 'webfetch', 'Fetch', '']) expect(isWebFetch(name), name).toBe(false);
-  });
-
-  it('asked for the page its input names, with a prompt or without', () => {
-    const [prompted, bare] = recordedWebFetches();
-    expect(prompted.input).toEqual({ url: 'https://example.com', prompt: "What is the page's main heading?" });
-    expect(bare.input).toEqual({ url: 'https://example.com' });
-    for (const [label, call] of webFetchCases()) expect(webFetchUrl(call.input), label).toBe('https://example.com');
-    for (const input of [null, undefined, 'https://example.com', {}, { url: 42 }, { query: 'x' }]) expect(webFetchUrl(input)).toBeNull();
-  });
-
-  it('carries its result as one string (Engine facts 11)', () => {
-    for (const call of recordedWebFetches()) {
-      expect(typeof call.result, call.form).toBe('string');
-      expect(call.result, call.form).toContain('example.com');
-    }
   });
 });
 

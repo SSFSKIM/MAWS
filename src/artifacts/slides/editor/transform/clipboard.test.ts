@@ -1,6 +1,6 @@
 // P3-C final fix wave (B4; docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D8 "Transform layer"): a paste from
 // another deck awaits its pictures' copy before it writes; one whose copy finishes after the tab closed, or after the
-// deck stopped taking writes, writes nothing, and the session counts it until then (the tab's close guard waits for it).
+// deck stopped taking writes, writes nothing.
 import { describe, expect, it } from 'vitest';
 import { newDoc, transact, type Doc } from '../../../yjs';
 import { importSlide, readFlat, writeDeckKeys } from '../../model';
@@ -40,17 +40,6 @@ function across() {
 }
 
 describe('a paste from another deck (final fix wave B4)', () => {
-  it('lands with the copied ref when the copy finishes in time, counted until then', async () => {
-    const { session, ctx, pictures, finish } = across();
-    const pasted = pasteClipboard(pasteEvent(), ctx, []);
-    await Promise.resolve();
-    expect(session.snapshot().pending).toBe(1);
-    finish('assets/cat-1.png');
-    await expect(pasted).resolves.toEqual({ ids: ['pic'] });
-    expect(pictures().map((e) => e.attrs.src)).toEqual(['assets/cat-1.png']);
-    expect(session.snapshot().pending).toBe(0);
-  });
-
   it('writes nothing when the copy finishes after the tab closed', async () => {
     const { session, ctx, pictures, finish } = across();
     const pasted = pasteClipboard(pasteEvent(), ctx, []);

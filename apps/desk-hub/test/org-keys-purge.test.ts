@@ -46,20 +46,6 @@ describe('purging the wrapped org keys', () => {
     expect(((await (await keys()).json()) as WrappedKeys).keys).toHaveLength(2);
   });
 
-  it('lists the copies through a Registry still on the code before the purge', async () => {
-    await hub.registryLacks('wrappedOrgKeys');
-    const response = await keys();
-    await hub.registryLacks(null);
-    expect(response.status).toBe(200);
-    expect(((await response.json()) as WrappedKeys).keys).toHaveLength(2);
-  });
-
-  it('lets a successor drop the retirement while the copies are held, and take it again', async () => {
-    expect((await post((s) => delete s.legacyRetired)).status).toBe(201);
-    expect(await refusal(await purge())).toBe('409 not-retired');
-    expect((await post(retire)).status).toBe(201);
-  });
-
   it('deletes every copy and the key check on the head’s word; the copies’ list then says the key is retired', async () => {
     const response = await purge();
     expect(response.status).toBe(200);

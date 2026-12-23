@@ -1,12 +1,12 @@
 // P4-A2 G2.4 (docs/doperpowers/plans/2026-10-19-p4-a2-agent-experience.md, G-R6 with G-R3 and G-R4 per board; §4.2's
 // four rules): a publish drawn as it streams in the design's world, under happy-dom, through the workbench's own wiring
 // (the layers' store given to `DesignWorkbench`, the replica standing in for the port, the host's real canvas publish
-// making the write): each board a file names takes the deck's layer on its own canvas, whichever board is active, its
-// marks screen-sized at the world's zoom; the human's elements protected on the active board alone; the withdrawal and
-// the write in one call, under a frame drag's hold at the drop; a new board drawn whole at its frame once canvas.json's
-// entry for it parses whole, the board list showing nothing new; a refusal leaving no trace. happy-dom lays nothing out,
-// so the boxes the layer compares are given by element.
-import { act, cleanup, render, screen, within } from '@testing-library/react';
+// making the write): each board a file names takes the deck's layer on its own canvas, whichever board is active;
+// the human's elements protected on the active board alone; the withdrawal and
+// the write in one call, under a frame drag's hold at the drop; each call's new board at its own place, held whole while
+// it meets the human's text box. The new board's swap for the real one and a refusal leaving no trace are
+// e2e/design-provisional.spec.ts's. happy-dom lays nothing out, so the boxes the layer compares are given by element.
+import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyV2, diffV1, newDoc, stateV2, stateVector, transact } from '../../yjs';
 import { flushLayout } from '../../slides/canvas';
@@ -15,7 +15,7 @@ import { publishFrame, replica } from '../../slides/editor/provisional/testing';
 import { DeckSession } from '../../slides/editor/session';
 import { boardPath, CANVAS_PATH } from '../canvas';
 import { design, type BoardSeed } from '../fixtures/support';
-import { boardFrame, boardOrder, designFiles } from '../model';
+import { designFiles } from '../model';
 import { publishCanvas } from '../publish';
 import { setBoardFrame } from '../writers';
 import { DesignWorkbench } from './DesignWorkbench';
@@ -169,30 +169,6 @@ describe('the design’s provisional layer on its boards', () => {
     expect(w.q('[data-design-layer]')!.compareDocumentPosition(w.q('[data-active-board]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('keeps its label and outlines screen-sized at the world’s zoom, followed without a render', () => {
-    const w = mount(0.5);
-    w.stream({ [boardPath('b2')]: edit(w.file('b2'), ['Title b2', 'Pricing']) });
-    const layer = w.on('b2').layer()!;
-    expect(layer.style.getPropertyValue('--provisional-label-scale')).toBe('2');
-    expect(layer.style.getPropertyValue('--provisional-outline')).toBe('4px');
-    act(() => w.view.setViewport({ zoom: 2, x: 10, y: 10 }));
-    expect(layer.style.getPropertyValue('--provisional-label-scale')).toBe('0.5');
-    expect(layer.style.getPropertyValue('--provisional-outline')).toBe('1px');
-  });
-
-  it('holds the label once a zoom brings it over the human’s text box, judged after the world’s transform and the label’s counter-scale both change', async () => {
-    const w = mount();
-    boxes.live.set('b1/title', [0, 64, 390, 60]); // clear of the label at zoom 1; under it at 0.25 (screen y 16)
-    act(() => w.session.editText('title'));
-    w.stream({ [boardPath('b1')]: edit(w.file('b1'), ['Body of b1', 'Monthly']) });
-    const label = () => w.q('[data-board-id="b1"] [data-provisional-label]')!;
-    expect(label().hasAttribute('data-provisional-held'), 'clear of the text box').toBe(false);
-    await act(async () => w.view.setViewport({ zoom: 0.25, x: 0, y: 0 }));
-    expect(label().hasAttribute('data-provisional-held'), 'over it after zooming out, with no other change').toBe(true);
-    await act(async () => w.view.setViewport({ zoom: 1, x: 40, y: 0 }));
-    expect(label().hasAttribute('data-provisional-held'), 'clear again').toBe(false);
-  });
-
   it('protects the human’s elements on the active board alone, and follows the active board', () => {
     const w = mount();
     boxes.live.set('b1/title', [0, 0, 390, 80]);
@@ -266,48 +242,6 @@ describe('the design’s provisional layer on its boards', () => {
 
 describe('a board new to the design', () => {
   const ghost = (w: ReturnType<typeof mount>) => w.q('[data-design-layer] [data-provisional-new-board="b3"]');
-  const listed = () => within(screen.getByRole('navigation', { name: 'Boards' })).getAllByRole('button', { name: /×/ }).length;
-
-  it('is drawn whole at its frame once canvas.json’s entry for it parses whole, the board list showing nothing new, then swapped for the real board', () => {
-    const w = mount();
-    const rows = listed();
-    const manifest = w.manifest();
-    w.stream({ [boardPath('b3')]: NEW.slice(0, NEW.indexOf('Pricing') + 3) });
-    expect(ghost(w), 'no place before canvas.json names it').toBeNull();
-    const entryEnds = manifest.indexOf('"title":"Pricing"}') + '"title":"Pricing"}'.length;
-    w.stream({ [CANVAS_PATH]: manifest.slice(0, entryEnds - 1) });
-    expect(ghost(w), 'nor while its entry is open').toBeNull();
-
-    w.stream({ [CANVAS_PATH]: manifest.slice(0, entryEnds) });
-    const board = ghost(w)!;
-    expect(board.dataset.provisionalFrame).toBe('2100 40 800 600');
-    expect([board.style.left, board.style.top, board.style.width, board.style.height]).toEqual(['2100px', '40px', '800px', '600px']);
-    expect(board.dataset.provisionalWriting).toBe('call1');
-    expect(board.querySelector('[data-provisional-label]')!.textContent).toBe('Fix the dates is writing…');
-    const slide = board.querySelector<HTMLElement>('[data-provisional-thumb="b3"] section.maws-slide')!;
-    expect([slide.style.width, slide.style.height], 'drawn at its own size').toEqual(['800px', '600px']);
-    expect(slide.querySelector('[data-eid="t3"]')!.textContent).toBe('Pri');
-    expect(board.hasAttribute('inert')).toBe(true);
-    expect(board.getAttribute('aria-hidden')).toBe('true');
-    expect(board.querySelectorAll('button, [tabindex], [role], [aria-label]')).toHaveLength(0);
-    expect(w.q('[data-board-id="b3"]'), 'no board of the world').toBeNull();
-    expect(listed(), 'the board list shows nothing new').toBe(rows);
-
-    w.stream({ [boardPath('b3')]: NEW, [CANVAS_PATH]: manifest });
-    expect(ghost(w)!.querySelector('[data-eid="t3"]')!.textContent).toBe('Pricing');
-    act(() => {
-      w.live.frame(publishFrame('call1', 'committed', {}, 7));
-      w.live.update(w.publish({ [boardPath('b3')]: NEW, [CANVAS_PATH]: manifest }), 7);
-      // withdrawn in this call, swapped for the real board in React's next render: until then the ghost still paints
-      expect(ghost(w)?.querySelector('[data-provisional-thumb="b3"] section.maws-slide [data-eid="t3"]')?.textContent, 'the new board keeps its drawing until React unmounts it').toBe('Pricing');
-    });
-    expect(boardOrder(w.doc)).toEqual(['b1', 'b2', 'b3']);
-    expect(boardFrame(w.doc, 'b3'), 'where the ghost stood').toEqual({ x: 2100, y: 40, w: 800, h: 600 });
-    expect(ghost(w)).toBeNull();
-    expect(w.all('[data-board-id="b3"]'), 'one board, the real one').toHaveLength(1);
-    expect(w.q('[data-board-id="b3"] .design-board-canvas [data-eid="t3"]')!.textContent).toBe('Pricing');
-    expect(w.q('[data-board-id="b3"] [data-provisional-layer]')).toBeNull();
-  });
 
   it('places each call’s new board by its own canvas.json while two publishes stream at once', () => {
     const w = mount();
@@ -358,39 +292,5 @@ describe('a board new to the design', () => {
     w.stream({ [CANVAS_PATH]: w.manifest({ b3: { x: 100, y: 400, w: 200, h: 200 } }) });
     expect(ghost(w)!.dataset.provisionalFrame).toBe('100 400 200 200');
     expect(held(), 'its frame streamed clear of the box').toBe(false);
-  });
-
-  it('is held while its screen-sized label meets the human’s text box after a zoom, though its frame does not', async () => {
-    const w = mount();
-    boxes.live.set('b1/title', [0, 64, 390, 60]);
-    act(() => w.session.editText('title'));
-    w.stream({ [boardPath('b3')]: NEW, [CANVAS_PATH]: w.manifest({ b3: { x: 0, y: 0, w: 390, h: 60 } }) }); // ends above the title
-    const held = () => ghost(w)!.hasAttribute('data-provisional-held');
-    expect(held()).toBe(false);
-    await act(async () => w.view.setViewport({ zoom: 0.25, x: 0, y: 0 })); // the label four times the frame's px
-    expect(held(), 'the label over the text box').toBe(true);
-    await act(async () => w.view.setViewport({ zoom: 1, x: 0, y: 0 }));
-    expect(held()).toBe(false);
-  });
-
-  it('leaves no trace at a refusal, on the boards or in the world', () => {
-    const w = mount();
-    w.stream({ [boardPath('b2')]: edit(w.file('b2'), ['Title b2', 'Pricing']), [boardPath('b3')]: NEW, [CANVAS_PATH]: w.manifest() });
-    expect(w.on('b2').veiled()).toEqual(['title']);
-    expect(ghost(w)).not.toBeNull();
-    act(() => w.live.frame(publishFrame('call1', 'dropped')));
-    expect(w.on('b2').layer()).toBeNull();
-    expect(w.on('b2').veiled()).toEqual([]);
-    expect(ghost(w)).toBeNull();
-    expect(w.all('[data-provisional-ghost], [data-provisional-label], [data-provisional-writing], [data-provisional-new-board]')).toEqual([]);
-    expect(w.on('b2').text('title')).toBe('Title b2');
-  });
-
-  it('keeps its label and ring screen-sized at the world’s zoom', () => {
-    const w = mount(0.25);
-    w.stream({ [boardPath('b3')]: NEW, [CANVAS_PATH]: w.manifest() });
-    const board = ghost(w)!;
-    expect(board.style.getPropertyValue('--provisional-label-scale')).toBe('4');
-    expect(board.style.getPropertyValue('--provisional-outline')).toBe('8px');
   });
 });

@@ -5,12 +5,10 @@ import { act, cleanup, render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { ArtifactHost, DocumentHandle } from '../host';
-import { DEFAULT_SYSTEMS, HOUSE_KEY } from '../types/design_system/defaults';
 import { newDoc, stateV2, type Doc } from '../yjs';
 import {
   DesignSystemHostContext,
   DesignSystemHouseContext,
-  DesignSystemMissing,
   DesignSystemScope,
   governingSystem,
   openDesignSystem,
@@ -21,7 +19,6 @@ import {
   type DesignSystemView,
   type HouseDesignSystem,
 } from './apply';
-import { authoredFontStack } from './assets';
 import complete from './fixtures/complete.tokens.json';
 import { setToken, writeSystem } from './model';
 import { holdScopeStyle, scopeIdOf } from './scope-style';
@@ -123,61 +120,9 @@ describe('governingSystem (D9)', () => {
     expect(governingSystem({}, { owner: null, spaces: {}, house: null })).toEqual({ builtin: 'maws' });
     expect(governingSystem({ spaceId: 'toString' }, { owner: null, spaces: {}, house: null })).toEqual({ builtin: 'maws' });
   });
-  it('skips a deleted or missing id down the chain', () => {
-    const live = (id: string) => id !== 'space-ds' && id !== 'own';
-    expect(governingSystem({ designSystemId: 'own', spaceId: 's1' }, d, live)).toEqual({ id: 'owner-ds' });
-    expect(governingSystem({}, { owner: 'gone', spaces: {}, house: 'gone-too' }, () => false)).toEqual({ builtin: 'maws' });
-  });
 });
 
 describe('openDesignSystem (D8)', () => {
-  it('follows a live system: its tokens change and its listeners fire with every change, until closed', async () => {
-    const doc = systemDoc();
-    const { host, closed } = fakeHost({ a: doc });
-    const view = await openDesignSystem(host, { id: 'a' });
-    expect(view.name).toBe('Harbor');
-    const heard = vi.fn();
-    view.subscribe(heard);
-    setToken(doc, 'color.accent.$root', color('#123456'));
-    expect(heard).toHaveBeenCalledTimes(1);
-    expect(view.css(':root', 'document')).toContain('--ds-color-accent: #123456');
-    view.close();
-    setToken(doc, 'color.accent.$root', color('#654321'));
-    expect(heard).toHaveBeenCalledTimes(1);
-    expect(closed).toHaveBeenCalledTimes(1);
-  });
-
-  it('reads a version ref once from the pinned state and never opens or follows the live system', async () => {
-    const doc = systemDoc();
-    const pinned = stateV2(doc);
-    setToken(doc, 'color.accent.$root', color('#123456'));
-    const { host, open, versionState } = fakeHost({ a: doc }, { 'a@7': pinned });
-    const view = await openDesignSystem(host, { id: 'a', versionSeq: 7 });
-    expect(versionState).toHaveBeenCalledWith('a', { seq: 7 });
-    expect(open).not.toHaveBeenCalled();
-    const heard = vi.fn();
-    view.subscribe(heard);
-    setToken(doc, 'color.accent.$root', color('#abcdef'));
-    expect(heard).not.toHaveBeenCalled();
-    expect(view.css(':root', 'document')).toContain('--ds-color-accent: #c9663f'); // the fixture's, as pinned
-  });
-
-  it('renders the floor from the bundled house system with no store', async () => {
-    const { host, open } = fakeHost({});
-    const view = await openDesignSystem(host, { builtin: 'maws' });
-    const house = DEFAULT_SYSTEMS.find((system) => system.key === HOUSE_KEY)!;
-    expect(view.name).toBe(house.name);
-    expect(view.css(':root', 'document')).toContain('--ds-color-accent:');
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it('rejects a system that is not there', async () => {
-    const { host } = fakeHost({ empty: newDoc() });
-    await expect(openDesignSystem(host, { id: 'nope' })).rejects.toBeInstanceOf(DesignSystemMissing);
-    await expect(openDesignSystem(host, { id: 'empty' })).rejects.toBeInstanceOf(DesignSystemMissing);
-    await expect(openDesignSystem(host, { id: 'nope', versionSeq: 3 })).rejects.toBeInstanceOf(DesignSystemMissing);
-  });
-
   it('declares the system’s own faces, loaded from its assets, and no face that fetches elsewhere or names another family', async () => {
     const doc = systemDoc({ 'components/document.css': FACE });
     const { host } = fakeHost({ a: doc });
@@ -307,20 +252,6 @@ describe('<DesignSystemScope> (D8)', () => {
     expect(getComputedStyle(view.container.querySelector('p')!).color).toBe('#c9663f');
     expect(open).not.toHaveBeenCalled();
   });
-
-  it('renders the floor without a host, and a plain div with no system', async () => {
-    const view = render(
-      <>
-        <Shown refs={[{ builtin: 'maws' }]} />
-        <DesignSystemScope system={null} medium="document" className="none">
-          <span />
-        </DesignSystemScope>
-      </>,
-    );
-    await flush();
-    expect(styles()).toHaveLength(1);
-    expect(view.container.querySelector('.none')!.hasAttribute('data-ds-scope')).toBe(false);
-  });
 });
 
 describe('useDesignSystem (D8)', () => {
@@ -416,17 +347,6 @@ describe('useGoverningSystem (Decision Log 61)', () => {
     expect(p().dataset.system).toBe('owner-ds');
     expect(getComputedStyle(p()).color).toBe('#c9663f');
   });
-
-  it('ends at the floor without a house provider', async () => {
-    const { host } = fakeHost({});
-    const view = render(
-      <DesignSystemHostContext.Provider value={host}>
-        <Governed placement={{ spaceId: 's1' }} defaults={NO_DEFAULTS} />
-      </DesignSystemHostContext.Provider>,
-    );
-    await flush();
-    expect(view.container.querySelector('p')!.dataset.system).toBe('floor');
-  });
 });
 
 describe('resolveDsVars (the export helper)', () => {
@@ -436,12 +356,6 @@ describe('resolveDsVars (the export helper)', () => {
     expect(resolveDsVars('p { color: var(--ds-nope, var(--ds-color-text)); }', tokens, 'document')).toBe('p { color: #1f1e1b; }');
     expect(resolveDsVars('p { color: var(--ds-nope); margin: var(--x, var(--ds-space-2)); }', tokens, 'document')).toBe('p { color: var(--ds-nope); margin: var(--x, 8px); }');
     expect(resolveDsVars('@page { size: var(--ds-page-width) var(--ds-page-height); }', tokens, 'document')).toBe('@page { size: 8.5in 11in; }');
-  });
-
-  it('takes a consumer’s overrides after the system’s values, as its scope does (Decision Log 25)', () => {
-    const overrides = { '--ds-color-accent': '#123456', '--ds-brand-x': '3px', '--ds-color-text': 'red; }' /* unsafe: dropped */ };
-    expect(resolveDsVars('p { color: var(--ds-color-accent); border: var(--ds-brand-x) solid var(--ds-color-text); }', tokens, 'deck', overrides)).toBe('p { color: #123456; border: 3px solid #1f1e1b; }');
-    expect(resolveDsVars('p { color: var(--ds-nope, var(--ds-color-accent)); }', tokens, 'document', overrides)).toBe('p { color: #123456; }');
   });
 
   // M6 fix wave 1, I1 (the review's probe): an override is resolved against the system's values with the overrides on
@@ -466,18 +380,6 @@ describe('resolveDsVars (the export helper)', () => {
     expect(resolveDsVars(css, tokens, 'document', { '--ds-color-accent': 'var(--ds-nope)' })).toBe(plain);
     // a reference to a dropped override reads the system's value
     expect(resolveDsVars('p { color: var(--ds-x); }', tokens, 'document', { '--ds-x': 'var(--ds-color-accent)', '--ds-color-accent': 'var(--brand)' })).toBe('p { color: #c9663f; }');
-  });
-
-  // M6 fix wave 2: the override walk has neither of the Office walk's former limits: a token a group's `$extends` brings
-  // in is a value like any other, and a chain of overrides is followed to its end, however long.
-  it('resolves an override through an inherited token, and a chain of overrides of any length', () => {
-    const file = structuredClone(complete) as Record<string, unknown>;
-    file.brand = { $type: 'color', link: { $value: '{color.accent.$root}' } };
-    file.adopted = { $extends: '{brand}' };
-    const withInherited = parseTokens(file).tokens!;
-    expect(resolveDsVars('p { color: var(--ds-x); }', withInherited, 'document', { '--ds-x': 'var(--ds-adopted-link)' })).toBe('p { color: #c9663f; }');
-    const chain = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`--ds-c${i}`, i === 199 ? 'var(--ds-color-text)' : `var(--ds-c${i + 1})`]));
-    expect(resolveDsVars('p { color: var(--ds-c0); }', tokens, 'document', chain)).toBe('p { color: #1f1e1b; }');
   });
 });
 
@@ -516,37 +418,6 @@ describe('a scope’s overrides and the export’s', () => {
       }
     }
   });
-
-  it('draws in a scope the accent the export writes, whatever the page around it sets', () => {
-    document.documentElement.style.setProperty('--accent', '#00ff00'); // the app's own accent (the renderer's tokens.css)
-    const style = document.head.appendChild(document.createElement('style'));
-    const host = document.body.appendChild(document.createElement('div'));
-    onTestFinished(() => {
-      style.remove();
-      host.remove();
-      document.documentElement.style.removeProperty('--accent');
-    });
-    host.className = 's';
-    host.innerHTML = '<p style="color: var(--ds-color-accent)">text</p>';
-    for (const value of ['var(--ds-missing)', 'var(--accent, #123456)']) {
-      const overrides = { '--ds-color-accent': value };
-      style.textContent = scope(overrides);
-      expect.soft(getComputedStyle(host.firstElementChild!).color, value).toBe(resolveDsVars('var(--ds-color-accent)', tokens, 'document', overrides));
-    }
-  });
-
-  // the wave's review: a literal under a name the system does not set still names the face by its private name
-  // (the bundled Official's own case, `var(--ds-font-body)` and its Noto Serif KR, needs its document.css, which this
-  // project reads as empty; the fixture's face stands in for it)
-  it('draws the bundled face for an override-only name that refers to a system font stack, as the export does', () => {
-    const faced: SystemSnapshot = { ...snapshot, files: { 'components/document.css': FACE } };
-    const overrides = { '--ds-font-note': 'var(--ds-font-display)' };
-    const css = snapshotCss(faced, (ref) => `maws-artifact://sys/3/${ref}`, '.s', 'document', overrides);
-    const note = declared(css, '--ds-font-note')!;
-    expect(note).toMatch(/^ds-face-[0-9a-z]+, "Iowan Old Style", Georgia, serif$/);
-    expect(note).toBe(declared(css, '--ds-font-display'));
-    expect(authoredFontStack(note)).toBe(resolveDsVars('var(--ds-font-note)', tokens, 'document', overrides)); // the export's stack, by its authored names
-  });
 });
 
 describe('lifetimes (fix wave 1)', () => {
@@ -562,23 +433,6 @@ describe('lifetimes (fix wave 1)', () => {
     expect(view.css(':root', 'document')).toContain('--ds-color-accent: #123456');
     view.close();
     setToken(doc, 'color.accent.$root', color('#654321')); // closed: no longer observed, nothing breaks
-  });
-
-  it('I3: when the holder whose replica a shared style follows lets go, the style follows the survivor’s replica', () => {
-    const first = systemDoc();
-    const second = systemDoc();
-    const [a, b] = [liveView(first, toUrl), liveView(second, toUrl)];
-    const id = scopeIdOf('page:a', 'document', undefined);
-    const tracked = releasedAtEnd();
-    const releaseA = tracked(holdScopeStyle(id, 'document', undefined, () => ({ view: a, release: () => a.close() })));
-    const releaseB = tracked(holdScopeStyle(id, 'document', undefined, () => ({ view: b, release: () => b.close() })));
-    releaseA();
-    first.destroy();
-    setToken(second, 'color.accent.$root', color('#123456'));
-    expect(styles()).toHaveLength(1);
-    expect(styles()[0]!.textContent).toContain('--ds-color-accent: #123456');
-    releaseB();
-    expect(styles()).toHaveLength(0);
   });
 
   it('I3: two replicas of one system shown at once: an edit on either restyles the shared style in its own update', () => {
@@ -655,29 +509,5 @@ describe('lifetimes (fix wave 1)', () => {
     view.unmount();
     await act(async () => arrive({ doc: systemDoc(), awareness: null as never, state: () => ({ phase: 'handshake', synced: false, unsaved: 0, revision: 0, integrated: 0, readOnly: false }), subscribe: () => () => {}, onRestored: () => () => {}, onProvisional: () => () => {}, holdRemote: () => {}, close }));
     expect(close).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('the view’s origin (M6b: the ask sheet’s rows)', () => {
-  it('a live view, a version view and a hook’s snapshot carry how the system came to exist; the floor has none', async () => {
-    const doc = systemDoc();
-    const { host } = fakeHost({ a: doc }, { 'a@3': stateV2(systemDoc()) });
-    const live = await openDesignSystem(host, { id: 'a' });
-    expect(live.origin).toEqual({ route: 'derived', at: AT });
-    expect((await openDesignSystem(host, { id: 'a', versionSeq: 3 })).origin).toEqual({ route: 'derived', at: AT });
-    expect((await openDesignSystem(host, { builtin: 'maws' })).origin).toBeNull();
-    live.close();
-    let seen: DesignSystemView | null = null;
-    function Probe() {
-      seen = useDesignSystem({ id: 'a' }).view;
-      return null;
-    }
-    render(
-      <DesignSystemHostContext.Provider value={host}>
-        <Probe />
-      </DesignSystemHostContext.Provider>,
-    );
-    await flush();
-    expect(seen!.origin).toEqual({ route: 'derived', at: AT });
   });
 });

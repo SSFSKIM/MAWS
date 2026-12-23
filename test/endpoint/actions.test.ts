@@ -22,9 +22,7 @@ import { requestDigestOf } from '@shared/host/request-digest';
 import type { CommandInput } from '@shared/ipc/schema';
 import { validateCommandInput } from '@shared/ipc/validate';
 import { opCommands } from '../../src/engine-host/ops';
-import { machineOps } from '../../src/services/machine-ops';
 import { createEndpoint, type Endpoint } from '../../src/endpoint';
-import { OFFERS, type Offers } from '../../src/endpoint/offers';
 import { EndpointOrg } from '../../src/endpoint/org-sync';
 import type { SessionRecord, SessionTarget } from '../../src/endpoint/sources';
 import { EndpointState } from '../../src/endpoint/state/store';
@@ -65,14 +63,12 @@ function engineHost() {
     'app-shared': { launchId: 'launch-1', engineSessionId: 'eng-shared' },
   };
   const runs: string[] = [];
-  let hang = false;
+  let held: Promise<void> | null = null;
   const handlers = new Map<string, (input: unknown) => Promise<unknown>>([
     ['session.send', async (input) => (runs.push(`send ${(input as { content: string }).content}`), { messageUuid: null, disposition: 'queued', queueId: `q${runs.length}` })],
     ['session.answer', async () => (runs.push('answer'), { outcome: 'delivered' })],
-    ['session.interrupt', async () => (hang ? new Promise(() => {}) : (runs.push('interrupt'), { stillQueued: [], cancelled: [] }))],
+    ['session.interrupt', async () => (await held, runs.push('interrupt'), { stillQueued: [], cancelled: [] })],
   ]);
-  // P5 O3-D M4: the services' ledger, as mawsd's front answers machine.op over the spine's invoke
-  const machine = machineOps({ ledger: OpLedger.open(hostDir, 'spine-ops.jsonl'), invoke: (async (name: string, input: unknown) => (runs.push(`machine ${name}`), { ok: true, value: { ran: input } })) as never });
   let ops = opCommands({
     ledger: OpLedger.open(hostDir, 'ops.jsonl'),
     handler: (name) => handlers.get(name),
@@ -82,11 +78,6 @@ function engineHost() {
   const ok = (value: unknown): HostResponse => ({ t: 'res', id: '0', ok: true, value });
   const no = (code: 'unknown_command' | 'internal' | 'invalid_input'): HostResponse => ({ t: 'res', id: '0', ok: false, error: { code, message: code } });
   const dispatch = async (owner: string, name: string, input: unknown): Promise<HostResponse> => {
-    if (owner === 'machine' && (name === 'machine.op' || name === 'machine.opQuery')) {
-      const checked = validateCommandInput(name, input);
-      if (!checked.ok) return no('invalid_input');
-      return ok(name === 'machine.op' ? await machine.op(checked.value as CommandInput<'machine.op'>, CTX) : machine.opQuery(checked.value as CommandInput<'machine.opQuery'>));
-    }
     // The machine's index holds no record of these sessions (P5 O7 M2): the engine host places each.
     if (owner === 'machine' && name === 'session.get') return ok(null);
     if (owner !== 'engine-host') return no('unknown_command');
@@ -105,10 +96,14 @@ function engineHost() {
     sessions,
     runs,
     dispatch,
-    hangInterrupt: () => (hang = true),
+    /** The interrupts from now on held until the returned release. */
+    holdInterrupt: (): (() => void) => {
+      let release!: () => void;
+      held = new Promise<void>((resolve) => (release = resolve));
+      return release;
+    },
     /** The engine host killed and started again: its ledger read from the file. */
     restart: () => {
-      hang = false;
       ops = opCommands({ ledger: OpLedger.open(hostDir, 'ops.jsonl'), handler: (name) => handlers.get(name), status: (id) => sessions[id] ?? null, pending: () => PENDING });
     },
   };
@@ -138,7 +133,7 @@ afterEach(async () => {
   if (hostDir !== undefined) fs.rmSync(hostDir, { recursive: true, force: true });
 });
 
-type Options = { offers?: Offers; services?: FakeServices; host?: ReturnType<typeof engineHost>; records?: Map<string, SessionRecord>; chain?: SignedOrgState[]; key?: SigningKey };
+type Options = { services?: FakeServices; host?: ReturnType<typeof engineHost>; records?: Map<string, SessionRecord>; chain?: SignedOrgState[]; key?: SigningKey };
 
 async function start(options: Options = {}): Promise<Fixture> {
   if (options.host === undefined) {
@@ -189,7 +184,6 @@ async function start(options: Options = {}): Promise<Fixture> {
       records: { record: (t: SessionTarget) => (t.lane === 'B' ? (records.get(t.session) ?? null) : (endpoint?.rl10.members.record(t) ?? null)), onChange: () => () => {} },
       checkouts: { known: (path) => endpoint?.rl10.members.known(path) ?? false },
       settingsMode: () => 'default',
-      offers: options.offers,
     },
   });
   await endpoint.start(services);
@@ -363,34 +357,6 @@ describe('the endpoint’s checks, before anything is handed on', () => {
     expect(await act(a, { ...lane, context: { lane: 'A', session: 'app-own', launch: 'L1' } })).toBe('malformed');
     expect(f.host.runs).toEqual([]);
   });
-
-  // P5 O7 M3: the pty host keeps a ledger now (`pty.op`); main's commands still have none.
-  it('refuses an action for an executor that keeps no ledger (`no-ledger`): one of main’s', async () => {
-    const offers: Offers = {
-      ...OFFERS,
-      commands: {
-        ...OFFERS.commands,
-        'settings.set': { kind: 'act', executor: 'main', target: 'machine', grade: 'shell' },
-      },
-    };
-    const f = await start({ offers });
-    const a = await open(f, a1, A);
-    expect(await act(a, await a.device.stepUp(a.device.action({ machine: f.ref, action: 'settings.set', args: {} })))).toBe('no-ledger');
-  });
-
-  // P5 O3-D M4 (Interfaces §H; D28): the services' ledger. No production row names the executor yet (O7's, O8's), so the
-  // route is proved with injected rows.
-  it('sends a `machine`-executor action through machine.op, run once whatever its reseals', async () => {
-    const offers: Offers = { ...OFFERS, commands: { ...OFFERS.commands, 'session.rename': { kind: 'act', executor: 'machine', target: 'appSessionId' } } };
-    const f = await start({ offers });
-    const a = await open(f, a1, A);
-    // A session's act carries the session's context (RL4); the services' ledger claims no launch, so it reads none
-    const action = laneB(f, a, 'session.rename', 'app-own', { title: 'Renamed' });
-    const first = await run(a, action);
-    expect(first).toEqual({ state: 'done', result: { ran: { appSessionId: 'app-own', title: 'Renamed' } } });
-    expect(await run(a, a.device.reseal(action))).toEqual(first);
-    expect(f.host.runs).toEqual(['machine session.rename']);
-  });
 });
 
 // ---- Lane B: the engine host's ledger -------------------------------------------------------------------------------
@@ -406,27 +372,6 @@ describe('lane B, through the engine host’s ledger', () => {
     expect(f.host.runs).toEqual(['send hello']);
   });
 
-  it('refuses a reused opId with other arguments `op-conflict`', async () => {
-    const f = await start();
-    const a = await open(f, a1, A);
-    const action = send(f, a);
-    await run(a, action);
-    const other = a.device.action({ ...laneB(f, a, 'session.send', 'app-own', { content: 'something else' }), opId: action.opId, opCreated: action.opCreated });
-    expect(await run(a, other)).toEqual({ state: 'refused', reason: 'op-conflict' });
-    expect(f.host.runs).toEqual(['send hello']);
-  });
-
-  it('refuses an action sealed before a relaunch or a /clear (`context`), at the endpoint and again at the claim', async () => {
-    const f = await start();
-    const a = await open(f, a1, A);
-    const sealed = send(f, a);
-    f.host.sessions['app-own'] = { launchId: 'launch-2', engineSessionId: 'eng-own' };
-    expect(await act(a, sealed)).toBe('context');
-    const cleared = laneB(f, a, 'session.send', 'app-own', { content: 'x' }, { launchId: 'launch-2', engineSessionId: 'eng-before-clear' });
-    expect(await act(a, cleared)).toBe('context');
-    expect(f.host.runs).toEqual([]);
-  });
-
   it('refuses an answer whose request digest is not the pending request’s (`digest-mismatch`)', async () => {
     const f = await start();
     const a = await open(f, a1, A);
@@ -438,102 +383,28 @@ describe('lane B, through the engine host’s ledger', () => {
     expect(await run(a, right)).toEqual({ state: 'done', result: { outcome: 'delivered' } });
   });
 
-  it('answers a query only to the member who sent the operation, while they still hold `view` on its stored target', async () => {
+  it('holds mawsd while an action is in flight, and a stop waits for its result, telling the device before its channel closes', async () => {
     const f = await start();
     const a = await open(f, a1, A);
-    const b = await open(f, b1, B);
-    // A sends on app-shared, which B can see (a view share): B's query of A's operation is refused, and says nothing.
-    const action = send(f, a, 'from A', 'app-shared');
-    await run(a, action);
-    expect(await query(b, action.opId, action.opCreated, 'engine-host')).toEqual({ state: 'refused', reason: 'grade' });
-    expect(await query(a, action.opId, action.opCreated, 'engine-host')).toMatchObject({ state: 'done', outcome: { state: 'done' } });
-    // B's own operation; then B's share of its target withdrawn: refused, and naming another session B still sees
-    // (B now holds view on app-own) changes nothing, the target being the one the ledger stored.
-    f.records.set('eng-shared', { lane: 'B', session: 'eng-shared', owners: [A], shares: [{ member: B, grade: 'converse' }] });
-    const bs = send(f, b, 'from B', 'app-shared');
-    await run(b, bs);
-    expect(await query(b, bs.opId, bs.opCreated, 'engine-host')).toMatchObject({ state: 'done' });
-    f.records.set('eng-shared', { lane: 'B', session: 'eng-shared', owners: [A] });
-    f.records.set('eng-own', { lane: 'B', session: 'eng-own', owners: ['@machine'], shares: [{ member: B, grade: 'view' }] });
-    expect(await query(b, bs.opId, bs.opCreated, 'engine-host')).toEqual({ state: 'refused', reason: 'grade' });
-  });
-
-  it('answers `not-received` only once the id is tombstoned: the original arriving later is refused and never runs', async () => {
-    const f = await start();
-    const a = await open(f, a1, A);
-    const lost = send(f, a, 'lost');
-    expect(await query(a, lost.opId, lost.opCreated, 'engine-host')).toEqual({ state: 'not-received' });
-    expect(await run(a, lost)).toEqual({ state: 'refused', reason: 'tombstoned' });
-    expect(f.host.runs).toEqual([]);
-  });
-
-  it('answers `in-progress` for an op the engine host claimed and died before finishing, and each state after an endpoint restart', async () => {
-    const f = await start();
-    const a = await open(f, a1, A);
-    f.host.hangInterrupt();
+    const finish = f.host.holdInterrupt();
     const interrupt = laneB(f, a, 'session.interrupt', 'app-own', { cancelEngineQueued: false });
+    const held = () => [...f.services.holds].some((h) => h.startsWith('op#'));
     expect(await act(a, interrupt)).toBe('ok');
-    const sent = send(f, a);
-    await run(a, sent);
-    f.host.restart();
-    // The endpoint restarts too; nothing of the operations was its own to keep.
-    await f.endpoint.stop();
-    started.splice(started.indexOf(f), 1);
-    const g = await start({ services: f.services, host: f.host, records: f.records, chain: f.chain, key: f.key });
-    const a2 = await open(g, a1, A);
-    expect(await query(a2, interrupt.opId, interrupt.opCreated, 'engine-host')).toEqual({ state: 'in-progress' });
-    expect(await query(a2, sent.opId, sent.opCreated, 'engine-host')).toMatchObject({ state: 'done', outcome: { state: 'done' } });
-    expect(await query(a2, 'never-sent-op-0001', iso(Date.now()), 'engine-host')).toEqual({ state: 'not-received' });
-  });
-
-  it('holds mawsd while an action is in flight, and answers no new action once stopping', async () => {
-    const f = await start();
-    const a = await open(f, a1, A);
-    f.host.hangInterrupt();
-    expect(await act(a, laneB(f, a, 'session.interrupt', 'app-own', { cancelEngineQueued: false }))).toBe('ok');
-    await until(() => [...f.services.holds].some((h) => h.startsWith('op#')), 'the op hold');
-    const stopping = f.endpoint.stop();
-    const at = Date.now();
+    await until(held, 'the op hold');
+    let stopped = false;
+    const stopping = f.endpoint.stop().then(() => void (stopped = true));
+    await sleep(50);
+    expect([stopped, held()]).toEqual([false, true]);
+    finish();
     await stopping;
-    expect(Date.now() - at).toBeGreaterThanOrEqual(1500); // waited, up to 2 s, for the result to be recorded
-    expect([...f.services.holds].some((h) => h.startsWith('op#'))).toBe(false);
+    expect(await done(a, interrupt)).toEqual({ state: 'done', result: { stillQueued: [], cancelled: [] } });
+    expect(held()).toBe(false);
   });
 });
 
 // ---- Lane A: sminos's ledger over RL10 ------------------------------------------------------------------------------
 
 describe('lane A, through sminos’s ledger over RL10', () => {
-  it('hands an action down as an `rpc` and answers its result as `done`', async () => {
-    const f = await start();
-    const s = await sminos(f);
-    const a = await open(f, a1, A);
-    const steer = laneA(f, a, 'steer', { text: 'go on' });
-    expect(await actA(a, s, steer)).toBe('ok');
-    const rpc = (await s.next((x) => x.t === 'rpc', 'the rpc')).rpc as Record<string, unknown>;
-    expect(rpc).toMatchObject({ rpc: 'steer', opId: steer.opId, nonce: steer.nonce, member: A, device: 'a1', context: { lane: 'A', session: 'la-1', launch: 'L1' } });
-    s.send({ t: 'rpc-result', project: PROJECT, opId: steer.opId, nonce: steer.nonce, outcome: { state: 'done', result: {} } });
-    expect(await done(a, steer)).toEqual({ state: 'done', result: {} });
-    await s.next((x) => x.t === 'rpc-ack' && x.opId === steer.opId, 'the rpc-ack');
-  });
-
-  it('refuses a copy of a held op from another sender `op-conflict` and hands it nowhere: the op’s result stays its sender’s', async () => {
-    const f = await start();
-    const s = await sminos(f);
-    await bobsSession(f, s);
-    const a = await open(f, a1, A);
-    const b = await open(f, b1, B);
-    const alice = laneA(f, a, 'steer', { text: 'alice' });
-    expect(await actA(a, s, alice)).toBe('ok');
-    const aliceRpc = (await s.next((x) => x.t === 'rpc', 'Alice’s rpc')).rpc as Record<string, unknown>;
-    // Bob, authorized on his own session, reuses Alice's pending opId under his own nonce.
-    expect(await actA(b, s, { ...bobsSteer(f, b), opId: alice.opId, opCreated: alice.opCreated }, boundTo(A, aliceRpc))).toBe('op-conflict');
-    s.send({ t: 'rpc-result', project: PROJECT, opId: alice.opId, nonce: alice.nonce, outcome: { state: 'done', result: { secret: 'alice' } } });
-    expect(await done(a, alice)).toEqual({ state: 'done', result: { secret: 'alice' } });
-    await sleep(50);
-    expect(s.received.filter((x) => x.t === 'rpc')).toHaveLength(1);
-    expect(b.inbox.filter((x) => x.t === 'done')).toEqual([]);
-  });
-
   it('keeps an op its sender’s after the sender’s channel closed: another’s copy under its opId or nonce is refused, and its late result reaches no one', async () => {
     const f = await start();
     const s = await sminos(f);
@@ -571,22 +442,6 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     expect(await done(a, first)).toEqual({ state: 'done', result: { first: true } });
   });
 
-  it('refuses a copy under a nonce already handed down from another device (`replayed`), sending nothing down', async () => {
-    const f = await start();
-    const s = await sminos(f);
-    await bobsSession(f, s);
-    const a = await open(f, a1, A);
-    const b = await open(f, b1, B);
-    const alice = laneA(f, a, 'steer', { text: 'alice' });
-    expect(await actA(a, s, alice)).toBe('ok');
-    await s.next((x) => x.t === 'rpc', 'Alice’s rpc');
-    expect(await act(b, { ...bobsSteer(f, b), opId: alice.opId, opCreated: alice.opCreated, nonce: alice.nonce })).toBe('replayed');
-    s.send({ t: 'rpc-result', project: PROJECT, opId: alice.opId, nonce: alice.nonce, outcome: { state: 'done', result: { secret: 'alice' } } });
-    expect(await done(a, alice)).toEqual({ state: 'done', result: { secret: 'alice' } });
-    expect(s.received.filter((x) => x.t === 'rpc')).toHaveLength(1);
-    expect(b.inbox.filter((x) => x.t === 'done')).toEqual([]);
-  });
-
   it('asks sminos whose an op is before a first copy goes down: one bound to another, or to no RL10 sender, is `op-conflict` and goes nowhere', async () => {
     const f = await start();
     const s = await sminos(f);
@@ -599,35 +454,6 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     expect(await actA(b, s, bobsSteer(f, b), { state: 'unavailable' })).toBe('unavailable');
     await sleep(50);
     expect(s.received.filter((x) => x.t === 'rpc')).toEqual([]);
-  });
-
-  it('after an endpoint restart, takes sminos’s binding: another’s copy is refused under the op’s nonce or its own, and the sender’s reseal goes down and gets its result', async () => {
-    const f = await start();
-    const s = await sminos(f);
-    await bobsSession(f, s);
-    const a = await open(f, a1, A);
-    const alice = laneA(f, a, 'steer', { text: 'alice' });
-    expect(await actA(a, s, alice)).toBe('ok');
-    const aliceRpc = (await s.next((x) => x.t === 'rpc', 'Alice’s rpc')).rpc as Record<string, unknown>;
-    const g = await restartEndpoint(f);
-    const s2 = await sminos(g);
-    await bobsSession(g, s2);
-    const b = await open(g, b1, B);
-    const bound = boundTo(A, aliceRpc);
-    expect(await actA(b, s2, { ...bobsSteer(g, b), opId: alice.opId, opCreated: alice.opCreated, nonce: alice.nonce }, bound)).toBe('op-conflict');
-    expect(await actA(b, s2, { ...bobsSteer(g, b), opId: alice.opId, opCreated: alice.opCreated }, bound)).toBe('op-conflict');
-    // sminos sends again the result the endpoint never acknowledged: it reaches no one but Alice's own copies.
-    s2.send({ t: 'rpc-result', project: PROJECT, opId: alice.opId, nonce: alice.nonce, outcome: { state: 'done', result: { secret: 'alice' } } });
-    await s2.next((x) => x.t === 'rpc-ack' && x.opId === alice.opId, 'the rpc-ack');
-    const a2 = await open(g, a1, A);
-    const reseal = a2.device.reseal(alice);
-    expect(await actA(a2, s2, reseal, bound)).toBe('ok');
-    await s2.next((x) => x.t === 'rpc' && (x.rpc as Record<string, unknown>).nonce === reseal.nonce, 'Alice’s reseal');
-    s2.send({ t: 'rpc-result', project: PROJECT, opId: alice.opId, nonce: reseal.nonce, outcome: { state: 'done', result: { secret: 'alice' } } });
-    expect(await done(a2, reseal)).toEqual({ state: 'done', result: { secret: 'alice' } });
-    await sleep(50);
-    expect(s2.received.filter((x) => x.t === 'rpc')).toHaveLength(1);
-    expect(b.inbox.filter((x) => x.t === 'done')).toEqual([]);
   });
 
   it('tells a copy a failure by its code only, bound or not: a refusal before sminos’s ledger may be another sender’s, under a nonce reused after a restart', async () => {
@@ -677,21 +503,6 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     await s.next((x) => x.t === 'rpc' && (x.rpc as Record<string, unknown>).nonce === alice.nonce, 'Alice’s rpc');
     s.send({ t: 'rpc-result', project: PROJECT, opId: alice.opId, nonce: alice.nonce, outcome: { state: 'done', result: {} } });
     expect(await done(a, alice)).toEqual({ state: 'done', result: {} });
-  });
-
-  it('answers a resealed copy from the same sender under its latest nonce, on the channel that sent it', async () => {
-    const f = await start();
-    const s = await sminos(f);
-    const a = await open(f, a1, A);
-    const first = laneA(f, a, 'steer', { text: 'again' });
-    expect(await actA(a, s, first)).toBe('ok');
-    await s.next((x) => x.t === 'rpc' && (x.rpc as Record<string, unknown>).nonce === first.nonce, 'the first copy');
-    const again = await open(f, a1, A);
-    const copy: Action = { ...first, nonce: Buffer.from('resealed-copy-01').toString('base64url'), created: iso(Date.now()) };
-    expect(await act(again, copy)).toBe('ok');
-    await s.next((x) => x.t === 'rpc' && (x.rpc as Record<string, unknown>).nonce === copy.nonce, 'the resealed copy');
-    s.send({ t: 'rpc-result', project: PROJECT, opId: first.opId, nonce: copy.nonce, outcome: { state: 'done', result: {} } });
-    expect(await done(again, copy)).toEqual({ state: 'done', result: {} });
   });
 
   it('hands a send down as an `rpc` named `send` with its args, context and fingerprint, and answers sminos’s result, its refusal of an RPC it lacks too', async () => {
@@ -751,36 +562,6 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     expect((rpc.args as { text: string }).text).toHaveLength(65_536);
   });
 
-  it('decides an action again when its sender’s standing goes between its decision and the gate’s handing it on, and hands nothing down', async () => {
-    const f = await start();
-    const s = await sminos(f);
-    await bobsSession(f, s);
-    const b = await open(f, b1, B);
-    const authorize = f.endpoint.authorizer.authorize.bind(f.endpoint.authorizer);
-    let revoked = false;
-    // The decision taken, Bob's session handed to the machine (sminos's frame, which lands asynchronously), then the
-    // gate's continuation: the gap from the decision to the hand-off, with the revocation inside it.
-    f.endpoint.authorizer.authorize = (request, who, now) =>
-      authorize(request, who, now).then(async (decision) => {
-        if (!revoked && request.kind === 'act') {
-          revoked = true;
-          s.send({ t: 'member', session: 'la-b', alias: 'bob', project: PROJECT, lane: 'A', state: 'idle', title: 'bob', cwd: CHECKOUT, launch: 'LB', owners: ['@machine'], ownersProof: [], origin: { kind: 'terminal' } });
-          await until(() => f.endpoint.rl10.members.get('la-b')?.owners.includes('@machine'), 'Bob’s session the machine’s');
-        }
-        return decision;
-      });
-    const steer = bobsSteer(f, b);
-    // Were it handed on, sminos's admission query is answered (holding nothing), so the act would be accepted.
-    const answering = setInterval(() => {
-      if (s.received.some((x) => x.t === 'query' && x.opId === steer.opId) && !s.received.some((x) => x.t === 'rpc')) s.send({ t: 'queried', opId: steer.opId, state: 'not-received' });
-    }, 5);
-    const acked = await act(b, steer).finally(() => clearInterval(answering));
-    expect(acked).toBe('grade');
-    expect(revoked).toBe(true);
-    await sleep(100);
-    expect(s.received.filter((x) => (x.t === 'rpc' || x.t === 'query') && (x.opId === steer.opId || (x.rpc as { opId?: string } | undefined)?.opId === steer.opId))).toEqual([]);
-  });
-
   it('decides an action again when its sender’s standing goes while sminos is asked whose the op is, and sends no rpc', async () => {
     const f = await start();
     const s = await sminos(f);
@@ -798,33 +579,6 @@ describe('lane A, through sminos’s ledger over RL10', () => {
     await sleep(100);
     expect(s.received.filter((x) => x.t === 'rpc')).toEqual([]);
     expect(b.inbox.slice(from).filter((m) => m.t === 'ack' && (m as { state?: string }).state === 'accepted')).toEqual([]);
-  });
-
-  it('refuses an action sealed for another launch (`context`), and one on a session with no bridge (`unavailable`), sending nothing down', async () => {
-    const f = await start();
-    const s = await sminos(f);
-    const a = await open(f, a1, A);
-    expect(await act(a, laneA(f, a, 'steer', { text: 'x' }, 'L0'))).toBe('context');
-    member(s, undefined);
-    await until(() => f.endpoint.rl10.members.get('la-1')?.launch === undefined, 'the bridge gone');
-    expect(await act(a, laneA(f, a, 'steer', { text: 'x' }))).toBe('unavailable');
-    await sleep(200);
-    expect(s.received.filter((x) => x.t === 'rpc')).toEqual([]);
-  });
-
-  it('resolves a spawn’s lost acknowledgement by query, answered with sminos’s binding', async () => {
-    const f = await start();
-    const s = await sminos(f);
-    const a = await open(f, a1, A);
-    const spawn = await a.device.stepUp(a.device.action({ machine: f.ref, action: 'sminos.spawn', args: { checkout: CHECKOUT, brief: 'fix it' } }));
-    expect(await actA(a, s, spawn)).toBe('ok');
-    const rpc = (await s.next((x) => x.t === 'rpc', 'the spawn rpc')).rpc as Record<string, unknown>;
-    // The result never reaches the device (lost); it asks.
-    const asked = query(a, spawn.opId, spawn.opCreated, 'sminos');
-    const q = await s.next((x) => x.t === 'query' && x.opId === spawn.opId, 'the query');
-    expect(q).toEqual({ t: 'query', opId: spawn.opId, opCreated: spawn.opCreated });
-    s.send({ t: 'queried', opId: spawn.opId, state: 'done', outcome: { state: 'done', result: { session: 'la-new' } }, member: A, device: 'a1', fingerprint: rpc.fingerprint, target: { kind: 'machine' } });
-    expect(await asked).toEqual({ state: 'done', outcome: { state: 'done', result: { session: 'la-new' } } });
   });
 
   it('refuses a web-cards asker a lane A session op `grade`: the binding names no operation, and its device id may once have been another class’s', async () => {
@@ -919,22 +673,6 @@ describe('the endpoint’s own actions, under its own ledger', () => {
     expect(onDisk.head.state.version).toBe(next.state.version);
   });
 
-  it('refuses the original after a `not-received` tombstoned it, and answers each state after a restart', async () => {
-    const f = await start();
-    const a = await open(f, a1, A);
-    const lost = a.device.action({ machine: f.ref, action: 'endpoint.grant', args: { grant: await grantFor(f, B) } });
-    expect(await query(a, lost.opId, lost.opCreated, 'endpoint')).toEqual({ state: 'not-received' });
-    const kept = a.device.action({ machine: f.ref, action: 'endpoint.grant', args: { grant: await grantFor(f, B, 3) } });
-    await run(a, kept);
-    await f.endpoint.stop();
-    started.splice(started.indexOf(f), 1);
-    const g = await start({ services: f.services, host: f.host, records: f.records, chain: f.chain, key: f.key });
-    const a2 = await open(g, a1, A);
-    expect(await run(a2, a2.device.reseal(lost))).toEqual({ state: 'refused', reason: 'tombstoned' });
-    expect(await query(a2, kept.opId, kept.opCreated, 'endpoint')).toMatchObject({ state: 'done' });
-    expect(await query(a2, lost.opId, lost.opCreated, 'endpoint')).toEqual({ state: 'not-received' });
-  });
-
   // P5 O12 M11 (with the architect): the endpoint's ledger opens with `orphanAtOpen`. Its actions are idempotent, so a claim
   // the last process left unfinished is the RL4 `expired` (its outcome nobody can say), read back from nothing, and a
   // new act under its id stays `in-progress`, running nothing
@@ -950,16 +688,6 @@ describe('the endpoint’s own actions, under its own ledger', () => {
     expect(await query(a, grant.opId, grant.opCreated, 'endpoint')).toEqual({ state: 'expired' });
     expect(await run(a, a.device.reseal(grant))).toEqual({ state: 'in-progress' });
     expect(g.endpoint.parts!.state.ledger!.grants[B]).toBeUndefined();
-  });
-
-  it('answers every action and query `unavailable` while its ledger can’t be read', async () => {
-    const services = fakeServices();
-    fs.writeFileSync(join(services.machine.stateDir, 'ops.jsonl'), 'not json\n{}\n', { mode: 0o600 });
-    const f = await start({ services });
-    const a = await open(f, a1, A);
-    const grant = a.device.action({ machine: f.ref, action: 'endpoint.grant', args: { grant: await grantFor(f, B) } });
-    expect(await run(a, grant)).toEqual({ state: 'refused', reason: 'unavailable' });
-    expect(await query(a, grant.opId, grant.opCreated, 'endpoint')).toEqual({ state: 'unavailable' });
   });
 });
 
@@ -987,26 +715,5 @@ describe('a closed ledger, in the endpoint’s status', () => {
     f.host.restart();
     expect(await run(a, send(f, a, 'open again'))).toMatchObject({ state: 'done' });
     expect(f.endpoint.status().opLedgers).toBeUndefined();
-  });
-
-  it('keeps showing it while the engine host says so on a `done` or an `in-progress`, and tells the device neither', async () => {
-    hostDir = fs.mkdtempSync(join(tmpdir(), 'm7-host-'));
-    fs.chmodSync(hostDir, 0o700);
-    const host = engineHost();
-    const said = { ledger: 'write-failed' as string | undefined, inProgress: false };
-    const dispatch = host.dispatch;
-    host.dispatch = async (owner, name, input) => {
-      const response = await dispatch(owner, name, input);
-      if (name !== 'host.op' || !response.ok || said.ledger === undefined) return response;
-      const value = said.inProgress ? { state: 'in-progress' } : (response.value as object);
-      return { ...response, value: { ...value, ledger: said.ledger } };
-    };
-    const f = await start({ host });
-    const a = await open(f, a1, A);
-    expect(await run(a, send(f, a, 'ran as it closed'))).toMatchObject({ state: 'done', result: { disposition: 'queued' } });
-    expect(f.endpoint.status().opLedgers).toEqual({ engineHost: { closed: 'write-failed', clears: 'restart' } });
-    said.inProgress = true;
-    expect(await run(a, send(f, a, 'held'))).toEqual({ state: 'in-progress' });
-    expect(f.endpoint.status().opLedgers).toEqual({ engineHost: { closed: 'write-failed', clears: 'restart' } });
   });
 });

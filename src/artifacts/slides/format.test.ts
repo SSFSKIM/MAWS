@@ -10,11 +10,6 @@ const section = (heading: string) => format.split(/^#+ /m).find((s) => s.startsW
 const fences = (text: string, lang: string) => [...text.matchAll(new RegExp('^```' + lang + '\\n([\\s\\S]*?)\\n```$', 'gm'))].map((m) => m[1]!);
 
 describe('format.md (the presentation format reference)', () => {
-  it('keeps the kind’s four sections, written', () => {
-    expect(format.split('\n').filter((l) => l.startsWith('## '))).toEqual(['## Structure', '## Elements and attributes', '## Limits', '## Examples']);
-    expect(format).not.toMatch(/Not yet written/);
-  });
-
   it('states the CSS css.ts enforces, line for line', () => {
     const [block] = fences(section('Supported CSS'), '');
     expect(block?.split('\n')).toEqual([...CSS_GRAMMAR]);

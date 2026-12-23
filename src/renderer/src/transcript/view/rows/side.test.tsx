@@ -1,7 +1,6 @@
-// E3 (M3): the anchored prompt's chip and the side-thread row on screen (E3 execution document, Design §6): the chip
-// names what the comment is about and opens a file anchor at its line; the bubble shows the comment alone with its
-// screenshot; the row reads opened, finished with the turn count, or failed, and its Open shows the thread in the
-// parent's Side pane.
+// E3 (M3): the anchored prompt's chip on screen (E3 execution document, Design §6): the chip names what the comment is
+// about and opens a file anchor at its line; the bubble shows the comment alone with its screenshot. The side-thread row
+// is ../../model/side-thread.test.ts's and e2e/side.spec.ts's.
 import { cleanup, fireEvent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { anchoredMessage } from '@shared/anchor/message';
@@ -9,7 +8,6 @@ import type { Anchor } from '@shared/anchor/anchor';
 import type { AppSessionId } from '@shared/graph/ids';
 import { rowsOf } from '../../model/derive';
 import { applyEvents, createState } from '../../model/reduce';
-import type { Row } from '../../model/rows';
 import { builder, uuid } from '../../model/test-events';
 import { serializeRows } from '../../model/serialize';
 import { renderRow, rowOf } from './test-support';
@@ -54,18 +52,6 @@ describe('the anchored prompt', () => {
     expect(serializeRows([row])).toBe(`**You**\n\n${words}`);
   });
 
-  it('an anchor with no path is a label, not a button', () => {
-    const b = builder();
-    b.emit('turn.started', { userMessageUuid: uuid('u1'), origin: 'human' });
-    // E4d: a page element's anchor opens its page now (below); an artifact's has no opener yet (E2's later wave)
-    const anchor: Anchor = { kind: 'artifact-element', locator: 'button#save', label: 'Save button', pageUrl: 'https://example.com' };
-    b.emit('user.message', { messageUuid: uuid('u1'), content: anchoredMessage({ anchor, text: 'Make it blue', destination: 'thread', screenshot: false }), isReplay: false, isSynthetic: false, origin: 'human', bash: null });
-    const { container } = renderRow(rowOf(rowsOf(applyEvents(createState(null, null), b.events)), 'user'));
-    const chip = container.querySelector('[data-chip="anchor"]')!;
-    expect(chip.tagName).toBe('SPAN');
-    expect(chip.textContent).toBe('Save button');
-  });
-
   // E4d start: a page element's chip opens the page in the in-app browser (E4d execution document, Design §10)
   const browserAnchorRow = (anchor: Anchor) => {
     const b = builder();
@@ -90,39 +76,5 @@ describe('the anchored prompt', () => {
     expect(actions.openFile).not.toHaveBeenCalled();
     expect(container.querySelectorAll('img.transcript-attachment-image')).toHaveLength(1);
   });
-
-  it('a page element’s chip without a page URL, or outside a session’s transcript, stays a label', () => {
-    const noPage: Anchor = { ...PAGE };
-    delete noPage.pageUrl;
-    expect(renderRow(browserAnchorRow(noPage), { storeKey: PARENT }).container.querySelector('[data-chip="anchor"]')!.tagName).toBe('SPAN');
-    cleanup();
-    expect(renderRow(browserAnchorRow(PAGE)).container.querySelector('[data-chip="anchor"]')!.tagName).toBe('SPAN');
-  });
   // E4d end
-});
-
-describe('the side-thread row', () => {
-  const row = (over: Partial<Extract<Row, { kind: 'side_thread' }>> = {}): Extract<Row, { kind: 'side_thread' }> => ({
-    id: 'side:child' as never, turnId: null, at: '2026-10-06T10:00:00.000Z', kind: 'side_thread', childAppSessionId: 'child' as AppSessionId, label: 'x.ts:42', anchorKind: 'file-line', openedBy: 'comment', state: 'opened', text: null, turns: 0, ...over,
-  });
-
-  it('reads opened, then finished with its text and turn count, or ended with an error', () => {
-    const { container, rerenderRow } = renderRow(row(), { storeKey: PARENT });
-    const text = () => container.querySelector('.transcript-side-thread-text')!.textContent;
-    expect(text()).toBe('Side thread on x.ts:42 opened');
-    rerenderRow(row({ state: 'finished', text: 'Fixed the check.', turns: 1 }));
-    expect(text()).toBe('Side thread on x.ts:42 finished: Fixed the check.');
-    rerenderRow(row({ state: 'finished', text: 'Fixed the check.', turns: 3 }));
-    expect(text()).toBe('Side thread on x.ts:42 finished (3 turns): Fixed the check.');
-    rerenderRow(row({ state: 'failed', text: 'API error', turns: 1 }));
-    expect(text()).toBe('Side thread on x.ts:42 ended with an error: API error');
-    rerenderRow(row({ label: null, anchorKind: null, openedBy: 'btw' }));
-    expect(text()).toBe('Side thread on Side question opened');
-  });
-
-  it('Open shows the thread in its parent’s Side pane', () => {
-    const { actions } = renderRow(row(), { storeKey: PARENT });
-    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
-    expect(actions.openSideThread).toHaveBeenCalledWith(PARENT, 'child');
-  });
 });

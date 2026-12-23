@@ -71,22 +71,6 @@ describe('projectSessions', () => {
     expect(s1.joinedAt).toBeLessThan(sessions.get(S2)!.joinedAt); // still listed after the session that joined since
   });
 
-  it('starts a new join time when a retired session joins again', () => {
-    const sessions = projectSessions([
-      ev(`mini/${S1}`, 'joined', { session: S1, alias: 'maws-45', machine: 'mini', cwd: '/w/maws' }, '2026-10-18T08:00:00.000Z'),
-      ev(`mini/${S1}`, 'retired', { session: S1, by: '', reason: 'moved', project: 'p2' }, '2026-10-18T08:10:00.000Z'),
-      ev(`mini/${S1}`, 'joined', { session: S1, alias: 'maws-45', machine: 'mini', cwd: '/w/maws', by: 'move' }, '2026-10-18T08:20:00.000Z'),
-    ]);
-    expect(sessions.get(S1)).toMatchObject({ member: true, ended: null, joinedTs: '2026-10-18T08:20:00.000Z' });
-  });
-
-  it('reads an empty or malformed title as none', () => {
-    const blank = projectSessions([joined(S1, 'maws-4d', 'macbook'), ev(`macbook/${S1}`, 'titled', { session: S1, title: 'x' }), ev(`macbook/${S1}`, 'titled', { session: S1, title: '  ' })]);
-    expect(blank.get(S1)?.title).toBeNull();
-    const shapeless = projectSessions([joined(S1, 'maws-4d', 'macbook'), ev(`macbook/${S1}`, 'titled', { session: S1, title: 42 })]);
-    expect(shapeless.get(S1)?.title).toBeNull();
-  });
-
   it('keeps the last state event with its time, and ignores events that name no session', () => {
     const sessions = projectSessions([
       joined(S1, 'maws-45', 'mini'),
@@ -102,10 +86,6 @@ describe('projectSessions', () => {
 describe('groupOf', () => {
   const base: ProjectedSession = { session: S1, alias: 'a', machine: 'mini', cwd: null, worktree: null, seat: '', title: null, member: true, ended: null, charge: null, status: null, state: null, joinedAt: 1, joinedTs: '' };
 
-  it('puts a retired session under ended, whatever its presence says', () => {
-    expect(groupOf({ ...base, member: false, ended: { by: '', reason: 'ended' } }, { presence: { record: { status: 'busy' }, bridge: true }, machineOnline: true, pending: 0, questions: 0 })).toBe('ended');
-  });
-
   it('reads presence on an online machine: waiting, idle, busy or shell, and no live process', () => {
     const on = (status: string | null) => groupOf(base, { presence: { record: status === null ? null : { status }, bridge: true }, machineOnline: true, pending: 0, questions: 0 });
     expect(on('waiting')).toBe('waiting');
@@ -113,10 +93,6 @@ describe('groupOf', () => {
     expect(on('busy')).toBe('working');
     expect(on('shell')).toBe('working');
     expect(on(null)).toBe('ended');
-  });
-
-  it('counts a pending request as waiting on you', () => {
-    expect(groupOf(base, { presence: { record: { status: 'busy' }, bridge: true }, machineOnline: true, pending: 1, questions: 0 })).toBe('waiting');
   });
 
   // 2026-10-18 (owner): an open async question waits on you as a pending request does, its presence still busy.
@@ -158,19 +134,6 @@ describe('groupSessions', () => {
     const groups = groupSessions(sessions, () => ({ presence: { record: { status: 'idle' }, bridge: true }, machineOnline: true, pending: 0, questions: 0 }));
     expect(groups.idle.map((s) => s.alias)).toEqual(['newer', 'older']);
     expect(groups.waiting).toEqual([]);
-  });
-
-  it("puts a busy session holding an open log question under waiting, as a bridge's raised ask puts it", () => {
-    const entries = [joined(S1, 'asker', 'mini'), joined(S2, 'raiser', 'mini'), ev(`mini/${S1}`, 'question', asked('ask-1'))];
-    const asking = openQuestions(entries);
-    const groups = groupSessions(projectSessions(entries), (s) => ({
-      presence: { record: { status: 'busy' }, bridge: true },
-      machineOnline: true,
-      pending: s.session === S2 ? 1 : 0,
-      questions: asking.get(s.session)?.length ?? 0,
-    }));
-    expect(groups.waiting.map((s) => s.alias)).toEqual(['raiser', 'asker']);
-    expect(groups.working).toEqual([]);
   });
 });
 

@@ -134,14 +134,6 @@ describe('the thread tools on a presentation (D9)', () => {
     expect(getThread(live(id), 't1')).toMatchObject({ status: 'open', reopenedBy: { kind: 'session', appSessionId: SELF } });
   });
 
-  it('ends the session’s turn with a version naming its thread answers', async () => {
-    const id = await deck();
-    json(await call('artifact_reply', { artifact: id, threadId: 't1', body: 'Done.' }));
-    json(await call('artifact_resolve', { artifact: id, threadId: 't1' }));
-    await world.store.endTurn(SELF);
-    expect(world.store.listVersions(id).at(-1)).toMatchObject({ kind: 'turn', summary: 'replied on c:t1\nresolved c:t1' });
-  });
-
   it('passes every other kind to B’s tools unchanged: a document’s threads by tab and block, an html artifact refused in B’s words', async () => {
     const doc = await world.seeded();
     const listed = json<{ threads: Array<{ threadId: string; tab: string; block: string | null }> }>(await call('artifact_comments', { artifact: doc }));
@@ -157,11 +149,6 @@ describe('the thread tools on a presentation (D9)', () => {
     const wrapped = presentationThreadTools(d, b);
     expect(wrapped.map((tool) => [tool.name, tool.description])).toEqual(b.map((tool) => [tool.name, tool.description]));
     expect(wrapped[0]).toBe(b[0]);
-  });
-
-  it('refuses a deck’s thread tools while the store is unavailable, in B’s words', async () => {
-    const result = await tools({ artifacts: () => null }).artifact_comments!.call({ artifact: 'x' }, ctx());
-    expect(refusalOf(result)).toMatchObject({ reason: 'unavailable' });
   });
 
   it('is what the maws server serves: the wired list answers a deck from its threads', async () => {

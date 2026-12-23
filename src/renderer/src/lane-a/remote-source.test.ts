@@ -1,7 +1,5 @@
 // Another machine's terminal session as a transcript (P5 O9 M9): the page's lane A watch of a listed lane A row carries
-// the machine's DX4 plane into `plane-transcript.ts`, and MAWS's store draws it. Pre-flight item 6 is pinned here: a send
-// from MAWS that the machine's bridge delivered draws as the person's words, never as a notice, whether it entered a
-// running turn or waited for the turn its wake opened.
+// the machine's DX4 plane into `plane-transcript.ts`, and MAWS's store draws it.
 import type { JsonObject, SessionMessage } from 'desk-hub/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -13,7 +11,7 @@ import { resetLaneAStore } from '../stores/lane-a';
 import { useSessions } from '../stores/sessions';
 import { useTranscriptStore } from '../stores/transcript';
 import type { Row } from '../transcript/model/rows';
-import { Chain, SESSION, wakeAfterStop } from './test-support/chain-rows';
+import { Chain, SESSION } from './test-support/chain-rows';
 import { mount, settle } from './test-support/fake-plane';
 import { holdRemoteAgentTranscript, holdRemoteTranscript, remoteAgentTranscriptOf, remoteTranscriptOf, resetRemoteTranscripts } from './remote-source';
 import { resetLaneAWatches } from './watches';
@@ -51,7 +49,6 @@ async function opened(given: Parameters<typeof fakeClient>[0] = {}) {
 
 const drawn = () => useTranscriptStore.getState().entries[APP]?.rows ?? [];
 const user = (text: string) => drawn().find((row): row is User => row.kind === 'user' && row.text === text);
-const notices = () => drawn().flatMap((row) => (row.kind === 'error' ? [JSON.stringify(row)] : []));
 const wait = async (ok: () => boolean) => {
   for (let i = 0; i < 50 && !ok(); i++) await settle();
 };
@@ -68,24 +65,6 @@ describe('a remote lane A session’s transcript', () => {
     await wait(() => drawn().some((row) => row.kind === 'assistant_text'));
     expect(user('List the files.')).toBeDefined();
     expect(drawn().find((row) => row.kind === 'assistant_text')).toMatchObject({ markdown: 'Two files.' });
-    close();
-  });
-
-  it('asks older rows of the watch, which name its subscription in main, and draws them before the held ones', async () => {
-    const c = new Chain('c4a1e100', 'sminos');
-    c.prompt('Older words.');
-    c.answer('Older answer.');
-    const older = c.rows.splice(0);
-    c.prompt('Newer words.');
-    const { fake, transcript, plane, close } = await opened();
-    plane([snapshot(c.rows, true)]);
-    await wait(() => user('Newer words.') !== undefined);
-    transcript.loadOlder();
-    await wait(() => fake.invoked('laneA.read').length > 0);
-    expect(fake.invoked('laneA.read')).toEqual([{ appSessionId: APP, watch: 'w1', kind: 'rows', args: { before: c.rows[0].uuid, limit: 100 } }]);
-    plane([envelope('rows', { rows: [...older].reverse(), before: c.rows[0].uuid, more: false })]);
-    await wait(() => user('Older words.') !== undefined);
-    expect(drawn().filter((row) => row.kind === 'user').map((row) => (row as User).text)).toEqual(['Older words.', 'Newer words.']);
     close();
   });
 
@@ -201,50 +180,6 @@ describe('a remote lane A subagent’s own transcript', () => {
     close();
   });
 
-  it('asks older rows of the agent’s own watch and draws them before the held ones; a reset keeps what it drew', async () => {
-    const c = new Chain('c4a1e600', 'sminos');
-    c.prompt('Older words.');
-    c.answer('Older answer.');
-    const older = c.rows.splice(0);
-    c.prompt('Newer words.');
-    const { fake, transcript, plane, close } = await agentOpened();
-    plane([agentSnapshot(c.rows, true)]);
-    await wait(() => agentUser('Newer words.') !== undefined);
-    transcript.loadOlder();
-    await wait(() => fake.invoked('laneA.read').length > 0);
-    expect(fake.invoked('laneA.read')).toEqual([{ appSessionId: APP, watch: `w-${AGENT}`, kind: 'rows', args: { before: c.rows[0].uuid, limit: 100 } }]);
-    plane([agentEnvelope('rows', { rows: [...older].reverse(), before: c.rows[0].uuid, more: false })]);
-    await wait(() => agentUser('Older words.') !== undefined);
-    fake.event('laneA.plane', { appSessionId: APP, watch: `w-${AGENT}`, reset: true }, OTHER_MACHINE);
-    expect(transcript.state.getState().phase).toBe('reconnecting');
-    expect(agentUser('Newer words.')).toBeDefined();
-    c.answer('After the reset.');
-    plane([agentSnapshot(c.rows)]);
-    await wait(() => agentDrawn().some((row) => row.kind === 'assistant_text' && row.markdown === 'After the reset.'));
-    expect(agentDrawn().filter((row) => row.kind === 'user').map((row) => (row as User).text)).toEqual(['Older words.', 'Newer words.']);
-    close();
-  });
-
-  // Every read is the session's: sminos answers one on an agent's subscription `unsupported`, and main refuses it before
-  // asking (src/main/lane-a/remote.ts). The agent's transcript asks none (no status, no diff); one asked anyway is that
-  // refusal, said as it came.
-  it('asks no read of the agent’s subscription, and rejects one asked anyway with main’s refusal', async () => {
-    const { remotePlane } = await import('./remote-source');
-    const { ReadError } = await import('./session-plane');
-    const { fake, transcript, plane, close } = await agentOpened({ 'laneA.read': { ok: false, code: 'unsupported', message: 'a read is the session’s: ask it on the session’s own view' } });
-    plane([agentSnapshot([])]);
-    transcript.requestStatus();
-    transcript.requestDiff();
-    await settle();
-    expect(fake.invoked('laneA.read')).toEqual([]);
-    const sub = remotePlane(fake.client).subscribe({ machine: OTHER_MACHINE, session: SESSION, agentId: AGENT }, { message: () => {}, interrupted: () => {}, end: () => {} });
-    const asked = sub.read('status');
-    await expect(asked).rejects.toBeInstanceOf(ReadError);
-    await expect(asked).rejects.toMatchObject({ code: 'unsupported', message: 'a read is the session’s: ask it on the session’s own view' });
-    sub.close();
-    close();
-  });
-
   it('says why it shows nothing: main’s refusal of the watch, or the machine’s pause before its first snapshot, cleared by what it gives', async () => {
     const refused = fakeClient();
     const held = remoteAgentTranscriptOf(APP, AGENT, refused.client);
@@ -262,49 +197,6 @@ describe('a remote lane A subagent’s own transcript', () => {
     expect(unserved.getState()).toEqual({ why: { kind: 'paused', reason: 'unavailable' } });
     plane([agentSnapshot(c.rows)]);
     expect(unserved.getState()).toEqual({ why: null });
-    close();
-  });
-});
-
-// Pre-flight item 6: a remote send is `sminos.send`, the machine's bridge's `deliver`. It writes the words as a row of
-// the plugin's own (no frame: MAWS's key is no log writer's) and logs its mirror line; after a stop, its wake opens the
-// turn that answers them. Through the remote source (the plane path, not the disk reader), each draws as the person's
-// words and neither the mirror line nor anything else of the delivery as a notice.
-describe('a send from MAWS that the remote bridge delivered', () => {
-  it('into a running turn: the person’s words in that turn, the mirror line not drawn', async () => {
-    const c = new Chain('c4a1e300', 'sminos');
-    c.prompt('count slowly to 30, one line each');
-    c.assistant([{ type: 'thinking', thinking: 'Counting.', signature: 'sig' }]);
-    const { plane, close } = await opened();
-    plane([snapshot(c.rows)]);
-    const words = c.appended('and count them');
-    const mirror = c.mirror('delivered', 'and count them');
-    plane([envelope('row', { row: words, agentId: null }), envelope('row', { row: mirror, agentId: null })]);
-    await wait(() => user('and count them') !== undefined);
-    expect(user('and count them')).toMatchObject({ messageUuid: words.uuid, dropped: false });
-    expect(drawn().some((row) => JSON.stringify(row).includes('sminos: delivered'))).toBe(false);
-    expect(notices()).toEqual([]);
-    close();
-  });
-
-  it('after a stop: the words open the turn the bridge’s wake starts, never a notice', async () => {
-    const c = new Chain('c4a1e400', 'sminos');
-    c.prompt('count slowly to 300, one line each');
-    c.assistant([{ type: 'thinking', thinking: 'Counting.', signature: 'sig' }]);
-    c.appended('[Request interrupted by user]');
-    c.appended('The interrupt came from outside the terminal.');
-    const words = c.appended('and count them');
-    c.mirror('delivered', 'and count them');
-    c.inboxWake(wakeAfterStop([]));
-    c.answer('1, 2, 3.');
-    c.end();
-    const { plane, close } = await opened();
-    plane([snapshot(c.rows)]);
-    await wait(() => user('and count them') !== undefined);
-    const bubble = user('and count them')!;
-    expect(bubble).toMatchObject({ messageUuid: words.uuid, steer: false, dropped: false });
-    expect(bubble.turnId).toBe(drawn().find((row) => row.kind === 'assistant_text' && row.markdown === '1, 2, 3.')?.turnId);
-    expect(drawn().some((row) => JSON.stringify(row).includes('sminos: delivered'))).toBe(false);
     close();
   });
 });

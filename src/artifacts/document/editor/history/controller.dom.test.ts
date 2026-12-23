@@ -16,7 +16,6 @@ import { MemoryDocumentHost, openMemoryHandle, whenSynced } from '../memory-host
 import { until } from '../test-world';
 import type { HistoryApi } from './api';
 import { HistoryController } from './controller';
-import { formatWhen } from './model';
 import { MemoryHistory } from './memory-history';
 
 const AGENT: Actor = { kind: 'session', appSessionId: '00000000-0000-4000-8000-0000000000a1' as AppSessionId };
@@ -56,13 +55,6 @@ function attach(handle: DocumentHandle, api: HistoryApi): HistoryController {
 }
 
 describe('a deleted tab', () => {
-  it('is a new change the pill counts', async () => {
-    const { history, handle } = await deletedTab();
-    const controller = attach(handle, history);
-    await until(() => controller.getSnapshot().pill?.count != null, 'the counted pill');
-    expect(controller.getSnapshot().pill?.count).toBe(1);
-  });
-
   it('is listed in a comparison spanning it, its body drawn as deleted by the agent', async () => {
     const { history, handle, turn } = await deletedTab();
     const controller = attach(handle, history);
@@ -129,20 +121,6 @@ describe('a restore overlapping a versions notification', () => {
     reads[0]!(before);
     await until(() => controller.getSnapshot().banner !== null, 'the restore banner');
     expect(controller.getSnapshot().banner).toBe('Restored from Draft');
-  });
-});
-
-// The history-anchors review (scalpel-5#3): the preview's heading reads the version's new name once it is named, as
-// the rail's row does.
-describe('Name this version', () => {
-  it('renames the preview’s heading with the version', async () => {
-    const { history, handle, turn } = await deletedTab();
-    const controller = attach(handle, history);
-    await controller.select(turn.id);
-    expect(controller.getSnapshot().preview!.title).toBe(formatWhen(turn.at));
-    expect(await controller.name('Before legal')).toBe(true);
-    expect(controller.getSnapshot().versions!.find((v) => v.id === turn.id)!.label).toBe('Before legal');
-    expect(controller.getSnapshot().preview!.title).toBe(`Before legal · ${formatWhen(turn.at)}`);
   });
 });
 

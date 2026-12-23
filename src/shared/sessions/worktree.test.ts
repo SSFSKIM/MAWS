@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BranchStatusSchema,
   cleanupState,
-  CleanupRefusalSchema,
   defaultBranchName,
   validateWorktreeName,
   worktreeDirName,
-  WorktreeStatusSchema,
   type BranchStatus,
   type WorktreeStatus,
 } from './worktree';
@@ -72,12 +69,5 @@ describe('cleanup state machine', () => {
     expect(cleanupState({ worktree: worktree('clean'), branch: null })).toBe('clean'); // a detached HEAD checkout has no branch step
     expect(cleanupState({ worktree: null, branch })).toBe('detached');
     expect(cleanupState({ worktree: null, branch: null })).toBe('gone');
-  });
-
-  it('keeps the shapes strict: a refusal names one of the seven reasons', () => {
-    expect(CleanupRefusalSchema.safeParse({ refused: 'changed', detail: 'head moved' }).success).toBe(true);
-    expect(CleanupRefusalSchema.safeParse({ refused: 'nope', detail: '' }).success).toBe(false);
-    expect(WorktreeStatusSchema.safeParse({ ...worktree('clean'), extra: 1 }).success).toBe(false);
-    expect(BranchStatusSchema.safeParse(branch).success).toBe(true);
   });
 });

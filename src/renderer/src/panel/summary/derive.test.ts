@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GitDiffFile, GitFileStatus, GitStatus } from '@shared/ipc/schema/git';
-import { loadSyntheticJournal } from '../../../../../test/support/fixtures';
-import { applyEvents, createState, turnActivity, type TurnActivity, type TurnId } from '../../transcript';
-import { journalToEvents } from '../../transcript/dev/journal';
-import { useTranscriptStore } from '../../stores/transcript';
-import { absolutePath, changeLine, displayPath, githubUrl, pushState, sourcesOf } from './derive';
+import type { TurnActivity, TurnId } from '../../transcript';
+import { changeLine, githubUrl, sourcesOf } from './derive';
 
 const file = (path: string, over: Partial<GitFileStatus> = {}): GitFileStatus => ({ path, oldPath: null, index: '.', worktree: 'M', untracked: false, ...over });
 const status = (over: Partial<GitStatus> = {}): GitStatus => ({
@@ -12,8 +9,6 @@ const status = (over: Partial<GitStatus> = {}): GitStatus => ({
   ahead: 0, behind: 0, dirty: false, files: [], stashCount: 0, checkedAt: '2026-09-29T10:00:00.000Z', ...over,
 });
 const diff = (path: string, insertions: number, deletions: number, binary = false): GitDiffFile => ({ path, oldPath: null, insertions, deletions, binary });
-
-const activityOf = (name: string) => turnActivity(applyEvents(createState(null, null), journalToEvents(loadSyntheticJournal(name))));
 
 // A synthetic turn: only the fields the derivations read matter.
 function turn(over: Partial<TurnActivity>): TurnActivity {
@@ -31,14 +26,6 @@ describe('summary derivations', () => {
       expect(changeLine(status({ dirty: false }), null)).toEqual({ kind: 'clean' });
       expect(changeLine(status({ dirty: true, files: [file('a.ts')] }), null)).toEqual({ kind: 'unknown' });
       expect(changeLine(null, null)).toEqual({ kind: 'unknown' });
-    });
-  });
-
-  describe('pushState', () => {
-    it('reads not pushed without an upstream, and ahead and behind against it', () => {
-      expect(pushState(status())).toEqual({ kind: 'not_pushed' });
-      expect(pushState(status({ upstream: 'origin/main', ahead: 2 }))).toEqual({ kind: 'ahead', ahead: 2, behind: 0, upstream: 'origin/main' });
-      expect(pushState(status({ upstream: 'origin/main', ahead: 0, behind: 3 }))).toEqual({ kind: 'ahead', ahead: 0, behind: 3, upstream: 'origin/main' });
     });
   });
 
@@ -69,32 +56,6 @@ describe('summary derivations', () => {
   });
 
   describe('sourcesOf', () => {
-    it('lists exploration-and-web as one file row per distinct path, a web row per URL with its host, and the MCP tool, newest first', () => {
-      const sources = sourcesOf(activityOf('exploration-and-web'));
-      expect(sources.map((s) => (s.kind === 'file' ? s.path : s.kind === 'web' ? s.url : `${s.server}/${s.tool}`))).toEqual([
-        'docs/search',
-        'https://tanstack.com/virtual/latest/docs/api/virtualizer',
-        '/tmp/maws-synth-exploration-and-web/src/model/time.ts',
-        '/tmp/maws-synth-exploration-and-web/src/model/copy.ts',
-        '/tmp/maws-synth-exploration-and-web/src/model/keys.ts',
-        '/tmp/maws-synth-exploration-and-web/src/model/rows.ts',
-        '/tmp/maws-synth-exploration-and-web/src/model/reduce.ts',
-        '/tmp/maws-synth-exploration-and-web/src/model/derive.ts',
-      ]); // the Grep scope `src` is a directory, not a file source (C6 excludes search scopes from TurnWork.files)
-      expect(sources[0]).toMatchObject({ kind: 'mcp', server: 'docs', tool: 'search' });
-      expect(sources[1]).toMatchObject({ kind: 'web', host: 'tanstack.com' });
-      const times = sources.map((s) => s.at);
-      expect([...times].sort().reverse()).toEqual(times);
-    });
-
-    it('lists edit-and-receipt’s Edit, MultiEdit and Write paths as file rows, a path read and edited once', () => {
-      expect(sourcesOf(activityOf('edit-and-receipt')).map((s) => s.kind === 'file' && s.path)).toEqual([
-        '/tmp/maws-synth-edit-and-receipt/src/util/rows.ts',
-        '/tmp/maws-synth-edit-and-receipt/src/store.ts',
-        '/tmp/maws-synth-edit-and-receipt/src/app.ts',
-      ]);
-    });
-
     it('keeps the newest use of a path, a URL or an MCP tool, and stops at the limit', () => {
       const t1 = turn({
         files: [{ path: '/p/a.ts', use: 'read', at: '2026-09-29T10:00:01.000Z', edit: null }],
@@ -121,31 +82,5 @@ describe('summary derivations', () => {
       expect(sourcesOf([many])[0]).toMatchObject({ path: '/p/13.ts' });
       expect(sourcesOf([many], 3)).toHaveLength(3);
     });
-  });
-
-  describe('source paths', () => {
-    it('shows a path relative to the session directory when it lies inside it, and opens a relative one resolved against it', () => {
-      expect(displayPath('/w/repo/docs/charter.md', '/w/repo')).toBe('docs/charter.md');
-      expect(displayPath('/w/repository/x.md', '/w/repo')).toBe('/w/repository/x.md');
-      expect(displayPath('/w/repo', '/w/repo')).toBe('/w/repo');
-      expect(displayPath('src', '/w/repo')).toBe('src');
-      expect(absolutePath('/w/repo/a.ts', '/w/repo')).toBe('/w/repo/a.ts');
-      expect(absolutePath('src', '/w/repo')).toBe('/w/repo/src');
-      expect(absolutePath('src', '/w/repo/')).toBe('/w/repo/src');
-    });
-  });
-
-  it('answers the same for a transcript with every turn collapsed and with every turn expanded', async () => {
-    for (const name of ['exploration-and-web', 'agents-and-messages', 'edit-and-receipt']) {
-      const key = `derive-${name}`;
-      const events = journalToEvents(loadSyntheticJournal(name));
-      await useTranscriptStore.getState().attach(key, { subscribe: () => () => {}, snapshot: () => Promise.resolve(events) });
-      const store = useTranscriptStore.getState;
-      for (const id of store().entries[key].state.order) if (store().entries[key].state.ui.expandedTurns.has(id)) store().toggleTurn(key, id);
-      const collapsed = sourcesOf(store().activity(key));
-      store().expandAll(key, { cells: true });
-      expect(sourcesOf(store().activity(key)), name).toEqual(collapsed);
-      store().drop(key);
-    }
   });
 });

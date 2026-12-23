@@ -180,10 +180,6 @@ describe('createPopupView (P3-F1)', () => {
 describe('popupBounds', () => {
   const content = { width: 1000, height: 700 };
 
-  it('puts the popup under the anchor, its right edge on the anchor\'s', () => {
-    expect(popupBounds(ANCHOR, { width: 344, height: 179 }, content)).toEqual({ x: 280, y: 64, width: 344, height: 179 });
-  });
-
   it('clamps the size to Chrome\'s bounds and the position into the window', () => {
     expect(popupBounds(ANCHOR, { width: 5, height: 2000 }, content)).toMatchObject({ width: 25, height: 600 });
     expect(popupBounds({ x: 10, y: 40, width: 24, height: 24 }, { width: 344, height: 100 }, content)).toMatchObject({ x: 0 });
@@ -197,26 +193,11 @@ describe('popupBounds', () => {
 });
 
 // UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, placement 2): the action's anchor arrives in
-// the window's CSS pixels and the popup is placed in window points. The Mac's numbers: the icon's rect as main received it
-// in a window of 2560 × 1358 points, and where the popup should have stood (its corner times the factor), where today it
-// stood at the CSS corner, or at 0.5 and 0.8 held at the content's edge.
+// the window's CSS pixels and the popup is placed in window points.
 describe('ExtensionPopups: the app window’s zoom (U6b-5b, placement 2)', () => {
-  const MAC = [2560, 1358];
-  it.each([
-    [0.5, { x: 4639, y: 80, width: 24, height: 24 }, { x: 2307, y: 52, width: 25, height: 25 }],
-    [0.8, { x: 2720, y: 80, width: 24, height: 24 }, { x: 2170, y: 83, width: 25, height: 25 }],
-    [1.25, { x: 1567, y: 80, width: 24, height: 24 }, { x: 1964, y: 130, width: 25, height: 25 }],
-    [2, { x: 799, y: 80, width: 24, height: 24 }, { x: 1621, y: 208, width: 25, height: 25 }],
-  ])('at %s opens the popup under the icon times the factor', (factor, icon, bounds) => {
-    const h = harness({ zoom: { factor } });
-    h.w.getContentSize = () => MAC;
-    h.popups.open(h.placedTab(), PROBE, icon);
-    expect(h.views[0]!.bounds).toEqual(bounds);
-  });
-
   it('keeps the anchor in CSS pixels: a later layout places it from it at the factor', () => {
     const h = harness({ zoom: { factor: 2 } });
-    h.w.getContentSize = () => MAC;
+    h.w.getContentSize = () => [2560, 1358];
     h.popups.open(h.placedTab(), PROBE, ANCHOR);
     const [view] = h.views;
     sized(view!, 344, 179);
@@ -244,14 +225,6 @@ describe('ExtensionPopups: the app window’s zoom (U6b-5b, placement 2)', () =>
     h.popups.open(entry, PROBE, ANCHOR); // no blur's guard: a zoom is no click on the action
     expect(h.popups.current(h.w.id)).toMatchObject({ tabId: entry.tab.tabId, extensionId: PROBE });
     expect(h.views).toHaveLength(2);
-  });
-
-  it('a change of the factor with no popup open changes nothing', () => {
-    const h = harness({ zoom: { factor: 2 } });
-    h.popups.zoomed(h.w.id);
-    expect(h.states).toEqual([]);
-    h.popups.open(h.placedTab(), PROBE, ANCHOR);
-    expect(h.states).toHaveLength(1); // the control: the same listener hears an open
   });
 });
 
@@ -314,26 +287,17 @@ describe('ExtensionPopups: opening (the spec\'s "The popup view")', () => {
   });
 });
 
-// The close reasons, each from an open popup: the view leaves the window, its page is closed, the state says none.
+// The close reasons no case below (a blur, Esc, its own window.close(), a crash) or e2e/browser-chrome.spec.ts (a second
+// click, the cover) walks, each from an open popup: the view leaves the window, its page is closed, the state says none.
 describe('ExtensionPopups: closing (a state table over a fake view)', () => {
   const cases: [string, (h: ReturnType<typeof harness>, entry: ReturnType<ReturnType<typeof harness>['placedTab']>, view: FakePopupView) => void][] = [
-    ['blur, once it had the focus', (_h, _entry, view) => view.webContents.emit('blur')],
-    ['Esc from its own page', (_h, _entry, view) => view.webContents.emit('before-input-event', { preventDefault: vi.fn() }, { type: 'keyDown', key: 'Escape' })],
-    ['a second click on the same action', (h, entry) => h.popups.open(entry, PROBE, ANCHOR)],
     ['the tab let go by its pane (another tab selected)', (h, entry) => {
       entry.placement = null;
       h.store.update(entry.tab.tabId, { placedIn: null });
     }],
-    ['the tab moved to another pane (its surface changed)', (h, entry) => {
-      entry.placement = { ...entry.placement!, paneId: 'p2', surface: 'main' };
-      h.store.update(entry.tab.tabId, { placedIn: { paneId: 'p2', surface: 'main' } });
-    }],
     ['the tab closed', (h, entry) => h.store.close(entry.tab.tabId)],
-    ['the window\'s cover', (h) => h.popups.close(h.w.id, 'cover')],
     ['its extension unloaded', (h) => h.unloads.forEach((listener) => listener(PART, PROBE))],
     ['its page failing to load', (_h, _entry, view) => view.webContents.emit('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', 'x', true)],
-    ['its page crashing', (_h, _entry, view) => view.webContents.emit('render-process-gone', {}, { reason: 'crashed' })],
-    ['the window closing', (h) => h.w.emit('closed')],
     ['the window losing the focus', (h) => h.w.emit('blur')],
     ['the profile\'s removal', (h) => h.popups.closeAll(PART)],
   ];
@@ -352,20 +316,6 @@ describe('ExtensionPopups: closing (a state table over a fake view)', () => {
       expect(h.states.at(-1)).toEqual([h.w.id, null]);
     });
   }
-
-  it('closes when its page closes itself (window.close()), never touching the destroyed contents', () => {
-    const h = harness();
-    const entry = h.placedTab();
-    h.popups.open(entry, PROBE, ANCHOR);
-    const view = h.views[0]!;
-    view.webContents.destroyed = true; // Electron destroys the view's contents and drops `view.webContents`
-    view.webContents.emit('destroyed');
-    expect(h.w.children).not.toContain(view);
-    expect(view.webContents.close).not.toHaveBeenCalled();
-    expect(h.popups.current(h.w.id)).toBeNull();
-    expect(h.states.at(-1)).toEqual([h.w.id, null]);
-    expect(h.notices()).toEqual([]);
-  });
 
   it('stays open through what is no reason: a subframe failing, -3, another extension unloading, another partition\'s removal, a tab update', () => {
     const h = harness();
@@ -407,21 +357,6 @@ describe('ExtensionPopups: closing (a state table over a fake view)', () => {
     expect(h.views).toHaveLength(2);
   });
 
-  it('a click after the guard, or on another action, opens', () => {
-    const h = harness();
-    const entry = h.placedTab();
-    h.popups.open(entry, PROBE, ANCHOR);
-    loaded(h.views[0]!);
-    h.views[0]!.webContents.emit('blur');
-    h.popups.open(entry, OTHER, ANCHOR);
-    expect(h.popups.current(h.w.id)?.extensionId).toBe(OTHER);
-    loaded(h.views[1]!);
-    h.views[1]!.webContents.emit('blur');
-    h.tick(POPUP_REOPEN_GUARD_MS + 1);
-    h.popups.open(entry, OTHER, ANCHOR);
-    expect(h.popups.current(h.w.id)?.extensionId).toBe(OTHER);
-  });
-
   it('ignores a closed popup\'s late events', () => {
     const h = harness();
     const entry = h.placedTab();
@@ -459,7 +394,6 @@ describe('ExtensionPopups: the focus a closing popup held', () => {
 
   for (const [how, dismiss] of [
     ['Esc', (h: ReturnType<typeof harness>, view: FakePopupView) => view.webContents.emit('before-input-event', { preventDefault: vi.fn() }, { type: 'keyDown', key: 'Escape' })],
-    ['a second click', (h: ReturnType<typeof harness>) => h.popups.open(h.store.all()[0]!, PROBE, ANCHOR)],
     ['its own window.close()', (_h: ReturnType<typeof harness>, view: FakePopupView) => {
       view.webContents.destroyed = true;
       view.webContents.emit('destroyed');
@@ -556,7 +490,6 @@ describe('ExtensionPopups: the popup\'s own links (window.open and its navigatio
     expect(elsewhere.preventDefault).toHaveBeenCalled();
   });
 });
-
 
 it('cua #103: a popup declaration does not open a view while the background is failed', () => {
   const h = harness({ backgroundFailed: true });

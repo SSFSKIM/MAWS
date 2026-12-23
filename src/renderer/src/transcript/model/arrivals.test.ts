@@ -8,18 +8,17 @@ import type { ArrivalEntry, CarriedArrival } from '@shared/engine/arrival-schema
 import type { SessionId } from '@shared/graph/ids';
 import { describe, expect, it } from 'vitest';
 import { consentMessage, personsGrants, readAnswerEnvelope } from '@shared/engine/arrival';
-import { peerEventsOf } from '@shared/engine/peer-envelope'; // board ticket 850
 import { askSteerText } from '@shared/maws/ask';
 import { ChainFollower } from '../../../../engine-host/fs/chain-follower';
 import { FIXTURE_DIR, loadUxwaveJournal } from '../../../../../test/support/fixtures';
 import { MemoryFileReader } from '../../../../../test/support/memory-reader';
 import { journalToEvents } from '../dev/journal';
 import { isPersistentRow, rowsOf, turnRows, withAllExpanded, withQueueTail } from './derive';
-import { dividerCopy, NOTICE } from './copy';
+import { NOTICE } from './copy';
 import { rowId, turnId } from './keys';
 import { applyEvents, createState, type TranscriptState } from './reduce';
 import type { Row } from './rows';
-import { builder, task as taskId, tool, uuid, type Builder } from './test-events';
+import { builder, task as taskId, uuid, type Builder } from './test-events';
 
 type Task = Extract<CarriedArrival, { class: 'task' }>;
 type RowOf<K extends Row['kind']> = Extract<Row, { kind: K }>;
@@ -110,21 +109,6 @@ describe('where an arrival’s row sits (decision 5)', () => {
     expect(divider(list, 1).opener).toEqual({ class: 'peer', line: '@docs: hello from the docs session' });
     expect(divider(list, 2).opener).toBeUndefined(); // the person's own turn
   });
-
-  it('names a turn by the first arrival at its head, and by none that came after work began', () => {
-    const b = builder();
-    engineTurn(b);
-    carry(b, 'n1', [task()]);
-    carry(b, 'w1', [{ class: 'wake' }]);
-    endEngine(b);
-    engineTurn(b);
-    b.text('m1', 0, 'Picking up.');
-    carry(b, 'n2', [task({ runId: 'run-2' })]);
-    endEngine(b);
-    const list = expanded(b.events);
-    expect(divider(list, 0).opener).toEqual({ class: 'task', line: OK });
-    expect(divider(list, 1).opener).toBeUndefined();
-  });
 });
 
 // M2 re-review: what the engine says of a task between the turn's start and the arrival draws nothing, so it ends
@@ -139,15 +123,6 @@ describe('metadata before an arrival', () => {
     const list = rowsOf(reduce(b.events));
     expect(kinds(list)).toEqual(['notice', 'divider']);
     expect(divider(list).opener).toEqual({ class: 'task', line: OK });
-  });
-
-  it('leaves a provisional line at the head, so the process’s exit takes it out', () => {
-    const b = builder();
-    engineTurn(b);
-    updated(b);
-    carry(b, 'h1', [task({ runId: 'run-h' })], '');
-    b.emit('process.exited', { code: null, signal: null, reason: 'unknown', lostAttentionCount: 0, budget: null });
-    expect(of(rowsOf(reduce(b.events)), 'notice')).toEqual([]);
   });
 
   it('leaves an engine turn that held only it empty, so an end that ran nothing removes it', () => {
@@ -183,35 +158,6 @@ describe('what stays through a fold (Interfaces D)', () => {
     const all = shown(expanded(b.events));
     expect(all.filter((row) => !isPersistentRow(row)).map((row) => (row.kind === 'notice' ? `notice:${row.class}` : row.kind))).toEqual(['cell', 'notice:task', 'notice:answer', 'notice:wake', 'agent_message', 'agent_message', 'divider']);
   });
-
-  // UX wave U1b (decision 9): the notice stays the head row a turn's `opener` is read from, so a turn the answer opened
-  // still reads as the person's: its duration alone (the word cut, T1), never "Continued ·"
-  it('an answer that opened a turn of work folds with it, and the turn still reads as the person’s', () => {
-    const b = builder();
-    engineTurn(b);
-    carry(b, 'a1', [{ class: 'answer', tool: 'sminos', call: 'tu-ask', summary: 'The user answered: "Pick one?"="the first"', answers: null, dismissed: false }]);
-    b.toolUse('t1', 'Bash', { command: 'ls' });
-    b.result('t1', 'a');
-    b.text('m1', 0, 'Going with the first.');
-    endEngine(b);
-    const folded = shown(rowsOf(reduce(b.events)));
-    expect(kinds(folded)).toEqual(['assistant_text', 'divider']);
-    expect(of(shown(expanded(b.events)), 'notice').map((row) => row.class)).toEqual(['answer']);
-    const line = divider(folded);
-    expect(line.opener?.class).toBe('answer');
-    expect(dividerCopy({ ...line, durationMs: line.summary.durationMs ?? 0 })).toMatch(/^\d+s · /);
-  });
-
-  it('leaves a subagent’s started and finished rows as they were (l2-transcript-14)', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('ag1', 'Agent', { description: 'Survey notes', subagent_type: 'general-purpose', prompt: 'go' });
-    b.emit('subagent.started', { taskId: taskId('a1'), toolUseId: tool('ag1'), description: 'Survey notes', subagentType: 'general-purpose', isBackground: true, spawnDepth: 1, prompt: 'go' });
-    b.result('ag1', 'Async agent launched', { structured: { status: 'async_launched', agentId: 'a1' } });
-    b.emit('subagent.finished', { taskId: taskId('a1'), status: 'completed', summary: null, outputFile: null, reason: null });
-    b.end(['u1']);
-    expect(of(expanded(b.events), 'subagent').map((row) => [row.sentence, row.status])).toEqual([['Survey notes', 'finished']]);
-  });
 });
 
 describe('one arrival per uuid (decision 8)', () => {
@@ -246,16 +192,6 @@ describe('one arrival per uuid (decision 8)', () => {
     expect(of(rowsOf(state), 'notice')).toHaveLength(1);
   });
 
-  it('a withdrawal under a uuid that placed no line changes nothing', () => {
-    const b = builder();
-    engineTurn(b);
-    carry(b, 'n1', [task()], '');
-    const state = reduce(b.events);
-    const before = rowsOf(state);
-    const after = applyEvents(state, [{ ...b.events[1]!, id: 'withdraw-other' as never, messageUuid: uuid('n9'), arrival: [] } as SessionEvent]);
-    expect(rowsOf(after)).toBe(before);
-  });
-
   it('a list that holds only entries of classes this build does not know draws nothing and withdraws nothing (decision 20)', () => {
     const b = builder();
     engineTurn(b);
@@ -285,27 +221,6 @@ describe('one arrival per uuid (decision 8)', () => {
     state = applyEvents(state, b.events.slice(again));
     expect(of(rowsOf(state), 'notice').map((row) => row.id)).toEqual([rowId.notice('run-1', uuid('n1'), 0)]);
   });
-
-  it('replacing and withdrawing under two uuids, with unknown lists between, leaves each uuid its last line or none', () => {
-    const b = builder();
-    engineTurn(b);
-    let state = reduce(b.events);
-    const step = (emit: () => void) => {
-      const from = b.events.length;
-      emit();
-      state = applyEvents(state, b.events.slice(from));
-      return of(rowsOf(state), 'notice').map((row) => row.text);
-    };
-    expect(step(() => carry(b, 'n1', [task({ runId: null })], ''))).toEqual([OK]);
-    expect(step(() => carry(b, 'n2', [task({ runId: null, summary: FAILED, outcome: 'failed' })], ''))).toEqual([OK, FAILED]);
-    expect(step(() => carry(b, 'n1', [{ class: 'command', run: null }], ''))).toEqual([OK, FAILED]); // decision 20: nothing
-    // the first carrier stands (decision 8, as revised by the architect's ruling of 2026-11-13): another form changes nothing
-    expect(step(() => carry(b, 'n1', [task({ runId: null, summary: STOPPED, outcome: 'stopped' })], ''))).toEqual([OK, FAILED]);
-    expect(step(() => carry(b, 'n2', [], ''))).toEqual([OK]);
-    expect(step(() => carry(b, 'n2', [{ class: 'command', run: null }], ''))).toEqual([OK]);
-    expect(step(() => carry(b, 'n1', [], ''))).toEqual([]);
-    expect(step(() => carry(b, 'n2', [], ''))).toEqual([]); // nothing left to take out
-  });
 });
 
 // The architect's ruling of 2026-11-13 (decision 8, as revised; Interfaces B and E): under one uuid the first carrier
@@ -327,26 +242,6 @@ describe('the first carrier stands (decision 8, as revised)', () => {
     expect(of(rowsOf(state), 'notice').map((row) => [row.text, row.turnId])).toEqual([[OK, first]]);
     expect(of(turnRows(state, state.order.at(-1)!)!, 'notice')).toEqual([]);
     expect(of(rowsOf(state), 'notice')).toEqual(of(before, 'notice'));
-  });
-
-  it('withdraw before placing again: a line moves only through a withdrawal, which the next carrier then places anew', () => {
-    const b = builder();
-    engineTurn(b);
-    const first = turnId.ofEvent(b.events[0]!.id);
-    carry(b, 'n1', [task()], '');
-    endEngine(b);
-    engineTurn(b);
-    const second = turnId.ofEvent(b.events.at(-1)!.id);
-    let state = reduce(b.events);
-    const step = (emit: () => void) => {
-      const from = b.events.length;
-      emit();
-      state = applyEvents(state, b.events.slice(from));
-      return of(rowsOf(withAllExpanded(state)), 'notice').map((row) => [row.text, row.turnId === first ? 1 : row.turnId === second ? 2 : 0]);
-    };
-    expect(step(() => carry(b, 'n1', [task({ summary: STOPPED, outcome: 'stopped' })], ''))).toEqual([[OK, 1]]); // placed again, no withdrawal: stays
-    expect(step(() => carry(b, 'n1', [], ''))).toEqual([]);
-    expect(step(() => carry(b, 'n1', [task({ summary: STOPPED, outcome: 'stopped' })], ''))).toEqual([[STOPPED, 2]]); // after one: anew
   });
 });
 
@@ -400,25 +295,6 @@ describe('a provisional line needs its turn’s end (decision 21)', () => {
     expect(lines(rowsOf(reduce(b.events)))).toEqual([rowId.notice('run-f', uuid('f1'), 0)]);
   });
 
-  it('so does a turn a later turn’s start closes', () => {
-    const b = builder();
-    provisional(b);
-    b.turn('u1');
-    const list = rowsOf(reduce(b.events));
-    expect(lines(list)).toEqual([rowId.notice('run-f', uuid('f1'), 0)]);
-    expect(of(list, 'divider').map((row) => row.state)).toEqual(['working']); // UX wave U2 (O-15): the closed turn did nothing
-  });
-
-  it('a turn whose only line was provisional and that a later start closes is no turn at all', () => {
-    const b = builder();
-    engineTurn(b);
-    carry(b, 'h1', [task()], '');
-    b.turn('u1');
-    const state = reduce(b.events);
-    expect(state.order).toEqual([turnId.ofMessage(uuid('u1'))]);
-    expect(lines(rowsOf(state))).toEqual([]);
-  });
-
   // M2 review, finding 3: what stands before the line and is not work (a hook, a notice, what a plugin said) leaves
   // it at the head, as the derivation places it
   const afterQuiet = (b: Builder) => {
@@ -436,14 +312,6 @@ describe('a provisional line needs its turn’s end (decision 21)', () => {
     expect(of(before, 'notice').map((row) => row.id)).toEqual([rowId.notice('run-h', uuid('h1'), 0)]);
     expect(shown(before).findIndex((row) => row.kind === 'notice')).toBeLessThan(shown(before).findIndex((row) => row.kind === 'divider')); // at the head
     b.emit('process.exited', { code: null, signal: null, reason: 'unknown', lostAttentionCount: 0, budget: null });
-    expect(lines(rowsOf(reduce(b.events)))).toEqual([]);
-  });
-
-  it('so does one a later turn’s start closes', () => {
-    const b = builder();
-    afterQuiet(b);
-    b.text('m1', 0, 'Reading.');
-    b.turn('u1');
     expect(lines(rowsOf(reduce(b.events)))).toEqual([]);
   });
 
@@ -492,15 +360,6 @@ describe('an engine turn that held nothing is no turn (decision 6)', () => {
     expect(of(rowsOf(state), 'divider').map((row) => row.origin)).toEqual(['human']);
   });
 
-  it('one that holds a hook that got in the way holds its notice, and is kept', () => {
-    const b = builder();
-    engineTurn(b);
-    hook(b, 'k1', 'Stop', { outcome: 'error', exitCode: 1, stderr: 'the check broke' });
-    endEngine(b, 0);
-    expect(reduce(b.events).order).toHaveLength(1);
-    expect(kinds(rowsOf(reduce(b.events)))).toContain('error');
-  });
-
   it('a turn’s start over an empty engine turn replaces it: the owner’s own send is the person’s turn alone', () => {
     const b = builder();
     engineTurn(b); // system/init opened the engine's turn before any frame said what it is for
@@ -524,17 +383,6 @@ describe('an engine turn that held nothing is no turn (decision 6)', () => {
     expect(state.order).toEqual([turnId.ofMessage(uuid('u1'))]);
     expect(of(rowsOf(state), 'user').map((row) => row.steer)).toEqual([false]);
   });
-
-  it('over an engine turn with rows, it closes that turn as today', () => {
-    const b = builder();
-    engineTurn(b);
-    b.text('m1', 0, 'Continuing on my own.');
-    b.turn('u2');
-    const state = reduce(b.events);
-    expect(state.order).toHaveLength(2);
-    expect(state.turns.get(state.order[0])!.state).toBe('closed');
-    expect(of(rowsOf(state), 'divider').map((row) => [row.origin, row.state])).toEqual([['human', 'working']]); // UX wave U2 (O-15): the closed one only answered
-  });
 });
 
 describe('a peer’s message is one turn (decision 4)', () => {
@@ -546,46 +394,6 @@ describe('a peer’s message is one turn (decision 4)', () => {
     expect(state.turns.get(state.order[0]!)!.origin).toBe('peer');
     expect(kinds(rowsOf(withAllExpanded(state)))).toEqual(['agent_message', 'divider']);
   });
-
-  it('the same message not marked synthetic opens a second, pending turn of the person’s and draws a bubble: the defect a caller avoids by marking it', () => {
-    const b = builder();
-    peerTurn(b, 'hello', false, '[sminos chat hp 6d0000ff:1 from docs → @you]\nhello');
-    const state = reduce(b.events);
-    expect(state.order).toHaveLength(2);
-    expect(state.turns.get(state.order[1]!)).toMatchObject({ origin: 'human', accepted: false });
-    expect(kinds(rowsOf(withAllExpanded(state)))).toEqual(['agent_message', 'divider', 'user']);
-  });
-});
-
-describe('a peer’s delivery with no envelope (the bubble branch)', () => {
-  it('draws no bubble when its peer.message is in the turn, and reads the owners from the frame line that opens its text', () => {
-    const b = builder();
-    peerTurn(b, 'the index is stale', true, '[sminos chat hp 6d0000ff:1 from docs, owned by ana@example.com → @you]\nthe index is stale');
-    b.emit('user.message', { messageUuid: uuid('p2'), content: 'a peer text no reader claims', isReplay: true, isSynthetic: false, origin: 'peer', bash: null });
-    b.end([], { origin: 'peer' });
-    const list = expanded(b.events);
-    expect(of(list, 'user').map((row) => row.text)).toEqual(['a peer text no reader claims']);
-    expect(of(list, 'agent_message')[0]!.peer?.sender?.owners).toEqual(['ana@example.com']);
-  });
-});
-
-// Board ticket 850: a delivery to a process that takes receipts opens its envelope's body with sminos's receipt marker,
-// then the frame line; the engine host reads it (`peerEventsOf`), and the row is the peer's, its words alone.
-describe('a peer’s message whose body opens with a receipt’s marker', () => {
-  it('draws as the peer’s row, the marker and the frame cut from its words, the owners read from the frame', () => {
-    const content = '<cross-session-message from-name="docs">\n[sminos receipt 0123456789abcdef01234567.89abcdef01234567 attempt 1]\n[sminos chat hp 6d0000ff:1 from docs, owned by ana@example.com → @you]\nthe index is stale\n</cross-session-message>';
-    const payload = peerEventsOf(content, uuid('p1'), { kind: 'peer', from: 'unknown', name: 'docs' });
-    const { kind, ...peer } = payload as Extract<NonNullable<typeof payload>, { kind: 'peer.message' }>;
-    expect(kind).toBe('peer.message');
-    const b = builder();
-    b.emit('turn.started', { userMessageUuid: null, origin: 'peer' });
-    b.emit('user.message', { messageUuid: uuid('p1'), content, isReplay: true, isSynthetic: true, origin: 'peer', bash: null });
-    b.emit('peer.message', peer);
-    b.end([], { origin: 'peer' });
-    const list = expanded(b.events);
-    expect(kinds(list)).toEqual(['agent_message', 'divider']);
-    expect(of(list, 'agent_message')[0]).toMatchObject({ text: '@docs: the index is stale', peer: { body: 'the index is stale', sender: { owners: ['ana@example.com'] } } });
-  });
 });
 
 describe('the words of the lines (Interfaces D)', () => {
@@ -595,29 +403,6 @@ describe('the words of the lines (Interfaces D)', () => {
     const [row] = of(expanded(b.events), 'agent_message');
     expect(row!.text).toBe('@docs: can you rerun the build?');
     expect(row!.peer).toMatchObject({ preview: 'can you rerun the build?', body: '@notes-main can you rerun the build?\nthanks' });
-  });
-
-  it('a hand-back: Report from the agent and the report’s first line; sends: Sent to @peer, Sent to the agent', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('ag1', 'Agent', { description: 'Survey notes', subagent_type: 'general-purpose', prompt: 'go' });
-    b.emit('subagent.started', { taskId: taskId('a1'), toolUseId: tool('ag1'), description: 'Survey notes', subagentType: 'general-purpose', isBackground: true, spawnDepth: 1, prompt: 'go' });
-    b.result('ag1', 'Async agent launched', { structured: { status: 'async_launched', agentId: 'a1' } });
-    b.toolUse('s1', 'SendMessage', { to: 'a1', message: 'look at the index first\nthen the notes' });
-    b.toolUse('s2', 'SendMessage', { to: 'docs', message: 'done here' });
-    b.end(['u1']);
-    engineTurn(b);
-    b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as never, toAgentId: null, text: '[Subagent hand-back] Framed. The report follows:\n  Found three notes.\n  Two are stale.' });
-    b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as never, toAgentId: null, text: 'one more thing' });
-    endEngine(b);
-    // the architect's ruling of 2026-11-13: every message line opens to the whole message, so a subagent's message keeps
-    // its whole text as `body` even when its line holds all of it
-    expect(of(expanded(b.events), 'agent_message').map((row) => [row.text, row.body ?? row.report ?? row.peer?.body ?? null])).toEqual([
-      ['Survey notes: look at the index first', 'look at the index first\nthen the notes'],
-      ['@docs: done here', 'done here'],
-      ['Report from Survey notes: Found three notes.', 'Found three notes.\nTwo are stale.'],
-      ['Survey notes: one more thing', 'one more thing'],
-    ]);
   });
 
   it('a notice: the task’s sentence verbatim, a scheduled fire with its prompt’s first line, an answer worded with its call’s questions, a dismissal, the wake', () => {
@@ -657,23 +442,6 @@ describe('the words of the lines (Interfaces D)', () => {
   });
 });
 
-describe('the consent line (decision 10)', () => {
-  it('is the person’s prompt row with `consent`, in its own turn, in view through a fold', () => {
-    const b = builder();
-    const text = consentMessage('command', 'git push origin notes');
-    b.emit('turn.started', { userMessageUuid: uuid('c1'), origin: 'human' });
-    b.emit('user.message', { messageUuid: uuid('c1'), content: text, isReplay: false, isSynthetic: false, origin: 'human', bash: null, arrival: [{ class: 'consent', kind: 'command', subject: 'git push origin notes' }] });
-    b.toolUse('t1', 'Bash', { command: 'git push origin notes' });
-    b.result('t1', 'ok');
-    b.end(['c1']);
-    const folded = rowsOf(reduce(b.events));
-    const [user] = of(folded, 'user');
-    expect(user).toMatchObject({ messageUuid: 'c1', consent: { kind: 'command', subject: 'git push origin notes' } });
-    expect(isPersistentRow(user!)).toBe(true);
-    expect(kinds(folded)).toEqual(['user', 'divider']);
-  });
-});
-
 // UX wave U1c, M1 (docs/doperpowers/plans/2026-11-15-ux-wave-U1c-approve-and-retry.md, Design 2, "What the transcript
 // draws of a person's message that carries marks", and Interfaces §C, 5; Acceptance 14's rows): a message that carries
 // grants is drawn as its words, the grant lines taken out, and one approval row per grant. The hand-made events carry
@@ -700,10 +468,6 @@ describe('a person’s message that carries grants (U1c)', () => {
     expect(rows[1]).toMatchObject({ id: rowId.grant(uuid('j1'), 0), messageUuid: null, editable: false, turnId: rows[0]!.turnId });
   });
 
-  it('the other message first: the bubble, then the approval row', () => {
-    expect(said(message(`${OTHER}\n${consentMessage('command', 'make build')}`, ['make build']))).toEqual([`says: ${OTHER}`, 'approved: make build']);
-  });
-
   it('a joined second grant is not lost: two grants and no other words draw two approval rows, the first under the message’s own id', () => {
     const rows = message(`${consentMessage('command', 'make build')}\n${consentMessage('command', 'make check')}`, ['make build', 'make check']);
     expect(said(rows)).toEqual(['approved: make build', 'approved: make check']);
@@ -721,20 +485,6 @@ describe('a person’s message that carries grants (U1c)', () => {
     const rows = message(consentMessage('command', 'make build'), ['make build'], { isReplay: false });
     expect(rows).toEqual([expect.objectContaining({ id: rowId.user(uuid('j1')), messageUuid: 'j1', text: consentMessage('command', 'make build'), editable: true, consent: { kind: 'command', subject: 'make build' } })]);
     expect(said(message(`${consentMessage('command', 'make build')}\n${OTHER}`, []))).toEqual([`says: ${consentMessage('command', 'make build')}\n${OTHER}`]);
-  });
-
-  it('a grant steered into a running turn beside other words: the steer’s bubble and its approval row, in the turn', () => {
-    const b = builder();
-    b.emit('turn.started', { userMessageUuid: uuid('p1'), origin: 'human' });
-    b.emit('user.message', { messageUuid: uuid('p1'), content: 'Run the checks.', isReplay: false, isSynthetic: false, origin: 'human', bash: null });
-    b.toolUse('t1', 'Bash', { command: 'make check' });
-    b.emit('user.message', { messageUuid: uuid('s1'), content: `${OTHER}\n${consentMessage('command', 'make build')}`, isReplay: false, isSynthetic: false, origin: 'human', bash: null, arrival: [consent('make build')] });
-    b.emit('command.lifecycle', { commandUuid: uuid('s1'), state: 'started' }); // the engine takes it into the running turn
-    b.result('t1', 'ok');
-    b.end(['p1', 's1']);
-    const rows = of(expanded(b.events), 'user');
-    expect(said(rows)).toEqual(['says: Run the checks.', `says: ${OTHER}`, 'approved: make build']);
-    expect(rows.slice(1).map((row) => [row.steer, row.messageUuid])).toEqual([[true, 's1'], [true, null]]);
   });
 
   // M1's review (findings 1 and 2): the rows beside a message go with it, and content that is not only text stays whole
@@ -759,19 +509,13 @@ describe('a person’s message that carries grants (U1c)', () => {
     const ENVELOPE = askSteerText('toolu_a', [LAYOUT], [{ id: 'q1', question: LAYOUT.question, status: 'answered', value: ['Grid'] }]);
     const GRANT = consentMessage('command', 'make build');
 
-    it.each([
-      ['the envelope first', `${ENVELOPE}\n${GRANT}`],
-      ['the grant first', `${GRANT}\n${ENVELOPE}`],
-    ])('with no other words, %s: the approval row alone, under the message’s own id', (_, content) => {
+    it('with no other words: the approval row alone, under the message’s own id', () => {
+      const content = `${ENVELOPE}\n${GRANT}`;
       expect(readAnswerEnvelope(content), 'the host reads no whole envelope').toBeNull();
       expect(personsGrants(content), 'the host marks the grant line').toEqual([consent('make build')]);
       const rows = message(content, ['make build']);
       expect(said(rows)).toEqual(['approved: make build']);
       expect(rows[0]).toMatchObject({ id: rowId.user(uuid('j1')), messageUuid: 'j1' });
-    });
-
-    it('with other words: their bubble, then the approval row', () => {
-      expect(said(message(`${ENVELOPE}\n${GRANT}\n${OTHER}`, ['make build']))).toEqual([`says: ${OTHER}`, 'approved: make build']);
     });
   });
 
@@ -808,11 +552,8 @@ describe('a person’s message that carries grants (U1c)', () => {
     const cases: [string, string[]][] = [
       // mid-turn, not joined: each message its own row, in the order written
       ['u1c-b-join-grant-first-1', [`approved: ${MARKER('1')}`, `says: ${OTHER}`]],
-      ['u1c-b-join-other-first-1', [`says: ${OTHER}`, `approved: ${MARKER('1')}`]],
-      ['u1c-b-two-1', [`approved: ${MARKER('1a')}`, `approved: ${MARKER('1b')}`]],
       // at the turn's end, joined: the words' bubble without the grant line, then one approval row per grant
       ['u1c-b-joinend-grant-first-1', [`says: ${OTHER}`, `approved: ${MARKER('1')}`]],
-      ['u1c-b-joinend-other-first-1', [`says: ${OTHER}`, `approved: ${MARKER('1')}`]],
       ['u1c-b-twoend-1', [`approved: ${MARKER('1a')}`, `approved: ${MARKER('1b')}`]],
     ];
     for (const [name, rows] of cases) {

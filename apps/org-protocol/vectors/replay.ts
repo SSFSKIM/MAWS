@@ -1,6 +1,6 @@
-// Replays a vector set through the package and returns what failed, one line each; an empty list is a pass. Every
-// consumer's suite runs it in its own runtime and bundle (`replayVectors(VECTORS)`), so a hub, a machine and an app
-// judge every case the same way. Runtime-neutral, as the package is.
+// Replays a vector set through the package and returns what failed, one line each; an empty list is a pass. The
+// package's suites run it (`replayVectors(VECTORS)`) under Node and in workerd, the hub's runtime, so both judge every
+// case the same way. Runtime-neutral, as the package is.
 import { actionDigest, actionFingerprint, actionSigningInput, isAction, verifyStepUp } from '../src/action.ts';
 import { verifyAttestation } from '../src/attest.ts';
 import { base64urlDecode, base64urlEncode } from '../src/base64url.ts';

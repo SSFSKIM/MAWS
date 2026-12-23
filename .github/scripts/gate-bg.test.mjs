@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir, totalmem } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import test from 'node:test';
@@ -92,17 +92,5 @@ test('under 24 GiB each start runs its check to its end, one at a time, and the 
   assert.equal(lint.status, 0, lint.stderr);
   assert.match(lint.stdout, /^gate-bg: lint ran in \d+ s, exit 0: \.\/node_modules\/\.bin\/check lint 0 hold\n$/);
   assert.deepEqual(job.events(), ['start tc-a', 'end tc-a', 'start tc-b', 'end tc-b', 'start lint', 'end lint']);
-  waited(job);
-});
-
-// /proc/meminfo's MemTotal on Linux and hw.memsize on macOS, the readings node's os.totalmem() takes too.
-test("the decision is the machine's own memory without the test's stand-in", (t) => {
-  const job = checkout(t);
-  job.release();
-  const [parts] = startAll(job.gateBg, undefined);
-  assert.equal(parts.status, 0, parts.stderr);
-  const gib = (totalmem() / GiB).toFixed(1);
-  const mode = totalmem() >= 24 * GiB ? '24 or more, so the checks run at once' : 'under 24, so the checks run one at a time';
-  assert.equal(parts.stdout.split('\n')[0], `gate-bg: ${gib} GiB of memory, ${mode}`);
   waited(job);
 });

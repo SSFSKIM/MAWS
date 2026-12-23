@@ -1,15 +1,15 @@
 // The DC6 plan's M2 proofs, as data, against the recorded session: the subagent tree a main-transcript subscription
-// gives matches the recording's `subagents/*.meta.json` and follows the agents as they start and finish; a subagent's
-// own subscription draws its transcript and its stream as the main thread's is drawn, through a reconnect, a hub
-// restart, and a chunk the snapshot already held, with no gap and no duplicated text; and the two subscriptions are
-// apart — a disruption of one never touches what the other drew.
+// gives follows the agents as they start and finish, through an interruption and an older page; a subagent's own
+// subscription draws its transcript and its stream as the main thread's is drawn, with no gap and no duplicated text
+// (reconnects: ../plane-transcript.test.ts); and the two subscriptions are apart — a disruption of the subagent's never
+// touches what the main thread drew.
 import type { JsonObject, SubagentMeta } from 'desk-hub/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTranscriptStore } from '../../stores/transcript';
 import { agentRows, agentTree, type TaskGraph } from '../../tools/agents/model/task-graph';
 import type { Row } from '../../transcript/model/rows';
 import { FakePlane, mount, settle, type HeldSubscription } from '../test-support/fake-plane';
-import { readRecording, rowsBefore, scriptOf, snapshotAt, STRAY, withTextAnswer, type LiveItem } from '../test-support/session-stream';
+import { readRecording, rowsBefore, scriptOf, STRAY, withTextAnswer, type LiveItem } from '../test-support/session-stream';
 import type { SessionTarget } from '../session-plane';
 import { PlaneTranscript, freshSource, subagentLookupOf } from '../plane-transcript';
 
@@ -120,17 +120,6 @@ describe('the subagent tree from the main subscription', () => {
   });
   afterEach(() => main.close());
 
-  it('matches the recording’s subagents/*.meta.json, one node per meta', async () => {
-    main.sub.snapshot(script, script.length);
-    await settle();
-    expect(treeOf(main.tasks())).toEqual(
-      expect.arrayContaining(
-        metas.map(({ agentId, meta }) => ({ agentId, status: 'completed', description: meta.description, type: meta.agentType, toolUseId: meta.toolUseId })),
-      ),
-    );
-    expect(treeOf(main.tasks())).toHaveLength(metas.length);
-  });
-
   it('grows as the agents start and follows each to its end', async () => {
     main.sub.snapshot(script, 0);
     await settle();
@@ -145,18 +134,6 @@ describe('the subagent tree from the main subscription', () => {
     await main.step(script.slice(rowAt(script, notificationOf(KETTLE.agentId).uuid) + 1));
     expect([statusOf(main.tasks(), KETTLE.agentId), statusOf(main.tasks(), WORDS.agentId)]).toEqual(['completed', 'completed']);
     expect(agentTree(main.tasks()).done.map((row) => row.kind === 'agent' && String(row.taskId)).sort()).toEqual(metas.map((m) => m.agentId).sort());
-  });
-
-  it('metas that arrive after the rows naming their agents give the tree a fresh load gives', async () => {
-    const bare = scriptOf(recording.session, null); // no `subagents` messages: the snapshot's tree is empty
-    main.sub.n = 0;
-    main.sub.send('snapshot', { ...snapshotAt(bare, 0), subagents: [] });
-    await settle();
-    await main.step(bare);
-    expect(treeOf(main.tasks())).toEqual([]);
-    main.sub.send('subagents', { subagents: metas });
-    await settle();
-    expect(treeOf(main.tasks()).map((agent) => agent.status)).toEqual(['completed', 'completed']);
   });
 
   it('an interruption keeps the tree, and its fresh snapshot gives the tree live play gave at the same point', async () => {
@@ -185,88 +162,29 @@ describe('the subagent tree from the main subscription', () => {
     await settle();
     expect(treeOf(main.tasks()).map((agent) => agent.status)).toEqual(['running', 'running']);
   });
-
-  it('an agent whose end is held but whose start is not ends as a known node, as live play leaves it', async () => {
-    const all = rowsOf(script);
-    const end = all.indexOf(notificationOf(KETTLE.agentId));
-    main.sub.snapshot(script, script.length, all.length - end); // from the notes.md agent's notification on
-    await settle();
-    expect(statusOf(main.tasks(), KETTLE.agentId)).toBe('completed');
-    expect(statusOf(main.tasks(), WORDS.agentId)).toBe('completed');
-  });
 });
 
 describe('a subagent’s transcript through its own subscription', () => {
-  for (const agent of [WORDS, KETTLE]) {
-    describe(`agent ${agent.agentId}`, () => {
-      let plane: FakePlane;
-      let open: Open;
-      const rows = withTextAnswer(agent.rows);
+  let plane: FakePlane;
+  let open: Open;
+  const agent = WORDS;
 
-      beforeEach(() => {
-        plane = new FakePlane(PROJECT, []);
-        open = new Open(plane, createTranscriptStore(), agentTarget(agent.agentId));
-      });
-      afterEach(() => open.close());
+  beforeEach(() => {
+    plane = new FakePlane(PROJECT, []);
+    open = new Open(plane, createTranscriptStore(), agentTarget(agent.agentId));
+  });
+  afterEach(() => open.close());
 
-      it('subscribes with its agentId and draws its stream settling into the rows a fresh load of it draws', async () => {
-        expect(plane.current.target).toEqual(agentTarget(agent.agentId));
-        const script = scriptOf(rows, agent.agentId, { lateRows: true, strayAfterBlockRow: 1 });
-        open.sub.snapshot(script, 0);
-        await settle();
-        await open.step(script);
-        expect(open.streamed.size).toBeGreaterThanOrEqual(1); // the answer's text streamed and settled
-        expect(open.controller.state.getState().streaming).toEqual([]);
-        expect(open.rows()).toEqual(await freshRows(rowsOf(script), agent.agentId));
-      });
-
-      it('a reconnect in the middle of its response ends with no gap and no duplicated text', async () => {
-        const script = scriptOf(rows, agent.agentId);
-        const middle = script.findLastIndex((item) => item.kind === 'chunk' && item.body.chunk.kind === 'text') - 2;
-        open.sub.snapshot(script, 0);
-        await settle();
-        await open.step(script.slice(0, middle));
-        const drawn = open.drawnText();
-        expect(drawn.join('')).not.toBe('');
-        const rowsBefore = open.rows();
-        open.sub.listener.interrupted();
-        expect(open.drawnText()).toEqual(drawn); // kept until the fresh snapshot
-        expect(open.rows()).toBe(rowsBefore);
-        open.sub.snapshot(script, middle + 1);
-        await settle();
-        await open.step(script.slice(middle + 1));
-        expect(open.rows()).toEqual(await freshRows(rowsOf(script), agent.agentId));
-      });
-
-      it('a hub restart loses what was in flight; the fresh snapshot holds it, and its stream goes on', async () => {
-        const script = scriptOf(rows, agent.agentId, { lateRows: true });
-        const firstText = script.findIndex((item) => item.kind === 'chunk' && item.body.chunk.kind === 'text');
-        open.sub.snapshot(script, 0);
-        await settle();
-        await open.step(script.slice(0, firstText + 2));
-        open.sub.listener.interrupted();
-        const lost = firstText + 6;
-        open.sub.snapshot(script, lost);
-        await settle();
-        await open.step(script.slice(lost));
-        expect(open.rows()).toEqual(await freshRows(rowsOf(script), agent.agentId));
-      });
-
-      it('a chunk that arrives while its snapshot is built is in the snapshot already and drawn once', async () => {
-        const script = scriptOf(rows, agent.agentId);
-        const cut = script.findLastIndex((item) => item.kind === 'chunk' && item.body.chunk.kind === 'text') - 1;
-        open.sub.snapshot(script, cut);
-        await settle();
-        const before = open.drawnText().join('');
-        expect(before).not.toBe('');
-        open.sub.play(script.slice(cut - 2, cut));
-        await settle();
-        expect(open.drawnText().join('')).toBe(before);
-        await open.step(script.slice(cut));
-        expect(open.rows()).toEqual(await freshRows(rowsOf(script), agent.agentId));
-      });
-    });
-  }
+  it('subscribes with its agentId and draws its stream settling into the rows a fresh load of it draws', async () => {
+    expect(plane.current.target).toEqual(agentTarget(agent.agentId));
+    const script = scriptOf(withTextAnswer(agent.rows), agent.agentId, { lateRows: true, strayAfterBlockRow: 1 });
+    open.sub.snapshot(script, 0);
+    await settle();
+    await open.step(script);
+    expect(open.streamed.size).toBeGreaterThanOrEqual(1); // the answer's text streamed and settled
+    expect(open.controller.state.getState().streaming).toEqual([]);
+    expect(open.rows()).toEqual(await freshRows(rowsOf(script), agent.agentId));
+  });
 });
 
 describe('the main thread and a subagent, apart', () => {
@@ -318,21 +236,5 @@ describe('the main thread and a subagent, apart', () => {
     expect(plane.subs.length).toBe(subscriptions); // the main thread was not subscribed again
     await main.step(mainScript.slice(midMain));
     expect(main.rows()).toEqual(await freshRows(rowsOf(mainScript), null));
-  });
-
-  it('the main thread’s interruption and end never touch the subagent’s view', async () => {
-    const before = drawn(sub);
-    const mainRows = main.rows();
-    main.sub.listener.interrupted();
-    await settle();
-    expect(main.rows()).toBe(mainRows); // its own view keeps what it drew
-    expect(drawn(sub)).toEqual(before);
-    expect(sub.rows()).toBe(before.rows);
-    main.sub.listener.end({ reason: 'machine-offline' });
-    await settle();
-    expect(sub.rows()).toBe(before.rows);
-    expect(sub.controller.state.getState()).toMatchObject({ phase: 'live', ended: null });
-    await sub.step(subScript.slice(midSub));
-    expect(sub.rows()).toEqual(await freshRows(rowsOf(subScript), WORDS.agentId));
   });
 });

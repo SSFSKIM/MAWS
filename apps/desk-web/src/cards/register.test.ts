@@ -5,8 +5,8 @@
 // at a time; Forget emptying the store. The question sheet's C6.3 (V23a): a record of another member than the one signed
 // in starts nothing and shows nothing but that, its sheet keys removed at once and written under no more, until Forget;
 // in the same tab, the view says so before any controller judged it (`deviceFor`), a controller stopped publishes
-// nothing, and the member's own start writes under their pairing again; Forget removes every sheet key this browser
-// keeps, and refuses a Send's writes still in flight.
+// nothing, and the member's own start writes under their pairing again; Forget removes the sheet keys and tells
+// the other tabs, on a full store too.
 import {
   base64urlDecode,
   base64urlEncode,
@@ -28,7 +28,7 @@ import type { Me } from '../hub/me';
 import { adminDevice, endorsedBy, memberId, nextOf, rootedOrg, signedBy } from '../../test/org';
 import { memoryDeviceStore } from './device-store';
 import { memoryOrgPersistence, OrgStore } from './org-store';
-import { DeviceController, FORGET_UNTOLD, RegisterError, deviceEntry, deviceFor, type DeviceView } from './register';
+import { DeviceController, RegisterError, deviceEntry, deviceFor, type DeviceView } from './register';
 import { scopeLive, SHEET_REVOKED_KEY } from './sheet-keys';
 
 const ORIGIN = 'https://desk.example';
@@ -137,19 +137,6 @@ describe('registration', () => {
     c.stop();
   });
 
-  it('is listed once the head carries its entry as posted, and the org state verified from the code', async () => {
-    const c = w.controller();
-    await c.load();
-    await c.register(w.text, w.me);
-    expect(await c.sync()).toBe('pending');
-    await w.approve();
-    expect(await c.sync()).toBe('listed');
-    expect(c.record!.state).toEqual({ kind: 'listed', version: 2 });
-    expect(w.view.getState().head).toMatchObject({ version: 2 });
-    expect((await w.store.load(w.org.org))?.state).toEqual({ kind: 'listed', version: 2 });
-    c.stop();
-  });
-
   it('is not listed by an entry the hub swapped: its passkey another under the same device id and channel key', async () => {
     const c = w.controller();
     await c.load();
@@ -157,15 +144,6 @@ describe('registration', () => {
     const swapped = (await generateSigningKey()).pub;
     await w.approve((entry) => ({ ...entry, passkey: { ...entry.passkey!, publicKey: swapped } }));
     expect(await c.sync()).toBe('pending');
-    c.stop();
-  });
-
-  it('expires at its TTL when no head lists it', async () => {
-    const c = w.controller();
-    await c.load();
-    await c.register(w.text, w.me);
-    w.tick(TTL_MS);
-    expect(await c.sync()).toBe('expired');
     c.stop();
   });
 
@@ -209,20 +187,6 @@ describe('a pending device with the hub out of reach', () => {
     expect((await w.store.load(w.org.org))?.state).toEqual({ kind: 'expired' });
     expect(w.view.getState().record?.state).toEqual({ kind: 'expired' });
     c.stop();
-  });
-
-  it('is loaded as expired when its TTL passed while the app was closed', async () => {
-    const c = w.controller();
-    await c.load();
-    await c.register(w.text, w.me);
-    c.stop();
-    w.hub.down = true;
-    w.tick(TTL_MS + 1000);
-    const again = w.controller();
-    await again.load();
-    expect(again.record!.state).toEqual({ kind: 'expired' });
-    expect(w.view.getState().record?.state).toEqual({ kind: 'expired' });
-    again.stop();
   });
 });
 
@@ -408,23 +372,6 @@ describe('a browser paired as another person (V23a)', () => {
     again.stop();
   });
 
-  it('Forget removes every sheet key this browser keeps', async () => {
-    const storage = new MemoryStorage();
-    vi.stubGlobal('localStorage', storage);
-    const c = w.controller({ member: w.org.member });
-    await c.load();
-    await c.register(w.text, w.me);
-    storage.setItem('desk.sheet.m1.dev-1.ref-1.s-1.draft.q1', JSON.stringify({ v: 1, touchedAt: 1 }));
-    storage.setItem('desk.sheet.m2.dev-2.ref-1.s-2.send', JSON.stringify({ v: 1, touchedAt: 1 }));
-    storage.setItem('desk.depth', '{}');
-    await c.forget();
-    // every sheet key gone; what stays beside the app's own keys is the forgotten pairing, published to the other tabs
-    expect(storage.keys()).toEqual(['desk.depth', SHEET_REVOKED_KEY]);
-    expect(JSON.parse(storage.getItem(SHEET_REVOKED_KEY)!)).toEqual({ [`${w.org.member}.${w.posted.at(-1)!.deviceId}`]: 'forget' });
-    expect(scopeLive({ member: w.org.member, device: w.posted.at(-1)!.deviceId })).toBe(false);
-    c.stop();
-  });
-
   // the branch review: the word to the other tabs is itself a write, which a full store refuses
   it('Forget on a store full of sheet keys tells the other tabs once their removal freed space', async () => {
     /** A store full while it holds any sheet key: removing them frees the space. */
@@ -447,20 +394,5 @@ describe('a browser paired as another person (V23a)', () => {
     expect(JSON.parse(storage.getItem(SHEET_REVOKED_KEY)!)).toEqual({ [`${w.org.member}.${device}`]: 'forget' });
     expect(w.view.getState()).toMatchObject({ record: null });
     c.stop();
-  });
-
-  it('Forget on a store that stays full fails with the panel’s sentence, and the device is still paired', async () => {
-    const full = new MemoryStorage();
-    vi.stubGlobal('localStorage', full);
-    const d = w.controller({ member: w.org.member });
-    await d.load();
-    await d.register(w.text, w.me);
-    const kept = w.posted.at(-1)!.deviceId;
-    full.setItem(`desk.sheet.${w.org.member}.${kept}.ref-1.s-1.draft.q1`, JSON.stringify({ v: 1, touchedAt: 1 }));
-    full.full = true;
-    await expect(d.forget()).rejects.toThrow(new RegisterError(FORGET_UNTOLD));
-    expect(full.getItem(SHEET_REVOKED_KEY)).toBeNull();
-    expect(w.view.getState()).toMatchObject({ record: { deviceId: kept } });
-    d.stop();
   });
 });

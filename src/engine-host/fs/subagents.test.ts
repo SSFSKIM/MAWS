@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { appendFile, mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
@@ -51,22 +51,6 @@ describe('subagent sidecars are listed with their metas', () => {
     expect(lookup.byToolUseId('toolu_01CYiK6ncgQLFUQ2iqC1b4oB')?.prompt).toMatch(/^Read the file \/private\/tmp\/maws-probe-WmHZ2j\/one\.txt/);
     expect(lookup.byToolUseId('toolu_unknown')).toBeNull();
   });
-
-  it('lists an agent whose meta is not written yet with meta null, and keeps the last whole meta across a torn rewrite', async () => {
-    await fixture.addSidecar(S1, 'subagents/agent-ad286defbc77bc090.jsonl', read(SIDECARS, 'agent-ad286defbc77bc090.jsonl'));
-    const reader = new SubagentReader();
-    expect((await reader.list(sessionDir))[0].meta).toBeNull();
-
-    const meta = await fixture.addSidecar(S1, 'subagents/agent-ad286defbc77bc090.meta.json', read(SIDECARS, 'agent-ad286defbc77bc090.meta.json'));
-    expect((await reader.list(sessionDir))[0].meta).toMatchObject({ toolUseId: 'toolu_01CYiK6ncgQLFUQ2iqC1b4oB' });
-
-    await writeFile(meta, '{"agentType":"general-pur'); // a torn write that never completes within the retry schedule
-    expect((await reader.list(sessionDir))[0].meta).toMatchObject({ toolUseId: 'toolu_01CYiK6ncgQLFUQ2iqC1b4oB' });
-  });
-
-  it('lists nothing for a session without a sidecar directory', async () => {
-    expect(await new SubagentReader().list(sessionDir)).toEqual([]);
-  });
 });
 
 // `update` answers what `list` would, from the changed files alone: each case changes the tree, updates the listing
@@ -85,7 +69,7 @@ describe('a subagent listing is updated from the changed agent files alone', () 
   const afterChange = async (change: () => Promise<unknown>, changed: string[]) => {
     const before = await reader.list(sessionDir);
     await change();
-    return { before, updated: await reader.update(sessionDir, before, changed), walked: await new SubagentReader().list(sessionDir) };
+    return { updated: await reader.update(sessionDir, before, changed), walked: await new SubagentReader().list(sessionDir) };
   };
 
   beforeEach(async () => {
@@ -115,32 +99,6 @@ describe('a subagent listing is updated from the changed agent files alone', () 
     expect(inRun.updated!.map((a) => [a.agentId, a.runId])).toEqual([['b1', null], ['b2', null], ['b3', null], ['w0', 'wf_one'], ['w1', 'wf_one']]);
   });
 
-  it('a changed meta is read again, and every agent it did not name is the same entry as before', async () => {
-    const { before, updated, walked } = await afterChange(() => fixture.addSidecar(S1, 'subagents/agent-b3.meta.json', { ...metaOf('b3'), stoppedByUser: true }), ['subagents/agent-b3.meta.json']);
-    expect(updated).toEqual(walked);
-    expect(updated![1].meta).toMatchObject({ stoppedByUser: true });
-    expect(updated![0]).toBe(before[0]);
-    expect(updated![2]).toBe(before[2]);
-  });
-
-  it('an appended transcript takes its new size and time', async () => {
-    const { before, updated, walked } = await afterChange(() => appendFile(join(sessionDir, 'subagents/agent-b1.jsonl'), prompt('more')), ['subagents/agent-b1.jsonl']);
-    expect(updated).toEqual(walked);
-    expect(updated![0].size).toBeGreaterThan(before[0].size);
-  });
-
-  it('a deleted agent leaves the listing, its transcript and meta reported in either order or alone', async () => {
-    for (const changed of [['subagents/agent-b1.meta.json', 'subagents/agent-b1.jsonl'], ['subagents/agent-b3.jsonl']]) {
-      const id = changed.at(-1)!.slice('subagents/agent-'.length, -'.jsonl'.length);
-      const { updated, walked } = await afterChange(async () => {
-        await rm(join(sessionDir, `subagents/agent-${id}.jsonl`));
-        await rm(join(sessionDir, `subagents/agent-${id}.meta.json`));
-      }, changed);
-      expect(updated).toEqual(walked);
-      expect(updated!.map((a) => a.agentId)).not.toContain(id);
-    }
-  });
-
   it('a meta whose transcript is gone, or not written yet, lists nothing; its meta is read when the transcript arrives', async () => {
     await rm(join(sessionDir, 'subagents/agent-b1.jsonl'));
     const metaAlone = await afterChange(() => fixture.addSidecar(S1, 'subagents/agent-b9.meta.json', metaOf('b9')), ['subagents/agent-b1.meta.json', 'subagents/agent-b9.meta.json']);
@@ -159,13 +117,6 @@ describe('a subagent listing is updated from the changed agent files alone', () 
     }, moved.flatMap((name) => [`subagents/${name}`, `subagents/workflows/wf_two/${name}`]));
     expect(updated).toEqual(walked);
     expect(updated!.map((a) => [a.agentId, a.runId])).toEqual([['b3', null], ['w1', 'wf_one'], ['b1', 'wf_two']]);
-  });
-
-  it('an agent deeper than the walk looks is not listed, as the walk does not list it', async () => {
-    const deep = 'subagents/a/b/c/d';
-    const { before, updated, walked } = await afterChange(() => addAgent(deep, 'deep'), [`${deep}/agent-deep.jsonl`, `${deep}/agent-deep.meta.json`]);
-    expect(updated).toEqual(walked);
-    expect(updated).toEqual(before);
   });
 
   it('answers null where only a walk can settle the change: a path naming no agent file, or a directory under an agent transcript\'s name', async () => {

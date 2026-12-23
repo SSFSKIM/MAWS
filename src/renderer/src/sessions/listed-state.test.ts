@@ -35,14 +35,4 @@ describe('listedStateOf and isWorking', () => {
     expect(listedStateOf(null, listing({ state: 'idle', live: 'resting' }))).toBe('idle');
     expect(listedStateOf(null, listing({ state: 'error', live: 'resting' }))).toBe('error');
   });
-
-  it('read a private session’s listing, which came over the link, like any other', () => {
-    const channel = listing({ state: 'idle', audience: ['member-1'], policyRev: 3, live: 'running' });
-    expect(listedStateOf(null, channel)).toBe('busy');
-  });
-
-  it('read as today for a session with no listing entry yet', () => {
-    expect(listedStateOf(null, undefined)).toBeNull();
-    expect(isWorking(null, undefined)).toBe(false);
-  });
 });

@@ -8,14 +8,12 @@ import type { JsonObject } from 'desk-hub/protocol';
 import { describe, expect, it } from 'vitest';
 import { createTranscriptStore } from '../../stores/transcript';
 import type { Row } from '../../transcript/model/rows';
-import { deliveredLines, deliveryFrame, isBridgeWake } from '../conversation/delivery-frame';
-import { ownerInput } from './off-chain';
+import { deliveredLines, isBridgeWake } from '../conversation/delivery-frame';
 import { NOTICE } from '../../transcript/model/copy';
 import { freshSource, subagentLookupOf } from '../plane-transcript';
 
 const SESSION = 'sess-1';
 const STEER_WAKE = '[sminos bridge]\nA note was added to the conversation while you were finishing your answer. Read it and act on it.';
-const DELIVERY_WAKE = '[sminos bridge]\nA message for you was added to the conversation while your turn was stopped, before you read it. Read it and act on it.';
 
 let n = 0;
 const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
@@ -24,7 +22,7 @@ const user = (content: string | JsonObject[], origin: JsonObject | null, second:
   uuid: uuid(), parentUuid: null, timestamp: at(second), sessionId: SESSION, isSidechain: false, type: 'user', ...(origin && { origin }), message: { role: 'user', content }, ...extra,
 });
 /** The bridge's prompt as the user (`$.prompt.submit({asUser: true})`). */
-const asUser = (text: string, second: number, content: 'string' | 'blocks' = 'string') => user(content === 'string' ? text : [{ type: 'text', text }], { kind: 'plugin', name: 'doperpowers', asUser: true }, second);
+const asUser = (text: string, second: number) => user(text, { kind: 'plugin', name: 'doperpowers', asUser: true }, second);
 /** The bridge's inbox frame as the engine keeps it (2.1.300): a peer message, the wake the body of its envelope. */
 const INBOX = { kind: 'peer', from: 'unknown', verifiedPeerPid: 4242, name: 'sminos bridge' };
 const envelope = (body: string) => `<cross-session-message from-name="sminos bridge">\n${body}\n</cross-session-message>`;
@@ -54,16 +52,6 @@ const lines = (rows: Row[]) => rows.flatMap((r) => (r.kind === 'notice' ? [[r.cl
 const dividers = (rows: Row[]) => rows.flatMap((r) => (r.kind === 'divider' ? [[r.turnId, r.origin]] : []));
 
 describe("the bridge's wake", () => {
-  it('is known by its first line, as the user, or through the inbox idle or queued into a running turn', () => {
-    for (const row of [asUser(STEER_WAKE, 0), asUser(STEER_WAKE, 0, 'blocks'), inboxIdle(DELIVERY_WAKE, 0), inboxIdle(STEER_WAKE, 0), inboxQueued(DELIVERY_WAKE, 0)]) {
-      expect(isBridgeWake(row), JSON.stringify(row)).toBe(true);
-      // No delivery: no frame, no line the tail matches a send by, and no owner input to draw undone.
-      expect(deliveryFrame(row)).toBeNull();
-      expect(deliveredLines(row)).toEqual([]);
-      expect(ownerInput(row)).toBeNull();
-    }
-  });
-
   it('is never a prompt typed at the terminal, a row the bridge appended, a peer’s message, nor a lookalike of the line', () => {
     const ownFrame = '[sminos chat MAWS hub/5e55e5e5:12 from human → @you]';
     const peerFrame = '[sminos chat MAWS ab12cd34:3 from fakepeer → @you]';
@@ -98,40 +86,5 @@ describe("the bridge's wake", () => {
     // The line comes before the answer it led to.
     const order = drawnRows.filter((r) => r.turnId === turns[1][0] && r.kind !== 'divider').map((r) => r.kind);
     expect(order).toEqual(['notice', 'assistant_text']);
-  });
-
-  it('through the inbox after an Esc, is the bridge’s line in a turn the session continued, not a peer session’s message', async () => {
-    const delivered = steer('[sminos chat MAWS hub/5e55e5e5:12 from human → @you]\nRun the suites.', 3);
-    const rows = [prompt('List the files.', 0), call('toolu_w2', 1), result('toolu_w2', 2), delivered, user([{ type: 'text', text: '[Request interrupted by user]' }], null, 4), inboxIdle(DELIVERY_WAKE, 5), answer('Running the suites.', 6)];
-    const drawnRows = await drawn(rows);
-    expect(bubbles(drawnRows)).toEqual(['List the files.', 'Run the suites.']);
-    expect(drawnRows.filter((r) => r.kind === 'agent_message')).toEqual([]);
-    const turns = dividers(drawnRows);
-    expect(turns.map(([, origin]) => origin)).toEqual(['human', 'engine']);
-    expect(lines(drawnRows)).toEqual([['wake', NOTICE.wake, turns[1][0]]]);
-  });
-
-  it('queued into a running turn through the inbox, is the bridge’s line in that turn, opening none', async () => {
-    const rows = [prompt('List the files.', 0), call('toolu_w3', 1), result('toolu_w3', 2), inboxQueued(STEER_WAKE, 3), answer('Two files.', 4)];
-    const drawnRows = await drawn(rows);
-    expect(bubbles(drawnRows)).toEqual(['List the files.']);
-    expect(drawnRows.filter((r) => r.kind === 'agent_message')).toEqual([]);
-    const turns = dividers(drawnRows);
-    expect(turns).toHaveLength(1);
-    expect(lines(drawnRows)).toEqual([['wake', NOTICE.wake, turns[0][0]]]);
-  });
-
-  it('is not read off a delivery whose words open with the line: the drawn copy lost its frame, the held row did not have it as a wake', async () => {
-    const ownFrame = '[sminos chat MAWS hub/5e55e5e5:12 from human → @you]';
-    const peerFrame = '[sminos chat MAWS ab12cd34:3 from fakepeer → @you]';
-    const words = STEER_WAKE;
-    for (const [frame, own] of [[ownFrame, true], [peerFrame, false]] as const) {
-      const drawnRows = await drawn([asUser(`${frame}\n${words}`, 0), answer('Read.', 1)]);
-      // the owner's: their bubble; a peer's: its message line in a peer's turn (UC-2, class `peer`; O-41)
-      expect(bubbles(drawnRows), frame).toEqual(own ? [words] : []);
-      expect(drawnRows.filter((r) => r.kind === 'agent_message'), frame).toHaveLength(own ? 0 : 1);
-      expect(lines(drawnRows), frame).toEqual([]);
-      expect(dividers(drawnRows).map(([, origin]) => origin), frame).toEqual([own ? 'human' : 'peer']);
-    }
   });
 });

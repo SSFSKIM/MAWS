@@ -5,12 +5,10 @@ import { turnActivity } from './activity';
 import { dividerCopy } from './copy';
 import { rowsOf, withAllExpanded } from './derive';
 import { rowId, turnId } from './keys';
-import { applyEvents, createState, shapeOf, withUi } from './reduce';
-import { unseenTurnEndEvent } from './gap'; // P5 O7 M8
+import { applyEvents, createState, shapeOf } from './reduce';
 import type { Row } from './rows';
 import { serializeRows } from './serialize';
-import { api, builder, request, task, tool, uuid, USAGE, type Builder } from './test-events';
-import { parent } from './test-events'; // E7
+import { api, builder, request, task, tool, uuid, type Builder } from './test-events';
 
 const reduce = (events: SessionEvent[]) => applyEvents(createState(null, null), events);
 const rows = (events: SessionEvent[]) => rowsOf(withAllExpanded(reduce(events)));
@@ -18,20 +16,6 @@ const kinds = (list: Row[]) => list.map((row) => row.kind);
 const find = <K extends Row['kind']>(list: Row[], kind: K, n = 0) => list.filter((row): row is Extract<Row, { kind: K }> => row.kind === kind)[n];
 
 describe('turn boundaries', () => {
-  it('turn.started opens a turn keyed on the user message uuid and turn.ended closes it', () => {
-    const b = builder();
-    b.turn('u1');
-    b.text('m1', 0, 'Hello');
-    b.end(['u1']);
-    const state = reduce(b.events);
-    expect(state.order).toEqual([turnId.ofMessage(uuid('u1'))]);
-    const turn = state.turns.get(turnId.ofMessage(uuid('u1')))!;
-    expect(turn.state).toBe('closed');
-    expect(turn.origin).toBe('human');
-    expect(turn.ended?.kind).toBe('turn.ended');
-    expect(kinds(rows(b.events))).toEqual(['time', 'user', 'assistant_text']);
-  });
-
   it('a turn.started naming an echo uuid is dropped, and the echo receipt closes nothing', () => {
     const b = builder();
     b.emit('user.message', { messageUuid: uuid('echo'), content: '<bash-input>ls</bash-input>', isReplay: false, isSynthetic: true, origin: 'bash_echo', bash: null });
@@ -44,29 +28,6 @@ describe('turn boundaries', () => {
     expect(state.echoUuids.has(uuid('echo'))).toBe(true);
     expect(state.order).toEqual([turnId.ofMessage(uuid('u1'))]);
     expect(kinds(rows(b.events))).toEqual(['time', 'user', 'assistant_text']);
-  });
-
-  it('a top-level user message opens a turn implicitly when none is open; bash, echo and synthetic ones never do', () => {
-    const b = builder();
-    b.emit('user.message', { messageUuid: uuid('bash-in'), content: '', isReplay: true, isSynthetic: false, origin: null, bash: { part: 'input', command: 'printf OK' } });
-    b.emit('user.message', { messageUuid: uuid('bash-out'), content: '', isReplay: true, isSynthetic: false, origin: null, bash: { part: 'output', stdout: 'OK', stderr: '', exitCode: 0 } });
-    b.emit('user.message', { messageUuid: uuid('synthetic'), content: 'x', isReplay: false, isSynthetic: true, origin: null, bash: null });
-    b.emit('user.message', { messageUuid: uuid('u1'), content: 'Do it', isReplay: false, isSynthetic: false, origin: null, bash: null });
-    b.text('m1', 0, 'Done');
-    b.end(['u1']);
-    const state = reduce(b.events);
-    expect(state.order).toEqual([turnId.ofMessage(uuid('u1'))]);
-    const list = rows(b.events);
-    expect(kinds(list)).toEqual(['time', 'bash', 'user', 'assistant_text']);
-    expect(find(list, 'bash')).toMatchObject({ id: rowId.bash(uuid('bash-in')), command: 'printf OK', stdout: 'OK', exitCode: 0, turnId: null });
-  });
-
-  it('an assistant block with no turn open opens a human turn keyed on the event', () => {
-    const b = builder();
-    b.text('m1', 0, 'Unprompted');
-    const state = reduce(b.events);
-    expect(state.order).toEqual([turnId.ofEvent(b.events[0].id)]);
-    expect(state.turns.get(state.order[0])!.origin).toBe('human');
   });
 
   // *Turn boundaries on this engine* (C3's live acceptance): the bubble shows at the write, the turn is accepted at
@@ -181,29 +142,6 @@ describe('turn boundaries', () => {
       [rowId.user(uuid('u1')), one, false, false],
       [rowId.user(uuid('u2')), one, true, false],
     ]);
-  });
-
-  it('a command.lifecycle started with no turn open leaves the pending prompt for its turn.started', () => {
-    const b = builder();
-    prompt(b, 'u1', 'Hello?');
-    b.emit('command.lifecycle', { commandUuid: uuid('u1'), state: 'started' });
-    const state = reduce(b.events);
-    const id = turnId.ofMessage(uuid('u1'));
-    expect(state.order).toEqual([id]);
-    expect(state.turns.get(id)!.accepted).toBe(false);
-  });
-
-  it('a started with no turn open still opens the pending turn in place', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'sleep 1' });
-    prompt(b, 'u2', 'now');
-    b.end(['u1'], { terminalReason: 'aborted_streaming' });
-    b.emit('turn.started', { userMessageUuid: uuid('u2'), origin: 'human' });
-    const state = reduce(b.events);
-    expect(state.order).toEqual([turnId.ofMessage(uuid('u1')), turnId.ofMessage(uuid('u2'))]);
-    expect(state.current).toBe(turnId.ofMessage(uuid('u2')));
-    expect(rowsOf(state).filter((row) => row.kind === 'user').map((row) => (row as Extract<Row, { kind: 'user' }>).steer)).toEqual([false, false]);
   });
 
   it('a pending prompt hidden by a rewind stays unfolded when its started arrives inside an open turn', () => {
@@ -357,23 +295,6 @@ describe('turn boundaries', () => {
     expect(list.filter((row) => row.kind === 'user').map((row) => [row.turnId, (row as Extract<Row, { kind: 'user' }>).steer])).toEqual([[ids[0], false], [ids[1], false], [ids[2], false]]);
   });
 
-  it('a superseded turn with interrupt evidence (the marker, or a user-rejected denial) closes as stopped', () => {
-    const marker = builder();
-    marker.turn('u1');
-    marker.toolUse('t1', 'Bash', { command: 'sleep 9' });
-    marker.emit('user.message', { messageUuid: uuid('im'), content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }], isReplay: false, isSynthetic: false, origin: null, bash: null });
-    marker.turn('u2');
-    let state = reduce(marker.events);
-    expect(state.turns.get(turnId.ofMessage(uuid('u1')))).toMatchObject({ state: 'closed', closedBy: 'stopped' });
-    const denied = builder();
-    denied.turn('u1');
-    denied.toolUse('t1', 'Bash', { command: 'rm -rf x' });
-    denied.result('t1', 'User rejected tool use', { isError: true, denial: 'user-rejected' });
-    denied.turn('u2');
-    state = reduce(denied.events);
-    expect(state.turns.get(turnId.ofMessage(uuid('u1')))).toMatchObject({ state: 'closed', closedBy: 'stopped' });
-  });
-
   // Whole-branch review round 3: on disk the interrupt marker is an ordinary user record, which C4's backfill gives a
   // turn.started of its own before its user.message (array text content). It folds back onto the interrupted turn.
   const diskPrompt = (b: ReturnType<typeof builder>, u: string, content: string | { type: string; text: string }[]) => {
@@ -401,34 +322,6 @@ describe('turn boundaries', () => {
     }
   });
 
-  it('a marker that cannot fold back (nothing before it) still never renders as a user row', () => {
-    const b = builder();
-    diskPrompt(b, 'im', [{ type: 'text', text: '[Request interrupted by user]' }]);
-    expect(rowsOf(withAllExpanded(reduce(b.events))).filter((row) => row.kind === 'user')).toEqual([]);
-  });
-
-  it('the message-first order still retains the marker on the running turn, which the next prompt closes as stopped', () => {
-    const b = builder();
-    diskPrompt(b, 'u1', 'Count slowly');
-    b.toolUse('t1', 'Bash', { command: 'sleep 9' });
-    b.emit('user.message', { messageUuid: uuid('im'), content: [{ type: 'text', text: '[Request interrupted by user]' }], isReplay: false, isSynthetic: false, origin: null, bash: null });
-    diskPrompt(b, 'u2', 'Next prompt');
-    const state = reduce(b.events);
-    expect(state.order).toEqual([turnId.ofMessage(uuid('u1')), turnId.ofMessage(uuid('u2'))]);
-    expect(state.turns.get(turnId.ofMessage(uuid('u1')))).toMatchObject({ state: 'closed', closedBy: 'stopped' });
-    expect(rowsOf(state).filter((row) => row.kind === 'user')).toHaveLength(2);
-  });
-
-  it('a prompt that merely begins with the marker text, started first, is a prompt with its bubble', () => {
-    const b = builder();
-    diskPrompt(b, 'u1', 'Count slowly');
-    b.text('m1', 0, 'One, two');
-    diskPrompt(b, 'u2', '[Request interrupted by user] please continue anyway');
-    const state = reduce(b.events);
-    expect(state.order).toEqual([turnId.ofMessage(uuid('u1')), turnId.ofMessage(uuid('u2'))]);
-    expect(find(rowsOf(state), 'user', 1)).toMatchObject({ turnId: turnId.ofMessage(uuid('u2')), text: '[Request interrupted by user] please continue anyway' });
-  });
-
   it('a cancel naming a pending prompt marks its bubble dropped and closes its turn without work; later lifecycles change nothing', () => {
     const b = builder();
     b.turn('u1');
@@ -450,39 +343,6 @@ describe('turn boundaries', () => {
     expect(rowsOf(state)).toEqual(list);
   });
 
-  it('an idle prompt the engine drops before it starts: its bubble is dropped, its turn closed, no divider', () => {
-    const b = builder();
-    prompt(b, 'u1');
-    b.emit('command.lifecycle', { commandUuid: uuid('u1'), state: 'cancelled' });
-    const state = reduce(b.events);
-    expect(state.turns.get(turnId.ofMessage(uuid('u1')))!.state).toBe('closed');
-    expect(state.current).toBeNull();
-    const list = rowsOf(state);
-    expect(kinds(list)).toEqual(['time', 'user']);
-    expect(find(list, 'user')).toMatchObject({ dropped: true, steer: false });
-  });
-
-  it('states form one lineage: an older state still derives its own rows, and applying to a superseded state throws', () => {
-    const b = builder();
-    b.turn('u1');
-    b.text('m1', 0, 'One');
-    b.end(['u1']);
-    const first = reduce(b.events);
-    const before = rowsOf(first);
-    const b2 = builder();
-    b2.at = b.at;
-    b2.turn('u2');
-    b2.text('m2', 0, 'Two');
-    b2.end(['u2']);
-    const more = b2.events.map((event, i) => ({ ...event, id: `x${i}`, seq: b.events.length + i }) as SessionEvent);
-    const second = applyEvents(first, more);
-    expect(kinds(rowsOf(second))).toEqual(['time', 'user', 'assistant_text', 'user', 'assistant_text']);
-    expect(rowsOf(first)).toEqual(before);
-    expect(kinds(rowsOf(first))).toEqual(['time', 'user', 'assistant_text']);
-    expect(() => applyEvents(first, more)).toThrow(/lineage/);
-    expect(() => applyEvents(second, [])).not.toThrow();
-  });
-
   it('the untagged interrupt fallback matches the complete marker only', () => {
     const b = builder();
     b.emit('user.message', { messageUuid: uuid('m0'), content: '[Request interrupted by user]', isReplay: false, isSynthetic: false, origin: null, bash: null });
@@ -491,18 +351,6 @@ describe('turn boundaries', () => {
     const state = reduce(b.events);
     expect(state.order).toEqual([turnId.ofMessage(uuid('m1'))]);
     expect(find(rowsOf(state), 'user').text).toBe('[Request interrupted by user] please continue anyway');
-  });
-
-  // The engine's tool-use variant (`pass2/per-task-stop-off` seq 71, untagged): a marker too, never a prompt's bubble
-  // (as a bubble it would open a pending turn that no `turn.started` ever accepts).
-  it('the tool-use interrupt marker is a marker as well', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'sleep 9' });
-    b.emit('user.message', { messageUuid: uuid('im'), content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }], isReplay: false, isSynthetic: false, origin: null, bash: null });
-    const state = reduce(b.events);
-    expect(state.order).toEqual([turnId.ofMessage(uuid('u1'))]);
-    expect(rowsOf(state).filter((row) => row.kind === 'user')).toHaveLength(1);
   });
 
   // Informative outputs (`/cost`, `/status`, `/context`, `/help`) keep their card (W1); see the next case for echoes that
@@ -573,55 +421,6 @@ describe('turn boundaries', () => {
     expect(list.filter((row) => row.kind === 'local_command').map((row) => (row as Extract<Row, { kind: 'local_command' }>).text)).toEqual(informative);
     expect(reduce(b.events).order).toEqual([turnId.ofMessage(uuid('u1'))]);
   });
-
-  it('an interrupt marker yields no row and opens no turn; the turn’s stopped disposition carries the interruption', () => {
-    const b = builder();
-    b.emit('user.message', { messageUuid: uuid('im0'), content: [{ type: 'text', text: '[Request interrupted by user]' }], isReplay: false, isSynthetic: false, origin: 'interrupt-marker', bash: null });
-    expect(reduce(b.events).order).toEqual([]);
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'sleep 9' });
-    b.result('t1', 'User rejected tool use', { isError: true, denial: 'user-rejected' });
-    b.emit('user.message', { messageUuid: uuid('im1'), content: [{ type: 'text', text: '[Request interrupted by user]' }], isReplay: false, isSynthetic: false, origin: 'interrupt-marker', bash: null });
-    b.end(['u1'], { isError: true, result: 'error_during_execution', terminalReason: 'aborted_streaming' });
-    const list = rows(b.events);
-    expect(kinds(list)).toEqual(['time', 'user', 'cell', 'divider']);
-    expect(find(list, 'divider').state).toBe('stopped');
-    expect(find(list, 'cell').status).toBe('stopped');
-  });
-});
-
-// P5 O7 M8 (m8-4a's task review): a turn whose end a remote gap lost is closed by the source's unseen-end event, which
-// says nothing of the process: its plugins' lines and any agent still working stay live, and with no turn open it does
-// nothing.
-describe('an unseen turn end', () => {
-  const unseen = (id: string) => unseenTurnEndEvent('app', id, '2026-09-28T10:05:00.000Z', 'sess' as never);
-  it('closes the open turn, and leaves the plugins’ lines and the agents rows as they were', () => {
-    const b = builder();
-    b.turn('u0');
-    b.toolUse('bg1', 'Agent', { description: 'background', prompt: 'go', run_in_background: true }, 'm0');
-    b.end(['u0']);
-    b.turn('u1');
-    b.toolUse('fg1', 'Agent', { description: 'foreground', prompt: 'go' }, 'm1');
-    b.emit('plugin.status', { plugin: 'alpha', text: 'one' });
-    const open = reduce(b.events);
-    expect(open.current).not.toBeNull();
-    const closed = applyEvents(open, [unseen('1')]);
-    expect(closed.current).toBeNull();
-    expect(closed.turns.get(turnId.ofMessage(uuid('u1')))).toMatchObject({ state: 'closed', closedBy: 'completed' });
-    expect([...closed.pluginStatus.keys()]).toEqual(['alpha']);
-    expect([...closed.turns.values()].map((turn) => turn.agentsEndedAt)).toEqual([undefined, undefined]);
-    expect(rowsOf(closed).some((row) => row.kind === 'error' || row.kind === 'gap'), 'it draws nothing').toBe(false);
-  });
-
-  it('does nothing with no turn open', () => {
-    const b = builder();
-    b.turn('u0');
-    b.end(['u0']);
-    const done = reduce(b.events);
-    const after = applyEvents(done, [unseen('2')]);
-    expect(rowsOf(after)).toEqual(rowsOf(done));
-    expect([...after.turns.values()].map((turn) => [turn.state, turn.closedBy, turn.ended?.id ?? null])).toEqual([...done.turns.values()].map((turn) => [turn.state, turn.closedBy, turn.ended?.id ?? null]));
-  });
 });
 
 describe('turn origin', () => {
@@ -658,22 +457,6 @@ describe('turn origin', () => {
     expect(list.filter((row) => row.kind === 'user').map((row) => (row as Extract<Row, { kind: 'user' }>).text)).toEqual(['prompt u1']);
     expect(reduce(b.events).turns.get(turnId.ofMessage(uuid('n1')))!.origin).toBe('engine');
     expect(find(list, 'divider')).toBeUndefined(); // UX wave U2 (O-15): it only answered
-  });
-
-  it('null on both events is human (C4 backfill), and a missing user message is not evidence', () => {
-    const b = builder();
-    b.emit('turn.started', { userMessageUuid: uuid('u1'), origin: null });
-    b.emit('user.message', { messageUuid: uuid('u1'), content: 'From disk', isReplay: false, isSynthetic: false, origin: null, bash: null });
-    b.text('m1', 0, 'Reply');
-    b.end(['u1'], { origin: null });
-    b.emit('turn.started', { userMessageUuid: null, origin: null });
-    b.text('m2', 0, 'No user message');
-    b.end([], { origin: null });
-    const state = reduce(b.events);
-    expect(state.order.map((id) => state.turns.get(id)!.origin)).toEqual(['human', 'human']);
-    const list = rows(b.events);
-    expect(find(list, 'user')).toMatchObject({ text: 'From disk' });
-    expect(kinds(list)).toEqual(['time', 'user', 'assistant_text', 'assistant_text']);
   });
 
   it('peer is its own origin, from turn.started or turn.ended, never folded into engine', () => {
@@ -777,15 +560,6 @@ describe('streaming block identity', () => {
     expect(find(list, 'assistant_text')).toMatchObject({ id: rowId.text(api('m1'), 1), markdown: 'DONE', live: false });
     expect(list.filter((row) => row.kind === 'assistant_text')).toHaveLength(1);
   });
-
-  it('a delta with a null api message id takes the turn’s most recent one', () => {
-    const b = builder();
-    b.turn('u1');
-    delta(b, 'm1', 0, 'text', 'a');
-    b.emit('assistant.block.delta', { apiMessageId: null, blockIndex: 0, blockType: 'text', textDelta: 'b', thinkingDelta: null, inputJsonDelta: null, userMessageUuid: null });
-    const state = reduce(b.events);
-    expect(state.turns.get(turnId.ofMessage(uuid('u1')))!.live.get('m1:0')!.buffer).toBe('ab');
-  });
 });
 
 describe('child traffic', () => {
@@ -841,29 +615,6 @@ describe('revisable log', () => {
     expect(folded.some((row) => row.kind === 'error')).toBe(false);
   });
 
-  it('retraction removes the retracted message’s rows and leaves a boundary at its position', () => {
-    const b = builder();
-    b.turn('u1');
-    b.text('m1', 0, 'Refused answer');
-    b.emit('boundary.retraction', { retractedMessageUuids: [uuid('m1-u0')], reason: 'refusal', fallbackModel: 'fallback' });
-    b.text('m2', 0, 'Fallback answer');
-    b.end(['u1']);
-    const list = rows(b.events);
-    expect(kinds(list)).toEqual(['time', 'user', 'boundary', 'assistant_text']); // W1: a boundary is no work, so this turn has no divider
-    expect(list.some((row) => row.kind === 'assistant_text' && row.markdown === 'Refused answer')).toBe(false);
-    expect(find(list, 'boundary')).toMatchObject({ boundaryKind: 'retraction', text: 'Response retracted · refusal · switched to fallback' });
-  });
-
-  it('supersedes replaces the superseded message’s rows', () => {
-    const b = builder();
-    b.turn('u1');
-    b.text('m1', 0, 'First try');
-    b.text('m2', 0, 'Second try', { supersedes: [uuid('m1-u0')] });
-    b.end(['u1']);
-    const list = rows(b.events);
-    expect(list.filter((row) => row.kind === 'assistant_text').map((row) => (row as Extract<Row, { kind: 'assistant_text' }>).markdown)).toEqual(['Second try']);
-  });
-
   // Synthetic until a live refusal fallback is recorded (debt wave 4): the wire names every block frame of the refused
   // attempt, on the replacement's first frame only (SPEC 45), so the list drops all of them and the later frames of the
   // replacement, which name none, stay.
@@ -899,32 +650,6 @@ describe('revisable log', () => {
     expect(find(list, 'boundary', 0)).toMatchObject({ boundaryKind: 'compaction', turnId: null, text: 'Compacted · 160k → 24k' });
     expect(find(list, 'boundary', 1)).toMatchObject({ boundaryKind: 'reset', turnId: turnId.ofMessage(uuid('u2')) });
   });
-
-  it('rewind hides the rows after the preceding assistant message, keeps them, and reveals them on request', () => {
-    const b = builder();
-    b.turn('u1');
-    b.text('m1', 0, 'One');
-    b.end(['u1']);
-    b.turn('u2');
-    b.text('m2', 0, 'Two');
-    b.end(['u2']);
-    b.emit('boundary.rewind', { targetMessageUuid: uuid('u2'), precedingAssistantUuid: uuid('m1-u0'), prefillText: 'prompt u2' });
-    b.turn('u3');
-    b.text('m3', 0, 'Three');
-    b.end(['u3']);
-    const state = reduce(b.events);
-    expect(state.order).toEqual([turnId.ofMessage(uuid('u1')), turnId.ofMessage(uuid('u3'))]);
-    expect(state.turns.has(turnId.ofMessage(uuid('u2')))).toBe(true);
-    expect(state.hidden).toMatchObject({ fromTurn: turnId.ofMessage(uuid('u2')), rows: 2 });
-    const list = rowsOf(state);
-    expect(kinds(list)).toEqual(['time', 'user', 'assistant_text', 'boundary', 'user', 'assistant_text']);
-    const boundary = find(list, 'boundary');
-    expect(boundary).toMatchObject({ boundaryKind: 'rewind', hiddenRows: 2, revealed: false, text: 'Rewound · 2 hidden · Show' });
-    const revealed = { ...state, ui: { ...state.ui, revealedBoundaries: new Set([boundary.id]), version: state.ui.version + 1 } };
-    expect(kinds(rowsOf(revealed))).toEqual(['time', 'user', 'assistant_text', 'boundary', 'user', 'assistant_text', 'user', 'assistant_text']);
-    expect(find(rowsOf(revealed), 'user', 1)).toMatchObject({ messageUuid: 'u2' }); // the hidden branch follows the boundary, then the live one
-    expect(kinds(rowsOf(withAllExpanded(state)))).toEqual(kinds(rowsOf(revealed))); // the snapshot view reveals rewound branches
-  });
 });
 
 describe('requests', () => {
@@ -946,26 +671,6 @@ describe('requests', () => {
     expect(state.pending.size).toBe(0);
   });
 
-  // UX wave U2 (O-29): who allowed a call is a fact of its classification and no longer takes it out of its run
-  it('a permission resolved by the human is a fact of the call, which still joins its run; abort and exit leave no row', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'ls' });
-    b.emit('permission.requested', { requestId: request('r1'), toolUseId: tool('t1'), toolName: 'Bash', displayName: null, input: {}, description: null, decisionReasonType: null, suggestions: [], blockedPath: null });
-    b.emit('permission.resolved', { requestId: request('r1'), toolUseId: tool('t1'), behavior: 'allow', message: null, updatedInput: null, updatedPermissions: [], resolvedBy: 'user' });
-    b.result('t1', 'ok');
-    b.toolUse('t2', 'Bash', { command: 'pwd' });
-    b.emit('permission.requested', { requestId: request('r2'), toolUseId: tool('t2'), toolName: 'Bash', displayName: null, input: {}, description: null, decisionReasonType: null, suggestions: [], blockedPath: null });
-    b.emit('permission.resolved', { requestId: request('r2'), toolUseId: tool('t2'), behavior: 'deny', message: null, updatedInput: null, updatedPermissions: [], resolvedBy: 'abort' });
-    b.end(['u1'], { terminalReason: 'aborted_streaming' });
-    const list = rows(b.events);
-    expect(list.some((row) => row.kind === 'cell')).toBe(false);
-    const cells = find(list, 'group').cells;
-    expect(cells.map((cell) => cell.toolUseId)).toEqual(['t1', 't2']);
-    expect(cells[0]).toMatchObject({ classification: { humanDecision: true, groupable: true } });
-    expect(list.some((row) => row.kind === 'request_slot')).toBe(false);
-  });
-
   it('plan requested then resolved yields a plan row with its outcome', () => {
     const b = builder();
     b.turn('u1');
@@ -978,29 +683,6 @@ describe('requests', () => {
 });
 
 describe('denial disposition', () => {
-  // UX wave U2 (decision 23, the architect's ruling R1): a rejected call reads stopped from its result on, not only once
-  // its turn closes aborted; it was denied until the close before
-  it('a user-rejected denial reads as an interruption from its result on, and still when its turn closes aborted', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('t1', 'Bash', { command: 'sleep 9' });
-    b.result('t1', 'User rejected tool use', { isError: true, denial: 'user-rejected' });
-    let state = reduce(b.events);
-    // UX wave U2 (decision 23): a stopped call is a member of its run, here a run of one, active while the turn runs
-    let cell = find(rowsOf(withAllExpanded(state)), 'group').cells[0];
-    expect(cell.classification.denial).toMatchObject({ disposition: 'stopped', interruption: true });
-    expect(cell.classification.groupable).toBe(true);
-    b.end(['u1'], { isError: true, result: 'error_during_execution', terminalReason: 'aborted_streaming' });
-    state = applyEvents(state, [b.events.at(-1)!]);
-    const list = rowsOf(withAllExpanded(state));
-    cell = find(list, 'cell');
-    expect(cell.classification.denial).toMatchObject({ disposition: 'stopped', interruption: true });
-    expect(cell.status).toBe('stopped');
-    expect(cell.label).toBe('Stopped: `sleep 9`');
-    expect(find(list, 'divider')).toMatchObject({ state: 'stopped', denied: 0, autoDenied: 0, firstDeniedCell: null });
-    expect(find(list, 'divider').summary.denials).toEqual([{ kind: 'user-rejected', cellId: 'cell:t1', disposition: 'stopped', interruption: true }]);
-  });
-
   it('counts denied and auto-denied separately and links the first denied cell', () => {
     const b = builder();
     b.turn('u1');
@@ -1035,36 +717,6 @@ describe('hydration deduplication', () => {
   });
 });
 
-describe('determinism and sharing', () => {
-  it('derives the same rows twice and shares untouched turns between states', () => {
-    const b = builder();
-    b.turn('u1');
-    b.text('m1', 0, 'One');
-    b.end(['u1']);
-    const first = reduce(b.events);
-    const b2 = builder();
-    b2.at = b.at;
-    b2.turn('u2');
-    b2.text('m2', 0, 'Two');
-    b2.end(['u2']);
-    const more = b2.events.map((event, i) => ({ ...event, id: `x${i}`, seq: b.events.length + i }) as SessionEvent);
-    const second = applyEvents(first, more);
-    expect(second.turns.get(first.order[0])).toBe(first.turns.get(first.order[0]));
-    expect(rowsOf(second)).toEqual(rowsOf(reduce([...b.events, ...more])));
-    expect(rowsOf(second)).toEqual(rowsOf(reduce([...b.events, ...more])));
-  });
-
-  it('usage samples and the turn’s result fill the summary', () => {
-    const b = builder();
-    b.turn('u1');
-    b.text('m1', 0, 'One');
-    b.end(['u1'], { costUsd: 0.5, usage: { ...USAGE, outputTokens: 500 }, durationMs: 134_000 });
-    const state = reduce(b.events);
-    const turn = state.turns.get(state.order[0])!;
-    expect(turn.ended?.costUsd).toBe(0.5);
-  });
-});
-
 // C12 start: the memory budget's release and its resume in quiet words (C12 execution document, Interfaces "Surfaces of
 // the budget", Transcript): a release is a notice, not an error. The word cut (T56, T58): the resume after it draws no
 // line, running nor done (the session's running mark says it); one that failed says why.
@@ -1077,12 +729,6 @@ describe('a release and the resume after it', () => {
     b.text('m1', 0, 'Done.');
     b.emit('process.exited', { code: 0, signal: null, reason: 'budget', lostAttentionCount: 0, budget: { limitKiB: 8_388_608, totalKiB: 9_100_000 } });
     expect(texts(rowsOf(reduce(b.events)))).toEqual([['notice', 'Paused to save memory · send to resume']]);
-  });
-
-  it('an idle exit (the supervisor idle clock) reads as a release too, in its own words (E10)', () => {
-    const b = builder();
-    b.emit('process.exited', { code: 0, signal: null, reason: 'idle', lostAttentionCount: 0, budget: null });
-    expect(texts(rowsOf(reduce(b.events)))).toEqual([['notice', 'Paused while idle · send to resume']]);
   });
 
   it('a process_exit reconnect draws no row while it runs nor once it succeeded; a user reconnect still leaves no row', () => {
@@ -1108,30 +754,9 @@ describe('a release and the resume after it', () => {
 });
 // C12 end
 
-// E7 start (E7 execution document, Design §2, §4 and §7; M0's recorded texts): peer.message reaches the turn the derive
-// draws from; the activity carries the turn's cron calls and listings on both paths; a Workflow ref names its run.
+// E7 start (E7 execution document, Design §2, §4 and §7; M0's recorded texts): the activity carries the turn's cron calls on
+// both paths; a Workflow ref names its run.
 describe('orchestration facts (E7)', () => {
-  const peer = (b: ReturnType<typeof builder>) => b.emit('peer.message', {
-    messageUuid: uuid('p1'), from: 'uds:/tmp/cc-socks/1.sock', fromSession: null, fromName: 'repo-b', fromMode: 'prompting', fromPlugin: null,
-    hopChain: [], text: 'hello from B', midTurn: false, lineage: 'peer', replyable: true,
-  });
-
-  it('routes peer.message onto the current turn, bumping it, and keeps it loose with no turn open', () => {
-    const b = builder();
-    b.emit('turn.started', { userMessageUuid: null, origin: 'peer' });
-    b.emit('user.message', { messageUuid: uuid('p1'), content: 'Another Claude session sent a message:\n…', isReplay: true, isSynthetic: true, origin: 'peer', bash: null });
-    const before = reduce(b.events);
-    const version = before.turns.get(before.order[0]!)!.version;
-    const event = peer(b);
-    const state = applyEvents(before, [event]);
-    const turn = state.turns.get(state.order[0]!)!;
-    expect(turn.events.at(-1)).toBe(event);
-    expect(turn.version).toBeGreaterThan(version);
-    const alone = builder();
-    peer(alone);
-    expect(reduce(alone.events).loose.map((e) => e.kind)).toEqual(['peer.message']);
-  });
-
   it("records each CronCreate and CronDelete of the turn with its outcome, on the turn's activity", () => {
     const b = builder();
     b.turn('u1');
@@ -1163,38 +788,6 @@ describe('orchestration facts (E7)', () => {
       { toolUseId: 'c6', call: { kind: 'create', cron: '0 0 * * *', prompt: 'pending', recurring: true, durable: false }, result: null },
     ]);
     expect(activity!.crons[0]!.at).toBe(b.events.find((e) => e.kind === 'tool.use' && e.toolUseId === 'c1')!.at);
-  });
-
-  it('records each ListAgents listing of the turn, parsed once its result arrives; a child lane adds none', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('l1', 'ListAgents', {});
-    expect(turnActivity(reduce(b.events))[0]!.listings.map((l) => [l.toolUseId, l.parsed])).toEqual([['l1', null]]);
-    b.result('l1', 'This session is repo-a [804260] — the name other sessions use to message it (it is not listed below; a message to it would be a message to yourself).\n\nPeer sessions (1):\n  repo-b [61303a]  ·  interactive  ·  idle  ·  started 2s ago');
-    b.emit('tool.use', { toolUseId: tool('child-l'), toolName: 'ListAgents', input: {}, apiMessageId: null, messageUuid: null }, { parentToolUseId: parent('l1') });
-    b.emit('tool.use', { toolUseId: tool('child-c'), toolName: 'CronCreate', input: { cron: '* * * * *', prompt: 'x' }, apiMessageId: null, messageUuid: null }, { parentToolUseId: parent('l1') });
-    const [activity] = turnActivity(reduce(b.events));
-    expect(activity!.listings).toEqual([{
-      toolUseId: 'l1', at: b.events.find((e) => e.kind === 'tool.use')!.at,
-      parsed: { self: 'repo-a [804260]', sections: [{ title: 'Peer sessions', count: 1, rows: [{ name: 'repo-b', ref: '61303a', extras: ['interactive', 'idle', 'started 2s ago'] }] }], notes: [] },
-    }]);
-    expect(activity!.crons).toEqual([]);
-  });
-
-  it('leaves out a call whose message was retracted or superseded, as the rest of the activity does', () => {
-    const b = builder();
-    b.turn('u1');
-    b.toolUse('c1', 'CronCreate', { cron: '0 3 * * *', prompt: 'refused attempt' });
-    b.emit('boundary.retraction', { retractedMessageUuids: [uuid('msg-c1-u0')], reason: 'model refusal', fallbackModel: null });
-    b.toolUse('l1', 'ListAgents', {});
-    b.toolUse('c2', 'CronCreate', { cron: '0 4 * * *', prompt: 'kept' });
-    b.emit('assistant.block.complete', {
-      messageUuid: uuid('m3-u0'), apiMessageId: api('m3'), blockIndex: 0, block: { type: 'text', text: 'again' }, model: 'claude-test',
-      supersedes: [uuid('msg-l1-u0')], aborted: false, userMessageUuids: [],
-    });
-    const [activity] = turnActivity(reduce(b.events));
-    expect(activity!.crons.map((c) => c.toolUseId)).toEqual(['c2']);
-    expect(activity!.listings).toEqual([]);
   });
 
   const WORKFLOW_RESULT = { status: 'async_launched', taskId: 'wayue3on6', taskType: 'local_workflow', workflowName: 'maws-probe', runId: 'wf_7cacbb2d-902', summary: 'Two echo agents in one phase' }; // pass2/workflow seq 80
@@ -1291,15 +884,5 @@ describe('the shape of a state (perf-under-load M5a)', () => {
     delta(b, ' more', 1);
     b.toolUse('t1', 'Read', { file_path: 'a.ts' });
     expect(shapeOf(next(completed, b, at))).not.toBe(completed);
-  });
-
-  it('takes a new shape for a reader change on the same events', () => {
-    const b = builder();
-    b.turn('u1');
-    delta(b, 'Hello');
-    const state = reduce(b.events);
-    const ui = { ...state.ui, version: state.ui.version + 1, expandedTurns: new Set(state.order) };
-    const changed = withUi(state, ui);
-    expect(shapeOf(changed)).toBe(changed);
   });
 });

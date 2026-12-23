@@ -6,16 +6,14 @@
 //   - `rows`, `read`, `diff` and `output` on the subscription that asked;
 //   - `query` and `tombstone` from its ledger by opId, and each `rpc` once per opId: a copy of an op it holds is answered
 //     from the ledger under the copy's nonce, never run again (`runs` holds the effects).
-// Handlers are scripted per RPC name and may be held (`hold`). A session's bridge steps (`step`) go through the fake
-// machine's own DX4 producer (desk-hub's `SessionDepth`), so its snapshots' `streaming` and its step-ends are sminos's.
+// Handlers are scripted per RPC name and may be held (`hold`). A session's snapshots go through the fake machine's own
+// DX4 producer (desk-hub's `SessionDepth`), so their `streaming` is sminos's.
 import { toWire, type SessionMessage } from 'desk-hub/protocol';
-import type { Step } from '../../apps/desk-hub/fake-machine/recording';
 import { SessionDepth } from '../../apps/desk-hub/fake-machine/session';
 import { LINE_LIMIT } from '../../src/endpoint/rl10/server';
 import { CHECKOUT, plane, PROJECT } from '../endpoint/sub-harness';
 import type { FakeSminos, Frame } from '../endpoint/rl10/fake-sminos';
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type Outcome ={ state: 'done'; result: unknown } | { state: 'failed'; error: { code: string; message?: string } } | { state: 'refused'; reason: string };
 type Entry = { rpc: string; state: 'in-progress' | 'done'; outcome?: Outcome; member: string; device: string; fingerprint: string; nonce: string; session: string };
 export type Rpc = { rpc: string; opId: string; nonce: string; args: Record<string, unknown>; context?: unknown; member: string; device: string; fingerprint: string };
@@ -42,7 +40,6 @@ export class FakePlane {
   readonly runs: Rpc[] = [];
   readonly frames: Frame[] = [];
   readonly presence = new Map<string, Record<string, unknown>>();
-  readonly statuses = new Map<string, Record<string, unknown>>(); // a session's `read status` result, STATUS_READ unless set
   readonly catalog = { fingerprint: 'cat-1', commands: [{ name: 'rename', route: { class: 'run' } }], models: { options: [{ value: 'opus' }, { value: 'haiku' }] } };
   readonly #ledger = new Map<string, Entry>();
   readonly #tombstoned = new Set<string>();
@@ -86,13 +83,6 @@ export class FakePlane {
     return [...this.#upstream].filter(([, u]) => u.session === session && u.agentId === agentId).map(([sub, u]) => this.#numbered(sub, u, kind, body));
   }
 
-  /** One step of the session's bridge stream, played through the fake machine's `SessionDepth` (desk-hub's DX4 producer):
-   * what it sends each subscription goes up that upstream, so a step-end carries its `t` and what that subscription knew
-   * of the step's start (its model and effort seen live, else the snapshot entry's model alone), as sminos's plane does. */
-  step(step: DistributiveOmit<Step, 'at'>, session = 'la-1'): void {
-    this.#depth(session).apply({ at: 0, ...step } as Step);
-  }
-
   #depth(session: string): SessionDepth {
     let depth = this.#depths.get(session);
     if (depth === undefined) {
@@ -102,17 +92,13 @@ export class FakePlane {
     return depth;
   }
 
-  /** The depth's message to one subscription: its snapshot lends the streaming entries to this fake's own; anything else
-   * goes up that upstream while it is open, numbered with the rest. */
+  /** The depth's snapshot to one subscription, which lends its streaming entries to this fake's own. */
   #fromDepth(m: SessionMessage): void {
     if (m.sub === null) return;
     const u = this.#upstream.get(m.sub);
-    if (u === undefined || m.kind === 'end') return;
-    if (m.kind === 'snapshot') {
+    if (u !== undefined && m.kind === 'snapshot') {
       this.s.send(plane('snapshot', { rows: [{ uuid: 'r1' }], more: true, subagents: [], presence: this.presenceOf(u.session), streaming: m.body.streaming, catalog: this.catalog }, { session: u.session, sub: m.sub, n: 0 }));
-      return;
     }
-    this.#numbered(m.sub, u, m.kind, m.body);
   }
 
   #numbered(sub: string, u: { session: string; n: number; agentId: string | null }, kind: string, body: unknown): number {
@@ -196,7 +182,7 @@ export class FakePlane {
       case 'output':
         return this.#on(sub, 'output', { taskId: f.taskId, result: 'unknown-task' });
       case 'read':
-        return this.#on(sub, 'read', f.what === 'status' ? { id: f.id, what: f.what, result: this.statuses.get(this.#upstream.get(sub)?.session ?? '') ?? STATUS_READ } : { id: f.id, what: f.what, result: { servers: [{ name: 'github', status: 'connected' }] } });
+        return this.#on(sub, 'read', f.what === 'status' ? { id: f.id, what: f.what, result: STATUS_READ } : { id: f.id, what: f.what, result: { servers: [{ name: 'github', status: 'connected' }] } });
       case 'query': {
         const held = this.#ledger.get(String(f.opId));
         if (held === undefined) return this.s.send({ t: 'queried', opId: f.opId, state: 'not-received' });

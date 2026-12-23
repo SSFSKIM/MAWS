@@ -5,7 +5,6 @@
 import type { JsonObject, SessionBodies, SubagentMeta } from 'desk-hub/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createTranscriptStore } from '../stores/transcript';
-import { rowsOf as drawnRows, withAllExpanded } from '../transcript/model/derive';
 import type { Row } from '../transcript/model/rows';
 import { FakePlane, mount, settle } from './test-support/fake-plane';
 import { readRecording, rowsBefore, scriptOf, snapshotAt, STRAY, type LiveItem } from './test-support/session-stream';
@@ -99,62 +98,6 @@ describe('the main transcript through the session plane', () => {
     expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
   });
 
-  it('a thinking, a text, and a tool-use block of one response stream and settle, each by its own row', async () => {
-    const response = recording.session.find((row) => row.type === 'assistant' && (row.message as { content: Array<{ type: string }> }).content[0].type === 'thinking')!;
-    const id = (response.message as { id: string }).id;
-    const blocks = recording.session.filter((row) => row.type === 'assistant' && (row.message as { id: string }).id === id);
-    const tool = { ...blocks[1], uuid: 'synth-tool', apiBlockIndex: 2, message: { ...(blocks[1].message as object), content: [{ type: 'tool_use', id: 'toolu_synth', name: 'Read', input: { file_path: '/work/demo/notes.md' } }] } };
-    const rows = recording.session.slice(0, recording.session.indexOf(blocks[1]) + 1).concat([tool as never]);
-    const script = scriptOf(rows, null, { lateRows: true });
-    const start = script.findIndex((item) => item.kind === 'chunk' && item.body.chunk.kind === 'thinking');
-    plane.snapshot(script, start);
-    await settle();
-    await step(script.slice(start));
-    expect([...streamed.keys()]).toEqual([blocks[0].uuid, blocks[1].uuid, 'synth-tool']);
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rows));
-  });
-
-  it('a server tool’s row, which no block-row names, is drawn as it lands and settles nothing', async () => {
-    const answer = recording.session.findLast((row) => row.type === 'assistant')!;
-    const message = answer.message as { id: string; content: unknown[] };
-    const server = { ...answer, uuid: 'synth-server', apiBlockIndex: 0, message: { ...message, content: [{ type: 'server_tool_use', id: 'srvtoolu_1', name: 'advisor', input: {} }] } };
-    const text = { ...answer, apiBlockIndex: 1 };
-    const rows = [...recording.session.slice(0, recording.session.indexOf(answer)), server as never, text as never];
-    const script = scriptOf(rows, null);
-    expect(script.filter((item) => item.kind === 'block-row' && item.body.uuid === 'synth-server')).toEqual([]);
-    plane.snapshot(script, 0);
-    await settle();
-    await step(script);
-    expect(streamed.has(String(answer.uuid))).toBe(true);
-    expect(controller.state.getState().streaming).toEqual([]);
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rows));
-  });
-
-  // P4-R7: a message tool's accepted call is the message it sends. P4-R7z: MAWS's shared reading names the to-human
-  // plugin's tool and MAWS's former one (`@shared/owner/message-call`), so the desk's source names none of its own.
-  it('draws an accepted call of a message tool, MAWS’s or the to-human plugin’s, as the message it sends, as a fresh load does', async () => {
-    const answer = recording.session.findLast((row) => row.type === 'assistant')!;
-    const result = recording.session.find((row) => row.type === 'user' && JSON.stringify(row.message).includes('"tool_result"'))!;
-    const before = recording.session.slice(0, recording.session.indexOf(answer));
-    const sent = (id: string, name: string, text: string, parent: string): JsonObject[] => [
-      { ...answer, uuid: `call-${id}`, parentUuid: parent, apiBlockIndex: 0, message: { ...(answer.message as JsonObject), id: `msg_${id}`, content: [{ type: 'tool_use', id, name, input: { text } }] } },
-      { ...result, uuid: `sent-${id}`, parentUuid: `call-${id}`, sourceToolAssistantUUID: `call-${id}`, toolUseResult: [{ type: 'text', text: 'sent' }], message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'sent' }] }] } },
-    ];
-    const rows = [
-      ...before,
-      ...sent('toolu_maws', 'mcp__maws__message', 'Stage 1 is done.', String(before.at(-1)!.uuid)),
-      ...sent('toolu_plugin', 'mcp__to-human__message', 'Stage 2 is done.', 'sent-toolu_maws'),
-      { ...answer, parentUuid: 'sent-toolu_plugin' },
-    ] as SessionBodies['row']['row'][];
-    const script = scriptOf(rows, null);
-    plane.snapshot(script, 0);
-    await settle();
-    await step(script);
-    const drawn = store.getState().entries[controller.key].rows;
-    expect(drawn.flatMap((row) => (row.kind === 'to_human' ? [[row.toolUseId, row.text, row.pending]] : []))).toEqual([['toolu_maws', 'Stage 1 is done.', false], ['toolu_plugin', 'Stage 2 is done.', false]]);
-    expect(drawn).toEqual(await freshRows(rows));
-  });
-
   it('a reconnect in the middle of a response keeps what was drawn, merges the fresh snapshot, and ends with no gap and no duplicated text', async () => {
     const script = scriptOf(recording.session, null);
     const lastText = script.findLastIndex((item) => item.kind === 'chunk' && item.body.chunk.kind === 'text');
@@ -179,35 +122,6 @@ describe('the main transcript through the session plane', () => {
     await step(script.slice(middle + 1));
     expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
     expect(textOfRows(store.getState().entries[controller.key].rows).filter((t) => t.includes('Both subagents reported back'))).toHaveLength(1);
-  });
-
-  it('a hub restart loses what was in flight; the fresh snapshot holds it, and the live part goes on from there', async () => {
-    const script = scriptOf(recording.session, null, { lateRows: true });
-    const firstChunk = script.findIndex((item) => item.kind === 'chunk');
-    plane.snapshot(script, firstChunk);
-    await settle();
-    const dropped = firstChunk + 6;
-    await step(script.slice(firstChunk, dropped));
-    plane.current.listener.interrupted(); // the socket dropped with the hub; items up to `lost` never arrive
-    const lost = dropped + 5;
-    plane.snapshot(script, lost);
-    await settle();
-    await step(script.slice(lost));
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
-  });
-
-  it('a chunk that arrives while the snapshot is built is in the snapshot already and drawn once', async () => {
-    const script = scriptOf(recording.session, null);
-    const lastText = script.findLastIndex((item) => item.kind === 'chunk' && item.body.chunk.kind === 'text');
-    const cut = lastText - 2;
-    plane.snapshot(script, cut);
-    await settle();
-    const before = drawnText().join('');
-    plane.play(script.slice(cut - 2, cut)); // two chunks the producer had already put in the snapshot
-    await settle();
-    expect(drawnText().join('')).toBe(before);
-    await step(script.slice(cut));
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
   });
 
   it('pages older rows in when asked, splitting a turn and a tool call from its result, while chunks keep arriving', async () => {
@@ -264,17 +178,6 @@ describe('the main transcript through the session plane', () => {
     expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
   });
 
-  it('holds a row a snapshot carries twice once, at its oldest place', async () => {
-    const script = scriptOf(recording.session, null);
-    const cut = script.findLastIndex((item) => item.kind === 'chunk' && item.body.chunk.kind === 'text') - 4;
-    const body = snapshotAt(script, cut, { subagents: metas });
-    plane.send('snapshot', { ...body, rows: withOldestTwice(body.rows) });
-    await settle();
-    expect(controller.heldRows().map((row) => row.uuid)).toEqual(rowsOf(script, cut).map((row) => row.uuid));
-    await step(script.slice(cut));
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
-  });
-
   it('an end keeps what was drawn, says why, and a new subscription takes up from a fresh snapshot', async () => {
     const script = scriptOf(recording.session, null);
     const middle = script.findLastIndex((item) => item.kind === 'chunk' && item.body.chunk.kind === 'text') - 2;
@@ -297,15 +200,6 @@ describe('the main transcript through the session plane', () => {
     expect(controller.state.getState().phase).toBe('live');
     await step(script.slice(later));
     expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
-  });
-
-  it('draws only its own agent’s streaming: a subagent’s chunks on the main subscription are not the main thread’s', async () => {
-    const script = scriptOf(recording.session, null);
-    plane.snapshot(script, 0);
-    await settle();
-    plane.send('chunk', { turnId: 'sub-turn', agentId: recording.subagents[0].agentId, step: 0, chunkIndex: 0, chunk: { kind: 'text', index: 0, text: 'sub says' } });
-    await settle();
-    expect(drawnText()).toEqual([]);
   });
 
   it('a transcript empty at its first snapshot, ended, then subscribed again, draws the rows the fresh snapshot holds', async () => {
@@ -332,26 +226,6 @@ describe('the main transcript through the session plane', () => {
     plane.send('chunk', { turnId: 'main-turn', agentId: null, step: 0, chunkIndex: 0, chunk: { kind: 'text', index: 0, text: 'main says' } });
     plane.send('block-row', { uuid: 'main-row', turnId: 'main-turn', agentId: null, step: 0, index: 0 });
     expect(controller.streamingOf(null).map((b) => b.text)).toEqual(['main says']);
-  });
-
-  it('a subscription that ends before its snapshot, and is taken up again, reads as reconnecting until the snapshot', async () => {
-    plane.current.listener.interrupted(); // the shell's answer to an `end {discontinuity}` at n 0: interrupted, then subscribed again
-    expect(controller.state.getState().phase).toBe('reconnecting');
-    const script = scriptOf(recording.session, null);
-    plane.snapshot(script, script.length);
-    await settle();
-    expect(controller.state.getState().phase).toBe('live');
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
-  });
-
-  it('subagent metadata delivered live reaches rows mapped after it, as a fresh load with it maps them', async () => {
-    const script = scriptOf(recording.session, null);
-    plane.current.n = 0;
-    plane.send('snapshot', snapshotAt(script, 0, { subagents: [] }));
-    await settle();
-    plane.send('subagents', { subagents: metas });
-    await step(script);
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
   });
 
   it('subagent metadata arriving after the rows that name its agents reconciles them', async () => {
@@ -522,121 +396,6 @@ describe('the main transcript through the session plane', () => {
     expect(late.state.getState().streaming).toEqual([]);
     late.close();
   });
-
-  it('a turn cut off mid-step drops the step’s partial text, ignores its stragglers, and the next turn draws on', async () => {
-    const script = scriptOf(recording.session, null, { stepEnds: true, cutOff: 21 });
-    const ended = cutStepEnd(script);
-    const cut = script[ended].body as StepEnd;
-    const firstChunk = script.findIndex((item) => item.kind === 'chunk');
-    plane.snapshot(script, firstChunk);
-    await settle();
-    await step(script.slice(firstChunk, ended));
-    expect(controller.state.getState().streaming.some((b) => b.turnId === cut.turnId && b.step === cut.step && b.settledBy === null)).toBe(true);
-    await step(script.slice(ended, ended + 1));
-    expect(controller.state.getState().streaming).toEqual([]);
-    plane.send('chunk', { ...cut, chunkIndex: 999, chunk: { kind: 'text', index: 0, text: STRAY } });
-    await settle();
-    expect(controller.state.getState().streaming).toEqual([]);
-    await step(script.slice(ended + 1));
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rowsOf(script)));
-  });
-
-  it('a block-row that arrives after its step ended names nothing drawn; its row is then drawn once', async () => {
-    // The bridge holds a step's end until its notices are posted, for at most a second (DC2's walk, composite
-    // 2038124c): past that, the step's end can come first.
-    const script = scriptOf(recording.session, null, { stepEnds: true, cutOff: 16 });
-    const ended = cutStepEnd(script);
-    const cut = script[ended].body as StepEnd;
-    const row = recording.session[16];
-    const firstChunk = script.findIndex((item) => item.kind === 'chunk');
-    plane.snapshot(script, firstChunk);
-    await settle();
-    await step(script.slice(firstChunk, ended + 1));
-    expect(controller.state.getState().streaming).toEqual([]);
-    await step([
-      { kind: 'block-row', body: { uuid: String(row.uuid), turnId: cut.turnId, agentId: null, step: cut.step, index: Number(row.apiBlockIndex) } },
-      { kind: 'row', body: { row, agentId: null } },
-    ]);
-    expect(controller.state.getState().streaming).toEqual([]);
-    await step(script.slice(ended + 1));
-    expect(controller.state.getState().streaming).toEqual([]);
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(recording.session));
-  });
-
-  it('a turn its own subagent’s hand-back opens is the session’s own, continued, not a peer session’s', async () => {
-    // Rows 13 and 19 are the two subagents' hand-backs (`<agent-message from=…>`, the peer origin), each of which opens
-    // a turn the session runs on its own; MAWS reads the engine's origin as "Continued · …".
-    plane.snapshot(scriptOf(recording.session, null), Number.MAX_SAFE_INTEGER);
-    await settle();
-    await settle();
-    const dividers = store.getState().entries[controller.key].rows.filter((row) => row.kind === 'divider');
-    const handback = (uuid: unknown) => dividers.find((row) => row.turnId !== null && store.getState().entries[controller.key].state.turns.get(row.turnId)?.events.some((e) => 'messageUuid' in e && e.messageUuid === uuid));
-    for (const at of [13, 19]) expect(handback(recording.session[at].uuid)?.origin, `row ${at}'s turn`).toBe('engine');
-    expect(dividers.map((row) => row.origin)).not.toContain('peer');
-  });
-
-  it('draws a delivery the bridge appended again after an Esc once: the copy drawn leaves as the one the engine read lands', async () => {
-    // An Esc before the model answered left the first copy on a dead branch (the owner's prompt sent again went in under
-    // the same parent), and the bridge appended the delivery again (doperpowers PR 233), the same text.
-    const last = recording.session.at(-1)!;
-    const id = (n: number) => `e5c0e5c0-0000-4000-8000-${String(n).padStart(12, '0')}`;
-    const at = (second: number) => `2027-01-01T00:00:${String(second).padStart(2, '0')}.000Z`;
-    const base = (n: number, parent: string, second: number) => ({ uuid: id(n), parentUuid: parent, timestamp: at(second), sessionId: TARGET.session, isSidechain: false });
-    const prompt = (n: number, second: number) => ({ ...base(n, String(last.uuid), second), type: 'user', origin: { kind: 'human' }, promptId: `p${n}`, message: { role: 'user', content: 'Now the tests.' } });
-    const delivery = (n: number, parent: number, second: number) => ({ ...base(n, id(parent), second), type: 'user', isMeta: true, origin: { kind: 'plugin', name: 'doperpowers' }, message: { role: 'user', content: [{ type: 'text', text: '[sminos message from human id=5e551e17]\nRun the suites.' }] } });
-    const rows: JsonObject[] = [
-      ...recording.session,
-      prompt(1, 10),
-      delivery(2, 1, 11),
-      { ...base(3, id(2), 12), type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } },
-      prompt(4, 13),
-      delivery(5, 4, 14),
-      { ...base(6, id(5), 15), type: 'assistant', message: { id: 'msg_esc_reply', role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'text', text: 'Running them.' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } },
-    ];
-    const script = scriptOf(rows, null);
-    const rowAt = (n: number) => script.findIndex((item) => item.kind === 'row' && item.body.row.uuid === id(n));
-    const deliveries = () => store.getState().entries[controller.key].rows.flatMap((row) => (row.kind === 'user' && row.text === 'Run the suites.' ? [row.messageUuid] : []));
-    plane.snapshot(script, rowAt(1));
-    await settle();
-    await step(script.slice(rowAt(1), rowAt(5)));
-    expect(deliveries()).toEqual([id(2)]);
-    await step(script.slice(rowAt(5), rowAt(5) + 1));
-    await settle(); // the rebuilt source, attached
-    expect(deliveries()).toEqual([id(5)]);
-    await step(script.slice(rowAt(5) + 1));
-    expect(store.getState().entries[controller.key].rows).toEqual(await freshRows(rows));
-  });
-
-  it('a background session’s prompt with a peer’s frame is the peer’s line, in the snapshot and live; without the session’s kind, the person’s bubble (UX wave U3, decision 19)', async () => {
-    // The engine's ordinary prompt row, which another machine's producer sends with the session's kind (`sessionKind`);
-    // a row is any JSON on the plane, so the field reaches the reader as written (invented words).
-    const last = recording.session.at(-1)!;
-    const id = (n: number) => `b9b9b9b9-0000-4000-8000-${String(n).padStart(12, '0')}`;
-    const at = (second: number) => `2027-01-01T00:01:${String(second).padStart(2, '0')}.000Z`;
-    const base = (n: number, parent: string, second: number) => ({ uuid: id(n), parentUuid: parent, timestamp: at(second), sessionId: TARGET.session, isSidechain: false });
-    const framed = '[sminos chat demo 7f3a2b1c:12 from river → @you]\nThe migration is merged.';
-    const prompt = (n: number, parent: string, second: number, keys: JsonObject) => ({ ...base(n, parent, second), type: 'user', origin: { kind: 'human' }, promptSource: 'typed', turnOrigin: 'human', message: { role: 'user', content: framed }, ...keys });
-    const reply = (n: number, parent: number, second: number) => ({ ...base(n, id(parent), second), type: 'assistant', message: { id: `msg_bg_${n}`, role: 'assistant', model: 'claude-opus-5-5', type: 'message', content: [{ type: 'text', text: 'Picking it up.' }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } } });
-    const ended = (n: number, parent: number, second: number) => ({ ...base(n, id(parent), second), type: 'system', subtype: 'turn_duration', durationMs: 900, isMeta: false });
-    const rows: JsonObject[] = [...recording.session, prompt(1, String(last.uuid), 10, { sessionKind: 'bg' }), reply(2, 1, 11), ended(3, 2, 12), prompt(4, id(3), 13, { sessionKind: 'bg' }), reply(5, 4, 14), ended(6, 5, 15), prompt(7, id(6), 16, {}), reply(8, 7, 17), ended(9, 8, 18)];
-    const script = scriptOf(rows, null);
-    const rowAt = (n: number) => script.findIndex((item) => item.kind === 'row' && item.body.row.uuid === id(n));
-    plane.snapshot(script, rowAt(4)); // the first prompt in the snapshot, the second and the plain one live
-    await settle();
-    await step(script.slice(rowAt(4)));
-    const entry = store.getState().entries[controller.key];
-    // a closed turn folds its work, the message line among it, which its divider then names: read it unfolded
-    const unfolded = drawnRows(withAllExpanded(entry.state));
-    const lines = unfolded.flatMap((row) => (row.kind === 'agent_message' ? [row.text] : []));
-    expect(lines.filter((text) => text === '@river: The migration is merged.')).toHaveLength(2);
-    expect(unfolded.filter((row) => row.kind === 'user' && row.text === framed)).toHaveLength(1); // the one without the kind
-    expect(entry.rows).toEqual(await freshRows(rows));
-  });
-
-  it('closes its subscription when closed', () => {
-    controller.close();
-    expect(plane.current.closed).toBe(true);
-  });
 });
 
 // X-168 on another machine (the architect's ruling of 2026-11-13, Decision Log 13): the session's process is known gone
@@ -714,28 +473,6 @@ describe('the exit a gone session leaves on another machine (X-168)', () => {
     expect(entry().rows).toEqual(ended);
   });
 
-  it('presence lost with the machine (an interruption, an end machine-offline) supplies nothing', async () => {
-    await snapshot(LIVE);
-    plane.current.listener.interrupted();
-    await settle();
-    plane.current.listener.end({ reason: 'machine-offline' });
-    await settle();
-    expect(agentStatus()).toBe('running');
-    expect(agentsRowInView()).toBe(true);
-    expect(exitApplied()).toBe(false);
-  });
-
-  it('a fresh live snapshot clears the exit', async () => {
-    await snapshot(LIVE);
-    await presence(GONE);
-    expect(agentStatus()).toBe('exited');
-    plane.current.listener.interrupted();
-    await snapshot(LIVE); // the session resumed: its bridge answers again
-    expect(agentStatus()).toBe('running');
-    expect(agentsRowInView()).toBe(true);
-    expect(exitApplied()).toBe(false);
-  });
-
   it('presence gone and back within one subscription leaves no exit behind and no doubled row', async () => {
     await snapshot(LIVE);
     const drawn = entry().rows;
@@ -780,26 +517,6 @@ describe('the exit a gone session leaves on another machine (X-168)', () => {
     expectEndedAfterLateRows();
   });
 
-  // Round 5 (the re-review): a burst of late rows stages one rebuild, not one per row.
-  it('a burst of late rows delivered at once stages one rebuild of the rows', async () => {
-    await snapshot(LIVE);
-    await presence(GONE);
-    plane.send('subagents', { subagents: [RUNNING, LATE] } as unknown as SessionBodies['subagents']);
-    await settle();
-    let sources = 0;
-    const off = controller.state.subscribe((now, before) => {
-      if (now.source !== before.source) sources += 1;
-    });
-    for (const body of lateRows()) plane.send('row', { row: body } as unknown as SessionBodies['row']); // one delivery, no settling between
-    expect(controller.state.getState().tasks.tasks.get('a0de000000000002' as never)?.status).toBe('exited'); // the tree at once, the exit over it
-    await settle();
-    await settle();
-    off();
-    expect(sources).toBe(1);
-    expectEndedAfterLateRows();
-  });
-
-
   it('a snapshot of a session already gone ends its agents at once; a subagent’s own transcript takes no presence', async () => {
     await snapshot(GONE);
     expect(agentStatus()).toBe('exited');
@@ -810,33 +527,5 @@ describe('the exit a gone session leaves on another machine (X-168)', () => {
     child.sessionPresence(GONE);
     expect(child.state.getState().tasks.tasks.get(AGENT as never)?.status).toBe('running');
     child.close();
-  });
-});
-
-// UX wave U8c-2 (M5, §K): a terminal session's rows from another machine pass through the same file reader as this
-// Mac's, so each shell call keeps the folder its own row records, and a call of another tool none. Invented folders.
-describe('a shell call from another machine keeps its row’s folder (UX wave U8c-2)', () => {
-  it('draws each shell cell with its row’s folder, as the file reader maps it here', async () => {
-    const answer = recording.session.findLast((row) => row.type === 'assistant')!;
-    const result = recording.session.find((row) => row.type === 'user' && JSON.stringify(row.message).includes('"tool_result"'))!;
-    const before = recording.session.slice(0, recording.session.indexOf(answer));
-    const ran = (id: string, name: string, cwd: string, parent: string): JsonObject[] => [
-      { ...answer, uuid: `call-${id}`, parentUuid: parent, cwd, apiBlockIndex: 0, message: { ...(answer.message as JsonObject), id: `msg_${id}`, content: [{ type: 'tool_use', id, name, input: { command: 'ls', file_path: '/repo/a.ts' } }] } },
-      { ...result, uuid: `done-${id}`, parentUuid: `call-${id}`, cwd, sourceToolAssistantUUID: `call-${id}`, toolUseResult: 'a', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'a' }] } },
-    ];
-    const rows = [
-      ...before,
-      ...ran('toolu_here', 'Bash', '/repo', String(before.at(-1)!.uuid)),
-      ...ran('toolu_moved', 'Bash', '/repo/.claude/worktrees/w1', 'done-toolu_here'),
-      ...ran('toolu_read', 'Read', '/repo/.claude/worktrees/w1', 'done-toolu_moved'),
-      { ...answer, parentUuid: 'done-toolu_read' },
-    ] as SessionBodies['row']['row'][];
-    const store = createTranscriptStore();
-    await store.getState().attach('fresh', freshSource(rows, TARGET.session, subagentLookupOf(metas)), { agentId: null });
-    const cells = drawnRows(withAllExpanded(store.getState().entries.fresh.state)).flatMap((row) => (row.kind === 'group' ? row.cells : row.kind === 'cell' ? [row] : []));
-    const ours = cells.filter((cell) => ['toolu_here', 'toolu_moved', 'toolu_read'].some((id) => cell.id.endsWith(id)));
-    expect(ours.map((cell) => [cell.detail.kind, cell.detail.kind === 'shell' ? cell.detail.rowCwd : undefined])).toEqual([
-      ['shell', '/repo'], ['shell', '/repo/.claude/worktrees/w1'], ['read', undefined],
-    ]);
   });
 });

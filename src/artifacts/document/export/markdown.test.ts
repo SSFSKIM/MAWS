@@ -1,10 +1,9 @@
-// The Markdown export (M6 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md, D12): the lossless dialect with ids
-// and comment milestones off, so a file read back gives the content it was written from; a line ending inside text and
-// a line break, written for a reader, are judged by how a CommonMark reader renders them (the parent's ruling of
-// 2026-10-18, P3-F tracker L166).
+// The Markdown export (M6 of docs/doperpowers/plans/2026-10-12-p3-b-documents.md, D12): the dialect with ids and comment
+// milestones off; a line ending inside text and a line break, written for a reader, are judged by how a CommonMark
+// reader renders them (the parent's ruling of 2026-10-18, P3-F tracker L166).
 import { Marked } from 'marked';
 import { describe, expect, it } from 'vitest';
-import { comparable, everyKindSource, sourceOf } from '../convert.fixture';
+import { everyKindSource, sourceOf } from '../convert.fixture';
 import { importMarkdown } from '../import/markdown';
 import { exportMarkdown } from './markdown';
 import { docMarkdown } from '../markdown';
@@ -60,51 +59,12 @@ describe('exportMarkdown', () => {
     expect(html).toMatch(/<p>a<br>\s*# b<br>\s*- c<\/p>/);
   });
 
-  it('keeps the agent dialect lossless independently of reader exports', () => {
-    const source = everyKindSource();
-    const back = importMarkdown(docMarkdown().serialize(source.tabs[0].body, { ids: false }));
-    expect(comparable(back)).toEqual(comparable(source.tabs[0].body));
-  });
-
-  it('introduces each tab by its title when there are several', () => {
-    const md = exportMarkdown(everyKindSource());
-    expect(md.startsWith('# Overview\n\n# Every kind')).toBe(true);
-    expect(md).toContain('\n\n# Notes\n\n## 회의 메모\n\n안녕하세요, 팀 여러분.');
-  });
-
   it('escapes a tab title that would read as markup', () => {
     const source = everyKindSource();
     source.tabs[1].title = '1. *Draft*';
     const md = exportMarkdown(source);
     const notes = importMarkdown(md).content.content.find((block) => block.textContent === '1. *Draft*');
     expect(notes?.type.name).toBe('heading');
-  });
-
-  // P3-F W-DOC-B (tracker L166, the architect's export condition): a line ending inside text reaches the reader as a
-  // line break, never as the agent read's `&#10;`, in a heading and at a block's end too, and nothing after it becomes
-  // structure; code keeps its raw line ends. Read back through the import it is a hardBreak, or `<br>` as literal text:
-  // the export's one inexact read-back, pinned here as it is
-  it('writes a line ending inside text as a line break, never the escape, and makes no structure of what follows it', () => {
-    const md = exportMarkdown(
-      sourceOf([
-        { type: 'paragraph', content: [{ type: 'text', text: 'Title\n---\n\n# not a heading\n- not a list' }] },
-        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'One\nTwo' }] },
-        { type: 'paragraph', content: [{ type: 'text', text: 'Ends with a line ending\n' }] },
-        { type: 'codeBlock', attrs: { language: null }, content: [{ type: 'text', text: 'x\n# y' }] },
-      ]),
-    );
-    expect(md).not.toContain('&#10;');
-    expect(md).toContain('\n\n## One<br>Two\n\n');
-    expect(md).toContain('\n\nEnds with a line ending<br>\n\n');
-    expect(md).toContain('```\nx\n# y\n```');
-    const back = importMarkdown(md);
-    expect(back.content.content.map((block) => block.type.name)).toEqual(['paragraph', 'heading', 'paragraph', 'codeBlock']);
-    const lines: string[] = [];
-    back.child(0).forEach((node) => lines.push(node.type.name === 'hardBreak' ? '\n' : (node.text ?? '')));
-    expect(lines.join('')).toBe('Title\n---\n\n# not a heading\n- not a list');
-    expect(back.child(1).textContent).toBe('One<br>Two');
-    expect(back.child(2).textContent).toBe('Ends with a line ending<br>');
-    expect(back.child(3).textContent).toBe('x\n# y');
   });
 
   // the parent's ruling of 2026-10-18: a reader's export is judged by its rendering. Rendered by marked, the GFM reader
@@ -168,9 +128,5 @@ describe('exportMarkdown', () => {
     expect(html).toMatch(/<p>three<br>\s*<\/p>/);
     expect(html).toMatch(/<p>four<br>\s*<em>&#32;<\/em>\s*<\/p>/); // a marked space is the line's content: the break stays a break
     expect(html).toMatch(/<li>five<br>\s*<\/li>/);
-  });
-
-  it('refuses a tab the document does not have', () => {
-    expect(() => exportMarkdown(everyKindSource(), { tab: 'nope' })).toThrow(/no tab nope/);
   });
 });

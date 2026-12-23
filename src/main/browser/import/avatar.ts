@@ -10,7 +10,7 @@ import { admitted, readChromePictureName, realDirectory } from './chrome/local-s
 import { readCappedBytesNoFollow } from './chrome/read-capped';
 
 export const AVATAR_FILE = 'avatar.png'; // in the partition folder, `<userData>/browser/<partitionDirName>/`
-export const AVATAR_SIZE = 64;
+const AVATAR_SIZE = 64;
 export const PICTURE_MAX_BYTES = 1024 * 1024;
 
 export type PictureRead = { ok: true; bytes: Buffer } | { ok: false; error: 'none' | 'missing' | 'unreadable' | 'tooLarge' };

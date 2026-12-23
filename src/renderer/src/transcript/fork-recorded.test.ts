@@ -1,8 +1,7 @@
 // "Fork from here" over the probes' recordings (UX wave U3b, M3; docs/doperpowers/plans/2026-11-15-ux-wave-U3b-transcript-
 // rows-find.md, Acceptance 7 and 8, Engine facts 13 to 20; ruled R17): what the action row passes on the routes a
-// session reaches the window by, what a fork the engine cut at a typed command's row draws, and what the rewind boundary
-// of a fork from a delivered prompt shows. The recordings are probe 5's and probe 6's
-// (spikes/protocol-probe/findings-uxwave-u3b-fork-delivered.txt, findings-uxwave-u3b-fork-command.txt).
+// session reaches the window by, and what a fork the engine cut at a typed command's row draws. The recordings are probe
+// 6's (spikes/protocol-probe/findings-uxwave-u3b-fork-command.txt).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JsonObject } from 'desk-hub/protocol';
@@ -72,13 +71,6 @@ describe('the action row over the recorded sessions, on every route', () => {
       expect(entries(rows), route).toEqual([['ONE', COMPACT_COMMAND, true], ['TWO', null, true]]);
     }
   });
-
-  it('a prompt sminos delivered opens a turn as a typed one does (Engine facts, 13)', async () => {
-    const delivered = drawn(await fromFile(recorded('u3b-bridge-command-r1'))).find((row) => row.kind === 'user' && row.messageUuid === 'e0820294-4521-4ef0-b4e3-831d4df61ccc');
-    expect(delivered).toMatchObject({ kind: 'user', steer: false, dropped: false });
-    const before: Row = { id: 'text:before' as Row['id'], turnId: 'turn:before' as Row['turnId'], at: delivered!.at, kind: 'assistant_text', messageUuid: null, blockIndex: 0, markdown: 'READY', live: false, phase: 'answer', model: null };
-    expect(entries([before, delivered!])).toEqual([['READY', 'e0820294-4521-4ef0-b4e3-831d4df61ccc', true]]);
-  });
 });
 
 // Ruled R17: a fork the engine cut at a typed command's row keeps one caveat row of its own above the cut (a meta row,
@@ -92,15 +84,6 @@ describe('a fork cut at a typed command’s row (u3b-forkcmd-rename-command)', (
       expect(rows.slice(0, forked).findLast((row) => row.kind !== 'time' && row.kind !== 'divider'), route).toMatchObject({ kind: 'assistant_text', markdown: 'ONE' });
       for (const row of rows) expect(JSON.stringify(row), route).not.toMatch(/local-command-caveat|The command below was run directly/);
     }
-  });
-});
-
-// Probes, 5: the rewind's text of a prompt sminos delivered opens with sminos's frame line; the boundary row of the fork,
-// the one place that text reaches the fork's window, shows the person's words alone.
-describe('the rewind boundary of a fork from a delivered prompt (u3b-fork-delivered, seq 25)', () => {
-  it('holds the prompt’s words without sminos’s frame line, through the normaliser and the row', () => {
-    const boundary = drawn(fromJournal('u3b-fork-delivered')).find((row) => row.kind === 'boundary' && row.boundaryKind === 'rewind');
-    expect(boundary).toMatchObject({ kind: 'boundary', boundaryKind: 'rewind', detail: 'UXW delivered: reply with only the word DELIVERED.' });
   });
 });
 

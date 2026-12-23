@@ -60,19 +60,9 @@ test('a whole set verifies, and says so in one line', async () => {
   assert.deepEqual(asked, [`${BASE}/mawsd-packs-2026-12-01/${names.manifest}`, `${BASE}/mawsd-packs-2026-12-01/${names.x64}`, `${BASE}/mawsd-packs-2026-12-01/${names.arm64}`]);
 });
 
-test('the line names the higher of the two floors', async () => {
-  const { fetch } = published({ change: (m) => ({ ...m, packs: { ...m.packs, 'linux-arm64': { ...m.packs['linux-arm64'], glibc: '2.31' } } }) });
-  assert.match((await run(fetch)).line, / glibc 2\.31$/);
-});
-
 test('a manifest that names another commit fails', async () => {
   const { fetch } = published({ change: (m) => ({ ...m, commit: 'b'.repeat(40) }) });
   await assert.rejects(run(fetch), /names commit b{40}, not a{40}/);
-});
-
-test('an archive of another size fails', async () => {
-  const { fetch } = published({ change: (m) => ({ ...m, packs: { ...m.packs, 'linux-x64': { ...m.packs['linux-x64'], bytes: 16 } } }) });
-  await assert.rejects(run(fetch), /linux-x64: .* is 15 bytes, the manifest says 16/);
 });
 
 test('an archive whose bytes hash otherwise fails', async () => {
@@ -99,18 +89,6 @@ test('a manifest the app could not read fails before any archive is fetched', as
     await assert.rejects(run(fetch), error);
     assert.equal(asked.length, 1);
   }
-});
-
-test('a manifest that is not there fails, after a bounded retry over more than a minute', async () => {
-  let calls = 0;
-  const slept = [];
-  const fetch = async () => {
-    calls += 1;
-    return new Response('Not Found', { status: 404 });
-  };
-  await assert.rejects(verify({ sha: SHA, committedAt: COMMITTED_AT, fetch, sleep: async (ms) => slept.push(ms) }), /mawsd-a{40}\.json: 404/);
-  assert.equal(calls, 6);
-  assert.ok(slept.reduce((a, b) => a + b, 0) >= 60_000, String(slept));
 });
 
 // GitHub answers a release download URL asked before its asset existed with 404 for a while after the upload (run

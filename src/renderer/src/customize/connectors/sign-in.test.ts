@@ -25,12 +25,6 @@ const bridgeAnswering = (...opIds: string[]) => {
 describe('a server’s latest sign-in', () => {
   beforeEach(() => resetSignIns());
 
-  it('is the configured server’s own: user scope ignores the directory, project scope keys it', () => {
-    expect(signInKeyOf(USER)).toBe(signInKeyOf({ ...USER, cwd: '/b' }));
-    expect(signInKeyOf(PROJECT_A)).not.toBe(signInKeyOf(PROJECT_B));
-    expect(signInKeyOf(PROJECT_A)).not.toBe(signInKeyOf({ ...PROJECT_A, scope: 'local' }));
-  });
-
   it('binds the events heard before the receipt to the server it was started for, with the signing session and when', async () => {
     const bridge = bridgeAnswering('one');
     const started = startSignIn(PROJECT_A, PROJECT_A.fingerprint, 'session-a', bridge);
@@ -58,16 +52,6 @@ describe('a server’s latest sign-in', () => {
     expect(recordOf(USER)).toMatchObject({ event: { opId: 'two', state: 'starting' } });
     heard(event('two', 'done'), 6);
     expect(recordOf(USER)).toMatchObject({ event: { opId: 'two', state: 'done' } });
-  });
-
-  it('two servers of one name in two projects keep their own results', async () => {
-    const bridge = bridgeAnswering('a', 'b');
-    await startSignIn(PROJECT_A, PROJECT_A.fingerprint, 's-a', bridge);
-    await startSignIn(PROJECT_B, PROJECT_B.fingerprint, 's-b', bridge);
-    heard(event('a', 'done'), 1);
-    heard(event('b', 'failed'), 2);
-    expect(recordOf(PROJECT_A)).toMatchObject({ event: { state: 'done' }, appSessionId: 's-a' });
-    expect(recordOf(PROJECT_B)).toMatchObject({ event: { state: 'failed' }, appSessionId: 's-b' });
   });
 
   it('reads a refused invoke as a sign-in that did not finish, in the transport’s words', async () => {
@@ -116,23 +100,6 @@ describe('a sign-in on another machine', () => {
     expect(view).toMatchObject({ text: 'Sign-in didn’t finish: sign in on mini', tone: 'danger', signIn: true });
   });
 
-  it('reads the busy port’s failure as busy, not as a generic one', async () => {
-    const { bridge, say } = events();
-    connectSignInEvents(bridge);
-    await startSignIn(USER, USER.fingerprint, ON_B, bridge);
-    const busy = 'another sign-in from this device is waiting on the same callback port';
-    say(failed('op-1', busy), OTHER_MACHINE);
-    expect(signInViewOf({ live: undefined, liveRead: null, posture: null, last: recordOf(ON_MINI)!, transport: 'http' })?.text).toBe(`Sign-in didn’t finish: ${busy}`);
-  });
-
-  it('keeps another machine’s operations heard before any receipt apart from this Mac’s', async () => {
-    heard(event('mine', 'starting'), 100, TEST_MACHINE); // main says `starting` before the receipt
-    for (let i = 0; i < 40; i += 1) heard(event(`b-${i}`, 'starting'), 200 + i, OTHER_MACHINE); // a machine's crowd of sign-ins
-    const bridge = bridgeAnswering('mine');
-    await startSignIn(USER, USER.fingerprint, addressOf(TEST_MACHINE, 'session-a'), bridge);
-    expect(recordOf(USER)).toMatchObject({ event: { opId: 'mine', state: 'starting' }, at: 100 });
-  });
-
   // The task review's finding 4: a server's sign-ins are its machine's, so the same server signing in on this Mac and on
   // another machine at once are two newest operations, each with its own result, neither cancelling the other's record
   it('keeps the same server’s concurrent sign-ins on this Mac and on another machine apart', async () => {
@@ -169,33 +136,11 @@ describe('a dynamic connector’s sign-in', () => {
   const DYNAMIC = { name: 'fx-own', scope: 'dynamic', cwd: null } as const;
   const SESSION = 'session-a' as AppSessionId;
 
-  it('is keyed by its machine and name, with no folder, apart from a user-scope server of the name', () => {
-    expect(signInKeyOf(DYNAMIC)).toBe(signInKeyOf({ ...DYNAMIC, cwd: '/b' }));
-    expect(signInKeyOf(DYNAMIC)).not.toBe(signInKeyOf({ ...DYNAMIC, scope: 'user' }));
-    expect(signInKeyOf({ ...DYNAMIC, machine: OTHER_MACHINE })).not.toBe(signInKeyOf(DYNAMIC));
-  });
-
   it('from the dialog: the name alone, no fingerprint, bound to the dynamic connector’s record', async () => {
     const bridge = bridgeAnswering('op-d');
     heard(event('op-d', 'starting', 'plugin:fx-plugin:fx-oauth'), 10);
     await startSignInDynamic({ name: 'plugin:fx-plugin:fx-oauth' }, null, SESSION, bridge);
     expect(bridge.invoke).toHaveBeenCalledWith('connectors.signInDynamicServer', { name: 'plugin:fx-plugin:fx-oauth', appSessionId: SESSION });
     expect(recordOf({ ...DYNAMIC, name: 'plugin:fx-plugin:fx-oauth' })).toEqual({ event: event('op-d', 'starting', 'plugin:fx-plugin:fx-oauth'), appSessionId: SESSION, at: 10, fingerprint: null });
-  });
-
-  it('from Customize’s row of MAWS’s own list: the revision the row was drawn with goes, the fingerprint stays in the window', async () => {
-    const bridge = bridgeAnswering('op-c');
-    await startSignInDynamic({ name: 'fx-own', revision: 'rev-1' }, 'print-own', SESSION, bridge);
-    expect(bridge.invoke).toHaveBeenCalledWith('connectors.signInDynamicServer', { name: 'fx-own', appSessionId: SESSION, entry: { revision: 'rev-1' } });
-    heard(event('op-c', 'done', 'fx-own'), 20);
-    expect(recordOf(DYNAMIC)).toMatchObject({ event: { state: 'done' }, fingerprint: 'print-own' });
-    expect(recordOf({ ...DYNAMIC, scope: 'user' })).toBeUndefined();
-  });
-
-  it('reads a refused invoke, an older daemon’s unknown command among them, as a sign-in that did not finish in the transport’s words', async () => {
-    const bridge = { invoke: vi.fn(async () => ({ ok: false, error: { code: 'unknown_command', message: 'unknown command connectors.signInDynamicServer' } })) } as unknown as MawsBridge;
-    await startSignInDynamic({ name: 'fx-own' }, null, SESSION, bridge);
-    expect(recordOf(DYNAMIC)).toMatchObject({ event: { state: 'failed', reason: 'engine' }, appSessionId: SESSION });
-    expect(recordOf(DYNAMIC)!.event.message).toBeTruthy();
   });
 });

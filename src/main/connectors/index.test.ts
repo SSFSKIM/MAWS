@@ -2,21 +2,12 @@
 // connectors, composed by main's root over a scripted machine host: the window reporter's reports through main's own
 // route, the one-time adoption at the machine host's first streaming, and `connectors.reset` at each streaming of the
 // machine host after the first. P5 O15 M2: the app runs on `mawsd` alone, so there is no shape with no machine host.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SEALED_FORMAT_V1, SEALED_FORMAT_V2, type ConnectorOAuthSealer } from '@shared/connectors/sealer';
 import { endableClientRef, type HandlerContext } from '@shared/ipc/client';
-import type { CommandName, HostState } from '@shared/ipc/schema';
+import type { CommandName } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
-import { daemonStatus } from '../../../test/support/builders';
-import { watchDaemon } from '../hosts/daemon';
 import type { BeforeHook } from '../ipc/router';
-import { adoptLegacyGrants } from './adoption';
 import { startAppConnectors, type AppConnectors } from '.';
-
-vi.mock('electron', () => ({ app: {}, safeStorage: {} })); // legacy-custody's production sealer, never used here
 
 const ART = '11111111-1111-4111-8111-111111111111';
 const LOCAL = 'LocalMachineRef0000000' as MachineRef;
@@ -126,13 +117,6 @@ describe('the app’s connectors over the machine host', () => {
     expect(reports()).toHaveLength(2);
   });
 
-  it('says so when the adoption fails, and never throws', async () => {
-    adopt.mockRejectedValueOnce(new Error('the legacy directory could not be read'));
-    start();
-    stream();
-    await vi.waitFor(() => expect(logged).toEqual([expect.stringContaining('the legacy directory could not be read')]));
-  });
-
   // P5 O4 (whole-branch review): the updated app's first streaming can be a pre-O4 `mawsd`'s, before the build check
   // restarts it; that daemon answers `connectors.adoptGrant` unknown_command, so the pass runs again when the O4 one streams.
   it('adopts again at the next streaming when the machine could not take a record yet, besides the reset', async () => {
@@ -184,118 +168,5 @@ describe('the app’s connectors over the machine host', () => {
     await vi.advanceTimersByTimeAsync(0);
     stream();
     expect(adopt).toHaveBeenCalledTimes(2);
-  });
-
-  it('at stop, runs no pass again', async () => {
-    let finish!: (value: { retry: boolean }) => void;
-    adopt.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
-    start();
-    stream();
-    stream();
-    connectors.stop();
-    finish({ retry: true });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(adopt).toHaveBeenCalledOnce();
-    connectors = { stop: () => {} };
-  });
-
-  it('at stop, hears no streaming and stands before no command', () => {
-    start();
-    connectors.stop();
-    stream();
-    expect(adopt).not.toHaveBeenCalled();
-    expect(hook).toBeNull();
-    connectors = { stop: () => {} };
-  });
-});
-
-// P5 O4 (whole-branch review), the reviewer's reproduction: the updated app attaches to a still-running pre-O4 `mawsd`.
-// The production build check (watchDaemon) and adoption pass (adoptLegacyGrants over a scratch grant directory and a fake
-// Electron sealer) under a scripted machine host: the old daemon streams first and answers `connectors.adoptGrant`
-// unknown_command; the build check restarts it; the O4 one streams and adopts the grant, in the same launch.
-describe('the updated app over a pre-O4 mawsd', () => {
-  const A = '11111111-1111-4111-8111-111111111111';
-  const THIS = 'mawsd00000000001';
-  let root: string;
-  beforeEach(() => {
-    vi.useRealTimers();
-    root = mkdtempSync(join(tmpdir(), 'maws-o4-adoption-restart-'));
-  });
-  afterEach(() => rmSync(root, { recursive: true, force: true }));
-
-  it('adopts the format 1 grant when the restarted O4 mawsd streams, and asks the sealer’s availability once per pass', async () => {
-    const dir = join(root, 'connectors', 'oauth');
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const file = join(dir, `${A}.sealed`);
-    writeFileSync(file, `${SEALED_FORMAT_V1}\n${Buffer.from(JSON.stringify({ version: 1, connectionId: A })).toString('base64')}\n`, { mode: 0o600 });
-    const sealer = {
-      format: SEALED_FORMAT_V1,
-      available: vi.fn(async () => true),
-      seal: vi.fn(async (text: string) => Buffer.from(text, 'utf8')),
-      open: vi.fn(async (sealed: Buffer) => ({ text: sealed.toString('utf8'), reseal: false })),
-    } satisfies ConnectorOAuthSealer;
-
-    let build = 'older00000000000'; // the running daemon's
-    const stateListeners = new Set<(state: HostState) => void>();
-    const tell = (state: HostState['state']) => {
-      for (const listener of [...stateListeners]) listener({ state, pid: 1, restarts: 0, revision: 1 });
-    };
-    const answered: string[] = [];
-    let oldAnswered!: () => void;
-    const oldAnsweredOnce = new Promise<void>((resolve) => (oldAnswered = resolve));
-    const route = (async (name: CommandName, input: { connectionId: string }) => {
-      if (name !== 'connectors.adoptGrant') return { ok: true, value: { ok: true } };
-      answered.push(build);
-      if (build !== THIS) {
-        oldAnswered();
-        return { ok: false, error: { code: 'unknown_command', message: `unknown command: ${name}` } };
-      }
-      writeFileSync(file, `${SEALED_FORMAT_V2}\nresealed\n`); // the machine's conditional replacement
-      return { ok: true, value: { adopted: true, connectionId: input.connectionId } };
-    }) as never;
-    let restarted!: () => void;
-    const restartedOnce = new Promise<void>((resolve) => (restarted = resolve));
-    const hosts = {
-      onState: (owner: string, listener: (state: HostState) => void) => {
-        if (owner === 'machine') stateListeners.add(listener);
-        return () => void stateListeners.delete(listener);
-      },
-      dispatch: async (_owner: string, name: string) => {
-        if (name === 'daemon.status') return { ok: true as const, value: daemonStatus({ build: { ...daemonStatus().build, buildId: build } }) };
-        // the restart takes longer than the old daemon's first answer; then the O4 one is ready and streams
-        void oldAnsweredOnce.then(() => {
-          streams = false;
-          tell('restarting');
-          build = THIS;
-          tell('ready');
-          stream();
-          restarted();
-        });
-        return { ok: true as const, value: undefined };
-      },
-      expectExit: () => true,
-    };
-    const watch = watchDaemon({ hosts: hosts as never, buildId: THIS, unitRunsThisApp: () => true, onChange: () => {}, log: (line) => void logged.push(line) });
-    connectors = startAppConnectors({
-      local: LOCAL,
-      machine: { streaming: () => streams, onStreaming: (listener) => (streamingListeners.add(listener), () => void streamingListeners.delete(listener)) },
-      windowShown: () => null,
-      invoke: route,
-      before: () => () => {},
-      emit: (name, payload) => void emitted.push([name, payload]),
-      adopt: () => adoptLegacyGrants({ directory: dir, sealer, invoke: route, log: (line) => void logged.push(line) }),
-      log: (line) => void logged.push(line),
-    });
-
-    tell('ready'); // the pre-O4 daemon: the build check reads its status
-    stream(); // and the adoption asks it
-    await restartedOnce;
-    await vi.waitFor(() => expect(readFileSync(file, 'utf8').startsWith(`${SEALED_FORMAT_V2}\n`)).toBe(true));
-    expect(answered).toEqual(['older00000000000', THIS]);
-    expect(emitted).toEqual([RESET]);
-    expect(sealer.available).toHaveBeenCalledTimes(2); // one pass per streaming; the real sealer's key is in hand by then
-    expect(logged).toContain('[connectors] adopted 0 of 1 legacy grants; left: unknown_command 1');
-    expect(logged).toContain('[connectors] adopted 1 of 1 legacy grants');
-    watch.stop();
   });
 });

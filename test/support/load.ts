@@ -74,6 +74,7 @@ export interface LoadConfig {
   tabs: number; // of them, in tabs
   ab: boolean; // base, tested, base over the peer build
   peerRoot: string | null; // the base build's checkout (MAWS_E2E_PEER_ROOT)
+  diagOnly: 'terminals' | null; // the one diagnostic a diag run takes, in place of the whole set (MAWS_LOAD_DIAG_ONLY; null: the whole set)
   headProduct: string | null; // the commit the tested arm runs instead of the checkout (MAWS_LOAD_HEAD_PRODUCT; null: the checkout)
 }
 
@@ -83,7 +84,8 @@ const MODE_SWITCHES = { counted: 'MAWS_LOAD_COUNTS', measured: 'MAWS_LOAD_PERF',
 /**
  * The run's switches (Interfaces §B), as the package scripts set them. Refused: two mode switches at once (a counted
  * switch on a measured script would otherwise run measured and be judged counted); a counted A/B/A, since the counted
- * budget holds the tested build alone; and a mix the scene cannot build (load-scene.ts's buildLoad), which needs two
+ * budget holds the tested build alone; MAWS_LOAD_DIAG_ONLY outside a diag run, or naming no diagnostic that runs alone
+ * (it would otherwise be a run of something else, unsaid); and a mix the scene cannot build (load-scene.ts's buildLoad), which needs two
  * resumed and two streaming sessions in tabs (four tabs) and an untabbed streamer (a session more than the tabs).
  */
 export function loadConfig(env: Readonly<Record<string, string | undefined>>): LoadConfig {
@@ -99,8 +101,12 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>): L
   const tabs = int('MAWS_LOAD_TABS', 5);
   if (tabs < 4 || sessions <= tabs) throw new Error(`the scene needs at least four tabs and at least one session without a tab: ${sessions} sessions, ${tabs} tabs`);
   if (mode === 'counted' && env.MAWS_LOAD_AB === '1') throw new Error('the counted scene runs the tested build alone, and its budget holds that build: MAWS_LOAD_COUNTS=1 cannot run as an A/B/A (MAWS_LOAD_AB=1)');
+  const only = env.MAWS_LOAD_DIAG_ONLY || null;
+  if (only !== null && mode !== 'diag') throw new Error(`MAWS_LOAD_DIAG_ONLY=${only} takes one diagnostic of a diag run: it needs MAWS_LOAD_DIAG=1`);
+  if (only !== null && only !== 'terminals') throw new Error(`MAWS_LOAD_DIAG_ONLY names ${only}, not a diagnostic that runs alone (terminals)`);
   return {
     mode,
+    diagOnly: only,
     windows: mode === 'counted' || mode === 'measured' ? windowPlan(mode, env.MAWS_LOAD_WINDOWS ?? '') : [],
     sessions,
     tabs,

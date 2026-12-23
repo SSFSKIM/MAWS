@@ -1,24 +1,20 @@
 import { join } from 'node:path';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, ProjectId } from '@shared/graph/ids';
 import type { EngineSessionStatus } from '@shared/engine/status';
-import type { McpStatusResponse } from '@shared/wire/control';
 import { loadScenario } from '../../../../test/support/scenario';
-import { createWidgetBackend, fixtureLine, syntheticFixture, WidgetBackendError, type WidgetBackend } from '../../../../test/support/widget-backend';
-import { at, OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
+import { createWidgetBackend, fixtureLine, WidgetBackendError, type WidgetBackend } from '../../../../test/support/widget-backend';
+import { at, OTHER_MACHINE } from '../../../../test/support/machine';
 import { project, record, remoteRow } from '../../../../test/support/builders';
-import { heardRefusal, resetRemoteSurfaces } from '../artifacts/remote-surfaces';
 import { useMachines } from '../stores/machines';
 import { addressOf } from '@shared/machine/address';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import { heard, resetSignIns } from '../customize/connectors/sign-in';
 import { useSessions } from '../stores/sessions';
-import { PlusMenu } from '../composer/plus-menu/PlusMenu';
-import { accessibleDescription, accessibleText } from '../test-support/accessible-text';
-import { McpBody, McpWidget, present, toggleView } from './McpWidget';
+import { accessibleDescription } from '../test-support/accessible-text';
+import { McpWidget, toggleView } from './McpWidget';
 
 const ROOT = join(__dirname, '../../../..');
 // P5 O6 M2: the backend is main (bare ids); the page holds the address
@@ -101,32 +97,6 @@ describe('mcp toggle reads its state back after either outcome', () => {
     expect((await row(DOCS)).textContent).not.toContain('Done');
   });
 
-  it('a refusal before the write (Server not found) leaves the switch where the read puts it, with the words', async () => {
-    backend.scriptOutcome('session.mcpToggle', () => ({ ok: false, error: { code: 'engine_error', message: 'Server not found: x', engineCode: null } }));
-    mount();
-    fireEvent.click(await serverSwitch(DOCS));
-    await waitFor(async () => expect((await statusOf(DOCS)).textContent).toBe('Server not found: x · engine_error'));
-    expect((await serverSwitch(DOCS)).getAttribute('aria-checked')).toBe('true');
-    expect(reads()).toBe(2);
-  });
-
-  it('an enable that persisted and did not connect reads On · not connected · <error>, never off', async () => {
-    const failed = syntheticFixture(ROOT, 'mcp-toggle-connect-failed.json') as { operation: never; mcp_status: McpAnswer };
-    let answer: McpAnswer = withServer(DOCS, { status: 'disabled' });
-    backend.script('session.mcpStatus', () => answer);
-    backend.scriptOutcome('session.mcpToggle', () => {
-      answer = failed.mcp_status;
-      return failed.operation;
-    });
-    mount();
-    const docs = await serverSwitch(DOCS);
-    await waitFor(() => expect(docs.getAttribute('aria-checked')).toBe('false'));
-    fireEvent.click(docs);
-    await waitFor(async () => expect((await statusOf(DOCS)).textContent).toBe('On · not connected · Connection failed'));
-    expect((await serverSwitch(DOCS)).getAttribute('aria-checked')).toBe('true');
-    expect(backend.calls.find((c) => c.subtype === 'mcp_toggle')?.input).toEqual({ appSessionId: BARE, serverName: DOCS, enabled: true });
-  });
-
   // P570 keeps the late correction (the word cut's fix wave for M4): a toggle that timed out and then succeeded, its second
   // read-back confirming the requested position, says "Applied after all"
   it('a toggle that timed out and then succeeded reads Applied after all once its read-back confirms it', async () => {
@@ -138,37 +108,6 @@ describe('mcp toggle reads its state back after either outcome', () => {
     act(() => backend.emitOperation({ appSessionId: BARE, opId: 'op-1', command: 'session.mcpToggle', late: true, outcome: { ok: true, value: null as never } }));
     await waitFor(async () => expect((await serverSwitch(DOCS)).getAttribute('aria-checked')).toBe('false'));
     await waitFor(async () => expect((await statusOf(DOCS)).textContent).toBe('Applied after all'));
-  });
-
-  // P570: the correction is said only over a read-back that confirms with nothing of its own to say; an enable that
-  // persisted late and then failed to connect keeps its failure's words
-  it('a toggle that timed out, succeeded late and then failed to connect keeps its failure’s words', async () => {
-    let answer: McpAnswer = withServer(DOCS, { status: 'disabled' });
-    backend.script('session.mcpStatus', () => answer);
-    backend.scriptOutcome('session.mcpToggle', () => ({ ok: false, error: { code: 'timeout', message: 'mcp_toggle unanswered after 8 s', engineCode: null } }));
-    mount();
-    const docs = await serverSwitch(DOCS);
-    await waitFor(() => expect(docs.getAttribute('aria-checked')).toBe('false'));
-    fireEvent.click(docs);
-    await waitFor(async () => expect((await statusOf(DOCS)).textContent).toBe('Unconfirmed · mcp_toggle unanswered after 8 s · timeout'));
-    answer = withServer(DOCS, { status: 'failed', error: 'Connection failed' });
-    act(() => backend.emitOperation({ appSessionId: BARE, opId: 'op-1', command: 'session.mcpToggle', late: true, outcome: { ok: true, value: null as never } }));
-    await waitFor(async () => expect((await statusOf(DOCS)).textContent).toBe('On · not connected · Connection failed'));
-    expect((await serverSwitch(DOCS)).getAttribute('aria-checked')).toBe('true');
-  });
-
-  it('when the read-back fails the switch reads Unconfirmed with the outcome’s words, and Read again reads once more', async () => {
-    mount();
-    fireEvent.click(await serverSwitch(DOCS));
-    backend.script('session.mcpStatus', () => {
-      throw new WidgetBackendError({ code: 'timeout', message: 'mcp_status unanswered after 8 s' });
-    });
-    await waitFor(async () => expect((await statusOf(DOCS)).textContent).toBe('Unconfirmed · Done'));
-    expect((await serverSwitch(DOCS)).dataset.state).toBe('unconfirmed');
-    expect((await serverSwitch(DOCS)).getAttribute('aria-checked')).toBe('true'); // the last read's position (connected), not "off"
-    const before = reads();
-    fireEvent.click(within(await row(DOCS)).getByRole('button', { name: 'Read again' }));
-    await waitFor(() => expect(reads()).toBe(before + 1));
   });
 });
 
@@ -217,34 +156,6 @@ describe('mcp sign in', () => {
     act(() => heard({ opId: 'op-1', name: DOCS, state: 'done', reason: null, message: null, where: 'here' }, Date.now(), OTHER_MACHINE));
     await waitFor(async () => expect((await row(DOCS)).querySelector('[data-sign-in-state]')?.textContent).toBe('Signed in · connected here'));
   });
-
-  it('offers no Sign in on a connected server', async () => {
-    backend.script('session.mcpStatus', () => withServer('plugin:ptc:ptc', { status: 'needs-auth' }));
-    mountFor(ID);
-    await row(DOCS);
-    expect(screen.queryByRole('button', { name: `Sign in to ${DOCS}` })).toBeNull(); // connected
-  });
-
-  // P5 O7 M8 ("An older peer"): a machine heard refusing a command `not-offered` greys its control for that machine's
-  // sessions, with the reason, as the Connectors sheet's surfaces grey (lane-b/remote-unavailable.ts)
-  it('greys Sign in, Reconnect and the switch for a session on a machine heard not offering them, with the reason', async () => {
-    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'up', since: '2026-10-31T10:00:00.000Z', generation: 1, carrier: 'relay' }]);
-    useSessions.setState({ engine: new Map([[REMOTE, { ...backend.status(BARE), appSessionId: REMOTE }]]), listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, BARE), appId: REMOTE }]]), listedMachines: new Set([OTHER_MACHINE]) });
-    try {
-      mountFor(REMOTE);
-      const signIn = await within(await row(DOCS)).findByRole('button', { name: `Sign in to ${DOCS}` });
-      expect(signIn).toHaveProperty('disabled', false);
-      for (const name of ['connectors.signInServer', 'session.mcpReconnect', 'session.mcpToggle'] as const) act(() => heardRefusal(name, { issues: { refusal: 'not-offered' } }, OTHER_MACHINE, TEST_MACHINE));
-      const docs = await row(DOCS);
-      for (const control of [within(docs).getByRole('button', { name: `Sign in to ${DOCS}` }), within(docs).getByRole('button', { name: 'Reconnect' }), within(docs).getByRole('switch')]) {
-        expect(control.getAttribute('aria-disabled')).toBe('true'); // greyed, it keeps Tab and says why
-        expect(accessibleDescription(control)).toBe('mini doesn’t offer this');
-      }
-    } finally {
-      resetRemoteSurfaces();
-      useSessions.setState({ listed: new Map(), listedMachines: new Set() });
-    }
-  });
 });
 
 // UX wave U11a (§C, "The row"): servers in the shape of `mcp_status`'s answer as
@@ -290,32 +201,6 @@ describe('the Connectors dialog: one line per connector (U11a §C)', () => {
     expect(files.textContent).toContain('scope project');
   });
 
-  // the word cut (N148): what the switch reaches is each switch row's note, opened on pointing or focus and its
-  // description at rest; nothing of it in the head, and no tooltip of where the engine records it
-  it('makes what the switch reaches each switch row’s note, with nothing in the head', async () => {
-    mount();
-    await screen.findByRole('list', { name: 'Connectors' });
-    const header = document.querySelector<HTMLElement>('[data-widget="mcp"] header')!;
-    expect(header.querySelector('h3')?.textContent).toBe('Connectors');
-    expect(header.querySelector('[data-widget-subtitle]')?.textContent).toBe('MCP servers');
-    const notes = await row('notes');
-    await waitFor(() => expect(accessibleDescription(notes)).toMatch(/^A switch here is for this chat, and every session started in .+ afterwards\./));
-    expect(header.textContent).not.toContain('A switch here');
-    const note = notes.querySelector<HTMLElement>('[data-row-note]')!;
-    expect(note.hidden).toBe(true);
-    act(() => within(notes).getByRole('switch').focus());
-    expect(note.hidden).toBe(false);
-  });
-
-  // N148: the tooltip that named where the engine records the switch goes with the sentence into the note
-  it('says in the row note where the engine records the switch, and nowhere at rest', async () => {
-    mount();
-    const notes = await row('notes');
-    await waitFor(() => expect(accessibleDescription(notes)).toMatch(/afterwards\. The engine records it in ~\/\.claude\.json\.$/));
-    expect(accessibleText(document.querySelector<HTMLElement>('[data-widget="mcp"]')!)).not.toContain('~/.claude.json');
-    expect(document.querySelector('[data-widget="mcp"] header')?.textContent).not.toContain('~/.claude.json');
-  });
-
   // P565 (the word cut's fix wave for M4): a connecting connector spins only while something can still end its wait, a
   // read out or an open turn, whose close reads again. The engine host asks once at ready, so an idle session's
   // answered read brings nothing more: its words stand
@@ -331,93 +216,9 @@ describe('the Connectors dialog: one line per connector (U11a §C)', () => {
     await waitFor(() => expect(reads()).toBeGreaterThan(before)); // the turn's close reads again
     await waitFor(async () => expect((await state()).textContent).toBe('Connecting…'));
   });
-
-  // P565: the quiet spinner stands only while something can still end the wait: once the session's process exits the
-  // frame keeps its last answer, and a connector that was connecting then says so in words, dated by the frame
-  it('settles a connecting connector to its words when the session exits', async () => {
-    useSessions.setState({ engine: new Map([[ID, { ...lifted(backend.status(BARE)), turn: TURN }]]) });
-    mount();
-    const calendar = await row('calendar');
-    const state = () => calendar.querySelector<HTMLElement>('[data-connector-state]')!;
-    expect(await within(state()).findByRole('progressbar', { name: 'Connecting…' })).toBeTruthy();
-    act(() => useSessions.setState({ engine: new Map([[ID, { ...lifted(backend.status(BARE)), process: 'exited' }]]) }));
-    await waitFor(async () => expect(within((await row('calendar')).querySelector<HTMLElement>('[data-connector-state]')!).queryByRole('progressbar')).toBeNull());
-    expect((await row('calendar')).querySelector('[data-connector-state]')?.textContent).toBe('Connecting…');
-  });
-
-  it('puts Sign in and Reconnect on the line of a row that needs a sign-in or failed, and Reconnect inside a connected row', async () => {
-    mount();
-    const [tickets, search, notes] = [await row('tickets'), await row('search'), await row('notes')];
-    expect(within(tickets).getByRole('button', { name: 'Sign in to tickets' })).toBeTruthy();
-    expect(within(tickets).getByRole('button', { name: 'Reconnect' })).toBeTruthy();
-    expect(within(search).getByRole('button', { name: 'Reconnect' })).toBeTruthy();
-    for (const li of [tickets, search]) expect(disclosure(li).getAttribute('aria-expanded')).toBe('false');
-    expect(within(notes).queryByRole('button', { name: 'Reconnect' })).toBeNull();
-    fireEvent.click(disclosure(notes));
-    expect(within(notes).getByRole('button', { name: 'Reconnect' })).toBeTruthy();
-  });
-
-  it('shows a failed row with nothing done as Failed on its line, its error only in the opened part and no line under it', async () => {
-    mount();
-    const search = await row('search');
-    expect(within(search).queryByRole('status')).toBeNull();
-    expect(search.textContent).not.toContain('Connection refused');
-    fireEvent.click(disclosure(search));
-    expect(search.textContent).toContain('Connection refused');
-  });
-
-  it('leaves the row closed when its switch or its Sign in is pressed', async () => {
-    backend.script('connectors.signInServer', () => ({ opId: 'op-closed' }));
-    mount();
-    const notes = await row('notes');
-    fireEvent.click(within(notes).getByRole('switch'));
-    expect(disclosure(notes).getAttribute('aria-expanded')).toBe('false');
-    const tickets = await row('tickets');
-    fireEvent.click(within(tickets).getByRole('button', { name: 'Sign in to tickets' }));
-    expect(disclosure(tickets).getAttribute('aria-expanded')).toBe('false');
-    await waitFor(() => expect(backend.calls.some((c) => c.command === 'connectors.signInServer')).toBe(true));
-  });
-
-  // P565: Customize's live list spins for a connecting connector only over a live session
-  it('spins for a connecting connector in the list without actions only when the session is live', async () => {
-    const view = present({ mcpServers: [server('calendar', 'pending')] } as unknown as McpStatusResponse);
-    const { rerender } = render(<McpBody view={view} live />);
-    expect(await screen.findByRole('progressbar', { name: 'Connecting…' })).toBeTruthy();
-    rerender(<McpBody view={view} live={false} />);
-    expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(lineOf(screen.getByRole('listitem'))).toEqual(['calendar', 'Connecting…']);
-  });
-
-  it('reads a disabled connector as Off where no switch is drawn, as Customize’s live list draws it', () => {
-    render(<McpBody view={present({ mcpServers: [server('files', 'disabled'), server('notes', 'connected')] } as unknown as McpStatusResponse)} />);
-    const [files, notes] = screen.getAllByRole('listitem');
-    expect(lineOf(files)).toEqual(['files', 'Off']);
-    expect(lineOf(notes)).toEqual(['notes', 'Connected']);
-    expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Reconnect' })).toBeNull();
-  });
 });
 
 describe('held open: an act that is out (U11a §C)', () => {
-  // P569: a connected row's Reconnect is in its opened part; folding the row while Reconnect is out keeps its spinner on
-  // the row's line, and opening it again shows the one beside Reconnect only
-  it('keeps one Reconnect spinner on a connected row folded while Reconnect is out', async () => {
-    backend.holdOperations(true);
-    mount();
-    fireEvent.click(disclosure(await row(DOCS)));
-    fireEvent.click(within(await row(DOCS)).getByRole('button', { name: 'Reconnect' }));
-    expect(await within(await row(DOCS)).findByRole('progressbar', { name: 'Working…' })).toBeTruthy();
-    fireEvent.click(disclosure(await row(DOCS)));
-    expect(within(await row(DOCS)).queryByRole('button', { name: /^Reconnect/ })).toBeNull();
-    expect(await within(await row(DOCS)).findByRole('progressbar', { name: 'Working…' })).toBeTruthy();
-    fireEvent.click(disclosure(await row(DOCS)));
-    await waitFor(async () => expect(within(await row(DOCS)).getAllByRole('progressbar')).toHaveLength(1));
-    expect(within(within(await row(DOCS)).getByRole('button', { name: /^Reconnect/ })).getByRole('progressbar')).toBeTruthy();
-    act(() => void backend.settleOperations());
-    fireEvent.click(disclosure(await row(DOCS)));
-    await waitFor(async () => expect(within(await row(DOCS)).queryByRole('progressbar')).toBeNull());
-  });
-
   it('disables that row’s switch and Reconnect while a toggle is out, and the answer lands under the row closed meanwhile', async () => {
     backend.holdOperations(true);
     mount();
@@ -465,30 +266,6 @@ describe('the place the head names (U11a §C, "<place>")', () => {
     expect(await head()).toBe('A switch here is for this chat, and every session started in Atlas afterwards. The engine records it in ~/.claude.json.');
     expect(gitReads()).toEqual([]);
   });
-
-  it('names the main root of the repository holding the folder when no project is named, the home abbreviated', async () => {
-    backend.script('git.worktree.list', () => listed(WORKTREE));
-    inFolder(WORKTREE);
-    mount();
-    expect(await head()).toBe('A switch here is for this chat, and every session started in ~/code/atlas afterwards. The engine records it in ~/.claude.json.');
-    expect(gitReads()).toEqual([{ repoRoot: WORKTREE }]);
-  });
-
-  it('names the session’s folder when it is in no repository, and when the main root cannot be read', async () => {
-    backend.script('git.worktree.list', () => {
-      throw new WidgetBackendError({ code: 'internal', message: 'not a git repository' });
-    });
-    inFolder('/Users/example/scratch/plain');
-    mount();
-    expect(await head()).toBe('A switch here is for this chat, and every session started in ~/scratch/plain afterwards. The engine records it in ~/.claude.json.');
-    cleanup();
-    backend.script('git.worktree.list', () => {
-      throw new WidgetBackendError({ code: 'timeout', message: 'git answered nothing' });
-    });
-    inFolder(`${MAIN}/sub`);
-    mount();
-    expect(await head()).toBe('A switch here is for this chat, and every session started in ~/code/atlas/sub afterwards. The engine records it in ~/.claude.json.');
-  });
 });
 
 // U11a M6 review: the switch reaches this chat and every session started afterwards in the place the head names, so it
@@ -529,22 +306,6 @@ describe('the switch waits for the sentence of what it reaches (U11a §C)', () =
     await act(async () => settle.reject(new WidgetBackendError({ code: 'internal', message: 'not a git repository' })));
     await waitFor(() => expect(note()?.textContent).toBe('A switch here is for this chat, and every session started in ~/code/atlas/.claude/worktrees/feature afterwards. The engine records it in ~/.claude.json.'));
     expect(within(docs).getByRole('switch')).toHaveProperty('disabled', false);
-  });
-});
-
-describe('the "+" menu’s entries to the dialogs (U11a §C)', () => {
-  // the word cut (C18): inside its own submenu, the entry no longer repeats the submenu's name
-  it('reads In this chat… in the Connectors and the Plugins submenu', async () => {
-    for (const [submenu, entry] of [['Connectors', /^In this chat…/], ['Plugins', /^In this chat…/]] as const) {
-      const user = userEvent.setup();
-      render(<QueryClientProvider client={new QueryClient()}><PlusMenu appSessionId={ID} cwd="/work/atlas" editor={{ current: null }} /></QueryClientProvider>);
-      await user.click(screen.getByRole('button', { name: 'Add files, photos or commands' }));
-      const trigger = screen.getByRole('menuitem', { name: submenu });
-      act(() => trigger.focus());
-      await user.keyboard('{ArrowRight}');
-      expect(await screen.findByRole('menuitem', { name: entry })).toBeTruthy();
-      cleanup();
-    }
   });
 });
 

@@ -1,14 +1,12 @@
 // The projects record and the org's projects assembled from records (the project registry, M1; Interfaces §A of
-// docs/doperpowers/plans/2026-11-10-project-registry.md): every record vector's verdict, the count and byte bounds met
-// exactly (the vectors exceed them; meeting them there would double the file), the machine project names a
-// certificate-only VM is among, and `assembleProjects`' grouping, exclusions and names.
+// docs/doperpowers/plans/2026-11-10-project-registry.md): the machine names, a certificate-only VM's among
+// them, and `assembleProjects`' grouping, exclusions and names. The record's own verdicts are the vectors'
+// (vectors.test.ts).
 import { describe, expect, it } from 'vitest';
-import { canonicalize } from '../src/canonical.ts';
 import { importSigningKey, keyId } from '../src/keys.ts';
 import { assembleProjects, directoryMachineNames, directoryMachines, machineProjectNames } from '../src/projects.ts';
-import { NO_CERTIFICATES, signRecord, standingCertMachines, verifyMachineCert, verifyProjectsRecord } from '../src/records.ts';
-import { isProjectsRecord, PROJECTS_RECORD_BOUNDS } from '../src/shapes.ts';
-import { SIGNING_DOMAINS, type Certificates, type OrgState, type ProjectLocation, type ProjectsRecord, type Signed, type SignedOrgState } from '../src/types.ts';
+import { NO_CERTIFICATES, signRecord, verifyMachineCert } from '../src/records.ts';
+import { SIGNING_DOMAINS, type Certificates, type OrgState, type ProjectLocation, type ProjectsRecord, type SignedOrgState } from '../src/types.ts';
 import { ORG, REF_MINI, REF_VM1, REF_VM_BUILD, VECTOR_KEYS, VECTORS } from '../vectors/index.ts';
 
 const NOW = new Date('2026-10-28T00:00:00.000Z');
@@ -34,83 +32,6 @@ async function retiredByRecord(cert: Certificates['certs'][number]): Promise<Cer
   return signRecord(SIGNING_DOMAINS.certRetire, { org: ORG, keyId: await keyId(cert.body.pub), notAfter: '2026-10-27T11:00:00.000Z' }, delegation.privateKey, delegation.pub);
 }
 
-/** A vector argument with its `{$state}` and `{$fixture}` references resolved, as the replay does. */
-function resolve(arg: unknown): unknown {
-  if (Array.isArray(arg)) return arg.map(resolve);
-  if (typeof arg !== 'object' || arg === null) return arg;
-  const ref = arg as Record<string, unknown>;
-  const name = ref.$state ?? ref.$fixture;
-  if (typeof name !== 'string' || Object.keys(ref).length !== 1) return Object.fromEntries(Object.entries(ref).map(([k, v]) => [k, resolve(v)]));
-  const value = VECTORS.fixtures[name];
-  return '$state' in ref ? (value as SignedOrgState).state : value;
-}
-
-describe("the projects record's vectors", () => {
-  const cases = VECTORS.cases.filter((c) => c.call === 'verifyProjectsRecord');
-
-  it('verify, or are refused with the code each names', async () => {
-    expect(cases.length).toBeGreaterThan(40);
-    for (const c of cases) {
-      const [state, record, certs, now] = c.args.map(resolve) as [OrgState, Signed<ProjectsRecord>, Certificates, string];
-      expect(await verifyProjectsRecord(state, record, certs, new Date(now)), c.name).toEqual(c.expect);
-    }
-  });
-
-  it('carry the cases §B lists', () => {
-    const names = new Set(cases.map((c) => c.name));
-    const expectations: Array<[string, string | true]> = [
-      ['a projects record signed by its listed machine', true],
-      ['a projects record signed by a certified VM', true],
-      ['a projects record signed as an endpoint record', 'bad-signature'],
-      ['a projects record with 1,001 locations', 'malformed'],
-      ['a projects record with 1,001 known projects', 'malformed'],
-      ['a projects record of 262,145 canonical bytes', 'malformed'],
-      ['a location path of 4,097 bytes', 'malformed'],
-      ['a pid of 65 characters', 'malformed'],
-      ['a project id of 65 characters', 'malformed'],
-      ['a key of 601 bytes', 'malformed'],
-      ['a name of 129 characters', 'malformed'],
-      ['a remote of 513 bytes', 'malformed'],
-      ['two locations of one pid', 'malformed'],
-      ['a location of a relative path', 'malformed'],
-      ['a projects record of a VM whose certificate the state retired', 'not-listed'],
-    ];
-    for (const [name, verdict] of expectations) {
-      expect(names, name).toContain(name);
-      expect(cases.find((c) => c.name === name)?.expect, name).toEqual(verdict === true ? { ok: true } : { ok: false, code: verdict });
-    }
-  });
-});
-
-describe("the projects record's bounds, met exactly", () => {
-  const base: ProjectsRecord = { org: ORG, machine: REF_MINI, revision: 1, issued: '2026-10-27T03:00:00.000Z', locations: [], known: [] };
-  const plain = (i: number, path = `/f/${i}`): ProjectLocation => ({ pid: `p${i}`, id: `f${i}`, key: `folder:${i}`, name: `f${i}`, path, source: 'folder', stated: 'minted' });
-  const signed = async (body: ProjectsRecord) => {
-    const key = await importSigningKey(VECTOR_KEYS.mini.jwk);
-    return signRecord(SIGNING_DOMAINS.projects, body, key.privateKey, key.pub);
-  };
-
-  it('takes 1,000 locations and 1,000 known projects', async () => {
-    const body = { ...base, locations: Array.from({ length: 1_000 }, (_, i) => plain(i)), known: Array.from({ length: 1_000 }, (_, i) => ({ id: `k${i}`, name: `k${i}` })) };
-    expect(await verifyProjectsRecord(V2, await signed(body), NO_CERTIFICATES, NOW)).toEqual({ ok: true });
-  });
-
-  it('takes a canonical form of 262,144 bytes and refuses one more', () => {
-    const body: ProjectsRecord = { ...base };
-    const size = () => new TextEncoder().encode(canonicalize(body)).length;
-    const long = (i: number, length: number) => plain(i, `/${String(i).padStart(4, '0')}/${'d'.repeat(length - 6)}`);
-    body.locations = [];
-    while (size() <= PROJECTS_RECORD_BOUNDS.bytes) body.locations.push(long(body.locations.length, PROJECTS_RECORD_BOUNDS.path));
-    const last = body.locations.length - 1;
-    body.locations[last] = long(last, PROJECTS_RECORD_BOUNDS.path - (size() - PROJECTS_RECORD_BOUNDS.bytes));
-    expect(size()).toBe(262_144);
-    expect(isProjectsRecord(body)).toBe(true);
-    body.locations[last] = long(last, body.locations[last].path.length + 1);
-    expect(size()).toBe(262_145);
-    expect(isProjectsRecord(body)).toBe(false);
-  });
-});
-
 describe("the machine names: the directory's and the registry's", () => {
   it('name the enrolled machines and a VM that exists only by its certificate', () => {
     for (const names of [directoryMachineNames, machineProjectNames]) {
@@ -127,19 +48,6 @@ describe("the machine names: the directory's and the registry's", () => {
       expect(names(V2, VM1_CERTS, new Date('2026-12-01T00:00:00.000Z'))).toEqual(['builder', 'mini']);
       expect(names(revoked, VM1_CERTS, NOW)).toEqual(['builder', 'mini']);
     }
-  });
-
-  // the project registry's M12 (review 1's finding 2): `maws` aims at a machine by its name, and acts on it by its ref
-  it('are the machines with their refs, a VM that exists only by its certificate among them, its gone delegation not', async () => {
-    const certified = VM1_CERTS.certs[0]!.body as { machine: string; name: string };
-    const enrolled = V2.machines.map((m) => ({ ref: m.ref, name: m.name })).sort((a, b) => a.name.localeCompare(b.name)); // by name
-    const none = { machines: enrolled, contested: [] };
-    expect(await directoryMachines(V2, NO_CERTIFICATES, NOW)).toEqual(none);
-    expect(await directoryMachines(V2, VM1_CERTS, NOW)).toEqual({ machines: [...enrolled, { ref: certified.machine, name: 'vm-1' }], contested: [] });
-    expect(certified.machine).toBe(REF_VM1);
-    expect((await directoryMachines(V2, VM1_CERTS, NOW)).machines.map((m) => m.name)).toEqual(directoryMachineNames(V2, VM1_CERTS, NOW));
-    expect(await directoryMachines(fixture<SignedOrgState>('v2 without the delegation').state, VM1_CERTS, NOW)).toEqual(none);
-    expect(await directoryMachines(V2, VM1_CERTS, new Date('2026-12-01T00:00:00.000Z'))).toEqual(none);
   });
 
   // M12's re-review, finding 1, as the certificates' standing judges it (branch fix 2): a VM retired and its name
@@ -182,39 +90,6 @@ describe("the machine names: the directory's and the registry's", () => {
       expect(await directoryMachines(V2, certs, NOW), 'the forgery contests nothing').toMatchObject({ machines: expect.arrayContaining([{ ref: REF_VM1, name: 'vm-1' }]), contested: [] });
       expect((await directoryMachines(V2, { certs: [forged], retirements: [] }, NOW)).machines.map((m) => m.name), 'a forged certificate alone').not.toContain('vm-1');
     }
-  });
-
-  it('name some of what `directoryMachineNames` names, every standing, uncontested certificate’s name in both', async () => {
-    const old = VM1_CERTS.certs[0]!;
-    const replacement = await reissued(old);
-    // a revoked delegation: dropped from the state, its key in `revoked` under its id and prefix (org-state.ts)
-    const revoked = structuredClone(V2);
-    revoked.delegations = [];
-    revoked.revoked.push({ keyId: await keyId(V2.delegations[0].pub), holder: { delegation: V2.delegations[0].id, prefix: V2.delegations[0].prefix } });
-    const inputs: Array<[OrgState, Certificates, Date]> = [
-      [V2, NO_CERTIFICATES, NOW],
-      [V2, VM1_CERTS, NOW],
-      [V2, { certs: [old, replacement], retirements: [] }, NOW],
-      [V2, { certs: [old, replacement], retirements: [await retiredByRecord(old)] }, NOW],
-      [await retiredByState(old), { certs: [old, replacement], retirements: [] }, NOW],
-      [await retiredByState(old), VM1_CERTS, NOW],
-      [fixture<SignedOrgState>('v2 without the delegation').state, VM1_CERTS, NOW],
-      [V2, VM1_CERTS, new Date('2026-12-01T00:00:00.000Z')],
-      [revoked, VM1_CERTS, NOW],
-      [fixture<SignedOrgState>('v3 renamed').state, NO_CERTIFICATES, NOW],
-    ];
-    for (const [state, certs, now] of inputs) {
-      const listed = directoryMachineNames(state, certs, now);
-      const named = (await directoryMachines(state, certs, now)).machines.map((m) => m.name);
-      expect(listed, 'a subset').toEqual(expect.arrayContaining(named));
-      for (const c of await standingCertMachines(state, certs, now)) {
-        if (c.contested) continue;
-        expect([named, listed], c.name).toEqual([expect.arrayContaining([c.name]), expect.arrayContaining([c.name])]);
-      }
-    }
-    // the directory's names still list a certificate the head retired, which is no target
-    expect(directoryMachineNames(await retiredByState(old), VM1_CERTS, NOW)).toContain('vm-1');
-    expect((await directoryMachines(await retiredByState(old), VM1_CERTS, NOW)).machines.map((m) => m.name)).not.toContain('vm-1');
   });
 
   it("take a renamed machine's old name into the registry's set alone, and no name of a ref the head no longer enrolls", () => {
@@ -329,11 +204,6 @@ describe('assembleProjects', () => {
     it('then the first location, those not linked before those that are', () => {
       expect(only([record(REF_MINI, [at('m1', '/a', 'p', { name: 'linked', stated: 'linked' })]), record(REF_VM_BUILD, [at('b1', '/b', 'p', { name: 'minted', stated: 'minted' })])]).name).toBe('minted');
       expect(only([record(REF_MINI, [at('m1', '/a', 'p', { name: 'one', stated: 'linked' })]), record(REF_VM_BUILD, [at('b1', '/b', 'p', { name: 'two', stated: 'linked' })])]).name).toBe('one');
-    });
-
-    it('with no location, the known name from the lowest machine ref', () => {
-      const p = only([record(REF_VM_BUILD, [], [{ id: 'p', name: 'from-builder' }]), record(REF_MINI, [], [{ id: 'p', name: 'from-mini' }])]);
-      expect(p).toMatchObject({ name: 'from-mini', locations: [], known: [REF_MINI, REF_VM_BUILD] });
     });
   });
 });

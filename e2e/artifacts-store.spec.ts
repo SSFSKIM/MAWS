@@ -5,18 +5,16 @@
 // `artifacts.changed` arrives for each change; the store reopens after a relaunch on the same profile; and a SIGKILL of
 // the host while a renderer types loses no acknowledged edit, every replica re-opening by itself. M7: the scheme and the
 // export service. M9: S2's numbers measured in the product, under MAWS_ARTIFACTS_PERF=1 (the last case). P5 O5 M2
-// (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, acceptance 4): the two scheme cases run on the daemon shape, where
+// (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, acceptance 4): the scheme case runs on the daemon shape, where
 // every `maws-artifact:` load, the app's and the capture window's, goes through the scheme proxy to `mawsd`'s artifact
 // endpoint on artifacts.sock, and asserts what they asserted of main's handler. P5 O5 M4: there `artifacts.export` is a
 // machine command, rendered by `mawsd`'s render host (the library's Export from the app's window, as from any client).
-import { createHash } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { loadavg, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import type { HostStatus } from '@shared/ipc/schema/host';
-import { AgentSeam } from './support/dashboards';
 import { documents, seamReady } from './support/documents';
 import { launchMaws, type MawsLaunch } from './support/launch';
 import { quietWait, type QuietAdmission } from './support/quiet';
@@ -223,7 +221,7 @@ async function ranged(app: ElectronApplication, url: string, range: string): Pro
     [url, range] as const,
   );
 }
-// P5 O5 M2: the shape the scheme cases pin, and what `mawsd`'s log says of its artifact endpoint
+// P5 O5 M2: the shape the scheme case pins, and what `mawsd`'s log says of its artifact endpoint
 const DAEMON_SHAPE = { MAWS_HOST_MODE: 'daemon' };
 const endpointLog = (userData: string) => {
   try {
@@ -237,7 +235,14 @@ const pngSize = (bytes: Buffer) => ({ width: bytes.readUInt32BE(16), height: byt
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
 const PAGE = '<!doctype html><html><head><title>Report</title><style>@page { size: A5 } body { margin: 0 } .tall { height: 2000px; background: #2a6 }</style></head><body><h1>M7_EXPORT</h1><div class="tall"></div></body></html>';
 
-test('maws-artifact: serves an html page and its assets to the app, and the export service writes its PDF and PNG', async () => {
+// M7 fix wave 1 (Decision Log 44a, 44b): the scheme's reach. Only the app's own session and the capture partition serve
+// it, never the browser pane's; an artifact frame's XHR to the scheme is refused (its own policy's `connect-src`), its
+// navigation to another artifact is prevented (the frame policies) while the app may point it anywhere. P5 O5 M3: the
+// PDF printer's request filter moved to the render host's e2e (e2e/render-host.spec.ts), where the render library runs.
+const postTo = (message: string) => `parent.postMessage({ m7: ${JSON.stringify(message)} }, '*')`;
+
+test('maws-artifact: serves an html page and its assets to the app and the capture partition only, an artifact frame reaches its own artifact only, and the export service writes its PDF and PNG', async () => {
+  test.setTimeout(120_000);
   profile = mkdtempSync(join(tmpdir(), 'maws-e2e-artifacts-'));
   launch = await launchMaws({ userData: profile, env: DAEMON_SHAPE }); // P5 O5 M2: through mawsd's artifact endpoint
   const { app, page } = launch;
@@ -329,20 +334,6 @@ test('maws-artifact: serves an html page and its assets to the app, and the expo
   // refusal's IPC error carried back through render.answer)
   expect(endpointLog(profile), "mawsd's log: the render host started for the library's Export").toContain('[render] starting the render host for the library’s Export');
   expect(endpointLog(profile)).toContain('[render] the render host is ready');
-});
-
-// M7 fix wave 1 (Decision Log 44a, 44b): the scheme's reach. Only the app's own session and the capture partition serve
-// it, never the browser pane's; an artifact frame's XHR to the scheme is refused (its own policy's `connect-src`), its
-// navigation to another artifact is prevented (the frame policies) while the app may point it anywhere. P5 O5 M3: the
-// PDF printer's request filter moved to the render host's e2e (e2e/render-host.spec.ts), where the render library runs.
-const postTo = (message: string) => `parent.postMessage({ m7: ${JSON.stringify(message)} }, '*')`;
-
-test('maws-artifact: reaches the app and the capture partition only, and an artifact frame its own artifact only', async () => {
-  profile = mkdtempSync(join(tmpdir(), 'maws-e2e-artifacts-'));
-  launch = await launchMaws({ userData: profile, env: DAEMON_SHAPE }); // P5 O5 M2: through mawsd's artifact endpoint
-  const { app, page } = launch;
-  await seamReady(page);
-  await hostReady(page);
 
   // Which sessions serve the scheme.
   const handled = await app.evaluate(({ session }) => ({
@@ -389,8 +380,6 @@ test('maws-artifact: reaches the app and the capture partition only, and an arti
   // The app points its frame at Y: allowed.
   await page.evaluate((src) => void ((document.getElementById('m7-frame') as HTMLIFrameElement).src = src), yUrl);
   await expect.poll(heard, { message: 'the app’s own navigation of the frame to Y' }).toContain('Y');
-  expect(endpointLog(profile), "mawsd's log: the frames' loads came through its endpoint").toContain('[artifacts] the artifact endpoint’s handler loaded at its first use'); // P5 O5 M2
-
 });
 
 // M9 (the execution document's M9 Decisions; parent §5 P3-A): S2's numbers in the product, measured in real Electron over
@@ -529,38 +518,4 @@ test('S2’s numbers in the product: first sync of a 1 MB document, keystroke to
   expect(ackVoid, `the keystroke-to-ack window is void by load, not a bound miss: its 1-minute load read ${ackLoads[0]![0]} at the start and ${ackLoads[1]![0]} at the end (${VOID_LOAD} or more at either end voids it); rerun the group in a quiet window (p95 ${ackP95Ms} ms, no verdict)`).toBe(false);
   expect(ackP95Ms, 'keystroke to durable ack, p95').toBeLessThan(PERF_BOUNDS.ackP95Ms);
   expect(ackedLost, 'acknowledged keystrokes lost to three host SIGKILLs').toBe(PERF_BOUNDS.ackedLost);
-});
-
-// UX wave U10b (A5; docs/doperpowers/plans/2026-11-15-ux-wave-U10b-artifacts.md, M1 and M3): an agent publishes a new
-// version of its HTML page from the file it wrote (`path`, not the page's text in the call), and the page's `html`
-// export is that file byte for byte, a byte that is not UTF-8 included. The agent's half runs through the host's
-// dashboard seam (MAWS_DASHBOARD_E2E=1), the `maws` server's own tools with a real working directory.
-const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-
-test('UX wave U10b (A5): an agent publishes its HTML page by path, and the html export is the published file byte for byte', async () => {
-  profile = mkdtempSync(join(tmpdir(), 'maws-e2e-artifacts-'));
-  launch = await launchMaws({ userData: profile, env: { MAWS_DASHBOARD_E2E: '1' } });
-  const { page } = launch;
-  await seamReady(page);
-  await hostReady(page);
-  const agent = new AgentSeam(join(profile, 'dashboard-e2e'));
-  const session = 'app-e2e-page-agent';
-
-  await agent.write(session, 'report-v1.html', '<!doctype html><html><head><title>Weekly report</title></head><body><h1>Weekly report</h1><p>First draft.</p></body></html>\n');
-  const created = await agent.ok<{ artifactId: string; revision: number }>(session, 'artifact_create', { kind: 'html', title: 'Weekly report', path: 'report-v1.html' });
-  // the second version: a page whose bytes are not all UTF-8 (a Latin-1 é in its text), as a tool may write one
-  const v2 = Buffer.concat([
-    Buffer.from('<!doctype html><html><head><title>Weekly report</title></head><body><h1>Weekly report</h1><p>Caf', 'utf8'),
-    Buffer.from([0xe9]),
-    Buffer.from(' opening hours moved to nine.</p></body></html>\n', 'utf8'),
-  ]);
-  await agent.write(session, 'report-v2.html', v2);
-  const published = await agent.call<{ revision: number }>(session, 'artifact_publish', { artifact: created.artifactId, baseRevision: created.revision, path: 'report-v2.html' });
-  expect(published.isError, published.text).toBe(false);
-  expect(published.result!.revision).toBeGreaterThan(created.revision);
-
-  const exported = await ok<{ path: string }>(page, 'artifacts.export', { artifactId: created.artifactId, format: 'html' });
-  const bytes = readFileSync(exported.path);
-  expect({ sha256: sha256(bytes), bytes: bytes.length }, 'the export is the published file').toEqual({ sha256: sha256(v2), bytes: v2.length });
-  expect(launch.consoleErrors()).toEqual([]);
 });

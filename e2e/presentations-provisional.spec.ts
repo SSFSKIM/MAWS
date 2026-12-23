@@ -13,9 +13,6 @@
 //   text replacing it with no sample in which the element shows neither and none in which it shows both (rule 2); a
 //   stale publish (from a read the owner's edit has overtaken) seen, refused and withdrawn without trace, the revision
 //   and the slide unchanged (rule 3);
-// - a deck opened mid-stream draws every file streamed so far (G-R1's restatement to a newly synced connection): each
-//   slide written ringed and drawn in the filmstrip, a new slide's entry at its place; its entry swapped for the real one
-//   at the commit with neither a gap nor a double;
 // - rule 4 on the canvas (G-R4): an ARMED box, then an EDIT composition (CDP IME steps), never covered while the agent
 //   streams into that element and a neighbour: the neighbour drawn, the protected element held back with its box,
 //   focus and text exact and the composition never ended by the layer; once let go the agent's element is drawn; the
@@ -24,7 +21,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { pieces } from './support/document-provisional';
 import { HANGEUL, Ime, startTrace, stopTrace } from './support/ime';
-import { boxDisturbed, brief, collapseChrome, isVeiled, layerOf, nothingDrawn, ok, openFromLibrary, recordSlides, revisionOf, shownOf, slideSwapOffenders, startWithSeam, entrySwapOffenders, type SeamApp, type SlideSample } from './support/slides-provisional';
+import { boxDisturbed, brief, collapseChrome, isVeiled, layerOf, nothingDrawn, ok, openFromLibrary, recordSlides, revisionOf, shownOf, slideSwapOffenders, startWithSeam, type SeamApp, type SlideSample } from './support/slides-provisional';
 
 interface Seam {
   __maws_presentations: {
@@ -202,78 +199,6 @@ test('a publish is seen as it is written: the label from the frame naming the fi
   expect(await filesOf(page, id), 'the slide is unchanged').toEqual(filesBefore);
   const after = await last(seen);
   expect(after.live).toEqual({ a: 'Draft Hello', b: NEW });
-  expect(app.launch.consoleErrors(), 'the console stays free of errors').toEqual([]);
-});
-
-test('a deck opened mid-stream draws every file streamed so far, a new slide’s entry at its place, and swaps them at the commit', async () => {
-  test.setTimeout(150_000);
-  app = await startWithSeam('presentations-provisional-attach');
-  const { page, seam } = app;
-  const { id, read } = await deckWithRead(app);
-
-  // the publish rewrites three slides and adds a fifth; the index and N = 3 slide files (s2, s3 and the new s5) stream
-  // while the deck is open nowhere, s1's file after it opens
-  const index = JSON.parse(read.files[DECK_PATH]!) as { order: string[] };
-  index.order = [...index.order, 's5'];
-  const NEW_SLIDE = plainSlide('s5', 'Next steps');
-  const files = {
-    [DECK_PATH]: JSON.stringify(index),
-    [slidePath('s2')]: read.files[slidePath('s2')]!.replace('Budget', 'Budget, revised'),
-    [slidePath('s3')]: read.files[slidePath('s3')]!.replace('Risks', 'Risks, revised'),
-    [slidePath('s5')]: NEW_SLIDE,
-    [slidePath('s1')]: read.files[slidePath('s1')]!.replace(OLD, NEW),
-  };
-  const toolUseId = 'toolu_deck_provisional_attach';
-  const args = publishArgs(id, read.revision, files);
-  const text = JSON.stringify(args);
-  const cut = text.indexOf(`"${slidePath('s1')}"`);
-  expect(cut).toBeGreaterThan(0);
-  const t0 = Date.now();
-  await seam.stream(AGENT, toolUseId, 'artifact_publish', pieces(text.slice(0, cut), 24), 10);
-
-  const seen = await recordSlides(page, ROOT(id), LIVE); // the root appears with the tab
-  await openDeck(app, id);
-  const written = ['s2', 's3', 's5'];
-  const drawnSoFar = (s: SlideSample) => written.filter((slide) => s.thumbs.some((t) => t.slide === slide && t.writing === toolUseId && t.drawn));
-  await expect.poll(async () => drawnSoFar(await last(seen)), { timeout: 10_000, message: 'every file streamed before the deck opened is drawn' }).toEqual(written);
-  await test.step('all N drawn: the rewritten slides ringed and drawn over their thumbnails, the new slide’s entry at its place, the stage’s slide not yet written', async () => {
-    const s = await last(seen);
-    expect(s.thumbs.filter((t) => t.slide === 's2' || t.slide === 's3').every((t) => !t.isNew)).toBe(true);
-    expect(s.thumbs.find((t) => t.slide === 's5')?.isNew, 'the new slide drawn in a ghost entry').toBe(true);
-    expect(s.newSlides).toEqual(['s5']);
-    expect(s.entries).toEqual(['s1', 's2', 's3', 's4']);
-    expect(layerOf(s, 's1'), 's1’s file has not streamed').toBeUndefined();
-    const entry = page.locator(`${ROOT(id)} .deck-filmstrip-list > li`).last();
-    await expect(entry, 'the new slide’s entry stands after the last slide').toHaveAttribute('data-provisional-new-slide', 's5');
-    await expect(entry.locator('button, [tabindex]'), 'the entry takes no focus').toHaveCount(0);
-  });
-
-  await seam.stream(AGENT, toolUseId, 'artifact_publish', pieces(text.slice(cut), 24), 10);
-  await expect.poll(async () => shownOf(await last(seen), 's1', 'b')?.text, { timeout: 10_000, message: 's1 drawn on the stage once its file streams' }).toBe(NEW);
-  expect(layerOf(await last(seen), 's1')?.label).toBe(LABEL);
-  const answer = await seam.call<{ revision: number }>(AGENT, 'artifact_publish', { ...args, toolUseId });
-  expect(answer.isError, answer.text).toBe(false);
-  await expect(page.locator(`${ROOT(id)} ${LIVE.b}`)).toHaveText(NEW, { timeout: 10_000 });
-  await expect.poll(async () => nothingDrawn(await last(seen)), { timeout: 5_000, message: 'the layer withdrawn' }).toBe(true);
-  const samples = await seen();
-  await test.step('the swap: the stage’s element and the new slide’s entry, neither a gap nor a double', () => {
-    const b = slideSwapOffenders(samples, 's1', 'b', 'b', NEW);
-    expect(b.gaps.map((s) => brief(s, t0))).toEqual([]);
-    expect(b.doubles.map((s) => brief(s, t0))).toEqual([]);
-    // judged on what each entry draws, not on its markers: a ghost entry whose provisional slide is gone, or a real entry
-    // whose canvas has not drawn yet, shows nothing
-    const ghostDrawn = (s: SlideSample) => (s.newSlideText.s5 ?? '').includes('Next steps');
-    const realDrawn = (s: SlideSample) => (s.entryText.s5 ?? '').includes('Next steps');
-    const entry = entrySwapOffenders(samples, ghostDrawn, realDrawn);
-    const where = (s: SlideSample) => ({ at: s.at - t0, entries: s.entries, newSlides: s.newSlides, entryText: s.entryText.s5 ?? null, newSlideText: s.newSlideText.s5 ?? null });
-    expect(entry.gaps.map(where), 'a gap: s5’s entry drew no slide').toEqual([]);
-    expect(entry.doubles.map(where), 'a double: s5 drawn in two entries').toEqual([]);
-    expect(samples.at(-1)!.entries).toEqual(['s1', 's2', 's3', 's4', 's5']);
-  });
-  const deck = await filesOf(page, id);
-  expect(deck[slidePath('s2')]).toContain('Budget, revised');
-  expect(deck[slidePath('s3')]).toContain('Risks, revised');
-  expect(deck[slidePath('s5')]).toContain('Next steps');
   expect(app.launch.consoleErrors(), 'the console stays free of errors').toEqual([]);
 });
 

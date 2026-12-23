@@ -6,19 +6,18 @@
 // - machines: each RL2 link's machine, name, reported state, carrier and whether its peer listed `rl2.pong-clock`;
 // - ping: `count` sequential pings on a machine's link (link.ts `ping`), each answered with its pong's stamps or null;
 // - probe: a link's probe, as the network watch makes one when the network returns (the forced drop's restore);
-// - drop and release, the live bench's resume (e2e:remote-latency-live), with no routing touched: `drop` closes the
+// - drop and release, a live bench's resume (no spec calls them today), with no routing touched: `drop` closes the
 //   link's current channel as a loss and holds the link off its machine (link.ts `benchHold`: no attempt, no retry, no
 //   probe), so the machine's session writes a turn while the link is down; `release` lifts the hold (an attempt at once,
 //   as a network's return makes one) and answers the instant of the link's next `up` on this Mac's wall clock, which
 //   the renderer's Date.now reads too, with the carrier it came up over; `unhold` lifts a hold unconditionally (the
 //   bench's `finally`), and the seam's removal as the app closes lifts every hold it made. A link with no channel is
 //   not held. Only the bench's own app calls them, on its scratch profile;
-// - mark and transitions, the live bench's carrier watch: from a mark (and afresh from a release's `up`, the resume's
+// - mark and transitions, a carrier watch: from a mark (and afresh from a release's `up`, the resume's
 //   own drop being no switch), every change the link reports of its state or carrier, with its instant, so a case whose
 //   link moved while it was timed is voided.
 //
-// And the live bench's relay case (e2e:remote-latency-live): MAWS_E2E_REMOTE_CARRIER=relay, under the same two
-// conditions, refuses every direct dial at once, so each link comes up through the hub, as on a network with no tailnet
+// And the relay case (e2e/support/rw/): MAWS_E2E_REMOTE_CARRIER=relay, under the same two conditions, refuses every direct dial at once, so each link comes up through the hub, as on a network with no tailnet
 // path. Like the development session's directMap it changes only where a dial goes, never what the link checks.
 import type { MachineRef } from '@shared/machine/ref';
 import type { LinkState } from '../manager';
@@ -53,7 +52,7 @@ declare global {
   var __maws_remote_bench: RemoteBenchSeam | undefined;
 }
 
-export function remoteBenchSeam(deps: { machines(): readonly { ref: MachineRef }[]; link(ref: MachineRef): RemoteLink | null; now?(): number }): RemoteBenchSeam {
+function remoteBenchSeam(deps: { machines(): readonly { ref: MachineRef }[]; link(ref: MachineRef): RemoteLink | null; now?(): number }): RemoteBenchSeam {
   const now = deps.now ?? Date.now;
   const held = new Set<MachineRef>();
   const lift = (ref: MachineRef) => {

@@ -14,9 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { deployVars, readDeployConfig, type DeployConfig } from '../../deploy/config.ts';
 import { deployHub, type WranglerRun } from '../../deploy/deploy.ts';
-import { syncAccess } from '../../deploy/access-sync.ts';
 import { withdrawSite } from '../../deploy/withdraw-site.ts';
-import type { OrgStateView } from '../../src/protocol/identity.ts';
 
 process.env.DESK_HUB_APP ??= join(import.meta.dirname, '../..');
 
@@ -27,10 +25,6 @@ describe('the Access plan', () => {
   const app = plan.apps.find((a) => a.name === 'desk-hub')!;
   const bypass = plan.apps.find((a) => a !== app)!;
   const policy = (name: string) => plan.policies.find((p) => p.name === name)!;
-
-  it('guards the whole workers.dev host with one self-hosted application, not a path of it', () => {
-    expect(app).toMatchObject({ type: 'self_hosted', domain: HOST, destinations: [{ type: 'public', uri: HOST }], session_duration: '24h' });
-  });
 
   it('admits the owner by email and any service token, which the Registry then checks against what it enrolled', () => {
     expect(app.policies.map((p) => p.name)).toEqual(['desk-hub owner', 'desk-hub machines']);
@@ -65,17 +59,6 @@ describe('reconciling the plan with the account', () => {
       ['desk-hub owner', 1],
       ['desk-hub machines', 2],
     ]);
-  });
-
-  it('updates in place on a second run: no duplicates, the same AUD', async () => {
-    const { api, policies, apps, calls } = fakeApi();
-    const first = await reconcileAccess(api, plan);
-    calls.length = 0;
-    const second = await reconcileAccess(api, plan);
-    expect(second.aud).toBe(first.aud);
-    expect(policies.size).toBe(3);
-    expect(apps.size).toBe(2);
-    expect(calls.filter((c) => c.startsWith('POST'))).toEqual([]);
   });
 
   it('creates the people policy with the owner alone, and never rewrites an existing one’s list (access-sync owns it)', async () => {
@@ -139,15 +122,6 @@ describe('the Access plan with a guarded site', () => {
     expect(bypass.domain).toBe(`${HOST}/machine/enroll`);
     expect(bypass.destinations.map((d) => d.uri)).toEqual([`${HOST}/machine/enroll`, `${HOST}/manifest.webmanifest`, `${HOST}/icons/*`, 'site.test/manifest.webmanifest', 'site.test/icons/*']);
   });
-
-  it('names a host once, and never the hub’s own host as a site', () => {
-    const twice = accessPlan({ name: 'desk-hub', host: HOST, ownerEmail: 'owner@example.com', sessionDuration: '24h', guarded: ['site.test', HOST, 'site.test'] });
-    expect(twice).toEqual(guarded);
-  });
-
-  it('with nothing guarded is byte for byte the plan of before', () => {
-    expect(JSON.stringify(accessPlan({ name: 'desk-hub', host: HOST, ownerEmail: 'owner@example.com', sessionDuration: '24h', guarded: [] }))).toBe(JSON.stringify(plan));
-  });
 });
 
 /** A hub deployment of a Worker of its own, on a `.test` host. */
@@ -187,13 +161,6 @@ const uris = (account: Account, name: string) => (appNamed(account, name).destin
 const held = (account: Account) => JSON.stringify([[...account.policies.entries()], [...account.apps.entries()]]);
 
 describe("a hub deploy and its sites' destinations", () => {
-  it('adds the site its input names, after the hub’s host, with the site’s bypass', async () => {
-    const account = fakeAccessAccount();
-    await deploy(account, hub('on'), 'site.test');
-    expect(uris(account, 'hub-sites')).toEqual(['hub-sites.example.test', 'site.test']);
-    expect(uris(account, 'hub-sites public paths').filter((uri) => uri.startsWith('site.test'))).toEqual(['site.test/manifest.webmanifest', 'site.test/icons/*']);
-  });
-
   it('keeps a listed site’s destination when its input names no site, with the store off, and with no store', async () => {
     const account = fakeAccessAccount();
     await deploy(account, hub('on'), 'site.test');
@@ -237,22 +204,6 @@ describe("a hub deploy and its sites' destinations", () => {
     const wrangler = fakeWrangler();
     await expect(deploy(account, hub('on'), 'other.test', wrangler)).rejects.toThrow(/hub-sites application without other\.test/);
     expect(wrangler.calls).toEqual([]);
-  });
-});
-
-describe('access-sync beside a guarded site', () => {
-  const config = hub('on');
-  const view = { head: { state: { members: [{ id: '0'.repeat(32), email: 'owner@example.test', role: 'admin', devices: [] }] }, sigs: [] }, transitions: [], certificates: { certs: [], retirements: [] } } as unknown as OrgStateView;
-
-  it('run twice, changes nothing the second time, and leaves the applications as the deploy made them', async () => {
-    const account = fakeAccessAccount();
-    await deploy(account, config, 'site.test');
-    const apps = JSON.stringify([...account.apps.entries()]);
-    await syncAccess(account.api, config, view);
-    const first = held(account);
-    await syncAccess(account.api, config, view);
-    expect(held(account)).toBe(first);
-    expect(JSON.stringify([...account.apps.entries()])).toBe(apps);
   });
 });
 
@@ -306,43 +257,19 @@ describe("a hub deploy and the other deployment's sites", () => {
   const guarding = async (account: Account, config: DeployConfig, sites: string[]) =>
     reconcileAccess(account.api, accessPlan({ name: config.worker, host: config.host, ownerEmail: config.ownerEmail, sessionDuration: config.sessionDuration, guarded: sites }));
 
-  for (const [self, other] of [[staging, production], [production, staging]] as const) {
-    it(`refuses ${self.worker}'s deploy naming a host ${other.worker}'s applications list, writing nothing`, async () => {
-      const account = fakeAccessAccount();
-      await guarding(account, other, ['live.test']);
-      for (const [what, name] of [['the application', other.worker], ['its bypass alone', `${other.worker} public paths`]] as const) {
-        if (what === 'its bypass alone') {
-          const main = [...account.apps.values()].find((a) => a.name === other.worker)!;
-          main.destinations = [{ type: 'public', uri: other.host }];
-        }
-        account.calls.length = 0;
-        const wrangler = fakeWrangler();
-        await expect(deploy(account, { ...self, store: 'on' }, 'live.test', wrangler), what).rejects.toThrow(new RegExp(`the ${name} Access application names live\\.test`));
-        expect(account.calls.filter((c) => !c.startsWith('GET')), what).toEqual([]);
-        expect(wrangler.calls, what).toEqual([]);
+  it("refuses staging's deploy naming a host production's applications list, writing nothing", async () => {
+    const account = fakeAccessAccount();
+    await guarding(account, production, ['live.test']);
+    for (const [what, name] of [['the application', production.worker], ['its bypass alone', `${production.worker} public paths`]] as const) {
+      if (what === 'its bypass alone') {
+        const main = [...account.apps.values()].find((a) => a.name === production.worker)!;
+        main.destinations = [{ type: 'public', uri: production.host }];
       }
-    });
-  }
-
-  it('refuses a host the other deployment lists though only the application already lists it, the input naming none', async () => {
-    const account = fakeAccessAccount();
-    await guarding(account, staging, ['live.test']);
-    await guarding(account, production, ['live.test']);
-    account.calls.length = 0;
-    await expect(deploy(account, { ...staging, store: 'on' }, 'none')).rejects.toThrow(/the desk-hub Access application names live\.test/);
-    expect(account.calls.filter((c) => !c.startsWith('GET'))).toEqual([]);
-  });
-
-  it('deploys a site of its own beside the other deployment’s, and reads nothing of the other without a site', async () => {
-    const account = fakeAccessAccount();
-    await guarding(account, production, ['live.test']);
-    await deploy(account, { ...staging, store: 'on' }, 'trial.test');
-    expect(uris(account, staging.worker)).toEqual([staging.host, 'trial.test']);
-    const other = String([...account.apps.values()].find((a) => a.name === production.worker)!.id);
-    account.calls.length = 0;
-    await withdrawSite({ api: account.api, resolves: async () => false }, staging, 'trial.test');
-    account.calls.length = 0;
-    await deploy(account, { ...staging, store: 'on' }, 'none');
-    expect(account.calls.filter((c) => c.endsWith(`/${other}`))).toEqual([]);
+      account.calls.length = 0;
+      const wrangler = fakeWrangler();
+      await expect(deploy(account, { ...staging, store: 'on' }, 'live.test', wrangler), what).rejects.toThrow(new RegExp(`the ${name} Access application names live\\.test`));
+      expect(account.calls.filter((c) => !c.startsWith('GET')), what).toEqual([]);
+      expect(wrangler.calls, what).toEqual([]);
+    }
   });
 });

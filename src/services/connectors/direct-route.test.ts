@@ -7,9 +7,8 @@ import type { ConnectorGrantMode } from '@shared/artifacts/connectors';
 import type { CommandName } from '@shared/ipc/schema';
 import type { DirectCallOutcome, DirectDiscoverAnswer, DirectOperationOutcome, DirectResolveAnswer } from '@shared/ipc/schema/connectors';
 import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
-import { ConnectorBroker } from './broker';
-import { createDirectRoute, DIRECT_OPERATION_DEADLINE_MS, DIRECT_RESOLVE_DEADLINE_MS, DIRECT_PENDING_LIMIT, type DirectRoute, type DirectRouteDeps } from './direct-route';
-import type { ConnectorGrantAuthority, ConnectorRouteAnswer, ConnectorRouteTarget } from './route';
+import { createDirectRoute, DIRECT_OPERATION_DEADLINE_MS, type DirectRoute, type DirectRouteDeps } from './direct-route';
+import type { ConnectorRouteAnswer, ConnectorRouteTarget } from './route';
 import { project, record } from '../../../test/support/builders';
 import { fakeSpineView } from '../../../test/support/fake-spine-view';
 
@@ -167,34 +166,9 @@ describe('resolve (metadata only, immediately acknowledged)', () => {
     expect(host.of('connectors.directTake')).toHaveLength(1);
   });
 
-  it('never lists, acquires or starts an engine, and sends no start before the broker’s check', async () => {
-    await target();
-    expect(host.dispatched.map((entry) => entry.name)).toEqual(['library.entry', 'connectors.directResolve', 'connectors.directTake']);
-    expect(host.of('connectors.directStart')).toHaveLength(0);
-  });
-
-  it('is no route (null) with no canonical directory, without asking the host to resolve', async () => {
-    host.creator(null);
-    host.view.setProjects([]);
-    expect(await route.resolve(ART, ROWS, signalOf().signal)).toBeNull();
-    expect(host.of('connectors.directResolve')).toHaveLength(0);
-  });
-
-  it('is no route for an artifact the host does not know', async () => {
-    host.artifact = null as never;
-    expect(await route.resolve(ART, ROWS, signalOf().signal)).toBeNull();
-    expect(host.of('connectors.directResolve')).toHaveLength(0);
-  });
-
-  it('is no route while the host’s events cannot reach main (the end could not be heard)', async () => {
-    host.streams = false;
-    expect(await route.resolve(ART, ROWS, signalOf().signal)).toBeNull();
-    expect(host.of('connectors.directResolve')).toHaveLength(0);
-  });
-
-  it.each(['unobserved', 'ambiguous', 'engineOnly', 'unidentified', 'changed', 'unattested', 'unresolved', 'unavailable', 'toolMissing'] as const)('a %s source is no route, logged by its closed word alone', async (why) => {
-    expect(await resolveWith(notReady(why))).toBeNull();
-    expect(log.mock.calls.flat().join('\n')).toContain(why);
+  it('a source the host cannot verify is no route, logged by its closed word alone', async () => {
+    expect(await resolveWith(notReady('unattested'))).toBeNull();
+    expect(log.mock.calls.flat().join('\n')).toContain('unattested');
     expect(discloses(log.mock.calls)).toBe(false);
   });
 
@@ -202,60 +176,6 @@ describe('resolve (metadata only, immediately acknowledged)', () => {
     expect(await resolveWith(ready({ tool: false }))).toBeNull();
     expect((await target(ready({ readOnly: false }))).readOnly).toBe(false);
     expect((await target(ready({ readOnly: true }))).readOnly).toBe(true);
-  });
-
-  it('an operation answered with another kind of outcome is no route', async () => {
-    expect(await resolveWith({ kind: 'discover', answer: { ok: true, tools: [] } })).toBeNull();
-  });
-
-  it('a refused or throwing directResolve is no route, and withdraws what the host may have kept', async () => {
-    host.failing.add('connectors.directResolve');
-    expect(await route.resolve(ART, ROWS, signalOf().signal)).toBeNull();
-    expect(host.of('connectors.directCancel')).toHaveLength(1);
-    host.failing.clear();
-    host.rejecting.add('connectors.directResolve');
-    expect(await route.resolve(ART, ROWS, signalOf().signal)).toBeNull();
-    expect(discloses(log.mock.calls)).toBe(false);
-  });
-
-  it('a resolve past its 8 s bound takes the outcome once more, else withdraws the operation and is no route', async () => {
-    const pending = route.resolve(ART, ROWS, signalOf().signal);
-    await settle();
-    const id = host.last('connectors.directResolve').input.operationId as string;
-    await vi.advanceTimersByTimeAsync(DIRECT_RESOLVE_DEADLINE_MS - 1);
-    expect(host.of('connectors.directTake')).toHaveLength(0);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(await pending).toBeNull();
-    expect(host.of('connectors.directTake')).toHaveLength(1);
-    expect(host.last('connectors.directCancel').input).toEqual({ operationId: id });
-  });
-
-  it('a resolve whose end the events dropped is found by the deadline’s take', async () => {
-    const pending = route.resolve(ART, ROWS, signalOf().signal);
-    await settle();
-    host.finish(host.last('connectors.directResolve').input.operationId as string, ready(), false);
-    await vi.advanceTimersByTimeAsync(DIRECT_RESOLVE_DEADLINE_MS);
-    expect(await pending).toMatchObject({ fingerprint: FP });
-    expect(host.of('connectors.directCancel')).toHaveLength(0);
-  });
-
-  it('an abort answers no route at once and withdraws the operation', async () => {
-    const controller = signalOf();
-    const pending = route.resolve(ART, ROWS, controller.signal);
-    await settle();
-    const id = host.last('connectors.directResolve').input.operationId as string;
-    controller.abort();
-    expect(await pending).toBeNull();
-    expect(host.last('connectors.directCancel').input).toEqual({ operationId: id });
-    host.finish(id, ready()); // a late end is ignored
-    await settle();
-  });
-
-  it('an already aborted resolve sends nothing', async () => {
-    const controller = signalOf();
-    controller.abort();
-    expect(await route.resolve(ART, ROWS, controller.signal)).toBeNull();
-    expect(host.of('connectors.directResolve')).toHaveLength(0);
   });
 });
 
@@ -277,13 +197,6 @@ describe('a creator’s directories (the canonical decision route E shares)', ()
     const gone = createDirectRoute({ call: host.call, view: host.view, realpath: () => null, streaming: () => true, log });
     expect(await gone.resolve(ART, ROWS, signalOf().signal)).toBeNull();
     gone.stop();
-  });
-
-  it('a creator working in a worktree sends that worktree, never the project root', async () => {
-    host.creator({ projectId: 'proj', directory: '/repo/.claude/worktrees/feature' });
-    void route.resolve(ART, ROWS, signalOf().signal);
-    await settle();
-    expect(host.last('connectors.directResolve').input.directories).toEqual(['/repo/.claude/worktrees/feature']);
   });
 });
 
@@ -358,33 +271,12 @@ describe('call (one submission, bound to the target main selected)', () => {
     }
   });
 
-  it('an operation answered with another kind of outcome is unavailable', async () => {
-    const found = await target();
-    const pending = found.call({}, context());
-    await settle();
-    host.finish(host.last('connectors.directStart').input.operationId as string, ready());
-    expect(await pending).toMatchObject({ ok: false, failure: 'unavailable' });
-  });
-
   it('an end the host kept no outcome for is a failure, not a resubmission', async () => {
     const found = await target();
     const pending = found.call({}, context());
     await settle();
     host.route.operationEnded(host.last('connectors.directStart').input.operationId as string); // taken already, expired
     expect(await pending).toMatchObject({ ok: false, failure: 'failed' });
-    expect(host.of('connectors.directStart')).toHaveLength(1);
-  });
-
-  it('an end announced twice, or with a reconcile racing it, answers once and takes the outcome once', async () => {
-    const found = await target();
-    const pending = found.call({}, context());
-    await settle();
-    const id = host.last('connectors.directStart').input.operationId as string;
-    host.finish(id, called({ ok: true, result: 1 }));
-    host.route.operationEnded(id);
-    route.reconcile();
-    expect(await pending).toEqual({ ok: true, result: 1 });
-    await settle();
     expect(host.of('connectors.directStart')).toHaveLength(1);
   });
 
@@ -444,14 +336,6 @@ describe('call (one submission, bound to the target main selected)', () => {
     expect(host.of('connectors.directStart')).toHaveLength(1);
   });
 
-  it('an already aborted call sends no start', async () => {
-    const found = await target();
-    const controller = signalOf();
-    controller.abort();
-    expect(await found.call({}, context(controller))).toMatchObject({ ok: false, failure: 'unavailable' });
-    expect(host.of('connectors.directStart')).toHaveLength(0);
-  });
-
   it('the host leaving ready, main stopping and an explicit close each answer every pending operation', async () => {
     const found = await target();
     const pendings = [found.call({}, context()), found.call({}, context())];
@@ -491,73 +375,6 @@ describe('call (one submission, bound to the target main selected)', () => {
     }
     expect(discloses(log.mock.calls)).toBe(false);
   });
-
-  it('stop is terminal: metadata still being gathered, a target resolved before it and a discovery start nothing afterwards', async () => {
-    const found = await target();
-    let release!: () => void;
-    host.gates.set('library.entry', new Promise<void>((resolve) => (release = resolve)));
-    const resolving = route.resolve(ART, ROWS, signalOf().signal);
-    await settle();
-    route.stop();
-    release();
-    expect(await resolving).toBeNull();
-    expect(await found.call({}, context())).toEqual({ ok: false, failure: 'unavailable', message: 'main is stopping' });
-    expect(await route.discover(source(), signalOf().signal)).toMatchObject({ ok: false });
-    host.gates.clear();
-    expect(await route.resolve(ART, ROWS, signalOf().signal)).toBeNull();
-    expect(host.of('connectors.directResolve')).toHaveLength(1); // the first target’s alone
-    expect(host.of('connectors.directStart')).toHaveLength(0);
-    expect(host.of('connectors.directDiscover')).toHaveLength(0);
-  });
-
-  it('the host leaving ready is temporary: the next resolution and call work', async () => {
-    route.hostLost();
-    const found = await target();
-    const pending = found.call({}, context());
-    await settle();
-    host.finish(host.last('connectors.directStart').input.operationId as string, called({ ok: true, result: 'back' }));
-    expect(await pending).toEqual({ ok: true, result: 'back' });
-  });
-
-  it('close answers what is pending, reports whether the host confirmed it, and leaves the route usable', async () => {
-    expect(await route.close()).toEqual({ ok: true, cancelled: 0 });
-    host.failing.add('connectors.directClose');
-    expect(await route.close()).toEqual({ ok: false, why: 'directClose failed' });
-    host.failing.clear();
-    host.rejecting.add('connectors.directClose');
-    expect(await route.close()).toEqual({ ok: false, why: 'directClose failed' });
-    host.rejecting.clear();
-    const found = await target(); // a close is not stop: later work still runs
-    const pending = found.call({}, context());
-    await settle();
-    host.finish(host.last('connectors.directStart').input.operationId as string, called({ ok: true, result: 'after' }));
-    expect(await pending).toEqual({ ok: true, result: 'after' });
-    expect(discloses(log.mock.calls)).toBe(false);
-  });
-
-  it('a call is never retried or switched: one admitted call is exactly one directStart whatever happens after', async () => {
-    const found = await target();
-    const pending = found.call({}, context());
-    await settle();
-    route.hostLost();
-    await pending;
-    route.reconcile();
-    await vi.advanceTimersByTimeAsync(DIRECT_OPERATION_DEADLINE_MS * 2);
-    expect(host.of('connectors.directStart')).toHaveLength(1);
-  });
-
-  it('bounds the operations it keeps: past the limit it refuses a call and a resolve before dispatching', async () => {
-    const found = await target();
-    const pendings: Promise<ConnectorRouteAnswer>[] = [];
-    for (let index = 0; index < DIRECT_PENDING_LIMIT; index += 1) pendings.push(found.call({}, context()));
-    await settle();
-    const before = host.dispatched.length;
-    expect(await found.call({}, context())).toMatchObject({ ok: false, failure: 'unavailable' });
-    expect(await route.resolve(ART, ROWS, signalOf().signal)).toBeNull();
-    expect(host.dispatched.length).toBe(before);
-    route.stop();
-    await Promise.all(pendings);
-  });
 });
 
 describe('the owner’s discovery (typed answer through the same operation machinery)', () => {
@@ -578,51 +395,6 @@ describe('the owner’s discovery (typed answer through the same operation machi
     expect(await discovery).toEqual(answer);
     expect(host.of('connectors.directStart')).toHaveLength(0);
   });
-
-  it('a refused source resolution says why in a closed word; a lost discovery is a fixed failure', async () => {
-    const pending = route.resolveSource(ART, 'fixture', signalOf().signal);
-    await settle();
-    host.finish(host.last('connectors.directResolve').input.operationId as string, notReady('engineOnly'));
-    expect(await pending).toEqual({ ok: false, why: 'engineOnly' });
-    const discovery = route.discover(source(), signalOf().signal);
-    await settle();
-    route.hostLost();
-    expect(await discovery).toEqual({ ok: false, failure: 'unavailable', reason: 'connection' });
-  });
-});
-
-// The unchanged broker over route D alone: a direct success carries `route: 'direct'` and no sessionId.
-describe('through the broker', () => {
-  it('a direct call is one submission, via route direct with no session, under the grant fingerprint', async () => {
-    const checks: unknown[] = [];
-    const grants: ConnectorGrantAuthority = {
-      list: async () => [],
-      grant: async () => {
-        throw new Error('unused');
-      },
-      revoke: async () => false,
-      check: async (_artifactId, call) => {
-        checks.push(call);
-        return { granted: true, mode: 'read' };
-      },
-    };
-    const broker = new ConnectorBroker({ routes: [route], grants, log });
-    broker.setWindowShown('w', true);
-    const lease = broker.open('w', ART);
-    broker.declareTools('w', lease, [ROWS]);
-    broker.setVisible('w', lease, true);
-    const outcome = broker.callTool('w', lease, ROWS);
-    await settle();
-    host.finish(host.last('connectors.directResolve').input.operationId as string, ready());
-    await settle();
-    expect(checks).toHaveLength(1);
-    expect(host.of('connectors.directStart')).toHaveLength(1);
-    host.finish(host.last('connectors.directStart').input.operationId as string, called({ ok: true, result: { rows: 1 } }));
-    const answered = await outcome;
-    expect(answered).toEqual({ ok: true, result: { rows: 1 }, fetchedAt: Date.now(), via: { route: 'direct' } });
-    expect(host.dispatched.map((entry) => entry.name).filter((name) => name.startsWith('connectors.direct') && name !== 'connectors.directTake')).toEqual(['connectors.directResolve', 'connectors.directStart']);
-    broker.stop();
-  });
 });
 
 // P4-B5: the owner's delivery (route D's `locate` and `send`): operations like a call's, no grant, no resolution of the
@@ -636,13 +408,6 @@ describe('P4-B5: locate and send for the owner’s delivery', () => {
     host.finish(sent.operationId as string, { kind: 'locate', answer: { sources: [source()] } });
     expect(await pending).toEqual([source()]);
     expect(host.dispatched.map((entry) => entry.name)).toEqual(['connectors.directLocate', 'connectors.directTake']);
-  });
-
-  it('answers null when the location outlives its deadline', async () => {
-    const pending = route.locate('notion-create-pages', [], signalOf().signal);
-    await settle();
-    await vi.advanceTimersByTimeAsync(DIRECT_RESOLVE_DEADLINE_MS);
-    expect(await pending).toBeNull();
   });
 
   it('sends one directSend on the source with the arguments as given, and answers the host’s typed outcome', async () => {

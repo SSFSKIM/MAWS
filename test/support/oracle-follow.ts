@@ -1,6 +1,6 @@
 // The transcript index's oracle (docs/doperpowers/specs/2026-12-12-transcript-index-design.md, B-14): today's whole-log
 // follow, which holds every event it delivered and answers and sends from that log with no index. After Stage 2 it lives
-// here as the reference the index is compared with, and no production module imports it (oracle-follow.test.ts). A
+// here as the reference the index is compared with, and no production module imports it. A
 // service's `oracle` option takes it (the bench's index-off arm, a test's reference service).
 import { Follow, QuietFollow, type FollowOptions } from '../../src/engine-host/fs/follow';
 

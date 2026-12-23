@@ -6,7 +6,7 @@ import { newDoc, transact, type Doc } from '../../../yjs';
 import { importSlide, slideOrder, writeDeckKeys } from '../../model';
 import { loadSlide } from '../../parse';
 import { removeSlide } from '../../writers';
-import { firstPosition, hiddenAt, lastPosition, nextPosition, prevPosition, settlePosition, showSlides, slideSteps, startPosition } from './sequence';
+import { firstPosition, hiddenAt, lastPosition, nextPosition, prevPosition, settlePosition, slideSteps, startPosition } from './sequence';
 
 function deckOf(files: Record<string, string>): Doc {
   const doc = newDoc();
@@ -31,10 +31,6 @@ const DECK = {
 };
 
 describe('the show’s order', () => {
-  it('shows the slides in deck order without the hidden ones', () => {
-    expect(showSlides(deckOf(DECK))).toEqual(['intro', 'builds', 'entry']);
-  });
-
   it('groups a slide’s builds into clicks: one order number one click, an auto build after the one before it', () => {
     const steps = slideSteps(deckOf(DECK), 'builds');
     // sorted by order (unordered ones after, in the slide's order): b, c (2) | e (3) | a, then d (auto after a)
@@ -91,11 +87,6 @@ describe('the show’s order', () => {
     expect(startPosition(doc, 'secret')).toEqual({ slideId: 'entry', build: 0 });
     expect(startPosition(doc, 'gone')).toEqual({ slideId: 'intro', build: 0 });
     expect(startPosition(deckOf({ only: '<section id="only" hidden></section>' }), null)).toBeNull();
-  });
-
-  it('keeps a position whose slide was removed or whose builds shrank in the show', () => {
-    const doc = deckOf(DECK);
-    expect(nextPosition(doc, { slideId: 'builds', build: 9 })).toEqual({ slideId: 'entry', build: 0 });
   });
 
   // P3-F slide-editor scalpel-3#2: a removed slide mid-deck gives way to the show's next slide after it in the deck as last

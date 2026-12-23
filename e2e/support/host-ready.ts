@@ -1,5 +1,4 @@
-// P5 O3-B: a launch's wait for the daemon shape's engine host (e2e/support/launch.ts), apart from Playwright so its
-// bound is unit-tested (test/support/host-ready.test.ts). It reads `host.status` every 100 ms until the engine host is
+// P5 O3-B: a launch's wait for the daemon shape's engine host (e2e/support/launch.ts), apart from Playwright. It reads `host.status` every 100 ms until the engine host is
 // ready through `mawsd`, for 30 s at most whatever the page does: each read is raced against the bound, so one still
 // pending there (a navigation's context, a stuck IPC) ends the wait as the bound does and is left to settle unread.
 // Never failing, it returns the line the launch prints (`[e2e] daemon host ready:`, which the job logs are grepped for):

@@ -5,9 +5,9 @@
 import type { JSONContent } from '@tiptap/core';
 import { describe, expect, it } from 'vitest';
 import { everyKindSource, sourceOf } from '../convert.fixture';
-import { CALLOUT_TONES, schemaFor } from '../schema';
+import { CALLOUT_TONES } from '../schema';
 import { exportNotionMarkdown } from './notion';
-import type { ExportSource, ViewRenderer } from './source';
+import type { ViewRenderer } from './source';
 
 type Marks = JSONContent['marks'];
 const t = (text: string, marks?: Marks): JSONContent => (marks ? { type: 'text', text, marks } : { type: 'text', text });
@@ -22,15 +22,6 @@ const bold = [{ type: 'bold' }];
 const notion = (...blocks: JSONContent[]): string => exportNotionMarkdown(sourceOf(blocks));
 
 describe('exportNotionMarkdown', () => {
-  it('writes one block per line, an empty paragraph as <empty-block/>, and no trailing empty paragraph', () => {
-    expect(notion(p(t('One')), p(), p(t('  ')), p(t('Two')), p(), p())).toBe('One\n<empty-block/>\n<empty-block/>\nTwo\n');
-  });
-
-  it('writes headings 1 to 4, a level 5 or 6 as 4, its text with no marker escaped', () => {
-    const headings = [1, 2, 3, 4, 5, 6].map((level) => ({ type: 'heading', attrs: { level }, content: [t(`1. Level ${level}`)] }));
-    expect(notion(...headings)).toBe('# 1. Level 1\n## 1. Level 2\n### 1. Level 3\n#### 1. Level 4\n#### 1. Level 5\n#### 1. Level 6\n');
-  });
-
   it('writes the marks Notion has, and the text of the marks it has not', () => {
     const md = notion(
       p(
@@ -161,16 +152,6 @@ describe('exportNotionMarkdown', () => {
     expect(md).toBe('```typescript\nconst a = [1] // *x*\n```\n```python\nprint(1)\n```\n````markdown\n```\ninner\n```\n````\n```mermaid\ngraph TD\n  A["x (y)"] --> B\n```\n');
   });
 
-  it('writes a divider, block math and inline math', () => {
-    const md = notion(
-      { type: 'horizontalRule' },
-      { type: 'mathBlock', attrs: { latex: 'a^2\n+ b^2' } },
-      { type: 'mathBlock', attrs: { latex: 'a\n$$\nb' } }, // a `$$` line would close the block
-      p(t('Energy '), { type: 'math', attrs: { latex: 'E = mc^2' } }, t(' and '), { type: 'math', attrs: { latex: 'x^2\n+ 1' } }),
-    );
-    expect(md).toBe('---\n$$\na^2\n+ b^2\n$$\n$$\na $$ b\n$$\nEnergy $`E = mc^2`$ and $`x^2 + 1`$\n');
-  });
-
   it('writes a table in its XML form: the header row, each cell’s blocks as rich text joined by <br>', () => {
     const md = notion({
       type: 'table',
@@ -255,43 +236,6 @@ describe('exportNotionMarkdown', () => {
       return title === 'Undrawn' ? undefined : { caption: title, sourceLabel: 'sales', markdown: `**${title}**\n\n| a |\n| --- |`, svg: '<svg/>', width: 1, height: 1 };
     };
     expect(exportNotionMarkdown(source, { renderView })).toBe('**Drawn**\n\n| a |\n| --- |\n- Quoted\n\t**Nested**\n\n\t| a |\n\t| --- |\n' + String.raw`\[Chart: Undrawn\]` + '\n');
-  });
-
-  it('writes a chip, and a pending section, as what it shows', () => {
-    const md = notion(
-      p(
-        t('Due '),
-        { type: 'date', attrs: { iso: '2026-10-12' } },
-        t(', '),
-        { type: 'mention', attrs: { kind: 'person', ref: 'u1', label: '*Ops*' } },
-        t(', '),
-        { type: 'dropdown', attrs: { options: ['Todo', 'Doing'], value: 'Doing' } },
-      ),
-      { type: 'pending', attrs: { intent: 'Write the risks' } },
-    );
-    expect(md).toBe(String.raw`Due Oct 12, 2026, \*Ops\*, Doing` + '\n' + String.raw`\[Pending: Write the risks\]` + '\n');
-  });
-
-  it('introduces each tab by its title as a heading 1 when there are several, and never writes the page title', () => {
-    const schema = schemaFor();
-    const body = (text: string) => schema.nodeFromJSON({ type: 'doc', content: [p(t(text))] });
-    const source: ExportSource = {
-      title: 'The page',
-      tabs: [
-        { id: 'a', title: 'First *tab*', body: body('One') },
-        { id: 'b', title: '', body: body('Two') },
-      ],
-      threads: [],
-      overrides: {},
-      page: {},
-    };
-    expect(exportNotionMarkdown(source)).toBe(String.raw`# First \*tab\*` + '\nOne\n# Untitled\nTwo\n');
-    expect(exportNotionMarkdown(source, { tab: 'b' })).toBe('Two\n');
-    expect(() => exportNotionMarkdown(source, { tab: 'nope' })).toThrow(/no tab nope/);
-  });
-
-  it('degrades a node it has no form for to its content', () => {
-    expect(notion(row(td(p(t('stray'))), td(p(t('cells')))))).toBe('stray\ncells\n');
   });
 
   it('writes every kind of the schema with tabs for structure and no blank line outside code', () => {

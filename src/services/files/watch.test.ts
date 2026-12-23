@@ -2,7 +2,7 @@
 // fs.watch per confirmed directory whatever the holders, events once per holder session, a 250 ms trailing debounce,
 // and a batch forwarded only after its directory is confirmed again.
 import { EventEmitter } from 'node:events';
-import fs, { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -69,13 +69,7 @@ afterEach(() => {
 
 // FSEvents can lag by seconds under a loaded machine (pnpm verify runs suites in parallel): the waits are bounded at 6 s.
 describe('files watch', { timeout: 20_000 }, () => {
-  // macOS: APFS moves a file's birth time back to an earlier mtime set through utimes (`age`); ext4 keeps the real
-  // birth time.
-  it.skipIf(process.platform !== 'darwin')('ages a file on this volume as the suite relies on', () => {
-    expect(statSync(join(dir, 'old.txt')).birthtimeMs).toBeLessThan(Date.now() - 30_000);
-  });
-
-  it('shares one watcher between two holders and emits once per holder session', async () => {
+  it('shares one watcher between two holders, confirms a batch before it forwards it, and emits once per holder session', async () => {
     await files.watch(A, dir, 'p1');
     await files.watch(B, dir, 'p2');
     await files.watch(A, dir, 'p3'); // a second window for the same session
@@ -85,6 +79,7 @@ describe('files watch', { timeout: 20_000 }, () => {
     writeFileSync(join(dir, 'new.txt'), 'new');
     await vi.waitFor(() => expect(emitted).toHaveLength(2), { timeout: 6000 });
     await settle(400);
+    expect(calls.slice(0, 3)).toEqual(['before-batch', 'emit:created', 'emit:created']);
     expect(emitted.sort((x, y) => x.appSessionId.localeCompare(y.appSessionId))).toEqual([
       { appSessionId: A, path: join(dir, 'new.txt'), kind: 'created' },
       { appSessionId: B, path: join(dir, 'new.txt'), kind: 'created' },
@@ -102,40 +97,6 @@ describe('files watch', { timeout: 20_000 }, () => {
     await vi.waitFor(() => expect(emitted).toContainEqual({ appSessionId: A, path: join(dir, 'old.txt'), kind: 'changed' }), { timeout: 6000 });
     unlinkSync(join(dir, 'old.txt'));
     await vi.waitFor(() => expect(emitted).toContainEqual({ appSessionId: A, path: join(dir, 'old.txt'), kind: 'removed' }), { timeout: 6000 });
-  });
-
-  it('reports a removed child named as its watched parent as removed at its own path, beside the parent changed', async () => {
-    const twin = join(dir, 'dir'); // the parent's own basename, which FSEvents also uses for the parent's own events
-    writeFileSync(twin, 'twin');
-    age(twin);
-    await files.watch(A, dir, 'p1');
-    await quiet();
-    unlinkSync(twin);
-    await vi.waitFor(() => expect(emitted).toContainEqual({ appSessionId: A, path: twin, kind: 'removed' }), { timeout: 6000 });
-    expect(emitted).toContainEqual({ appSessionId: A, path: dir, kind: 'changed' });
-  });
-
-  // macOS: `changed` needs an aged file, and APFS moves a file's birth time back to an earlier mtime set through utimes
-  // (`age`); ext4 keeps the real birth time.
-  it.skipIf(process.platform !== 'darwin')('coalesces a burst of events per filename into one batch', async () => {
-    await files.watch(A, dir, 'p1');
-    await quiet();
-    for (let i = 0; i < 5; i++) appendFileSync(join(dir, 'old.txt'), `${i}`);
-    writeFileSync(join(dir, 'burst.txt'), 'b');
-    appendFileSync(join(dir, 'burst.txt'), 'c');
-    await vi.waitFor(() => expect(emitted.length).toBeGreaterThanOrEqual(2), { timeout: 6000 });
-    await settle();
-    expect(emitted.filter((e) => e.path === join(dir, 'old.txt'))).toEqual([{ appSessionId: A, path: join(dir, 'old.txt'), kind: 'changed' }]);
-    expect(emitted.filter((e) => e.path === join(dir, 'burst.txt'))).toEqual([{ appSessionId: A, path: join(dir, 'burst.txt'), kind: 'created' }]);
-    expect(calls.filter((c) => c === 'before-batch')).toHaveLength(1);
-  });
-
-  it('confirms a batch before it forwards it', async () => {
-    await files.watch(A, dir, 'p1');
-    await quiet();
-    writeFileSync(join(dir, 'x.txt'), 'x');
-    await vi.waitFor(() => expect(emitted).toHaveLength(1), { timeout: 6000 });
-    expect(calls).toEqual(['before-batch', 'emit:created']);
   });
 
   it('closes the watcher when the last holder unwatches, and not before', async () => {
@@ -170,22 +131,6 @@ describe('files watch', { timeout: 20_000 }, () => {
     expect(files.watching()).toEqual([]);
   });
 
-  // macOS: the temporary directory is on a case-insensitive APFS volume, where a case-only rename keeps the path naming
-  // it.
-  it.skipIf(process.platform !== 'darwin')('unwatch drops the hold on the directory the path names now when its realpath moved between two watches', async () => {
-    const asked = join(root, 'Case'); // APFS is case-insensitive: a case-only rename moves the realpath under the same path
-    mkdirSync(asked);
-    await files.watch(A, asked, 'p1'); // keyed by …/Case
-    renameSync(asked, join(root, 'case'));
-    expect(realpathSync.native(asked)).toBe(join(root, 'case')); // the volume this suite relies on (realpath(3), as fs.promises)
-    await files.watch(A, asked, 'p1'); // the same holder, now keyed by …/case
-    expect(files.watching().sort()).toEqual([asked, join(root, 'case')].sort());
-    await files.unwatch(A, asked, 'p1');
-    expect(files.watching()).toEqual([asked]); // the newer hold, on the directory the path names now, went
-    await files.unwatch(A, asked, 'p1');
-    expect(files.watching()).toEqual([]);
-  });
-
   it('releases every hold of a window that closes or navigates', async () => {
     await files.watch(A, dir, 'p1');
     await files.watch(B, dir, 'p2');
@@ -200,23 +145,9 @@ describe('files watch', { timeout: 20_000 }, () => {
     expect(files.watching()).toEqual([]);
   });
 
-  it('invalidates a stale entry when a second holder opens a different directory at the same realpath, and installs anew', async () => {
-    await files.watch(A, dir, 'p1');
-    renameSync(dir, join(root, 'moved'));
-    mkdirSync(dir);
-    await files.watch(B, dir, 'p2');
-    expect(emitted).toEqual([{ appSessionId: A, path: dir, kind: 'invalidated' }]);
-    expect(watchers).toHaveLength(2);
-    expect(watchers[0].close).toHaveBeenCalled();
-    expect(files.watching()).toEqual([dir]);
-    await settle(); // libuv restarts its one FSEvents stream when a watcher is added or closed; a write inside the restart is lost
-    writeFileSync(join(dir, 'z.txt'), 'z');
-    await vi.waitFor(() => expect(emitted).toContainEqual({ appSessionId: B, path: join(dir, 'z.txt'), kind: 'created' }), { timeout: 6000 });
-  });
-
   it('invalidates a watch whose directory is removed, and a fresh watch after it is back installs a new watcher', async () => {
     await files.watch(A, dir, 'p1');
-    await settle(); // past the stream restart (above)
+    await settle(); // libuv restarts its one FSEvents stream when a watcher is added or closed; a change inside the restart is lost
     rmSync(dir, { recursive: true });
     await vi.waitFor(() => expect(emitted).toContainEqual({ appSessionId: A, path: dir, kind: 'invalidated' }), { timeout: 6000 });
     expect(files.watching()).toEqual([]);

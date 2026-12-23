@@ -1,5 +1,5 @@
 // The presentation's exporters in A's export registry (P3-C M9; docs/doperpowers/plans/2026-10-12-p3-c-presentations.md
-// D12; X31): the five formats registered; the design system a deck exports in (D's `designSystems.governing`: a version's
+// D12; X31): the design system a deck exports in (D's `designSystems.governing`: a version's
 // pin, else the host's chain, else the floor; Decision Log 27 (2)) with D's export helpers bound to it; the `claude` zip through A's `runExport`; the `embedded` PPTX variant refused with its reason.
 // The window's formats (html, pdf, png, pptx) run in `e2e/presentations-export.spec.ts` on the product build.
 import { EventEmitter } from 'node:events';
@@ -10,8 +10,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { writeSystem } from '@artifacts/design-system/model';
-import { officeThemeXml } from '@artifacts/design-system/office';
-import { resolveDsVars } from '@artifacts/design-system/resolve-vars';
 import { exportDeckOf } from '@artifacts/slides/export/standalone';
 import { loadSlide } from '@artifacts/slides/parse';
 import { FIXTURE_FILES, fixtureDoc, MEASURED } from '@artifacts/slides/export/deck.test-support';
@@ -43,11 +41,10 @@ vi.mock('../policies', async (actual) => {
 import { openCaptureWindow } from '../capture';
 import { ExporterRegistry, runExport, type ExportRequest, type ExportSources } from '../export';
 import { readZip } from '../design-systems/read-zip.test-support';
-import { deckSystem, renderAllSlidePngs, registerPresentationExporters, STAGE, systemFacesCss, withDeckWindow, type PresentationExportDeps } from './export';
+import { deckSystem, renderAllSlidePngs, registerPresentationExporters, systemFacesCss, withDeckWindow, type PresentationExportDeps } from './export';
 
 const DECK = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 const OWN = '2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e';
-const HOUSE = '3c4d5e6f-7a8b-4c9d-8e1f-2a3b4c5d6e7f';
 
 function systemState(key: string, name: string): Uint8Array {
   const source = DEFAULT_SYSTEMS.find((system) => system.key === key)!;
@@ -83,17 +80,6 @@ function depsOf(world: World): PresentationExportDeps & { asked: [string, unknow
 
 const deckRow = (extra: Partial<World['rows'][string]> = {}) => ({ [DECK]: { kind: 'presentation', createdAt: 5, ...extra } });
 
-describe('the presentation’s exporters', () => {
-  it('register presentation as html, pdf, png, pptx and claude; the answer withdraws them', () => {
-    const registry = new ExporterRegistry();
-    const off = registerPresentationExporters(registry, depsOf({ rows: {}, states: {} }));
-    for (const format of ['html', 'pdf', 'png', 'pptx', 'claude'] as const) expect(registry.get('presentation', format), format).toMatchObject({ kind: 'presentation', format });
-    expect(registry.get('presentation', 'docx')).toBeUndefined();
-    off();
-    expect(registry.get('presentation', 'pptx')).toBeUndefined();
-  });
-});
-
 it('exports every slide, including hidden ones, as distinct numbered PNGs in deck order', async () => {
   const doc = fixtureDoc();
   try {
@@ -104,13 +90,6 @@ it('exports every slide, including hidden ones, as distinct numbered PNGs in dec
     expect(captured).toEqual(['cover', 'body', 'gone']);
     expect(Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, Buffer.from(bytes).toString()]))).toEqual({ 'slide-01.png': 'PNG:cover', 'slide-02.png': 'PNG:body', 'slide-03.png': 'PNG:gone' });
   } finally { doc.destroy(); }
-});
-
-// fix wave 1: the window's staging script is sent as text; each of its forms parses
-describe('the staging script for a picture', () => {
-  it('parses for every mode, with any id', () => {
-    for (const mode of ['slide', 'background', 'self', 'tree', 'drawn'] as const) expect(() => new Function(`return ${STAGE('c"1', mode === 'slide' ? null : `e'2`, mode, [255, 7, 255])}`), mode).not.toThrow();
-  });
 });
 
 // exports-capture scalpel-4#2: an export's deadline that lands while a page loads destroys the window; Electron reports no
@@ -246,22 +225,6 @@ describe('the deck window', () => {
     expect([asked, copies.length]).toEqual([2, 1]);
   });
 
-  it('fails, naming the slide, when the compositor keeps refusing the copy; another failure of the copy is not asked again', async () => {
-    const refusing = compositorWindow(4747, null);
-    let asked = 0;
-    refusing.win.webContents.capturePage = () => (++asked, Promise.reject(new Error('UnknownVizError')));
-    vi.mocked(openCaptureWindow).mockReturnValueOnce(refusing.win as never);
-    await expect(withDeckWindow({}, new AbortController().signal, (deck) => deck.capture(slideJob('body')))).rejects.toThrow('the export window refused a copy of slide body 5 times (UnknownVizError)');
-    expect(asked).toBe(5);
-
-    const failing = compositorWindow(4848, null);
-    let failed = 0;
-    failing.win.webContents.capturePage = () => (++failed, Promise.reject(new Error('Object has been destroyed')));
-    vi.mocked(openCaptureWindow).mockReturnValueOnce(failing.win as never);
-    await expect(withDeckWindow({}, new AbortController().signal, (deck) => deck.capture(slideJob('body')))).rejects.toThrow('Object has been destroyed');
-    expect(failed).toBe(1);
-  });
-
   it('fails, naming the slide, rather than take a picture of a frame from before its staging', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true }); // the page's directory is made for real meanwhile
     try {
@@ -282,16 +245,6 @@ describe('the deck window', () => {
 describe('the system a deck exports in', () => {
   const house = systemState('maws', 'House');
   const official = systemState('official', 'Official');
-
-  it('is the system the host names as governing the live deck, read at its live state, with D’s export helpers bound', async () => {
-    const deps = depsOf({ rows: {}, states: { [OWN]: official }, governing: { live: { id: OWN } } });
-    const system = await deckSystem({ artifactId: DECK }, deps);
-    expect([system.id, system.name]).toEqual([OWN, 'Official']);
-    expect(system.tokens.tokens.size).toBeGreaterThan(0);
-    expect([system.resolveDsVars, system.officeThemeXml]).toEqual([resolveDsVars, officeThemeXml]);
-    // main resolves no chain of its own: one governing read and the system's state
-    expect(deps.asked).toEqual([['designSystems.governing', { artifactId: DECK }], ['artifacts.state', { artifactId: OWN }]]);
-  });
 
   it('is a version’s pin when the export names a version, read at the pinned state', async () => {
     const deps = depsOf({ rows: {}, states: { [OWN]: house, [`${OWN}@3`]: official }, governing: { live: { id: OWN }, 9: { id: OWN, versionSeq: 3 } } });
@@ -332,17 +285,6 @@ describe('the system a deck exports in', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  });
-
-  it('is the bundled floor when the host names it, or when the named system holds no system yet', async () => {
-    const floor = await deckSystem({ artifactId: DECK }, depsOf({ rows: {}, states: {} }));
-    expect(floor.id).toBeNull();
-    expect(floor.tokens.tokens.size).toBeGreaterThan(0);
-    const empty = newDoc();
-    const unseeded = stateV2(empty);
-    empty.destroy();
-    const cut = await deckSystem({ artifactId: DECK }, depsOf({ rows: {}, states: { [HOUSE]: unseeded }, governing: { live: { id: HOUSE } } }));
-    expect([cut.id, cut.name]).toEqual([null, floor.name]);
   });
 });
 

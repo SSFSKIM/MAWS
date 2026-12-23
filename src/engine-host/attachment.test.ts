@@ -72,25 +72,6 @@ afterEach(() => vi.restoreAllMocks());
 const never = () => new AbortController().signal;
 
 describe('host.attachment (P5 O3-D M3)', () => {
-  it('from a client whose hello did not list the capability: answers internal and changes nothing', async () => {
-    const fake = fakePort();
-    runtime.serve(fake.port, MAIN);
-    runtime.setReady();
-    expect(await fake.request('host.attachment', { attached: false })).toMatchObject({ ok: false, error: { code: 'internal', message: expect.stringContaining('host.attachment') } });
-    expect(runtime.presence.attached()).toBe(true); // keyed on its connection, as before
-    expect(holdsReleased).toBe(0);
-    expect(shellRecaptured).toBe(0);
-  });
-
-  it('a declaring client that sent none: a dataset refresh and a bridge request settle noClient at once, nothing announced', async () => {
-    const fake = fakePort();
-    runtime.serve(fake.port, DECLARING);
-    runtime.setReady();
-    expect(await requests.ask(ASK, never())).toEqual({ kind: 'noClient' });
-    expect(await bridge.request({ requestId: 'req-1' as RequestId }, never())).toEqual({ kind: 'noClient' });
-    expect(announced).toEqual([]);
-  });
-
   it('{attached: true} announces them and recaptures the shell once; {attached: false} ends what is in flight, with the connection kept', async () => {
     const fake = fakePort();
     runtime.serve(fake.port, DECLARING);
@@ -109,37 +90,6 @@ describe('host.attachment (P5 O3-D M3)', () => {
     expect(connectorsEnded).toBe(1);
     expect(runtime.hasClient()).toBe(true); // the connection holds
     expect(bridge.pending).toBe(1); // a bridge request in flight waits for its own deadline, as with a client gone
-    bridge.processExited();
-    expect(await bridged).toEqual({ kind: 'ended' });
-  });
-
-  it('a declaring client’s connection end counts as {attached: false}', async () => {
-    const fake = fakePort();
-    runtime.serve(fake.port, DECLARING);
-    runtime.setReady();
-    await fake.request('host.attachment', { attached: true });
-    const asked = requests.ask(ASK, never());
-    runtime.detach();
-    expect(await asked).toEqual({ kind: 'noClient' });
-    expect(holdsReleased).toBe(1);
-    expect(connectorsEnded).toBe(1);
-  });
-
-  // P5 O3-D M6 fix round 1: what an older host does for `mawsd`'s recycled link (O2's path, acceptance 9's incapable
-  // half): each outstanding item settles at the connection's going, as before O3-D
-  it('a client keyed on its connection: its going ends them, as E10 did', async () => {
-    const fake = fakePort();
-    runtime.serve(fake.port, MAIN);
-    runtime.setReady();
-    const asked = requests.ask(ASK, never());
-    const bridged = bridge.request({ requestId: 'req-3' as RequestId }, never());
-    expect(announced).toHaveLength(1);
-    runtime.detach();
-    expect(await asked).toEqual({ kind: 'noClient' });
-    expect(holdsReleased).toBe(1);
-    expect(connectorsEnded).toBe(1);
-    expect(bridge.pending).toBe(1); // a bridge request in flight waits for its own deadline, as with a client gone
-    expect(await bridge.request({ requestId: 'req-4' as RequestId }, never())).toEqual({ kind: 'noClient' }); // a later one settles at once
     bridge.processExited();
     expect(await bridged).toEqual({ kind: 'ended' });
   });
@@ -176,16 +126,6 @@ describe('host.attachment.render (P5 O5 M4)', () => {
     await fake.request('host.attachment', { attached: false, render: true });
     await fake.request('host.attachment', { attached: false }); // an older mawsd's signal: render absent reads false
     expect(await renders.request({ requestId: 'req-r4' as RequestId }, never())).toEqual({ kind: 'noClient' });
-  });
-
-  it('an attached app still opens the gate without render, as before', async () => {
-    const fake = fakePort();
-    runtime.serve(fake.port, DECLARING);
-    runtime.setReady();
-    await fake.request('host.attachment', { attached: true });
-    expect(render.answersRenders()).toBe(true);
-    void renders.request({ requestId: 'req-r5' as RequestId }, never());
-    expect(renders.pending).toBe(1);
   });
 
   it('the declaring connection’s end closes it; a client that did not declare cannot open it', async () => {

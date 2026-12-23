@@ -6,10 +6,10 @@
 // follows, so the path a shipped follow takes is the one compared. Synthetic content and the repository's fixtures.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
 import { TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { coverIndexSources, joinLines, linesIn, LONG_WINDOW, sessionOf, withAndWithoutCache } from '../../../test/support/index-differential';
+import { coverIndexSources, joinLines, linesIn, LONG_WINDOW, sessionOf } from '../../../test/support/index-differential';
 import { SHADOW_BUDGETS, walkAnswers } from '../../../test/support/index-shadow';
 import { longTranscript } from '../../../test/support/long-transcript';
 import { MemoryFileReader } from '../../../test/support/memory-reader';
@@ -63,7 +63,7 @@ const cases = [
   ...readdirSync(TRANSCRIPT_FIXTURE_DIR).filter((name) => name.endsWith('.jsonl')).sort().map((name) => [name, readFileSync(join(TRANSCRIPT_FIXTURE_DIR, name)), SHADOW_BUDGETS[0]!] as const),
 ] as const;
 
-withAndWithoutCache('production\'s index-only history follow against a follow with no index (acceptance 3)', () => {
+describe('production\'s index-only history follow against a follow with no index (acceptance 3)', () => {
   it.each(cases)('%s: a first read, appends, a sleep with more appended and its wake, every answer the log\'s', async (_name, bytes, budget) => {
     const lines = linesIn(bytes);
     const cuts = [Math.ceil(lines.length * 0.5), Math.ceil(lines.length * 0.8), lines.length];

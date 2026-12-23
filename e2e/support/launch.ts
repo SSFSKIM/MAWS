@@ -90,9 +90,6 @@ export interface ShellLaunchOptions extends MawsLaunchOptions {
   // launch names no CLAUDE_CONFIG_DIR at all: the engine and main then read `~/.claude` and `~/.claude.json` as the
   // owner's own MAWS does (a CLAUDE_CONFIG_DIR of `~/.claude` would move the global config file inside it).
   ownerConfigHome?: boolean;
-  // P4-W2L: the app's Chromium locale for this launch instead of en-US (`ko-KR`, the owner's), for a spec showing that
-  // every age, date and time stays English whatever the system's (P4 Decision Log 4).
-  lang?: string;
   // UX wave U3b, landing 2 (Proof 14's warm-up line): extra Chromium switches for this launch, after the locale
   // (`--enable-precise-memory-info`, without which `performance.memory` is bucketed and cached)
   chromiumSwitches?: string[];
@@ -260,7 +257,7 @@ export async function launchMaws(opts: ShellLaunchOptions = {}): Promise<MawsLau
     // preparation, and again at finish so a later unknown override cannot leave raw logs in public test-results.
     evidence = canKeepEvidence() ? processEvidence(info.outputPath(), userData, canKeepEvidence, env, { daemon: join(userData, 'mawsd') }) : null; // ticket 784: mawsd's and its pty host's logs too, where the launch runs them
     const launchedAt = Date.now();
-    const appArgs = [...(opts.lang ? [`--lang=${opts.lang}`] : E2E_APP_ARGS), ...(opts.chromiumSwitches ?? [])]; // P4-W2L
+    const appArgs = [...E2E_APP_ARGS, ...(opts.chromiumSwitches ?? [])];
     const defaults = Object.entries(opts.appKitDefaults ?? {}).flatMap(([key, value]) => [`-${key}`, value]); // P5 O8 M4a Task 8
     app = executable
       ? await _electron.launch({ executablePath: executable, args: [...appArgs, ...defaults], env, cwd: REPO_ROOT })
@@ -437,16 +434,5 @@ async function closeOrKill(app: ElectronApplication, child: ReturnType<ElectronA
   } catch (error) {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
     throw new Error(`MAWS did not close cleanly (pid ${child.pid}; killed)`, { cause: error });
-  }
-}
-
-// P2-F F-E: a run's last cleanup that must not cut its bookkeeping short (the owner-file readings, the spend): the
-// failure's words, or null once the app closed (or nothing was launched). The run fails on them after the bookkeeping.
-export async function cleanupFailure(launch: MawsLaunch | null | undefined): Promise<string | null> {
-  try {
-    await launch?.cleanup();
-    return null;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
   }
 }

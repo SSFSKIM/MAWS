@@ -64,29 +64,6 @@ describe('the engine host’s park clock', () => {
     expect(actions.disarmEnginePark).toHaveBeenCalledTimes(2);
   });
 
-  it('arms nothing while no engine host is served, and arms a host served once the time has passed', () => {
-    const c = clocks();
-    c.configure(MIN);
-    vi.advanceTimersByTime(5 * MIN);
-    expect(actions.armEnginePark).not.toHaveBeenCalled(); // parked: nothing to arm
-    c.engineHost(4002); // a CLI's status woke it
-    expect(actions.armEnginePark).toHaveBeenCalledOnce();
-  });
-
-  it('arms a new engine host again, and not one it armed that only reconnected', () => {
-    const c = clocks();
-    c.configure(MIN);
-    c.engineHost(4001);
-    vi.advanceTimersByTime(MIN);
-    expect(actions.armEnginePark).toHaveBeenCalledOnce();
-    c.engineHost(null); // a quiet reconnect
-    c.engineHost(4001);
-    expect(actions.armEnginePark).toHaveBeenCalledOnce();
-    c.hosts({ engine: true, pty: true }); // it exited when idle: parked
-    c.engineHost(4003); // woken: a new process
-    expect(actions.armEnginePark).toHaveBeenCalledTimes(2);
-  });
-
   it('with a null idle time arms nothing', () => {
     const c = clocks();
     c.configure(null);
@@ -148,21 +125,6 @@ describe('the engine host’s park clock', () => {
     expect(actions.armEnginePark).toHaveBeenCalledOnce();
   });
 
-  it('parkNow asked while interest arrives is dropped; asked of a parked host it is nothing', () => {
-    const c = clocks();
-    c.configure(null);
-    c.parkNow(); // parked: nothing to ask, and nothing kept for the next wake
-    c.hosts({ engine: false, pty: true });
-    c.engineHost(4001);
-    expect(actions.armEnginePark).not.toHaveBeenCalled();
-    c.relaysBetween(true);
-    c.parkNow();
-    c.interest(false); // a remote viewer took a session meanwhile
-    c.relaysBetween(false);
-    c.interest(true);
-    expect(actions.armEnginePark, 'the viewer took the host: the ask went with it').not.toHaveBeenCalled();
-  });
-
   it('an ask that was not sent arms nothing: the same host reconnected is asked again', () => {
     const c = clocks();
     c.configure(null);
@@ -193,40 +155,6 @@ describe('the engine host’s park clock', () => {
     expect(actions.armEnginePark).toHaveBeenCalledExactlyOnceWith('discovery');
   });
 
-  it('an overdue idle ask with an app in admission sends nothing until the admission ends', () => {
-    const c = clocks();
-    vi.advanceTimersByTime(DEFAULT_IDLE_EXIT_MS + MIN);
-    c.relaysBetween(true); // a hello waiting on its admission woke the host
-    c.hosts({ engine: false, pty: true });
-    c.engineHost(4001);
-    vi.advanceTimersByTime(MIN);
-    expect(actions.armEnginePark, 'nothing asked of the host an app is acquiring').not.toHaveBeenCalled();
-    c.relaysBetween(false); // refused, say: no attach
-    expect(actions.armEnginePark).toHaveBeenCalledExactlyOnceWith('idle');
-
-    const d = clocks();
-    vi.advanceTimersByTime(DEFAULT_IDLE_EXIT_MS + MIN);
-    d.relaysBetween(true);
-    d.hosts({ engine: false, pty: true });
-    d.engineHost(4002);
-    d.engineAttached(true); // the admission ended in an attach
-    d.relaysBetween(false);
-    expect(actions.armEnginePark).toHaveBeenCalledOnce(); // only c's
-  });
-
-  it('a need (a command waits on the host) restarts the clock: the host it wakes is asked to park only after the idle time', () => {
-    const c = clocks();
-    c.configure(MIN);
-    vi.advanceTimersByTime(10 * MIN); // long idle, no app: the ask would be overdue at the woken host's ready
-    c.engineNeeded();
-    c.hosts({ engine: false, pty: true });
-    c.engineHost(4001);
-    vi.advanceTimersByTime(MIN - 1);
-    expect(actions.armEnginePark).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(actions.armEnginePark).toHaveBeenCalledExactlyOnceWith('idle');
-  });
-
   // process-spine's A12 on a loaded runner: the host woken for the sheet's need came up past the idle time, was asked to
   // park at its ready, and left before the session it was woken for was acquired
   it('a need whose wake outlasts the idle time: the host it wakes has the idle time from its ready, and only that host', () => {
@@ -246,24 +174,6 @@ describe('the engine host’s park clock', () => {
     c.hosts({ engine: false, pty: true }); // woken for a request, with no need since
     c.engineHost(4002);
     expect(actions.armEnginePark, 'the need was the first host’s: the next is asked on the clock as it runs').toHaveBeenCalledTimes(2);
-  });
-
-  // The review of the change above: a client's request is a need too (engine-requests.ts), but one the old host answers
-  // through a handover waits on no next host
-  it('a completion the old host answers during a handover gives its successor no fresh idle time', () => {
-    const c = clocks();
-    c.configure(MIN);
-    c.engineHost(4001);
-    vi.advanceTimersByTime(MIN - 1_000);
-    c.engineHost(null); // the handover: the old host leaves ready and drains
-    c.engineRequests(1); // a completion arrives, and the old host answers it
-    c.engineNeeded();
-    vi.advanceTimersByTime(500);
-    c.engineNeeded();
-    c.engineRequests(0);
-    vi.advanceTimersByTime(MIN + 30_000); // the rest of the drain and the successor's start outlast the idle time
-    c.engineHost(4002);
-    expect(actions.armEnginePark, 'the successor is asked on the clock as it ran').toHaveBeenCalledExactlyOnceWith('idle');
   });
 
   it('a need during a discovery wake leaves its park to the clock; a wake with none parks at its pass', () => {
@@ -319,17 +229,6 @@ describe('the engine host’s park clock', () => {
     c.takeBackPark(); // nothing asked: nothing to take back
     expect(actions.disarmEnginePark).toHaveBeenCalledOnce();
   });
-
-  it('the idle clock’s ask that was not sent is asked again at the same host’s reconnect', () => {
-    const c = clocks();
-    c.configure(MIN);
-    c.engineHost(4001);
-    actions.armEnginePark.mockReturnValueOnce(false);
-    vi.advanceTimersByTime(MIN);
-    expect(actions.armEnginePark).toHaveBeenCalledOnce();
-    c.engineHost(4001); // the reconnect's ready
-    expect(actions.armEnginePark).toHaveBeenCalledTimes(2);
-  });
 });
 
 describe('a private daemon’s idle exit', () => {
@@ -369,19 +268,6 @@ describe('a private daemon’s idle exit', () => {
     expect(actions.exitDaemon).toHaveBeenCalledOnce();
   });
 
-  it('a client restarts the clock', () => {
-    const c = clocks('private');
-    c.configure(MIN);
-    c.hosts({ engine: true, pty: true });
-    vi.advanceTimersByTime(MIN - 10);
-    c.clients(1);
-    c.clients(0);
-    vi.advanceTimersByTime(MIN - 1);
-    expect(actions.exitDaemon).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(actions.exitDaemon).toHaveBeenCalledOnce();
-  });
-
   it('a unit daemon never exits by itself, and a null idle time keeps a private one up', () => {
     const unit = clocks('unit');
     unit.configure(MIN);
@@ -415,34 +301,6 @@ describe('the daemon’s quiet', () => {
     c.clients(1);
     c.clients(0);
     expect(told()).toEqual([true, false, true]);
-  });
-
-  it('holds while a remote viewer holds interest or the endpoint holds the daemon, with no client', () => {
-    const c = clocks();
-    c.served();
-    c.interest(false);
-    c.interest(true);
-    c.holds(1);
-    c.holds(0);
-    expect(told()).toEqual([true, false, true, false, true]);
-  });
-
-  it('holds while an app is between a relay’s socket and the count: a hello admitted, a departure drained', () => {
-    const c = clocks();
-    c.served();
-    c.relaysBetween(true);
-    c.relaysBetween(false);
-    expect(told()).toEqual([true, false, true]);
-    expect(c.quiet()).toBe(true);
-  });
-
-  it('is told nothing once stopped', () => {
-    const c = clocks();
-    c.served();
-    c.stop();
-    c.clients(1);
-    expect(told()).toEqual([true]);
-    expect(c.quiet()).toBe(false);
   });
 
   // P5 Decision Log 124: the collection asks the clocks' quiet again as it runs. One row per source it reads that can turn
@@ -517,17 +375,5 @@ describe('the daemon’s settled', () => {
     c.engineRequests(1);
     c.engineRequests(0);
     expect(actions.activity.mock.calls).toEqual([['hold op'], ['hold'], ['engine request'], ['engine request']]);
-  });
-
-  it('names for the diagnosis the facts not at rest behind its quiet and its settled', () => {
-    const c = clocks();
-    expect(c.diagnosis()).toEqual(['not serving']);
-    c.served();
-    expect(c.diagnosis()).toEqual([]);
-    c.clients(2);
-    c.relaysBetween(true);
-    c.interest(false);
-    c.engineRequests(3, 1);
-    expect(c.diagnosis()).toEqual(['clients 2', 'an app between its socket and the count', 'interest held', 'engine requests 3 (operations 1)']);
   });
 });

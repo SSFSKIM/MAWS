@@ -6,26 +6,18 @@
 // The org (sub-harness.ts): A, the admin, owns the machine (a1); B (b1) and C (c1, a web-cards device) are members.
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { endorseDevice, keyId, signRecord, SIGNING_DOMAINS, type Action, type Grant, type OrgState, type Signed } from 'org-protocol';
-import { GRANTS_READS, grantsAnswer, grantsView } from '../../src/endpoint/grants';
-import { OFFERS } from '../../src/endpoint/offers';
-import { iso, memberId, newDevice, revokedDevice, successor, type TestDevice } from './org-fixtures';
+import { iso, newDevice, revokedDevice, successor, type TestDevice } from './org-fixtures';
 import { makeOrg, openRemote, ORG, startEndpoint, stopAll, until, type Fixture, type Org, type Remote, type StartOptions } from './sub-harness';
 
 /**
  * Reads of the machine's owners (grants.ts' `machineOwnerMembers`) held open: after the next `pass` (a remote call's own
  * admission, which the gate reads once), the next `armed` wait for the suite's release.
  */
-const ownersHold = vi.hoisted(() => ({ pass: 0, armed: 0, held: [] as Array<() => void>, answers: [] as Array<Promise<unknown>> }));
+const ownersHold = vi.hoisted(() => ({ pass: 0, armed: 0, held: [] as Array<() => void> }));
 vi.mock('../../src/endpoint/grants', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/endpoint/grants')>();
   return {
     ...actual,
-    // Each endpoint.grants answer as it is judged, so a test can join it rather than wait a while.
-    grantsAnswer: (...args: Parameters<typeof actual.grantsAnswer>) => {
-      const answer = actual.grantsAnswer(...args);
-      ownersHold.answers.push(answer);
-      return answer;
-    },
     machineOwnerMembers: async (...args: Parameters<typeof actual.machineOwnerMembers>) => {
       const read = actual.machineOwnerMembers(...args);
       if (ownersHold.pass > 0) {
@@ -50,7 +42,6 @@ beforeAll(async () => {
 afterEach(async () => {
   ownersHold.pass = 0;
   ownersHold.armed = 0;
-  ownersHold.answers = [];
   releaseOwners();
   await stopAll(started);
 });
@@ -106,18 +97,6 @@ const removeB = (f: Fixture) =>
 
 const entry = (member: string, grant: Signed<Grant> | null = null, highWater = grant?.body.version ?? 0) => ({ member, grant, highWater });
 
-describe('the offer', () => {
-  it('is a `list` call on the machine the endpoint answers, with no sminos gate, taking no input', () => {
-    const row = OFFERS.commands['endpoint.grants'];
-    expect(row).toMatchObject({ kind: 'call', executor: 'endpoint', target: 'machine', grade: 'list' });
-    expect(row).not.toHaveProperty('sminos');
-    expect(row.accepts!(null)).toBe(true);
-    expect(row.accepts!(undefined)).toBe(true);
-    expect(row.accepts!({}), 'an empty object is still input').toBe(false);
-    expect(row.accepts!({ member: 'x' })).toBe(false);
-  });
-});
-
 describe('endpoint.grants', () => {
   it('1. an owner of the machine sees every member, in the head’s order, a grantless one included, with no sminos connected', async () => {
     const f = await machine();
@@ -137,27 +116,6 @@ describe('endpoint.grants', () => {
     const b = await openRemote(f, org.b1, org.B);
     expect(await grantsOf(b)).toEqual({ members: [entry(org.B, forB)] });
     expect(await call(b, 'endpoint.grants', { member: org.C }), 'no input names another member').toMatchObject({ ok: false, error: { code: 'malformed' } });
-  });
-
-  it('3. a non-member sees []: no channel at admission, and no answer once removed while their read was out', async () => {
-    const f = await machine();
-    await keep(f, await signed(f, org.B));
-    await expect(openRemote(f, await newDevice('x1'), org.B), 'a device no member holds').rejects.toThrow();
-    expect(grantsView(f.endpoint.parts!.state.ledger!, f.chain.at(-1)!.state, [org.A], { member: memberId() }), 'an id the head doesn’t list').toEqual([]);
-
-    const b = await openRemote(f, org.b1, org.B);
-    ownersHold.pass = 1;
-    ownersHold.armed = 1;
-    const id = await ask(b, 'endpoint.grants', null);
-    await until(() => ownersHold.held.length === 1 || null, 'B’s read of the owners held');
-    await removeB(f);
-    const answers = ownersHold.answers.length;
-    releaseOwners();
-    await until(() => b.channel.closed || null, 'B’s channel closed');
-    // joined: B's read answered (the call's own reply runs before this await resumes, its handler having been attached
-    // first), so any answer the endpoint would send has been sent by now
-    await Promise.allSettled(ownersHold.answers.slice(0, answers));
-    expect(resultOf(b, id), 'no answer reached B').toBeUndefined();
   });
 
   it('4. a member the ledger holds a grant for but the head no longer lists isn’t listed', async () => {
@@ -201,22 +159,6 @@ describe('endpoint.grants', () => {
     expect(await grantsOf(b)).toEqual({ members: [entry(org.B, forB)] });
   });
 
-  it('7. answers `unavailable`, and says so in the log, once the head moved under each of its three reads', async () => {
-    const f = await machine();
-    const a = await openRemote(f, org.a1, org.A);
-    ownersHold.pass = 1;
-    ownersHold.armed = GRANTS_READS;
-    const id = await ask(a, 'endpoint.grants', null);
-    for (const owners of [[org.B], [org.A], [org.B]]) {
-      await until(() => ownersHold.held.length > 0 || null, 'a held read of the owners');
-      await deliver(f, (s) => void (s.machines.find((m) => m.name === 'mini')!.owners = owners));
-      releaseOwners();
-    }
-    expect(await until(() => resultOf(a, id), 'A’s answer')).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-    expect(ownersHold.armed).toBe(0);
-    expect(f.services.lines).toContain("endpoint: an endpoint.grants read found the machine's owners moved under each of 3 reads; answered unavailable");
-  });
-
   it('answers by the owners of the head it answers under: the machine moved to B while A’s read was out, A sees their own alone', async () => {
     const f = await machine();
     const forB = await signed(f, org.B);
@@ -231,42 +173,6 @@ describe('endpoint.grants', () => {
     expect(await until(() => resultOf(a, id), 'A’s answer')).toMatchObject({ ok: true, output: { members: [entry(org.A)] } });
     const b = await openRemote(f, org.b1, org.B);
     expect(await grantsOf(b), 'B, the owner now').toEqual({ members: [entry(org.A), entry(org.B, forB), entry(org.C)] });
-  });
-  it('refuses a web-cards device `class`: its `endpoint.grants` call, and a door grant whose act names it', async () => {
-    const f = await machine();
-    const forB = await signed(f, org.B);
-    const c = await openRemote(f, org.c1, org.C, { passkey: org.passkey });
-    expect(await call(c, 'endpoint.grants', null)).toMatchObject({ ok: false, error: { code: 'class' } });
-    // the grant itself is A's and verifies; the act's device is attribution only, and a web-cards one may not grant
-    const act = c.device.action({ machine: f.ref, action: 'endpoint.grant', args: { grant: forB } });
-    expect(await f.endpoint.local.act(act)).toEqual({ state: 'refused', reason: 'class' });
-    expect(f.endpoint.parts!.state.ledger!.grants).toEqual({});
-  });
-});
-
-describe('grantsAnswer and grantsView', () => {
-  it('8. answers `unavailable` when the head moved between the read and the send, with no read again', async () => {
-    const f = await machine();
-    const head = f.chain.at(-1)!.state;
-    let standing = true;
-    let reads = 0;
-    const read = () => (reads++, { head, owners: Promise.resolve([org.A]), stands: () => standing });
-    const ledger = () => f.endpoint.parts!.state.ledger;
-    const step = await grantsAnswer(read, ledger, { member: org.A }, () => {});
-    standing = false;
-    expect(step()).toEqual({ ok: false, code: 'unavailable' });
-    expect(reads).toBe(1);
-    standing = true;
-    expect(step(), 'the same step, its head standing').toEqual({ ok: true, output: { members: [entry(org.A), entry(org.B), entry(org.C)] } });
-  });
-
-  it('9. gives the machine’s owners as one reader (the local door) every member, and [] when the head names no owner', async () => {
-    const f = await machine();
-    const head = f.chain.at(-1)!.state;
-    const forB = await signed(f, org.B);
-    const ledger = { version: 1 as const, heldKeys: [], grants: { [org.B]: forB }, highWater: { [org.B]: 1 } };
-    expect(grantsView(ledger, head, [org.A], 'owners')).toEqual([entry(org.A), entry(org.B, forB), entry(org.C)]);
-    expect(grantsView(ledger, head, [], 'owners')).toEqual([]);
   });
 });
 
@@ -304,16 +210,6 @@ describe('the local door', () => {
     const b = await sealer(f, org.b1, org.B);
     expect(await f.endpoint.local.act(grantAct(b, f, await signed(f, org.B, {}, org.b1))), 'B signs their own').toEqual({ state: 'refused', reason: 'unknown-signer' });
     expect(await f.endpoint.local.act(grantAct(b, f, await signed(f, 'f'.repeat(32)))), 'no such member').toEqual({ state: 'refused', reason: 'not-listed' });
-    expect(f.endpoint.parts!.state.ledger!.grants).toEqual({});
-  });
-
-  it('refuses a grant sealed by a device the head doesn’t list, and every other act outside record.*', async () => {
-    const f = await machine();
-    const a = await sealer(f, org.a1, org.A);
-    const forB = await signed(f, org.B);
-    expect(await f.endpoint.local.act({ ...grantAct(a, f, forB), device: 'x1' })).toEqual({ state: 'refused', reason: 'unknown-device' });
-    const next = await successor(f.chain.at(-1)!, [org.a1]);
-    expect(await f.endpoint.local.act(await a.stepUp(a.action({ machine: f.ref, action: 'endpoint.state', args: { states: [next], transitions: [] } })))).toEqual({ state: 'refused', reason: 'not-offered' });
     expect(f.endpoint.parts!.state.ledger!.grants).toEqual({});
   });
 

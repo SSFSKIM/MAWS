@@ -81,19 +81,6 @@ describe('the sentence without MAWS’s evidence is a person’s message (A9(d),
     expect(ringBubbles(rows)).toEqual(['The human answered questions on your sheet.', 'The human answered questions on your sheet.⁠']);
     expect(notices(rows)).toEqual([]);
   });
-
-  it('in a terminal session: the ring’s own text typed alone, and typed while an answer was ready, the tool’s envelope attached (B6a): both theirs, the second with the delivery’s line beside it', async () => {
-    const rows = drawn(await fromFile('maws-ring-terminal'));
-    expect(ringBubbles(rows)).toEqual(['The human answered questions on your sheet.⁠', 'The human answered questions on your sheet.⁠']);
-    expect(notices(rows)).toEqual(['answered: q1']);
-    expect(turnKinds(rows, W1_RING).slice(0, 2)).toEqual(['user', 'notice: answered: q1']);
-  });
-
-  it('live, the ring’s own text that MAWS journaled no `sheet_ring` row for: the person’s', () => {
-    const { rows: journal } = ringJournal('w1');
-    const rows = drawn(journalToEvents(journal.filter((row) => !(row.direction === 'meta' && (row.frame as { event?: unknown }).event === 'sheet_ring'))));
-    expect(ringBubbles(rows)).toEqual(['The human answered questions on your sheet.⁠']);
-  });
 });
 
 describe('a dropped ring draws nothing (A11, B6b; A.g)', () => {

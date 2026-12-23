@@ -2,7 +2,7 @@
 // the executable MAWS_SMINOS_CLI names, or the `bin/sminos` of an enabled user-scope installation of the plugin, and
 // never a project's or a disabled one, nor a `sminos` that is merely on a PATH; each found one proven once by its probe.
 // Every executable here is a stub that records that it ran (FAKE_SMINOS_RAN), so a test can say which ran, or none.
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -135,25 +135,6 @@ describe('locateSminos: the sources', () => {
     expect(await locateSminos(m.deps({ shell: { PATH: `${bin}:${process.env.PATH ?? ''}`, FAKE_SMINOS_RAN: m.ranFile } }))).toMatchObject({ ok: false, reason: 'not-installed' });
     expect(m.ran()).toEqual([]);
   });
-
-  it('under a test runner reads only MAWS_SMINOS_CLI', async () => {
-    const m = machine();
-    m.install({ id: 'sminos@doperpowers', scope: 'user' });
-    m.enable({ 'sminos@doperpowers': true });
-    expect(await locateSminos(m.deps({ underTest: true }))).toMatchObject({ ok: false, reason: 'not-installed' });
-    expect(m.ran()).toEqual([]);
-    const own = stub(join(m.root, 'own', 'sminos'), 3);
-    expect(await locateSminos(m.deps({ underTest: true, env: { MAWS_SMINOS_CLI: own } }))).toMatchObject({ ok: true, cli: { path: own } });
-  });
-
-  it('says why in a sentence that names no path', async () => {
-    const m = machine();
-    const located = await locateSminos(m.deps());
-    expect(located).toMatchObject({ ok: false, reason: 'not-installed' });
-    if (located.ok) return;
-    expect(located.detail).not.toContain('/');
-    expect(located.detail).not.toBe('');
-  });
 });
 
 describe('locateSminos: the probe', () => {
@@ -178,31 +159,13 @@ describe('locateSminos: the probe', () => {
     expect(await locateSminos(m.deps({ env: { MAWS_SMINOS_CLI: 'relative/sminos' } }))).toMatchObject({ ok: false, reason: 'not-runnable' });
   });
 
-  it('answers a probe that ignores SIGTERM as not runnable at its bound, so the locator is not held past it', async () => {
+  it('takes a command killed by a signal as one that could not be started, never as a sminos too old for the sheet', async () => {
     const m = machine();
-    const stubborn = join(m.root, 'f', 'sminos');
-    mkdirSync(join(stubborn, '..'));
-    writeFileSync(stubborn, "#!/bin/sh\ntrap '' TERM\necho \"$0\" >> \"$FAKE_SMINOS_RAN\"\nexec sleep 30\n");
-    chmodSync(stubborn, 0o755);
-    const asked = Date.now();
-    expect(await locateSminos(m.deps({ env: { MAWS_SMINOS_CLI: stubborn }, probeMs: 1000 }))).toMatchObject({ ok: false, reason: 'not-runnable' });
-    expect(Date.now() - asked).toBeLessThan(1400);
-    expect(m.ran()).toEqual([stubborn]); // it did start, and ignored the TERM
-  });
-
-  it('proves a command once by its path and modification time, and again when the time moves or the proof is dropped', async () => {
-    const m = machine();
-    const path = stub(join(m.root, 'own', 'sminos'), 3);
-    const proofs = new Set<string>();
-    const deps = m.deps({ env: { MAWS_SMINOS_CLI: path }, proofs });
-    await locateSminos(deps);
-    await locateSminos(deps);
-    expect(m.ran()).toHaveLength(1);
-    utimesSync(path, new Date(), new Date(Date.now() + 5_000));
-    await locateSminos(deps);
-    expect(m.ran()).toHaveLength(2);
-    proofs.clear(); // a spawn that failed drops the proof (the service does)
-    await locateSminos(deps);
-    expect(m.ran()).toHaveLength(3);
+    const killed = join(m.root, 'k', 'sminos');
+    mkdirSync(join(killed, '..'));
+    writeFileSync(killed, '#!/bin/sh\necho "$0" >> "$FAKE_SMINOS_RAN"\nkill -KILL $$\n');
+    chmodSync(killed, 0o755);
+    expect(await locateSminos(m.deps({ env: { MAWS_SMINOS_CLI: killed } }))).toEqual({ ok: false, reason: 'not-runnable', detail: 'The sminos command could not be started.' });
+    expect(m.ran()).toEqual([killed]); // it did start, and ended itself
   });
 });

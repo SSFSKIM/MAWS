@@ -1,7 +1,6 @@
 // P3-HD M4b: what route D's two built-app spec files (e2e/connectors-direct.spec.ts and e2e/connectors-oauth.spec.ts, the
 // connectors-direct and connectors-oauth groups) share: the evidence each prints to the job's log as well as attaching
-// it, and the owner's gestures on H's Connectors sheet (Allow, Allow once, Revoke), the owner's session stopped, and a
-// screenshot of a sheet.
+// it, the owner's Allow on H's Connectors sheet, the owner's session stopped, and a screenshot of a sheet.
 import { createHash } from 'node:crypto';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { CONNECTORS_COPY as C } from '../../src/renderer/src/tools/artifacts/viewers/connectors/copy';
@@ -24,17 +23,10 @@ export async function evidence(info: TestInfo, label: string, value: unknown): P
 export const toolRowOf = (sheet: Locator, name = TOOL_NAME) => sheet.locator(`[data-connector-tool="${name}"]`);
 export const grantsOf = async (page: Page, artifactId: string) => appValue(await appInvoke(page, 'artifacts.connectorGrants', { artifactId })).grants;
 
-export async function allow(scene: ConnectorScene, page: Page, name: string, mode: 'read' | 'once' = 'read'): Promise<void> {
+export async function allow(scene: ConnectorScene, page: Page, name: string): Promise<void> {
   const sheet = await scene.openSheet(page);
-  await toolRowOf(sheet, name).getByRole('button', { name: mode === 'read' ? C.allowLabel(name) : C.allowOnceLabel(name) }).click();
-  await expect(toolRowOf(sheet, name).locator('[data-connector-state]')).toContainText(mode === 'read' ? C.allowedRead : C.allowedOnce);
-  await scene.closeSheet(page);
-}
-
-export async function revokeInSheet(scene: ConnectorScene, page: Page, name = TOOL_NAME): Promise<void> {
-  const sheet = await scene.openSheet(page);
-  await toolRowOf(sheet, name).getByRole('button', { name: C.revokeLabel(name) }).click();
-  await expect(toolRowOf(sheet, name).locator('[data-connector-state]')).toContainText(C.notAllowed);
+  await toolRowOf(sheet, name).getByRole('button', { name: C.allowLabel(name) }).click();
+  await expect(toolRowOf(sheet, name).locator('[data-connector-state]')).toContainText(C.allowedRead);
   await scene.closeSheet(page);
 }
 

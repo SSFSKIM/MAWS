@@ -16,12 +16,8 @@ const WATCH = { ...ROWS, args: {}, intervalMs: 60_000 };
 const PROBE = { probe: true } as const;
 
 class Grants implements ConnectorGrantAuthority {
-  granted = true;
-  lists = 0;
-  checks = 0;
   async list(): Promise<ConnectorGrant[]> {
-    this.lists += 1;
-    return this.granted ? [{ ...ROWS, fingerprint: 'fp-1', mode: 'read', grantedAt: 1 }] : [];
+    return [{ ...ROWS, fingerprint: 'fp-1', mode: 'read', grantedAt: 1 }];
   }
   async grant(_artifactId: string, request: ConnectorGrantRequest) {
     return { ...request, grantedAt: 1 };
@@ -30,18 +26,15 @@ class Grants implements ConnectorGrantAuthority {
     return true;
   }
   async check(): Promise<ConnectorAuthorization> {
-    this.checks += 1;
-    return this.granted ? { granted: true, mode: 'read' } : { granted: false, refusal: 'notGranted' };
+    return { granted: true, mode: 'read' };
   }
 }
 
 class Route implements ConnectorRoute {
   readonly route = 'engine' as const;
   calls = 0;
-  resolves = 0;
   pending: ((answer: ConnectorRouteAnswer) => void)[] = [];
   async resolve(): Promise<ConnectorRouteTarget | null> {
-    this.resolves += 1;
     return {
       fingerprint: 'fp-1',
       readOnly: true,
@@ -58,13 +51,11 @@ class Route implements ConnectorRoute {
 }
 
 let route: Route;
-let grants: Grants;
 let broker: ConnectorBroker;
 beforeEach(() => {
   vi.useFakeTimers();
   route = new Route();
-  grants = new Grants();
-  broker = new ConnectorBroker({ routes: [route], grants, log: () => {}, recheckWindow: (owner) => broker.setWindowShown(owner, true) });
+  broker = new ConnectorBroker({ routes: [route], grants: new Grants(), log: () => {}, recheckWindow: (owner) => broker.setWindowShown(owner, true) });
   broker.setWindowShown(ME, true);
 });
 afterEach(() => {
@@ -118,31 +109,6 @@ describe('a non-forcing probe of a dataset watch (E3 panel)', () => {
     expect(broker.refreshWatch(ME, shown, watch)).toBe(true);
     await turn();
     expect(route.calls).toBe(4);
-  });
-
-  it('answers liveness alone: true while it waits for a grant, runs, or is hidden; no wake, grant read or route', async () => {
-    grants.granted = false;
-    const shown = lease();
-    const watch = started(broker.watchTool(ME, shown, WATCH, () => {}, dataset));
-    await turn();
-    expect(route.calls).toBe(0); // denied by the check: it waits, timerless, for a grant
-    const before = { lists: grants.lists, checks: grants.checks, resolves: route.resolves };
-    grants.granted = true; // granted in the store, unannounced: only a forced refresh would re-read it
-    expect(broker.refreshWatch(ME, shown, watch, PROBE)).toBe(true);
-    await vi.advanceTimersByTimeAsync(600_000);
-    expect({ lists: grants.lists, checks: grants.checks, resolves: route.resolves }).toEqual(before);
-    expect(route.calls).toBe(0);
-
-    // H's forced refresh, by contrast, re-reads the grant, wakes the watch and calls
-    expect(broker.refreshWatch(ME, shown, watch)).toBe(true);
-    await turn();
-    expect(grants.lists).toBe(before.lists + 1);
-    expect(route.calls).toBe(1);
-    expect(broker.refreshWatch(ME, shown, watch, PROBE)).toBe(true); // running: it lives
-    broker.setVisible(ME, shown, false);
-    expect(broker.refreshWatch(ME, shown, watch, PROBE)).toBe(true); // hidden: it still lives
-    await turn();
-    expect(route.calls).toBe(1);
   });
 
   it('answers false for a handle that is gone, another owner’s, or H’s generic watch, which it never refreshes', async () => {

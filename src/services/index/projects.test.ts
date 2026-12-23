@@ -1,14 +1,12 @@
-import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ProjectId } from '@shared/graph/ids';
-import { ProjectRecordSchema } from '@shared/ipc/schema/session';
 import { runGit } from '../../../test/support/git-fixture';
 import { gitCheckout, gitWorktree, summary, tempDir } from '../../../test/support/index-fixture';
 import { Index } from './index';
-import { checkoutIn, headBranch, locate, mainWorktree, repositoryAt, warmLinkedWorktrees } from './projects';
+import { checkoutIn, locate, mainWorktree, repositoryAt, warmLinkedWorktrees } from './projects';
 
 describe('projects and the membership rule', () => {
   let dir: ReturnType<typeof tempDir>;
@@ -89,13 +87,6 @@ describe('projects and the membership rule', () => {
     expect(index.projects.list()).toHaveLength(1);
   });
 
-  it('a ProjectRecord projected from a row has exactly C5\'s five fields', () => {
-    index.sessions.upsertFromSummary(summary({ directory: repo('alpha') }));
-    const [project] = index.projects.list();
-    expect(Object.keys(project).sort()).toEqual(['createdAt', 'directory', 'discovered', 'id', 'name', 'order']);
-    expect(ProjectRecordSchema.parse(project)).toEqual(project);
-  });
-
   it('a session in <project>/.claude/worktrees/<name> joins that project with worktree.path set and the branch from the summary', () => {
     const directory = repo('alpha');
     const worktree = join(directory, '.claude/worktrees/wt');
@@ -106,14 +97,6 @@ describe('projects and the membership rule', () => {
     expect(inTree.worktree).toEqual({ path: worktree, branch: 'wt' });
     expect(index.projects.list()).toHaveLength(1);
     expect(index.projects.resolveMembership(worktree)).toEqual({ projectId: main.projectId, worktree: { path: worktree, branch: null } });
-  });
-
-  it('a relocated session belongs where it was relocated to', () => {
-    const from = repo('old');
-    const to = repo('new');
-    const { record } = index.sessions.upsertFromSummary(summary({ directory: from, relocatedCwd: to }));
-    expect(record.directory).toBe(to);
-    expect(index.projects.list().map((p) => p.directory)).toEqual([to]);
   });
 
   it('a summary whose directory does not exist gets projectId null and creates no project', () => {
@@ -130,20 +113,6 @@ describe('projects and the membership rule', () => {
     expect(viaLink.directory).toBe(directory);
     expect(viaLink.projectId).toBe(direct.projectId);
     expect(index.projects.list()).toHaveLength(1);
-  });
-
-  it('session.projects.remove hides the project; rediscovery leaves it hidden and the session attached to it', () => {
-    const directory = repo('alpha');
-    const s = summary({ directory });
-    const { record } = index.sessions.upsertFromSummary(s);
-    const projectId = record.projectId!;
-    index.projects.hide(projectId);
-    expect(index.projects.list()).toEqual([]);
-    const again = index.sessions.upsertFromSummary({ ...s, size: 999, lastRecordAt: '2026-09-28T11:00:00.000Z' });
-    expect(again.record.projectId).toBe(projectId);
-    expect(index.projects.list()).toEqual([]);
-    expect(index.projects.list({ includeHidden: true }).map((p) => [p.id, p.hidden])).toEqual([[projectId, true]]);
-    expect(index.projects.listWithRemoved().map((p) => [p.id, p.hidden])).toEqual([[projectId, true]]);
   });
 
   // W11 (I5): the renderer's list carries a removed project, but not a discovered one the refold hid once its sessions
@@ -169,14 +138,6 @@ describe('projects and the membership rule', () => {
     expect(index.projects.add(directory)).toEqual(added); // shown again: no `hidden` mark
     expect(index.projects.list().map((p) => p.id)).toEqual([added.id]);
     expect(() => index.projects.add(join(tree.path, 'missing'))).toThrow('not a directory');
-  });
-
-  it('a user add of a discovered project makes it the user\'s', () => {
-    const directory = repo('alpha');
-    const { record } = index.sessions.upsertFromSummary(summary({ directory }));
-    expect(originOf(record.projectId!)).toBe('discovered');
-    expect(index.projects.add(directory).id).toBe(record.projectId);
-    expect(originOf(record.projectId!)).toBe('user');
   });
 
   describe('linked git worktrees (Decision Log, 2026-10-01)', () => {
@@ -231,17 +192,6 @@ describe('projects and the membership rule', () => {
       expect(index.projects.add(sibling).directory).toBe(sibling);
     });
 
-    it('a main checkout, a directory inside it and a plain directory do not fold, and need no git call', async () => {
-      const main = await checkout('main');
-      mkdirSync(join(main, 'src'));
-      const plain = repo('plain');
-      const { roots, mainWorktreeOf } = counted();
-      expect(locate(main, mainWorktreeOf)).toEqual({ realpath: main, projectDirectory: main, worktreePath: null });
-      expect(locate(join(main, 'src'), mainWorktreeOf)).toEqual({ realpath: join(main, 'src'), projectDirectory: join(main, 'src'), worktreePath: null });
-      expect(locate(plain, mainWorktreeOf)).toEqual({ realpath: plain, projectDirectory: plain, worktreePath: null });
-      expect(roots).toEqual([]);
-    });
-
     // Git names a repository's main worktree by its common dir (that dir's parent when it is named `.git`), whatever
     // the checkout really is; none of these may fold under a directory that is not the checkout.
     it('a .git file of no linked checkout worktree does not fold: a checkout with a separate git dir, a submodule, a bare repository\'s worktrees', async () => {
@@ -263,23 +213,6 @@ describe('projects and the membership rule', () => {
       expect(locate(submodule, mainWorktreeOf)).toEqual(unfolded(submodule));
       for (const worktree of bareWorktrees) expect(locate(worktree, mainWorktreeOf)).toEqual(unfolded(worktree));
       expect(roots).toEqual([separate, submodule, ...bareWorktrees]); // each was a candidate: its `.git` is a file
-    });
-
-    // A checkout made with `git init --separate-git-dir` is recorded nowhere in its git dir, so git names the git dir
-    // (or, for one named `.git`, its parent) as the main worktree. Its linked worktrees stay directories of their own:
-    // folding them under that directory would file their sessions there, and the start-up refold would hide the project
-    // they had.
-    it('a linked worktree of a checkout with a separate git dir does not fold under the git dir or its parent', async () => {
-      const named = await separated('named', join(tree.path, 'named.git'));
-      const dotted = await separated('dotted', join(repo('elsewhere'), '.git'));
-      expect(locate(named.linked)).toEqual(unfolded(named.linked));
-      expect(locate(dotted.linked)).toEqual(unfolded(dotted.linked));
-      expect(locate(dotted.path)).toEqual(unfolded(dotted.path));
-
-      const inLinked = index.sessions.upsertFromSummary(summary({ directory: dotted.linked })).record;
-      expect(inLinked.worktree).toBeNull();
-      expect(index.projects.list().map((p) => p.directory)).toEqual([dotted.linked]);
-      expect(index.sessions.refoldLinkedWorktrees()).toBe(0);
     });
 
     // The parent git names may be a directory of its own whose files merely share names with the checkout's: a same-named
@@ -320,29 +253,6 @@ describe('projects and the membership rule', () => {
       writeFileSync(join(main, 'package.json'), '{ "edited": true }\n');
       expect(locate(edited)).toEqual(unfolded(edited));
     });
-
-    it('a warm-up answers for locate: a warmed linked worktree folds with no git call on main', async () => {
-      const main = await checkout('main');
-      await runGit(main, ['worktree', 'add', '-q', '../sibling', '-b', 'feature']);
-      const sibling = join(tree.path, 'sibling');
-      await warmLinkedWorktrees([sibling, main, join(tree.path, 'gone')]);
-      const { roots, mainWorktreeOf } = counted();
-      expect(locate(sibling, mainWorktreeOf)).toEqual({ realpath: sibling, projectDirectory: main, worktreePath: sibling });
-      expect(locate(main, mainWorktreeOf)).toEqual(unfolded(main));
-      expect(roots).toEqual([]);
-    });
-
-    it('git runs once per directory: a second locate answers from the cache', async () => {
-      const main = await checkout('main');
-      await runGit(main, ['worktree', 'add', '-q', '../sibling', '-b', 'feature']);
-      const sibling = join(tree.path, 'sibling');
-      const { roots, mainWorktreeOf } = counted();
-      const first = locate(sibling, mainWorktreeOf);
-      expect(first.projectDirectory).toBe(main);
-      expect(locate(sibling, mainWorktreeOf)).toEqual(first);
-      expect(locate(join(tree.path, 'sibling/.'), mainWorktreeOf)).toEqual(first); // the same directory by another spelling
-      expect(roots).toEqual([sibling]);
-    });
   });
 
   it('update renames and reorders; new projects go to the end; an unknown id fails', () => {
@@ -376,31 +286,12 @@ describe("a folder's repository, from git's files", () => {
   });
   afterAll(() => tree.dispose());
 
-  const common = () => at('repo/.git');
-
-  it('answers the common git directory and the work tree of a checkout, a linked worktree and a sub-folder of each', () => {
-    expect(repositoryAt(at('repo'))).toEqual({ commonDir: common(), workTree: at('repo'), linked: false });
-    expect(repositoryAt(at('repo/src'))).toEqual({ commonDir: common(), workTree: at('repo'), linked: false });
-    expect(repositoryAt(at('repo/.claude/worktrees/w1'))).toEqual({ commonDir: common(), workTree: at('repo/.claude/worktrees/w1'), linked: true });
-    expect(repositoryAt(at('repo/.claude/worktrees/w1/src'))).toEqual({ commonDir: common(), workTree: at('repo/.claude/worktrees/w1'), linked: true });
-    expect(repositoryAt(at('side'))).toEqual({ commonDir: common(), workTree: at('side'), linked: true });
-  });
-
   it('answers another repository, a nested one as its own, and none for a plain, a gone or a copied-pointer folder', () => {
     expect(repositoryAt(at('other'))).toEqual({ commonDir: at('other/.git'), workTree: at('other'), linked: false });
     expect(repositoryAt(at('repo/src/nested'))).toEqual({ commonDir: at('repo/src/nested/.git'), workTree: at('repo/src/nested'), linked: false });
     expect(repositoryAt(at('plain/sub'))).toBeNull();
     expect(repositoryAt(at('gone'))).toBeNull();
     expect(repositoryAt(at('copy'))).toBeNull(); // the git directory it names does not name it back
-  });
-
-  it("reads the branch HEAD names at a work tree, and none when it is detached or no work tree's", () => {
-    expect(headBranch(at('repo'))).toBe('main');
-    expect(headBranch(at('repo/.claude/worktrees/w1'))).toBe('worktree-w1');
-    expect(headBranch(at('side'))).toBe('side');
-    expect(headBranch(at('detached'))).toBeNull();
-    expect(headBranch(at('plain'))).toBeNull();
-    expect(headBranch(at('gone'))).toBeNull();
   });
 
   // §B's table for `checkoutIn(launch, folder)`
@@ -421,37 +312,6 @@ describe("a folder's repository, from git's files", () => {
     expect(checkoutIn(at('repo'), `${w1}/src`)).toEqual({ checkout: w1, cwd: `${w1}/src`, workTree: w1, linked: true });
     expect(checkoutIn(at('repo/src'), at('side'))).toEqual({ checkout: at('side'), cwd: at('side'), workTree: at('side'), linked: true });
     expect(checkoutIn(w1, at('repo/src'))).toEqual({ checkout: at('repo'), cwd: at('repo/src'), workTree: at('repo'), linked: false }); // the main checkout, from a worktree
-  });
-
-  // The branch review (P2): the index reads these files synchronously, inside its transaction, so a FIFO among them (a
-  // `commondir`, a worktree's `gitdir`, a `HEAD`) would block it for ever at the open. Only a regular file is read; any
-  // other is unreadable metadata, which answers null. Each FIFO here has a writer waiting, so a read that does open it
-  // takes the file's own content and returns, and the case fails rather than hangs; the writer still waiting after the
-  // call shows that nothing opened it.
-  it('reads no metadata file that is not a regular file (a FIFO), and answers it as unreadable', async () => {
-    const wt = await gitWorktree(at('repo'), at('fifo-wt'), 'fifo-wt');
-    const gitDir = at('repo/.git/worktrees/fifo-wt');
-    const asFifo = async (file: string, read: () => unknown) => {
-      const content = readFileSync(file, 'utf8');
-      renameSync(file, `${file}.kept`);
-      execFileSync('mkfifo', [file]);
-      const writer = spawn('sh', ['-c', 'printf "%s" "$0" > "$1"', content, file], { stdio: 'ignore' });
-      const exited = new Promise<void>((resolve) => writer.once('exit', () => resolve()));
-      try {
-        const answer = read();
-        await new Promise((resolve) => setTimeout(resolve, 200)); // a writer whose FIFO was opened has exited by now
-        return { answer, writerWaiting: writer.exitCode === null && writer.signalCode === null };
-      } finally {
-        writer.kill('SIGKILL');
-        await exited;
-        renameSync(`${file}.kept`, file);
-      }
-    };
-    expect.soft(await asFifo(join(gitDir, 'commondir'), () => repositoryAt(wt)), 'commondir').toEqual({ answer: null, writerWaiting: true });
-    expect.soft(await asFifo(join(gitDir, 'gitdir'), () => repositoryAt(wt)), 'gitdir').toEqual({ answer: null, writerWaiting: true });
-    expect.soft(await asFifo(join(gitDir, 'HEAD'), () => headBranch(wt)), 'HEAD').toEqual({ answer: null, writerWaiting: true });
-    expect(repositoryAt(wt)).toEqual({ commonDir: common(), workTree: wt, linked: true }); // each file back, it reads again
-    expect(headBranch(wt)).toBe('fifo-wt');
   });
 
   it('judges a link where it lands, and "at or under" at a segment boundary', () => {

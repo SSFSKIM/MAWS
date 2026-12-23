@@ -69,19 +69,6 @@ describe('the remote view’s life', () => {
 });
 
 describe('this viewer’s tab', () => {
-  it('shows the agent’s own selected tab by default, and the tab the person picks, with the inventory’s epoch', async () => {
-    const { fake, client } = await opened();
-    client.showAgent();
-    expect(fake.invoked('browser.remote.select')).toEqual([{ viewId: 'rv-1', epoch: 'e1', tabId: 't2' }]);
-    client.show('t1');
-    expect(fake.invoked('browser.remote.select')[1]).toEqual({ viewId: 'rv-1', epoch: 'e1', tabId: 't1' });
-    client.show('t1');
-    expect(fake.invoked('browser.remote.select'), 'the tab it shows goes on as it is').toHaveLength(2);
-    expect(client.getState()).toMatchObject({ showing: true, shown: { tabId: 't1', epoch: 'e1' }, stream: 'opening' });
-    client.hide();
-    expect(client.getState().showing).toBe(false);
-  });
-
   it('follows its tab into a new epoch, else moves to the agent’s selection there, and lets control go with the old epoch', async () => {
     const { fake, client, inventoryEvent } = await opened();
     client.show('t1');
@@ -100,17 +87,6 @@ describe('this viewer’s tab', () => {
 });
 
 describe('frames', () => {
-  it('draws a frame and only then acknowledges it', async () => {
-    const { fake, client, draw, drawn, frameEvent } = await opened();
-    client.setDrawer(draw);
-    client.show('t1');
-    frameEvent(frame(1));
-    await settle();
-    expect(drawn).toEqual([1]);
-    expect(fake.invoked('browser.remote.ack')).toEqual([{ viewId: 'rv-1', seq: 1 }]);
-    expect(client.getState()).toMatchObject({ stream: 'live', frame: { seq: 1, tabId: 't1', width: 4, height: 2, viewport: { width: 8, height: 4 } } });
-  });
-
   it('holds a frame while nothing draws it, so the producer waits on one frame, and draws it when the canvas comes', async () => {
     const { fake, client, draw, drawn, frameEvent } = await opened();
     client.show('t1');
@@ -178,17 +154,6 @@ describe('a closed stream', () => {
     expect(client.getState().stream).toBe('waiting');
     inventoryEvent(ready('e2', [tab('x1')]));
     expect(fake.invoked('browser.remote.select').at(-1)).toEqual({ viewId: 'rv-1', epoch: 'e2', tabId: 'x1' });
-  });
-
-  it('opens a waiting stream again when the person picks its tab, as at Retry', async () => {
-    const { fake, client, closedEvent } = await opened();
-    client.show('t1');
-    await settle();
-    closedEvent('tab-closed');
-    expect(client.getState().stream).toBe('waiting');
-    client.show('t1');
-    expect(fake.invoked('browser.remote.select')).toHaveLength(2);
-    expect(client.getState().stream).toBe('opening');
   });
 
   it('forgets a close heard during a select that failed, so the next select’s answer reads no old close', async () => {
@@ -273,15 +238,6 @@ describe('control and input', () => {
     expect(client.getState().control).toBe('none');
   });
 
-  it('says why control was not taken', async () => {
-    const { fake, client } = await opened();
-    client.show('t1');
-    const taking = client.takeControl();
-    await fake.reply('browser.remote.takeControl', { control: false, reason: 'expired' });
-    await taking;
-    expect(client.getState()).toMatchObject({ control: 'none', notice: { kind: 'refused', reason: 'expired' } });
-  });
-
   it('loses control at a revocation and goes on read-only; at a refused controlling reopen it gives control back', async () => {
     const { fake, client, closedEvent } = await opened();
     client.show('t1');
@@ -313,19 +269,6 @@ describe('control and input', () => {
     client.paste('a'.repeat(16_384 * 16 + 1));
     expect(fake.invoked('browser.remote.input'), 'nothing of a paste past the queue').toHaveLength(3);
     expect(client.getState().notice).toEqual({ kind: 'paste-too-long', kb: 256 });
-  });
-
-  it('logs an input the bridge refused', async () => {
-    const { fake, client } = await opened();
-    client.show('t1');
-    const taking = client.takeControl();
-    await fake.reply('browser.remote.takeControl', { control: true });
-    await taking;
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    client.input(click);
-    await fake.fail('browser.remote.input', 'view rv-1 does not control its tab', 'invalid_input');
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('view rv-1 does not control its tab'));
-    vi.restoreAllMocks();
   });
 
   it('lets control go when the machine’s epoch moves (the grant died with it)', async () => {

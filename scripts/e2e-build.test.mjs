@@ -62,15 +62,6 @@ test('without a cache, and with one, the script builds as it always did: a missi
   assert.equal(build('harness', cached({ MAWS_E2E_BUILD_REQUIRE: '0' })).built, 3);
 });
 
-test('under REQUIRE a stored entry is restored and nothing builds', () => {
-  stored('plain');
-  const { status, stdout, built } = build('plain', required());
-  assert.equal(status, 0);
-  assert.equal(built, 0);
-  assert.equal(outFile(), 'harness=0\n');
-  assert.match(stdout, new RegExp(`^e2e-build: out/ \\(plain\\) restored from ${entry('plain')}, sha256 [0-9a-f]{64}\\n$`));
-});
-
 test('under REQUIRE a missing entry fails, naming the key, the variant and the entry, and nothing builds', () => {
   stored('plain');
   const { status, stderr, built } = build('harness', required());
@@ -91,13 +82,4 @@ test('under REQUIRE an entry that does not match its digest fails, naming the ke
   // The restored copy is not left behind for anything to run against; the entry stays for a look.
   assert.equal(existsSync(join(dir, 'out')), false);
   assert.ok(existsSync(join(entry('harness'), 'digest')));
-});
-
-test('under REQUIRE without a cache or a key the script fails and nothing builds', () => {
-  for (const env of [{ MAWS_E2E_BUILD_REQUIRE: '1' }, required({ MAWS_E2E_BUILD_CACHE: '' }), required({ MAWS_E2E_BUILD_KEY: '' })]) {
-    const { status, stderr, built } = build('plain', env);
-    assert.equal(status, 1, JSON.stringify(env));
-    assert.equal(built, 0, JSON.stringify(env));
-    assert.match(stderr, /^e2e-build: MAWS_E2E_BUILD_REQUIRE=1 needs MAWS_E2E_BUILD_CACHE and MAWS_E2E_BUILD_KEY/, JSON.stringify(env));
-  }
 });

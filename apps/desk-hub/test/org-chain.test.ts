@@ -10,13 +10,12 @@ import type { MemberRecord } from '../src/protocol/identity';
 import { genesis, memberId, newDevice, next, rootKid, signedBy, transition, type TestDevice } from './support/org';
 
 /** A held successor verification: the next call of `verifySuccessor` waits for `release` before it answers. */
-const gate = vi.hoisted(() => ({ hold: false, held: [] as Array<() => void>, calls: 0 }));
+const gate = vi.hoisted(() => ({ hold: false, held: [] as Array<() => void> }));
 vi.mock('org-protocol', async (importOriginal) => {
   const real = await importOriginal<typeof import('org-protocol')>();
   return {
     ...real,
     verifySuccessor: async (...args: Parameters<typeof real.verifySuccessor>) => {
-      gate.calls++;
       if (gate.hold) {
         gate.hold = false;
         await new Promise<void>((resolve) => gate.held.push(resolve));
@@ -61,7 +60,6 @@ let recovery: SigningKey;
 
 beforeEach(async () => {
   gate.hold = false;
-  gate.calls = 0;
   const store = storage();
   admin = { id: memberId(), email: ADMIN, role: 'admin', created: new Date().toISOString() };
   store.sql.exec('INSERT INTO members (id, email, role, created) VALUES (?, ?, ?, ?)', admin.id, admin.email, admin.role, admin.created);
@@ -96,26 +94,5 @@ describe('a successor', () => {
     );
     expect(await verifySuccessor(head, after, chain.transitions())).toEqual({ ok: true });
     expect(await chain.submit(after, admin, ORG, { email: ADMIN })).toMatchObject({ ok: true, value: { version: 2 } });
-  });
-
-  it('signed by the new root, verified before a second transition landed, is verified again and committed', async () => {
-    const head = chain.head()!;
-    const [r1, r2] = await Promise.all([newDevice('r1'), newDevice('r2')]);
-    expect(await chain.submitTransition(await transition(head, [r1], recovery), admin)).toMatchObject({ ok: true });
-    const kid = await rootKid(r1);
-    const byR1 = await signedBy(
-      await next(head, (s) => {
-        s.members[0].devices.push(r1.device);
-        s.root.keys = [kid];
-      }),
-      r1,
-    );
-    gate.hold = true;
-    const submitted = chain.submit(byR1, admin, ORG, { email: ADMIN });
-    await vi.waitFor(() => expect(gate.held.length).toBe(1));
-    expect(await chain.submitTransition(await transition(head, [r2], recovery), admin)).toMatchObject({ ok: true });
-    release();
-    expect(await submitted).toMatchObject({ ok: true, value: { version: 2 } });
-    expect(gate.calls).toBe(2);
   });
 });

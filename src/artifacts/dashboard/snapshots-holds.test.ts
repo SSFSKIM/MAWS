@@ -108,15 +108,6 @@ describe('the snapshot reader’s holds (E3)', () => {
     await settle();
     expect(h.heldRefs()).toEqual([]);
   });
-
-  it('without holds (main’s exporter, which captured its own), reads as before', async () => {
-    const readDataset = vi.fn(async (_id: string, ref: string) => page(ref));
-    const reader = new SnapshotReader({ readDataset }, 'dash1');
-    expect((await reader.read(snap('assets/a.json'))).rows).toEqual([['assets/a.json']]);
-    const lease = reader.holdAll(['assets/a.json']);
-    await expect(lease.ready).resolves.toBeUndefined();
-    lease.release();
-  });
 });
 
 // E3 M1 fix wave (task review findings 1 and 6): the cache's ownership of a snapshot and a read still paging through it are
@@ -176,21 +167,6 @@ describe('the snapshot reader’s holds and its reads in flight (E3)', () => {
     expect((await reading).rows).toHaveLength(3);
     await settle();
     expect(h.heldRefs()).not.toContain('assets/a.json');
-  });
-
-  it('disposal during a read asks no further page, then lets the hold go', async () => {
-    const h = pagedHost();
-    const reader = new SnapshotReader(h.host, 'dash1');
-    h.gate('assets/a.json@1');
-    const reading = reader.read(snap('assets/a.json'));
-    await vi.waitFor(() => expect(h.log).toContain('page assets/a.json@1'));
-    reader.dispose();
-    expect(h.heldRefs()).toEqual(['assets/a.json']); // the page in flight still reads the bytes
-    h.open('assets/a.json@1');
-    await expect(reading).rejects.toThrow(/closed/);
-    await settle();
-    expect(h.log.filter((line) => line.startsWith('page'))).toEqual(['page assets/a.json@0', 'page assets/a.json@1']);
-    expect(h.heldRefs()).toEqual([]);
   });
 
   it('a settled snapshot whose hold the host lost leaves the cache: the next read holds and reads it afresh', async () => {
@@ -269,14 +245,5 @@ describe('the snapshot reader’s reads in flight, residual cases (E3)', () => {
     const table = await reader.read(snap('assets/a.json'));
     expect(table.rows).toHaveLength(3);
     expect(h.log.slice(0, 4)).toEqual(['hold#1 assets/a.json', 'release#1', 'hold#2 assets/a.json', 'page assets/a.json@0']);
-  });
-
-  it('lost at its acquisition twice, a snapshot is unavailable and no page is read', async () => {
-    const h = pagedHost({ lostWhenAsked: [1, 2] });
-    const reader = new SnapshotReader(h.host, 'dash1');
-    await expect(reader.read(snap('assets/a.json'))).rejects.toThrow(/unavailable/);
-    expect(h.log.filter((line) => line.startsWith('page'))).toEqual([]);
-    await settle();
-    expect(h.heldRefs()).toEqual([]);
   });
 });

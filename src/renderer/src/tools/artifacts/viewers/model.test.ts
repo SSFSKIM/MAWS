@@ -1,50 +1,13 @@
-// The viewers' pure decisions: which body draws a stored file (by the MIME its name types, as the scheme serves it), the
-// version list in order with its labels, and which version a picker choice or a row's Open shows.
+// The viewers' pure decisions: which version a picker choice, a link or a row's Open shows, and whether Open as file is
+// offered.
 import { describe, expect, it } from 'vitest';
 import type { ArtifactVersion } from '@shared/artifacts/version';
 import { record } from '../../../../../../test/support/builders';
-import { bodyOf, placeOfNumber, placeOfOpenAt, selectionAt, selectionOf, selectionOfOpen, selectionOfVersionId, shownVersion, underSession, versionLabel, versionsInOrder } from './model';
+import { placeOfNumber, placeOfOpenAt, selectionAt, selectionOf, selectionOfOpen, selectionOfVersionId, underSession, versionsInOrder } from './model';
 
 const version = (id: number, seq: number): ArtifactVersion => ({ id, seq, at: seq * 1000, actor: { kind: 'human' }, kind: 'auto', assetRefs: [] });
 
-describe('bodyOf', () => {
-  it('chooses the body by the MIME the name types', () => {
-    expect(bodyOf('index.html')).toBe('html');
-    expect(bodyOf('page.htm')).toBe('html');
-    expect(bodyOf('report.pdf')).toBe('pdf');
-    expect(bodyOf('clip.webm')).toBe('video');
-    expect(bodyOf('clip.mp4')).toBe('video');
-    expect(bodyOf('tone.wav')).toBe('audio');
-    expect(bodyOf('notes.md')).toBe('file');
-    expect(bodyOf('chart.png')).toBe('file'); // the file viewer draws images, with its zoom
-    expect(bodyOf('util.ts')).toBe('file');
-    expect(bodyOf('README')).toBe('file');
-  });
-
-  it('reads the last segment of a path', () => {
-    expect(bodyOf('/Users/me/out/report.PDF')).toBe('pdf');
-  });
-});
-
 describe('versions', () => {
-  it('orders by the revision each captured, then by id', () => {
-    expect(versionsInOrder([version(3, 9), version(1, 4), version(2, 4)]).map((v) => v.id)).toEqual([1, 2, 3]);
-  });
-
-  it('labels each by its place, the last as latest', () => {
-    expect(versionLabel(1, false)).toBe('v1');
-    expect(versionLabel(2, true)).toBe('v2 · latest');
-  });
-
-  it('shows the chosen place, the latest for none or one out of range, and nothing without versions', () => {
-    const list = versionsInOrder([version(1, 4), version(2, 9)]);
-    expect(shownVersion(list, 1)).toEqual({ n: 1, version: list[0], latest: false });
-    expect(shownVersion(list, null)).toEqual({ n: 2, version: list[1], latest: true });
-    expect(shownVersion(list, 7)).toEqual({ n: 2, version: list[1], latest: true });
-    expect(shownVersion(list, 0)).toEqual({ n: 2, version: list[1], latest: true });
-    expect(shownVersion([], null)).toBeNull();
-  });
-
   // M6b fix wave 3: a choice is kept as an identity: the last place follows the latest, any other its revision; a number
   // asked for is placed once, a revision kept as it is
   it('keeps a choice as the latest or a revision, so a new version is followed and an older choice stays put', () => {

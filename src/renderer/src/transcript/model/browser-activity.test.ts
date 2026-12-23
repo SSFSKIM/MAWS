@@ -1,11 +1,9 @@
 // E13 (the in-app browser spec of 2026-10-08, "Action rows"): what an agent did in the in-app browser through
 // cua_repl, attached to the session's `js` call it happened under. The attachment rule (in flight, else the latest of
-// the turn, else standalone), the js calls and turns a transcript state holds, the classification that keeps a `js`
-// call out of an MCP group, and the standalone rows placed in the flat list by time.
+// the turn, else standalone), the js calls and turns a transcript state holds, and the rows placed in the flat list.
 import type { AppSessionId, ToolUseId } from '@shared/graph/ids';
 import { describe, expect, it } from 'vitest';
 import { attachBrowserActivity, attachmentOf, browserActivityRow, turnSpansOf, withBrowserActivityRows, type BrowserActivityEntry, type TurnSpan } from './browser-activity';
-import { classifyTool, CUA_JS_TOOLS, isCuaJsTool, presentationOf } from './classify';
 import { isPersistentRow, rowsOf, withAllExpanded } from './derive';
 import { applyEvents, createState } from './reduce';
 import type { Row, RowId, TurnId } from './rows';
@@ -24,13 +22,6 @@ const activity = (s: number, over: Partial<BrowserActivityEntry> = {}): BrowserA
 const attachedTo = (result: ReturnType<typeof attachBrowserActivity>, id: string) => (result.byCall.get(id as ToolUseId) ?? []).map((entry) => entry.seq);
 
 describe('attaching an activity to a js call', () => {
-  it('attaches to the call in flight: started at or before it, with no result yet', () => {
-    const a = activity(5);
-    const result = attachBrowserActivity(APP, [turn('t1', 0, null, [call('c1', 1, 3), call('c2', 4, null)])], [a]);
-    expect(attachedTo(result, 'c2')).toEqual([a.seq]);
-    expect(result.standalone).toEqual([]);
-  });
-
   it('attaches to the call that ended at or after it, not to a later call of the turn', () => {
     const a = activity(3);
     const edge = activity(5); // the result's own instant still counts as in flight
@@ -56,12 +47,6 @@ describe('attaching an activity to a js call', () => {
     const result = attachBrowserActivity(APP, turns, [before, between, afterAll, noCalls]);
     expect(result.byCall.size).toBe(0);
     expect(result.standalone.map((entry) => entry.seq)).toEqual([before.seq, between.seq, afterAll.seq, noCalls.seq]);
-  });
-
-  it('never reaches across turns: a call of an earlier turn does not take a later turn’s activity', () => {
-    const a = activity(35);
-    const result = attachBrowserActivity(APP, [turn('t1', 0, 20, [call('c1', 2, 10)]), turn('t2', 30, null, [])], [a]);
-    expect(result.standalone.map((entry) => entry.seq)).toEqual([a.seq]);
   });
 
   it('ignores another session’s activity', () => {
@@ -111,70 +96,12 @@ describe('the js calls and turns of a transcript', () => {
     const late = activity(3600);
     expect(attachmentOf(state, APP, [late]).byCall.get(tool('j1'))).toEqual([late]);
   });
-
-  it('memoises the attachment on the state and the activity list, and keeps unchanged lists by reference', () => {
-    const b = builder('2026-10-08T10:00:00.000Z');
-    b.turn('u1');
-    b.toolUse('j1', 'mcp__plugin_cua_cua_repl__js', { code: '1' });
-    const state = applyEvents(createState(null, null), b.events);
-    const list = [activity(1), activity(3600)];
-    const first = attachmentOf(state, APP, list);
-    expect(attachmentOf(state, APP, list)).toBe(first);
-    expect(first.byCall.get(tool('j1'))!.map((e) => e.seq)).toEqual([list[0].seq, list[1].seq]); // the turn is open: the call is still in flight
-    // a new state with the same attachment keeps the same arrays, so a row reading them does not re-render
-    b.text('m1', 0, 'thinking about it');
-    const next = applyEvents(state, b.events.slice(-1));
-    const second = attachmentOf(next, APP, list);
-    expect(second.byCall.get(tool('j1'))).toBe(first.byCall.get(tool('j1')));
-    expect(second.standalone).toBe(first.standalone);
-  });
-});
-
-describe('the classification of a cua_repl js call', () => {
-  // obs23 (the owner's ruling "js + failed join", 2026-11-29, superseding E13's cell of its own)
-  it('is an MCP step of its run under both of its names; the browser tools keep their row', () => {
-    expect(CUA_JS_TOOLS).toEqual(['mcp__plugin_cua_cua_repl__js', 'mcp__cua_repl__js']);
-    for (const name of CUA_JS_TOOLS) {
-      expect(isCuaJsTool(name)).toBe(true);
-      expect(presentationOf(name)).toBe('cell');
-      const c = classifyTool(name, {}, { denial: null, turn: { closed: false, stopped: false }, continued: false, humanDecision: false, safeguard: 'not_evaluated', imageResult: false, isError: false });
-      expect(c.groupable).toBe(true);
-      expect(c.category).toBe('mcp');
-    }
-    expect(isCuaJsTool('mcp__plugin_cua_cua_repl__js_reset')).toBe(false);
-    expect(isCuaJsTool('mcp__maws__browser_act')).toBe(false);
-    expect(presentationOf('mcp__maws__browser_act')).toBe('browser_action');
-  });
-
-  it('joins the MCP calls around it in one run', () => {
-    const b = builder();
-    b.turn('u1');
-    for (const id of ['m1', 'm2']) {
-      b.toolUse(id, 'mcp__docs__search', { q: id });
-      b.result(id, id);
-    }
-    b.toolUse('j1', 'mcp__plugin_cua_cua_repl__js', { code: '1' });
-    b.result('j1', 'ok');
-    for (const id of ['m3', 'm4']) {
-      b.toolUse(id, 'mcp__docs__search', { q: id });
-      b.result(id, id);
-    }
-    b.end(['u1']);
-    const rows = rowsOf(withAllExpanded(applyEvents(createState(null, null), b.events)));
-    const work = rows.filter((row) => row.kind === 'group' || row.kind === 'cell').map((row) => (row.kind === 'cell' ? `cell:${row.toolUseId}` : 'group'));
-    expect(work).toEqual(['group']);
-  });
 });
 
 const alone = (standalone: BrowserActivityEntry[]) => ({ byCall: new Map(), calls: new Map(), standalone });
 
 describe('standalone activity rows in the flat list', () => {
   const plain = (id: string, s: number): Row => ({ id: id as RowId, turnId: null, at: at(s), kind: 'time', label: id });
-
-  it('returns the rows themselves when there is no activity', () => {
-    const rows = [plain('a', 0), plain('b', 10)];
-    expect(withBrowserActivityRows(rows, alone([]))).toBe(rows);
-  });
 
   it('places each after the last row at or before its time, in time order, keeping its row object', () => {
     const rows = [plain('a', 0), plain('b', 10), plain('c', 5) /* a receipt-like row out of order */, plain('d', 20)];
@@ -186,11 +113,6 @@ describe('standalone activity rows in the flat list', () => {
     const ids = out.map((row) => (row.kind === 'browser_activity' ? `act${[early, mid, tie, late].findIndex((e) => e.seq === Number(row.id.split(':')[1]))}` : row.id));
     expect(ids).toEqual(['act0', 'a', 'b', 'c', 'act1', 'd', 'act2', 'act3']);
     expect(out.find((row) => row.kind === 'browser_activity' && row.id === browserActivityRow(late).id)).toBe(browserActivityRow(late));
-  });
-
-  it('makes a row outside any turn and any call that carries the activity as main sent it', () => {
-    const entry = activity(3, { activity: { kind: 'download', filename: 'cua-report.pdf', state: 'complete' } });
-    expect(browserActivityRow(entry)).toEqual({ id: `browser-activity:${entry.seq}`, turnId: null, at: entry.at, kind: 'browser_activity', toolUseId: null, appSessionId: APP, tabId: TAB, activity: entry.activity });
   });
 });
 

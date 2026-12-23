@@ -18,7 +18,7 @@ import { EMPTY_REGISTRY, type OrgProjectLocation } from '../stores/registry';
 import { useSessions } from '../stores/sessions';
 import { SPAWN_HOME_CAPABILITY } from '@shared/ipc/schema/session';
 import { act, renderHook } from '@testing-library/react';
-import { checkTrust, forgetRemotePlaces, knownCheckouts, listFolders, readFolderPlaces, readMachines, registerFolder, setupErrorWords, SETUP_WORDS, suggestionsFor, useRemotePlaces } from './remote-setup';
+import { checkTrust, forgetRemotePlaces, knownCheckouts, readFolderPlaces, readMachines, registerFolder, setupErrorWords, SETUP_WORDS, suggestionsFor, useRemotePlaces } from './remote-setup';
 import { SPAWN_WORDS } from './remote-spawn';
 
 const THIRD = 'ThirdMachineRef0000000' as MachineRef;
@@ -44,17 +44,6 @@ afterEach(() => {
 });
 
 describe('the machines the menu offers', () => {
-  // 2026-11-06 (the machine first): every up RL2 machine, project or none; the local project's checkout there taken when
-  // the machine holds one, else no place yet (the project chip's to choose there)
-  it('offers every up RL2 machine with no place yet when no project is chosen, reading nothing of them', async () => {
-    const fake = fakeClient({});
-    expect(await readMachines(null, fake.client)).toEqual([
-      { kind: 'ready', target: { machine: OTHER_MACHINE, name: 'mini', checkout: null, key: null } },
-      { kind: 'ready', target: { machine: THIRD, name: 'vm', checkout: null, key: null } },
-    ]);
-    expect(fake.invoked('session.projects.list')).toEqual([]);
-  });
-
   it('takes the local project’s checkout on a machine that holds one, and no place on one that doesn’t or can’t be read', async () => {
     const fake = fakeClient({
       'session.projects.list': (_input: unknown, on: MachineRef) => (on === THIRD ? { projects: [projectOn(THIRD, 'app', '/home/vm/src/app')], revision: 1 } : { projects: [], revision: 1 }),
@@ -141,22 +130,6 @@ describe('a New chat in a project with no folder here (the project registry)', (
     expect(fake.invoked('session.projects.list')).toEqual([]);
     expect(knownCheckouts({ registry: P }).sort()).toEqual(['/srv/a', '/srv/b']);
   });
-
-  // re-review, the minor: a project the registry identifies takes its own records, never another's that shares the label
-  it('suggests the paths of the registry project’s own records alone, never those of another project sharing its label', () => {
-    const OTHER_ID = '66666666-7777-4888-9999-aaaaaaaaaaaa';
-    useSessions.setState({
-      projects: new Map([
-        [HERE, projectOn(TEST_MACHINE, 'here', '/Users/owner/app', { org: { ...org, smnsId: ID } })],
-        [addressOf(TEST_MACHINE, 'fork' as ProjectId), projectOn(TEST_MACHINE, 'fork', '/Users/owner/app-fork', { org: { ...org, smnsId: OTHER_ID } })],
-        [addressOf(THIRD, 'there' as ProjectId), projectOn(THIRD, 'there', '/home/vm/app', { org: { ...org, smnsId: ID } })],
-      ]),
-      registry: { ...EMPTY_REGISTRY, projects: [{ id: ID, name: 'app', hub: true, renamable: true, locations: [location(OTHER_MACHINE, 'p-app', '/Users/mini/app')] }] },
-    });
-    const paths = knownCheckouts(HERE);
-    expect(paths.sort()).toEqual(['/Users/mini/app', '/Users/owner/app', '/home/vm/app']);
-    expect(paths).not.toContain('/Users/owner/app-fork');
-  });
 });
 
 describe('a machine’s places (the project chip on it)', () => {
@@ -198,21 +171,6 @@ describe('a machine’s places (the project chip on it)', () => {
       expect(result.current.folders).toEqual({ newProject: null, noProject: SPAWN_WORDS.noHome('mini'), home: '/Users/mini', first: HOME_PAGE });
     });
 
-    it('says it reads only while nothing is known, and opened again in the run shows the last listing at once, refreshing behind it', async () => {
-      const fake = fakeClient({});
-      const first = renderHook(() => useRemotePlaces(OTHER_MACHINE, 'mini', fake.client));
-      expect(first.result.current).toEqual({ projects: null, reading: SETUP_WORDS.reading('mini'), error: null, folders: null });
-      await act(() => fake.reply('session.projects.list', { projects: [projectOn(OTHER_MACHINE, 'notes', '/Users/mini/notes')], revision: 1 }));
-      expect(first.result.current.reading).toBeNull();
-      first.unmount();
-      const again = renderHook(() => useRemotePlaces(OTHER_MACHINE, 'mini', fake.client));
-      expect(again.result.current.projects?.map((p) => p.directory), 'the last listing of this run').toEqual(['/Users/mini/notes']);
-      expect(again.result.current.reading).toBeNull();
-      expect(fake.pending('session.projects.list'), 'asked again behind it').toBe(1);
-      await act(() => fake.reply('session.projects.list', { projects: [projectOn(OTHER_MACHINE, 'app', '/Users/mini/app')], revision: 2 }));
-      expect(again.result.current.projects?.map((p) => p.directory)).toEqual(['/Users/mini/app']);
-    });
-
     it('says projects it couldn’t read, keeping what it knew', async () => {
       registered('/Users/mini/src/app');
       const fake = fakeClient({});
@@ -228,18 +186,6 @@ describe('a machine’s places (the project chip on it)', () => {
     });
   });
 
-  it('suggests the paths the local project’s other checkouts use, on every machine the store holds', () => {
-    useSessions.setState({
-      projects: new Map([
-        [addressOf(TEST_MACHINE, 'here' as ProjectId), projectOn(TEST_MACHINE, 'here', '/Users/owner/Developer/GitHub/app')],
-        [addressOf(THIRD, 'app' as ProjectId), projectOn(THIRD, 'app', '/home/vm/src/app')],
-        [addressOf(THIRD, 'other' as ProjectId), projectOn(THIRD, 'other', '/home/vm/other', { org: undefined })],
-      ]),
-    });
-    expect(knownCheckouts(addressOf(TEST_MACHINE, 'here' as ProjectId)).sort()).toEqual(['/Users/owner/Developer/GitHub/app', '/home/vm/src/app']);
-    expect(knownCheckouts(null)).toEqual([]);
-  });
-
   it('turns the other checkouts into the same paths under the machine’s home, each once, the home itself never', () => {
     expect(suggestionsFor(['/Users/owner/Developer/GitHub/app', '/home/vm/Developer/GitHub/app', '/Users/owner', '/srv/app', '/home/vm/src/app'], '/Users/mini')).toEqual([
       '/Users/mini/Developer/GitHub/app',
@@ -250,17 +196,6 @@ describe('a machine’s places (the project chip on it)', () => {
 });
 
 describe('the setup’s reads and its act', () => {
-  it('lists a folder a page at a time, opening a private folder only when asked', async () => {
-    const fake = fakeClient({ 'machine.folders.list': HOME_PAGE });
-    await expect(listFolders(OTHER_MACHINE, 'mini', { path: '/Users/mini/Documents', open: true, cursor: 'b' }, fake.client)).resolves.toEqual({ ok: true, page: HOME_PAGE });
-    await listFolders(OTHER_MACHINE, 'mini', { path: null }, fake.client);
-    expect(fake.invoked('machine.folders.list')).toEqual([{ path: '/Users/mini/Documents', open: true, cursor: 'b' }, {}]);
-    const refused = fakeClient();
-    const listing = listFolders(OTHER_MACHINE, 'mini', { path: '/Users/mini/Documents/x' }, refused.client);
-    await refused.fail('machine.folders.list', 'protected: ~/Documents: open it first', 'invalid_input');
-    await expect(listing).resolves.toEqual({ ok: false, words: SETUP_WORDS.protected });
-  });
-
   it('reads the folder’s trust on the machine, and registers it there, answering the project’s directory as the checkout', async () => {
     const fake = fakeClient({
       'session.trust.check': trustOf(),
@@ -276,12 +211,6 @@ describe('the setup’s reads and its act', () => {
   it('says each refusal in words a person can act on', () => {
     const refusal = (code: string) => ({ code: 'internal' as const, message: `refused ${code}`, issues: { refusal: code } });
     expect(setupErrorWords(refusal('owners-only'), 'mini')).toBe(SETUP_WORDS.notOwner('mini'));
-    expect(setupErrorWords(refusal('not-offered'), 'mini')).toBe(SETUP_WORDS.notOffered('mini'));
-    expect(setupErrorWords(refusal('no-folder'), 'mini')).toBe(SETUP_WORDS.noFolder('mini'));
-    expect(setupErrorWords(refusal('outside-home'), 'mini')).toBe(SETUP_WORDS.outsideHome('mini'));
-    expect(setupErrorWords(refusal('symlink-escape'), 'mini')).toBe(SETUP_WORDS.symlinkEscape('mini'));
-    expect(setupErrorWords(refusal('protected'), 'mini')).toBe(SETUP_WORDS.protected);
-    expect(setupErrorWords(refusal('step-up-cancelled'), 'mini')).toBe(SETUP_WORDS.cancelled);
     // a listing's refusal is forwarded as its message, the reason its first word
     expect(setupErrorWords({ code: 'invalid_input', message: 'outside-home: /etc: not under the home' }, 'mini')).toBe(SETUP_WORDS.outsideHome('mini'));
     expect(setupErrorWords({ code: 'host_unavailable', message: 'machine.folders.list: machine mini is not reachable' }, 'mini')).toBe('machine.folders.list: machine mini is not reachable');

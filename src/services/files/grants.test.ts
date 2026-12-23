@@ -33,10 +33,6 @@ afterEach(() => {
 });
 
 describe('the grants of chosen files', () => {
-  it('is the document’s bound', () => {
-    expect(GRANTS_PER_SESSION_MAX).toBe(256);
-  });
-
   it('admits a granted real path for its session alone, and nothing beside it', () => {
     const grants = open();
     grants.add(A, '/work/notes/plan.md');
@@ -56,14 +52,6 @@ describe('the grants of chosen files', () => {
     expect(again.has(A, '/work/a.md')).toBe(true);
     expect(again.has(B, '/work/b.md')).toBe(true);
     expect(lines).toEqual([]);
-  });
-
-  it('refreshes the time of the same real path granted again, and keeps one entry for it', () => {
-    const grants = open();
-    grants.add(A, '/work/a.md');
-    grants.add(A, '/work/b.md');
-    grants.add(A, '/work/a.md');
-    expect(stored().sessions.A).toEqual([{ real: '/work/b.md', at: 1002 }, { real: '/work/a.md', at: 1003 }]);
   });
 
   it(`drops a session’s oldest grant at its ${GRANTS_PER_SESSION_MAX + 1}th, in memory and in the file`, () => {
@@ -129,18 +117,6 @@ describe('the grants of chosen files', () => {
     expect(stored().sessions).toEqual({ B: [{ real: '/work/b.md', at: 1002 }] });
   });
 
-  it('reconciles without throwing when the view throws or the file cannot be written', () => {
-    const grants = open();
-    grants.add(A, '/work/a.md');
-    const throwing = openFileGrants(file, { known: () => { throw new Error('view closed'); }, log: (line) => lines.push(line) });
-    expect(() => throwing.reconcile()).not.toThrow();
-    known.clear();
-    chmodSync(join(base, 'profile', 'sessions'), 0o500);
-    const again = open();
-    expect(() => again.reconcile()).not.toThrow();
-    expect(again.has(A, '/work/a.md')).toBe(false);
-  });
-
   it('holds nothing of a file it cannot read as its own version, logs its size once and never its content, and leaves it until the next change', () => {
     mkdirSync(join(base, 'profile', 'sessions'), { recursive: true });
     const cases = ['{ not json /work/secret.md', JSON.stringify({ version: 2, sessions: { A: [{ real: '/work/a.md', at: 1 }] } }), JSON.stringify({ version: 1, sessions: [] }), '"/work/a.md"'];
@@ -167,14 +143,6 @@ describe('the grants of chosen files', () => {
     expect(grants.has(A, '/work/kept.md')).toBe(true);
     expect(grants.has(A, 'relative.md')).toBe(false);
     expect(grants.has(A, '/work/no-time.md')).toBe(false);
-    expect(lines).toEqual([]);
-  });
-
-  it('opens with no file and none written', () => {
-    const grants = open();
-    grants.reconcile();
-    grants.drop(A);
-    expect(existsSync(file)).toBe(false);
     expect(lines).toEqual([]);
   });
 

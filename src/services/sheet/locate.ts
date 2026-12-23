@@ -111,9 +111,10 @@ async function probe(cli: SminosCli, timeoutMs: number): Promise<Located> {
   if (!run.started) return { ok: false, reason: 'not-runnable', detail: DETAIL.notStarted };
   if (run.timedOut) return { ok: false, reason: 'not-runnable', detail: DETAIL.timedOut };
   if (run.code === 3) return { ok: true, cli };
-  // The launcher's own `exec python3` failing (126, 127), and sminos's complaint about its Python, are a command that
+  // The launcher's own `exec python3` failing (126, 127), a command ended by a signal, which has no exit code (an
+  // interpreter the system will not start is killed so), and sminos's complaint about its Python, are a command that
   // cannot run here; any other exit is a sminos that runs and does not know the sheet's verbs.
-  if (run.code === 126 || run.code === 127 || (run.code === 1 && run.stderr.includes(PYTHON_COMPLAINT))) return { ok: false, reason: 'not-runnable', detail: run.code === 1 ? DETAIL.python : DETAIL.notStarted };
+  if (run.code === null || run.code === 126 || run.code === 127 || (run.code === 1 && run.stderr.includes(PYTHON_COMPLAINT))) return { ok: false, reason: 'not-runnable', detail: run.code === 1 ? DETAIL.python : DETAIL.notStarted };
   return { ok: false, reason: 'no-sheet-verbs', detail: DETAIL.noSheetVerbs };
 }
 

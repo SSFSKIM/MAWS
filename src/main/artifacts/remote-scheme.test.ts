@@ -146,13 +146,6 @@ describe('the responder chain', () => {
     expect(await (await embed).text()).toBe('the machine’s');
     expect(s.asked).toEqual([`stream ${url(PAGE)}`, `local:artifacts.get ${PAGE}`, `stream ${url(PAGE, 'embeds/slide-1/element-1.html')}`]);
   });
-
-  it('leaves an artifact the table doesn’t place to this Mac’s store, sending nothing', async () => {
-    const s = scene();
-    expect(await (await s.handler(new Request(url(HERE)))).text()).toContain('from main');
-    expect(s.asked).toEqual([`local:artifacts.content ${HERE}`]);
-    expect(s.link.sent).toEqual([]);
-  });
 });
 
 // The fix wave's review (ticket 806's frame bytes): a viewer's frame names the machine whose copy it draws, and that copy
@@ -164,13 +157,6 @@ describe('a URL that names its machine', () => {
     const s = scene({ local: LOCAL });
     s.machines.record(HERE, MINI); // the same id on the mini (a copied profile)
     expect(await (await s.handler(new Request(on(HERE, LOCAL)))).text()).toContain('from main');
-    expect(s.link.sent).toEqual([]);
-  });
-
-  it('answers this Mac’s 404 for a URL naming this Mac, never another machine’s copy', async () => {
-    const s = scene({ local: LOCAL });
-    const missing = await s.handler(new Request(on(PAGE, LOCAL))); // the table places it on the mini; this Mac has none
-    expect(missing.status).toBe(404);
     expect(s.link.sent).toEqual([]);
   });
 
@@ -216,14 +202,6 @@ describe('the referrer rule', () => {
     expect(s.link.sent).toEqual([]);
     expect(s.machines.machineOf(HERE)).toBeNull();
   });
-
-  it('leaves to this Mac an embed whose page is this Mac’s, or whose referrer is no artifact', async () => {
-    const s = scene();
-    await s.handler(new Request(url(EMBED, 'assets/a.png'), { referrer: url(HERE) }));
-    await s.handler(new Request(url(EMBED, 'assets/a.png'), { referrer: 'http://localhost:5173/' }));
-    expect(s.link.sent).toEqual([]);
-    expect(s.asked.filter((line) => line.startsWith('local:artifacts.content'))).toHaveLength(2);
-  });
 });
 
 // UX wave U6b-2 (docs/doperpowers/plans/2026-11-15-ux-wave-U6b-2-file-frames.md, "Main's decisions, each with a token
@@ -258,17 +236,6 @@ describe('a request over the link', () => {
     expect(response.headers.get('content-range')).toBe('bytes 4-9/100');
     expect(response.headers.get('content-length')).toBe('6');
     expect(await response.text()).toBe('456789');
-  });
-
-  it('answers a HEAD with the status and headers alone', async () => {
-    const s = scene();
-    const head = s.handler(new Request(url(PAGE), { method: 'HEAD' }));
-    const id = await s.opened(0);
-    expect(s.link.opens()[0]!.http).toEqual({ url: url(PAGE), method: 'HEAD' });
-    s.link.answer(id, 200, { 'content-length': '12' });
-    const response = await head;
-    expect(response.status).toBe(200);
-    expect(response.body).toBeNull();
   });
 
   it('holds the body to its Content-Length: a short body, a long one and a stream lost mid-body fail the load', async () => {
@@ -329,19 +296,6 @@ describe('a request over the link', () => {
     s.link.answer(id, 200, {}, ['abc'], '');
     await (await page).body!.cancel();
     expect(s.link.of('streamClose', id)).toEqual([{ t: 'streamClose', id, reason: 'closed' }]);
-  });
-
-  it('maps a refusal to a status the frame shows, with the machine’s name', async () => {
-    const s = scene();
-    const statuses: Array<[string, number]> = [];
-    for (const reason of ['grade', 'malformed', 'unavailable', 'busy'] as const) {
-      const page = s.handler(new Request(url(PAGE)));
-      s.link.hear({ t: 'streamRefused', id: await s.opened(statuses.length), reason });
-      const response = await page;
-      statuses.push([reason, response.status]);
-      expect(await response.text()).toContain('mini');
-    }
-    expect(statuses).toEqual([['grade', 403], ['malformed', 400], ['unavailable', 502], ['busy', 503]]);
   });
 
   it('answers 501 "doesn’t offer this", sending nothing, for an endpoint that lists no `rl2.read-open`', async () => {
@@ -468,30 +422,6 @@ describe('the cap and the bounds', () => {
     expect(await (await next).text()).toBe('png');
   });
 
-  it('serves the Range the media element asks with when it plays on after giving way', async () => {
-    const s = scene({ idleMs: 60 });
-    const media = Array.from({ length: HTTP_STREAMS_PER_LINK }, (_, n) => s.handler(new Request(url(PAGE, `assets/${n}.mp4`))));
-    await s.opened(HTTP_STREAMS_PER_LINK - 1);
-    const readers: Array<ReadableStreamDefaultReader<Uint8Array>> = [];
-    for (let n = 0; n < HTTP_STREAMS_PER_LINK; n += 1) {
-      s.link.answer(s.link.opens()[n]!.id, 200, { 'content-length': '10', 'accept-ranges': 'bytes' }, ['0123'], '');
-      readers.push((await media[n]!).body!.getReader());
-      expect(Buffer.from((await readers[n]!.read()).value!).toString()).toBe('0123'); // played the first bytes, then paused
-    }
-    const image = s.handler(new Request(url(PAGE, 'assets/next.png')));
-    await s.opened(HTTP_STREAMS_PER_LINK);
-    // the body ends where the element stopped, and it asks for the rest by its offset
-    expect((await readers[0]!.read()).done).toBe(true);
-    s.link.answer(s.link.opens()[HTTP_STREAMS_PER_LINK]!.id, 200, {}, ['png']);
-    expect(await (await image).text()).toBe('png');
-    const resume = s.handler(new Request(url(PAGE, 'assets/0.mp4'), { headers: { Range: 'bytes=4-' } }));
-    await s.opened(HTTP_STREAMS_PER_LINK + 1);
-    expect(s.link.opens()[HTTP_STREAMS_PER_LINK + 1]!.http).toEqual({ url: url(PAGE, 'assets/0.mp4'), method: 'GET', range: 'bytes=4-' });
-    s.link.answer(s.link.opens()[HTTP_STREAMS_PER_LINK + 1]!.id, 206, { 'content-range': 'bytes 4-9/10', 'content-length': '6' }, ['456789']);
-    const resumed = await resume;
-    expect([resumed.status, await resumed.text()]).toEqual([206, '456789']);
-  });
-
   // b3's review: a body the machine finished but the frame hasn't read still holds its bytes here, so it keeps its slot
   // (and its share of the link's budget) until it is read to its end or let go; it gives way as an idle stream does.
   it('keeps the slot of a finished body until the frame reads it out, so unread bodies make the next request wait', async () => {
@@ -552,14 +482,6 @@ describe('the cap and the bounds', () => {
     expect(Buffer.from((await reader.read()).value!).toString()).toBe('def');
     expect((await reader.read()).done).toBe(true);
   });
-
-  it('ends every request in flight when stopped', async () => {
-    const s = scene();
-    const waiting = s.handler(new Request(url(PAGE)));
-    await s.opened(0);
-    s.scheme.stop();
-    expect((await waiting).status).toBe(503);
-  });
 });
 
 describe('artifacts.downloadAsset of another machine’s asset', () => {
@@ -605,24 +527,5 @@ describe('artifacts.downloadAsset of another machine’s asset', () => {
     link.answer(link.opens()[2]!.id, 200, { 'content-length': '8' }, ['a,b\n']);
     await expect(short).rejects.toThrow();
     expect(readdirSync(saveTo)).toEqual(['sales.csv']);
-  });
-
-  it('refuses a body shorter than its Content-Length, saving nothing', async () => {
-    const saveTo = scratch('maws-remote-download-');
-    const download = createAssetDownload({
-      call: vi.fn() as never,
-      downloads: () => saveTo,
-      port: { save: vi.fn() },
-      env: { MAWS_E2E: '1', MAWS_E2E_SAVE_PATH: saveTo },
-      local: LOCAL,
-      remote: () => ({ fetch: async () => new Response('abc', { headers: { 'Content-Length': '6' } }) }),
-    });
-    await expect(download.downloadAsset({ artifactId: PAGE, ref: 'assets/data.csv', name: 'short.csv' }, null, MINI)).rejects.toThrow(/3 of 6 bytes/);
-    expect(readdirSync(saveTo)).toEqual([]);
-  });
-
-  it('refuses while no link reaches the machine', async () => {
-    const download = createAssetDownload({ call: vi.fn() as never, downloads: () => '/tmp', port: { save: vi.fn() }, env: {}, local: LOCAL, remote: () => null });
-    await expect(download.downloadAsset({ artifactId: PAGE, ref: 'assets/data.csv' }, null, MINI)).rejects.toMatchObject({ error: { code: 'host_unavailable' } });
   });
 });

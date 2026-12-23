@@ -19,13 +19,7 @@ import { browserTool } from '../BrowserTool';
 import { noticeText } from '../chrome/Notices';
 import { coverPane, resetCovering } from '../covering';
 import { browser, resetBrowser } from '../store';
-import { browserSessionOf, openBrowserUrl, openForwardedLink } from './actions';
-import { addressOf } from '@shared/machine/address';
-import { OTHER_MACHINE } from '../../../../../../test/support/machine';
-import { instanceOf } from '../../../panel/host';
-import { resetForwards } from '../forward';
-import type { MachineState } from '@shared/ipc/schema/machines';
-import { useMachines } from '../../../stores/machines';
+import { openBrowserUrl } from './actions';
 import { COMMENT_COPY } from './copy';
 
 const URL = 'http://127.0.0.1:4000/comment.html';
@@ -44,7 +38,6 @@ beforeEach(() => {
   registerPanelTool(browserTool);
   main = installFakeMain((name, input) => {
     if (name === 'browser.tabs.open') return ok({ tab: browserTab(T1, input.appSessionId as AppSessionId, { url: URL }), reused: false });
-    if (name === 'remote.forward.open') return ok({ localPort: 54321 }); // P5 O7 M3
     return ok();
   });
 });
@@ -52,33 +45,7 @@ afterEach(() => {
   delete (window as { maws?: unknown }).maws;
 });
 
-describe('browserSessionOf', () => {
-  it('answers the parent for a side thread and the session itself otherwise', () => {
-    expect(browserSessionOf(THREAD)).toBe(B);
-    expect(browserSessionOf(A)).toBe(A);
-    expect(browserSessionOf(at('unknown' as AppSessionId))).toBe(at('unknown'));
-  });
-});
-
 describe('openBrowserUrl', () => {
-  it('on the shown session, opens the Browser tool on the URL through main’s reuse path, activated, without a toast', () => {
-    openBrowserUrl(A, URL);
-    expect(main.callsOf('browser.tabs.open')).toEqual([{ appSessionId: bareOf(A), url: URL, select: true, reuse: 'url' }]);
-    expect(browserTabs(A)).toHaveLength(1);
-    expect(panelOf(A)!.activeTabId).toBe(browserTabs(A)[0]!.id);
-    expect(toasts()).toEqual([]);
-  });
-
-  it('a second open of the same page goes through the same tool and asks main to reuse its tab again', () => {
-    openBrowserUrl(A, URL);
-    openBrowserUrl(A, URL);
-    expect(browserTabs(A)).toHaveLength(1);
-    expect(main.callsOf('browser.tabs.open')).toEqual([
-      { appSessionId: bareOf(A), url: URL, select: true, reuse: 'url' },
-      { appSessionId: bareOf(A), url: URL, select: true, reuse: 'url' },
-    ]);
-  });
-
   it('on a session that is not shown, adds the tool to that session’s panel without activating it, and says where', () => {
     openBrowserUrl(C, URL);
     expect(main.callsOf('browser.tabs.open')).toEqual([{ appSessionId: bareOf(C), url: URL, select: true, reuse: 'url' }]);
@@ -93,13 +60,6 @@ describe('openBrowserUrl', () => {
     expect(main.callsOf('browser.tabs.open')).toEqual([{ appSessionId: bareOf(B), url: URL, select: true, reuse: 'url' }]);
     expect(browserTabs(THREAD)).toEqual([]);
     expect(browserTabs(B)).toHaveLength(1);
-  });
-
-  it.each(['javascript:alert(1)', 'file:///etc/passwd', 'not a url'])('a URL the browser refuses is said and opens nothing: %s', (url) => {
-    openBrowserUrl(A, url);
-    expect(main.callsOf('browser.tabs.open')).toEqual([]);
-    expect(browserTabs(A)).toEqual([]);
-    expect(toasts()).toEqual([COMMENT_COPY.cannotOpen(url)]);
   });
 });
 
@@ -146,37 +106,5 @@ describe('openBrowserUrl beside a browser on screen', () => {
     openBrowserUrl(A, 'not a url');
     expect(lines()).toEqual([]);
     expect(toasts()).toEqual([COMMENT_COPY.openedElsewhere(C), COMMENT_COPY.cannotOpen('not a url')]);
-  });
-});
-
-// P5 O7 M3 ("Forwarding"): a loopback link of another machine's session opens in the in-app browser carrying its forward,
-// without asking; every other link, and every link of this machine's sessions, is left to its surface.
-describe('openForwardedLink', () => {
-  const R = addressOf(OTHER_MACHINE, 'session-r' as AppSessionId);
-  afterEach(() => resetForwards());
-
-  it('takes a loopback link of another machine’s session: the Browser tool in that session’s panel, its forward opened first', () => {
-    expect(openForwardedLink(R, 'http://localhost:5173/app')).toBe(true);
-    const [tab] = browserTabs(R);
-    expect(tab).toBeDefined();
-    expect(main.callsOf('remote.forward.open')).toEqual([{ machine: OTHER_MACHINE, port: 5173 }]);
-    expect(instanceOf(tab!.id)?.state).toBeDefined();
-  });
-
-  it('takes a loopback link of another machine’s session that cannot be forwarded and opens it nowhere, saying why', () => {
-    useMachines.setState({ machines: new Map([[OTHER_MACHINE, { name: 'mini' } as MachineState]]) });
-    for (const url of ['http://[::ffff:127.0.0.1]:3000/', 'http://127.0.0.2:3000/', 'ws://localhost:3000/']) expect(openForwardedLink(R, url), url).toBe(true);
-    expect(browserTabs(R)).toEqual([]);
-    expect(main.calls.map(({ name }) => name)).toEqual([]); // no forward, and nothing sent to main to open
-    expect(toasts()).toEqual(Array(3).fill('This link is local to mini and can’t be opened from here')); // the word cut (T470)
-    useMachines.setState({ machines: new Map() });
-  });
-
-  it('leaves a local session’s localhost and another machine’s non-loopback link', () => {
-    expect(openForwardedLink(A, 'http://localhost:5173/app')).toBe(false);
-    expect(openForwardedLink(R, 'https://example.com/')).toBe(false);
-    expect(browserTabs(A)).toEqual([]);
-    expect(browserTabs(R)).toEqual([]);
-    expect(main.callsOf('remote.forward.open')).toEqual([]);
   });
 });

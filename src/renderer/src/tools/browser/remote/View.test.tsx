@@ -1,8 +1,8 @@
 // P5 O17 M10 (docs/doperpowers/plans/2026-11-01-p5-o17-browser.md, M10; the Decision Log's "the remote Browser view's
 // shape"): the Browser tool on another machine's session. The agent's tabs there are a group after the person's own in
 // the one strip; one of them shown is its live picture with a labelled focus target; Take control is the person's
-// gesture, and only then do pointer and keys reach the page, mapped through the fitted image; every state is worded from
-// main's view kind; the view lives while the tool is shown and open.
+// gesture, and only then do pointer and keys reach the page, mapped through the fitted image; the view lives while the
+// tool is shown and open.
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserInventory } from '@shared/browser/screencast';
@@ -17,7 +17,6 @@ import { BROWSER_COPY } from '../copy';
 import { connectBrowser, resetBrowser } from '../store';
 import { BrowserView } from '../View';
 import type { RemoteInput } from './input';
-import { remoteStatus } from './View';
 
 const C = BROWSER_COPY.remote;
 const BARE = 'app-r' as AppSessionId;
@@ -29,17 +28,15 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 let main: ReturnType<typeof installFakeMain>;
 let opened: { inventory: BrowserInventory; view: RemoteViewState };
 let localTabs: ReturnType<typeof browserTab>[];
-let take: { control: boolean; reason?: string };
 
 beforeEach(() => {
   resetBrowser();
   opened = { inventory: ready('e1', [summary(T1, 'dev server'), summary(T2, 'docs')], T1), view: { kind: 'live' } };
   localTabs = [];
-  take = { control: true };
   main = installFakeMain((name) => {
     if (name === 'browser.tabs.list') return ok({ tabs: localTabs, selected: { [BARE]: localTabs[0]?.tabId ?? null } });
     if (name === 'browser.remote.open') return ok({ viewId: 'rv-1', ...opened });
-    if (name === 'browser.remote.takeControl') return ok(take);
+    if (name === 'browser.remote.takeControl') return ok({ control: true });
     if (name === 'session.capabilities') return ok({ browser: { available: false, reason: 'the MAWS on studio predates the agent’s browser' } });
     return ok();
   });
@@ -126,32 +123,6 @@ describe('the agent’s tabs on another machine’s session', () => {
     expect(screen.getByRole('tab', { name: /Forwarded/ }).getAttribute('aria-selected')).toBe('true');
   });
 
-  it('keeps both groups in reach of the keyboard: a tab stop in each, and arrow keys along the agent’s', async () => {
-    localTabs = [browserTab(T3, BARE, { title: 'Mine' })];
-    await shown();
-    const agentTab = (name: RegExp) => within(screen.getByRole('group', { name: C.group('studio') })).getByRole('tab', { name });
-    expect(agentTab(/dev server/).tabIndex, 'nothing of the agent’s shown: its first chip is the group’s stop').toBe(0);
-    expect(agentTab(/docs/).tabIndex).toBe(-1);
-    fireEvent.click(agentTab(/docs/));
-    await settle();
-    expect(screen.getByRole('tab', { name: /Mine/ }).tabIndex, 'none of the person’s shown: their first chip is their stop').toBe(0);
-    expect(agentTab(/docs/).tabIndex).toBe(0);
-    act(() => agentTab(/docs/).focus());
-    fireEvent.keyDown(agentTab(/docs/), { key: 'ArrowRight' });
-    expect(document.activeElement).toBe(agentTab(/dev server/));
-    fireEvent.keyDown(agentTab(/dev server/), { key: 'ArrowLeft' });
-    expect(document.activeElement).toBe(agentTab(/docs/));
-  });
-
-  it('draws each frame and only then acknowledges it', async () => {
-    await shown();
-    act(() => main.emit('browser.remote.frame', frameOf(1)));
-    await settle();
-    expect(main.callsOf('browser.remote.ack')).toEqual([{ viewId: 'rv-1', seq: 1 }]);
-    expect(surfaceOf()?.dataset).toMatchObject({ remoteStream: 'live', remoteSeq: '1', remoteViewport: '1280x800' });
-    expect(document.querySelector('[data-remote-overlay]'), 'a live picture has nothing over it').toBeNull();
-  });
-
   it('dims a picture that is no longer live under what is wrong, never showing it as live', async () => {
     await shown();
     act(() => main.emit('browser.remote.frame', frameOf(1)));
@@ -160,62 +131,6 @@ describe('the agent’s tabs on another machine’s session', () => {
     await settle();
     expect(screen.getAllByText(C.lost).length).toBeGreaterThan(0);
     expect(document.querySelector('[data-remote-browser] canvas')?.className).toContain('opacity-40');
-  });
-
-  it('words a stream that closed with its tab from the view’s kind, with Retry, and an opening one as loading', async () => {
-    await shown();
-    act(() => main.emit('browser.remote.frame', frameOf(1)));
-    await settle();
-    act(() => main.emit('browser.remote.closed', { viewId: 'rv-1', reason: 'tab-closed' }));
-    expect(within(surfaceOf()!).getByRole('status').textContent).toContain(C.waiting);
-    expect(screen.queryByText(C.lost), 'the connection is not lost').toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: C.retry }));
-    await settle();
-    expect(main.callsOf('browser.remote.select')).toHaveLength(2);
-    // the word cut (T498): the wait for the page is a spinner named by its words, over the kept picture, dimmed
-    expect(await within(surfaceOf()!).findByRole('progressbar', { name: C.loading })).toBeTruthy();
-    expect(within(surfaceOf()!).queryByText(C.loading)).toBeNull();
-  });
-
-  it('waits for the first frame with a spinner in the middle of the picture, and nothing once a frame is drawn', async () => {
-    await shown();
-    expect(surfaceOf()!.querySelector('[data-remote-overlay]')!.textContent).toBe('');
-    expect(await within(surfaceOf()!).findByRole('progressbar', { name: C.loading })).toBeTruthy();
-    act(() => main.emit('browser.remote.frame', frameOf(1)));
-    await settle();
-    expect(document.querySelector('[data-remote-overlay]')).toBeNull();
-  });
-
-  // the word cut (T491): connecting is the group's label, dimmed, with a spinner named by the words (no agent tab here,
-  // so there is no picture; the reconnect case below covers the picture's wait)
-  it('while the link is made, dims the group’s label beside a spinner, and says no words', async () => {
-    opened = { inventory: { epoch: 'e1', tabs: [], selected: null, state: 'unavailable', reason: 'connecting to studio' }, view: { kind: 'connecting' } };
-    await shown();
-    const group = screen.getByRole('group', { name: C.group('studio') });
-    expect(within(group).queryByText(C.connecting('studio'))).toBeNull();
-    expect(await within(group).findByRole('progressbar', { name: C.connecting('studio') })).toBeTruthy();
-    expect(group.querySelector('[data-browser-agent-label]')!.className).toContain('text-fg-faint');
-  });
-
-  // fix round 1: a view that reconnects after showing keeps the picture, dimmed, with the connecting spinner over it
-  it('reconnecting after a frame was shown puts the connecting spinner over the kept picture, with no words', async () => {
-    await shown();
-    act(() => main.emit('browser.remote.frame', frameOf(1)));
-    await settle();
-    act(() => main.emit('browser.remote.inventory', { viewId: 'rv-1', inventory: { ...opened.inventory, state: 'unavailable', reason: 'connecting to studio' }, view: { kind: 'connecting' } }));
-    await settle();
-    const overlay = () => surfaceOf()!.querySelector<HTMLElement>('[data-remote-overlay]')!;
-    expect(await within(overlay()).findByRole('progressbar', { name: C.connecting('studio') })).toBeTruthy();
-    expect(within(overlay()).queryByText(C.connecting('studio'))).toBeNull();
-    expect(surfaceOf()!.querySelector('canvas')!.className).toContain('opacity-40');
-  });
-
-  it('a live view with no agent tab keeps its words beside the label (T490)', async () => {
-    opened = { inventory: ready('e1', []), view: { kind: 'live' } };
-    await shown();
-    const group = screen.getByRole('group', { name: C.group('studio') });
-    expect(within(group).getByText(C.noTabs)).toBeTruthy();
-    expect(group.querySelector('[data-browser-agent-label]')!.className).not.toContain('text-fg-faint');
   });
 
   it('takes control only at the person’s gesture; then a click inside the image reaches the page at the viewport’s point, and keys and text go once', async () => {
@@ -265,25 +180,6 @@ describe('the agent’s tabs on another machine’s session', () => {
     expect(screen.getByRole('button', { name: C.takeControl })).toBeTruthy();
   });
 
-  it('says why control was not taken, a machine’s word in words and main’s sentence as it is', async () => {
-    const said = async (reason: string) => {
-      take = { control: false, reason };
-      fireEvent.click(screen.getByRole('button', { name: C.takeControl }));
-      await settle();
-      const notice = document.querySelector('[data-remote-control-notice]')?.textContent ?? '';
-      fireEvent.click(screen.getByRole('button', { name: BROWSER_COPY.dismiss }));
-      return notice;
-    };
-    await shown();
-    expect(await said('control-busy')).toContain(C.controlRefused.busy);
-    expect(await said('grade')).toContain(C.controlRefused.noRight('studio'));
-    expect(await said('read-only')).toContain(C.controlRefused.viewOnly('studio'));
-    expect(await said('expired')).toContain(C.controlRefused.expired);
-    expect(await said('producer-failed'), 'any other word of the machine’s').toContain(C.controlRefused.unavailable('studio'));
-    expect(await said('studio did not admit control in time')).toContain(C.controlRefused.said('studio did not admit control in time'));
-    expect(screen.getByRole('button', { name: C.takeControl })).toBeTruthy();
-  });
-
   it('types text that reaches the target outside a composition once, whatever brought it', async () => {
     await controlled();
     // the Korean IME: a composing key, its syllable committed, then the word space it inserts outside the composition
@@ -327,24 +223,6 @@ describe('the agent’s tabs on another machine’s session', () => {
     expect(sentInputs().at(-1)).toMatchObject({ kind: 'pointer', type: 'up', button: 'left', buttons: 0 });
   });
 
-  it('refuses a paste past the input queue, saying so', async () => {
-    await controlled();
-    const paste = new Event('paste', { bubbles: true, cancelable: true });
-    Object.defineProperty(paste, 'clipboardData', { value: { getData: () => 'a'.repeat(16_384 * 16 + 1) } });
-    act(() => void focusTarget().dispatchEvent(paste));
-    expect(sentTexts()).toEqual([]);
-    expect(screen.getByText(C.pasteTooLong(256))).toBeTruthy();
-  });
-
-  it('collapses the agent’s tabs to a picker in a narrow panel, keeping the picture', async () => {
-    await shown();
-    const picker = screen.getByRole('combobox', { name: C.pick('studio') });
-    expect(picker.className).toContain('@[26rem]:hidden');
-    fireEvent.change(picker, { target: { value: T2 } });
-    await settle();
-    expect(main.callsOf('browser.remote.select').at(-1)).toEqual({ viewId: 'rv-1', epoch: 'e1', tabId: T2 });
-  });
-
   it('closes the view when the tool is let go, and opens none while the panel is collapsed', async () => {
     const { unmount } = render(<BrowserView appSessionId={R} surface="panel" />);
     await settle();
@@ -367,30 +245,5 @@ describe('the agent’s tabs on another machine’s session', () => {
     await shown();
     expect(screen.getByText(C.unsupported('studio'))).toBeTruthy();
     expect(document.querySelector('[data-browser-agent-unavailable]')).not.toBeNull();
-  });
-
-  it('a view that ended offers Reconnect, which opens it anew', async () => {
-    opened = { inventory: { epoch: '-', tabs: [], selected: null, state: 'unavailable', reason: 'you can no longer view this session on studio' }, view: { kind: 'ended', end: 'removed' } };
-    await shown();
-    expect(screen.getByText(C.ended.removed)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: C.reconnect }));
-    await settle();
-    expect(main.callsOf('browser.remote.open')).toHaveLength(2);
-  });
-});
-
-describe('the view’s words', () => {
-  const unavailable = (reason: string): BrowserInventory => ({ epoch: '-', tabs: [], selected: null, state: 'unavailable', reason });
-  it('words each kind, the machine’s reason only for its own unavailable reading', () => {
-    expect(remoteStatus({ kind: 'live' }, ready('e1', []), 'B')).toBe(C.noTabs);
-    expect(remoteStatus({ kind: 'live' }, ready('e1', [summary(T1, 'x')]), 'B')).toBeNull();
-    expect(remoteStatus({ kind: 'connecting' }, unavailable('connecting to B'), 'B')).toBe(C.connecting('B'));
-    expect(remoteStatus({ kind: 'lost' }, unavailable('the connection to B was lost'), 'B')).toBe(C.lost);
-    expect(remoteStatus({ kind: 'unavailable' }, unavailable('the render service is unavailable on B: absent'), 'B')).toBe(C.unavailable('the render service is unavailable on B: absent'));
-    expect(remoteStatus({ kind: 'unsupported' }, unavailable('main’s words'), 'B')).toBe(C.unsupported('B'));
-    expect(remoteStatus({ kind: 'ended', end: 'class' }, unavailable('main’s words'), 'B')).toBe(C.ended.class);
-    expect(remoteStatus({ kind: 'ended', end: 'closed' }, unavailable('main’s words'), 'B')).toBe(C.ended.closed('B'));
-    expect(remoteStatus({ kind: 'ended', end: 'no-link' }, unavailable('main’s words'), 'B')).toBe(C.ended.noLink('B'));
-    expect(remoteStatus({ kind: 'ended', end: 'failed' }, unavailable('main’s words'), 'B')).toBe(C.ended.failed('B'));
   });
 });

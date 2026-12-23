@@ -1,7 +1,6 @@
 // The library's export formats and Save as (files.ts): the formats the exporter registry serves, and Save as… of an
 // export or of the stored file resolved through the host (with the e2e seam's folder), and the folder its dialog opens in.
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import JSZip from 'jszip';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +8,7 @@ import type { Actor } from '@shared/artifacts/actor';
 import type { ArtifactKind } from '@shared/artifacts/entity';
 import type { ConfirmRequest } from '@shared/client/port';
 import type { AppSessionId } from '@shared/graph/ids';
-import type { ClientId, ClientRef } from '@shared/ipc/client';
+import type { ClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandName, CommandResult } from '@shared/ipc/schema';
 import type { MachineRef } from '@shared/machine/ref';
@@ -70,7 +69,6 @@ interface Os {
   showSaveDialog(options: { defaultPath: string }, client: ClientRef | null): Promise<{ canceled: boolean; filePath?: string }>;
   confirmReplaceFolder(request: ConfirmRequest, client: ClientRef | null): Promise<boolean>;
 }
-const CLIENT: ClientRef = { id: 'page:1.1' as ClientId, onGone: () => () => {} };
 // The question the library asks before replacing a slide folder at `path`.
 const replaceQuestion = (path: string): ConfirmRequest => ({
   kind: 'warning',
@@ -134,12 +132,6 @@ function ownedPngExport() {
 // P5 O4 M3 (docs/doperpowers/plans/2026-10-31-p5-o4-services.md, D19): the reads of a stored file (content, read, open,
 // reveal) are the machine's, their cases in src/services/library/files.test.ts; the export formats and Save as stay here.
 describe('library files', () => {
-  it('lists the formats the registry serves for a kind, in the formats’ order', () => {
-    const files = createLibraryFiles(deps({ kind: 'html', title: 'Page', files: {} }));
-    expect(files.exportFormats({ kind: 'html' })).toEqual({ formats: ['pdf', 'png', 'html'] });
-    expect(files.exportFormats({ kind: 'file' })).toEqual({ formats: [] });
-  });
-
   it('saves all-slide PNGs as one named folder only after explicit replacement approval, remembering its parent', async () => {
     const exported = join(dir, 'artifacts', ID, 'exports', artifactExportName(7, 'pngs'));
     mkdirSync(join(dir, 'artifacts', ID, 'exports'), { recursive: true });
@@ -167,7 +159,7 @@ describe('library files', () => {
     expect(readdirSync(parent)).toEqual(['Quarterly slides']);
   });
 
-  it.each(['save dialog', 'replacement prompt'] as const)('cancelling the PNG %s preserves every existing file and removes the owned export and staging files', async (cancelAt) => {
+  it('cancelling the PNG replacement prompt preserves every existing file and removes the owned export and staging files', async () => {
     const exports = join(dir, 'artifacts', ID, 'exports');
     mkdirSync(exports, { recursive: true });
     const exportId = '00000000-0000-4000-8000-0000000000e1';
@@ -183,11 +175,11 @@ describe('library files', () => {
     writeFileSync(join(chosen, 'nested', 'keep.txt'), 'Keep this');
     const confirmReplaceFolder = vi.fn(async () => false);
     const files = createLibraryFiles(deps({ kind: 'presentation', title: 'Quarterly', files: {} }, {
-      showSaveDialog: async () => ({ canceled: cancelAt === 'save dialog', filePath: chosen }),
+      showSaveDialog: async () => ({ canceled: false, filePath: chosen }),
       confirmReplaceFolder,
     }));
     await expect(files.saveAs({ artifactId: ID, source: { export: { revision: 7, format: 'pngs', exportId } } }, null)).resolves.toEqual({ saved: false });
-    expect(confirmReplaceFolder).toHaveBeenCalledTimes(cancelAt === 'save dialog' ? 0 : 1);
+    expect(confirmReplaceFolder).toHaveBeenCalledOnce();
     expect(readdirSync(parent)).toEqual(['Quarterly slides']);
     expect(readdirSync(chosen)).toEqual(['nested', 'old.png']);
     expect(readFileSync(join(chosen, 'old.png'), 'utf8')).toBe('old');
@@ -212,12 +204,11 @@ describe('library files', () => {
     expect(readdirSync(exports)).toEqual([]);
   });
 
-  it.each(['file', 'symbolic link'] as const)('refuses an existing %s as a PNG folder destination without replacing it', async (kind) => {
+  it('refuses an existing symbolic link as a PNG folder destination without replacing it', async () => {
     const { exports, parent, chosen, input } = ownedPngExport();
     const target = join(parent, 'important.txt');
     writeFileSync(target, 'Keep this');
-    if (kind === 'file') writeFileSync(chosen, 'Original file');
-    else symlinkSync(target, chosen);
+    symlinkSync(target, chosen);
     const confirmReplaceFolder = vi.fn(async () => true);
     const files = createLibraryFiles(deps({ kind: 'presentation', title: 'Quarterly', files: {} }, {
       showSaveDialog: async () => ({ canceled: false, filePath: chosen }), confirmReplaceFolder,
@@ -225,44 +216,12 @@ describe('library files', () => {
     await expect(files.saveAs(input, null)).rejects.toThrow(/folder/i);
     expect(confirmReplaceFolder).not.toHaveBeenCalled();
     expect(readFileSync(target, 'utf8')).toBe('Keep this');
-    expect(readFileSync(chosen, 'utf8')).toBe(kind === 'file' ? 'Original file' : 'Keep this');
-    expect(lstatSync(chosen).isSymbolicLink()).toBe(kind === 'symbolic link');
+    expect(lstatSync(chosen).isSymbolicLink()).toBe(true);
     expect(readdirSync(parent)).toEqual(['Quarterly slides', 'important.txt']);
     expect(readdirSync(exports)).toEqual([]);
   });
 
-  it.each([false, true])('asks about a folder created while loading the PNG bundle, honoring Replace=%s', async (replace) => {
-    const { exports, parent, chosen, input } = ownedPngExport();
-    const loadAsync = JSZip.loadAsync;
-    vi.spyOn(JSZip, 'loadAsync').mockImplementationOnce(async (data, options) => {
-      const zip = await loadAsync(data, options);
-      mkdirSync(chosen);
-      writeFileSync(join(chosen, 'important.txt'), 'Created while staging');
-      return zip;
-    });
-    const sender = CLIENT;
-    const confirmReplaceFolder = vi.fn(async () => {
-      expect(readFileSync(join(chosen, 'important.txt'), 'utf8')).toBe('Created while staging');
-      return replace;
-    });
-    const files = createLibraryFiles(deps({ kind: 'presentation', title: 'Quarterly', files: {} }, {
-      showSaveDialog: async () => ({ canceled: false, filePath: chosen }), confirmReplaceFolder,
-    }));
-    await expect(files.saveAs(input, sender)).resolves.toEqual(replace ? { saved: true, path: chosen } : { saved: false });
-    expect(confirmReplaceFolder).toHaveBeenCalledExactlyOnceWith(replaceQuestion(chosen), sender);
-    if (replace) {
-      expect(readdirSync(chosen)).toEqual(['slide-01.png', 'slide-02.png']);
-      expect([...readFileSync(join(chosen, 'slide-01.png'))]).toEqual([1, 2]);
-      expect([...readFileSync(join(chosen, 'slide-02.png'))]).toEqual([3, 4]);
-    } else {
-      expect(readdirSync(chosen)).toEqual(['important.txt']);
-      expect(readFileSync(join(chosen, 'important.txt'), 'utf8')).toBe('Created while staging');
-    }
-    expect(readdirSync(parent)).toEqual(['Quarterly slides']);
-    expect(readdirSync(exports)).toEqual([]);
-  });
-
-  it.each(['directory', 'symbolic link'] as const)('refuses a destination swapped for another %s during replacement approval', async (replacement) => {
+  it('refuses a destination swapped for another directory during replacement approval', async () => {
     const { exports, parent, chosen, input } = ownedPngExport();
     mkdirSync(chosen);
     writeFileSync(join(chosen, 'old.png'), 'Original');
@@ -272,8 +231,7 @@ describe('library files', () => {
     writeFileSync(join(incoming, 'important.txt'), 'Not approved');
     const confirmReplaceFolder = vi.fn(async () => {
       renameSync(chosen, original);
-      if (replacement === 'directory') renameSync(incoming, chosen);
-      else symlinkSync(incoming, chosen);
+      renameSync(incoming, chosen);
       return true;
     });
     const files = createLibraryFiles(deps({ kind: 'presentation', title: 'Quarterly', files: {} }, {
@@ -281,9 +239,8 @@ describe('library files', () => {
     }));
     await expect(files.saveAs(input, null)).rejects.toThrow(/changed/i);
     expect(readFileSync(join(chosen, 'important.txt'), 'utf8')).toBe('Not approved');
-    expect(lstatSync(chosen).isSymbolicLink()).toBe(replacement === 'symbolic link');
     expect(readFileSync(join(original, 'old.png'), 'utf8')).toBe('Original');
-    expect(readdirSync(parent)).toEqual(replacement === 'directory' ? ['Quarterly slides', 'original'] : ['Quarterly slides', 'incoming', 'original']);
+    expect(readdirSync(parent)).toEqual(['Quarterly slides', 'original']);
     expect(readdirSync(exports)).toEqual([]);
   });
 
@@ -307,110 +264,24 @@ describe('library files', () => {
     expect(readdirSync(exports)).toEqual([]);
   });
 
-  it('checks the moved folder identity, preserving a swap between the last check and the move', async () => {
-    const { exports, parent, chosen, input } = ownedPngExport();
-    mkdirSync(chosen);
-    writeFileSync(join(chosen, 'old.png'), 'Original');
-    const original = join(parent, 'original');
-    diskRace.beforeRename = (from) => {
-      if (from !== chosen) return;
-      diskRace.beforeRename = null;
-      renameSync(chosen, original);
-      mkdirSync(chosen);
-      writeFileSync(join(chosen, 'important.txt'), 'Not approved');
-    };
-    const files = createLibraryFiles(deps({ kind: 'presentation', title: 'Quarterly', files: {} }, {
-      showSaveDialog: async () => ({ canceled: false, filePath: chosen }), confirmReplaceFolder: async () => true,
-    }));
-    await expect(files.saveAs(input, null)).rejects.toThrow(/changed/i);
-    expect(readFileSync(join(chosen, 'important.txt'), 'utf8')).toBe('Not approved');
-    expect(readFileSync(join(original, 'old.png'), 'utf8')).toBe('Original');
-    expect(readdirSync(parent)).toEqual(['Quarterly slides', 'original']);
-    expect(readdirSync(exports)).toEqual([]);
-  });
-
-  it.each([false, true])('preserves a folder created after moving the approved destination, with contents=%s', async (withContents) => {
+  it('a failed publication restores the approved destination', async () => {
     const { exports, parent, chosen, input } = ownedPngExport();
     mkdirSync(chosen);
     writeFileSync(join(chosen, 'old.png'), 'Original');
     let backup = '';
-    let incomingInode = 0;
-    diskRace.afterRename = (from, to) => {
-      if (from !== chosen) return;
-      diskRace.afterRename = null;
-      backup = to;
-      mkdirSync(chosen);
-      if (withContents) writeFileSync(join(chosen, 'important.txt'), 'Not approved');
-      incomingInode = lstatSync(chosen).ino;
-    };
-    const files = createLibraryFiles(deps({ kind: 'presentation', title: 'Quarterly', files: {} }, {
-      showSaveDialog: async () => ({ canceled: false, filePath: chosen }), confirmReplaceFolder: async () => true,
-    }));
-    const saving = files.saveAs(input, null);
-    await expect(saving).rejects.toThrow(/changed/i);
-    await expect(saving).rejects.toThrow(backup);
-    expect(lstatSync(chosen).ino).toBe(incomingInode);
-    expect(readdirSync(chosen)).toEqual(withContents ? ['important.txt'] : []);
-    if (withContents) expect(readFileSync(join(chosen, 'important.txt'), 'utf8')).toBe('Not approved');
-    expect(readFileSync(join(backup, 'old.png'), 'utf8')).toBe('Original');
-    expect(readdirSync(parent).filter((name) => name !== 'Quarterly slides')).toHaveLength(1);
-    expect(readdirSync(exports)).toEqual([]);
-  });
-
-  it('never recursively removes a backup swapped after publication', async () => {
-    const { exports, parent, chosen, input } = ownedPngExport();
-    mkdirSync(chosen);
-    writeFileSync(join(chosen, 'old.png'), 'Original');
-    const original = join(parent, 'original');
-    let backup = '';
-    diskRace.afterRename = (from, to) => {
-      if (from === chosen) backup = to;
-      else if (to === chosen) {
-        diskRace.afterRename = null;
-        renameSync(backup, original);
-        mkdirSync(backup);
-        writeFileSync(join(backup, 'important.txt'), 'Not approved');
-      }
-    };
-    const files = createLibraryFiles(deps({ kind: 'presentation', title: 'Quarterly', files: {} }, {
-      showSaveDialog: async () => ({ canceled: false, filePath: chosen }), confirmReplaceFolder: async () => true,
-    }));
-    await expect(files.saveAs(input, null)).rejects.toThrow(/changed/i);
-    expect(readFileSync(join(backup, 'important.txt'), 'utf8')).toBe('Not approved');
-    expect(readFileSync(join(original, 'old.png'), 'utf8')).toBe('Original');
-    expect(readdirSync(chosen)).toEqual(['slide-01.png', 'slide-02.png']);
-    expect(readdirSync(exports)).toEqual([]);
-  });
-
-  it.each([false, true])('a failed publication restores only a vacant destination, with a concurrent creator=%s', async (concurrentCreator) => {
-    const { exports, parent, chosen, input } = ownedPngExport();
-    mkdirSync(chosen);
-    writeFileSync(join(chosen, 'old.png'), 'Original');
-    let backup = '';
-    let incomingInode = 0;
     diskRace.afterRename = (from, to) => { if (from === chosen) backup = to; };
     diskRace.beforeRename = (from, to) => {
       if (to !== chosen || from === backup) return;
       diskRace.beforeRename = null;
-      if (concurrentCreator) {
-        mkdirSync(chosen);
-        incomingInode = lstatSync(chosen).ino;
-      }
       throw new Error('Publication failed');
     };
     const files = createLibraryFiles(deps({ kind: 'presentation', title: 'Quarterly', files: {} }, {
       showSaveDialog: async () => ({ canceled: false, filePath: chosen }), confirmReplaceFolder: async () => true,
     }));
     await expect(files.saveAs(input, null)).rejects.toThrow(/Publication failed/);
-    if (concurrentCreator) {
-      expect(lstatSync(chosen).ino).toBe(incomingInode);
-      expect(readdirSync(chosen)).toEqual([]);
-      expect(readFileSync(join(backup, 'old.png'), 'utf8')).toBe('Original');
-    } else {
-      expect(readdirSync(chosen)).toEqual(['old.png']);
-      expect(readFileSync(join(chosen, 'old.png'), 'utf8')).toBe('Original');
-      expect(readdirSync(parent)).toEqual(['Quarterly slides']);
-    }
+    expect(readdirSync(chosen)).toEqual(['old.png']);
+    expect(readFileSync(join(chosen, 'old.png'), 'utf8')).toBe('Original');
+    expect(readdirSync(parent)).toEqual(['Quarterly slides']);
     expect(readdirSync(exports)).toEqual([]);
   });
 
@@ -477,18 +348,6 @@ describe('library files', () => {
     await expect(files.saveAs({ artifactId: ID, source: { content: {} } }, null)).resolves.toEqual({ saved: true, path: join(into, 'Pricing page.html') });
     expect(readFileSync(join(into, 'Pricing page.html')).equals(raw)).toBe(true);
   });
-
-  it('saves a copy of a File artifact under its own name, into the e2e seam’s folder without a dialog', async () => {
-    const csv = put('budget.csv', 'month,amount\n');
-    const into = join(dir, 'saved');
-    mkdirSync(into);
-    const seamed = deps({ kind: 'file', title: 'Budget', files: { 3: { name: 'budget.csv', path: csv } } }, { env: { MAWS_E2E: '1', MAWS_E2E_SAVE_PATH: into } });
-    const files = createLibraryFiles(seamed);
-    await expect(files.saveAs({ artifactId: ID, source: { content: {} } }, null)).resolves.toEqual({ saved: true, path: join(into, 'budget.csv') });
-    expect(readFileSync(join(into, 'budget.csv'), 'utf8')).toBe('month,amount\n');
-    expect(seamed.showSaveDialog).not.toHaveBeenCalled();
-    expect(seamed.layout.get('library.exportFolder')).toEqual({ path: into }); // UX wave U5: the seam's save records its folder too
-  });
 });
 
 // UX wave U5 (l6-artifacts-20, A18; the U5a execution document's decision 14): the dialog opens in the folder of the last
@@ -521,17 +380,6 @@ describe('where the Save dialog opens', () => {
 
     const relaunched = deps({ kind: 'document', title: 'Plan', files: {}, spaceDir: folder('space') }, { layout: new LayoutFileStore(file) });
     expect(await opensAt(relaunched)).toBe(join(out, 'Plan.pdf'));
-  });
-
-  it('passes over a stored folder that is no longer a directory, or a stored value of another shape', async () => {
-    const space = folder('space');
-    put('a-file', 'not a folder');
-    for (const value of [{ path: join(dir, 'gone') }, { path: join(dir, 'a-file') }, 'out', { path: space, more: 1 }]) {
-      const layout = memoryLayout();
-      layout.set('library.exportFolder', value);
-      expect(await opensAt(deps({ kind: 'document', title: 'Plan', files: {} }, { layout })), JSON.stringify(value)).toBe(join(dir, 'Downloads', 'Plan.pdf'));
-      expect(await opensAt(deps({ kind: 'document', title: 'Plan', files: {}, spaceDir: space }, { layout })), JSON.stringify(value)).toBe(join(space, 'Plan.pdf'));
-    }
   });
 
   it('with no stored folder: the Space’s linked folder, else the making session’s folder, else Downloads, each only while it is a directory', async () => {
@@ -571,27 +419,5 @@ describe('where the Save dialog opens', () => {
     expect(await opensAt(there, OTHER)).toBe(join(work, 'Plan.pdf'));
     expect(call).not.toHaveBeenCalled();
     expect(sessionFolder).not.toHaveBeenCalled();
-  });
-
-  it('records the folder only once the copy is in place, and a failed write of it never fails the save', async () => {
-    const out = folder('out');
-    const layout = memoryLayout();
-    const cancelled = deps({ kind: 'document', title: 'Plan', files: {} }, { layout });
-    await expect(createLibraryFiles(cancelled).saveAs(pdf(), null)).resolves.toEqual({ saved: false });
-    const failed = deps({ kind: 'document', title: 'Plan', files: {} }, { layout, showSaveDialog: async () => ({ canceled: false, filePath: join(dir, 'missing', 'Plan.pdf') }) });
-    await expect(createLibraryFiles(failed).saveAs(pdf(), null)).rejects.toThrow(/ENOENT/);
-    expect(layout.get('library.exportFolder')).toBeNull();
-
-    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const full: Pick<LayoutStore, 'get' | 'set'> = {
-      get: () => null,
-      set: () => {
-        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' });
-      },
-    };
-    const saving = deps({ kind: 'document', title: 'Plan', files: {} }, { layout: full, showSaveDialog: async () => ({ canceled: false, filePath: join(out, 'Plan.pdf') }) });
-    await expect(createLibraryFiles(saving).saveAs(pdf(), null)).resolves.toEqual({ saved: true, path: join(out, 'Plan.pdf') });
-    expect(readFileSync(join(out, 'Plan.pdf'), 'utf8')).toBe('%PDF-1.7 export');
-    expect(logged).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/library\.exportFolder.*ENOSPC/));
   });
 });

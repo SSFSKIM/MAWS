@@ -25,8 +25,7 @@
 // P5 O7 M5a: the engine host keeps an artifact store as the real one answers it (`artifact`, `link`): `library.entry`
 // answers an artifact with its links (null with none for one it doesn't hold), `artifacts.get` its row, and
 // `artifacts.update` runs under the real ledger's `host.artifactOp` (`artifactRuns`); `emitHost` is an engine host event as
-// `mawsd`'s permanent link forwards it, app or none. `predatesArtifactOp` makes it a host built before `host.artifactOp`:
-// that command is answered by the real host runtime over a registry without it. A device may list capabilities
+// `mawsd`'s permanent link forwards it, app or none. A device may list capabilities
 // (`openRemote`'s `capabilities`: `rl2.bytes`).
 //
 // The org: A, an admin who owns the machine (device a1); B, a member (b1); C, a member with a phone (c1, web-cards).
@@ -41,8 +40,7 @@ import type { SessionEvent } from '@shared/graph/events';
 import type { ClientRef, HandlerContext, HandlerOp, Reader } from '@shared/ipc/client';
 import type { HostResponse } from '@shared/ipc/host-protocol';
 import { OpLedger } from '@shared/host/op-ledger';
-import { createHostRuntime, thrownError, type HostPort } from '@shared/host/runtime';
-import { REGISTRY, type WireRegistry } from '@shared/ipc/registry';
+import { thrownError } from '@shared/host/runtime';
 import type { CommandInput } from '@shared/ipc/schema';
 import { validateCommandInput } from '@shared/ipc/validate';
 import type { Home } from '@shared/machine/home-folders';
@@ -153,8 +151,6 @@ export class FakeEngineHost {
   readonly artifacts = new Map<string, { row: Record<string, unknown>; links: Array<{ artifactId: string; appSessionId: string; role: 'created' | 'edited' | 'viewed' | 'commented'; lastAt: number }> }>();
   /** Each artifact write the ledger ran (`host.artifactOp`), in order, with the input its handler received. */
   readonly artifactRuns: Array<{ name: string; input: unknown }> = [];
-  /** P5 O7 M5a: a host built before `host.artifactOp`, which its runtime answers as a name outside its registry. */
-  predatesArtifactOp = false;
   /** P5 O7 M5a: engine-host reads a suite answers (an artifact's `versionState`, its bytes), by name. */
   readonly reads = new Map<string, (input: unknown) => unknown>();
 
@@ -333,7 +329,6 @@ export class FakeEngineHost {
       return checked.ok ? ok(await this.#ops.op(checked.value as CommandInput<'host.op'>, { client: {} } as HandlerContext)) : no('internal');
     }
     if (owner === 'engine-host' && name === 'host.artifactOp' && this.#ops !== null) {
-      if (this.predatesArtifactOp) return beforeArtifactOp(name, input);
       const checked = validateCommandInput(name, input);
       return checked.ok ? ok(await this.#ops.artifactOp(checked.value as CommandInput<'host.artifactOp'>, { client: {} } as HandlerContext)) : no('internal');
     }
@@ -578,22 +573,6 @@ export class FakeSpine {
     else if (launched) this.host.relaunch(appSessionId);
     return { status: 'ready', appSessionId, launched, joined: !launched };
   }
-}
-
-/**
- * P5 O7 M5a: an engine host built before `host.artifactOp` answers it: the real host runtime, over the registry less that
- * command, answers whatever it answers a name outside its registry.
- */
-async function beforeArtifactOp(name: string, input: unknown): Promise<HostResponse> {
-  const commands = Object.fromEntries(Object.entries(REGISTRY.commands).filter(([command]) => command !== 'host.artifactOp'));
-  const registry: WireRegistry = { ...REGISTRY, commands };
-  const listeners: Array<(event: { data: unknown }) => void> = [];
-  let answered!: (response: HostResponse) => void;
-  const response = new Promise<HostResponse>((resolve) => (answered = resolve));
-  const port: HostPort = { start: () => {}, on: (_event, listener) => void listeners.push(listener), postMessage: (message) => void answered(message as HostResponse) };
-  createHostRuntime(() => {}, { registry }).serve(port);
-  for (const listener of listeners) listener({ data: { t: 'req', id: '0', name, input } });
-  return response;
 }
 
 export function item(s: HostSession, requestId: string, kind: 'question' | 'permission'): Record<string, unknown> {

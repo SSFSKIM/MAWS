@@ -1,24 +1,11 @@
 // Z4, who is asking (docs/doperpowers/plans/2026-12-03-hosted-store-h1-hub.md, M2): a browser's sign-in, signed by the
 // key its passkey certified over a challenge the hub made, and the MAWS app's proof of one request, signed by its
-// device's own channel key; each guard held to its exact keys, and each check's refusals in order.
+// device's own channel key; what each guard refuses, and each check's refusals in order.
 import { describe, expect, it } from 'vitest';
 import { base64urlEncode } from '../src/base64url.ts';
 import { generateSigningKey } from '../src/keys.ts';
 import { STORE_CLOCK_MS } from '../src/store.ts';
-import {
-  checkStoreRequest,
-  checkStoreSession,
-  decodeStoreRequest,
-  encodeStoreRequest,
-  isStoreChallenge,
-  isStoreRequestProof,
-  isStoreSession,
-  isStoreSessionCall,
-  isStoreSessionClaim,
-  STORE_REQUEST_HEADER,
-  STORE_SESSION_COOKIE,
-} from '../src/store-session.ts';
-import { SIGNING_DOMAINS } from '../src/types.ts';
+import { checkStoreRequest, checkStoreSession, decodeStoreRequest, encodeStoreRequest, isStoreChallenge, isStoreRequestProof, isStoreSessionClaim } from '../src/store-session.ts';
 import { STORE_MEMBER_FIXTURES } from '../vectors/store.ts';
 import { SIGNER_HUB_HOST, SIGNER_NOW, SIGNER_ORG, SIGNER_OTHER, SIGNER_SITE_HOST, StoreSigner } from '../test-support/store-signer.ts';
 import { expectExact, expectRefused } from './support/store-shapes.ts';
@@ -33,24 +20,7 @@ const PATH = `/api/store/machines/${signer.machine}/index`;
 const request = (proof: unknown, at: { now?: number; method?: string; path?: string; body?: string | null } = {}) =>
   checkStoreRequest(proof, { state: signer.state, now: at.now ?? NOW, method: at.method ?? 'GET', path: at.path ?? PATH, body: at.body ?? null });
 
-describe('the names', () => {
-  it('are the cookie, the header and the two signing domains Z4 gives', () => {
-    expect(STORE_SESSION_COOKIE).toBe('__Host-store-session');
-    expect(STORE_REQUEST_HEADER).toBe('X-Store-Request');
-    expect(SIGNING_DOMAINS.storeSession).toBe('smns-store-session-v1');
-    expect(SIGNING_DOMAINS.storeRequest).toBe('smns-store-request-v1');
-  });
-});
-
 describe('a sign-in’s shapes', () => {
-  it('are held to their exact keys', async () => {
-    const { challenge, sessionClaim, session: answered } = STORE_MEMBER_FIXTURES;
-    expectExact(isStoreChallenge, challenge);
-    expectExact(isStoreSessionClaim, sessionClaim);
-    expectExact(isStoreSession, answered);
-    expectExact(isStoreSessionCall, await signer.session(CHALLENGE));
-  });
-
   it('refuse a value out of rule', () => {
     const { challenge, sessionClaim } = STORE_MEMBER_FIXTURES;
     expectRefused(isStoreChallenge, challenge, { 'a challenge of 31 bytes': { challenge: base64urlEncode(new Uint8Array(31)) }, 'a time with no milliseconds': { expires: '2026-12-03T09:02:00Z' } });

@@ -131,7 +131,7 @@ const threadRow = (thread: Thread): ThreadRow => ({
  * still have in another block re-anchors them, which the refresh scope of the changed blocks alone never reaches. Block
  * threads are left out: they carry no mark and nothing re-anchors them, and placing one walks every node of every tab.
  */
-export function unplacedThreads(doc: Doc): string[] {
+function unplacedThreads(doc: Doc): string[] {
   const index = DocIndex.of(doc);
   const out: string[] = [];
   for (const [id, node] of doc.get(THREADS).attrEntries()) {

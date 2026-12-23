@@ -158,21 +158,13 @@ export async function durable(scope: Locator): Promise<void> {
   await expect.poll(unsaved, { timeout: 10_000, message: 'every edit acknowledged by the host' }).toBe(0);
 }
 
-/** The window's Edit command on the OS pasteboard, as ⌘C, ⌘X and ⌘V run it (the app menu's Edit roles). */
-export async function edit(launch: MawsLaunch, command: 'copy' | 'cut' | 'paste'): Promise<void> {
-  await launch.app.evaluate(({ BrowserWindow }, which) => {
-    const [win] = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
-    win!.webContents[which]();
-  }, command);
-}
-
 /**
  * The owner's way back to a page under P3-F1's narrow-panel drawer: in a body under 720 px an open rail (comments or
  * history) is a drawer over the page (rail-layout.ts), so before a pointer action on the page's content the owner closes
  * it with its Close button, holding no draft there. Nothing when the rail is closed or sits beside the page. A step that
  * reads the rail afterwards opens it again (`railOf`).
  */
-export async function closeDrawer(record: Locator): Promise<void> {
+async function closeDrawer(record: Locator): Promise<void> {
   const body = record.locator('.doc-editor-body').first();
   if ((await body.getAttribute('data-rail-layout')) !== 'drawer') return;
   expect(await body.locator('.doc-rail textarea').evaluateAll((fields) => fields.filter((field) => (field as HTMLTextAreaElement).value !== '').length), 'no draft in the drawer it closes').toBe(0);
@@ -180,7 +172,6 @@ export async function closeDrawer(record: Locator): Promise<void> {
   await expect(body).not.toHaveAttribute('data-rail-layout');
 }
 
-// P3-E2 M5 (moved from dashboard-comments.spec.ts, shared with dashboard-export.spec.ts): the owner's block comment steps.
 /** Selects the drawn chart as a person does, with a click on its caption (an open drawer closed first): the block selected whole, the editor focused. */
 export async function selectChart(record: Locator): Promise<void> {
   await closeDrawer(record);
@@ -289,47 +280,3 @@ export class AgentSeam {
 
 /** A live dashboard's revision, as A's store answers it. */
 export const revisionOf = async (page: Page, artifactId: string): Promise<number> => (await ok<{ artifact: { revision: number } }>(page, 'artifacts.get', { artifactId })).artifact.revision;
-
-/**
- * The editor's selection over time (M6's last-block investigation, the tracker's row for it): from now on every
- * transaction of the editor under `scope` is recorded with its selection, whether it changed the document, its steps and
- * meta keys (a binding's remote change, a pointer selection, an appended one), and every DOM selectionchange with where
- * the DOM selection is and whether the editor has the focus; `log()` answers them, so a selection that does not hold
- * says what moved it.
- */
-export async function watchSelection(scope: Locator): Promise<{ log(): Promise<string[]> }> {
-  const editor = scope.locator('.ds-doc .ProseMirror').first();
-  await editor.evaluate((el) => {
-    type Tr = { selection: { toJSON(): unknown }; docChanged: boolean; steps: { toJSON(): unknown }[]; meta?: Record<string, unknown> };
-    const host = el as HTMLElement & { selectionLog?: string[]; editor: { on(event: 'transaction', fn: (props: { transaction: Tr }) => void): void } };
-    if (host.selectionLog) return;
-    const log: string[] = [];
-    host.selectionLog = log;
-    const start = performance.now();
-    const at = () => `${(performance.now() - start).toFixed(0)}ms`;
-    host.editor.on('transaction', ({ transaction }) => {
-      const meta = Object.keys(transaction.meta ?? {}).join(',');
-      const steps = transaction.steps.map((step) => JSON.stringify(step.toJSON()).slice(0, 160));
-      log.push(`${at()} tr sel=${JSON.stringify(transaction.selection.toJSON())} doc=${transaction.docChanged} meta=[${meta}] steps=${JSON.stringify(steps)}`);
-    });
-    const where = (node: Node | null) => (node ? `${node.nodeName}${node instanceof Element && node.className ? `.${String(node.className).split(' ')[0]}` : ''}` : 'none');
-    el.ownerDocument.addEventListener('selectionchange', () => {
-      const sel = el.ownerDocument.getSelection();
-      log.push(`${at()} dom sel ${where(sel?.anchorNode ?? null)}:${sel?.anchorOffset} → ${where(sel?.focusNode ?? null)}:${sel?.focusOffset} focused=${el.contains(el.ownerDocument.activeElement)}`);
-    });
-  });
-  return { log: () => editor.evaluate((el) => [...((el as HTMLElement & { selectionLog?: string[] }).selectionLog ?? [])]) };
-}
-
-/** Comments on the selected chart through the toolbar; when Comment is not offered, the failure carries the selection's log. */
-export async function commentSelectedChart(record: Locator, watched: { log(): Promise<string[]> }): Promise<void> {
-  const button = record.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'Add comment', exact: true });
-  const offered = await expect(button)
-    .toBeEnabled({ timeout: 10_000 })
-    .then(
-      () => true,
-      () => false,
-    );
-  expect(offered, `Comment is offered on the selected chart; the selection since it was watched:\n${(await watched.log()).join('\n')}`).toBe(true);
-  await button.click();
-}

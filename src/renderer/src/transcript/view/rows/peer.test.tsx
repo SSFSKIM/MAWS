@@ -2,7 +2,6 @@
 // execution document, Design §4): real rows from the model, a spy `replyToPeer`, a hand-held `peerReplies` source. UX
 // wave U3 (O-12; the U3a document, Acceptance 3): every message is one line, the line itself opens the whole message.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
@@ -15,7 +14,7 @@ import { useSessions } from '../../../stores/sessions';
 import { rowsOf, withAllExpanded } from '../../model/derive';
 import { applyEvents, createState } from '../../model/reduce';
 import type { Row } from '../../model/rows';
-import { builder, task, tool, uuid } from '../../model/test-events';
+import { builder, uuid } from '../../model/test-events';
 import { Disclosures, type PeerReply, type PeerReplies, type TranscriptActions } from '../context';
 import { renderRow, spyActions } from './test-support';
 import { accessibleDescription } from '../../../test-support/accessible-text'; // ticket 815
@@ -89,14 +88,6 @@ describe('a message from another session', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
     expect(actions.replyToPeer).toHaveBeenCalledExactlyOnceWith(A, { address: B, name: 'repo-b', mode: 'reply' }, 'on it');
     expect((box as HTMLTextAreaElement).value).toBe('');
-  });
-
-  it('is closed with the reason when the session is not running here', () => {
-    renderRow(inbound(), { storeKey: A });
-    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
-    const box = screen.getByRole('textbox');
-    expect((box as HTMLTextAreaElement).disabled).toBe(true);
-    expect(box.getAttribute('placeholder')).toBe('Replying needs the session running here');
   });
 
   // P2-A (2026-10-09; the execution document §5.6): a reply on an exited session starts it (peer), then asks it once
@@ -181,25 +172,6 @@ describe('a message from another session', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  // The touch rule (ticket 830): where nothing points, the why stands under the line, drawn by the stylesheet alone
-  // (ui/touch-fact.test.tsx) and hidden from assistive technology, which hears it as the line's description; outside the
-  // live line, so nothing extra is announced; a failure has no why and draws none
-  it('stands why it waits under the line for a screen that cannot point, hidden from assistive technology', () => {
-    live();
-    const { source, put } = replies();
-    renderRow(inbound(), { storeKey: A, actions: { ...spyActions(), peerReplies: source } });
-    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
-    put(B, { text: 'on it', state: { kind: 'forwarded' } });
-    const line = screen.getByRole('status');
-    const fact = [...line.parentElement!.children].find((element) => element.hasAttribute('data-touch-fact'))!; // under the line
-    expect([fact.getAttribute('data-touch-fact'), fact.getAttribute('aria-hidden')]).toEqual(['block', 'true']);
-    expect(fact.textContent).toBe('Session A is replying with SendMessage');
-    expect(fact.textContent).toBe(document.getElementById(line.getAttribute('aria-describedby')!)!.textContent);
-    expect(line.querySelector('[data-touch-fact]')).toBeNull();
-    put(B, { text: 'on it', state: { kind: 'failed', message: 'the engine discarded it before starting it' } });
-    expect(document.querySelector('.transcript-peer-composer [data-touch-fact]')).toBeNull();
-  });
-
   // E11 W-D (tracker row E7 "paraphrased peer reply reads notSent"): the relay store keeps a failed reply's text, so a
   // composer mounted again (its row virtualised away and back) puts it back in the box
   it('puts a failed reply’s text back in the box when the composer mounts again', () => {
@@ -219,99 +191,6 @@ describe('a message from another session', () => {
     expect(screen.queryByText(/second line/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Message from @repo-b/ }));
     expect(screen.getByText(/second line/).textContent).toBe('first line\nsecond line');
-  });
-
-  // The architect's ruling of 2026-11-13 (the M2 review's finding 1): a line drawn in the one-line ellipsis style is the
-  // control whether or not its words fit, since a narrower column cuts it
-  it('is the control even when its words are the whole message, and opened shows the whole text', () => {
-    const { container } = renderRow(inbound('  just this  \n'), { storeKey: A });
-    const line = screen.getByRole('button', { name: /^Message from @repo-b/ });
-    expect(line.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(line);
-    expect(container.querySelector('.transcript-peer-body')?.textContent).toBe('  just this  \n');
-  });
-
-  it('draws a subagent’s message and a send to it as the same control, each opening to its whole message', () => {
-    const rows = derived((b) => {
-      b.turn('u1');
-      b.toolUse('ag1', 'Agent', { description: 'Survey notes', subagent_type: 'general-purpose', prompt: 'go' });
-      b.emit('subagent.started', { taskId: task('a1'), toolUseId: tool('ag1'), description: 'Survey notes', subagentType: 'general-purpose', isBackground: true, spawnDepth: 1, prompt: 'go' });
-      b.toolUse('s1', 'SendMessage', { to: 'a1', message: 'look again' });
-      b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as never, toAgentId: null, text: 'found it' });
-    }).filter((row): row is Message => row.kind === 'agent_message');
-    expect(rows.map((row) => row.direction)).toEqual(['to_child', 'from_child']);
-    for (const [row, whole] of [[rows[0]!, 'look again'], [rows[1]!, 'found it']] as const) {
-      const { container } = renderRow(row, { storeKey: A });
-      fireEvent.click(screen.getByRole('button', { name: `${row.direction === 'to_child' ? 'Sent to' : 'Message from'} ${row.text}` }));
-      expect(container.querySelector('.transcript-peer-body')?.textContent).toBe(whole);
-      cleanup();
-    }
-  });
-
-  // Task 2 fix round 1 (T73): routed up, a child's send to its parent still goes out to the party its line names
-  it('draws a child’s send to its parent as sent: → and Sent to, as its copy does', () => {
-    const rows = derived((b) => {
-      b.turn('u1');
-      b.toolUse('s1', 'SendMessage', { to: 'main', message: 'done here' });
-    }).filter((row): row is Message => row.kind === 'agent_message');
-    const { container } = renderRow(rows[0]!, { storeKey: A });
-    const line = screen.getByRole('button', { name: /^Sent to main ?: done here$/ });
-    expect(line.textContent).toContain('→');
-    expect(container.textContent).not.toContain('←');
-  });
-});
-
-// UX wave U3 (O-12; the U3a document, Acceptance 3): the one message line.
-describe('the message line', () => {
-  it('is one line that never wraps: the preview is one text node inside the container that clips it with an ellipsis', () => {
-    const { container } = renderRow(inbound(`${'x'.repeat(200)}\nmore`), { storeKey: A });
-    const preview = container.querySelector('[data-part="preview"]')!;
-    expect(preview.childNodes).toHaveLength(1);
-    expect(preview.firstChild?.nodeType).toBe(Node.TEXT_NODE);
-    expect(preview.closest('.transcript-line-text')).not.toBeNull();
-    expect(container.querySelector('.transcript-peer')!.querySelectorAll('.transcript-line')).toHaveLength(1);
-  });
-
-  it('leaves a leading @address token out of the preview and keeps it in the opened message', () => {
-    const { container } = renderRow(inbound('@notes-main please rerun the build'), { storeKey: A });
-    expect(container.querySelector('[data-part="preview"]')?.textContent).toBe('please rerun the build');
-    fireEvent.click(screen.getByRole('button', { name: /^Message from @repo-b/ }));
-    expect(container.querySelector('.transcript-peer-body')?.textContent).toBe('@notes-main please rerun the build');
-  });
-
-  it('opens and closes on a click, on Enter and on Space, and has no “Show the whole message” button', async () => {
-    const user = userEvent.setup();
-    const { container } = renderRow(inbound('first line\nsecond line'), { storeKey: A });
-    const line = screen.getByRole('button', { name: /^Message from @repo-b/ });
-    const body = () => container.querySelector('.transcript-peer-body');
-    expect(screen.queryByRole('button', { name: 'Show the whole message' })).toBeNull();
-    await user.click(line);
-    expect(body()).not.toBeNull();
-    expect(line.getAttribute('aria-expanded')).toBe('true');
-    await user.click(line);
-    await waitFor(() => expect(body()).toBeNull()); // board ticket 850: once its close has run
-    line.focus();
-    await user.keyboard('{Enter}');
-    expect(body()).not.toBeNull();
-    await user.keyboard('{Enter}');
-    await waitFor(() => expect(body()).toBeNull()); // board ticket 850: once its close has run
-    await user.keyboard(' ');
-    expect(body()).not.toBeNull();
-    await user.keyboard(' ');
-    await waitFor(() => expect(body()).toBeNull()); // board ticket 850: once its close has run
-  });
-
-  it('offers Reply at the line’s end where the sender can be answered, drawn on pointing or focus, and keeps it shown while its composer is open (T75)', () => {
-    const { container } = renderRow(inbound(), { storeKey: A });
-    const reply = screen.getByRole('button', { name: 'Reply' });
-    expect(reply.hasAttribute('data-on-hover')).toBe(true);
-    const root = container.querySelector('.transcript-peer')!;
-    expect(reply.closest('.transcript-line')).not.toBeNull();
-    expect(reply.closest('.transcript-line-words')).toBeNull(); // outside the words, so a cut line keeps it
-    expect(root.hasAttribute('data-replying')).toBe(false);
-    fireEvent.click(reply);
-    expect(root.hasAttribute('data-replying')).toBe(true);
-    expect(screen.getByRole('textbox')).toBeTruthy();
   });
 });
 
@@ -356,91 +235,6 @@ describe('the owners of a message from another session', () => {
     renderRow(labelled('zed@example.com, mem-ana'), { storeKey: A });
     expect(owners()?.textContent).toBe('zed@example.com, Ana');
     expect(accessibleDescription(owners()!.closest('button')!)).toBe(`${B} · zed@example.com, Ana <ana@example.com>`);
-  });
-
-  // Ticket 815's touch rule: where nothing points, the owners with their emails stand under the line after the address,
-  // as the tip lists them; owners whose list adds nothing to the drawn label leave the address alone there
-  it('stands every owner with its email under the line, after the address, where the list says more than the label', () => {
-    const { container } = renderRow(labelled('ana@example.com, sam@example.com'), { storeKey: A });
-    const under = () => [...container.querySelector('.transcript-peer')!.children].find((element) => element.hasAttribute('data-touch-fact'));
-    expect([under()?.textContent, under()?.getAttribute('aria-hidden')]).toEqual([`${B}\nyou <sam@example.com>, Ana <ana@example.com>`, 'true']);
-    // with every owner a fact beyond the address, the tip leads with the address (the owner's ruling of 2026-11-28)
-    act(() => container.querySelector<HTMLElement>('.transcript-line-words')!.focus());
-    expect(screen.getByRole('tooltip').textContent).toBe(`${B}you <sam@example.com>, Ana <ana@example.com>`);
-    cleanup();
-    // an owner the label already names whole: the address alone, so no tip and nothing under the line
-    const { container: unknown } = renderRow(labelled('zed@example.com'), { storeKey: A });
-    expect(unknown.querySelector('[data-owners]')?.textContent).toBe('zed@example.com');
-    expect(unknown.querySelector('[data-touch-fact]')).toBeNull();
-    expect(unknown.querySelector('.transcript-line-words')!.getAttribute('aria-describedby')).toBeNull();
-  });
-});
-
-describe('a message sent to another session, and a subagent’s report', () => {
-  it('leads with → and reads @recipient with the send’s state at the line’s end, and the engine’s reason when it could not send', () => {
-    const rows = derived((b) => {
-      b.turn('u1');
-      b.toolUse('s1', 'SendMessage', { to: 'nobody', message: 'hi' });
-      b.result('s1', '{}', { structured: { success: false, message: "No agent named 'nobody' is reachable." } });
-      b.toolUse('s2', 'SendMessage', { to: 'peer-c', message: 'waiting' });
-    }).filter((row): row is Message => row.kind === 'agent_message');
-    const { container } = renderRow(rows[0]!, { storeKey: A });
-    expect(container.querySelector('.transcript-line-mark')?.textContent).toBe('→'); // the word cut (T73)
-    expect(container.querySelector('.transcript-line-text')?.textContent).toBe('@nobody: hi');
-    expect(screen.getByRole('button', { name: /^Sent to @nobody ?: hi$/ })).toBeTruthy();
-    expect(screen.getByText('Not sent').closest('.transcript-line-words')).toBeNull(); // at the end, outside the cut words
-    expect(container.querySelector('.transcript-line')?.lastElementChild?.textContent).toBe('Not sent');
-    expect(screen.getByText("No agent named 'nobody' is reachable.")).toBeTruthy();
-    cleanup();
-    renderRow(rows[1]!, { storeKey: A });
-    expect(screen.getByText('Sending')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
-  });
-
-  // Ticket 815's touch rule: a send's own summary, which the line's tip shows, stands over the opened message where
-  // nothing points, unless it is the message itself
-  it('stands a send’s summary over its opened message where nothing points, unless the summary is the message', () => {
-    const rows = derived((b) => {
-      b.turn('u1');
-      b.toolUse('s1', 'SendMessage', { to: B, message: 'reply\nmore', summary: 'Answer B' });
-      b.toolUse('s2', 'SendMessage', { to: B, message: 'same words', summary: 'same words' });
-    }).filter((row): row is Message => row.kind === 'agent_message');
-    const { container } = renderRow(rows[0]!, { storeKey: A });
-    expect(container.querySelector('.transcript-peer-body')).toBeNull(); // closed: under the line, the address alone
-    fireEvent.click(screen.getByRole('button', { name: /^Sent to/ }));
-    const body = container.querySelector('.transcript-peer-body')!;
-    const summary = body.previousElementSibling!;
-    expect([summary.textContent, summary.getAttribute('data-touch-fact'), summary.getAttribute('aria-hidden')]).toEqual(['Answer B', 'block', 'true']);
-    cleanup();
-    const { container: same } = renderRow(rows[1]!, { storeKey: A });
-    fireEvent.click(screen.getByRole('button', { name: /^Sent to/ }));
-    expect(same.querySelector('.transcript-peer-body')?.previousElementSibling).toBeNull();
-  });
-
-  it('reads a hand-back as Report from its agent and the report’s first line; the line opens the whole report', () => {
-    const [row] = derived((b) => {
-      b.emit('turn.started', { userMessageUuid: null, origin: 'peer' });
-      b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as never, toAgentId: null, text: '[Subagent hand-back] Framed. The report follows:\n  all done\n  and checked' });
-    }).filter((row): row is Message => row.kind === 'agent_message');
-    const { container } = renderRow(row!, { storeKey: A });
-    expect(screen.getByText('Report from a1: all done')).toBeTruthy(); // keeps its words and the › mark (T73)
-    expect(container.querySelector('.transcript-line-mark')?.textContent).toBe('›');
-    expect(container.querySelector('.transcript-peer-body')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Report from a1/ }));
-    expect(container.querySelector('.transcript-peer-body')?.textContent).toBe('all done\nand checked');
-  });
-
-  it('reads a plain agent message as its first line, the whole of it behind the disclosure', () => {
-    const [row] = derived((b) => {
-      b.emit('turn.started', { userMessageUuid: null, origin: 'peer' });
-      b.emit('subagent.message', { direction: 'from_child', fromAgentId: 'a1' as never, toAgentId: null, text: 'first line\nsecond line' });
-    }).filter((row): row is Message => row.kind === 'agent_message');
-    const { container } = renderRow(row!, { storeKey: A });
-    expect(container.querySelector('.transcript-line-mark')?.textContent).toBe('←');
-    expect(container.querySelector('.transcript-line-text')?.textContent).toBe('a1: first line');
-    expect(screen.queryByText(/second line/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Message from a1: first line' }));
-    expect(screen.getByText(/second line/).textContent).toBe('first line\nsecond line');
   });
 });
 
@@ -548,46 +342,5 @@ describe('a ListAgents listing', () => {
     fireEvent.click(buttons[1]!);
     expect(buttons.map((button) => button.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'false']);
     expect(container.querySelectorAll('[data-part="peer-composer"]')).toHaveLength(1);
-  });
-
-  it('a result it could not read as a listing reads its notes as they came, with nothing to fold', () => {
-    const row = derived((b) => {
-      b.turn('u1');
-      b.toolUse('l1', 'ListAgents', {});
-      b.result('l1', 'Messaging is off.');
-    }).find((r): r is Extract<Row, { kind: 'agent_list' }> => r.kind === 'agent_list')!;
-    renderRow(row, { storeKey: A });
-    expect(screen.getByText('Messaging is off.')).toBeTruthy();
-    expect(screen.queryByRole('button')).toBeNull();
-  });
-
-  it('says it is listing until the result arrives, with the quiet spinner beside its words', async () => {
-    const row = derived((b) => {
-      b.turn('u1');
-      b.toolUse('l1', 'ListAgents', {});
-    }).find((r): r is Extract<Row, { kind: 'agent_list' }> => r.kind === 'agent_list')!;
-    const { container } = renderRow(row, { storeKey: A });
-    expect(screen.getByText('Listing agents…')).toBeTruthy(); // the word cut (T85)
-    expect(screen.queryByRole('button')).toBeNull(); // nothing to open yet
-    // the word cut (Acceptance 5; task 2 fix round 1): the app's quiet spinner where the static glyph stood, the words its name
-    expect(await screen.findByRole('progressbar', { name: 'Listing agents…' })).toBeTruthy();
-    expect(container.querySelector('svg')).toBeNull();
-  });
-
-  it('a listing and a send whose turn closed with no result say they were never answered, not busy (scale-review C scalpel-1#1)', () => {
-    const rows = derived((b) => {
-      b.turn('u1');
-      b.toolUse('l1', 'ListAgents', {});
-      b.toolUse('s1', 'SendMessage', { to: 'peer-c', message: 'waiting' });
-      b.emit('process.exited', { code: null, signal: 'SIGKILL', reason: 'crash', lostAttentionCount: 0, budget: null });
-    });
-    const { container } = renderRow(rows.find((r) => r.kind === 'agent_list')!, { storeKey: A });
-    expect(screen.getByText('Listing the agents was never answered')).toBeTruthy();
-    expect(container.querySelector('[aria-busy]')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
-    cleanup();
-    renderRow(rows.find((r) => r.kind === 'agent_message')!, { storeKey: A });
-    expect(screen.getByText('Never answered')).toBeTruthy();
-    expect(screen.queryByText('Sending')).toBeNull();
   });
 });

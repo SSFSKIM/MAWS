@@ -1,13 +1,12 @@
 // Question sheet records for tests (docs/doperpowers/plans/2026-11-23-question-sheet-c3-maws-app.md §E): a fixture of
 // the pinned set seeded under a scratch sminos home, and a fixture's outcome staged for the stand-in door
 // (test/support/fake-sminos-cli.mjs) to replay. The fixtures are read in place and never edited.
-import { copyFileSync, cpSync, mkdirSync, readFileSync, readdirSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, readFileSync, renameSync, truncateSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 export const SHEET_FIXTURES = join(__dirname, '../fixtures/sheet/set/fixtures');
 export const FAKE_SMINOS = join(__dirname, 'fake-sminos-cli.mjs');
 
-export const fixtureCases = (): string[] => readdirSync(SHEET_FIXTURES).sort();
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'));
 export const fixtureSession = (name: string): string => (readJson(join(SHEET_FIXTURES, name, 'case.json')) as { session: string }).session;
 
@@ -15,8 +14,7 @@ export const fixtureSession = (name: string): string => (readJson(join(SHEET_FIX
  * The model this build's reader computes from one side of a fixture: the case's `show.<side>.json`, what a reader of the
  * set's version 6 prints (the hosted store's H4 made MAWS's reader one of version 4, the question sheet's C9 one of
  * version 6: a video's `changed`). A case new in version 4, 5 or 6 also publishes `earlier.<side>.json`, what a reader of
- * the version before computes from the same record, which no reader of this build is (src/shared/sheet/video.test.ts
- * holds version 6's to what this one computes less a video's `changed`). Null where the side has no record.
+ * the version before computes from the same record, which no reader of this build is. Null where the side has no record.
  */
 export function readerModel(name: string, side: 'before' | 'after'): unknown {
   return readJson(join(SHEET_FIXTURES, name, `show.${side}.json`));
@@ -163,4 +161,3 @@ export const delivered = (key: string, at: string) => (state: StoredState): Stor
 
 /** An open question dismissed by the person and delivered: into `closed` as `dismissed`. */
 export const closedDismissed = (id: string, key: string, at: string) => (state: StoredState): StoredState => closing(state, id, { how: 'dismissed', at, key });
-

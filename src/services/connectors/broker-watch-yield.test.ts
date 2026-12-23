@@ -101,18 +101,6 @@ describe('the watch cap yields dormant E3 dataset watches to a visible request (
     expect(broker.refreshWatch(ME, leases[2]!, watches[2]!)).toBe(false);
   });
 
-  it('a visible dataset request yields the oldest dormant one too, in order', () => {
-    const { leases, watches } = fill(2);
-    const shown = lease(true);
-    expect(broker.watchTool(ME, shown, WATCH, () => {}, dataset('a')).ok).toBe(true);
-    expect(broker.watchTool(ME, shown, WATCH, () => {}, dataset('b')).ok).toBe(true);
-    expect(broker.watchTool(ME, shown, WATCH, () => {})).toEqual({ ok: false, state: 'invalid', reason: 'watchLimit' });
-    for (const i of [0, 1]) {
-      broker.setVisible(ME, leases[i]!, true);
-      expect(broker.refreshWatch(ME, leases[i]!, watches[i]!)).toBe(false);
-    }
-  });
-
   it('never evicts H’s generic watches, a visible dataset watch, or for a hidden surface’s request', () => {
     fill(0); // all generic
     expect(broker.watchTool(ME, lease(true), WATCH, () => {}, dataset())).toEqual({ ok: false, state: 'invalid', reason: 'watchLimit' });

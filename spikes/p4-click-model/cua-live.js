@@ -5,8 +5,8 @@
 // The order: setup, L8, L0, L1 … L7. L8 comes first because it makes no native edit: it must run while the page's undo
 // stack (Blink's) is empty, which is what the Edit menu's Undo turns on (findings.txt finding 1); it needs no input source.
 //
-// The protocol. e2e/presentations-ime-live.spec.ts (`pnpm e2e:ime-live`) brings MAWS up foreground, and for each case
-// writes /tmp/maws-ime-live/<case>.ready.json (what to press: page px, the window, the steps in words), then waits for
+// The protocol, of a spec since deleted (e2e/presentations-ime-live.spec.ts, in git history before 2026-12-23): it
+// brings MAWS up foreground, and for each case writes /tmp/maws-ime-live/<case>.ready.json (what to press: page px, the window, the steps in words), then waits for
 // /tmp/maws-ime-live/<case>.done. For each case the session:
 //   1. reads <case>.ready.json (Bash: cat), and sets `T = <its page targets>` at the top of the case's cell;
 //   2. runs the case's cell below through mcp__plugin_cua_cua_repl__js (one call; observe its output and screenshot);
@@ -75,7 +75,7 @@ await keys('g k s r m f');
 await wait(300);
 await press(T.empty);
 // result: a reads 한글; Q2: the first keydown keyCode 229 not composing, compositionStartText '' (mode clear).
-// The run writes /tmp/maws-ime-live/l1-hangul.json: copy it to e2e/fixtures/ime/l1-hangul.json on the branch after.
+// The run writes /tmp/maws-ime-live/l1-hangul.json.
 
 // ---- cell: L2, the carried consonant: 하나, into b, whose text is one bold run (the clear keeps it bold through the
 // stored marks ProseMirror wraps the cursor in at compositionstart: a DOM write at the composition's start; findings Q2).

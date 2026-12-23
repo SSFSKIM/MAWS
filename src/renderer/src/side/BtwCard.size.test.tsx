@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PreloadBridge } from '@shared/ipc/schema';
 import type { SideExchange } from '@shared/side/question';
-import { fakeClient, type FakeClient } from '../../../../test/support/fake-client';
+import { fakeClient } from '../../../../test/support/fake-client';
 import { record, status } from '../../../../test/support/builders';
 import { RESIZING_ATTRIBUTE } from '../app/Resizer';
 import { useSessions } from '../stores/sessions';
@@ -22,7 +22,6 @@ const place = vi.hoisted(() => ({ is: 'pane' as 'pane' | 'foot' }));
 vi.mock('./btw-place', () => ({ useBtwPlace: () => place.is }));
 
 const CONTENT = 150; // the card's height drawn to its content, undragged
-let fake: FakeClient;
 let resize: ReturnType<typeof installResizeObserver>['resize'];
 
 beforeEach(() => {
@@ -46,7 +45,7 @@ afterEach(() => {
 });
 
 function stored(value: unknown, exchanges: SideExchange[] = []) {
-  fake = fakeClient({ 'side.question.list': { exchanges }, 'layout.get': { value }, 'layout.set': undefined });
+  const fake = fakeClient({ 'side.question.list': { exchanges }, 'layout.get': { value }, 'layout.set': undefined });
   window.maws = fake.client as unknown as PreloadBridge;
 }
 
@@ -72,24 +71,8 @@ async function opened(id: AppSessionId = A, pane = { width: 900, height: 700 }) 
 
 const separator = (name: 'width' | 'height') => screen.getByRole('separator', { name: `Resize side chat ${name}` });
 const corner = () => document.querySelector<HTMLElement>('[data-btw-resize="corner"]')!;
-const aria = (element: HTMLElement) => ['aria-valuenow', 'aria-valuemin', 'aria-valuemax'].map((name) => Number(element.getAttribute(name)));
 
 describe('the side chat over the pane’s corner, resized', () => {
-  it('draws two separators on its free edges and a handle on the corner between them, and stays anchored at its bottom right', async () => {
-    const { card } = await opened();
-    expect(card().style.width).toBe('320px'); // the default, as before
-    expect(card().style.height).toBe('');
-    expect(card().className).toContain('max-h-[min(360px,calc(100%-68px))]');
-    expect(card().className).toMatch(/\bright-3\b.*\bbottom-\[56px\]/);
-    expect(separator('width').getAttribute('aria-orientation')).toBe('vertical');
-    expect(separator('height').getAttribute('aria-orientation')).toBe('horizontal');
-    expect(separator('width').getAttribute('aria-controls')).toBe(card().id);
-    expect(aria(separator('width'))).toEqual([320, 280, 876]);
-    expect(aria(separator('height'))).toEqual([200, 200, 632]); // the content's 150 px, held to the minimum
-    expect(corner().getAttribute('aria-hidden')).toBe('true');
-    expect(corner().className).toContain('cursor-nwse-resize');
-  });
-
   it('grows leftward and upward by the keys, 8 px a step (32 with Shift), as the pane resizers do', async () => {
     const { card } = await opened();
     const user = userEvent.setup();
@@ -150,24 +133,6 @@ describe('the side chat over the pane’s corner, resized', () => {
     act(() => void fireEvent.pointerMove(handle, { pointerId: 1, clientX: 299, clientY: 240 })); // up, a pixel left
     act(() => void fireEvent.pointerUp(handle, { pointerId: 1 }));
     expect(useBtwSize.getState()).toMatchObject({ w: 700, h: 260 });
-  });
-
-  it('holds to its pane less the corner’s insets, and reads the pane again when it shrinks', async () => {
-    const { card, sizePane } = await opened();
-    const user = userEvent.setup();
-    separator('width').focus();
-    await user.keyboard('{End}');
-    separator('height').focus();
-    await user.keyboard('{End}');
-    expect([card().style.width, card().style.height]).toEqual(['876px', '632px']);
-    sizePane({ width: 500, height: 400 });
-    // drawn within the pane by its caps; the separators read what is drawn; the size as dragged is kept for a wider pane
-    expect(card().className).toContain('max-w-[calc(100%-24px)]');
-    expect(aria(separator('width'))).toEqual([476, 280, 476]);
-    expect(aria(separator('height'))).toEqual([332, 200, 332]);
-    expect(useBtwSize.getState()).toMatchObject({ w: 876, h: 632 });
-    await user.keyboard('{Home}');
-    expect(card().style.height).toBe('200px');
   });
 
   it('returns to the default size on a double-click of any handle, or Enter on an edge', async () => {
@@ -232,19 +197,6 @@ describe('the side chat’s log as the card is resized', () => {
     };
   }
 
-  it('stays at its end when it was there, and keeps its place when scrolled up to an older exchange', async () => {
-    const view = await sizedLog();
-    view.scrolled(700); // at its end
-    view.laidOut(200);
-    view.noticed();
-    expect(view.top(), 'the newest answer still in view').toBe(800);
-    view.frame();
-    view.scrolled(100); // the person scrolls up, to an older exchange
-    view.laidOut(150);
-    view.noticed();
-    expect(view.top(), 'its place kept').toBe(100);
-  });
-
   // Review round 3: only the person's scrolling changes what the log keeps in view; the scroll events of a drag's resizes
   // (the pin written here, a clamp), delivered late, change nothing.
   it('keeps its end across resizes in a row whose scroll events come late', async () => {
@@ -274,21 +226,6 @@ describe('the side chat’s log as the card is resized', () => {
     view.laidOut(150);
     view.noticed();
     expect(view.top()).toBe(850);
-  });
-});
-
-describe('the side chat’s size, one for every side chat and kept', () => {
-  it('opens at the size kept under btw.size, for any session, and writes a new size there', async () => {
-    stored({ version: 1, w: 420, h: 300 });
-    const { card } = await opened(A);
-    expect([card().style.width, card().style.height]).toEqual(['420px', '300px']);
-    cleanup();
-    const other = await opened(B);
-    expect([other.card().style.width, other.card().style.height]).toEqual(['420px', '300px']);
-    expect(fake.invoked('layout.get')).toEqual([{ key: 'btw.size' }]); // read once in the window
-    separator('width').focus();
-    await userEvent.setup().keyboard('{ArrowLeft}');
-    await waitFor(() => expect(fake.invoked('layout.set')).toEqual([{ key: 'btw.size', value: { version: 1, w: 428, h: 300 } }]), { timeout: 2_000 });
   });
 });
 

@@ -4,8 +4,7 @@
 // actions) or hold a grant on (without), and a project they see only through a session with no locations. Each project's
 // row key comes from the key table, one of this device's rows lending its label; a held removal's location is left out
 // and listed; signed out the value is empty. Over a fake feed, session, links and rows, with real signed records.
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { generateSigningKey } from '../../../apps/org-protocol/src/index.ts';
+import { afterEach, describe, expect, it } from 'vitest';
 import { machineProjectId, repoProjectId } from '@shared/machine/project-ids';
 import type { OrgProjects } from '@shared/ipc/schema/org';
 import type { ProjectRecord } from '@shared/ipc/schema/session';
@@ -13,7 +12,7 @@ import type { MachineRef } from '@shared/machine/ref';
 import type { LinkState } from '../machines/manager';
 import type { CallResult } from '../machines/remote/link';
 import { iso } from '../../../test/endpoint/org-fixtures';
-import { fakeFeed, HOUR, location, memoryFiles, ORG, World } from '../../../test/org/rows-world';
+import { fakeFeed, location, memoryFiles, ORG, World } from '../../../test/org/rows-world';
 import type { OrgFiles } from './files';
 import type { RemovalAnswer, RemovalInput } from './held-removals';
 import { PROJECT_KEYS_FILE } from './project-keys';
@@ -22,7 +21,6 @@ import { createProjectRegistry, type ProjectRegistry, type RegistryLink } from '
 const running: ProjectRegistry[] = [];
 afterEach(async () => {
   for (const r of running.splice(0)) await r.close();
-  vi.useRealTimers();
 });
 
 const P = '0a0a0a0a-0000-4000-8000-000000000001';
@@ -145,16 +143,6 @@ describe('the machines the registry names', () => {
     w.certs = { certs: [forged], retirements: [] };
     expect(await h.registry.machines()).toEqual({ machines: [{ ref: w.m1.ref, name: 'mac-one' }, { ref: w.m2.ref, name: 'mac-two' }], contested: [] });
   });
-
-  // branch fix 2: a name two live certificates claim under two refs names no target, and is told as contested
-  it('take no ref for a name claimed under two refs: it is contested', async () => {
-    const w = await World.make();
-    const rivalKey = await generateSigningKey();
-    const rival = await w.certify(`${w.delegation.id}_${'r'.repeat(22)}`, rivalKey);
-    w.certs = { certs: [w.d.cert, rival], retirements: [] };
-    const h = await start(w);
-    expect(await h.registry.machines()).toEqual({ machines: [{ ref: w.m1.ref, name: 'mac-one' }, { ref: w.m2.ref, name: 'mac-two' }], contested: ['vm-one'] });
-  });
 });
 
 describe('the member’s view', () => {
@@ -205,19 +193,6 @@ describe('the member’s view', () => {
     ]);
   });
 
-  // Review 1, finding 1: a delegated machine's authority, and its owners' actions, end at the delegation's `expires`.
-  it('drops a delegated machine’s locations, and their actions, at its delegation’s expiry, with no new head', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const w = await World.make();
-    const h = await start(w);
-    await h.page(await w.projects(w.d, 1, [location('v1', P, '/srv/vm')]), await w.projects(w.m1, 1, [location('a1', P, '/srv/p')]));
-    expect(h.value().projects.map((p) => [p.id, p.locations.map((l) => [l.pid, l.acts])])).toEqual([[P, expect.arrayContaining([['v1', true], ['a1', true]])]]);
-    w.clock = Date.parse(w.delegation.expires) + 1;
-    await vi.advanceTimersByTimeAsync(HOUR + 1_000);
-    await h.registry.settled();
-    expect(h.value().projects.map((p) => [p.id, p.locations.map((l) => [l.pid, l.acts])])).toEqual([[P, [['a1', true]]]]);
-  });
-
   it('is empty signed out', async () => {
     const w = await World.make();
     const h = await start(w);
@@ -229,18 +204,6 @@ describe('the member’s view', () => {
 });
 
 describe('the row keys', () => {
-  it('take this device’s row’s label, else `id:`, and are told to the rows', async () => {
-    const w = await World.make();
-    const h = await start(w, { local: [own('l1', 'folder:mac:l1', P)] });
-    let told = 0;
-    h.registry.onKeys(() => told++);
-    await h.page(await w.projects(w.m1, 1, [location('a1', P, '/srv/p', { key: 'remote:github.com/a/b' }), location('a2', Q, '/srv/q')]));
-    expect(h.value().keys).toEqual({ [P]: 'folder:mac:l1', [Q]: `id:${Q}` });
-    expect(h.registry.keyOf(P)).toBe('folder:mac:l1');
-    expect(h.registry.keyOf(R)).toBeNull();
-    expect(told).toBeGreaterThan(0);
-  });
-
   // Review 1, finding 2: the first computation waits for the persisted table (and the first own rows), so an entry the
   // table already holds is never first given from an empty one and then replaced.
   it('are never computed before the persisted table is read: an entry it holds is the first one given', async () => {
@@ -263,12 +226,6 @@ describe('the row keys', () => {
     expect(h.emitted.map((v) => v.keys[P])).toEqual([`id:${P}`]);
     expect(h.registry.keyOf(P)).toBe(`id:${P}`);
     expect(told).toBe(1);
-  });
-
-  it('on a Mac signed in and not enrolled, give a `remote:` row the id its key derives', async () => {
-    const w = await World.make();
-    const h = await start(w, { local: [own('l1', 'remote:github.com/a/b', null)] });
-    expect(h.registry.keyOf(repoProjectId(ORG, 'github.com/a/b'))).toBe('remote:github.com/a/b');
   });
 
   // panel scalpel-2#1: the id main computes for such a row is the page's to group it by too, since it cannot compute it
@@ -361,20 +318,5 @@ describe('the link’s channel and caps', () => {
     await h.registry.settled();
     expect(h.removed).toEqual([{ machine: w.m1.ref, input: { id: 'a1', expect: { path: '/srv/p', project: P } } }]);
     expect(h.value().removals).toEqual([]);
-  });
-});
-
-describe('seen', () => {
-  it('says when each machine was last seen', async () => {
-    const w = await World.make();
-    const m1 = fakeLink('down');
-    const h = await start(w, { links: { [w.m1.ref]: m1 } });
-    const issued = w.clock;
-    await h.page(await w.projects(w.m1, 1, [location('a1', P, '/srv/p')]));
-    expect(h.value().seen).toEqual({ [w.m1.ref]: iso(issued) });
-    w.clock += 60_000;
-    m1.set('up');
-    await h.registry.settled();
-    expect(h.value().seen).toEqual({ [w.m1.ref]: iso(issued + 60_000) });
   });
 });

@@ -5,14 +5,14 @@
 // a new `mawsd` with the engine host's pid unchanged (the new one adopts it); `uninstall` leaves no plist and no job.
 //
 // P5 O5 M6 (docs/doperpowers/plans/2026-10-31-p5-o5-chromium.md, acceptance 6's second half): the render host's first run
-// under a unit. The unit's `mawsd` (Electron as Node, under launchd) is asked an export over machine.sock with no app
-// anywhere; it spawns the app's binary windowless as its own child (this checkout's Electron with the app root, as every
-// scene launches the app), the PDF lands under the profile, `mawsd.log` shows the start and the quiet exit, and the
-// status reads no render host after it. Its packaged case (`pnpm e2e:daemon-unit:packaged`, on a hosted Mac's packaged
-// job) installs the packaged app's own `mawsd` as the unit, starts the packaged app on the profile first (its
-// single-instance lock taken), and checks the render host is the bundle's binary on Interfaces §E's packaged line and
-// no second instance of the app. Linux's half (the render cache's Electron under Xvfb and a systemd user unit) is
-// the acceptance VM's run (spikes/u4-render-service/FINDINGS.md §4): no gate lane runs Linux e2e.
+// under a unit, packaged (`pnpm e2e:daemon-unit:packaged`, on a hosted Mac's packaged job). The packaged app's own
+// `mawsd` is installed as the unit, the packaged app started on the profile (its single-instance lock taken), and the
+// unit's `mawsd` (Electron as Node, under launchd) asked an export over machine.sock: it spawns the bundle's binary
+// windowless as its own child on Interfaces §E's packaged line, no second instance of the app, the PDF lands under the
+// profile, `mawsd.log` shows the start and the quiet exit, and the status reads no render host after it. A
+// render host with no app is src/mawsd/daemon-render.test.ts's and e2e/render-host.spec.ts's, under a private `mawsd`. Linux's half (the render
+// cache's Electron under Xvfb and a systemd user unit) is the acceptance VM's run
+// (spikes/u4-render-service/FINDINGS.md §4): no gate lane runs Linux e2e.
 //
 // It loads real LaunchAgents, so it runs only in CI (the hosted Macs, or the gate's own Mac): `pnpm e2e:daemon-unit`
 // refuses outside CI before Playwright starts, and so does this file before any test (./support/daemon-unit-guard.mjs). Its
@@ -148,19 +148,16 @@ test('the LaunchAgent: launchd starts mawsd at load; a kill -9 is followed by a 
   if (leftover !== null) throw leftover;
 });
 
-// The render host's binary: this checkout's Electron with the app root, or (P5 O5 M6, acceptance 6) the packaged app's
-// own binary MAWS_RENDER_HOST_EXECUTABLE names (`pnpm e2e:daemon-unit:packaged`, the packaged gate job on a hosted Mac),
-// resolved from the repository root as MAWS_E2E_EXECUTABLE is
+// The packaged app's own binary, which MAWS_RENDER_HOST_EXECUTABLE names (`pnpm e2e:daemon-unit:packaged`, the packaged
+// gate job on a hosted Mac), resolved from the repository root as MAWS_E2E_EXECUTABLE is
 const PACKAGED = process.env.MAWS_RENDER_HOST_EXECUTABLE ? resolve(REPO_ROOT, process.env.MAWS_RENDER_HOST_EXECUTABLE) : null;
 
-// The export with no app anywhere (the checkout's), or with the packaged app running on the same profile first, holding
-// its single-instance lock: the render host is the same bundle's binary, and must come up beside it as no second
-// instance of it (no `second-instance` in the app, no window gained), from Interfaces §E's packaged line
-// `<bundle>/Contents/MacOS/MAWS --render-host <profile>`, no app root
-async function renderUnderUnit(packaged: string | null): Promise<void> {
-  test.setTimeout(packaged === null ? 240_000 : 360_000);
-  if (packaged === null) expect(existsSync(MAWSD), 'the build has out/main/mawsd.js (scripts/e2e-build.sh plain)').toBe(true);
-  else expect(existsSync(packaged), `MAWS_RENDER_HOST_EXECUTABLE exists: ${packaged} (pnpm build:app)`).toBe(true);
+// An export with the packaged app running on the same profile first, holding its single-instance lock: the render host is
+// the same bundle's binary, and must come up beside it as no second instance of it (no `second-instance` in the app, no
+// window gained), from Interfaces §E's packaged line `<bundle>/Contents/MacOS/MAWS --render-host <profile>`, no app root
+async function renderUnderUnit(packaged: string): Promise<void> {
+  test.setTimeout(360_000);
+  expect(existsSync(packaged), `MAWS_RENDER_HOST_EXECUTABLE exists: ${packaged} (pnpm build:app)`).toBe(true);
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'maws-o5-unit-')));
   const profile = join(root, 'profile');
   const pids = new Set<number>();
@@ -172,24 +169,21 @@ async function renderUnderUnit(packaged: string | null): Promise<void> {
   try {
     // the scratch engine store, as a launch gives a private daemon; a short quiet period so the scene sees the host end
     const env = { CLAUDE_CONFIG_DIR: join(profile, 'claude-config'), MAWS_CLAUDE_USAGE_DIR: join(profile, 'claude-usage'), MAWS_MACHINE_ROLE: 'laptop', MAWS_RENDER_QUIET_MS: '5000' };
-    unit = await installUnitDaemon({ root: REPO_ROOT, userData: profile, label: e2eLabel(RUN, packaged === null ? 'render' : 'render-packaged'), env, ...(packaged !== null && { program: packagedProgram(packaged) }) });
+    unit = await installUnitDaemon({ root: REPO_ROOT, userData: profile, label: e2eLabel(RUN, 'render-packaged'), env, program: packagedProgram(packaged) });
     pids.add(unit.pid);
     expect((await unit.status()).render, 'no render host at the unit’s start').toMatchObject({ state: 'off', pid: null });
 
-    let windowsBefore = 0;
-    if (packaged !== null) {
-      // the app on the profile, its single-instance lock taken; its own start of a private mawsd loses to the unit's lock
-      // and it attaches to the unit (the same build: no restart asked)
-      process.env.MAWS_E2E_EXECUTABLE = packaged;
-      app = await launchMaws({ userData: profile, keepConfigHome: true, env: { MAWS_HOST_MODE: 'daemon', MAWS_MACHINE_ROLE: 'laptop' } });
-      pids.add(app.app.process().pid!);
-      windowsBefore = await app.app.evaluate(({ app: electronApp, BrowserWindow }) => {
-        const seen = globalThis as { secondInstances?: string[][] };
-        seen.secondInstances = [];
-        electronApp.on('second-instance', (_event, argv) => void seen.secondInstances!.push(argv));
-        return BrowserWindow.getAllWindows().length;
-      });
-    }
+    // the app on the profile, its single-instance lock taken; its own start of a private mawsd loses to the unit's lock
+    // and it attaches to the unit (the same build: no restart asked)
+    process.env.MAWS_E2E_EXECUTABLE = packaged;
+    app = await launchMaws({ userData: profile, keepConfigHome: true, env: { MAWS_HOST_MODE: 'daemon', MAWS_MACHINE_ROLE: 'laptop' } });
+    pids.add(app.app.process().pid!);
+    const windowsBefore = await app.app.evaluate(({ app: electronApp, BrowserWindow }) => {
+      const seen = globalThis as { secondInstances?: string[][] };
+      seen.secondInstances = [];
+      electronApp.on('second-instance', (_event, argv) => void seen.secondInstances!.push(argv));
+      return BrowserWindow.getAllWindows().length;
+    });
 
     const page = '<!doctype html><html><head><title>Unit</title></head><body><h1>UNIT_RENDER_HOST</h1></body></html>';
     const { artifact } = await unit.request<{ artifact: { id: string; revision: number } }>('artifacts.create', { kind: 'html', title: 'Unit page', content: { bytes: new TextEncoder().encode(page), name: 'index.html' } });
@@ -204,18 +198,13 @@ async function renderUnderUnit(packaged: string | null): Promise<void> {
     expect(log()).toContain(`[render] the render host is ready (pid ${host})`);
     // its own line, which mawsd reads from the stderr it piped at the spawn (render-seam.ts's spawnRenderHost)
     expect(log(), 'the render host announces the profile it serves').toContain(`[render-host] ready: serving ${profile} `);
-    if (packaged !== null || isAlive(host)) {
-      // the packaged case reads it within its 5 s quiet period: the export has just returned
-      expect(ps(host, 'ppid'), 'the unit’s mawsd spawned it').toBe(String(unit.pid));
-      expect(ps(host, 'ucomm'), 'the binary it runs').toBe(basename(packaged ?? electronBinary()));
-      if (packaged === null) expect(ps(host, 'command'), 'the app’s binary, windowless, on the app root and the profile').toContain(` ${REPO_ROOT} --render-host ${profile}`);
-      else expect(ps(host, 'command').split(' ').slice(1).join(' '), 'the bundle’s binary with no app root, on the profile').toBe(`--render-host ${profile}`);
-    }
-    if (app !== null) {
-      const after = await app.app.evaluate(({ BrowserWindow }) => ({ secondInstances: (globalThis as { secondInstances?: string[][] }).secondInstances, windows: BrowserWindow.getAllWindows().length }));
-      expect(after.secondInstances, 'the running app heard no second instance').toEqual([]);
-      expect(after.windows, 'and gained no window').toBe(windowsBefore);
-    }
+    // read within its 5 s quiet period: the export has just returned
+    expect(ps(host, 'ppid'), 'the unit’s mawsd spawned it').toBe(String(unit.pid));
+    expect(ps(host, 'ucomm'), 'the binary it runs').toBe(basename(packaged));
+    expect(ps(host, 'command').split(' ').slice(1).join(' '), 'the bundle’s binary with no app root, on the profile').toBe(`--render-host ${profile}`);
+    const after = await app.app.evaluate(({ BrowserWindow }) => ({ secondInstances: (globalThis as { secondInstances?: string[][] }).secondInstances, windows: BrowserWindow.getAllWindows().length }));
+    expect(after.secondInstances, 'the running app heard no second instance').toEqual([]);
+    expect(after.windows, 'and gained no window').toBe(windowsBefore);
     await expect.poll(log, { timeout: 30_000, message: 'the render host ended after its quiet period' }).toContain('[render] quiet for 5 s: ending the render host');
     await expect.poll(() => isAlive(host), { timeout: 15_000, message: 'the render host exited' }).toBe(false);
     expect((await unit.status()).render, 'the status reads no render host after it').toMatchObject({ state: 'off', pid: null });
@@ -230,11 +219,7 @@ async function renderUnderUnit(packaged: string | null): Promise<void> {
   if (leftover !== null) throw leftover;
 }
 
-test('the render host under the LaunchAgent: the unit’s mawsd spawns the app’s binary windowless for an export with no app, the PDF under the profile, then ends it when quiet', async () => {
-  await renderUnderUnit(null);
-});
-
 test('packaged: the packaged app’s unit spawns the bundle’s own binary as the render host beside the app holding the profile’s lock, no second instance of it and no window, then ends it when quiet', async () => {
   test.skip(PACKAGED === null, 'pnpm e2e:daemon-unit:packaged names the packaged binary (MAWS_RENDER_HOST_EXECUTABLE)');
-  await renderUnderUnit(PACKAGED);
+  await renderUnderUnit(PACKAGED!);
 });

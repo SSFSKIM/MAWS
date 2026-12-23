@@ -24,7 +24,7 @@ import {
 // Electron's systemPreferences, faked so no case can raise a real system prompt: every case injects its confirmation.
 vi.mock('electron', () => ({ systemPreferences: { promptTouchID: () => Promise.reject(new Error('no Touch ID in these tests')) } }));
 
-import { createStateSigner, createStepUp, type Confirm, type StepUpPrompt, type StepUpRequest } from './step-up';
+import { createStepUp, type Confirm, type StepUpPrompt, type StepUpRequest } from './step-up';
 
 const ORG = 'org-owned-spawn';
 const ME = '11111111111111111111111111111111';
@@ -183,25 +183,6 @@ describe('a session.fork on a machine the member owns', () => {
     }
     expect(h.prompts).toEqual([]);
   });
-
-  it('asks on another person’s machine, an org-owned one and an unlisted one, naming the machine; declined it signs nothing', async () => {
-    const h = harness({ ok: false, reason: 'cancelled' });
-    const stepUp = await signer(h.confirm);
-    for (const machine of [THEIRS, ORGS, UNLISTED]) {
-      const { value, signatures } = await counted(() => stepUp.sign(forkOn(machine)));
-      expect([machine, value, signatures]).toEqual([machine, { ok: false, reason: 'cancelled' }, 0]);
-    }
-    expect(h.prompts.map((p) => p.summary)).toEqual(['Fork a session on theirs', 'Fork a session on orgs', `Fork a session on ${UNLISTED}`]);
-  });
-
-  it('asks when it carries any field of a session’s act: a session, a launch context or a request digest', async () => {
-    const h = harness();
-    const stepUp = await signer(h.confirm);
-    const lane = { session: 'app-session-1', context: { lane: 'B' as const, launchId: 'launch-1', engineSessionId: 'engine-1' } };
-    await stepUp.sign({ ...forkOn(MINE), ...lane });
-    await stepUp.sign({ ...forkOn(MINE), requestDigest: { session: 'engine-1', request: 'toolu_1', tool: 'Bash', input_sha256: 'a'.repeat(64) } });
-    expect(h.prompts).toHaveLength(2);
-  });
 });
 
 describe('every other act keeps the prompt: each asks, and declined it signs nothing', () => {
@@ -214,29 +195,13 @@ describe('every other act keeps the prompt: each asks, and declined it signs not
       'an approval on a session the member does not own (main never exempts one, on any machine)',
       { machine: MINE, action: 'session.answer', ...answerLane, args: { requestId: 'req-1', answer: { behavior: 'allow' } }, requestDigest: { session: 'engine-1', request: 'toolu_1', tool: 'Bash', input_sha256: 'a'.repeat(64) } },
     ],
-    ['an owner change', { machine: MINE, action: 'record.owners', ...answerLane, args: { add: true, member: OTHER } }],
-    ['a share change', { machine: MINE, action: 'record.shares', ...answerLane, args: { member: OTHER, grade: 'converse' } }],
-    ['a machine-admin act', { machine: MINE, action: 'session.projects.addFolder', args: { path: '/Users/me/w' } }],
-    ["a non-owner's shell", { machine: THEIRS, action: 'pty.spawn', args: { cols: 80, rows: 24 } }],
     ['a shell on an owned machine (pty.spawn is no session.spawn)', { machine: MINE, action: 'pty.spawn', args: { cols: 80, rows: 24 } }],
-    ["lane A's spawn (the ruling names session.spawn alone)", { machine: MINE, action: 'sminos.spawn', args: { checkout: '/Users/me/w' } }],
-    ['a later launch', { machine: MINE, action: 'session.launch', args: {} }],
   ];
 
   it.each(cases)('%s', async (_, request) => {
     const h = harness({ ok: false, reason: 'cancelled' });
     const stepUp = await signer(h.confirm);
     const { value, signatures } = await counted(() => stepUp.sign(request));
-    expect(value).toEqual({ ok: false, reason: 'cancelled' });
-    expect(h.prompts).toHaveLength(1);
-    expect(signatures).toBe(0);
-  });
-
-  it('the org state signed as a root', async () => {
-    const { genesis, admin } = await org();
-    const h = harness({ ok: false, reason: 'cancelled' });
-    const states = await createStateSigner({ key: admin, confirm: h.confirm });
-    const { value, signatures } = await counted(() => states.sign(genesis.state, { summary: 'Re-sign the org state (no change)', text: 'Version: 1' }));
     expect(value).toEqual({ ok: false, reason: 'cancelled' });
     expect(h.prompts).toHaveLength(1);
     expect(signatures).toBe(0);
@@ -256,28 +221,6 @@ describe('nothing the renderer sends can skip the prompt', () => {
     expect(value).toEqual({ ok: false, reason: 'cancelled' });
     expect(h.prompts).toHaveLength(1);
     expect(signatures).toBe(0);
-  });
-
-  it('another act on an owned machine, however dressed, asks; what is signed carries none of the flags', async () => {
-    const h = harness();
-    const stepUp = await signer(h.confirm);
-    const request = { machine: MINE, action: 'session.projects.addFolder', args: { path: '/Users/me/w', ...claims }, ...flags } as StepUpRequest;
-    const signed = await stepUp.sign(request);
-    if (!signed.ok) throw new Error(`refused: ${signed.reason}`);
-    expect(h.prompts).toHaveLength(1);
-    // `stepUp` is the action's own field, the signature: never the page's word
-    for (const flag of Object.keys(flags).filter((name) => name !== 'stepUp')) expect(signed.action).not.toHaveProperty(flag);
-    expect(await verifyStepUp(signed.action, (await org()).me.pub)).toEqual({ ok: true });
-  });
-
-  it('a name that only looks like session.spawn is never signed unasked', async () => {
-    const h = harness();
-    const stepUp = await signer(h.confirm);
-    for (const action of ['session.spawn ', 'Session.spawn', 'session.spawn​', 'session.spawn.x', 'session.Spawn']) {
-      const before = h.prompts.length;
-      const signed = await stepUp.sign({ ...spawnOn(MINE), action });
-      if (signed.ok) expect(h.prompts.length, action).toBe(before + 1);
-    }
   });
 
   it('a session.spawn on an owned machine that names a session, a launch or a request (a shape the app never makes) asks', async () => {

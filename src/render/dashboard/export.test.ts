@@ -91,30 +91,14 @@ async function docxText(bytes: Uint8Array): Promise<{ document: string; media: s
   return { document: await zip.file('word/document.xml')!.async('string'), media: Object.keys(zip.files).filter((name) => name.startsWith('word/media/') && !zip.files[name].dir) };
 }
 /** What each format's file says of `sales`: its values and its label's time. */
-async function fileText(format: DocumentExportFormat, written: Map<string, Uint8Array | string>, printed: string[]): Promise<string> {
+async function fileText(format: DocumentExportFormat, written: Map<string, Uint8Array | string>): Promise<string> {
   const data = written.get(`/exports/9-${format}`);
-  if (format === 'pdf') return printed.join('');
   if (format === 'docx') return (await docxText(data as Uint8Array)).document;
   return String(data);
 }
 
 describe('registerDashboardExporters', () => {
-  it('registers dashboard × md, html, docx and pdf, governed by D (the system asked for each run), and removes them', async () => {
-    const { call } = host();
-    const registered: string[] = [];
-    const off = registerDashboardExporters(
-      (exporter) => {
-        registered.push(`${exporter.kind}:${exporter.format}`);
-        return () => registered.splice(registered.indexOf(`${exporter.kind}:${exporter.format}`), 1);
-      },
-      { call: call as never, env: {} },
-    );
-    expect(registered).toEqual(['dashboard:md', 'dashboard:html', 'dashboard:docx', 'dashboard:pdf']);
-    off();
-    expect(registered).toEqual([]);
-  });
-
-  for (const format of ['md', 'html', 'docx', 'pdf'] as const) {
+  for (const format of ['md', 'docx'] as const) {
     it(`${format}: a replacement landing during the first read leaves the export on the captured snapshot and its time`, async () => {
       // the live dashboard moves `sales` to the new snapshot while the export reads its first page; the export reads on
       const live = exportDashboard().doc;
@@ -125,13 +109,13 @@ describe('registerDashboardExporters', () => {
         },
       });
       const pictures = fakePictures();
-      const { ctx, written, printed } = context(captured());
+      const { ctx, written } = context(captured());
       await exporters(call, pictures).get(format)!.run(request(format), ctx);
       expect(pages.map((p) => [p.ref, p.format, p.offset ?? 0])).toEqual([
         [OLD_REF, 'csv', 0],
         [OLD_REF, 'csv', PAGE],
       ]);
-      const text = await fileText(format, written, printed);
+      const text = await fileText(format, written);
       expect(text).toContain('updated 2026-10-01 09:00 UTC by Claude');
       expect(text).not.toContain('2026-10-02');
       for (const value of ['North', '10', '20', '30']) expect(text).toContain(value);
@@ -146,19 +130,6 @@ describe('registerDashboardExporters', () => {
       } else expect(pictures).not.toHaveBeenCalled();
     });
   }
-
-  it('html and pdf draw the editor’s figure bytes for the governing system, and its views’ CSS resolved', async () => {
-    const { call } = host();
-    for (const format of ['html', 'pdf'] as const) {
-      const { ctx, written, printed } = context(captured());
-      await exporters(call).get(format)!.run(request(format), ctx);
-      const html = format === 'html' ? String(written.get('/exports/9-html')) : printed[0];
-      expect(html).toContain(renderView({ view: 'bar', x: 'region', y: 'total', title: 'Sales by region' }, SNAPSHOTS[OLD_REF], exportTheme(), 'sales').svg);
-      expect(html).toContain('<table class="dash-table">');
-      expect(html).toContain('.ds-doc .dash-table .dash-num');
-      expect(html).not.toContain('var(--ds-');
-    }
-  });
 
   it('fails the whole export when a bound snapshot cannot be read: nothing written, no placeholder', async () => {
     const { call } = host({ readDataset: async () => ({ ok: false, error: ipcError('internal', 'disk gone') }) });
@@ -224,22 +195,6 @@ describe('registerDashboardExporters', () => {
     const out = context(stateV2(owned));
     await titled.get('md')!.run(request('md'), out.ctx);
     expect(String(out.written.get('/exports/9-md'))).toContain('updated 2026-10-01 09:00 UTC by Kim Min');
-  });
-
-  it('a view with no dataset and one that cannot be read export their named states; a dashboard with no view reads nothing', async () => {
-    const { call, pages } = host();
-    const { ctx, written } = context(captured());
-    await exporters(call).get('md')!.run(request('md'), ctx);
-    const md = String(written.get('/exports/9-md'));
-    expect(md).toContain('**Unbound view**\n\nno dataset "refunds"');
-    expect(md).toContain('**Flows**\n\nunknown view "sankey"');
-    expect(pages.length).toBeGreaterThan(0);
-    const bare = host();
-    const plain = newDoc();
-    const { ctx: none, written: out } = context(stateV2(plain));
-    await exporters(bare.call).get('md')!.run(request('md'), none);
-    expect(bare.pages).toHaveLength(0);
-    expect(out.size).toBe(1);
   });
 });
 

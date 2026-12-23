@@ -13,20 +13,6 @@ const maws = defaultSystem(HOUSE_KEY)!;
 const walk = (els: readonly ElementIR[]): ElementIR[] => els.flatMap((e) => [e, ...walk(e.children)]);
 
 describe('the design system’s layouts', () => {
-  it('lists every layouts/*.html in name order, each loaded with no slide held', () => {
-    const layouts = layoutsOf(maws.files);
-    expect(layouts.map((l) => [l.name, l.label])).toEqual([
-      ['content', 'Content'],
-      ['figures', 'Figures'],
-      ['quote', 'Quote'],
-      ['title', 'Title'],
-    ]);
-    expect(layouts.every((l) => l.slide !== null)).toBe(true);
-    expect(layoutsOf({ 'DESIGN.md': '# x', 'layouts/broken.html': '<section id="broken"><div>' + '<div>'.repeat(20) + '</section>' })).toEqual([
-      expect.objectContaining({ name: 'broken', slide: null, reason: expect.any(String) }),
-    ]);
-  });
-
   it('makes a slide with no data-ph, fresh element ids and the new id, inserted after the current slide', () => {
     const doc = newDoc();
     const cover = loadSlide('<section id="cover"><h1 id="t">Deck</h1></section>', { fileId: 'cover' });

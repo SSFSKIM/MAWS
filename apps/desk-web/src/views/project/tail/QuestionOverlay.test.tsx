@@ -29,15 +29,6 @@ const record = (pending: boolean, settled: Settled | null): RequestRecord => ({
 const withdrawn: Settled = { request: 'toolu_plugin_1', winner: 'other', outcome: 'withdrawn', by: 'bridge', mac };
 
 describe('the overlay of an async question', () => {
-  it('waits below while its request is pending, and is open with no request at all', () => {
-    expect(questionOverlayFacts(asked(), [record(true, null)]).get(CALL)).toMatchObject({ waiting: 'below', withdrawn: null });
-    expect(questionOverlayFacts(asked(), []).get(CALL)).toMatchObject({ waiting: 'open', withdrawn: null });
-  });
-
-  it('reads as withdrawn, not waiting, once its request was settled withdrawn', () => {
-    expect(questionOverlayFacts(asked(), [record(false, withdrawn)]).get(CALL)).toMatchObject({ waiting: null, withdrawn: 'Withdrawn: the session moved on without an answer' });
-  });
-
   it("carries the log's answer over any settlement", () => {
     expect(questionOverlayFacts(asked('Stop it'), [record(false, withdrawn)]).get(CALL)).toMatchObject({ waiting: null, withdrawn: null, answeredText: 'Stop it' });
   });

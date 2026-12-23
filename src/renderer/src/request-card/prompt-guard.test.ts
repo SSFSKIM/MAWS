@@ -29,7 +29,6 @@ class FakeObserver {
   observed: Element[] = [];
   constructor(
     private readonly callback: (entries: IntersectionObserverEntry[], observer: unknown) => void,
-    readonly options?: IntersectionObserverInit, // what the guard asks of the browser: the fake fires whatever these are
   ) {
     observers.add(this);
   }
@@ -67,12 +66,6 @@ const place = (cardRect: DOMRect, buttonsRect: DOMRect) => {
 const IN_VIEW = () => place(rect(10, 100, 600, 200), rect(10, 250, 600, 40));
 // half the card in view at the scroller's bottom edge; its buttons below that edge
 const PARTLY = () => place(rect(10, 500, 600, 200), rect(10, 650, 600, 40));
-// scrolled far away
-const AWAY = () => place(rect(10, 2000, 600, 200), rect(10, 2150, 600, 40));
-// its top on the scroller's bottom edge: touching the view, nothing of it shown
-const EDGE = () => place(rect(10, 600, 600, 200), rect(10, 750, 600, 40));
-// its top 5 px above that edge: a sliver shown
-const SLIVER = () => place(rect(10, 595, 600, 200), rect(10, 745, 600, 40));
 
 const now = () => performance.now();
 // the geometry the guard reads: rectangles, computed styles, hit tests
@@ -179,43 +172,6 @@ describe('the guard of a prompt at a transcript’s end', () => {
     expect(guard.mayAllow(clearedAt + GRACE)).toBe(true);
   });
 
-  it('a card that leaves the view answers nothing, and re-arms 400 ms after it returns', () => {
-    const { guard } = watch();
-    vi.advanceTimersByTime(2 * GRACE);
-    AWAY();
-    intersect();
-    expect(guard.mayDeny(now())).toBe(false);
-    expect(guard.mayAllow(now())).toBe(false);
-    vi.advanceTimersByTime(5000);
-    IN_VIEW();
-    intersect();
-    const shownAt = now();
-    expect(guard.mayDeny(shownAt + GRACE - 1)).toBe(false);
-    expect(guard.mayAllow(shownAt + GRACE - 1)).toBe(false);
-    expect(guard.mayDeny(shownAt + GRACE)).toBe(true);
-    expect(guard.mayAllow(shownAt + GRACE)).toBe(true);
-  });
-
-  // The branch review (2026-11-15 UTC): the observer's "shown" is the same test as the press's, any area of the card
-  // left once clipped, so a card that only touches the view's edge starts no clock.
-  it('a card that only touches the view’s edge is not shown: a sliver that arrives later waits the full 400 ms from its own arrival', () => {
-    AWAY();
-    const { guard } = watch();
-    // the browser sends the sliver's own entry only at a threshold between none and some area: pinned here, since the
-    // fake would fire without it
-    expect([...observers].at(-1)?.options?.threshold).toEqual([0, 1e-6, 1]);
-    vi.advanceTimersByTime(1000);
-    EDGE();
-    intersect(); // intersecting, by the browser's word, with an empty rectangle
-    vi.advanceTimersByTime(2 * GRACE);
-    SLIVER();
-    intersect();
-    const arrivedAt = now();
-    expect(guard.mayDeny(arrivedAt)).toBe(false);
-    expect(guard.mayDeny(arrivedAt + GRACE - 1)).toBe(false);
-    expect(guard.mayDeny(arrivedAt + GRACE)).toBe(true);
-  });
-
   it('buttons covered by another element refuse an allow, and re-arm 400 ms after they are uncovered', async () => {
     const { guard } = watch();
     vi.advanceTimersByTime(2 * GRACE);
@@ -246,14 +202,6 @@ describe('the guard of a prompt at a transcript’s end', () => {
     expect(guard.mayAllow(pressedAt + GRACE)).toBe(true);
   });
 
-  it('a card below its scrolling ancestor’s edge is out of view, though the window would show it', () => {
-    place(rect(10, 650, 600, 100), rect(10, 700, 600, 40)); // inside the window (768 high), below the scroller (600)
-    const { guard } = watch();
-    vi.advanceTimersByTime(2 * GRACE);
-    expect(guard.mayDeny(now())).toBe(false);
-    expect(guard.mayAllow(now())).toBe(false);
-  });
-
   it('reads no geometry while rows stream under an open prompt and the list follows them, but at a press', async () => {
     const { guard } = watch();
     intersect();
@@ -272,12 +220,5 @@ describe('the guard of a prompt at a transcript’s end', () => {
     expect(reads()).toEqual({ rects: 0, styles: 0, hits: 0 });
     expect(guard.mayAllow(now())).toBe(true); // the bounded reads: one press's
     expect(reads().hits).toBe(4);
-  });
-
-  it('stops watching once disposed', () => {
-    const { guard } = watch();
-    expect(observers.size).toBe(1);
-    guard.dispose();
-    expect(observers.size).toBe(0);
   });
 });

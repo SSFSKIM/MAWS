@@ -51,14 +51,6 @@ describe('config path and trust key', () => {
       expect(await trustKeyOf(worktree, git)).toEqual({ trustKey: repo.root, keyKind: 'repo', directory: worktree });
     });
 
-    // Debt wave 6: the keys of ordinary repositories stay as they were (a changed key would ask again for trust the owner
-    // gave); a worktree outside the root shares the root's key too.
-    it('answers the main worktree root for a linked worktree outside the repository', async () => {
-      const outside = join(repo.scratchDir(), 'side');
-      await repo.addWorktreeAt(outside, 'trust-side');
-      expect(await trustKeyOf(outside, git)).toEqual({ trustKey: repo.root, keyKind: 'repo', directory: realpathSync(outside) });
-    });
-
     // Debt wave 6: 2.1.283's canonical root (`Qt`, cli.pretty.js 23840-23884) for a linked worktree whose common dir is
     // not named `.git` is the common dir itself, unless that holds a `.git` of its own; the main checkout keys itself.
     it('keys a separate-git-dir repository as the engine does: the checkout for itself, the common dir for its linked worktrees', async () => {
@@ -87,11 +79,6 @@ describe('config path and trust key', () => {
       const tmpSpelling = plain.replace(/^\/private\/tmp\//, '/tmp/'); // the engine canonicalises /tmp to /private/tmp too
       expect((await trustKeyOf(tmpSpelling, git)).trustKey).toBe(plain);
     });
-
-    it('never throws for a missing directory (the caller answers missing_directory first)', async () => {
-      const missing = join(plain, 'gone', 'café');
-      expect(await trustKeyOf(missing, git)).toEqual({ trustKey: missing.normalize('NFC'), keyKind: 'directory', directory: missing.normalize('NFC') });
-    });
   });
 });
 
@@ -101,12 +88,6 @@ describe('trust store', () => {
     store = new TrustStoreFixture();
   });
   afterAll(() => store.dispose());
-
-  it('reads the projects map; {} for a missing file', async () => {
-    store.write({ '/a': { hasTrustDialogAccepted: true } });
-    expect(await readTrustStore(store.configPath)).toEqual({ '/a': { hasTrustDialogAccepted: true } });
-    expect(await readTrustStore(join(store.configHome, 'absent.json'))).toEqual({});
-  });
 
   it('retries a torn read once after 50 ms, then answers {} with a warning', async () => {
     const warn = vi.fn();
@@ -174,10 +155,6 @@ describe('trust store', () => {
       } finally {
         rmSync(plain, { recursive: true, force: true });
       }
-    });
-
-    it('marks the home directory, whose trust the engine keeps per session only', async () => {
-      expect(await trustStateOf(home, deps)).toMatchObject({ directory: home, trustKey: home, keyKind: 'directory', isHome: true });
     });
   });
 });

@@ -34,7 +34,7 @@ export interface Env {
   /** The hub's VAPID key for Web Push (a secret): a P-256 private key as JWK JSON. Pushes name `mailto:<admin>`. */
   VAPID_KEY: string;
   /** The machine stream's heartbeat in ms (optional; DX2's 15 000 when unset). The local command shortens it: there a
-   * client's close reaches the object only at the next write to its stream (test/stream-close.test.ts). */
+   * client's close reaches the object only at the next write to its stream. */
   HEARTBEAT_MS?: string;
 }
 

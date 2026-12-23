@@ -1,10 +1,10 @@
 // An imported profile's bookmarks (cua board #90's spec, "Storage"; index migration 7, the browser's own database since
 // P5 O3-A): one row per node, keyed per partition, replaced whole at every sync, read back as the tree, matched for the
-// address field, removed per partition and by the boot sweep; browser data not in use lists nothing and takes nothing.
+// address field, removed per partition and by the boot sweep. Its schema and its wait on the index are index.test.ts's.
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { emptyBookmarkTree, type BookmarkFolder, type BookmarkNode, type BookmarkTree } from '@shared/browser/bookmarks';
-import { browserDataFile, browserDataIn, waitingBrowserDataIn } from '../../../../test/support/browser-data';
+import { browserDataFile, browserDataIn } from '../../../../test/support/browser-data';
 import { tempDir } from '../../../../test/support/index-fixture';
 import type { BrowserData } from './index';
 
@@ -60,32 +60,6 @@ describe('BrowserBookmarksStore', () => {
   afterEach(() => {
     data.close();
     dir.dispose();
-  });
-
-  it('the table has its two checks and the tree and url indexes (index migration 7’s)', () => {
-    const columns = raw<{ name: string; type: string; notnull: number; pk: number }>('PRAGMA table_info(browser_bookmarks)').map((c) => [c.name, c.type, c.notnull, c.pk]);
-    expect(columns).toEqual([
-      ['id', 'INTEGER', 0, 1], ['partition', 'TEXT', 1, 0], ['parent_id', 'INTEGER', 0, 0], ['root', 'TEXT', 1, 0], ['position', 'INTEGER', 1, 0],
-      ['kind', 'TEXT', 1, 0], ['name', 'TEXT', 1, 0], ['url', 'TEXT', 0, 0], ['added_at_ms', 'INTEGER', 0, 0],
-    ]);
-    expect(raw<{ name: string }>('PRAGMA index_list(browser_bookmarks)').map((i) => i.name).sort()).toEqual(['browser_bookmarks_tree', 'browser_bookmarks_url']);
-    data.close();
-    const db = new DatabaseSync(path);
-    expect(() => db.prepare("INSERT INTO browser_bookmarks (partition, root, position, kind, name) VALUES ('p', 'toolbar', 0, 'folder', 'x')").run()).toThrow(/CHECK/);
-    expect(() => db.prepare("INSERT INTO browser_bookmarks (partition, root, position, kind, name) VALUES ('p', 'bar', 0, 'separator', 'x')").run()).toThrow(/CHECK/);
-    db.close();
-    data = browserDataIn(dir.path);
-  });
-
-  it('answers empty roots for a partition with no rows', () => {
-    expect(data.bookmarks.tree(P)).toEqual(emptyBookmarkTree());
-  });
-
-  it('replaces a partition’s rows and answers the tree in Chrome’s order, folders nested, dates kept', () => {
-    data.bookmarks.replace(P, SAMPLE);
-    const read = data.bookmarks.tree(P);
-    expect(shapes(read)).toEqual(shapes(SAMPLE));
-    expect(rowsOf(P)).toBe(3 + 2 + 6); // the three roots, two folders and six URLs: every node a row
   });
 
   it('is idempotent: the same tree twice leaves the same rows and the same tree, with ids reassigned', () => {
@@ -147,18 +121,5 @@ describe('BrowserBookmarksStore', () => {
     expect(rowsOf(P)).toBe(0);
     expect(rowsOf(W)).toBe(4);
     expect(data.bookmarks.removeExcept([])).toBe(4);
-  });
-
-  // P5 O3-A: rows the file already holds are not read while the browser waits on the index (the O3 document §4)
-  it('waiting on the index, it lists nothing, suggests nothing, removes nothing and refuses a replace as indexUnavailable', () => {
-    data.bookmarks.replace(P, SAMPLE);
-    data.close();
-    data = waitingBrowserDataIn(dir.path);
-    expect(data.bookmarks.readOnly).toBe(true);
-    expect(data.bookmarks.tree(P)).toEqual(emptyBookmarkTree());
-    expect(data.bookmarks.suggest(P, 'a', 8)).toEqual([]);
-    expect(() => data.bookmarks.removePartition(P)).not.toThrow();
-    expect(data.bookmarks.removeExcept([])).toBe(0);
-    expect(() => data.bookmarks.replace(P, SAMPLE)).toThrow(expect.objectContaining({ code: 'indexUnavailable' }));
   });
 });

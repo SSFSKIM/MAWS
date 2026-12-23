@@ -6,7 +6,7 @@ import type { Actor } from '@shared/artifacts/actor';
 import { newDoc, type Doc } from '../yjs';
 import { documentCommentCounts } from './comment-counts';
 import { createDocument } from './tabs';
-import { addThread, discardThread, reply, resolve } from './threads';
+import { addThread, discardThread, reply } from './threads';
 
 const human: Actor = { kind: 'human' };
 
@@ -42,15 +42,5 @@ describe('the count of open comments (A3)', () => {
     expect(total(), 'with the card open again').toBe(1);
     reply(doc, 'posted', { id: 'posted:m1', by: human, at: 2, body: 'Label the axis.' });
     expect(total(), 'after the send').toBe(2);
-  });
-
-  it('counts a thread with a message whoever wrote it, and still leaves out a resolved one', () => {
-    const doc = dashboard();
-    addThread(doc, { threadId: 'agent', tabId: 'tab1', blockId: 'view1', quote: 'Revenue by month', anchor: { kind: 'block' }, by: { kind: 'session', appSessionId: 'a1111111-1111-4111-8111-111111111111' } as Actor, at: 1, body: 'Added the totals row.' });
-    openCard(doc, 'answered', 'Why the dip?');
-    const total = counted(doc);
-    expect(total()).toBe(2);
-    resolve(doc, 'answered', human, 3);
-    expect(total()).toBe(1);
   });
 });

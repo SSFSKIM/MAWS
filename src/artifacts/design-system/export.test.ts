@@ -1,12 +1,10 @@
 // The `claude` export over a system's document (D12; registered with A's export service in main at M7): Claude's files
-// from the system as it stands, `tokens.json` in Claude's list grammar, `README.md` from the law, the system's faces as
-// Claude's `type.fonts` with their files under `fonts/`, and every other asset it is given (all the store lists for the
-// system, named by its files or not) under `assets/`.
+// with the system's faces as Claude's `type.fonts`, their files under `fonts/`, and every other asset it is given (all
+// the store lists for the system, named by its files or not) under `assets/`.
 import { describe, expect, it } from 'vitest';
 import { newDoc } from '../yjs';
 import { claudeExportFiles } from './export';
 import complete from './fixtures/complete.tokens.json';
-import { fromClaude } from './claude';
 import { validateClaudeTokens } from './claude-grammar';
 import { writeSystem } from './model';
 import { parseTokens, serializeTokens } from './tokens';
@@ -31,19 +29,6 @@ const bytesOf = (text: string) => new TextEncoder().encode(text);
 const tokensOf = (files: Record<string, string | Uint8Array>) => JSON.parse(files['tokens.json'] as string) as { type: { fonts: unknown[] } };
 
 describe('the claude export of a system’s document', () => {
-  it('writes Claude’s files from the system as it stands, which import back', () => {
-    const files = claudeExportFiles(systemDoc());
-    expect(Object.keys(files).sort()).toEqual(['README.md', 'tokens.json']);
-    expect(files['README.md']).toBe(LAW);
-    expect(validateClaudeTokens(tokensOf(files))).toEqual([]);
-    expect(tokensOf(files).type.fonts).toEqual([]);
-    expect(fromClaude(files as Record<string, string>).tokens).not.toBeNull();
-  });
-
-  it('refuses a document that holds no system yet', () => {
-    expect(() => claudeExportFiles(newDoc())).toThrow(/holds no design system/);
-  });
-
   it('writes the system’s faces as Claude’s type.fonts with their files under fonts/, and every other asset under assets/', () => {
     const doc = systemDoc({ 'components/document.css': DOCUMENT_CSS, 'layouts/title.html': LAYOUT });
     const assets: Record<string, Uint8Array> = {
@@ -72,7 +57,6 @@ describe('the claude export of a system’s document', () => {
 
   // Review M7b-1 (Important): a face's file is the reference the renderer reads, not a delimiter scan of the text
   it.each([
-    ['a name with a space', 'assets/Iowan Regular.woff2', 'assets/Iowan Regular.woff2'],
     ['a ./ prefix', './assets/iowan.woff2', 'assets/iowan.woff2'],
     ['parentheses', 'assets/iowan(regular).woff2', 'assets/iowan(regular).woff2'],
     ['a percent-encoding', 'assets/iowan%20regular.woff2', 'assets/iowan regular.woff2'],

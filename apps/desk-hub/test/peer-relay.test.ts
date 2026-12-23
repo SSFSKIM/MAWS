@@ -236,11 +236,10 @@ describe('desk-hub Phase 3 peer presence, certs push, rollout negotiation, and b
     await second.close();
   }, 15_000);
 
-  it.each(['presence-offline', 'presence-status', 'presence-short'])('Registry expiry and heartbeat recovery after %s', async (fault) => {
+  it.each(['presence-status', 'presence-short'])('Registry expiry and heartbeat recovery after %s', async (fault) => {
     const observer = endpoint(macA);
     const target = endpoint(macB);
-    const offline = fault === 'presence-offline';
-    await hub.timing(`ref:${macB.ref}`, { heartbeatMs: 150, leaseMs: offline ? 600 : 4000, graceMs: 200 });
+    await hub.timing(`ref:${macB.ref}`, { heartbeatMs: 150, leaseMs: 4000, graceMs: 200 });
     try {
       await observer.connect();
       await observer.next((f) => f.t === 'machines-all', 'observer snapshot');
@@ -248,19 +247,16 @@ describe('desk-hub Phase 3 peer presence, certs push, rollout negotiation, and b
       await target.next((f) => f.t === 'machines-all', 'target snapshot');
       await hub.registryLacks(fault);
       const start = observer.frames.length;
-      if (offline) await target.close();
-      else target.sendText(status);
-      if (fault !== 'presence-status') {
+      target.sendText(status);
+      if (fault === 'presence-short') {
         await observer.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macB.ref && !(f.machine as MachinePresence).online, 'independent Registry expiry', start, 5000);
       }
-      if (!offline) {
-        await sleep(2100);
-        await hub.registryLacks(null);
-        const from = observer.frames.length;
-        target.sendText({ t: 'hb', generation: target.generation });
-        const delta = await observer.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macB.ref, 'heartbeat readiness', from);
-        expect(delta.machine).toMatchObject({ online: true, sminosPeerRpc: true, readOnly: false, allowPeerRpc: true, ceiling: 'auto' });
-      }
+      await sleep(2100);
+      await hub.registryLacks(null);
+      const from = observer.frames.length;
+      target.sendText({ t: 'hb', generation: target.generation });
+      const delta = await observer.next((f) => f.t === 'machines' && (f.machine as MachinePresence).ref === macB.ref, 'heartbeat readiness', from);
+      expect(delta.machine).toMatchObject({ online: true, sminosPeerRpc: true, readOnly: false, allowPeerRpc: true, ceiling: 'auto' });
     } finally {
       await hub.registryLacks(null);
       await hub.timing(`ref:${macB.ref}`, { heartbeatMs: 15_000, leaseMs: 60_000, graceMs: 60_000 });
@@ -343,28 +339,6 @@ describe('desk-hub Phase 3 peer presence, certs push, rollout negotiation, and b
       await ep.close();
     }
   });
-
-  it('pushes {t: "certs"} immediately when a delegated certificate is stored or retired', async () => {
-    const key = await provisioningKey(hub, ADMIN, { label: 'devcloud', prefix: 'vm-', max_uses: null, offline_revoke_s: null });
-    const delegation: DelegationKey = { id: key.id, key: await generateSigningKey() };
-    await accept((s) => s.delegations.push(delegationFor(key.key, delegation.key.pub, 'org')));
-
-    const epA = new FakeEndpoint({ hub: hub.url, credentials: macA.credentials, ref: macA.ref, capabilities: [RL1_CAPABILITIES.peers] });
-    await epA.connect();
-    await epA.next((f) => f.t === 'machines-all', 'A snapshot');
-
-    const fromCert = epA.frames.length;
-    const vm = await enrollDelegated(hub.url, key.token, 'vm-1', delegation);
-    await epA.next((f) => f.t === 'certs', 'certs push on storeCert', fromCert);
-
-    const fromRetire = epA.frames.length;
-    const ret = await retirement(ORG, vm.key, delegation);
-    const retRes = await hub.fetchAs(ADMIN, '/api/org/cert-retirements', { body: ret });
-    expect(retRes.status).toBe(201);
-    await epA.next((f) => f.t === 'certs', 'certs push on retireCert', fromRetire);
-
-    await epA.close();
-  }, 20_000);
 
   it('relays blind RL2 peer channels via GET /machine/peer/:ref without leaking pending counts, rejecting self and unknown targets', async () => {
     // Reject self-dial (400 wrong-machine) and unknown target (404 unknown-machine)

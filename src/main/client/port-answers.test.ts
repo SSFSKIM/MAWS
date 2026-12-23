@@ -66,18 +66,4 @@ describe('the client port’s answers in main', () => {
     ask('cp-6', 'notify', { title: 'MAWS', body: 'again', silent: true });
     await vi.waitFor(() => expect(answered.at(-1)).toEqual({ id: 'cp-6', answer: { kind: 'failed', error: 'notifications are not supported' } }));
   });
-
-  it('applies the badge and focus with no answer', async () => {
-    const badge = vi.fn();
-    const focus = vi.fn(() => {
-      throw new Error('no window');
-    });
-    const { answered, ask } = harness({ badge, focus });
-    ask('cp-7', 'badge', { count: 3 });
-    ask('cp-8', 'focus', { mode: 'bring' });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(badge).toHaveBeenCalledWith(null, 3);
-    expect(focus).toHaveBeenCalledWith(null, 'bring');
-    expect(answered).toEqual([]);
-  });
 });

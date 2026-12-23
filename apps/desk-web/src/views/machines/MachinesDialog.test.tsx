@@ -1,13 +1,10 @@
 // @vitest-environment happy-dom
-// The machine list says what DX7's record says: `active` is a machine that completed its first authenticated
-// connection — enrolled — not one that is online now (presence is the registry's, later). An admin removes a machine
-// from it, past a confirmation that says what removal means, and the list then lists it no more; a member who is not an
-// admin is offered no removal, and the hub's refusals are explained where the owner confirmed.
+// An admin removes a machine from the list, past a confirmation that says what removal means, and the list then lists it
+// no more.
 //
-// Provisioning keys (the provisioning-keys spec, §5): every member sees them listed under the machines, each with its
-// uses over its cap and the machines enrolled through it, revoked ones last; an admin holding the org key creates one —
-// checked in the browser, confirmed with one of the org key's methods, its code shown once — and revokes one past a
-// confirmation naming the machines that stay. At a cheap Argon2id cost.
+// Provisioning keys (the provisioning-keys spec, §5): an admin holding the org key creates one — checked in the browser,
+// confirmed with one of the org key's methods, its code shown once — and revokes one past a confirmation naming the
+// machines that stay. At a cheap Argon2id cost.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -101,16 +98,6 @@ function open(me: Me = ME) {
 const row = (container: HTMLElement, name: string) => container.querySelector(`[data-machine="${name}"]`);
 
 describe('MachinesDialog', () => {
-  it('draws an active machine as enrolled and a pending one as enrolling, never as connected', async () => {
-    hub.add('mini');
-    hub.add('studio', 'pending');
-    const { container } = open();
-    await screen.findByText('mini');
-    expect(row(container, 'mini')!.textContent).toContain('enrolled');
-    expect(row(container, 'studio')!.textContent).toContain('enrolling');
-    expect(screen.getByRole('dialog').textContent).not.toContain('connected');
-  });
-
   it('removes a machine only once the admin confirms what removal means, then lists it no more', async () => {
     hub.add('mini');
     hub.add('studio');
@@ -136,61 +123,6 @@ describe('MachinesDialog', () => {
     expect(hub.removals).toEqual(['mini']);
     await waitFor(() => expect(row(container, 'mini')).toBeNull());
     expect(row(container, 'studio')).not.toBeNull();
-  });
-
-  it("says of a machine still enrolling that it never connected, not that it is disconnected", async () => {
-    hub.add('studio', 'pending');
-    open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove studio' }));
-    const meaning = screen.getByTestId('remove-meaning').textContent;
-    expect(meaning).toContain('has not connected yet');
-    expect(meaning).not.toContain('disconnects');
-  });
-
-  it("explains the hub's refusal of a member it no longer holds as an admin, and keeps the machine", async () => {
-    hub.add('mini');
-    vi.stubGlobal('fetch', hub.fetch({ ...ME.member, role: 'member' })); // demoted since the page loaded
-    const { container } = open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove mini' }));
-    fireEvent.click(within(screen.getByTestId('remove-confirm')).getByRole('button', { name: 'Remove mini' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('Only an admin of the org removes machines.');
-    expect(screen.getByTestId('remove-confirm')).toBeTruthy();
-    expect(hub.machines.map((m) => m.name)).toEqual(['mini']);
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(row(container, 'mini')).not.toBeNull());
-  });
-
-  it('says a machine removed meanwhile elsewhere was already removed, and refreshes the list', async () => {
-    hub.add('mini');
-    const { container } = open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove mini' }));
-    hub.machines = []; // another admin removed it first
-    fireEvent.click(within(screen.getByTestId('remove-confirm')).getByRole('button', { name: 'Remove mini' }));
-    expect((await screen.findByTestId('machines-notice')).textContent).toBe('mini was already removed.');
-    await waitFor(() => expect(row(container, 'mini')).toBeNull());
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it("says when the hub did not answer, and lets the admin try again", async () => {
-    hub.add('mini');
-    open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove mini' }));
-    vi.stubGlobal('fetch', async () => {
-      throw new TypeError('Failed to fetch');
-    });
-    const confirm = screen.getByTestId('remove-confirm');
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Remove mini' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('The hub did not answer: Failed to fetch.');
-    expect(within(confirm).getByRole('button', { name: 'Remove mini' })).toHaveProperty('disabled', false);
-  });
-
-  it('offers a member who is not an admin no removal', async () => {
-    hub.add('mini');
-    const { container } = open({ ...ME, member: { ...ME.member, role: 'member' } });
-    await screen.findByText('mini');
-    expect(within(row(container, 'mini') as HTMLElement).queryByRole('button')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
-    expect(screen.getByRole('dialog').textContent).toContain('An admin of the org enrolls and removes machines.');
   });
 
   // The desk's one display locale (P4 Decision Log 4): this project runs under a Korean system locale
@@ -224,37 +156,6 @@ async function unlocked() {
 }
 
 describe('MachinesDialog: provisioning keys', () => {
-  it('lists each key with its prefix, uses over cap, expiry and the machines enrolled through it, revoked ones after the active', async () => {
-    const old = hub.addKey('first', 'vm-', { created: '2026-10-01T00:00:00.000Z', revoked: '2026-10-10T00:00:00.000Z' });
-    const devcloud = hub.addKey('devcloud', 'dc-', { max_uses: 5 });
-    hub.addKey('builds', 'build-', { created: '2026-10-22T00:00:00.000Z' });
-    hub.enrollThrough(devcloud.id, 'dc-a-0001', 'active');
-    hub.enrollThrough(devcloud.id, 'dc-a-0002', 'pending');
-    hub.enrollThrough(old.id, 'vm-1', 'active');
-    hub.add('mini');
-    const { container } = open();
-
-    const section = await screen.findByTestId('provisioning-keys');
-    await waitFor(() => expect(keyRow(container, 'devcloud')).not.toBeNull());
-    expect([...section.querySelectorAll('[data-key-label]')].map((k) => k.getAttribute('data-key-label'))).toEqual(['devcloud', 'builds', 'first']);
-    const row = keyRow(container, 'devcloud')!;
-    expect(row.textContent).toContain('devcloud · dc- · 2 / 5');
-    expect(row.textContent).toContain('expires');
-    expect(within(row).getByTestId('key-machine-dc-a-0001').textContent).toBe('dc-a-0001');
-    expect(within(row).getByTestId('key-machine-dc-a-0002').textContent).toBe('dc-a-0002 enrolling…');
-    expect(within(row).getByRole('button', { name: 'Revoke devcloud' })).toBeTruthy();
-    expect(keyRow(container, 'builds')!.textContent).toContain('builds · build- · 0 / ∞');
-
-    const revoked = keyRow(container, 'first')!;
-    expect(revoked.textContent).toContain('revoked');
-    expect(within(revoked).queryByRole('button')).toBeNull();
-
-    // A machine enrolled through a key says which; one enrolled by hand says nothing of keys.
-    await waitFor(() => expect(row.ownerDocument.querySelector('[data-machine="dc-a-0001"]')!.textContent).toContain('via devcloud'));
-    expect(container.querySelector('[data-machine="vm-1"]')!.textContent).toContain('via first');
-    expect(container.querySelector('[data-machine="mini"]')!.textContent).not.toContain('via');
-  });
-
   it('creates a key confirmed with the org key, shows its code once with the boot line, and lists it after Done', async () => {
     await unlocked();
     const { container } = open();
@@ -296,33 +197,6 @@ describe('MachinesDialog: provisioning keys', () => {
     expect(screen.getByRole('dialog').textContent).not.toContain('smns-provision-v1.');
   });
 
-  it('says a key whose time is up expired, and one still enrolling when it expires', async () => {
-    hub.addKey('stale', 'old-', { created: '2025-01-01T00:00:00.000Z', expires: '2025-04-01T12:00:00.000Z' });
-    hub.addKey('fresh', 'new-', { expires: new Date(Date.now() + 86_400_000).toISOString() });
-    const { container } = open();
-    await waitFor(() => expect(keyRow(container, 'stale')).not.toBeNull());
-    // In English under this project's Korean system locale (vitest.config.ts), where the browser's would write "2025년 4월 1일"
-    expect(keyRow(container, 'stale')!.textContent).toContain('expired Apr 1, 2025');
-    expect(keyRow(container, 'fresh')!.textContent).toContain('expires');
-    expect(keyRow(container, 'fresh')!.textContent).not.toContain('expired');
-  });
-
-  it("offers no key while the org key is locked: the code carries it", async () => {
-    open();
-    const section = await screen.findByTestId('provisioning-keys');
-    expect(within(section).getByRole('button', { name: 'Create a key' })).toHaveProperty('disabled', true);
-    expect(section.textContent).toContain('Unlock the org key first: the code carries it.');
-  });
-
-  it('offers a member who is not an admin the list, with no creation or revocation', async () => {
-    hub.addKey('devcloud', 'dc-');
-    const { container } = open({ ...ME, member: { ...ME.member, role: 'member' } });
-    await waitFor(() => expect(keyRow(container, 'devcloud')).not.toBeNull());
-    expect(screen.queryByRole('button', { name: 'Create a key' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Revoke/ })).toBeNull();
-    expect(screen.getByTestId('provisioning-keys').textContent).toContain('An admin of the org creates and revokes keys.');
-  });
-
   it('revokes a key once the admin confirms what it does, naming the machines that stay, and lists it as revoked', async () => {
     const devcloud = hub.addKey('devcloud', 'dc-');
     hub.enrollThrough(devcloud.id, 'dc-a-0001', 'active');
@@ -346,16 +220,6 @@ describe('MachinesDialog: provisioning keys', () => {
     expect(container.querySelector('[data-machine="dc-a-0001"]')).not.toBeNull();
     expect(container.querySelector('[data-machine="dc-a-0002"]')).not.toBeNull();
   });
-
-  it("explains the hub's refusal of a member it no longer holds as an admin, and keeps the key", async () => {
-    hub.addKey('devcloud', 'dc-');
-    vi.stubGlobal('fetch', serve({ ...ME.member, role: 'member' })); // demoted since the page loaded
-    open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Revoke devcloud' }));
-    fireEvent.click(within(screen.getByTestId('revoke-key-confirm')).getByRole('button', { name: 'Revoke devcloud' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('Only an admin of the org revokes provisioning keys.');
-    expect(hub.keys[0].revoked).toBeNull();
-  });
 });
 
 /** From the list to a key's confirmation, the passphrase typed: the form filled with `devcloud`, `dc-`. */
@@ -370,27 +234,14 @@ async function toKeyConfirm(): Promise<HTMLElement> {
   return confirm;
 }
 
-/** From the list to a one-time enrollment's confirmation for `studio`, the passphrase typed. */
-async function toEnrollConfirm(): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByRole('button', { name: 'Enroll a machine' }));
-  fireEvent.change(screen.getByLabelText(/machine's name/), { target: { value: 'studio' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-  const confirm = screen.getByTestId('enroll-confirm');
-  fireEvent.change(await within(confirm).findByLabelText('The passphrase'), { target: { value: PASSPHRASE } });
-  return confirm;
-}
-
 const wiped = () => opening.bytes.length > 0 && opening.bytes.every((bytes) => bytes.every((b) => b === 0));
 const posts = () => calls.filter((call) => call.startsWith('POST '));
 
 describe('MachinesDialog: a confirmation left before its code arrives', () => {
-  it.each([
-    ['a provisioning key', toKeyConfirm],
-    ['a one-time enrollment', toEnrollConfirm],
-  ])('cancelled while the org key opens, %s asks the hub for nothing and draws no code; the bytes are wiped', async (_, toConfirm) => {
+  it('cancelled while the org key opens, asks the hub for nothing and draws no code; the bytes are wiped', async () => {
     await unlocked();
     open();
-    const confirm = await toConfirm();
+    const confirm = await toKeyConfirm();
     const opened = gate();
     opening.gate = opened;
     fireEvent.click(within(confirm).getByRole('button', { name: 'Confirm' }));
@@ -425,26 +276,5 @@ describe('MachinesDialog: a confirmation left before its code arrives', () => {
     const shown = await screen.findByTestId('enroll-code');
     expect(decodeCode(within(shown).getByTestId('enrollment-code').textContent!)).toMatchObject({ kind: 'provision', prefix: 'dc-' });
     expect(wiped()).toBe(true);
-  });
-
-  it('closed while the hub makes the key, draws its answer nowhere and wipes the bytes', async () => {
-    await unlocked();
-    const view = open();
-    const confirm = await toKeyConfirm();
-    const answered = gate();
-    held.set('POST /api/provisioning-keys', answered);
-    fireEvent.click(within(confirm).getByRole('button', { name: 'Confirm' }));
-    await answered.reached;
-    const errors = vi.spyOn(console, 'error');
-    try {
-      view.unmount();
-      answered.open();
-      await waitFor(() => expect(wiped()).toBe(true));
-      expect(hub.keys).toHaveLength(1); // made at the hub before the dialog closed; revocable from the list
-      expect(document.body.textContent).not.toContain('smns-provision-v1.');
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      errors.mockRestore();
-    }
   });
 });

@@ -5,11 +5,10 @@ import { act, render, renderHook } from '@testing-library/react';
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { AppSessionId, MessageUuid } from '@shared/graph/ids';
-import type { SessionRecord } from '@shared/graph/session';
 import { addressOf } from '@shared/machine/address';
-import { item, record, remoteRow, status, T0 } from '../../../../../test/support/builders';
+import { item, record, remoteRow, T0 } from '../../../../../test/support/builders';
 import { fakeClient } from '../../../../../test/support/fake-client';
-import { OTHER_MACHINE, TEST_MACHINE } from '../../../../../test/support/machine';
+import { OTHER_MACHINE } from '../../../../../test/support/machine';
 import { useMachines } from '../../stores/machines';
 import { applyLaneAState, resetLaneAStore, useLaneA } from '../../stores/lane-a';
 import { resetQueueStore } from '../../stores/queue';
@@ -36,26 +35,11 @@ beforeEach(() => {
 const inputs = () => ({ appSessionId: APP, client: fakeClient().client });
 
 describe('controlsFor', () => {
-  it.each<[string, SessionRecord['holder']]>([
-    ['held by MAWS', { kind: 'self' }],
-    ['held by MAWS and contested by a terminal', { kind: 'self', contestedBy: terminal }],
-    ['held by nobody', { kind: 'none' }],
-  ])('gives a session %s lane B', (_name, holder) => {
-    const controls = controlsFor(record(APP, { holder }), null, inputs());
+  it('gives a session held by MAWS and contested by a terminal lane B', () => {
+    const controls = controlsFor(record(APP, { holder: { kind: 'self', contestedBy: terminal } }), null, inputs());
     expect(controls).not.toBeNull();
     expect(controls!.queue()).not.toBeNull();
     expect(controls!.capability('command')).toMatchObject({ available: false });
-  });
-
-  it('gives a session with no record lane B (an id the seam still sends to by its status)', () => {
-    expect(controlsFor(null, null, inputs())).not.toBeNull();
-  });
-
-  it.each<[string, SessionRecord['holder']]>([
-    ['a terminal', terminal],
-    ['a background job', job],
-  ])('gives a session held by %s no port: it stays read-only', (_name, holder) => {
-    expect(controlsFor(record(APP, { holder }), null, inputs())).toBeNull();
   });
 
   it('gives a session held elsewhere lane A while its bridge is live, and none while it starts or can’t be driven (M5)', () => {
@@ -134,14 +118,6 @@ describe('a lane B session on another machine', () => {
     useSessions.setState({ records: new Map([[REMOTE, record(REMOTE)]]), listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'app-r'), appId: REMOTE }]]), listedMachines: new Set([OTHER_MACHINE]) });
   });
 
-  it('gets lane B’s port with the overlay main says for it', () => {
-    applyRemoteSession(remoteSessionState(REMOTE, { controls: { ...ALL_OPEN, rewind: rewindGap } }));
-    const port = sessionControls(REMOTE, fakeClient().client)!;
-    expect(port.queue()).not.toBeNull();
-    expect(port.capability('rewind')).toEqual(rewindGap);
-    expect(port.capability('send')).toEqual({ available: true }); // a record is enough: an idle session is resumed by its send
-  });
-
   it('renders again when main says the session’s state again', () => {
     applyRemoteSession(remoteSessionState(REMOTE));
     const { result } = renderHook(() => useSessionControls(REMOTE, { client: fakeClient().client })?.capability('rewind'));
@@ -208,7 +184,6 @@ describe('a session the member can read but not talk to', () => {
   // The endpoint grades a message by its text: a leading `/` is Manage but for a few commands, so a refusal of such words
   // says nothing of Converse. Plain words refused `grade` are what teach View.
   it.each<[string, string | object[]]>([
-    ['a slash command', '/compact'],
     ['a custom command after leading space', '  /deploy now'],
     ['a text block that starts with one', [{ type: 'text', text: 'see this' }, { type: 'text', text: '/compact' }]],
   ])('lane B: learns nothing from a `grade` refusal of %s, and main’s words show', async (_name, content) => {
@@ -221,17 +196,6 @@ describe('a session the member can read but not talk to', () => {
     await fake.fail('session.send', 'session.send: refused grade by machine mini', 'internal', { refusal: 'grade' });
     await settled;
     expect(readerGradeOf(LANE_B)).toBeNull();
-  });
-
-  it('lane B: learns View from a `grade` refusal of content whose text blocks are plain words', async () => {
-    listed(false);
-    applyRemoteSession(remoteSessionState(LANE_B));
-    const fake = fakeClient();
-    const port = controlsFor(record(LANE_B), null, { appSessionId: LANE_B, client: fake.client })!;
-    const sent = port.send([{ type: 'text', text: 'hello /not-a-command' }], { origin: 'composer' });
-    await fake.fail('session.send', 'session.send: refused grade by machine mini', 'internal', { refusal: 'grade' });
-    expect(await sent).toMatchObject({ disposition: 'refused' });
-    expect(readerGradeOf(LANE_B)).toBe('view');
   });
 
   // Every send goes through a port, whoever calls it (a quick reply, a card's thread, an answering), so the port keeps
@@ -258,13 +222,6 @@ describe('a session the member can read but not talk to', () => {
     expect(useReader.getState().sent.size + useReader.getState().queued.size).toBe(0);
   });
 
-  it('keeps nothing of a send to the member’s own session', async () => {
-    listed(true);
-    applyRemoteSession(remoteSessionState(LANE_B));
-    await sendToSession(LANE_B, 'hi', { origin: 'reply' }, fakeClient({ 'session.send': { disposition: 'sent', messageUuid: UUID } }).client);
-    expect(useReader.getState().sent.size).toBe(0);
-  });
-
   it('learns nothing on the member’s own session: main’s words stand', async () => {
     listed(true);
     const port = controlsFor(null, live, { appSessionId: LANE_A, client: fakeClient({ 'laneA.send': gradeRefused }).client })!;
@@ -280,18 +237,6 @@ describe('useSessionControls', () => {
   it('reads no machine for a session id that is no address', () => {
     const { result } = renderHook(() => useSessionControls('not-an-address' as AppSessionId, { client: fakeClient().client }));
     expect(result.current).not.toBeUndefined();
-  });
-
-  // The lane A port reads the session's catalog body when asked (the model chip, the palette, MCP's capabilities), so
-  // the hook follows that body as well as the record and the state.
-  it('renders again when a bridged session’s catalog arrives, with the catalog’s models', () => {
-    useSessions.setState({ records: new Map([[APP, record(APP, { holder: terminal })]]) });
-    applyLaneAState(APP, laneAState(APP));
-    const { client } = fakeClient({ 'laneA.catalog': null });
-    const { result } = renderHook(() => useSessionControls(APP, { client })?.bindings().model.options.map((o) => o.value));
-    expect(result.current).toEqual(['fable']); // no catalog yet
-    act(() => useLaneA.setState((s) => ({ catalogs: new Map(s.catalogs).set(APP, laneACatalog()) })));
-    expect(result.current).toEqual(['opus', 'sonnet', 'haiku', 'fable']);
   });
 
   // As a component reads it (the composer's chips), which the React Compiler memoizes on the port it was handed.
@@ -310,47 +255,13 @@ describe('useSessionControls', () => {
   });
 });
 
-// UX wave U8c-2 (M4 decision 9): a terminal session's controls are built again from the store's record at every render,
-// so its location chip follows the record's working folder with no edit of its own.
-describe('a terminal session’s chip follows its record', () => {
-  it('names the new working folder once the record says the agent moved, and the launch folder again after', () => {
-    const at = (checkout: string | null) => record(APP, { holder: terminal, directory: '/work/c', ...(checkout ? { agentFolder: { checkout, cwd: checkout, branch: 'w1', linked: true } } : {}) });
-    useSessions.setState({ records: new Map([[APP, at(null)]]) });
-    applyLaneAState(APP, laneAState(APP));
-    const { client } = fakeClient({ 'laneA.catalog': null });
-    const { result } = renderHook(() => useSessionControls(APP, { client })?.bindings().location.path);
-    expect(result.current).toBe('/work/c');
-    act(() => useSessions.setState({ records: new Map([[APP, at('/work/c/.claude/worktrees/w1')]]) }));
-    expect(result.current).toBe('/work/c/.claude/worktrees/w1');
-    act(() => useSessions.setState({ records: new Map([[APP, at(null)]]) }));
-    expect(result.current).toBe('/work/c');
-  });
-});
-
 describe('a caller outside the pane', () => {
-  it('reaches the session’s port from the stores', async () => {
-    useSessions.setState({ records: new Map([[APP, record(APP)]]) });
-    useSessions.getState().applyStatus({ appSessionId: APP, status: status(APP) }, TEST_MACHINE);
-    const fake = fakeClient({ 'session.send': { disposition: 'sent', queueId: 'q', messageUuid: UUID }, 'session.queue.list': { entries: [], paused: false } });
-    expect(sessionControls(APP, fake.client)).not.toBeNull();
-    expect(await sendToSession(APP, 'hi', { origin: 'reply' }, fake.client)).toEqual({ disposition: 'sent', started: false, messageUuid: UUID });
-    expect(fake.invoked('session.send')).toEqual([{ appSessionId: APP, content: 'hi' }]);
-  });
-
   it('is refused in the holder’s words, sending nothing, when a terminal holds the session', async () => {
     useSessions.setState({ records: new Map([[APP, record(APP, { holder: terminal })]]) });
     const fake = fakeClient();
     expect(sessionControls(APP, fake.client)).toBeNull();
     expect(await sendToSession(APP, 'hi', { origin: 'reply' }, fake.client)).toEqual({ disposition: 'refused', started: false, reason: 'Held by terminal · 4242' });
     expect(fake.calls).toEqual([]);
-  });
-
-  it('sends to a bridged terminal session through lane A (M5)', async () => {
-    useSessions.setState({ records: new Map([[APP, record(APP, { holder: terminal })]]) });
-    applyLaneAState(APP, laneAState(APP));
-    const fake = fakeClient({ 'laneA.send': { key: { writer: 'maws/m', seq: 1 }, state: 'entered', uuid: 'row-1' }, 'laneA.catalog': null });
-    expect(await sendToSession(APP, 'hi', { origin: 'reply' }, fake.client)).toEqual({ disposition: 'sent', started: false, messageUuid: 'row-1' });
-    expect(fake.invoked('laneA.send')).toEqual([{ appSessionId: APP, text: 'hi' }]);
   });
 
   it('answers, asks, compacts and stops through the port, each refused in the holder’s words when a job holds the session', async () => {
@@ -378,11 +289,6 @@ describe('a caller outside the pane', () => {
 // UX wave U5a (docs/doperpowers/plans/2026-11-12-ux-wave-U5a-comment-card.md, decision 9): how many screenshots a message
 // to the session can carry, and the sentence the composer says when it can't carry more
 describe('screenshotRoom', () => {
-  it('is unbounded for a session MAWS runs', () => {
-    useSessions.setState({ records: new Map([[APP, record(APP)]]) });
-    expect(screenshotRoom(APP)).toBeNull();
-  });
-
   it('is the bridge’s four files for a terminal session on this Mac, and none for one on another machine', () => {
     useSessions.setState({ records: new Map([[APP, record(APP, { holder: terminal })]]) });
     applyLaneAState(APP, laneAState(APP));

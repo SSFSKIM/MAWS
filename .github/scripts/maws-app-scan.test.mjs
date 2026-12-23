@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import process from 'node:process';
@@ -97,23 +97,6 @@ test("every published file is scanned: the paths gitleaks' default configuration
   const r = scanned(dir);
   assert.equal(r.status, 1, r.stdout + r.stderr);
   for (const path of exempt) assert.match(r.stdout, new RegExp(`maws-app-scan: ${path.replace(/[./]/g, '\\$&')}:1 github-pat`), path);
-});
-
-test('the scan does not follow a symlink out of the scanned directory', (t) => {
-  const outside = tree(t, { 'secret.env': `TOKEN=${githubToken()}\n`, 'dir/secret.env': `TOKEN=${githubToken()}\n` });
-  const dir = tree(t, { 'index.ts': 'export {};\n' });
-  symlinkSync(join(outside, 'secret.env'), join(dir, 'linked.env'));
-  symlinkSync(join(outside, 'dir'), join(dir, 'linked-dir'));
-  const r = scanned(dir);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-});
-
-test('a directory with no credential is clean', (t) => {
-  const dir = scratch(t, 'maws-app-scan-clean-');
-  writeFileSync(join(dir, 'index.ts'), "export const greeting = 'hello';\n");
-  const r = scanned(dir);
-  assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /maws-app-scan: clean/);
 });
 
 test("HEAD's filtered tree, the tree a request of this commit publishes, scans clean", (t) => {

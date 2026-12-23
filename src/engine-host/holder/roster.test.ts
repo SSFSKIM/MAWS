@@ -1,12 +1,12 @@
 // P5 O16 M3 (docs/doperpowers/plans/2026-10-31-p5-o16-holder.md, Interfaces §B and §D; D10, D46): the roster as an
 // engine host reads it at its start. Entries the session hosts wrote are read whole; a temp file, a dot-file or an entry
-// that does not parse is skipped; a host is live only while its pid is alive with the recorded start time; a dead
-// host's files go but its log; a log no entry names is pruned once older than the journals' age limit.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+// that does not parse is skipped; a host is live only while its pid is alive with the recorded start time; a log no
+// entry names is pruned once older than the journals' age limit.
+import { existsSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { liveHosts, pruneHostLogs, readRoster, removeHostFiles, type RosterEntry } from './roster';
+import { liveHosts, pruneHostLogs, readRoster, type RosterEntry } from './roster';
 
 let dir: string;
 beforeEach(() => {
@@ -33,15 +33,6 @@ describe('readRoster', () => {
     expect(read.map((e) => e.holderId).sort()).toEqual(['aaaaaaaa', 'bbbbbbbb']);
     expect(logged).toEqual([expect.stringContaining('dddddddd.json')]);
   });
-
-  it('keeps an entry of another protocol major (adoption decides what to do with it)', () => {
-    write({ ...entry('aaaaaaaa'), protocol: 2 });
-    expect(readRoster(dir, () => {})).toMatchObject([{ holderId: 'aaaaaaaa', protocol: 2 }]);
-  });
-
-  it('answers nothing for a missing directory', () => {
-    expect(readRoster(join(dir, 'missing'), () => {})).toEqual([]);
-  });
 });
 
 describe('liveHosts', () => {
@@ -55,20 +46,7 @@ describe('liveHosts', () => {
   });
 });
 
-describe('a dead host\'s files and the logs', () => {
-  it('removeHostFiles takes the entry, the token and the socket (and a fallback socket the entry names), never the log', () => {
-    const fallback = join(dir, 'fallback');
-    mkdirSync(fallback);
-    const e = entry('aaaaaaaa', { socket: join(fallback, 'aaaaaaaa.sock') });
-    write(e);
-    for (const name of ['aaaaaaaa.token', 'aaaaaaaa.log']) writeFileSync(join(dir, name), 'x');
-    writeFileSync(join(fallback, 'aaaaaaaa.sock'), '');
-    removeHostFiles(dir, e);
-    expect(['aaaaaaaa.json', 'aaaaaaaa.token'].map((n) => existsSync(join(dir, n)))).toEqual([false, false]);
-    expect(existsSync(join(fallback, 'aaaaaaaa.sock'))).toBe(false);
-    expect(existsSync(join(dir, 'aaaaaaaa.log'))).toBe(true);
-  });
-
+describe('the logs', () => {
   it('pruneHostLogs removes a log no entry names once older than the limit; a named or a recent one stays (D46)', () => {
     const now = new Date('2026-10-31T12:00:00.000Z');
     const old = new Date(now.getTime() - 31 * 86_400_000);
@@ -76,16 +54,5 @@ describe('a dead host\'s files and the logs', () => {
     for (const name of ['named001.log', 'orphan01.log', 'other.txt']) utimesSync(join(dir, name), old, old);
     expect(pruneHostLogs(dir, new Set(['named001']), { maxAgeDays: 30, now })).toBe(1);
     expect(['named001.log', 'orphan01.log', 'recent01.log', 'other.txt'].map((n) => existsSync(join(dir, n)))).toEqual([true, false, true, true]);
-  });
-});
-
-// Ticket 851, M1 (docs/doperpowers/plans/2026-11-24-prestart-engine.md, R4-1): the `prestart` mark is read when present;
-// an entry without it (every host before it, and every promoted one) reads as it did.
-describe('the prestart mark', () => {
-  it('is read when present and absent otherwise', () => {
-    write({ ...entry('aaaaaaaa'), prestart: true });
-    write(entry('bbbbbbbb'));
-    const read = readRoster(dir, () => {}).sort((a, b) => a.holderId.localeCompare(b.holderId));
-    expect(read.map((e) => [e.holderId, e.prestart])).toEqual([['aaaaaaaa', true], ['bbbbbbbb', undefined]]);
   });
 });

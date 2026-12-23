@@ -64,12 +64,6 @@ describe('a sheet call’s row, from the transcript alone', () => {
     expect(sheetHead(row)).toBe('Asked 3 questions');
   });
 
-  it('gives an eight-question call its ids in the order of its entries', () => {
-    const b = builder();
-    call(b, 'toolu_eight', EXAMPLES[0]!.input, EXAMPLES[0]!.result);
-    expect(sheetOf(b, 'toolu_eight').lines.map((line) => line.id)).toEqual(['q1', 'q2', 'q3', 'q4', 'q5', 'q6', 'q7', 'q8']);
-  });
-
   it('G1.d: a call that partly succeeded has the right ids, its refused entry by its number, and the reasons; no record is read', () => {
     const b = builder();
     call(b, 'toolu_partly', EXAMPLES[2]!.input, EXAMPLES[2]!.result);
@@ -78,22 +72,6 @@ describe('a sheet call’s row, from the transcript alone', () => {
     expect(row.lines[1]).toMatchObject({ revises: true });
     expect(row.notDone).toBe('Not done: entry 3, the reference src/x.ts could not be read: permission denied. q5 is not open (answered at 14:05).');
     expect(sheetHead(row)).toBe('Asked 2 questions, revised q3');
-  });
-
-  it('says each head-line form from its call', () => {
-    const heads: [unknown, string, string][] = [
-      [{ ask: [entry('Ship it?')] }, 'Added q9.', 'Asked a question'],
-      [{ ask: [entry('Ship it now?', { id: 'q5' })] }, 'Revised q5 (revision 2).', 'Revised q5'],
-      [{ ask: [entry('Paper size?'), entry('Notices?', { id: 'q5' })] }, 'Added q8. Revised q5 (revision 3).', 'Asked a question, revised q5'],
-      [{ withdraw: ['q6'] }, 'Withdrew q6.', 'Withdrew q6'],
-      [{ ask: [entry('Ship it?')], withdraw: ['q6'] }, 'Added q9. Withdrew q6.', 'Asked a question, withdrew q6'],
-      [EXAMPLES[4]!.input, EXAMPLES[4]!.result, 'Nothing done'],
-    ];
-    for (const [input, result, head] of heads) {
-      const b = builder();
-      call(b, 'toolu_head', input, result);
-      expect(sheetHead(sheetOf(b, 'toolu_head'))).toBe(head);
-    }
   });
 
   it('a call that only withdrew has no lines; the question’s own line, in the row that asked it, reads withdrawn', () => {

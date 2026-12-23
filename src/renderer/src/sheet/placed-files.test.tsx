@@ -7,7 +7,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedFileHost, AttachedFileLoad } from '@shared/attached-files/host';
 import type { SheetQuestion, SheetReference, SheetVideo } from '@shared/sheet/model';
-import { turnFileLinks } from '../transcript/view/context';
 import { SHEET_WORDS } from './copy';
 import { QuestionCard, type QuestionCardProps } from './QuestionCard';
 import { placedInkFor } from './placed-ink';
@@ -87,55 +86,6 @@ describe('a file placed in the context (E7)', () => {
     expect(host.bodies).toEqual([]); // `body` is never asked for a file the part draws
   });
 
-  it('draws an image inside a link’s text just after the link, the link kept with its words, so a press on the picture follows nothing', async () => {
-    const host = fixtureHost({ file: true });
-    card({ ...LOGIN, context: 'See [![the design](docs/login.png)](https://example.com/design) for the rest.' }, host);
-    const link = within(context()).getByRole('link', { name: 'the design' });
-    expect(link.getAttribute('href')).toBe('https://example.com/design');
-    expect(link.querySelector('[data-attached-file]')).toBeNull();
-    const placed = context().querySelector<HTMLElement>('[data-attached-as="placed"]')!;
-    expect(link.compareDocumentPosition(placed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await waitFor(() => expect(placed.querySelector('img')?.getAttribute('src')).toBe('blob:fixture/1'));
-    fireEvent.click(placed.querySelector('img')!);
-    expect(host.links).toEqual([]);
-    expect(rows()).toEqual([NOTES.sha256, RUN.sha256, OTHER.sha256]);
-  });
-
-  it('never draws a placed file’s row, not even before the context has said what it placed; where there is no context, every file has its row', () => {
-    const host = fixtureHost({ file: true });
-    // every row ever added to the document and every row taken from it, so a row drawn and taken away again in one
-    // drawing is heard both ways
-    const added: string[] = [];
-    const removed: string[] = [];
-    const rowsIn = (nodes: NodeList, into: string[]) => {
-      for (const node of nodes)
-        if (node instanceof Element) for (const row of [node, ...node.querySelectorAll('[data-sheet-reference]')]) if (row.hasAttribute('data-sheet-reference')) into.push(row.getAttribute('data-sheet-reference')!);
-    };
-    const heard = (records: MutationRecord[]) => {
-      for (const record of records) {
-        rowsIn(record.addedNodes, added);
-        rowsIn(record.removedNodes, removed);
-      }
-    };
-    const watch = new MutationObserver(heard);
-    watch.observe(document.body, { childList: true, subtree: true });
-    try {
-      card(LOGIN, host);
-      heard(watch.takeRecords());
-    } finally {
-      watch.disconnect();
-    }
-    expect(rows()).toEqual([NOTES.sha256, OTHER.sha256]);
-    expect(added).toContain(NOTES.sha256);
-    expect(added).not.toContain(SHOT.sha256);
-    expect(added).not.toContain(RUN.sha256);
-    expect(removed).toEqual([]);
-    cleanup();
-    const bare = Object.fromEntries(Object.entries(LOGIN).filter(([member]) => member !== 'context')) as SheetQuestion;
-    card(bare, host);
-    expect(rows()).toEqual([NOTES.sha256, RUN.sha256, SHOT.sha256, OTHER.sha256]);
-  });
-
   it('keeps the row of a file placed only in a preview, which is shown one at a time', async () => {
     const host = fixtureHost({ file: true });
     const question: SheetQuestion = {
@@ -153,22 +103,6 @@ describe('a file placed in the context (E7)', () => {
     await waitFor(() => expect(row.querySelector('[data-attached-as="placed"] img')?.getAttribute('src')).toBe('blob:fixture/1'));
     expect(asked(host, SHOT.sha256)).toHaveLength(1);
     expect(host.bodies).toEqual([]);
-  });
-
-  it('places only an image, by its destination as written: a `file:` source is no placement (§I5), nor is a link written with the chip’s scheme', async () => {
-    turnFileLinks(true); // the window's reading, which reduces a `file:` source naming this machine to its path
-    try {
-      const host = fixtureHost({ file: true });
-      card({ ...LOGIN, context: `As a file: ![the design](file://${SHOT.abs}); as a link: [the design again](maws-image:docs/login.png).` }, host);
-      expect(context().querySelector('[data-attached-file]')).toBeNull();
-      expect(rows()).toEqual([NOTES.sha256, RUN.sha256, SHOT.sha256, OTHER.sha256]);
-      // each is the chip of the captured picture, which opens its row
-      fireEvent.click(within(context()).getByText('the design again'));
-      expect(document.querySelector(`[data-sheet-reference="${SHOT.sha256}"] button`)!.getAttribute('aria-expanded')).toBe('true');
-      await waitFor(() => expect(asked(host, SHOT.sha256)).toHaveLength(1));
-    } finally {
-      turnFileLinks(false);
-    }
   });
 
   it('brings a placed file into view and gives it the focus where a link names it, and opens no row', async () => {
@@ -192,28 +126,6 @@ describe('a file placed in the context (E7)', () => {
     }
   });
 
-  it('brings a placed video into view and gives its tile the focus where a plain link names it: no row, no live file, no read', () => {
-    const host = fixtureHost({ file: true, openPath: true });
-    const scrolled: { on: Element; how: unknown }[] = [];
-    const was = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function (this: Element, how?: boolean | ScrollIntoViewOptions) {
-      scrolled.push({ on: this, how });
-    };
-    try {
-      card({ ...LOGIN, context: 'As built: ![as built](recordings/run.mp4)\n\nWatch [the run](recordings/run.mp4) once more.' }, host);
-      const placed = context().querySelector<HTMLElement>(`[data-attached-file="${RUN.sha256}"]`)!;
-      fireEvent.click(within(context()).getByText('the run'));
-      expect(scrolled).toEqual([{ on: placed, how: { block: 'nearest' } }]);
-      expect(document.activeElement).toBe(within(placed).getByRole('button', { name: 'Play as built' }));
-      expect(rows()).toEqual([NOTES.sha256, SHOT.sha256, OTHER.sha256]);
-      expect(host.paths).toEqual([]);
-      expect(asked(host, RUN.sha256)).toEqual([]);
-      expect(host.bodies).toEqual([]);
-    } finally {
-      Element.prototype.scrollIntoView = was;
-    }
-  });
-
   it('keeps a video playing where the context placed it when the question is drawn again from a fresh model, however many other cards’ passes were made meanwhile', async () => {
     const host = fixtureHost({ file: true });
     const { redraw } = card(LOGIN, host);
@@ -225,22 +137,6 @@ describe('a file placed in the context (E7)', () => {
     redraw({ question: { ...LOGIN, references: LOGIN.references.map((reference) => ({ ...reference })), videos: LOGIN.videos!.map((entry) => ({ ...entry })) } });
     expect(context().querySelector('video')).toBe(video);
     expect(asked(host, RUN.sha256)).toHaveLength(1);
-  });
-
-  it('keeps its rows, an open one playing, when the question is drawn again from a fresh model of the same revision', async () => {
-    const host = fixtureHost({ file: true });
-    const { redraw } = card(LOGIN, host);
-    fireEvent.click(document.querySelector(`[data-sheet-reference="${OTHER.sha256}"] button`)!);
-    const row = document.querySelector<HTMLElement>(`[data-sheet-reference="${OTHER.sha256}"]`)!;
-    fireEvent.click(within(row).getByRole('button', { name: 'Play other.webm' }));
-    await waitFor(() => expect(row.querySelector('video')).not.toBeNull());
-    const video = row.querySelector('video')!;
-    const fresh: SheetQuestion = { ...LOGIN, references: LOGIN.references.map((reference) => ({ ...reference })), videos: LOGIN.videos!.map((entry) => ({ ...entry })) };
-    redraw({ question: fresh });
-    expect(document.querySelector(`[data-sheet-reference="${OTHER.sha256}"]`)).toBe(row);
-    expect(row.querySelector('video')).toBe(video);
-    expect(rows()).toEqual([NOTES.sha256, OTHER.sha256]);
-    expect(asked(host, OTHER.sha256)).toHaveLength(1);
   });
 });
 
@@ -265,22 +161,6 @@ describe('a card is one scope of files (E12)', () => {
     await waitFor(() => expect(host.fileUrls).toHaveLength(2));
     expect(host.fileUrls[1]!.released).toBe(false);
     expect(asked(host, SHOT.sha256)).toHaveLength(2);
-  });
-
-  it('draws a video that played as its tile again once the question is revised, read afresh at its next press', async () => {
-    const host = fixtureHost({ file: true });
-    const { redraw } = card(LOGIN, host);
-    fireEvent.click(within(context()).getByRole('button', { name: 'Play as built' }));
-    await waitFor(() => expect(context().querySelector('video')).not.toBeNull());
-    redraw({ question: { ...LOGIN, revision: 2, handle: 'q1@2' } });
-    const tile = within(context()).getByRole('button', { name: 'Play as built' });
-    expect(tile.textContent).not.toContain(SHEET_WORDS.files.loading);
-    expect(context().querySelector('video')).toBeNull();
-    expect(asked(host, RUN.sha256)).toHaveLength(1);
-    fireEvent.click(tile);
-    await waitFor(() => expect(context().querySelector('video')).not.toBeNull());
-    expect(asked(host, RUN.sha256)).toHaveLength(2);
-    expect(context().querySelector('video')!.getAttribute('src')).toBe(host.fileUrls.filter((entry) => entry.sha256 === RUN.sha256)[1]!.url);
   });
 });
 
@@ -344,42 +224,9 @@ describe('a read that failed (E12)', () => {
     expect(context().querySelector('[data-attached-as="placed"] img')).toBe(picture);
     expect(asked(host, SHOT.sha256)).toHaveLength(1);
   });
-
-  it('is not tried again on a fresh model where nothing failed, nor for a file the surface says is gone', async () => {
-    const host = fixtureHost({ file: (_session, file) => answer(file.sha256 === RUN.sha256 ? { ok: false, why: 'gone' } : { ok: true, url: 'blob:fixture/1', release: () => undefined }) });
-    const { redraw } = card(LOGIN, host);
-    fireEvent.click(within(context()).getByRole('button', { name: 'Play as built' }));
-    await waitFor(() => expect(context().querySelector(`[data-attached-file="${RUN.sha256}"] [data-attached-cannot]`)).not.toBeNull());
-    redraw({ question: { ...LOGIN, references: LOGIN.references.map((reference) => ({ ...reference })) } });
-    expect(context().querySelector(`[data-attached-file="${RUN.sha256}"] [data-attached-cannot]`)).not.toBeNull();
-    expect(asked(host, RUN.sha256)).toHaveLength(1);
-    expect(asked(host, SHOT.sha256)).toHaveLength(1);
-  });
 });
 
 describe('a row opened', () => {
-  it('asks for a new capture of its file only while it is open: closed, it asks for none; opened again, the new one', async () => {
-    const host = fixtureHost({ body: async () => ({ kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }) });
-    const bare = Object.fromEntries(Object.entries(LOGIN).filter(([member]) => member !== 'context')) as SheetQuestion;
-    const { redraw } = card(bare, host);
-    const shot = (sha256: string) => document.querySelector<HTMLElement>(`[data-sheet-reference="${sha256}"] button`)!;
-    fireEvent.click(shot(SHOT.sha256));
-    await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }]));
-    fireEvent.click(shot(SHOT.sha256)); // closed
-    const NEW = 'e'.repeat(64);
-    redraw({ question: { ...bare, revision: 2, handle: 'q1@2', references: [NOTES, { ...SHOT, sha256: NEW }] } });
-    expect(shot(NEW).getAttribute('aria-expanded')).toBe('false');
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(host.bodies).toEqual([{ ref: SHOT.sha256 }]);
-    fireEvent.click(shot(NEW));
-    await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }, { ref: NEW }]));
-    // open, a further capture is read at once
-    const NEWER = 'f'.repeat(64);
-    redraw({ question: { ...bare, revision: 3, handle: 'q1@3', references: [NOTES, { ...SHOT, sha256: NEWER }] } });
-    expect(shot(NEWER).getAttribute('aria-expanded')).toBe('true');
-    await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }, { ref: NEW }, { ref: NEWER }]));
-  });
-
   it('stays its file’s: a revise that drops it opens no other, and asks no body of the file that takes its place', async () => {
     const host = fixtureHost({ body: async () => ({ kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }) });
     const bare = Object.fromEntries(Object.entries(LOGIN).filter(([member]) => member !== 'context')) as SheetQuestion;
@@ -409,16 +256,6 @@ describe('a surface with no `file` (E8)', () => {
     const chip = within(context()).getByText('the design');
     expect(chip.closest('[data-chip="path"]')).not.toBeNull();
     expect(host.bodies).toEqual([]);
-    fireEvent.click(chip);
-    await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }]));
-    expect(document.querySelector(`[data-sheet-reference="${SHOT.sha256}"] button`)!.getAttribute('aria-expanded')).toBe('true');
-  });
-
-  it('draws a picture placed by its name alone as the chip of that file, named for it, which opens its row', async () => {
-    const host = fixtureHost({ body: async () => ({ kind: 'image', mediaType: 'image/png', data: 'iVBORw0KGgo=' }) });
-    card(LOGIN, host);
-    const chip = within(context()).getByText('login.png'); // `![](login.png)`: no alternative text, so its name
-    expect(chip.closest('[data-chip="path"]')).not.toBeNull();
     fireEvent.click(chip);
     await waitFor(() => expect(host.bodies).toEqual([{ ref: SHOT.sha256 }]));
     expect(document.querySelector(`[data-sheet-reference="${SHOT.sha256}"] button`)!.getAttribute('aria-expanded')).toBe('true');

@@ -1,17 +1,16 @@
-// S4's writer suite (`spikes/p3-store/s4/test/writer.ts`, 41 checks) on the ported writer: the ops, type changes, the
-// atomic batch with target-only validation, schema validation, and marks through rewrites, a type change, a move and
-// a deletion. The host's tool-use idempotency is A's `withOp` (M7's tool), not the writer's, so its check moves there.
+// S4's writer suite (`spikes/p3-store/s4/test/writer.ts`) on the ported writer: the ops, type changes, and marks through
+// rewrites, a type change, a move and a deletion. The refusals and the stale targets are the tool's suite's
+// (src/engine-host/tool-server/documents.test.ts) and patch-writer.batch.test.ts's.
 // Where the schema module differs from S4's, the expectation follows the schema: `comment` is allowed on a code block
 // (D2, parent Decision Log 31), so retyping a commented passage to code keeps its comment.
 import type { JSONContent } from '@tiptap/core';
 import { describe, expect, it, vi } from 'vitest';
-import { contentIdsOf, idAt, onUpdate, stateVector, transact, type Node } from '../yjs';
+import { contentIdsOf, idAt, onUpdate, type Node } from '../yjs';
 import { DocIndex } from './block-index';
-import { EditError, type BlockOp, type EditRefusal, type Op } from './edit-ops';
-import { precheckEdit } from './edit-plan';
-import { applyEdit, warmWriter } from './patch-writer';
+import { EditError, type BlockOp, type EditRefusal } from './edit-ops';
+import { applyEdit } from './patch-writer';
 import { getThread } from './threads';
-import { converged, coveredIn, dupes, ids, liveThreads, marksOf, nodeOf, order, pmOf, replica, seedDoc, sequence, sync, textOf } from './writer.fixture';
+import { coveredIn, ids, liveThreads, marksOf, nodeOf, order, pmOf, seedDoc, sequence, textOf } from './writer.fixture';
 
 const slotsOf = (node: Node) => [...Array(node.length).keys()].map((i) => idAt(node, i)!);
 const refusal = (run: () => unknown): EditRefusal => {
@@ -25,14 +24,6 @@ const refusal = (run: () => unknown): EditRefusal => {
 };
 
 describe('the ops (S4 1)', () => {
-  it('replace_text: an exact quote in a block, unchanged words keep their marks', () => {
-    const doc = seedDoc();
-    const res = applyEdit(doc, [{ op: 'replace_text', block: 'p1', old: 'two sentences', new: 'three short sentences' }]);
-    expect(res.results[0].target).toBe('p1');
-    expect(textOf(doc, 'p1')).toBe('The quick brown fox jumps over the lazy dog. It has three short sentences.');
-    expect(marksOf(doc, 'p1')).toBe('The |quick [c:t1]|brown[c:t1,c:t2]| fox[c:t2]| jumps over the |lazy[bold]| |dog[link]|. It has three short sentences.');
-  });
-
   // M9 (the scale gate's Korean case): the person's text is theirs whatever the markdown round trip makes of it. A
   // paragraph the person is typing in ends in a space between two words; an agent's quoted edit elsewhere in the
   // paragraph must not take it (the markdown drops a block's trailing and doubled whitespace).
@@ -72,52 +63,6 @@ describe('the ops (S4 1)', () => {
     expect(textOf(doc, 'w1')).toBe('The word is wone ');
   });
 
-  // M9's review (the first batch after a read): an unscoped quote converts to ProseMirror only the blocks whose text holds
-  // it, never every block of the tab (a cold replica paid tens of milliseconds for that at 200 pages); since the M9
-  // addendum, blocks that are not plain prose (links, comments, tables here) are always checked on their markdown.
-  it('replace_text unscoped converts only the blocks whose text holds the quote, and those not plain prose', () => {
-    const doc = seedDoc();
-    const index = DocIndex.of(doc);
-    index.warm(); // every block's text known, none converted by it
-    const pm = vi.spyOn(DocIndex.prototype, 'pm');
-    applyEdit(doc, [{ op: 'replace_text', old: 'scheduled for Friday', new: 'moved to Monday' }]);
-    const converted = [...new Set(pm.mock.calls.map(([top]) => top))];
-    pm.mockRestore();
-    expect(textOf(doc, 'p2')).toContain('moved to Monday');
-    expect(converted.filter((top) => top.id !== 'p2' && index.plainProse(top)).map((top) => top.id), 'plain prose converted').toEqual([]);
-  });
-
-  it('insert checks the tab’s shape without converting its untouched blocks', () => {
-    const doc = seedDoc();
-    DocIndex.of(doc).warm();
-    const pm = vi.spyOn(DocIndex.prototype, 'pm');
-    applyEdit(doc, [{ op: 'insert', after: 'h1', markdown: 'A new paragraph.' }]);
-    const converted = new Set(pm.mock.calls.map(([top]) => top));
-    pm.mockRestore();
-    expect(converted.size, 'top-level blocks converted').toBeLessThanOrEqual(1);
-  });
-
-  // M9 (the scale gate): a host process's first batch paid the parser's and the diff's first runs (tens of ms); the
-  // kind's registration runs one small batch of each op on a throwaway document instead.
-  it('warms the writer on a throwaway document: every op kind runs once and nothing escapes', () => {
-    const ran = warmWriter();
-    expect(ran.sort()).toEqual(['delete', 'insert', 'replace_block', 'replace_text', 'set_cell']);
-  });
-
-  // M9 fix wave 2: the prefilter never drops a block whose markdown holds the quote through an attribute (a pending
-  // block's intent here), so uniqueness and `all` count every occurrence the markdown has.
-  it('replace_text counts a quote in attribute-backed content beside one in text: not unique, and both with all', () => {
-    const seed = () => seedDoc({ type: 'doc', content: [
-      { type: 'paragraph', attrs: { id: 'p1' }, content: [{ type: 'text', text: 'The alphazed plan.' }] },
-      { type: 'pending', attrs: { id: 'pe1', intent: 'alphazed' } },
-    ] }, {});
-    const r = refusal(() => applyEdit(seed(), [{ op: 'replace_text', old: 'alphazed', new: 'betazed' }]));
-    expect(r.reason).toBe('notUnique');
-    const doc = seed();
-    const res = applyEdit(doc, [{ op: 'replace_text', old: 'alphazed', new: 'betazed', all: true }]);
-    expect(res.results[0].line).toBe('replaced 2 occurrence(s) in ^p1, ^pe1');
-  });
-
   // M9 addendum fix wave: a block an earlier op of the same batch created or changed is searched on its markdown too
   // (its plain text lacks a pending block's intent, a link's address), so the batch's own blocks count toward
   // uniqueness and `all`, and the refusal leaves the document untouched.
@@ -128,7 +73,6 @@ describe('the ops (S4 1)', () => {
     ] }, {});
     const earlier: Array<{ name: string; op: BlockOp; twice: RegExp }> = [
       { name: 'a pending block inserted', op: { op: 'insert', after: 'p1', markdown: ':::pending {intent="alphazed"} :::' }, twice: /^replaced 2 occurrence\(s\) in \^p1, \^pd\d+$/ },
-      { name: 'a block rewritten with a link', op: { op: 'replace_block', id: 'p2', markdown: 'See [the site](https://alphazed.org).' }, twice: /^replaced 2 occurrence\(s\) in \^p1, \^p2$/ },
     ];
     for (const { name, op, twice } of earlier) {
       it(`${name}, then an unscoped quote it holds: not unique and nothing written, both with all`, () => {
@@ -150,24 +94,6 @@ describe('the ops (S4 1)', () => {
     const para = (id: string, content: JSONContent[]): JSONContent => ({ type: 'paragraph', attrs: { id }, content });
     const text = (value: string, marks?: JSONContent['marks']): JSONContent => ({ type: 'text', text: value, ...(marks && { marks }) });
     const cases: Array<{ name: string; blocks: JSONContent[]; quote: string; twice: string }> = [
-      {
-        name: 'an entity in an image’s alt',
-        blocks: [para('p1', [text('amp;Beta')]), para('p2', [text('See '), { type: 'image', attrs: { src: 'https://x.org/a.png', alt: 'A&Beta', assetId: null } }])],
-        quote: 'amp;Beta',
-        twice: '^p1, ^p2',
-      },
-      {
-        name: 'a chip’s generated names',
-        blocks: [para('p1', [text('the kind iso note')]), para('p2', [text('Due '), { type: 'date', attrs: { iso: '2026-10-12' } }])],
-        quote: 'kind',
-        twice: '^p1, ^p2',
-      },
-      {
-        name: 'a chart’s spec-json',
-        blocks: [para('p1', [text('a spec-json mention')]), { type: 'chart', attrs: { id: 'ch1', source: 'x,y\n1,2', spec: { mark: 'bar' } } }],
-        quote: 'spec-json',
-        twice: '^p1, ^ch1',
-      },
       {
         name: 'a link’s address',
         blocks: [para('p1', [text('Visit example.com today.')]), para('p2', [text('Read more', [{ type: 'link', attrs: { href: 'https://example.com', title: null } }])])],
@@ -216,7 +142,6 @@ describe('the ops (S4 1)', () => {
     const bold = [{ type: 'bold' }];
     const cases: Array<[string, JSONContent, string, string, string, JSONContent[]]> = [
       ['bold closing on punctuation', { type: 'paragraph', attrs: { id: 'p1' }, content: [{ type: 'text', text: 'Hello.', marks: bold }] }, 'p1', 'Hello', 'Hi', [{ type: 'text', text: 'Hi.', marks: bold }]],
-      ['emphasis ending in an encoded space', { type: 'paragraph', attrs: { id: 'p1' }, content: [{ type: 'text', text: 'Say ' }, { type: 'text', text: 'hello ', marks: [{ type: 'italic' }] }] }, 'p1', 'Say', 'Tell', [{ type: 'text', text: 'Tell ' }, { type: 'text', text: 'hello ', marks: [{ type: 'italic' }] }]],
       ['a list item’s bold (the nested path)', { type: 'bulletList', attrs: { id: 'l1' }, content: [{ type: 'listItem', attrs: { id: 'li1' }, content: [{ type: 'paragraph', attrs: { id: 'lp1' }, content: [{ type: 'text', text: 'Ship it. ' }, { type: 'text', text: 'Done!', marks: bold }] }] }] }, 'li1', 'Ship', 'Send', [{ type: 'text', text: 'Send it. ' }, { type: 'text', text: 'Done!', marks: bold }]],
     ];
     it.each(cases)('%s', (_name, block, target, old, replacement, want) => {
@@ -237,7 +162,6 @@ describe('the ops (S4 1)', () => {
       { type: 'bulletList', attrs: { id: 'l1' }, content: [{ type: 'listItem', attrs: { id: 'li1' }, content: [{ type: 'paragraph', attrs: { id: 'lp1' }, content: [{ type: 'text', text: 'na na na' }] }] }] },
     ] }, {});
     it.each([
-      ['scoped to the block', { block: 'p1', old: 'ha ha' }, 'p1'],
       ['unscoped', { old: 'ha ha' }, 'p1'],
       ['scoped to a nested node', { block: 'li1', old: 'na na' }, 'li1'],
     ] as const)('refuses a quote that starts twice, its starts overlapping: %s', (_name, quote, id) => {
@@ -254,15 +178,6 @@ describe('the ops (S4 1)', () => {
       expect(textOf(doc, 'lp1')).toBe('Y na');
       expect(res.results.map((result) => result.line)).toEqual(['replaced 1 occurrence(s) in ^p1', 'replaced 1 occurrence(s) in ^li1']);
     });
-  });
-
-  it('replace_text not unique: refused, listing the candidate blocks and their match counts', () => {
-    const doc = seedDoc();
-    const r = refusal(() => applyEdit(doc, [{ op: 'replace_text', old: 'The ', new: 'A ' }]));
-    expect(r.reason).toBe('notUnique');
-    if (r.reason !== 'notUnique') return;
-    expect(r.candidates.length).toBeGreaterThanOrEqual(2);
-    expect(r.candidates.map((candidate) => `${candidate.id}×${candidate.matches}`)).toEqual(expect.arrayContaining(['p1×1', 'p2×1']));
   });
 
   it('replace_text not found: refused, listing blocks that share its words', () => {
@@ -303,16 +218,6 @@ describe('the ops (S4 1)', () => {
     expect(ids(doc)).toEqual(expect.arrayContaining(['td2b', 'td2bp']));
   });
 
-  it('move: the order changes, the id and the marks are kept, a carry reports the re-insert', () => {
-    const doc = seedDoc();
-    const res = applyEdit(doc, [{ op: 'move', id: 'p3', after: 'c1' }]);
-    expect(order(doc).indexOf('p3')).toBe(order(doc).indexOf('c1') + 1);
-    expect(marksOf(doc, 'p3')).toBe('A plain paragraph the human types into. |Words[c:t4]| to keep.');
-    expect(res.carries).toHaveLength(1);
-    expect(res.carries[0]).toMatchObject({ kind: 'move', blockId: 'p3' });
-    expect(res.carries[0].from).toHaveLength(res.carries[0].to.length);
-  });
-
   it('delete: the block goes, its comment is reported orphaned (derived), the thread and its stored quote untouched', () => {
     const doc = seedDoc();
     const res = applyEdit(doc, [{ op: 'delete', id: 'p2' }]);
@@ -320,24 +225,6 @@ describe('the ops (S4 1)', () => {
     expect(res.orphaned).toEqual(['t3']);
     expect(liveThreads(doc).has('t3')).toBe(false);
     expect(getThread(doc, 't3')?.quote).toBe('scheduled for Friday');
-  });
-
-  it('a sequence of batches converges with the host and leaves no duplicate ids', () => {
-    const host = seedDoc();
-    const agent = replica(host);
-    const batches: Op[][] = [
-      [{ op: 'replace_text', block: 'p1', old: 'two sentences', new: 'three' }],
-      [{ op: 'insert', after: 'h1', markdown: 'Intro.' }],
-      [{ op: 'set_cell', table: 'tb1', row: 1, col: 1, markdown: '7' }],
-      [{ op: 'move', id: 'p3', after: 'c1' }],
-      [{ op: 'delete', id: 'p2' }],
-    ];
-    for (const ops of batches) {
-      applyEdit(agent, ops);
-      sync(host, agent);
-    }
-    expect(converged(host, agent)).toBe(true);
-    expect(dupes(ids(host))).toEqual([]);
   });
 });
 
@@ -383,116 +270,6 @@ describe('type changes (S4 1b)', () => {
   });
 });
 
-describe('the atomic batch (S4 1c)', () => {
-  it('a quote not found in the block it names is refused with that block’s current text, whatever words the quote shares with it', () => {
-    const doc = seedDoc();
-    expect(refusal(() => applyEdit(doc, [{ op: 'replace_text', block: 'p2', old: 'gone entirely', new: 'x' }]))).toMatchObject({ reason: 'notFound', candidates: [{ id: 'p2', text: textOf(doc, 'p2') }] });
-    expect(refusal(() => applyEdit(doc, [{ op: 'replace_text', block: 'lp1', old: 'gone entirely', new: 'x' }]))).toMatchObject({ reason: 'notFound', candidates: [{ id: 'lp1', text: 'first item' }] });
-  });
-
-  it('a batch that would leave a tab with more top-level blocks than `blocksPerTab` is refused before any write; one that does not grow it lands', () => {
-    const doc = seedDoc(); // 8 top-level blocks
-    const sv = stateVector(doc);
-    expect(refusal(() => applyEdit(doc, [{ op: 'insert', after: 'h1', markdown: 'One.' }, { op: 'replace_block', id: 'p4', markdown: 'A.\n\nB.' }], { blocksPerTab: 9 }))).toMatchObject({ reason: 'invalid', opIndex: 1 });
-    expect(stateVector(doc)).toEqual(sv);
-    applyEdit(doc, [{ op: 'insert', after: 'h1', markdown: 'One.' }], { blocksPerTab: 9 });
-    expect(order(doc)).toHaveLength(9);
-    applyEdit(doc, [{ op: 'replace_text', block: 'p1', old: 'two sentences', new: 'two clauses' }, { op: 'delete', id: 'p2' }, { op: 'insert', after: 'h1', markdown: 'Two.' }], { blocksPerTab: 8 }); // over the limit already, not growing
-    expect(order(doc)).toHaveLength(9);
-  });
-
-  it('a target the human changed after the read refuses the whole batch, naming the block with its current text', () => {
-    const host = seedDoc();
-    const agent = replica(host);
-    const human = replica(host);
-    const since = DocIndex.of(agent).epoch;
-    transact(human, () => nodeOf(human, 'p3').insert(2, 'NEW '));
-    transact(human, () => nodeOf(human, 'p1').insert(0, 'Well, '));
-    sync(host, agent, human);
-    const sv = stateVector(agent);
-    const r = refusal(() =>
-      applyEdit(
-        agent,
-        [
-          { op: 'replace_text', block: 'p2', old: 'Friday', new: 'Monday' },
-          { op: 'replace_block', id: 'p3', markdown: 'Rewritten.' },
-        ],
-        { since },
-      ),
-    );
-    expect(r).toMatchObject({ reason: 'staleTargets', blocks: [{ id: 'p3' }] });
-    if (r.reason === 'staleTargets') expect(r.blocks[0].text).toMatch(/^A NEW plain/);
-    expect(stateVector(agent)).toEqual(sv);
-    expect(textOf(agent, 'p2')).toContain('Friday');
-  });
-
-  // M9 addendum (suggestions): the checks before any op alone, for a batch planned on another doc than the one read
-  it('precheckEdit runs only the checks before any op: a stale target refused, a quote not searched', () => {
-    const doc = seedDoc();
-    const since = DocIndex.of(doc).epoch;
-    transact(doc, () => nodeOf(doc, 'p3').insert(0, 'NEW '));
-    expect(refusal(() => precheckEdit(doc, [{ op: 'replace_block', id: 'p3', markdown: 'Rewritten.' }], { since }))).toMatchObject({ reason: 'staleTargets', blocks: [{ id: 'p3' }] });
-    expect(() => precheckEdit(doc, [{ op: 'replace_text', old: 'a quote no block holds', new: 'x' }], { since })).not.toThrow();
-  });
-
-  it('the human’s typing elsewhere never conflicts, and a quote validated by its text applies in a block the human typed in', () => {
-    const host = seedDoc();
-    const agent = replica(host);
-    const human = replica(host);
-    const since = DocIndex.of(agent).epoch;
-    transact(human, () => nodeOf(human, 'p3').insert(2, 'NEW '));
-    transact(human, () => nodeOf(human, 'p1').insert(0, 'Well, '));
-    sync(host, agent, human);
-    applyEdit(
-      agent,
-      [
-        { op: 'replace_text', block: 'p2', old: 'Friday', new: 'Monday' },
-        { op: 'replace_block', id: 'p4', markdown: 'Closing words.' },
-      ],
-      { since },
-    );
-    applyEdit(agent, [{ op: 'replace_text', block: 'p1', old: 'lazy', new: 'sleepy' }], { since });
-    expect(textOf(agent, 'p1')).toMatch(/^Well, The quick/);
-    expect(marksOf(agent, 'p1')).toContain('sleepy[bold]');
-    sync(host, agent, human);
-    expect(converged(host, agent, human)).toBe(true);
-  });
-
-  it('a failing op refuses the batch with its index, and nothing of the ops before it is written', () => {
-    const doc = seedDoc();
-    const sv = stateVector(doc);
-    const r = refusal(() =>
-      applyEdit(doc, [
-        { op: 'replace_text', block: 'p4', old: 'Closing', new: 'Final' },
-        { op: 'delete', id: 'nope' },
-      ]),
-    );
-    expect(r).toMatchObject({ reason: 'notFound', opIndex: 1, target: 'nope' });
-    expect(stateVector(doc)).toEqual(sv);
-  });
-
-  it('schema validation: a list item replaced by a heading is refused, nothing applied', () => {
-    const doc = seedDoc();
-    const sv = stateVector(doc);
-    const r = refusal(() => applyEdit(doc, [{ op: 'replace_block', id: 'li1', markdown: '## not an item' }]));
-    expect(r).toMatchObject({ reason: 'invalid', opIndex: 0 });
-    expect(stateVector(doc)).toEqual(sv);
-  });
-
-  it('set_cell after another writer added a row: stale on the table’s shape', () => {
-    const host = seedDoc();
-    const agent = replica(host);
-    const other = replica(host);
-    const since = DocIndex.of(agent).epoch;
-    applyEdit(other, [{ op: 'replace_block', id: 'tb1', markdown: '| Name | Value |\n| --- | --- |\n| zero | 0 |\n| alpha | 1 |\n| beta | 2 |' }]);
-    sync(host, other, agent);
-    const r = refusal(() => applyEdit(agent, [{ op: 'set_cell', table: 'tb1', row: 1, col: 1, markdown: '100' }], { since }));
-    expect(r.reason).toBe('staleTargets');
-    if (r.reason === 'staleTargets') expect(r.blocks.map((block) => block.id)).toContain('tb1');
-    expect(converged(host, other, agent)).toBe(true);
-  });
-});
-
 describe('marks through rewrites (S4 3)', () => {
   it('a rewrite keeps overlapping comments, bold and link on unchanged words', () => {
     const doc = seedDoc();
@@ -505,19 +282,6 @@ describe('marks through rewrites (S4 3)', () => {
     const res = applyEdit(doc, [{ op: 'replace_text', block: 'p1', old: 'quick brown', new: 'quick red' }]);
     expect(marksOf(doc, 'p1').startsWith('The |quick [c:t1]|red[c:t1,c:t2]| fox[c:t2]')).toBe(true);
     expect(res.orphaned).toEqual([]);
-  });
-
-  it('rewording a comment’s words in place keeps it on the new words (A5)', () => {
-    const doc = seedDoc();
-    applyEdit(doc, [{ op: 'replace_text', block: 'p2', old: 'scheduled for Friday', new: 'planned for Monday' }]);
-    expect(marksOf(doc, 'p2')).toBe('The review is |planned for Monday[c:t3]| and the owner signs off after it.');
-  });
-
-  it('a comment whose words are all deleted is orphaned (derived), its thread keeps its stored quote', () => {
-    const doc = seedDoc();
-    const res = applyEdit(doc, [{ op: 'replace_text', block: 'p2', old: 'review is scheduled for Friday and', new: 'review and' }]);
-    expect(res.orphaned).toEqual(['t3']);
-    expect(getThread(doc, 't3')?.quote).toBe('scheduled for Friday');
   });
 
   it('the agent removing ** and [] removes bold and link (its marks); comments stay', () => {

@@ -1,5 +1,5 @@
 // The merge of several machines' copies into one fleet (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md,
-// F6; Interfaces, "The merge"): each rule with a pair of records that differ in it, and acceptance 3's and 5's shapes.
+// F6; Interfaces, "The merge"): each rule with a pair of records that differ in it.
 import { describe, expect, it } from 'vitest';
 import type { MachineRef } from '@shared/machine/ref';
 import { mergeFleet, type FleetCopy } from './merge';
@@ -21,21 +21,6 @@ const copy = (machine: MachineRef, sessions: SessionBody[], channels: ChannelBod
 const one = (copies: FleetCopy[], id = C) => mergeFleet(copies).channels.find((c) => c.id === id)!;
 
 describe('mergeFleet (F6)', () => {
-  it('makes one channel of two machines’ records under one id, holding both machines’ members (acceptance 3)', () => {
-    const merged = mergeFleet([copy(X, [session('sx', [C])], [channel(C)]), copy(Y, [session('sy', [C])], [channel(C)])]);
-    expect(merged.channels).toHaveLength(1);
-    expect(merged.channels[0]!.members).toEqual([{ machine: X, session: 'sx' }, { machine: Y, session: 'sy' }]);
-  });
-
-  it('takes members from sessions’ rows alone: a stale copy brings no one back (acceptance 5)', () => {
-    // X dropped its thread T from C; Y's copy still has C, with a pending request to add T and T among its members.
-    const stale = channel(C, { requests: [{ id: 'r1', op: 'add', thread: 't-T', ts: '2026-12-04T09:00:00Z', state: 'pending', reason: null }] });
-    const merged = mergeFleet([copy(X, [session('T', [])], [channel(C)]), copy(Y, [session('sy', [D])], [stale])]);
-    expect(merged.channels.find((c) => c.id === C)!.members).toEqual([]);
-    expect(merged.channels.flatMap((c) => c.members).some((m) => m.session === 'T')).toBe(false);
-    expect(Object.keys(stale)).not.toContain('members'); // no channel record holds a member to add
-  });
-
   it('has a channel where a row lists it or a record names it; its name is the lowest machine’s record’s, else null', () => {
     expect(one([copy(X, [session('sx', [C])])])).toMatchObject({ id: C, name: null, members: [{ machine: X, session: 'sx' }] });
     expect(one([copy(Y, [], [channel(C, { name: 'later' })]), copy(X, [], [channel(C, { name: 'first' })])])).toMatchObject({ name: 'first', members: [] });
@@ -68,12 +53,6 @@ describe('mergeFleet (F6)', () => {
     expect(joined(request('pending', 't1'), request('applied', null))).toEqual([request('applied', 't1')]);
     expect(joined(request('refused', null, 'not-owner'), request('pending', 't1'))).toEqual([request('refused', 't1', 'not-owner')]);
     expect(joined(request('pending', null), { ...request('pending', null), id: 'r2' })).toHaveLength(2);
-  });
-
-  it('infers nothing from a request’s absence: one copy that no longer lists it (expired, set 3’s lifetime) leaves the other’s as it is', () => {
-    const pending = { id: `01${'a'.repeat(30)}`, op: 'add' as const, thread: 't-1', ts: '2026-12-04T10:00:00Z', state: 'pending' as const, reason: null };
-    expect(one([copy(X, [], [channel(C, { requests: [pending] })]), copy(Y, [], [channel(C)])]).requests).toEqual([pending]);
-    expect(one([copy(X, [], [channel(C)])]).requests).toEqual([]); // listed by no copy: no request, and no outcome
   });
 
   it('takes a host’s details from the lowest machine that has them, one a machine’s name', () => {

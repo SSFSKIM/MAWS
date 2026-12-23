@@ -1,7 +1,7 @@
 // P4-B2 D19 (docs/doperpowers/plans/2026-10-21-p4-b2-slides-boards.md): the faces the renderers' and exporters' suites
 // draw: a Google Fonts face the engine host fetched (Lora, three files and its licence), one it refused by name (Roboto
 // Slab, Apache-2.0), one with no record yet, and today's shapes (an uploaded file, an `href` with no record, a blob
-// upload), whose outputs the suites pin as the pre-D19 code wrote them.
+// upload).
 import type { DeckFace } from '../deck';
 
 export const LORA_HREF = 'https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,700;1,400&display=swap';

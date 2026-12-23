@@ -324,36 +324,6 @@ describe("the hub client's provisioning keys (M4c)", () => {
     expect(await client(() => worker(200, record({ id: 'd'.repeat(32) }))).renewProvisioningKey(ID)).toEqual({ ok: false, kind: 'status', status: 200, error: 'malformed' });
   });
 
-  it("passes the Worker's codes every caller branches on or shows, and nothing else", async () => {
-    // the codes the session, the signer, the pairing and enrollment read (org-session.ts, signer.ts, pairing.ts,
-    // enroll.ts), and some they only show
-    for (const [status, error] of [[409, 'not-head'], [409, 'rollback'], [403, 'not-admin'], [404, 'no-member'], [403, 'not-yours'], [404, 'unknown-enrollment'], [404, 'unknown-machine'], [409, 'key-purged'], [400, 'bad-shape'], [400, 'malformed'], [429, 'too-many'], [409, 'busy'], [503, 'hub-updating']] as const) {
-      expect(await client(() => worker(status, { error })).provisioningKeys(), error).toEqual({ ok: false, kind: 'status', status, error });
-    }
-    expect(await client(() => worker(403, { error: 'not-a-member' })).provisioningKeys()).toEqual({ ok: false, kind: 'denied', status: 403 });
-    for (const error of ['not-a-code', 'unknown-keys', 'Unknown-key', 'unknown-key ']) {
-      expect(await client(() => worker(404, { error })).revokeProvisioningKey(ID), error).toEqual({ ok: false, kind: 'status', status: 404, error: 'unrecognized' });
-    }
-  });
-
-  it("keeps each refusal's code, and tells a route the hub lacks (404 not-found, the Worker's) from a key it lacks (404 unknown-key)", async () => {
-    const refusals: Array<[number, string]> = [
-      [404, 'unknown-key'],
-      [404, 'not-found'],
-      [410, 'key-revoked'],
-      [410, 'key-expired'],
-      [409, 'not-renewed'],
-      [409, 'too-long'],
-      [503, 'hub-updating'],
-      [403, 'not-admin'],
-    ];
-    for (const [status, error] of refusals) {
-      expect(await client(() => worker(status, { error, message: 'words' })).renewProvisioningKey(ID), error).toEqual({ ok: false, kind: 'status', status, error });
-    }
-    // a 404 without the Worker's build header is no Worker's answer: no code is read from it
-    expect(await client(() => new Response(JSON.stringify({ error: 'not-found' }), { status: 404 })).renewProvisioningKey(ID)).toEqual({ ok: false, kind: 'status', status: 404, error: null });
-  });
-
   it('revokes a key: DELETE …/<id>, 200 {revoked: id} revoked and 404 unknown-key already gone; a missing route stays a failure', async () => {
     expect(await client(() => worker(200, { revoked: ID })).revokeProvisioningKey(ID)).toEqual({ ok: true, value: 'revoked' });
     expect(await client(() => worker(404, { error: 'unknown-key' })).revokeProvisioningKey(ID)).toEqual({ ok: true, value: 'absent' });

@@ -19,7 +19,7 @@ import { format } from 'node:util';
 import { errorWords } from '@shared/host/error-words';
 import { LOG_ROTATE_BYTES } from '../engine-host/supervisor-log';
 
-export const MAIN_LOG_HELD_LINES = 1_000;
+const MAIN_LOG_HELD_LINES = 1_000;
 
 export interface MainLog {
   /** Opens <dir>/main.log, writes the lines held so far with their own times, and writes every later line as it comes. Never throws. False: the file log is off. */

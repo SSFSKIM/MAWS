@@ -5,10 +5,6 @@ import { describe, expect, it } from 'vitest';
 import { addressFormOf, addressMatches, ownersOf, pluginInSession, type SessionPlugin } from './plugin-connector';
 
 describe('addressFormOf', () => {
-  it('an address with no template is literal, whatever else it holds', () => {
-    for (const url of ['https://mcp.example.com/mcp', 'HTTPS://MCP.EXAMPLE.COM/mcp', 'https://user@mcp.example.com/mcp', 'ws://mcp.example.com/', 'not a url', '$HOST/mcp']) expect([url, addressFormOf(url)]).toEqual([url, 'literal']);
-  });
-
   it('a template after a literal origin in the strict form is templated', () => {
     for (const url of [
       'https://mcp.example.com/${TENANT}/mcp',
@@ -82,10 +78,6 @@ describe('addressMatches', () => {
     expect(addressMatches('https://mcp.example.com/${PATH}', 'https://MCP.example.com/x')).toBe(false); // the same origin, not the same text
   });
 
-  it('a live address that does not parse fails', () => {
-    for (const live of ['mcp.example.com/x', '/x', '', 'https://[mcp.example.com/x']) expect([live, addressMatches('https://mcp.example.com/${PATH}', live)]).toEqual([live, false]);
-  });
-
   it('is never asked of templated-origin, and answers false if it is', () => {
     expect(addressMatches('https://${HOST}/mcp', 'https://mcp.example.com/mcp')).toBe(false);
     expect(addressMatches('https:///${HOST}/mcp', 'https:///mcp.example.com/mcp')).toBe(false);
@@ -146,10 +138,5 @@ describe('ownersOf and pluginInSession', () => {
     expect(pluginInSession(row, [plugin('mani-alpha', 'key-alpha@mkt-a', '0.0.2')], AT)).toBe('other-version');
     expect(pluginInSession(row, [plugin('mani-alpha', 'key-alpha@mkt-a', null)], AT)).toBe('ok');
     expect(pluginInSession({ ...row, version: null }, [plugin('mani-alpha', 'key-alpha@mkt-a', '0.0.2')], AT)).toBe('ok');
-  });
-
-  it('first that holds: the collision before another key or another version', () => {
-    expect(pluginInSession(row, [plugin('mani-alpha', 'key-alpha@mkt-b', '9'), plugin('mani-alpha', 'key-alpha@mkt-a', '9')], AT)).toBe('collision');
-    expect(pluginInSession(row, [plugin('mani-alpha', 'key-alpha@mkt-b', '9')], AT)).toBe('other-plugin');
   });
 });

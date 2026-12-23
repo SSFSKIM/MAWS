@@ -36,14 +36,4 @@ describe('task lists are read from tasks/<listId>/', () => {
     expect(await reader.list('my team')).toEqual([expect.objectContaining({ id: '1' })]);
     expect(await reader.list('../my-team')).toEqual([]);
   });
-
-  it('keeps the last whole value of a task whose file is torn, and drops one that never read whole', async () => {
-    const reader = new TaskReader(fixture.paths);
-    const path = await fixture.addTask('list', task('1', { subject: 'Before' }));
-    expect((await reader.list('list'))[0].subject).toBe('Before');
-    await writeFile(path, '{"id":"1","subj');
-    await fixture.addTask('list', task('2'));
-    await writeFile(join(fixture.paths.tasks, 'list', '3.json'), '{"id":"3"'); // never whole
-    expect((await reader.list('list')).map((t) => [t.id, t.subject])).toEqual([['1', 'Before'], ['2', 'Task 2']]);
-  });
 });

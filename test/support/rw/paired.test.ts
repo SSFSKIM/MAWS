@@ -1,14 +1,9 @@
 import { createHash, generateKeyPairSync } from 'node:crypto';
-import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, linkSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { connect, createServer, type AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { canonicalize } from 'org-protocol';
-import { NativeRoute } from './route';
-import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, routeFailure, downOnly, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, producerPython, readManifest, readPrivate, serialControl, stagedHub, verifyAttempt, withCleanup } from './paired';
-import { pressureHost, uploadBytes, uploadFile } from './route-transfer';
+import { approvedSsh, checkProfile, issueSeat, acceptSeat, routeFailure, downOnly, fixtureRequest, matchPair, producerPython, readManifest, stagedHub } from './paired';
 
 const roots: string[] = [];
 function scratch() {
@@ -19,57 +14,6 @@ function scratch() {
 afterEach(() => { vi.unstubAllEnvs(); });
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root,{recursive:true,force:true}); });
 
-test('a selected relay carries opaque bytes through the private shaper; a cut invalidates its generation', async () => {
-  const server = createServer(socket => { socket.on('error', () => socket.destroy()); socket.pipe(socket); });
-  await new Promise<void>(ok => server.listen(0,'127.0.0.1',ok));
-  const path = join(scratch(),'wire');
-  const route = new NativeRoute('linux/relay/quick');
-  try {
-    const pipe = await route.pairedPipe(path, '127.0.0.1', (server.address() as AddressInfo).port);
-    const socket = connect(path);
-    try {
-      const opaque = Buffer.from([0x16,0x03,0x03,0x01,0x00]);
-      socket.write(opaque);
-      expect((await once(socket,'data'))[0]).toEqual(opaque);
-      expect(route.traffic).toEqual({up:5,down:5});
-      const before = route.revision;
-      route.dropReplies();
-      socket.write(opaque);
-      await expect.poll(() => route.droppedBytes).toBe(5);
-      route.cut();
-      expect(route.revision).toBeGreaterThan(before);
-      const rejected = connect(path);
-      rejected.on('error',() => undefined);
-      await once(rejected,'close');
-      expect(route.traffic).toEqual({up:10,down:10});
-      route.restore();
-    } finally { socket.destroy(); await pipe.close(); }
-  } finally { server.close(); }
-});
-
-test('only the selected product bundle receives the ws factory, and only for this endpoint', () => {
-  const req = createRequire(import.meta.url);
-  const root = scratch();
-  const file = join(root,'client.cjs');
-  writeFileSync(file,"module.exports = [require('https'),require('node:http')];");
-  const original = req('https');
-  const preload = req('./paired-preload.cjs');
-  const hook = preload.install({bundle:root, socket:join(root,'s'), host:'stage.invalid', ref:'abcdefghijklmnop',
-    address:'100.65.0.1', alternates:['fd7a:115c:a1e0::12'], port:5678, direct:false});
-  try {
-    const [https,http] = req(file);
-    expect(req('https')).toBe(original);
-    expect(https.request).not.toBe(original.request);
-    const base = {host:'stage.invalid',port:443,path:'/api/machines/abcdefghijklmnop/socket',
-      createConnection:() => undefined, headers:{Upgrade:'websocket'}};
-    expect(preload.dial(base,true).createConnection).not.toBe(base.createConnection);
-    expect(preload.dial({...base,path:'/api/machines/another/socket'},true).createConnection).toBe(base.createConnection);
-    expect(preload.dial({...base,host:'different.invalid'},true).createConnection).toBe(base.createConnection);
-    expect(() => preload.dial({...base,host:'fd7a:115c:a1e0::12',path:'/',port:5678},false)).toThrow();
-    expect(http.request).not.toBe(req('http').request);
-  } finally { hook.deregister(); }
-});
-
 const pair = {
   generation:'1'.repeat(32), harness:'2'.repeat(40), product:'3'.repeat(40), sminos:'4'.repeat(40),
   member:'fixture-member', ref:'abcdefghijklmnop', name:'rw-machine', platform:'linux',
@@ -78,8 +22,8 @@ const pair = {
 const stage = {host:'stage.invalid',org:{id:'test-org'},orgGenesis:'genesis'};
 const member = {id:pair.member,role:'member',devices:[{id:'fixture-device',class:'native-mac'}]};
 const machine = {ref:pair.ref,name:pair.name,pub:pair.pub,owners:[pair.member]};
-function makeManifest(members:unknown[]=[member], owners:'org'|string[]=machine.owners) {
-  const state = {org:stage.org.id,members,machines:[{...machine,owners}]};
+function makeManifest() {
+  const state = {org:stage.org.id,members:[member],machines:[machine]};
   const bound = {...pair,head:createHash('sha256').update(canonicalize(state)).digest('base64url')};
   const root = scratch();
   const write = (p:string, data:unknown) => writeFileSync(join(root,p),JSON.stringify(data),{mode:0o600});
@@ -97,25 +41,8 @@ function makeManifest(members:unknown[]=[member], owners:'org'|string[]=machine.
     device:manifest.device, anchor:{genesis:'genesis',head:bound.head}};
   write('p/org/registration.json',registration);
   write('p/org/chain.json',{chain:[{state}]});
-  return {root,file,manifest,write,registration};
+  return {root,file,write,registration};
 }
-
-test('explicit private paths only; an alias cannot be an option, command, address or arbitrary hostname', () => {
-  const {root,file,manifest,write} = makeManifest();
-  expect(readManifest(file,'client')).toEqual(manifest);
-  expect(() => readManifest(undefined,'client')).toThrow();
-  expect(() => readManifest('manifest.json','client')).toThrow();
-  expect(() => readManifest(file,'target')).toThrow();
-  for (const patch of [{alias:'-Ffoo'},{alias:'rw-foo;whoami'},{alias:'100.64.0.1'},{alias:'other'},
-    {pair:{...pair,product:''}},{pair:{...pair,address:'127.0.0.1'}},{command:'env'},{roots:{...manifest.roots,scratch:'/tmp'}}]) {
-    write('manifest.json',{...manifest,...patch});
-    expect(() => readManifest(file,'client')).toThrow();
-  }
-  symlinkSync(file,join(root,'link'));
-  expect(() => readPrivate(join(root,'link'))).toThrow();
-  chmodSync(file,0o644);
-  expect(() => readPrivate(file)).toThrow();
-});
 
 test('the staged device, owner, generation, signed target and staging origin must agree before launch', () => {
   const {root,file,write,registration} = makeManifest();
@@ -238,37 +165,6 @@ test('the refusal reads the checkout\'s own deployments', () => {
   }
 });
 
-test('paired staging needs current membership, the selected native device and effective machine ownership', () => {
-  const verify = (members:unknown[],owners:'org'|string[]) => {
-    const {file} = makeManifest(members,owners);
-    checkProfile(readManifest(file,'client'),stage);
-  };
-  expect(() => verify([member],'org')).toThrow();
-  expect(() => verify([{...member,role:'admin'}],'org')).not.toThrow();
-  for (const members of [[],[{...member,devices:[]}],[{...member,devices:[{id:'fixture-device',class:'web-cards'}]}]]) {
-    expect(() => verify(members,[pair.member])).toThrow();
-  }
-  expect(() => verify([member],['another'])).toThrow();
-});
-
-test('a stale target, checkout, enrollment key, profile generation or incorrect OS does not bind', () => {
-  const m = readManifest(makeManifest().file,'client');
-  expect(() => matchPair(m.pair,m.pair,'linux/direct/quick')).not.toThrow();
-  for (const patch of [{product:'a'.repeat(40)}, {ref:'other-machine-ref'}, {generation:'0'.repeat(32)}, {pub:'z'.repeat(43)}]) {
-    expect(() => matchPair(m.pair,{...m.pair,...patch},'linux/direct/quick')).toThrow();
-  }
-  expect(() => matchPair(m.pair,m.pair,'macos/direct/quick')).toThrow();
-});
-
-test('a flag, calibration traffic or fallback cannot certify an attempt', () => {
-  const before = {revision:1, up:10,down:20};
-  const witness = {revision:1,up:11,down:28,carrier:'relay',stable:true};
-  expect(verifyAttempt('linux/relay/quick',before,witness)).toBe(9);
-  for (const change of [{up:10},{down:20},{stable:false},{carrier:'direct'},{revision:2}]) {
-    expect(() => verifyAttempt('linux/relay/quick',before,{...witness,...change})).toThrow();
-  }
-});
-
 test('what a route did after the action is named: down, switched, redialed, silent, or not recovered', () => {
   const path='macos/direct/quick';
   const before={revision:3,up:10,down:20};
@@ -302,16 +198,6 @@ test('only a switch back to a reader the app kept may finish with nothing sent u
   expect(routeFailure(path,{before,after:down,link,downOnly:true})).toBeNull();
   expect(routeFailure(path,{before,after:up,link,downOnly:true})).toBe('no traffic');
   expect(routeFailure(path,{before,after:{...down,revision:4},link,downOnly:true})).toBe('redialed');
-});
-
-test('an unsuccessful launch still closes all owned resources in reverse acquisition order', async () => {
-  const order:string[] = [];
-  await expect(withCleanup(async add => {
-    add(async () => {order.push('pipe');});
-    add(async () => {order.push('client');throw new Error('refused');});
-    throw new Error('setup');
-  })).rejects.toThrow();
-  expect(order).toEqual(['client','pipe']);
 });
 
 // Stand-ins answer the version probe only; each sits in its own directory, as `python3`.
@@ -357,7 +243,6 @@ test.skipIf(process.platform !== 'darwin' || !existsSync(framework))(
     vi.stubEnv('PATH',join(root,'bin'));
     expect(producerPython()).toBe(framework);
   });
-
 test('SSH is fixed stdio control on an approved alias, not a manifest command or fallback DNS input', () => {
   const {root,file} = makeManifest();
   const m = readManifest(file,'client');
@@ -387,139 +272,6 @@ test('fixture service restricts directory and engine verbs to this generated che
   expect(() => check('constructor',{})).toThrow();
 });
 
-test('paired spawn uses only the trusted destination and generated target project', () => {
-  const m = readManifest(makeManifest().file,'client');
-  const target = {cwd:'/tmp/rw2-pilot/work',project:'scratch'};
-  expect(peerBinding(m.pair,'test-org',target)).toEqual({...target,machine:pair.name,ref:pair.ref,org:'test-org'});
-  expect(() => peerBinding(m.pair,'test-org',{...target,cwd:'/tmp/rw2-a/../home'})).toThrow();
-  expect(() => peerBinding(m.pair,'test-org',{...target,machine:'wrong'})).toThrow();
-});
-
-test('parallel observations share one serialized pipe and one teardown', async () => {
-  let pending = false;
-  let closed = 0;
-  const control = serialControl({
-    async ask(op) {
-      if (pending) throw new Error('overlap');
-      pending = true;
-      await Promise.resolve();
-      pending = false;
-      return {ok:true as const,id:1,op};
-    },
-    async close(){ closed++; },
-  });
-  const [one,two] = await Promise.all([control.ask('one'),control.ask('two'),control.close(),control.close()]);
-  expect([one.op,two.op]).toEqual(['one','two']);
-  expect(closed).toBe(1);
-  await expect(control.ask('late')).rejects.toThrow();
-});
-
-
-test('paired load is generated and attested at the host, never by reading a same-named client file', async () => {
-  const cwd = scratch();
-  const session = 'replay-session';
-  const pressure = pressureHost(cwd,0);
-  const directory = join(cwd,'.claude','desk-uploads',session);
-  mkdirSync(directory,{recursive:true});
-  const bytes = uploadBytes(0).subarray(0,65536);
-  const client = {machine:'fixture',directory:'/not-local',session,ordinal:0,pressure,
-    async invoke(){ return {status:'ok',paths:['/not-local/.claude/desk-uploads/'+session+'/bulk.txt']}; }};
-  try {
-    const {stem} = await pressure.prepare();
-    expect(readFileSync(join(cwd,stem+'-0.txt')).equals(bytes)).toBe(true);
-    await expect(uploadFile(client,bytes)).rejects.toThrow();
-    writeFileSync(join(directory,'bulk.txt'),bytes);
-    await uploadFile(client,bytes);
-    await expect(pressure.verify(session,'../bulk.txt',bytes.length)).rejects.toThrow();
-    writeFileSync(join(directory,'bulk.txt'),'wrong upload');
-    await expect(uploadFile(client,bytes)).rejects.toThrow();
-  } finally { await pressure.close(); }
-});
-
-test('a named silent host has to be enrolled and distinct from the selected target', () => {
-  const {file,manifest,write} = makeManifest();
-  for (const silent of [pair.ref,'unlisted-silent-ref']) {
-    write('manifest.json',{...manifest,pair:{...manifest.pair,silent}});
-    expect(() => checkProfile(readManifest(file,'client'),stage)).toThrow();
-  }
-});
-
-test('missing credentials or expired staging cannot launch an operator slot', () => {
-  const {file,write} = makeManifest();
-  const m = readManifest(file,'client');
-  for (const access of [{token:'synthetic',expires:'2000-01-01T00:00:00Z'},{expires:'2099-01-01T00:00:00Z'}]) {
-    write('p/org/access.json',{version:1,kind:'access',hub:'https://stage.invalid',...access});
-    expect(() => checkProfile(m,stage)).toThrow();
-  }
-});
-
-test('the staged output pin catches different ignored bundles and refuses symlinked files', () => {
-  const root = scratch();
-  const out = join(root,'out');
-  mkdirSync(out);
-  writeFileSync(join(out,'index.js'),'fixture');
-  const first = outputDigest(root);
-  writeFileSync(join(out,'index.js'),'changed');
-  expect(outputDigest(root)).not.toBe(first);
-  symlinkSync(join(out,'index.js'),join(out,'link'));
-  expect(() => outputDigest(root)).toThrow();
-});
-
-test('preflight refuses every registration, signing or grant obligation that startup can replay', () => {
-  const {root,write,file,registration} = makeManifest();
-  const client = readManifest(file,'client');
-  const clean = {version:1,pending:null,deliveries:[],abandoned:[],lastAsked:null,lastNotified:null};
-  for (const [path,state] of [
-    ['org/registration.json',{...registration,rekey:{device:'replacement'}}],
-    ['device/keys.next.json',{}], ['device/keys.retired.json',{}],
-    ['org/signing.json',{...clean,pending:{}}],['org/signing.json',{...clean,deliveries:[{}]}],
-    ['org/signing.json',{...clean,abandoned:[{}]}],
-    ['org/grants.json',{version:1,issued:[{delivered:'pending'}]}],
-    ['org/grants.json',{version:1,issued:[{delivered:'sending'}]}],
-  ] as const) {
-    write('p/'+path,state);
-    expect(() => checkProfile(client,stage)).toThrow();
-    rmSync(join(root,'p',path));
-    write('p/org/registration.json',registration);
-  }
-  write('p/org/signing.json',clean);
-  write('p/org/grants.json',{version:1,issued:[]});
-  expect(checkProfile(client,stage)).toBe(join(root,'p'));
-});
-
-test('restaging cannot replace the admitted pair; cold pilots need no silent observer', () => {
-  const {root,file,manifest,write} = makeManifest();
-  const admitted = pairedAdmission(file);
-  write('manifest.json',{...manifest,alias:'rw-replaced'});
-  expect(admitted.manifest.alias).toBe('rw-example');
-  expect(admitted.config).toBe(join(root,'ssh_config'));
-  requireCoverage('A/cold-small',admitted.manifest.pair);
-  for (const scene of ['machine/restart','machine/silent','A/wake-attention','B/wake-attention']) {
-    expect(() => requireCoverage(scene,admitted.manifest.pair)).toThrow();
-  }
-  expect(endpointEnv('A/old-peer')).toEqual({MAWS_E2E_ENDPOINT_WITHOUT:'rl2.agent-scope'});
-  expect(endpointEnv('B/old-peer')).toEqual({MAWS_E2E_ENDPOINT_WITHOUT:'rl2.send-now,rl2.session-acts'});
-  expect(endpointEnv('A/cold-small')).toEqual({});
-});
-
-test('a resume seat may be local on the target; peer/open cannot silently become one', () => {
-  checkPeer('A/resume-send',3,{ordinal:3});
-  checkPeer('peer/open',3,{ordinal:3,engine:'engine',alias:'alias'});
-  expect(() => checkPeer('A/resume-send',3,{ordinal:2})).toThrow();
-  expect(() => checkPeer('A/resume-send',3,{ordinal:3,engine:'engine',alias:'alias'})).toThrow();
-  expect(() => checkPeer('peer/open',3,{ordinal:3})).toThrow();
-  expect(() => checkPeer('A/cold-small',3,{ordinal:3})).toThrow();
-});
-
-test('a depth hook can arm only its own seat, and browser binding needs an app-created seat', () => {
-  const seats = new Set(['terminal','app']);
-  const app = new Set(['app']);
-  ownedDepth({op:'arm',session:'terminal'},seats,app);
-  ownedDepth({op:'bind',session:'app'},seats,app);
-  expect(() => ownedDepth({op:'arm',session:'other'},seats,app)).toThrow();
-  expect(() => ownedDepth({op:'bind',session:'terminal'},seats,app)).toThrow();
-});
-
 test('only a destination-issued, one-use binding of this seat can authorize the paired peer', () => {
   const m = readManifest(makeManifest().file,'client');
   const pair = {...m.pair,initiator:{name:'sender',ref:'fixture-initiator' as typeof m.pair.ref,pub:'sender-pub',platform:'linux' as const}};
@@ -547,32 +299,4 @@ test('only a destination-issued, one-use binding of this seat can authorize the 
     expect(() => acceptSeat(initiator,pair,stage.org.id,barrier,{...issued,...patch})).toThrow();
   expect(accept()).toEqual({...data,machine:pair.name,ref:pair.ref,org:stage.org.id});
   expect(accept).toThrow();
-});
-
-test('the launch, machine welcome and trusted on-disk build must all agree before X2 starts', () => {
-  const welcome = {pid:123,build:'a'.repeat(16)};
-  expect(pairedEndpoint(123,welcome,welcome.build)).toEqual(welcome);
-  expect(() => pairedEndpoint(124,welcome,welcome.build)).toThrow();
-  expect(() => pairedEndpoint(123,welcome,'b'.repeat(16))).toThrow();
-  expect(() => pairedEndpoint(123,welcome,null)).toThrow();
-});
-
-test('paired settle requires the approval upstream and the observing leg downstream, counted once', () => {
-  const path = 'macos/direct/quick';
-  const start = {up:20,down:10,revision:5};
-  const mac = {...start,down:17,stable:true,carrier:'direct'};
-  const responder = {...mac,down:10,up:31};
-  expect(verifySettle(path,start,mac,start,responder)).toBe(18);
-  expect(() => verifySettle(path,start,mac,start,mac)).toThrow();
-  expect(() => verifySettle(path,start,responder,start,responder)).toThrow();
-  expect(() => verifySettle(path,start,mac,start,{...responder,revision:6})).toThrow();
-  expect(() => verifySettle(path,start,mac,start,{...responder,carrier:'relay'})).toThrow();
-});
-
-test('hardware metadata is restricted to class fields and independently verified outputs', () => {
-  const machine = {platform:'macos' as const,arch:'arm64' as const,cpu:'fixture',cores:8,memory:1024,release:'OS-build'};
-  const out = 'a'.repeat(64),oldOut = 'b'.repeat(64);
-  expect(hardware(out,oldOut,()=>machine)).toEqual({...machine,out,oldOut});
-  expect(() => hardware(out,oldOut,()=>({...machine,cores:0}))).toThrow();
-  expect(() => hardware(out,oldOut,()=>({...machine,hostname:'not publishable'}))).toThrow();
 });

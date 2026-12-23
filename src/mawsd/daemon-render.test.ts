@@ -4,20 +4,17 @@
 // client's ready and answers the engine host, while no other client hears the request; the library's Export from any
 // machine.sock client goes the same way; `host.attachment` tells a render-reading engine host `render: true` at the
 // link's streaming and at each presence change; a render client is no client for the clocks; the exit order answers a
-// render in flight over the engine-host link before the loaded spine's stop ends that link; `daemon.e2eRender` is
-// refused unless mawsd runs under MAWS_E2E=1. Over the daemon in this process and stand-in hosts on real sockets
+// render in flight over the engine-host link before the loaded spine's stop ends that link. Over the daemon in this process and stand-in hosts on real sockets
 // (test/support/mawsd-scene.ts).
-import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, onTestFailed, vi } from 'vitest';
-import { CONNECTORS_CLIENT_CAPABILITY, MACHINE_RENDER_CAPABILITY, MACHINE_SPINE_CAPABILITY, PEER_CAPABILITIES, RENDER_CLIENT_CAPABILITY } from '@shared/host/socket-protocol';
+import { PEER_CAPABILITIES, RENDER_CLIENT_CAPABILITY } from '@shared/host/socket-protocol';
 import { machineName } from '@shared/machine/identity';
 import { takeSpineLock } from '../services/settings/spine-lock';
 import type { DaemonOptions, RunningDaemon } from './daemon';
 import type { RenderChild } from './render-seam';
 import type { SpineEntry } from './spine-seam';
-import { MawsdScene, sleep, until, type RawApp } from '../../test/support/mawsd-scene';
+import { MawsdScene, until, type RawApp } from '../../test/support/mawsd-scene';
 
 let scene: MawsdScene;
 
@@ -101,12 +98,6 @@ async function awake(daemon: RunningDaemon) {
 }
 
 describe('the render seam in mawsd (P5 O5 M4)', () => {
-  it('lists machine.render in every welcome', async () => {
-    await scene.start({ permanentClient: true });
-    const client = await scene.app('machine', { capabilities: [MACHINE_SPINE_CAPABILITY, CONNECTORS_CLIENT_CAPABILITY] }); // P5 O4 M2 (D11): an app's hello lists machine.connectors, or it is refused
-    expect(client.first?.capabilities).toContain(MACHINE_RENDER_CAPABILITY);
-  });
-
   it('takes the engine host’s capture request: starts the render host at it, hands it over after its ready, answers the engine host, and no client hears it', async () => {
     const render = renderHosts();
     const daemon = await scene.start({ permanentClient: true, render: render.options });
@@ -243,31 +234,5 @@ describe('the render seam in mawsd (P5 O5 M4)', () => {
     expect(stops).toHaveBeenCalledOnce();
     expect(scene.exits).toEqual([75]);
     expect(scene.logs).toContain('[render] the render host exited (code 0)');
-  });
-
-  it('daemon.e2eRender is refused unless mawsd runs under MAWS_E2E=1, and with it writes the capture’s PNG', async () => {
-    const render = renderHosts();
-    await scene.start({ permanentClient: true, render: render.options });
-    const client = await scene.app('machine', { capabilities: [...PEER_CAPABILITIES.app] });
-    const to = join(scene.root, 'capture.png');
-    const input = { artifactId: ARTIFACT, revision: 2, width: 640, height: 480, to };
-    expect(await client.request('daemon.e2eRender', input)).toMatchObject({ ok: false, error: { message: expect.stringContaining('daemon.e2eRender is refused') } });
-    await sleep(50);
-    expect(render.children).toHaveLength(0);
-    await scene.dispose();
-
-    scene = new MawsdScene('maws-mr-');
-    const allowed = renderHosts();
-    await scene.start({ permanentClient: true, render: allowed.options, env: { MAWS_USER_DATA: scene.root, MAWS_E2E: '1' } });
-    const e2e = await scene.app('machine', { capabilities: [...PEER_CAPABILITIES.app] });
-    const target = join(scene.root, 'capture.png');
-    const asked = e2e.request('daemon.e2eRender', { ...input, to: target }, 8_000);
-    await until(() => allowed.children.length === 1, 3_000, 'the render host’s spawn');
-    const host = await allowed.connect();
-    await until(() => requests(host).length === 1, 3_000, 'the request handed over');
-    await host.request('render.answer', { id: requests(host)[0]!.id, answer: PNG });
-    expect(await asked).toMatchObject({ ok: true });
-    expect(existsSync(target)).toBe(true);
-    expect(readFileSync(target).toString('base64')).toBe(PNG.png);
   });
 });

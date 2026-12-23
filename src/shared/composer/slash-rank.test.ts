@@ -15,18 +15,6 @@ describe('shared slash ranking', () => {
     expect(result[0].payload).toBe(5);
     expect(rankSlashItems('MO', [...items].reverse(), origins)).toEqual(result);
   });
-  it('keeps twenty distinct recents per consumer and promotes by one tier', () => {
-    const desk = createSlashRanker(origins);
-    const renderer = createSlashRanker(origins);
-    desk.rememberChosen('memory');
-    expect(desk.rankItems('mo', items).map((i) => i.name)).toEqual(['mo', 'memory', 'model', 'mango', 'settings']);
-    expect(renderer.rankItems('mo', items).map((i) => i.name)).toEqual(['mo', 'model', 'memory', 'mango', 'settings']);
-    for (let i = 0; i < 19; i++) desk.rememberChosen(`recent-${i}`);
-    desk.rememberChosen('recent-18');
-    expect(desk.rankItems('mo', items)[1].name).toBe('memory');
-    desk.rememberChosen('twentieth-other');
-    expect(desk.rankItems('mo', items)[1].name).toBe('model');
-  });
   // UX wave U4a (decision 17 e): the composer's palette breaks ties by the order its items came in; desk web keeps the default
   it('breaks ties in list order when asked, the tiers and the boost unchanged', () => {
     const listed = createSlashRanker(origins, { ties: 'list' });

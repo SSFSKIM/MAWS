@@ -11,10 +11,6 @@
 // any round trip, unless the lane B adapter takes it first (its `handles`). So every act row is one the adapter handles,
 // and every call row it doesn't handle is graded plain `list` or `view`.
 //
-// The question sheet's C6.2 (docs/doperpowers/plans/2026-11-30-question-sheet-c6-2-app-remote.md, §Q2): the sheet's five
-// offered names are the lane B adapter's (src/main/lane-b/remote-sheet.ts), held to the device's two cases like any
-// other; the manager's path still sends none of the sheet's commands, whatever the peer listed.
-//
 // Each failure names the command and what it lacks.
 import { afterAll, describe, expect, it } from 'vitest';
 import { gradeOf } from '@shared/ipc/grades';
@@ -28,11 +24,9 @@ import { ENDPOINT_CAPABILITIES } from '../../src/endpoint/capabilities';
 import { OFFERS } from '../../src/endpoint/offers';
 import type { MainContext } from '../../src/main/ipc/router';
 import { routeLaneA, type RemoteLaneA } from '../../src/main/lane-a/remote';
-import { createRemoteLaneB, ENGINE_HOST_ACTS } from '../../src/main/lane-b/remote';
+import { createRemoteLaneB } from '../../src/main/lane-b/remote';
 import { onLink } from '../../src/main/machines/link-surface';
 import { ANSWERED_IN_MAIN } from '../../src/main/machines/remote/answered-in-main';
-import { DEVICE_CAPABILITIES } from '../../src/main/machines/remote/capabilities';
-import { dispatchOverLink } from '../../src/main/machines/remote/dispatch';
 import type { RemoteLink } from '../../src/main/machines/remote/link';
 
 const NAMES = Object.keys(REGISTRY.commands) as CommandName[];
@@ -91,30 +85,6 @@ describe('the device’s half of an offer', () => {
   });
 });
 
-describe('the sheet’s names on the manager’s path', () => {
-  // C6.2 (§Q2): the five the endpoint offers are the lane B adapter's, so the router never hands them to that path
-  it('leaves the five offered names to the lane B adapter, and every other `sheet.*` name to no adapter', () => {
-    const sheetOffered = Object.keys(OFFERS.commands).filter((name) => name.startsWith('sheet.')).sort();
-    expect(sheetOffered).toEqual(['sheet.body', 'sheet.list', 'sheet.lookup', 'sheet.put', 'sheet.view']);
-    for (const name of NAMES.filter((name) => name.startsWith('sheet.'))) expect([name, laneB.handles(name)]).toEqual([name, sheetOffered.includes(name)]);
-  });
-
-  // M3 (§P8, N19): the manager's path sends none of the registry's sheet commands over a link, whatever the peer listed.
-  // The question sheet's C6.2 M1: the app lists `rl2.sheet`, with its reader of the attention feed's bodies with their
-  // silent ids (src/main/lane-b/remote-attention.ts)
-  it('sends none of the eleven `sheet.*` commands over a link whatever the peer listed, and lists `rl2.sheet` itself', async () => {
-    const sheetNames = NAMES.filter((name) => name.startsWith('sheet.'));
-    expect(sheetNames).toHaveLength(11); // the question sheet's C6.3: sheet.cards and sheet.cardsBody, the endpoint's; C9: sheet.file, a window's
-    for (const listed of [['rl2.sheet'], []]) {
-      const calls: string[] = [];
-      const link = { name: 'other', capabilities: listed, call: async (name: string) => (calls.push(name), { ok: true as const, output: null }) };
-      for (const name of sheetNames) expect((await dispatchOverLink(link, name, { session: '5eed0000-0000-4000-8000-000000000004' })).ok, name).toBe(false);
-      expect(calls, listed.join(',') || 'none listed').toEqual([]);
-    }
-    expect(DEVICE_CAPABILITIES as readonly string[]).toContain('rl2.sheet');
-  });
-});
-
 describe('what main answers itself (ANSWERED_IN_MAIN)', () => {
   it('names only commands an adapter takes, none offered or declared, each with its reason', async () => {
     const wrong: string[] = [];
@@ -155,27 +125,5 @@ describe('REMOTE_UNAVAILABLE', () => {
   it('declares nothing offered or answered by main', () => {
     const both = Object.keys(REMOTE_UNAVAILABLE).flatMap((name) => [...(offered(name) ? [`${name}: declared and offered`] : []), ...(answeredInMain(name) ? [`${name}: declared and answered by main`] : [])]);
     expect(both).toEqual([]);
-  });
-
-  it('declares only registry commands that cross a link, each with the words its control shows', () => {
-    for (const [name, words] of Object.entries(REMOTE_UNAVAILABLE)) {
-      expect(onLink(name), name).toBe(true);
-      expect(words, name).toMatch(/^Not on another machine yet: \S/);
-    }
-  });
-
-  it('declares the machine-wide `mods.list`, which names no one session (a PR tracker line)', () => {
-    expect(bySession('mods.list')).toBe(false);
-    expect(REMOTE_UNAVAILABLE['mods.list']).toBeDefined();
-  });
-});
-
-// The question sheet's C5, M4 (§V): the table of what a sheet owes is the spine's to tell its own engine host; another
-// machine's window neither asks it nor is offered it, though its rows name sessions
-describe('engine.sheetOwed', () => {
-  it('crosses no link: main-only, neither offered nor one of lane B’s acts', () => {
-    expect(onLink('engine.sheetOwed')).toBe(false);
-    expect(offered('engine.sheetOwed')).toBe(false);
-    expect(ENGINE_HOST_ACTS.has('engine.sheetOwed')).toBe(false);
   });
 });

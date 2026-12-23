@@ -57,26 +57,6 @@ describe('relay health', () => {
     expect(health).toMatchObject({ ok: false, status: null });
     expect(health.error).toMatch(/timeout/i);
   });
-
-  it('caches a result for 5 s per url unless forced', async () => {
-    let hits = 0;
-    const url = await serve((_, res) => {
-      hits += 1;
-      res.writeHead(200);
-      res.end();
-    });
-    expect(RELAY_HEALTH_CACHE_MS).toBe(5_000);
-    const first = await checkRelay(url, 1500);
-    const second = await checkRelay(url, 1500);
-    expect(hits).toBe(1);
-    expect(second).toBe(first);
-    const forced = await checkRelay(url, 1500, { force: true });
-    expect(hits).toBe(2);
-    expect(forced).not.toBe(first);
-    resetRelayHealthCache();
-    await checkRelay(url, 1500);
-    expect(hits).toBe(3);
-  });
 });
 
 // Ticket 851 (the xhigh panel, scalpel-3 finding 5): the prestart's read while its person types

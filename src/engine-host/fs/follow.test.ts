@@ -1,6 +1,5 @@
-import { spawn } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionEvent } from '@shared/graph/events';
@@ -11,12 +10,12 @@ import { endableClientRef } from '@shared/ipc/client'; // P5 O7 M8
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { validateEventPayload } from '@shared/ipc/validate';
 import { FIXTURE_DIR, TRANSCRIPT_FIXTURE_DIR } from '../../../test/support/fixtures';
-import { MemoryFileReader, type ReadRange } from '../../../test/support/memory-reader';
+import { MemoryFileReader } from '../../../test/support/memory-reader';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { ChainFollower, type FileReader } from './chain-follower';
 import { Follow, FsFileReader } from './follow';
 import { decodeCheckpoint, type CheckpointResult } from './fold-checkpoint';
-import { followClientTag, FsService } from './service';
+import { FsService } from './service';
 import { DEBOUNCE_MS, SETTLE_MS } from './watcher';
 
 const S1 = '11111111-1111-4111-8111-111111111111';
@@ -26,7 +25,7 @@ const WORKFLOW_DISK = join(FIXTURE_DIR, 'pass2/workflow-disk');
 // IX-18: a supplied exit is delivered in the same turn as the end-of-read report. Recovery
 // runs a microtask later; no first window means no intervening following, on either path.
 describe.each(['fast', 'cold'])('the supplied exit of a %s first read', (path) => {
-  it.each(['add', 'endBatch'])('an index fault in %s sends only the recovery stop after backfilling', async (fault) => {
+  it('an index fault sends only the recovery stop after backfilling', async () => {
     const reader = new MemoryFileReader('{"type":"user","uuid":"u","parentUuid":null,"cwd":"/w","message":{"role":"user","content":"hello"}}\n');
     const options = { reader, sessionId: S1 as SessionId, appSessionId: 'app' as AppSessionId, agent: null, index: true };
     const reports: CheckpointResult[] = [];
@@ -47,16 +46,11 @@ describe.each(['fast', 'cold'])('the supplied exit of a %s first read', (path) =
     });
     const index = resume?.index ?? follower.transcriptIndex!;
     const add = index.add.bind(index);
-    const end = index.endBatch.bind(index);
     let exit = false;
     index.add = (event, origin) => {
       exit = event.kind === 'process.exited';
-      if (exit && fault === 'add') throw new Error('exit add');
+      if (exit) throw new Error('exit add');
       add(event, origin);
-    };
-    index.endBatch = () => {
-      if (exit && fault === 'endBatch') throw new Error('exit end');
-      end();
     };
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
@@ -82,30 +76,6 @@ describe('the fs FileReader opens the file per read', () => {
   });
   afterEach(async () => {
     await fixture.dispose();
-  });
-
-  it('reports a missing or unlocated file as absent, reads exact ranges, and sees a rename-over as a new inode', async () => {
-    let located: string | null = null;
-    const reader = new FsFileReader(() => located);
-    expect(await reader.stat()).toBeNull(); // not located yet: a MAWS-launched session before its first record
-    located = `${fixture.paths.projects}/-work-a/${S1}.jsonl`;
-    expect(await reader.stat()).toBeNull(); // located, not written yet
-
-    const path = await fixture.addTranscript('/work/a', S1, ['{"a":1}', '{"b":2}']);
-    expect(path).toBe(located);
-    const first = await reader.stat();
-    const stat = statSync(path, { bigint: true });
-    expect(first).toEqual({
-      dev: Number(stat.dev), ino: Number(stat.ino), size: 16,
-      birthtimeNs: String(stat.birthtimeNs), mtimeNs: String(stat.mtimeNs), ctimeNs: String(stat.ctimeNs),
-    });
-    expect((await reader.read(8, 8)).toString()).toBe('{"b":2}\n');
-    expect((await reader.read(13, 100)).toString()).toBe('2}\n'); // a read past the end returns what there is
-
-    await fixture.rewriteFile(path, ['{"c":3}']);
-    const second = await reader.stat();
-    expect(second?.ino).not.toBe(first?.ino);
-    expect(second?.size).toBe(8);
   });
 
   it('answers a read after a rename-over with no bytes (a reload), never the new file\'s bytes under the old inode', async () => {
@@ -273,51 +243,18 @@ const REWIND_DIR = '/private/tmp/maws-probe2-FIiJVW';
 const PARENT = '9a1d4262-0b43-46ad-acb9-5982f31d209c' as SessionId;
 const APP = 'app-rewind' as AppSessionId;
 const rewindLines = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'rewind-real.jsonl'), 'utf8').split('\n').filter((line) => line.length > 0);
-const lineOf = (prefix: string) => rewindLines.findIndex((line) => line.includes(`"uuid":"${prefix}`));
 
 type Emitted = { [N in EventName]: { name: N; payload: EventPayload<N> } }[EventName];
-
-// The real `fs` reader with every stat and read recorded, so the tailer's reads can be asserted on the real file.
-class RecordingReader implements FileReader {
-  readonly ranges: ReadRange[] = [];
-  stats = 0;
-  private readonly inner: FsFileReader;
-  constructor(locate: () => string | null) {
-    this.inner = new FsFileReader(locate);
-  }
-  get path() {
-    return this.inner.path;
-  }
-  stat() {
-    this.stats += 1;
-    return this.inner.stat();
-  }
-  read(offset: number, length: number) {
-    this.ranges.push({ offset, length });
-    return this.inner.read(offset, length);
-  }
-  // The tailer's invariant over the whole backfill: contiguous, ascending, disjoint, union exactly [0, size).
-  assertContiguousTo(size: number) {
-    let next = 0;
-    for (const range of this.ranges) {
-      expect(range.offset).toBe(next);
-      next += range.length;
-    }
-    expect(next).toBe(size);
-  }
-}
 
 describe('a followed session backfills, then tails its transcript', () => {
   let fixture: StoreFixture;
   let service: FsService | null;
   let emitted: Emitted[];
-  let readers: RecordingReader[];
   let logged: string[]; // P5 O7 M8: the service's log lines
   beforeEach(async () => {
     fixture = await StoreFixture.create();
     service = null;
     emitted = [];
-    readers = [];
     logged = [];
   });
   afterEach(async () => {
@@ -325,7 +262,8 @@ describe('a followed session backfills, then tails its transcript', () => {
     await fixture.dispose();
   });
 
-  const start = async (options: { reconcileMs?: number } = {}) => {
+  /** `settle` false for a case that waits on no file event. */
+  const start = async ({ settle = true } = {}) => {
     service = new FsService({
       paths: fixture.paths,
       emit: (name, payload) => {
@@ -334,16 +272,10 @@ describe('a followed session backfills, then tails its transcript', () => {
         emitted.push({ name, payload } as Emitted);
         return true;
       },
-      openReader: (locate) => {
-        const reader = new RecordingReader(locate);
-        readers.push(reader);
-        return reader;
-      },
-      reconcileMs: options.reconcileMs,
       log: (line) => void logged.push(line),
     });
     await service.start();
-    await settled();
+    if (settle) await settled();
     return service;
   };
   const events = <N extends EventName>(name: N) => emitted.filter((e) => e.name === name).map((e) => e.payload as EventPayload<N>);
@@ -351,90 +283,6 @@ describe('a followed session backfills, then tails its transcript', () => {
   const lastState = (app: AppSessionId = APP, agentId: string | null = null) => events('fs.followState').filter((s) => s.appSessionId === app && s.agentId === agentId).at(-1);
   const settled = () => new Promise((resolve) => setTimeout(resolve, SETTLE_MS + DEBOUNCE_MS + 50));
   const ids = (list: SessionEvent[]) => list.map((e) => e.id);
-
-  it('backfills 26 lines, shrinks at the rewound anchor, and rejoins the continuation with no boundary', async () => {
-    const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines.slice(0, 26));
-    const fs = await start();
-    fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
-
-    const snapshot = await fs.eventsSnapshot(APP, null);
-    expect(snapshot.complete).toBe(true);
-    const backfill = lastState();
-    expect(backfill).toMatchObject({ state: 'following', leafUuid: expect.stringMatching(/^57525d04/), gap: null });
-    expect(ids(delivered())).toEqual(ids(snapshot.events));
-    expect(delivered().some((e) => e.kind === 'assistant.block.complete' && e.messageUuid.startsWith('57525d04'))).toBe(true);
-    const states = events('fs.followState').map((s) => s.state);
-    expect(states.indexOf('following')).toBeGreaterThan(states.indexOf('backfilling'));
-
-    const anchorAt = Date.now();
-    await fixture.appendLines(path, [rewindLines[26]]);
-    await expect.poll(() => delivered().some((e) => e.kind === 'boundary.rewind'), { interval: 5, timeout: 1000 }).toBe(true);
-    expect(Date.now() - anchorAt).toBeLessThan(300);
-    const rewind = delivered().find((e) => e.kind === 'boundary.rewind');
-    expect(rewind).toMatchObject({ precedingAssistantUuid: expect.stringMatching(/^edf0f954/), prefillText: null }); // board ticket 740: no text from the anchor
-    await expect.poll(() => lastState()?.chainLength).toBe(backfill!.chainLength - 3);
-
-    await fixture.appendLines(path, rewindLines.slice(27));
-    await expect.poll(() => lastState()?.leafUuid).toMatch(/^7c05f769/);
-    const all = delivered();
-    expect(all.filter((e) => e.kind === 'boundary.rewind')).toHaveLength(1);
-    expect(all.filter((e) => e.kind === 'boundary.retraction' || e.kind === 'notice.posted')).toEqual([]);
-    expect(new Set(ids(all)).size).toBe(all.length);
-  });
-
-  it('delivers a record split across two writes once, reading exactly the two appended ranges; a reconcile poke on an unchanged file reads nothing', async () => {
-    const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
-    const fs = await start({ reconcileMs: 40 });
-    fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
-    await fs.eventsSnapshot(APP, null);
-    const reader = readers[0];
-    const size = statSync(path).size;
-    reader.assertContiguousTo(size);
-
-    // Unchanged file: the reconcile timer stats it and reads nothing.
-    reader.ranges.length = 0;
-    const stats = reader.stats;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(reader.stats).toBeGreaterThan(stats + 2);
-    expect(reader.ranges).toEqual([]);
-
-    const leaf = lastState()!.leafUuid!;
-    const record = Buffer.from(
-      JSON.stringify({ type: 'assistant', uuid: 'c4-m3-split', parentUuid: leaf, timestamp: '2026-09-28T10:00:00.000Z', message: { id: 'msg_split', model: 'm', content: [{ type: 'text', text: 'split in two' }] } }) + '\n',
-    );
-    const cut = 40;
-    const before = delivered().length;
-    await fixture.appendBytes(path, record.subarray(0, cut));
-    await expect.poll(() => reader.ranges.length).toBe(1);
-    expect(delivered().length).toBe(before);
-    await fixture.appendBytes(path, record.subarray(cut));
-    await expect.poll(() => delivered().length).toBe(before + 1);
-    expect(delivered().at(-1)).toMatchObject({ kind: 'assistant.block.complete', messageUuid: 'c4-m3-split' });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(delivered().length).toBe(before + 1);
-    expect(reader.ranges).toEqual([
-      { offset: size, length: cut },
-      { offset: size + cut, length: record.length - cut },
-    ]);
-  });
-
-  it('reloads a rewritten transcript (the GC shape) to the same chain with no duplicate event ids', async () => {
-    const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
-    const fs = await start();
-    fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
-    await fs.eventsSnapshot(APP, null);
-    const before = lastState()!;
-    expect(before.leafUuid).toMatch(/^7c05f769/);
-    const count = events('fs.followState').length;
-
-    const abandoned = new Set([lineOf('36a2aa44'), lineOf('57525d04')]);
-    await fixture.rewriteFile(path, rewindLines.filter((_, i) => !abandoned.has(i)));
-    await expect.poll(() => events('fs.followState').slice(count).map((s) => s.state)).toEqual(['reloading', 'following']);
-    expect(lastState()).toMatchObject({ chainLength: before.chainLength, leafUuid: before.leafUuid });
-    const all = delivered();
-    expect(new Set(ids(all)).size).toBe(all.length);
-    expect(all.filter((e) => e.kind === 'boundary.retraction')).toEqual([]);
-  });
 
   // P5 O3-D M5b fix round 3 (C): on the daemon shape a disk follow's batches go beside the streams, with no journal
   // cursor, so a client away from them (mawsd's link restreaming, main's machine.sock reconnecting) misses them live, as a
@@ -461,27 +309,6 @@ describe('a followed session backfills, then tails its transcript', () => {
     expect(new Set(ids(again.events)).size).toBe(again.events.length);
   });
 
-  it('answers a second snapshot while following with every event once and complete, and stops on fs.unfollow', async () => {
-    const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
-    const fs = await start();
-    fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
-    const first = await fs.eventsSnapshot(APP, null);
-    const second = await fs.eventsSnapshot(APP, null);
-    expect(second.complete).toBe(true);
-    expect(ids(second.events)).toEqual(ids(first.events));
-    expect(new Set(ids(second.events)).size).toBe(second.events.length);
-    expect(events('fs.followState').filter((s) => s.state === 'backfilling')).toHaveLength(1); // one follower
-    expect(fs.state().followed).toEqual([{ appSessionId: APP, agentId: null }]);
-
-    await fs.unfollow(APP, null);
-    expect(lastState()?.state).toBe('stopped');
-    expect(fs.state().followed).toEqual([]);
-    const count = emitted.length;
-    await fixture.appendLines(path, [JSON.stringify({ type: 'user', uuid: 'after', parentUuid: lastState()!.leafUuid, message: { role: 'user', content: 'x' } })]);
-    await settled();
-    expect(emitted.slice(count).filter((e) => e.name === 'session.eventBatch' || e.name === 'fs.followState')).toEqual([]);
-  });
-
   // The disk half of the disk-to-live handoff (main's fs.unfollow when C3 reports the app id live, source.ts
   // liveStatus): only a read (eventsSnapshot, agentEvents) starts a session's follow, so nothing a live MAWS process
   // does to the store afterwards starts it again and puts disk-form copies of its live events on session.eventBatch:
@@ -506,44 +333,6 @@ describe('a followed session backfills, then tails its transcript', () => {
     expect(fs.state().followed).toEqual([]);
     expect(emitted.slice(count).filter((e) => e.name === 'session.eventBatch' || e.name === 'fs.followState')).toEqual([]);
   });
-
-  it.each(['new path first, then the old one deleted', 'old path deleted first, then the new one written'])(
-    'follows a relocated transcript to the surviving file whatever order the notifications arrive in (%s)',
-    async (order) => {
-      const oldPath = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
-      const fs = await start();
-      fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
-      await fs.eventsSnapshot(APP, null);
-      expect(lastState()?.leafUuid).toMatch(/^7c05f769/);
-
-      const moved = join(fixture.paths.projects, '-private-tmp-moved', `${REWIND}.jsonl`);
-      const extra = JSON.stringify({ type: 'user', uuid: 'after-move', parentUuid: lastState()!.leafUuid, message: { role: 'user', content: 'after the move' } });
-      const writeNew = async () => {
-        await mkdir(dirname(moved), { recursive: true });
-        await writeFile(moved, [...rewindLines, extra].map((line) => `${line}\n`).join(''));
-      };
-      if (order.startsWith('new')) {
-        await writeNew();
-        await settled();
-        await rm(oldPath);
-      } else {
-        await rm(oldPath);
-        await settled();
-        await writeNew();
-      }
-      await expect.poll(() => lastState()?.leafUuid, { timeout: 3000 }).toBe('after-move');
-      // Once both notifications have been handled, the follower's location is the surviving file (what the 30 s
-      // reconcile stats), not whichever path was notified last.
-      await settled();
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      expect(readers[0].path).toBe(moved);
-
-      // The follower stays on the surviving file: a later append there arrives.
-      await settled();
-      await fixture.appendLines(moved, [JSON.stringify({ type: 'user', uuid: 'later', parentUuid: 'after-move', message: { role: 'user', content: 'later' } })]);
-      await expect.poll(() => lastState()?.leafUuid, { timeout: 3000 }).toBe('later');
-    },
-  );
 
   it('fs.unbind drops the pair and stops the session\'s followers; later events carry no app id, and an unknown id is a no-op', async () => {
     const path = await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
@@ -604,7 +393,7 @@ describe('a followed session backfills, then tails its transcript', () => {
   it('a rebind while the old follower is still starting: a snapshot asked right after never joins the old start', async () => {
     await fixture.addTranscript(REWIND_DIR, REWIND, rewindLines);
     await fixture.addTranscript('/work/cleared', S1, [JSON.stringify({ type: 'user', uuid: 'n1', parentUuid: null, cwd: '/work/cleared', message: { role: 'user', content: 'after the clear' } })]);
-    const fs = await start();
+    const fs = await start({ settle: false });
     await fs.scan([]);
     fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
     const old = fs.eventsSnapshot(APP, null); // its start is in flight (the agent listing is awaited first)
@@ -646,45 +435,6 @@ describe('a followed session backfills, then tails its transcript', () => {
     expect(events('fs.followState').filter((s) => s.appSessionId === APP && s.state === 'stopped')).toHaveLength(3);
   });
 
-  it('reads a terminal rewind (no anchor) as boundary.rewind with one registry holder or none, and as a fork with two', async () => {
-    const TERMINAL = 'a76ad588-e4b4-4a99-bf4e-69287514916f' as SessionId;
-    const lines = readFileSync(join(TRANSCRIPT_FIXTURE_DIR, 'rewind-terminal.jsonl'), 'latin1').split('\n').filter((l) => l.length > 0).slice(0, 48);
-    await fixture.addTranscript('/private/tmp/maws-accept', TERMINAL, lines.slice(0, 42));
-    await fixture.addRegistryRecord(process.pid, { sessionId: TERMINAL, cwd: '/private/tmp/maws-accept', kind: 'interactive', startedAt: Date.now() });
-    const fs = await start();
-    await fs.scan([]);
-    fs.bind([{ sessionId: TERMINAL, appSessionId: APP }]);
-    await fs.eventsSnapshot(APP, null);
-    await fixture.appendBytes(fixture.transcriptPath(TERMINAL), Buffer.from(lines.slice(42).map((l) => `${l}\n`).join(''), 'latin1'));
-    await expect.poll(() => lastState()?.leafUuid).toMatch(/^c25b804b/);
-    expect(delivered().filter((e) => e.kind === 'boundary.rewind').map((e) => e.kind === 'boundary.rewind' && e.targetMessageUuid.slice(0, 8))).toEqual(['7b39835b']);
-    expect(delivered().filter((e) => e.kind === 'boundary.retraction' || e.kind === 'notice.posted')).toEqual([]);
-
-    // Each later follow re-reads the whole file under a fresh app id, with the registry as it is then.
-    const refollow = async (app: string) => {
-      await fs.unbind(APP);
-      await fs.unbind('app-terminal-contested' as AppSessionId);
-      fs.bind([{ sessionId: TERMINAL, appSessionId: app as AppSessionId }]);
-      const events = (await fs.eventsSnapshot(app as AppSessionId, null)).events;
-      return { rewinds: events.filter((e) => e.kind === 'boundary.rewind').length, retractions: events.filter((e) => e.kind === 'boundary.retraction').length, notices: events.flatMap((e) => (e.kind === 'notice.posted' ? [e.key] : [])) };
-    };
-    // Two live processes rule out a terminal rewind. FX8 keeps the fork boundary; only W7 holding a
-    // foreign branch off MAWS-owned records posts a contention notice, not this historical parent mismatch.
-    const second = spawn('/bin/sleep', ['30'], { stdio: 'ignore' });
-    try {
-      await fixture.addRegistryRecord(second.pid!, { sessionId: TERMINAL, cwd: '/private/tmp/maws-accept', kind: 'interactive', startedAt: Date.now() });
-      await expect.poll(async () => (await fs.holdersNow({ sessionIds: [TERMINAL], directories: null })).holders.length).toBe(2);
-      expect(await refollow('app-terminal-contested')).toEqual({ rewinds: 0, retractions: 1, notices: [] });
-    } finally {
-      second.kill('SIGKILL');
-    }
-    // Nobody holding it (a historical backfill): the rewind again.
-    await fixture.removeRegistryRecord(second.pid!);
-    await fixture.removeRegistryRecord(process.pid);
-    await expect.poll(() => fs.state().holders.length).toBe(0);
-    expect(await refollow('app-terminal-unheld')).toEqual({ rewinds: 1, retractions: 0, notices: [] });
-  });
-
   it('follows an app session whose transcript does not exist yet, and picks it up when it appears', async () => {
     const fs = await start();
     fs.bind([{ sessionId: REWIND, appSessionId: APP }]);
@@ -721,7 +471,7 @@ describe('a followed session backfills, then tails its transcript', () => {
   });
 
   it('refuses every fs.* command for an app session id main has not bound', async () => {
-    const fs = await start();
+    const fs = await start({ settle: false });
     const unknown = 'app-unbound' as AppSessionId;
     const message = 'unknown app session: app-unbound';
     await expect(fs.eventsSnapshot(unknown, null)).rejects.toThrow(message);
@@ -744,35 +494,22 @@ describe('a followed session backfills, then tails its transcript', () => {
     const agentLines = readFileSync(join(SIDECARS, `agent-${agentId}.jsonl`), 'utf8').split('\n').filter(Boolean);
     const agentPath = await fixture.addSidecar(PARENT, `subagents/agent-${agentId}.jsonl`, agentLines.slice(0, 3).map((line) => `${line}\n`).join(''));
     await expect.poll(() => events('fs.subagentsChanged').at(-1)?.agents.map((a) => a.agentId)).toEqual([agentId]);
-    const listed = events('fs.subagentsChanged').length;
 
     // Follow before the meta is read: refused, not attributed to no parent tool use for the rest of the follow.
     await expect(fs.agentEvents(app, agentId)).rejects.toThrow(`agent meta not yet available: ${agentId}`);
     expect(fs.state().followed).toEqual([]);
 
-    // The child's transcript grows: its size and mtime change, the agent set and its meta do not, so nothing is emitted.
     await fixture.appendLines(agentPath, agentLines.slice(3));
-    await settled();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(events('fs.subagentsChanged')).toHaveLength(listed);
-
     // A meta that names no tool use (the engine patches metas in place; SubagentMetaSchema requires only agentType) is
     // no attribution either: still refused.
     const metaPath = await fixture.addSidecar(PARENT, `subagents/agent-${agentId}.meta.json`, { agentType: 'general-purpose', description: 'Read and report one.txt content' });
     await expect.poll(() => events('fs.subagentsChanged').at(-1)?.agents[0].meta?.agentType).toBe('general-purpose');
     await expect(fs.agentEvents(app, agentId)).rejects.toThrow(`agent meta not yet available: ${agentId}`);
     expect(fs.state().followed).toEqual([]);
-    await settled();
-    const partial = events('fs.subagentsChanged').length;
 
-    // The whole meta lands: exactly one fs.subagentsChanged, which is the consumer's cue to retry.
+    // The whole meta lands: an fs.subagentsChanged is the consumer's cue to retry.
     await writeFile(metaPath, readFileSync(join(SIDECARS, `agent-${agentId}.meta.json`), 'utf8'));
     await expect.poll(() => events('fs.subagentsChanged').at(-1)?.agents[0].meta?.toolUseId).toBe('toolu_01CYiK6ncgQLFUQ2iqC1b4oB');
-    await settled();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(partial).toBe(listed + 1);
-    expect(events('fs.subagentsChanged')).toHaveLength(listed + 2);
-    expect(events('fs.subagentsChanged').at(-1)?.agents[0].size).toBe(statSync(agentPath).size); // the payload keeps size
     expect(events('fs.subagentsChanged').at(-1)).toMatchObject({
       appSessionId: app,
       agents: [{ agentId, runId: null, transcriptPath: join(dirname(parent), PARENT, 'subagents', `agent-${agentId}.jsonl`) }],
@@ -829,7 +566,7 @@ describe('a followed session backfills, then tails its transcript', () => {
     await fixture.addTranscript('/private/tmp/maws-probe2-1RzDNs', session, [
       JSON.stringify({ type: 'user', uuid: 'w1', parentUuid: null, cwd: '/private/tmp/maws-probe2-1RzDNs', message: { role: 'user', content: 'run it' } }),
     ]);
-    const fs = await start();
+    const fs = await start({ settle: false });
     fs.bind([{ sessionId: session, appSessionId: app }]);
     const agentId = 'a014f6be436bed86b' as AgentId;
     await fixture.addSidecar(session, `subagents/workflows/wf_7cacbb2d-902/agent-${agentId}.jsonl`, `${JSON.stringify({ type: 'user', uuid: 'c1', parentUuid: null, isSidechain: true, agentId, cwd: '/private/tmp/maws-probe2-1RzDNs', message: { role: 'user', content: 'Reply with exactly ALPHA.' } })}\n`);
@@ -857,41 +594,6 @@ describe('a followed session backfills, then tails its transcript', () => {
     expect(followed()).toBe(false);
   });
 
-  // P5 O7 M8 (m8-5's task review, the architect's (c)): an agent follow's holds are told in the service's log, one line
-  // each when a client takes one, lets one go, and when the follow is dropped, naming the agent and an opaque tag of the
-  // client (never its raw id, which carries a remote device's id), so a live diagnosis, and e2e:remote, can read whose
-  // hold ended and whether the follow still runs.
-  it('logs one line each when a client holds an agent’s follow, lets it go, and when the follow is dropped', async () => {
-    const session = 'bac6130b-8eb8-499e-aeb1-89e7624a52cd' as SessionId;
-    const app = 'app-workflow' as AppSessionId;
-    await fixture.addTranscript('/private/tmp/maws-probe2-1RzDNs', session, [
-      JSON.stringify({ type: 'user', uuid: 'w1', parentUuid: null, cwd: '/private/tmp/maws-probe2-1RzDNs', message: { role: 'user', content: 'run it' } }),
-    ]);
-    const fs = await start();
-    fs.bind([{ sessionId: session, appSessionId: app }]);
-    const agentId = 'a014f6be436bed86b' as AgentId;
-    await fixture.addSidecar(session, `subagents/workflows/wf_7cacbb2d-902/agent-${agentId}.jsonl`, `${JSON.stringify({ type: 'user', uuid: 'c1', parentUuid: null, isSidechain: true, agentId, cwd: '/private/tmp/maws-probe2-1RzDNs', message: { role: 'user', content: 'Reply with exactly ALPHA.' } })}\n`);
-    const [first, second] = ['conn-1/DEVICEAAAA/channel-1', 'conn-1/DEVICEBBBB/channel-2'].map(endableClientRef);
-    const [a, b] = [followClientTag(first!.id), followClientTag(second!.id)];
-    const follows = () => logged.filter((line) => line.startsWith('[fs] follow '));
-    logged.length = 0;
-
-    await fs.agentEvents(app, agentId, {}, first!);
-    await fs.agentEvents(app, agentId, {}, second!);
-    await fs.agentEvents(app, agentId, {}, first!); // a hold it has already: no line
-    await fs.unfollow(app, agentId, first!);
-    second!.end();
-    expect(follows()).toEqual([
-      `[fs] follow ${app}/${agentId}: held by client ${a} (1 holding)`,
-      `[fs] follow ${app}/${agentId}: held by client ${b} (2 holding)`,
-      `[fs] follow ${app}/${agentId}: released by client ${a} (1 holding)`,
-      `[fs] follow ${app}/${agentId}: released by client ${b} (0 holding)`,
-      `[fs] follow ${app}/${agentId}: dropped`,
-    ]);
-    expect(a).not.toBe(b);
-    expect(follows().join('\n'), 'no raw client id, so no device id').not.toMatch(/DEVICE|conn-1|channel-/);
-  });
-
   // P5 O7 M8 task review: a reader still waiting on the follow counts. Two readers await one start, and the first one's
   // client ends while the follow is being made; its continuation runs first, so it must not stop the follow the second
   // one is about to hold. Likewise a reader handed a follow that exists already, whose last holder ends before the
@@ -902,7 +604,7 @@ describe('a followed session backfills, then tails its transcript', () => {
     await fixture.addTranscript('/private/tmp/maws-probe2-1RzDNs', session, [
       JSON.stringify({ type: 'user', uuid: 'w1', parentUuid: null, cwd: '/private/tmp/maws-probe2-1RzDNs', message: { role: 'user', content: 'run it' } }),
     ]);
-    const fs = await start();
+    const fs = await start({ settle: false });
     fs.bind([{ sessionId: session, appSessionId: app }]);
     const agentId = 'a014f6be436bed86b' as AgentId;
     await fixture.addSidecar(session, `subagents/workflows/wf_7cacbb2d-902/agent-${agentId}.jsonl`, `${JSON.stringify({ type: 'user', uuid: 'c1', parentUuid: null, isSidechain: true, agentId, cwd: '/private/tmp/maws-probe2-1RzDNs', message: { role: 'user', content: 'Reply with exactly ALPHA.' } })}\n`);

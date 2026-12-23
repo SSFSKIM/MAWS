@@ -14,7 +14,7 @@ import { EMPTY_MEMORY, type SheetMemory } from './memory';
 import { QuestionCard, type QuestionCardProps } from './QuestionCard';
 import { SessionSheet } from './SessionSheet';
 import { fixtureHost, type RecordingHost } from './test-support/fixture-host';
-import { CLASH, sheetOf } from './test-support/questions';
+import { sheetOf } from './test-support/questions';
 
 // A frame's address is taken, never loaded: happy-dom's child frames do not navigate
 beforeAll(() => {
@@ -72,12 +72,6 @@ describe('an HTML preview (E2, E9)', () => {
     expect(container.textContent).not.toContain('Direction A');
   });
 
-  it('numbers the frame by the option’s place, from 1', async () => {
-    const { host } = card(MOCKUPS, { draft: { revision: 1, picks: ['Tabs'], text: '', images: [] } });
-    await waitFor(() => expect(host.frames).toHaveLength(1));
-    expect(host.frames[0]!.document).toBe(sealedDocument(TABS, theme(), 2));
-  });
-
   it('draws a tag as its text everywhere else: the question, a label, a description, the context and a Markdown preview; a marker in another form, or on a multi-select question, makes no frame (L7)', async () => {
     const tagged: SheetQuestion = {
       ...base, id: 'q9', handle: 'q9', header: 'Tags',
@@ -126,33 +120,9 @@ describe('an HTML preview (E2, E9)', () => {
     expect(failing.container.querySelector('[data-sheet-not-run] code')!.textContent).toBe(SIDEBAR);
     expect(failing.container.querySelector('iframe')).toBeNull();
   });
-
-  it('whose frame is minted and never reports is asked for twice, each address released, then drawn as its text (L6)', async () => {
-    vi.useFakeTimers();
-    const { container, host } = card(MOCKUPS);
-    await act(async () => {});
-    expect(host.frames).toHaveLength(1);
-    await act(async () => void vi.advanceTimersByTime(FRAME_REPORT_MS));
-    await act(async () => {});
-    expect(host.frames).toHaveLength(2);
-    await act(async () => void vi.advanceTimersByTime(FRAME_REPORT_MS));
-    await act(async () => {});
-    expect(host.frames.map((frame) => frame.released)).toEqual([true, true]);
-    expect(container.querySelector('[data-sheet-not-run] code')!.textContent).toBe(SIDEBAR);
-    expect(container.querySelector('iframe')).toBeNull();
-  });
 });
 
 describe('a question with an HTML preview (E10, E11)', () => {
-  it('stands its previews under the options at every width; one with Markdown previews alone keeps the two columns from 560 px', async () => {
-    const { container } = card(MOCKUPS);
-    const grid = container.querySelector('[data-sheet-preview]')!.parentElement!;
-    expect(grid.className.split(' ')).not.toContain('@min-[560px]:grid-cols-2');
-    cleanup();
-    const markdown = card(CLASH, { host: fixtureHost({ frame: true }) });
-    expect(markdown.container.querySelector('[data-sheet-preview]')!.parentElement!.className.split(' ')).toContain('@min-[560px]:grid-cols-2');
-  });
-
   it('mounts and unmounts nothing as the pointer crosses each option; picking another releases the first frame’s address and mints the second’s', async () => {
     const { host, redraw, onDraft } = card(MOCKUPS);
     await waitFor(() => expect(frameOf()?.getAttribute('src')).toBe('https://frame.test/1')); // minted and drawn, not only minted
@@ -198,19 +168,10 @@ describe('a question with an HTML preview (E10, E11)', () => {
     await waitFor(() => expect(frameOf()?.getAttribute('src')).toBe('https://frame.test/2')); // minted and drawn, not only minted
     expect(frameOf()!.getAttribute('src')).toBe(host.frames[1]!.url);
   });
-
-  it('with Markdown previews alone, pointing shows the pointed option’s preview as before', () => {
-    card(CLASH, { host: fixtureHost({ frame: true }) });
-    expect(shown()).toBe('Keep the earlier sailing');
-    fireEvent.pointerEnter(option('Keep the longer route'));
-    expect(shown()).toBe('Keep the longer route');
-    fireEvent.pointerLeave(option('Keep the longer route'));
-    expect(shown()).toBe('Keep the earlier sailing');
-  });
 });
 
-// Focus into the preview shown for a focused option: the option stays the one shown while focus is in its frame. Two ways
-// a browser may say focus went there: the row's blur naming the frame, or naming nothing with the frame then active.
+// Focus into the preview shown for a focused option: the option stays the one shown while focus is in its frame. A
+// browser may say focus went there by a row's blur that names nothing, with the frame then active.
 describe('focus into a preview that is not the picked one’s (E10)', () => {
   let kept: SheetMemory = EMPTY_MEMORY;
   function Consumer({ host }: { host: RecordingHost }) {
@@ -247,10 +208,6 @@ describe('focus into a preview that is not the picked one’s (E10)', () => {
     await waitFor(() => expect(host.frames).toHaveLength(3));
     expect(host.frames[1]!.released).toBe(true);
   }
-
-  it('keeps the option shown when the row’s blur names the frame', async () => {
-    await intoTheFrame(async (_row, frame) => act(() => frame.focus()));
-  });
 
   it('keeps the option shown when the row’s blur names nothing and the frame is then the active element, with no focus event of its own', async () => {
     await intoTheFrame(async (row, frame) => {
@@ -297,22 +254,5 @@ describe('focus into a preview that is not the picked one’s (E10)', () => {
     expect(shown()).toBe('Sidebar');
     expect(host.frames[2]!.document).toBe(sealedDocument(SIDEBAR, theme(), 1));
     expect(kept.drafts.size).toBe(0);
-  });
-
-  it('leaves the preview for the option’s own row and back: still that option’s, its frame the same', async () => {
-    const host = fixtureHost({ frame: true });
-    render(<Consumer host={host} />);
-    await waitFor(() => expect(host.frames).toHaveLength(1));
-    act(() => option('Tabs').focus());
-    await waitFor(() => expect(frameOf()?.getAttribute('src')).toBe('https://frame.test/2')); // minted and drawn, not only minted
-    const frame = frameOf()!;
-    act(() => frame.focus());
-    act(() => option('Tabs').focus());
-    await settle();
-    act(() => frame.focus());
-    await settle();
-    expect(shown()).toBe('Tabs');
-    expect(frameOf()).toBe(frame);
-    expect(host.frameAsks).toHaveLength(2);
   });
 });

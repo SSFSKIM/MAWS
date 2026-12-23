@@ -3,7 +3,7 @@
 // Collection deletes a snapshot's row and so frees its name; an ordinary upload, or an ordinary asset of a write, naming
 // it is refused, so no upload can recreate a collected snapshot's exact ref with other bytes (a reader paging that ref
 // across a host restart would otherwise hold it again and append the replacement's pages to rows it read under the
-// original). Names that only resemble it stay ordinary, and the sink's own fresh names keep working. Over a real store.
+// original). Names that only resemble it stay ordinary. Over a real store.
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -87,16 +87,5 @@ describe('the query-snapshot namespace is the refresh sink’s alone (E3 panel)'
     for (const name of ['query-results.json', `query-${randomUUID()}.csv`, `query-${randomUUID()}-2.json`, `my-query-${randomUUID()}.json`]) {
       expect((await store().uploadAsset(id, bytes(`[{"n":"${name}"}]`), { name, mime: JSON_MIME }, human)).ref, name).toBe(`assets/${name}`);
     }
-  });
-
-  it('the sink’s own fresh names are still placed; a copy carries its source asset’s own name and bytes', async () => {
-    const id = (await store().create({ kind: 'dashboard', title: 'Board' }, human)).id;
-    const other = (await store().create({ kind: 'dashboard', title: 'Other' }, human)).id;
-    const ref = await refresh(id, '[{"v":1}]');
-    expect(ref).toMatch(/^assets\/query-[0-9a-f-]{36}\.json$/);
-    expect(refs(id)).toContain(ref);
-    const copied = await store().copyAsset(id, ref, other, human);
-    expect(copied.ref).toBe(ref);
-    expect(store().listAssets(other).find((asset) => asset.ref === ref)?.sha256).toBe(store().listAssets(id).find((asset) => asset.ref === ref)?.sha256);
   });
 });

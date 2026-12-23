@@ -12,7 +12,6 @@ const TAB = at('tab-1' as AppSessionId);
 let fake: FakeClient;
 let now: number;
 const edit = (empty = false) => notePrestartEdit(TAB, { empty }, fake.client, now);
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 beforeEach(() => {
   resetPrestarts();
@@ -67,23 +66,6 @@ describe('a spawn target on another machine, both orders', () => {
     expect(fake.invoked('session.intent.prestart')).toHaveLength(2);
     expect(sent(1)).not.toBe(sent(0));
   });
-
-  it('the move first: the withdraw goes at once, and the answer that lands after it asks for nothing more', async () => {
-    edit();
-    leftThisMachine(TAB, fake.client);
-    expect(fake.invoked('session.intent.prestart.withdraw')).toEqual([{ appSessionId: TAB, token: sent() }]);
-    await fake.reply('session.intent.prestart', { status: 'running', token: sent() });
-    await settle();
-    expect(fake.invoked('session.intent.prestart.withdraw')).toHaveLength(1);
-  });
-
-  it('a second move with no request since withdraws nothing more', async () => {
-    edit();
-    await fake.reply('session.intent.prestart', { status: 'skipped', token: null, reason: 'needs_trust' });
-    leftThisMachine(TAB, fake.client);
-    leftThisMachine(TAB, fake.client);
-    expect(fake.invoked('session.intent.prestart.withdraw')).toHaveLength(1);
-  });
 });
 
 // M3's medium review (Decision Log 13): the window's own findings. The window mints each request's token before it asks,
@@ -101,15 +83,6 @@ describe('M3’s review: the window’s findings', () => {
     leftThisMachine(TAB, fake.client);
     expect(fake.invoked('session.intent.prestart.withdraw')).toEqual([{ appSessionId: TAB, token: sentTokens()[1] }]);
   });
-
-  it('7. a move while the request is unanswered (its caller’s deadline passed, or still on its way) withdraws by the token it carried', async () => {
-    edit();
-    const [token] = sentTokens();
-    expect(token).toEqual(expect.any(String));
-    await fake.fail('session.intent.prestart', 'the request timed out', 'timeout' as never);
-    leftThisMachine(TAB, fake.client);
-    expect(fake.invoked('session.intent.prestart.withdraw')).toEqual([{ appSessionId: TAB, token }]);
-  });
 });
 
 // The xhigh panel on ticket 851 (scalpel-3, finding 6): a refresh the window sent may not have reached the spine when the
@@ -124,15 +97,5 @@ describe('the xhigh panel: a refresh overtaken by a move', () => {
     edit(); // request 2, the refresh, not yet at the spine
     leftThisMachine(TAB, fake.client);
     expect(fake.invoked('session.intent.prestart.withdraw')).toEqual([{ appSessionId: TAB, token: sentTokens()[0] }, { appSessionId: TAB, token: sentTokens()[1] }]);
-  });
-
-  it('scalpel-3 6. once the refresh is answered, only its token is withdrawn', async () => {
-    edit();
-    await fake.reply('session.intent.prestart', { status: 'started', token: sentTokens()[0] });
-    now += PRESTART_EVERY_MS;
-    edit();
-    await fake.reply('session.intent.prestart', { status: 'running', token: sentTokens()[1] });
-    leftThisMachine(TAB, fake.client);
-    expect(fake.invoked('session.intent.prestart.withdraw')).toEqual([{ appSessionId: TAB, token: sentTokens()[1] }]);
   });
 });

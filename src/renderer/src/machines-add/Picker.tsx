@@ -35,7 +35,7 @@ type Host = SshHosts['hosts'][number];
 type Sender = { alias: string } | 'typed';
 
 /** A6: what an alias's own block writes of where it leads, `user@hostname` (`:port` when not 22); empty where it writes none. */
-export function hostDetail({ literal }: Pick<Host, 'literal'>): string {
+function hostDetail({ literal }: Pick<Host, 'literal'>): string {
   if (literal.hostname === null && literal.user === null) return literal.port === null || literal.port === 22 ? '' : `:${literal.port}`;
   const at = literal.user === null ? (literal.hostname ?? '') : `${literal.user}@${literal.hostname ?? ''}`;
   return literal.port === null || literal.port === 22 ? at : `${at}:${literal.port}`;

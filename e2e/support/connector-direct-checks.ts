@@ -1,5 +1,5 @@
-// P3-HD M4b: the pure checks route D's integrated scenes (e2e/connectors-direct.spec.ts, e2e/connectors-oauth.spec.ts) rest on, free of Playwright
-// so test/support/connector-direct-checks.test.ts runs them under vitest. docs/doperpowers/plans/2026-10-17-p3-hd-direct-route.md,
+// P3-HD M4b: the pure checks route D's integrated scenes (e2e/connectors-direct.spec.ts, e2e/connectors-oauth.spec.ts) rest on, free of Playwright.
+// docs/doperpowers/plans/2026-10-17-p3-hd-direct-route.md,
 // acceptance 1-6 and Decision Log 23, 25 and 28:
 // - `custodyProblems`: the launch's mock keychain and canonical scratch profile, checked before any owner action (the
 //   product's own guard, src/main/connectors/legacy-custody.ts, stands before every real safeStorage call);
@@ -16,8 +16,7 @@
 // - `isRetainedScratch`: which scratch files a scene scans for secrets (never the host token, the raw open log, a
 //   fixture's secrets inventory, a sealed record, which is scanned apart, or the machine's custody key);
 // - `bearerCrossings`: a bearer presented to a server that did not issue it;
-// - `pageVariant` / `oncePageHtml`: H's page re-pointed at another server, and a page that calls once per click;
-// - `heldFate`: whether one held call was answered late by its instance, or its instance was torn down first;
+// - `pageVariant`: H's page re-pointed at another server;
 // - `attachIfClean`: a screenshot captured and attached only after the live documents scanned clean;
 // - `scanScratchTree`: every retainable scratch file read whole in bounded chunks, every unreadable one a failure;
 // - `shellQuoted` (P3-HD panel correction): a value as one literal /bin/sh word, for a generated launcher script.
@@ -409,47 +408,6 @@ export function pageVariant(html: string, to: { server: string; title: string },
   let page = replaceOnce(html, `<title>${from.title}</title>`, `<title>${to.title}</title>`);
   page = replaceOnce(page, `<h1>${from.title}</h1>`, `<h1>${to.title}</h1>`);
   return replaceOnce(page, `server: ${JSON.stringify(from.server)}`, `server: ${JSON.stringify(to.server)}`);
-}
-
-const scriptString = (value: string) => JSON.stringify(value).replaceAll('</', '<\\/');
-
-// A page that declares one tool and calls it once per click of `#call` (no watch), writing each outcome as H's page
-// does: `#last` the latest (`ok n=<k> via=<route>` or `<state>:<reason>`), `#updates` how many arrived.
-export function oncePageHtml(options: { server: string; tool: string; title: string }): string {
-  return `<!doctype html>
-<html><head><meta charset="utf-8"><title>${options.title}</title></head>
-<body>
-<h1>${options.title}</h1>
-<p id="declared">declaring</p>
-<button id="call" type="button">Read once</button>
-<p id="last">none</p>
-<p id="updates">0</p>
-<script>
-const tool = { server: ${scriptString(options.server)}, tool: ${scriptString(options.tool)} };
-let updates = 0;
-const show = (o) => {
-  updates += 1;
-  document.getElementById('updates').textContent = String(updates);
-  const n = o.ok && o.result && o.result.structuredContent ? o.result.structuredContent.n : null;
-  document.getElementById('last').textContent = o.ok ? 'ok n=' + n + ' via=' + o.via.route : o.state + ':' + o.reason;
-};
-(async () => {
-  const declared = await mawsConnectors.declare([tool]);
-  document.getElementById('declared').textContent = declared.ok ? 'declared' : declared.state + ':' + declared.reason;
-})();
-document.getElementById('call').addEventListener('click', async () => show(await mawsConnectors.call({ ...tool, args: { series: 'signups' } })));
-</script>
-</body></html>
-`;
-}
-
-// What became of one held tools/call (its instance's pid, its JSON-RPC id) once its hold was lifted: `released` when that
-// instance logged releasing that call (support/connector-mcp-server.mjs `--hold`, just before it writes the answer),
-// `teardown` when the instance is gone without having done so, `pending` while it lives and has not: a release that
-// never comes from a live instance is never taken for either.
-export function heldFate(entries: readonly { pid: number; event?: unknown; rpcId?: unknown }[], held: { pid: number; rpcId: unknown }, alive: boolean): 'released' | 'teardown' | 'pending' {
-  if (entries.some((entry) => entry.event === 'released' && entry.pid === held.pid && entry.rpcId === held.rpcId)) return 'released';
-  return alive ? 'pending' : 'teardown';
 }
 
 // A screenshot taken and attached only after every live document was read and none carries a secret. A failed read,

@@ -8,8 +8,6 @@
 import type { RequestAnswer } from '@shared/engine/answers';
 import { answerIntent, suggestionSha256, type Controls } from '@shared/lane-a/answers';
 
-export { requestKind } from '@shared/lane-a/answers';
-
 type Raised = Record<string, unknown>;
 export type Decision = { ok: true; body: Record<string, unknown> } | { ok: false; code: 'unsupported' | 'not-pending' | 'bad-args'; message: string };
 

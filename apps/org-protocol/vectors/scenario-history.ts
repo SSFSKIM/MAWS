@@ -38,33 +38,32 @@ const NOW = '2026-10-28T00:00:00.000Z';
 const SESSION = '0c5f3c86-5d2e-4b8f-9a61-3e2a1b0c9d8e';
 const SESSION_2 = '7a1b2c3d-4e5f-4061-8a9b-0c1d2e3f4a5b';
 
-/** The case names the package's suite looks for (test/history.test.ts). */
-export const HISTORY_CASES = [
-  'a machine attests its own writer',
-  'an event changed after the attestation',
-  'an event dropped inside the attested prefix',
-  'the events served short of upTo',
-  'a position served twice',
-  "the writer's events served out of turn",
-  'a digest folded over a forged event beside the genuine one at a position',
-  "another project's record and events",
-  "another writer's record",
-  'the record altered after it was signed',
-  'a record signed by a key the org never listed',
-  "a retired machine key's attestation created before its notAfter",
-  "a retired machine key's attestation created after its notAfter",
-  "a revoked machine key's attestation",
-  'a claimed former name no machine owns',
-  'a former name the record does not claim',
-  'a claimed name machineNames gives another ref',
-  'a claimed name a live certificate holds for another ref',
-  'a claimed name only a retired certificate holds, for another ref',
-  "a retired certificate's attestation of its own writer, created before its retirement",
-  "a retired certificate's attestation created after its retirement",
-  "the recreated VM's attestation of its own writer under the same name",
-  'a hub/ writer, which no machine attests',
-  "another org's record",
-] as const;
+/** The case names, each of which a case below must carry (`add`'s type). */
+type HistoryCaseName =
+  | 'a machine attests its own writer'
+  | 'an event changed after the attestation'
+  | 'an event dropped inside the attested prefix'
+  | 'the events served short of upTo'
+  | 'a position served twice'
+  | "the writer's events served out of turn"
+  | 'a digest folded over a forged event beside the genuine one at a position'
+  | "another project's record and events"
+  | "another writer's record"
+  | 'the record altered after it was signed'
+  | 'a record signed by a key the org never listed'
+  | "a retired machine key's attestation created before its notAfter"
+  | "a retired machine key's attestation created after its notAfter"
+  | "a revoked machine key's attestation"
+  | 'a claimed former name no machine owns'
+  | 'a former name the record does not claim'
+  | 'a claimed name machineNames gives another ref'
+  | 'a claimed name a live certificate holds for another ref'
+  | 'a claimed name only a retired certificate holds, for another ref'
+  | "a retired certificate's attestation of its own writer, created before its retirement"
+  | "a retired certificate's attestation created after its retirement"
+  | "the recreated VM's attestation of its own writer under the same name"
+  | 'a hub/ writer, which no machine attests'
+  | "another org's record";
 
 export async function buildHistoryScenario(k: Keys): Promise<HistoryVectors> {
   const kid = (name: KeyName) => keyId(k[name].pub);
@@ -138,7 +137,7 @@ export async function buildHistoryScenario(k: Keys): Promise<HistoryVectors> {
   };
 
   const cases: HistoryCase[] = [];
-  const add = (name: (typeof HISTORY_CASES)[number], r: Signed<HistoryAttestation>, events: string, expect: HistoryVerdict, more: { head?: string; certificates?: string; at?: { project: string; writer: string } } = {}) =>
+  const add = (name: HistoryCaseName, r: Signed<HistoryAttestation>, events: string, expect: HistoryVerdict, more: { head?: string; certificates?: string; at?: { project: string; writer: string } } = {}) =>
     cases.push({ name, record: r, events, head: more.head ?? 'head', certificates: more.certificates ?? 'both VMs', at: more.at ?? { project: r.body.project, writer: r.body.writer }, now: NOW, expect });
   const byMini: HistoryVerdict = { ok: true, by: { ref: REF_MINI, name: 'mini' } };
 

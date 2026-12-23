@@ -1,13 +1,10 @@
 // P3-C M9 (docs/doperpowers/plans/2026-10-12-p3-c-presentations.md, D12 "PPTX"; Acceptance 6): the measured deck mapped
-// to pptxgenjs's objects (positions in inches at 1 px = 0.5 pt, runs, names, notes, hidden, transitions, the font
-// variants, the pictures the window takes), then written: shapes named by element ids, the notes, the hidden slide, the
-// transitions and the design system's theme part in the package.
+// to pptxgenjs's objects (positions in inches at 1 px = 0.5 pt, runs, names, notes, hidden, transitions) and,
+// where the package's own XML matters, written. The formats end to end are e2e/presentations-export.spec.ts's.
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
-import { officeThemeXml } from '../../design-system/office';
-import { builtinView } from '../../design-system/view';
 import { fixtureDoc, MEASURED } from './deck.test-support';
-import { inches, parseColor, pictureJobs, pictureKey, points, pptxSlides, writePptx, type PptxObject } from './pptx';
+import { inches, pictureJobs, pictureKey, points, pptxSlides, writePptx, type PptxObject } from './pptx';
 import type { MeasuredElement } from './measure';
 import { exportDeckOf } from './standalone';
 
@@ -18,30 +15,6 @@ const asset = (ref: string) => (ref === 'assets/logo.png' ? LOGO : null);
 const named = (objects: PptxObject[], name: string) => objects.find((o) => o.name === name)!;
 
 describe('the PPTX mapping', () => {
-  it('converts px to inches and points, and computed colours to hex and transparency', () => {
-    expect(inches(1920)).toBeCloseTo(13.3333, 4);
-    expect(inches(1080)).toBe(7.5);
-    expect(points(96)).toBe(48);
-    expect(parseColor('rgb(18, 52, 86)')).toEqual({ hex: '123456', alpha: 1 });
-    expect(parseColor('rgba(0, 0, 0, 0.25)')).toEqual({ hex: '000000', alpha: 0.25 });
-    expect(parseColor('#abc')).toEqual({ hex: 'AABBCC', alpha: 1 });
-    expect(parseColor('transparent')).toBeNull();
-  });
-
-  it('lists the pictures the window takes: embeds, svg and icon fallbacks, gradients; every slide for pictures', () => {
-    const jobs = pictureJobs(MEASURED, 'named');
-    expect(jobs.map((j) => [j.key, j.mode])).toEqual([
-      ['body/star', 'tree'],
-      ['body/chart', 'tree'],
-      ['body/live', 'tree'],
-    ]);
-    expect(pictureJobs(MEASURED, 'pictures').map((j) => [j.key, j.mode])).toEqual([
-      ['cover', 'slide'],
-      ['body', 'slide'],
-      ['gone', 'slide'],
-    ]);
-  });
-
   it('maps each element to its native object at its measured place, named by its id', () => {
     const pictures = new Map([[pictureKey('body', 'star'), PNG], [pictureKey('body', 'chart'), PNG], [pictureKey('body', 'live'), PNG]]);
     const [cover, body, gone] = pptxSlides(deck(), MEASURED, { variant: 'named', pictures, asset });
@@ -91,19 +64,6 @@ describe('the PPTX mapping', () => {
     expect(grid.rows[0]![0]!.options?.margin).toEqual([6, 8, 6, 8]);
   });
 
-  it('crops a picture to the owner’s region under its own fit, and lets a shape’s outline cast its shadow', () => {
-    const cover = MEASURED.slides[0]!;
-    const logo = cover.elements.find((e) => e.id === 'logo')!;
-    const cropped = { ...logo, attrs: { ...logo.attrs, 'data-crop': '2 25% 50%' }, image: { ...logo.image!, natural: { w: 400, h: 200 }, fit: 'fill' } };
-    const badge = MEASURED.slides[1]!.elements.find((e) => e.id === 'badge')!;
-    const shadowed = { ...badge, shape: { ...badge.shape!, shadow: { x: 0, y: 8, blur: 24, color: 'rgba(0, 0, 0, 0.25)' } } };
-    const measured = { slides: [{ ...cover, elements: [cropped] }, { ...MEASURED.slides[1]!, elements: [shadowed] }, MEASURED.slides[2]!] };
-    const [first, second] = pptxSlides(deck(), measured, { variant: 'named', pictures: new Map(), asset });
-    // the region (x 50, y 50, 200 × 100 of the picture) fills the 200 × 100 box: the whole picture at scale 1, cropped
-    expect(named(first!.objects, 'logo')).toMatchObject({ options: { x: inches(1600), y: inches(64), w: inches(400), h: inches(200), sizing: { type: 'crop', x: inches(50), y: inches(50), w: inches(200), h: inches(100) } } });
-    expect(named(second!.objects, 'badge')).toMatchObject({ options: { shadow: { type: 'outer', blur: 12, offset: 4, angle: 90, color: '000000', opacity: 0.25 } } });
-  });
-
   // fix wave 1 (finding 1): an element drawn under a scale (its own or its ancestors') exports at the size it is seen
   it('writes a scaled element’s text, insets, line spacing and paint at their drawn size', () => {
     const cover = MEASURED.slides[0]!;
@@ -140,16 +100,6 @@ describe('the PPTX mapping', () => {
     expect(xml).toMatch(/name="logo"[\s\S]*?<a:ext cx="1270000" cy="1270000"\/>/); // 200 × 200 px
   });
 
-  it('names basic faces in the basic variant, and makes each slide one picture with its notes in the pictures variant', () => {
-    const [cover] = pptxSlides(deck(), MEASURED, { variant: 'basic', pictures: new Map(), asset });
-    const faces = cover!.objects.flatMap((o) => (o.kind === 'text' ? o.text.map((r) => r.options?.fontFace) : []));
-    expect(faces).toEqual(['Arial', 'Arial', 'Georgia']);
-    const slides = pptxSlides(deck(), MEASURED, { variant: 'pictures', pictures: new Map([['cover', PNG], ['body', PNG], ['gone', PNG]]), asset });
-    expect(slides.map((s) => s.objects.map((o) => [o.kind, o.name]))).toEqual([[['image', 'cover']], [['image', 'body']], [['image', 'gone']]]);
-    expect(slides[0]!.notes).toBe('Open with the numbers.');
-    expect(slides[0]!.objects[0]).toMatchObject({ options: { x: 0, y: 0, w: inches(1920), h: 7.5 } });
-  });
-
   // fix wave 1 (found by the LibreOffice compare): pptxgenjs writes a paragraph's properties for every run that carries
   // them; a second `a:pPr` inside one `a:p` is invalid DrawingML, so only a paragraph's first run carries them
   it('writes each paragraph’s properties once, however many runs it has', async () => {
@@ -161,31 +111,6 @@ describe('the PPTX mapping', () => {
       expect(paragraphs.length).toBeGreaterThan(0);
       for (const p of paragraphs) expect(p.split('<a:pPr').length - 1, `slide ${n}: ${p.slice(0, 120)}`).toBeLessThanOrEqual(1);
     }
-  });
-
-  it('writes the file: shapes named by element ids, notes, the hidden slide, transitions, the theme, the SVG fallback', async () => {
-    const pictures = new Map([[pictureKey('body', 'star'), PNG], [pictureKey('body', 'chart'), PNG], [pictureKey('body', 'live'), PNG]]);
-    const slides = pptxSlides(deck(), MEASURED, { variant: 'named', pictures, asset });
-    const themeXml = officeThemeXml(builtinView().tokens, 'MAWS', { '--ds-color-accent': '#123456' });
-    const zip = await JSZip.loadAsync(await writePptx(slides, { title: 'Quarterly', themeXml }));
-    const slide = async (n: number) => (await zip.file(`ppt/slides/slide${n}.xml`)!.async('string'));
-    const names = (xml: string) => [...xml.matchAll(/<p:cNvPr id="\d+" name="([^"]*)"/g)].map((m) => m[1]);
-    expect(names(await slide(1))).toEqual(expect.arrayContaining(['title', 'sub', 'logo']));
-    expect(names(await slide(2))).toEqual(expect.arrayContaining(['badge', 'link', 'star', 'chart', 'points', 'grid', 'live']));
-    expect(await slide(1)).toContain('<p:transition spd="med"><p:fade/></p:transition>');
-    expect(await slide(2)).toContain('<p:push dir="l"/>');
-    expect(await slide(3)).toContain('show="0"');
-    expect(await slide(1)).toMatch(/<a:off x="\d+" y="\d+"\/><a:ext cx="\d+" cy="\d+"\/>/);
-    const notes = await Promise.all(Object.keys(zip.files).filter((f) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(f)).map((f) => zip.file(f)!.async('string')));
-    expect(notes.some((n) => n.includes('Open with the numbers.'))).toBe(true);
-    expect(await zip.file('ppt/theme/theme1.xml')!.async('string')).toBe(themeXml);
-    expect(themeXml).toContain('123456');
-    // the star's PNG fallback is the window's picture, not pptxgenjs's broken-image stand-in
-    const rels = await zip.file('ppt/slides/_rels/slide2.xml.rels')!.async('string');
-    const pic = (await slide(2)).split('<p:pic>').find((part) => part.includes('name="star"'))!;
-    const rId = /<a:blip r:embed="(rId\d+)"/.exec(pic)![1];
-    const target = new RegExp(`Id="${rId}"[^>]*Target="\\.\\./media/([^"]+)"`).exec(rels)![1]!;
-    expect(await zip.file(`ppt/media/${target}`)!.async('base64')).toBe(PNG.split(',')[1]);
   });
 });
 
@@ -317,30 +242,6 @@ describe('the PPTX mapping: the exports-capture panel', () => {
     // an unpainted table: the native table alone, as before
     expect(onBody(grid).map((o) => o.name)).toEqual(['grid']);
   });
-  // P4 (the collapsed-table row): Chromium draws a collapsed table's whole outer border inside its measured box and never
-  // rounds it, while its background and shadow keep the radius (the presentations-export probe on the export window)
-  it('draws a collapsed table’s 16 px outline square and inside its box, its fill and shadow under it rounded', () => {
-    const grid = body.elements.find((e) => e.id === 'grid')!;
-    const red = { width: 16, style: 'solid', color: 'rgb(255, 0, 0)' };
-    const rounded: MeasuredElement = { ...grid, paint: { ...NO_PAINT, fill: 'rgb(0, 0, 255)', borders: [red, red, red, red], radius: 40, shadow: { x: 12, y: 12, blur: 0, color: 'rgb(0, 255, 0)' } } };
-    const out = onBody(rounded);
-    expect(out.map((o) => [o.kind, o.name])).toEqual([['shape', 'grid:fill'], ['table', 'grid'], ['shape', 'grid:border']]);
-    const outline = out[2]!;
-    if (outline.kind !== 'shape') throw new Error('a shape');
-    expect(outline.shape).toBe('rect');
-    expect(outline.options).not.toHaveProperty('rectRadius');
-    const o = outline.options as { x: number; y: number; w: number; h: number; line: { width: number } };
-    const stroke = pxOfPt(o.line.width);
-    expect(stroke).toBe(16);
-    // the stroke from the box's edge (128, 229, 400 × 120) to 16 px inside it
-    nearCanvas(px(o.x) - stroke / 2, 128);
-    nearCanvas(px(o.y) - stroke / 2, 229);
-    nearCanvas(px(o.x) + px(o.w) + stroke / 2, 528);
-    nearCanvas(px(o.y) + px(o.h) + stroke / 2, 349);
-    nearCanvas(px(o.x) + stroke / 2, 144);
-    // the fill and its shadow at the whole box, with the table's radius
-    expect(out[0]).toMatchObject({ shape: 'roundRect', options: { objectName: 'grid:fill', x: inches(128), w: inches(400), rectRadius: inches(40), shadow: { type: 'outer', color: '00FF00' } } });
-  });
   // scalpel-5#3: an image's own paint (the presentation guide's `border-radius:16px`, a border, a background) is no
   // native picture's: the window's picture of it, which draws them; a shadow PowerPoint casts itself
   it('scalpel-5#3: takes a rounded or framed image as the window draws it, and casts an image’s shadow natively', () => {
@@ -385,49 +286,4 @@ describe('the PPTX mapping: the exports-capture panel', () => {
     nearCanvas(px((whole.options as { y: number }).y) + 100, 50);
   });
   // (the exports-capture regressions end)
-});
-
-// P4 (the skewed-element row): a skew, an element's own or an ancestor's, has no native form (a PowerPoint box turns but
-// does not lean): the element, and every member of a skewed group with its connectors among them, is the window's picture
-// of it as drawn, placed unturned at the box it is drawn in; a turned or scaled element keeps its native object.
-describe('the PPTX mapping: skewed elements', () => {
-  const body = MEASURED.slides[1]!;
-  const lean: [number, number, number, number] = [1, 0, Math.tan(Math.PI / 9), 1]; // skewX(20deg)
-  const fill: MeasuredElement['paint'] = { fill: 'rgb(0, 255, 0)', image: false, borders: [null, null, null, null], radius: 0, shadow: null, opacity: 1 };
-
-  it('takes a skewed box, a skewed group’s text and its connector as drawn, and places each unturned at its drawn box', () => {
-    const card: MeasuredElement = { ...body.elements[0]!, id: 'card', tag: 'div', box: { x: 118, y: 200, w: 200, h: 100 }, rotate: 0, linear: lean, drawn: { x: 100, y: 200, w: 236.4, h: 100 }, paint: fill };
-    const wire: MeasuredElement = { ...body.elements[1]!, id: 'wire', box: { x: 400, y: 100, w: 300, h: 200 }, rotate: 10, linear: lean, drawn: { x: 380, y: 90, w: 380, h: 230 }, attrs: { x1: '0', y1: '0', x2: '300', y2: '200' } };
-    const points = body.elements.find((e) => e.id === 'points')!;
-    const text: MeasuredElement = { ...points, id: 'member', rotate: 10, linear: lean, drawn: { x: 410, y: 110, w: 120, h: 60 } };
-    const turned: MeasuredElement = { ...card, id: 'turned', rotate: 30, linear: [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6), -Math.sin(Math.PI / 6), Math.cos(Math.PI / 6)], drawn: undefined };
-    // the skewed group itself paints nothing: no picture of it
-    const group: MeasuredElement = { ...card, id: 'group', box: wire.box, drawn: wire.drawn, paint: { ...fill, fill: null } };
-    const measured = { slides: [{ ...body, elements: [card, group, wire, text, turned] }] };
-    expect(pictureJobs(measured, 'named').map((j) => [j.key, j.mode, j.box])).toEqual([
-      ['body/card', 'drawn', card.drawn],
-      ['body/wire', 'drawn', wire.drawn],
-      ['body/member', 'drawn', text.drawn],
-    ]);
-    const pictures = new Map(['card', 'wire', 'member'].map((id) => [pictureKey('body', id), PNG]));
-    const out = pptxSlides(deck(), measured, { variant: 'named', pictures, asset })[0]!.objects;
-    expect(out.map((o) => [o.kind, o.name])).toEqual([['image', 'card'], ['image', 'wire'], ['image', 'member'], ['shape', 'turned']]);
-    expect(named(out, 'card').options).toEqual({ data: PNG, objectName: 'card', x: inches(100), y: inches(200), w: inches(236.4), h: inches(100) });
-    expect(named(out, 'wire').options).toEqual({ data: PNG, objectName: 'wire', x: inches(380), y: inches(90), w: inches(380), h: inches(230) });
-    expect(named(out, 'member').options).not.toHaveProperty('rotate');
-    // a turn alone: its native box, turned
-    expect(named(out, 'turned')).toMatchObject({ kind: 'shape', shape: 'rect', options: { rotate: 30 } });
-  });
-
-  // the re-review: a native stand-in's box need not stay within the skewed paint (a skewY(30deg) box just past the right
-  // edge turns back onto the slide), so a skewed element is its picture or nothing
-  it('draws nothing for a skewed element the slide shows none of, or one whose picture is missing', () => {
-    const off: MeasuredElement = { ...body.elements[0]!, id: 'off', tag: 'div', box: { x: 1921, y: 200, w: 200, h: 100 }, rotate: 30, linear: [1, Math.tan(Math.PI / 6), 0, 1], drawn: { x: 1920, y: 142, w: 0, h: 216 }, paint: fill };
-    const measured = { slides: [{ ...body, elements: [off] }] };
-    expect(pictureJobs(measured, 'named')).toEqual([]);
-    expect(pptxSlides(deck(), measured, { variant: 'named', pictures: new Map(), asset })[0]!.objects).toEqual([]);
-    const shown = { slides: [{ ...body, elements: [{ ...off, id: 'shown', drawn: { x: 100, y: 142, w: 200, h: 216 } }] }] };
-    expect(pictureJobs(shown, 'named').map((j) => j.key)).toEqual(['body/shown']);
-    expect(pptxSlides(deck(), shown, { variant: 'named', pictures: new Map(), asset })[0]!.objects).toEqual([]);
-  });
 });

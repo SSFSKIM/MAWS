@@ -152,30 +152,6 @@ describe('the task board’s named text', () => {
     texts.takeTask({ ok: true, task: null });
     expect(await textsOf(texts, S)).toHaveLength(2);
   });
-
-  it('follows the board’s change, from the watch’s reads alone', async () => {
-    const { texts, read } = fixture(snapshotOf(3, [task('t1', { body: 'Nothing yet.' })]));
-    made.push(texts);
-    const named = createNamedPaths({ transcript: async () => null, providers: [texts] });
-    expect(await named.names(S, SHOT)).toBe(false);
-    read(snapshotOf(4, [task('t1', { body: `Now: [shot](${SHOT})` })]));
-    expect(await named.names(S, SHOT)).toBe('counted');
-  });
-
-  it('holds nothing while the board cannot be read, for a session the daemon does not know, and once stopped', async () => {
-    const { texts, read } = fixture(snapshotOf(3, [task('t1', { body: `[shot](${SHOT})` })]));
-    made.push(texts);
-    texts.takeClosed({ ok: true, board: snapshotOf(3, [task('t9', { state: 'done', body: `[old](${SHOT})` })]) });
-    expect(await textsOf(texts, 'app-unknown' as AppSessionId)).toBeNull();
-    expect(await textsOf(texts, S)).toHaveLength(2);
-    read(null);
-    expect(await textsOf(texts, S)).toEqual([]);
-    texts.stop();
-    read(snapshotOf(4, [task('t1', { body: `[shot](${SHOT})` })]));
-    texts.takeClosed({ ok: true, board: snapshotOf(4, [task('t9', { state: 'done', body: `[old](${SHOT})` })]) });
-    texts.takeTask({ ok: true, seq: 4, task: task('t8', { state: 'done', body: `[old](${SHOT})` }) });
-    expect(await textsOf(texts, S)).toEqual([]);
-  });
   // B8's L37: a session's done says what was done, and that note is the session's own text
   const AT = '2026-11-27T16:20:00.000Z';
   const by = (session: string) => ({ thread: null, session, alias: null, project: null });

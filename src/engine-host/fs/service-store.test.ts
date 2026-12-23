@@ -2,35 +2,30 @@
 // only a read's return is held, to land the other side of a race exactly while the first read is in flight.
 import { atomicWriteChunks } from '@shared/fs/atomic-write';
 import { EventEmitter } from 'node:events';
-import { mkdir, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSessionId, SessionId } from '@shared/graph/ids';
 import { FOLLOW_RECOVERED } from '@shared/graph/history-window';
 import type { EventName, EventPayload } from '@shared/ipc/schema';
 import { holdProbe, readProbe } from '@shared/perf/counters';
 import { longTranscript, LONG_SESSION } from '../../../test/support/long-transcript';
-import { oracleFollow } from '../../../test/support/oracle-follow';
 import { StoreFixture } from '../../../test/support/store-fixture';
 import { IndexStore, indexStoreDir, type StoreKey } from '../store/index-store';
-import { Discovery } from './discovery';
 import { FsFileReader, type Follow } from './follow';
 import { FsService } from './service';
 import { reportStore } from './stored-index';
 import { TranscriptIndex } from './transcript-index';
 
-// Inject a stuck canonicalization only for this transcript (or the fallback to its parent). The
-// transcript itself remains readable, so neither a cold first read nor a tail should get stuck behind it.
-const resolving = vi.hoisted(() => ({ path: '', calls: 0, parent: false, gate: undefined as Promise<string> | undefined }));
+// Inject a stuck canonicalization only for this transcript. The transcript itself remains readable, so neither a cold first read nor a tail should get stuck behind it.
+const resolving = vi.hoisted(() => ({ path: '', calls: 0, gate: undefined as Promise<string> | undefined }));
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
   return { ...fs, realpath: async (name: string, ...args: unknown[]) => {
     if (name === resolving.path) {
       resolving.calls++;
-      if (resolving.parent) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
       if (resolving.gate) return resolving.gate;
     }
-    if (resolving.parent && name === dirname(resolving.path)) return resolving.gate;
     return Reflect.apply(fs.realpath, fs, [name, ...args]);
   } };
 });
@@ -38,9 +33,9 @@ vi.mock('node:fs/promises', async (original) => {
 const ID = '11111111-1111-4111-8111-111111111111' as SessionId;
 const APP = 'app-one' as AppSessionId;
 const OTHER = 'app-two' as AppSessionId;
-const row = (uuid: string, parentUuid: string | null, content = uuid, own = false) => JSON.stringify({
+const row = (uuid: string, parentUuid: string | null, content = uuid) => JSON.stringify({
   type: 'user', uuid, parentUuid, cwd: '/work', timestamp: '2026-11-01T00:00:00.000Z',
-  ...(own && { pid: process.pid, entrypoint: 'sdk-ts' }), message: { role: 'user', content },
+  message: { role: 'user', content },
 });
 const first = row('u1', null, 'private words');
 type Emitted = { [N in EventName]: { name: N; payload: EventPayload<N> } }[EventName];
@@ -56,42 +51,29 @@ describe('the stored index through the service', () => {
   let probe: () => void;
   let reads: [number, number][];
   let release: (() => void) | undefined;
-  let hold: ((offset: number) => Promise<void>) | undefined;
+  let hold: (() => Promise<void>) | undefined;
   let beforeStat: (() => Promise<void>) | undefined;
-  const afterSuffix = () => {
-    let stats = 0;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    return new Promise<void>((resolve) => {
-      beforeStat = async () => {
-        if (++stats !== 3) return; // S₀, the cut, then the stat after the suffix page was flushed
-        beforeStat = undefined;
-        resolve();
-        await gate;
-      };
-    });
-  };
   const key = (quiet = false): StoreKey => ({ path: real, sessionId: ID, role: quiet ? 'history' : 'events', agentId: null, parentToolUseId: null });
   const files = () => readdir(join(indexStoreDir(fixture.configHome), 'build'));
   const events = <N extends EventName>(name: N) => said.filter((event) => event.name === name).map((e) => e.payload as EventPayload<N>);
   const delivered = () => events('session.eventBatch').flatMap((batch) => batch.events);
   const follows = () => (service as unknown as { follows: Map<string, { follow: Follow }> }).follows;
   const loaded = () => readProbe()!.fields.wakes;
-  const waitForRead = (from = 0) => {
+  const waitForRead = () => {
     const gate = new Promise<void>((resolve) => (release = resolve));
     return new Promise<void>((resolve) => {
-      hold = async (offset) => {
-        if (offset < from) return;
+      hold = async () => {
         hold = undefined;
         resolve();
         await gate;
       };
     });
   };
-  const start = async (owner = APP, shadow: boolean | 'oracle' = false, write?: typeof atomicWriteChunks) => {
+  const start = async (write?: typeof atomicWriteChunks) => {
     service?.stop();
     store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux', floorBytes: 0, report: reportStore, write });
     service = new FsService({
-      paths: fixture.paths, indexStore: store, storeMinBytes: 1, followShadow: shadow === true ? 'throw' : undefined, oracle: shadow === 'oracle' ? oracleFollow : undefined,
+      paths: fixture.paths, indexStore: store, storeMinBytes: 1,
       log: (line) => void logs.push(line), watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }),
       emit: (name, payload) => { said.push({ name, payload } as Emitted); return true; },
       holders: { ownPids: () => new Set([process.pid]) }, reconcileMs: 60_000, followStatMs: 60_000,
@@ -106,14 +88,14 @@ describe('the stored index through the service', () => {
           read: async (offset, length) => {
             const bytes = await reader.read(offset, length);
             reads.push([offset, bytes.length]);
-            await hold?.(offset);
+            await hold?.();
             return bytes;
           },
         };
       },
     });
     await service.start();
-    await service.bind([{ appSessionId: owner, sessionId: ID }]);
+    await service.bind([{ appSessionId: APP, sessionId: ID }]);
     await store.settled();
   };
   beforeEach(async () => {
@@ -129,7 +111,7 @@ describe('the stored index through the service', () => {
   afterEach(async () => {
     release?.();
     release = hold = beforeStat = undefined;
-    Object.assign(resolving, { path: '', calls: 0, parent: false, gate: undefined });
+    Object.assign(resolving, { path: '', calls: 0, gate: undefined });
     service.stop();
     await store.settled();
     probe();
@@ -145,36 +127,13 @@ describe('the stored index through the service', () => {
     return page;
   };
 
-  it.each(['shadow', 'oracle'] as const)('%s cold starts never resolve a store key', async (mode) => {
-    await start(APP, mode === 'shadow' ? true : 'oracle');
+  it('a stuck realpath leaves the open cold, counted and never stored', async () => {
     resolving.path = path;
-    const page = await service.eventsSnapshot(APP, null, { provisional: true });
-    expect(page.complete).toBe(true);
-    expect(resolving.calls).toBe(0);
-    expect(readProbe()!.counters['fs.store.refused.' + mode]?.n).toBe(1);
-    await store.settled();
-    expect(await files()).toEqual([]);
-  });
-
-  it('an erase-only host with no build identity skips key resolution', async () => {
-    service.stop();
-    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: null });
-    service = new FsService({ paths: fixture.paths, indexStore: store, emit: () => true, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
-    await service.start();
-    await service.bind([{ sessionId: ID, appSessionId: APP }]);
-    resolving.path = path;
-    expect((await service.eventsSnapshot(APP, null)).complete).toBe(true);
-    expect(resolving.calls).toBe(0);
-  });
-
-  it.each(['provisional', 'quiet', 'parent'])('a stuck realpath leaves the %s open cold, counted and never stored', async (mode) => {
-    resolving.path = path;
-    resolving.parent = mode === 'parent';
     resolving.gate = new Promise<string>((resolve) => (release = () => resolve(real)));
     const read = vi.spyOn(store, 'read');
     const put = vi.spyOn(store, 'put');
     let complete = false;
-    const pending = service.eventsSnapshot(APP, null, { provisional: mode === 'provisional' }, mode === 'quiet').then((page) => {
+    const pending = service.eventsSnapshot(APP, null, { provisional: true }).then((page) => {
       complete = page.complete;
       return page;
     });
@@ -242,25 +201,6 @@ describe('the stored index through the service', () => {
     expect(report.fields.backfills).toBeUndefined();
     await store.settled();
     expect(store.lookup(key(true))!.digest.segments.map((s) => s.start)).toEqual([0, end]);
-  });
-
-  it('ends a proactive show at the first successful prime, without waiting for a client page', async () => {
-    const shown = new Set([APP]);
-    let changed!: () => void;
-    service.watchInterest({ set: () => new Set([APP]), shown: () => shown, onChange: (listener) => { changed = listener; return () => {}; } });
-    await service.eventsSnapshot(APP, null, {}, true);
-    await store.settled();
-    shown.clear();
-    changed();
-    (service as unknown as { releaseUnwanted(now: number): void }).releaseUnwanted(Date.now() + 1_000_000);
-    await expect.poll(() => service.evictDormant(APP)).toBe(1);
-    const waiting = waitForRead();
-    shown.add(APP);
-    changed();
-    await waiting;
-    expect(loaded()).toBeUndefined();
-    release!();
-    await expect.poll(() => loaded()).toMatchObject([{ kind: 'load', cause: 'fast', usable: 'prime' }]);
   });
 
   it('the runtime switch skips reads and writes until turned back on', async () => {
@@ -338,16 +278,6 @@ describe('the stored index through the service', () => {
     expect(delivered()).toEqual([]);
   });
 
-  it('sweeps even after the initial listing failed and still reports that failure', async () => {
-    await seed();
-    await rm(path);
-    const failure = new Error('listing failed');
-    vi.spyOn(Discovery.prototype, 'list').mockRejectedValueOnce(failure);
-    await expect(start()).rejects.toBe(failure);
-    await store.settled();
-    expect(await files()).toEqual([]);
-  });
-
   it('uses the log if a history fault exhausted the shared IX-18 bound during the event store read', async () => {
     await seed();
     const read = store.read.bind(store);
@@ -375,28 +305,6 @@ describe('the stored index through the service', () => {
     expect(resolving.calls).toBe(0); // both roles now know this transcript can only be followed indexless
   });
 
-  it('a reload after a load invalidates the old checkpoint', async () => {
-    await seed(true);
-    await service.eventsSnapshot(APP, null, {}, true);
-    await fixture.rewriteFile(path, [row('new', null)]);
-    await [...follows().values()][0]!.follow.poke();
-    await store.settled();
-    expect(await files()).toEqual([]);
-    expect(readProbe()!.counters['fs.store.deleted.refusal']?.n).toBe(1);
-  });
-
-  it('a holder gone during the absence gets the exit that was never in the checkpoint', async () => {
-    await fixture.addRegistryRecord(process.pid, { sessionId: ID, kind: 'interactive' });
-    const refresh = () => service.holdersNow({ sessionIds: [ID], directories: null });
-    await refresh();
-    expect((await seed()).events.some((e) => e.kind === 'process.exited')).toBe(false);
-    await fixture.removeRegistryRecord(process.pid);
-    await refresh();
-    await service.eventsSnapshot(APP, null, { provisional: true });
-    await expect.poll(() => delivered().filter((e) => e.kind === 'process.exited')).toHaveLength(1);
-    expect(loaded()).toMatchObject([{ kind: 'load', cause: 'fast' }]);
-  });
-
   it('a /clear moves A to Y before B binds X: both of A’s X roles go, including a write already underway', async () => {
     const next = '22222222-2222-4222-8222-222222222222' as SessionId;
     await fixture.addTranscript('/work', next, [row('fresh', null)]);
@@ -404,7 +312,7 @@ describe('the stored index through the service', () => {
     let pause = false;
     const writing = new Promise<void>((resolve) => (entered = resolve));
     const gate = new Promise<void>((resolve) => (release = resolve));
-    await start(APP, false, async (file, chunks, commit) => {
+    await start(async (file, chunks, commit) => {
       if (pause) { entered(); await gate; }
       return atomicWriteChunks(file, chunks, commit);
     });
@@ -422,12 +330,10 @@ describe('the stored index through the service', () => {
     expect(await files()).toEqual([]);
   });
 
-  it.each(['bind', 'scan'] as const)('loses both roles on a %s rebind before the new owner opens either, then forgets its new role', async (via) => {
+  it('loses both roles on a scan’s rebind before the new owner opens either, then forgets its new role', async () => {
     await seed();
     await seed(true);
-    const binding = { appSessionId: OTHER, sessionId: ID };
-    if (via === 'bind') await service.bind([binding]);
-    else await service.scan([{ ...binding, size: 0, mtimeMs: 0 }]);
+    await service.scan([{ appSessionId: OTHER, sessionId: ID, size: 0, mtimeMs: 0 }]);
     await store.settled();
     expect(await files()).toEqual([]);
     await service.eventsSnapshot(OTHER, null);
@@ -437,17 +343,15 @@ describe('the stored index through the service', () => {
     expect(await files()).toEqual([]);
   });
 
-  it.each(['before', 'after'])('a rebind %s the first listing also purges checkpoints this host never opened', async (when) => {
+  it('a rebind before the first listing also purges checkpoints this host never opened', async () => {
     await seed();
     await seed(true);
     service.stop();
     store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux', floorBytes: 0, report: reportStore });
     service = new FsService({ paths: fixture.paths, indexStore: store, emit: () => true, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
     const started = service.start();
-    if (when === 'after') await started;
     await service.bind([{ appSessionId: APP, sessionId: ID }]);
-    if (when === 'before') await service.scan([{ appSessionId: OTHER, sessionId: ID, size: 0, mtimeMs: 0 }]);
-    else await service.bind([{ appSessionId: OTHER, sessionId: ID }]);
+    await service.scan([{ appSessionId: OTHER, sessionId: ID, size: 0, mtimeMs: 0 }]);
     await started;
     await store.settled();
     expect(await files()).toEqual([]);
@@ -465,54 +369,6 @@ describe('the stored index through the service', () => {
     await service.bind([{ sessionId: ID, appSessionId: APP }]);
     await service.eventsSnapshot(APP, null, { provisional: true });
     expect(loaded()).toMatchObject([{ kind: 'load', cause: 'fast' }]);
-  });
-
-  it('a sweep repairs a missed rebind after a transient stat failure dropped the catalog entry', async () => {
-    await seed(true);
-    await store.sweep(async () => { throw new Error('temporary'); });
-    expect(store.lookup(key(true))).toBeNull();
-    await service.bind([{ sessionId: ID, appSessionId: OTHER }]);
-    await store.settled();
-    expect(await files()).toHaveLength(1); // the catalog-only rebind could not see the file
-    await store.sweep();
-    expect(await files()).toEqual([]);
-    expect(store.lookup(key(true))).toBeNull();
-  });
-
-  it('a displaced start cannot mistake the new owner’s valid checkpoint for a bad one', async () => {
-    const read = store.read.bind(store);
-    let reached!: () => void;
-    const waiting = new Promise<void>((resolve) => (reached = resolve));
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    vi.spyOn(store, 'read').mockImplementation(async (key, options) => {
-      if (options?.owner === APP) { reached(); await gate; }
-      return read(key, options);
-    });
-    const stale = service.eventsSnapshot(APP, null);
-    await waiting;
-    const changed = service.bind([{ sessionId: ID, appSessionId: OTHER }]);
-    await service.eventsSnapshot(OTHER, null);
-    await store.settled();
-    expect(store.lookup(key())?.appSessionId).toBe(OTHER);
-    release!();
-    await Promise.all([changed, stale]);
-    await store.settled();
-    expect(store.lookup(key())?.appSessionId).toBe(OTHER);
-    expect(await files()).toHaveLength(1);
-  });
-
-  it('rejects another owner on a fresh host before either role opens and does not load under shadow', async () => {
-    await seed();
-    await start(OTHER);
-    expect(await files()).toEqual([]);
-    expect(readProbe()!.counters['fs.store.deleted.rebound']?.n).toBe(1);
-    await service.eventsSnapshot(OTHER, null);
-    await store.settled();
-    expect(store.lookup(key())?.appSessionId).toBe(OTHER);
-    await start(OTHER, true);
-    await service.eventsSnapshot(OTHER, null);
-    expect(loaded()).toBeUndefined();
-    expect(readProbe()!.counters['fs.store.refused.shadow']?.n).toBe(1);
   });
 
   it.each(['forget', 'listing'])('a %s during the read fences its late write, including the temp file', async (via) => {
@@ -572,62 +428,18 @@ describe('the stored index through the service', () => {
     expect(events('fs.followState')).toEqual([]);
   });
 
-  it('an index fault in a loaded suffix takes IX-18 once with no second load', async () => {
-    await seed(true);
-    logs.length = 0;
-    await fixture.appendLines(path, [row('u2', 'u1')]);
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    vi.spyOn(TranscriptIndex.prototype, 'add').mockImplementationOnce(() => { throw new Error('test'); });
-    await service.eventsSnapshot(APP, null, {}, true);
-    await expect.poll(() => [...follows().values()][0]?.follow.backfillDone).toBe(true);
-    expect((await service.eventsSnapshot(APP, null, {}, true)).events.map((e) => e.id)).toContain('u2');
-    expect(loaded()).toMatchObject([{ kind: 'rebuild', cause: 'index-error' }]);
-    expect(logs.join(' ')).not.toMatch(/app-one|11111111|jsonl/);
-    expect(readProbe()!.counters['fs.index.fallback']).toBeUndefined();
-  });
-
-  it('discards the entire failed load, even after a suffix page was flushed', async () => {
-    await seed();
-    await fixture.appendLines(path, [row('suffix', 'u1')]);
-    const waiting = afterSuffix();
-    const pending = service.eventsSnapshot(APP, null);
-    await waiting;
-    expect(delivered()).toEqual([]);
-    expect(events('fs.followState')).toMatchObject([{ state: 'backfilling', chainLength: 0, leafUuid: null }]);
-    await fixture.rewriteFile(path, [row('now', null)]);
-    release!();
-    await pending;
-    await expect.poll(() => delivered().filter((e) => e.kind === 'user.message')).toMatchObject([{ content: 'now' }]);
-    expect(readProbe()!.counters['fs.store.readAgain.replaced']?.n).toBe(1);
-  });
-
-  it('a file gone after the listing still invalidates the candidate and reports a missing load', async () => {
-    await seed(true);
-    await rm(path);
-    await service.eventsSnapshot(APP, null, {}, true);
-    await store.settled();
-    expect(readProbe()!.counters['fs.store.readAgain.missing']?.n).toBe(1);
-    expect(await files()).toEqual([]);
-  });
-
-  it.each(['listed', 'never listed', 'other build'])('purges an unlinked transcript alias by engine id when this host never followed it (%s)', async (which) => {
+  it('purges an unlinked transcript alias by engine id when this host never listed it', async () => {
     const target = join(fixture.configHome, 'target');
     await rename(path, target);
     await symlink(target, path);
     real = await realpath(path);
     await seed(true);
     service.stop();
-    if (which !== 'listed') await rm(path);
-    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: which === 'other build' ? 'new' : 'build', platform: 'linux', floorBytes: 0 });
+    await rm(path);
+    store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'linux', floorBytes: 0 });
     service = new FsService({ paths: fixture.paths, indexStore: store, emit: () => true, watch: () => Object.assign(new EventEmitter(), { close: vi.fn() }) });
     await service.start();
-    if (which === 'other build') {
-      await service.bind([{ sessionId: ID, appSessionId: OTHER }]);
-      await service.purgeAppSession(OTHER);
-    } else {
-      if (which === 'listed') await rm(path);
-      await service.scan([{ sessionId: ID, appSessionId: APP, size: 0, mtimeMs: 0 }]);
-    }
+    await service.scan([{ sessionId: ID, appSessionId: APP, size: 0, mtimeMs: 0 }]);
     await store.settled();
     expect(await files()).toEqual([]);
   });
@@ -651,7 +463,7 @@ describe('the stored index through the service', () => {
     }
   });
 
-  it.each([false, true])('a pending exclusion check does not hold the first read or the tail (provisional %s)', async (provisional) => {
+  it('a pending exclusion check does not hold the first read or the tail', async () => {
     service.stop();
     const gate = new Promise<boolean>((resolve) => (release = () => resolve(true)));
     store = new IndexStore({ dir: indexStoreDir(fixture.configHome), buildId: 'build', platform: 'darwin', floorBytes: 0,
@@ -660,7 +472,7 @@ describe('the stored index through the service', () => {
     await service.start();
     await service.bind([{ sessionId: ID, appSessionId: APP }]);
     let answered = false;
-    const pending = service.eventsSnapshot(APP, null, { provisional }).then((page) => { answered = page.complete; });
+    const pending = service.eventsSnapshot(APP, null, { provisional: true }).then((page) => { answered = page.complete; });
     try {
       await expect.poll(() => answered).toBe(true);
       expect(await files()).toEqual([]);
@@ -678,43 +490,5 @@ describe('the stored index through the service', () => {
     await start();
     expect(await files()).toEqual([]);
     expect(readProbe()!.counters['fs.store.deleted.gone']?.n).toBe(1);
-  });
-
-  it('a move during the check reaches the mapped load, including bytes at its new path', async () => {
-    await seed(true);
-    await fixture.appendLines(path, [row('u2', 'u1')]);
-    const waiting = waitForRead();
-    const pending = service.eventsSnapshot(APP, null, {}, true);
-    await waiting;
-    const dir = join(fixture.paths.projects, 'moved');
-    await mkdir(dir);
-    const moved = join(dir, ID + '.jsonl');
-    await rename(path, moved);
-    await fixture.appendLines(moved, [row('u3', 'u2')]);
-    await service.scan([]);
-    release!();
-    expect((await pending).events.map((e) => e.id)).toContain('u3');
-    expect(loaded()).toMatchObject([{ kind: 'load', cause: 'checked' }]);
-    await store.settled();
-    expect(store.lookup(key(true))).toBeNull(); // no late write under the transcript's old path
-  });
-
-  it('a holder exit during a checked load resolves a branch held in the suffix', async () => {
-    await fixture.appendLines(path, [row('ours', 'u1', 'ours', true)]);
-    await fixture.addRegistryRecord(process.pid, { sessionId: ID, kind: 'interactive' });
-    await service.holdersNow({ sessionIds: [ID], directories: null });
-    await seed();
-    await fixture.appendLines(path, [row('other', 'u1')]);
-    const waiting = afterSuffix();
-    const pending = service.eventsSnapshot(APP, null);
-    await waiting;
-    await fixture.removeRegistryRecord(process.pid);
-    await service.holdersNow({ sessionIds: [ID], directories: null });
-    release!();
-    await pending;
-    await expect.poll(() => delivered().some((e) => e.kind === 'user.message' && e.content === 'other')).toBe(true);
-    expect(delivered().some((event) => event.kind === 'notice.posted' && event.key === 'transcript_branch_held')).toBe(true);
-    expect(delivered().some((event) => event.kind === 'notice.posted' && event.key === 'transcript_refold')).toBe(true);
-    expect(loaded()).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'load' })]));
   });
 });

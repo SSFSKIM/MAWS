@@ -80,7 +80,7 @@ export const CUSTOM_ADD_WORDS = {
 // `:476792`): "MCP server "<name>" may not have been saved…: <file> could not be read to confirm the change (<reason>)…".
 // Its `<reason>` is free text from the failed read and can quote any fragment of the file, so a line holding the phrase
 // is withheld whole whatever else it holds.
-export const ENGINE_READBACK_PHRASE = 'could not be read to confirm the change';
+const ENGINE_READBACK_PHRASE = 'could not be read to confirm the change';
 
 /** Why a custom add's CLI line is withheld whole, or null when it may be forwarded: tested on the line as the CLI wrote
  * it, before any trimming (what is forwarded is the trimmed line). The read-back error first, since its sentence says

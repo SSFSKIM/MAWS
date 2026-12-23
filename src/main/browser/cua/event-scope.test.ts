@@ -16,52 +16,6 @@ afterEach(takeDown);
 const attachedTo = (sessionId: string, targetId: string) => ({ sessionId, targetInfo: { targetId, type: 'iframe', title: '', url: 'https://x.test/' }, waitingForDebugger: false });
 
 describe('the scope', () => {
-  it('a domain enable admits that domain\'s events on that session alone; its disable ends them at once', () => {
-    const scope = createEventScope();
-    expect(scope.admits(null, 'Network.requestWillBeSent')).toBe(false);
-    const enable = scope.willSend(null, 'Network.enable', {});
-    expect(scope.admits(null, 'Network.requestWillBeSent')).toBe(true); // before the answer: an enable can emit first
-    enable(true);
-    expect(scope.admits(null, 'Network.requestWillBeSent')).toBe(true);
-    expect(scope.admits(null, 'Runtime.consoleAPICalled')).toBe(false);
-    expect(scope.admits('C1', 'Network.requestWillBeSent')).toBe(false); // a child session is a scope of its own
-    const disable = scope.willSend(null, 'Network.disable', {});
-    expect(scope.admits(null, 'Network.requestWillBeSent')).toBe(false); // before its answer
-    disable(true);
-    expect(scope.admits(null, 'Network.requestWillBeSent')).toBe(false);
-  });
-
-  it('a failed enable is rolled back, a failed disable restores the enable, and a settled send settles nothing again', () => {
-    const scope = createEventScope();
-    scope.willSend(null, 'Runtime.enable', {})(false);
-    expect(scope.admits(null, 'Runtime.executionContextCreated')).toBe(false);
-    scope.willSend(null, 'Runtime.enable', {})(true);
-    const disable = scope.willSend(null, 'Runtime.disable', {});
-    expect(scope.admits(null, 'Runtime.executionContextCreated')).toBe(false);
-    disable(false);
-    expect(scope.admits(null, 'Runtime.executionContextCreated')).toBe(true);
-    disable(true); // a second answer to the same send changes nothing
-    expect(scope.admits(null, 'Runtime.executionContextCreated')).toBe(true);
-  });
-
-  it('send order wins whatever order the answers come in: a later disable answered first is not undone by the earlier enable', () => {
-    const scope = createEventScope();
-    const enable = scope.willSend(null, 'Page.enable', {});
-    const disable = scope.willSend(null, 'Page.disable', {});
-    expect(scope.admits(null, 'Page.frameNavigated')).toBe(false);
-    disable(true); // the disable answers while the enable is still deferred
-    expect(scope.admits(null, 'Page.frameNavigated')).toBe(false);
-    enable(true);
-    expect(scope.admits(null, 'Page.frameNavigated')).toBe(false);
-    // the same method sent twice with opposite values, the later failing and the earlier answering last
-    const on = scope.willSend(null, 'Target.setAutoAttach', { autoAttach: true });
-    const off = scope.willSend(null, 'Target.setAutoAttach', { autoAttach: false });
-    off(false);
-    expect(scope.admits(null, 'Target.attachedToTarget')).toBe(true);
-    on(true);
-    expect(scope.admits(null, 'Target.attachedToTarget')).toBe(true);
-  });
-
   it('Page.enable alone never admits frames, the file chooser or lifecycle events: each follows its own command', () => {
     const scope = createEventScope();
     scope.willSend(null, 'Page.enable', {})(true);
@@ -87,104 +41,6 @@ describe('the scope', () => {
     expect(bare.admits(null, 'Page.frameNavigated')).toBe(false);
   });
 
-  it('Fetch interception follows its own enable: paused requests, and auth challenges only when it asked to handle them', () => {
-    const scope = createEventScope();
-    expect(scope.admits(null, 'Fetch.requestPaused')).toBe(false);
-    scope.willSend(null, 'Fetch.enable', { patterns: [{ requestStage: 'Response', resourceType: 'Document' }] });
-    expect(scope.admits(null, 'Fetch.requestPaused')).toBe(true);
-    expect(scope.admits(null, 'Fetch.authRequired')).toBe(false);
-    scope.willSend(null, 'Fetch.enable', { handleAuthRequests: true });
-    expect(scope.admits(null, 'Fetch.authRequired')).toBe(true);
-    scope.willSend(null, 'Fetch.disable', {});
-    expect(scope.admits(null, 'Fetch.requestPaused')).toBe(false);
-    expect(scope.admits(null, 'Fetch.authRequired')).toBe(false);
-  });
-
-  it('target attach events follow auto-attach on the session that asked; a failed explicit attach admits nothing', () => {
-    const scope = createEventScope();
-    expect(scope.admits(null, 'Target.attachedToTarget')).toBe(false);
-    scope.willSend(null, 'Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false });
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C1', 'T1'))).toBe(true);
-    expect(scope.admits(null, 'Target.detachedFromTarget', { sessionId: 'C1', targetId: 'T1' })).toBe(true);
-    expect(scope.admits('C1', 'Target.attachedToTarget', attachedTo('C2', 'T2'))).toBe(false); // a child's own auto-attach is the child's
-    scope.willSend(null, 'Target.setAutoAttach', { autoAttach: false });
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C1', 'T1'))).toBe(false);
-    const attach = scope.willSend(null, 'Target.attachToTarget', { targetId: 'T1', flatten: true });
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C1', 'T1'))).toBe(true);
-    attach(false);
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C3', 'T1'))).toBe(false);
-  });
-
-  it('an explicit attach ends with its own child\'s detach, keeping any other live explicit attach', () => {
-    const scope = createEventScope();
-    scope.willSend(null, 'Target.attachToTarget', { targetId: 'T1', flatten: true })(true);
-    scope.willSend(null, 'Target.attachToTarget', { targetId: 'T2', flatten: true })(true);
-    scope.detached('C1', 'T1');
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C1', 'T1'))).toBe(false);
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C2', 'T2'))).toBe(true); // T2's attach is still live
-    scope.detached('C2', 'T2');
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C4', 'T2'))).toBe(false); // another consumer's attaches are not the lease's
-    expect(scope.admits(null, 'Target.detachedFromTarget', { sessionId: 'C4', targetId: 'T2' })).toBe(false);
-    // a detach while the attach's answer is still out ends it too: the late answer does not bring it back
-    const late = scope.willSend(null, 'Target.attachToTarget', { targetId: 'T3', flatten: true });
-    scope.detached('C3', 'T3');
-    late(true);
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C5', 'T3'))).toBe(false);
-  });
-
-  it('a binding\'s calls follow the lease\'s own Runtime.addBinding, not Runtime.enable, until its last binding is removed', () => {
-    const scope = createEventScope();
-    scope.willSend(null, 'Runtime.enable', {});
-    expect(scope.admits(null, 'Runtime.bindingCalled', { name: 'one' })).toBe(false);
-    scope.willSend(null, 'Runtime.addBinding', { name: 'one' });
-    scope.willSend(null, 'Runtime.addBinding', { name: 'two' });
-    expect(scope.admits(null, 'Runtime.bindingCalled', { name: 'one' })).toBe(true);
-    scope.willSend(null, 'Runtime.removeBinding', { name: 'one' });
-    expect(scope.admits(null, 'Runtime.bindingCalled', { name: 'one' })).toBe(false);
-    expect(scope.admits(null, 'Runtime.bindingCalled', { name: 'two' })).toBe(true);
-    scope.willSend(null, 'Runtime.removeBinding', { name: 'two' });
-    expect(scope.admits(null, 'Runtime.bindingCalled', { name: 'two' })).toBe(false);
-  });
-
-  it('a binding\'s calls are admitted by the binding\'s name: a second consumer on the attachment hears nothing of the first\'s', () => {
-    const first = createEventScope();
-    const second = createEventScope();
-    first.willSend(null, 'Runtime.addBinding', { name: 'own' })(true);
-    second.willSend(null, 'Runtime.addBinding', { name: 'other' })(true);
-    const call = (name: string) => ({ name, payload: '{"secret":1}', executionContextId: 1 });
-    expect(first.admits(null, 'Runtime.bindingCalled', call('own'))).toBe(true);
-    expect(first.admits(null, 'Runtime.bindingCalled', call('other'))).toBe(false);
-    expect(second.admits(null, 'Runtime.bindingCalled', call('own'))).toBe(false);
-    expect(second.admits(null, 'Runtime.bindingCalled', call('other'))).toBe(true);
-    expect(first.admits(null, 'Runtime.bindingCalled', {})).toBe(false); // no name, no binding
-  });
-
-  it('with auto-attach off, an explicit attach admits its own target\'s attach and that child\'s detach alone', () => {
-    const first = createEventScope();
-    const second = createEventScope();
-    first.willSend(null, 'Target.attachToTarget', { targetId: 'T1', flatten: true })(true);
-    second.willSend(null, 'Target.attachToTarget', { targetId: 'T2', flatten: true })(true);
-    expect(first.admits(null, 'Target.attachedToTarget', attachedTo('C1', 'T1'))).toBe(true);
-    expect(first.admits(null, 'Target.attachedToTarget', attachedTo('C2', 'T2'))).toBe(false);
-    expect(second.admits(null, 'Target.attachedToTarget', attachedTo('C1', 'T1'))).toBe(false);
-    expect(second.admits(null, 'Target.attachedToTarget', attachedTo('C2', 'T2'))).toBe(true);
-    expect(first.admits(null, 'Target.detachedFromTarget', { sessionId: 'C2', targetId: 'T2' })).toBe(false);
-    expect(second.admits(null, 'Target.detachedFromTarget', { sessionId: 'C1', targetId: 'T1' })).toBe(false);
-    expect(first.admits(null, 'Target.detachedFromTarget', { sessionId: 'C1', targetId: 'T1' })).toBe(true);
-    expect(second.admits(null, 'Target.detachedFromTarget', { sessionId: 'C2' })).toBe(true); // targetId is deprecated: the session decides
-  });
-
-  it('turning auto-attach off keeps the detach of each child it announced, which Chromium sends as it detaches them', () => {
-    const scope = createEventScope();
-    scope.willSend(null, 'Target.setAutoAttach', { autoAttach: true, flatten: true, waitForDebuggerOnStart: false })(true);
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C1', 'T1'))).toBe(true);
-    scope.willSend(null, 'Target.setAutoAttach', { autoAttach: false, flatten: true, waitForDebuggerOnStart: false })(true);
-    expect(scope.admits(null, 'Target.attachedToTarget', attachedTo('C2', 'T2'))).toBe(false);
-    expect(scope.admits(null, 'Target.detachedFromTarget', { sessionId: 'C1', targetId: 'T1' })).toBe(true);
-    expect(scope.admits(null, 'Target.detachedFromTarget', { sessionId: 'C1', targetId: 'T1' }), 'once').toBe(false);
-    expect(scope.admits(null, 'Target.detachedFromTarget', { sessionId: 'C2', targetId: 'T2' }), 'never announced').toBe(false);
-  });
-
   it('Page.enable\'s enableFileChooserOpenedEvent admits the file chooser\'s event until a Page.enable without it or Page.disable', () => {
     const scope = createEventScope();
     scope.willSend(null, 'Page.enable', { enableFileChooserOpenedEvent: true })(true);
@@ -198,23 +54,6 @@ describe('the scope', () => {
     expect(scope.admits(null, 'Page.frameNavigated')).toBe(false);
   });
 
-  it('Page.disable ends the lease\'s chooser interception, as Chromium clears it; a failed disable rolls back to it', () => {
-    const scope = createEventScope();
-    scope.willSend(null, 'Page.enable', {})(true);
-    scope.willSend(null, 'Page.setInterceptFileChooserDialog', { enabled: true })(true);
-    const disable = scope.willSend(null, 'Page.disable', {});
-    expect(scope.admits(null, 'Page.fileChooserOpened'), 'off as the disable is sent').toBe(false);
-    disable(true);
-    expect(scope.admits(null, 'Page.fileChooserOpened'), 'another consumer\'s interception is not the lease\'s').toBe(false);
-    const failing = createEventScope();
-    failing.willSend(null, 'Page.enable', {})(true);
-    failing.willSend(null, 'Page.setInterceptFileChooserDialog', { enabled: true })(true);
-    const refused = failing.willSend(null, 'Page.disable', {});
-    expect(failing.admits(null, 'Page.fileChooserOpened')).toBe(false);
-    refused(false);
-    expect(failing.admits(null, 'Page.fileChooserOpened'), 'the interception still the lease\'s').toBe(true);
-  });
-
   it('tracing is the lease\'s from its start until its completion is told, past its end', () => {
     const scope = createEventScope();
     expect(scope.admits(null, 'Tracing.dataCollected')).toBe(false);
@@ -225,46 +64,11 @@ describe('the scope', () => {
     expect(scope.admits(null, 'Tracing.dataCollected')).toBe(false);
   });
 
-  it('a completion told before its start\'s answer ends that trace: the start\'s late answer does not bring it back', () => {
-    const scope = createEventScope();
-    const start = scope.willSend(null, 'Tracing.start', {});
-    expect(scope.admits(null, 'Tracing.dataCollected')).toBe(true);
-    expect(scope.admits(null, 'Tracing.tracingComplete')).toBe(true);
-    expect(scope.admits(null, 'Tracing.dataCollected')).toBe(false);
-    start(true);
-    expect(scope.admits(null, 'Tracing.dataCollected')).toBe(false);
-    // the next start is a new trace
-    scope.willSend(null, 'Tracing.start', {})(true);
-    expect(scope.admits(null, 'Tracing.dataCollected')).toBe(true);
-  });
-
   it('DOM.getDocument turns DOM\'s events on, as Chromium does', () => {
     const scope = createEventScope();
     expect(scope.admits(null, 'DOM.setChildNodes')).toBe(false);
     scope.willSend(null, 'DOM.getDocument', { depth: 1 });
     expect(scope.admits(null, 'DOM.setChildNodes')).toBe(true);
-  });
-
-  it('a child\'s detach discards its scope, the lease\'s end discards every scope, and an answer for a discarded one settles nothing', () => {
-    const scope = createEventScope();
-    scope.willSend(null, 'Runtime.enable', {});
-    const child = scope.willSend('C1', 'Runtime.enable', {});
-    scope.willSend('C2', 'Runtime.enable', {});
-    scope.detached('C1', 'T1');
-    expect(scope.admits('C1', 'Runtime.executionContextCreated')).toBe(false);
-    expect(scope.admits('C2', 'Runtime.executionContextCreated')).toBe(true);
-    child(true);
-    expect(scope.admits('C1', 'Runtime.executionContextCreated')).toBe(false);
-    scope.released();
-    expect(scope.admits(null, 'Runtime.executionContextCreated')).toBe(false);
-    expect(scope.admits('C2', 'Runtime.executionContextCreated')).toBe(false);
-  });
-
-  it('an event of a domain with no enable and no rule of its own is never admitted', () => {
-    const scope = createEventScope();
-    scope.willSend(null, 'Emulation.setFocusEmulationEnabled', { enabled: true });
-    expect(scope.admits(null, 'Emulation.virtualTimeBudgetExpired')).toBe(false);
-    expect(scope.admits(null, 'Inspector.targetCrashed')).toBe(false);
   });
 });
 

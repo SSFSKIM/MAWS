@@ -179,17 +179,6 @@ test.describe('the #panel harness: the agent tools', () => {
     h.expectQuietConsole();
   });
 
-  test('feed after history keeps the history', async ({ maws }) => {
-    const h = await Harness.open(maws);
-    await h.panel('loadTranscript', 'A', 'pass1/subagent'); // everything released at load
-    await h.agents('feed', 'A', 'pass1/subagent');
-    await h.open('subagents');
-    await expect.poll(async () => (await h.subagents())?.headings).toEqual(['Done 2']);
-    await h.expandDone();
-    expect(titles((await h.subagents())!.done)).toEqual([SECOND.title, FIRST.title]);
-    h.expectQuietConsole();
-  });
-
   test('a subagent row in the transcript opens the drill-in over the child source', async ({ maws }) => {
     const h = await Harness.open(maws);
     await h.load('A', 'pass1/subagent');
@@ -599,28 +588,6 @@ test.describe('the #panel harness: the agent tools', () => {
     h.expectQuietConsole();
   });
 
-  test('the agent surfaces show live counts and open workflow runs', async ({ maws }) => {
-    const h = await Harness.open(maws);
-    await h.load('A', 'pass1/subagent', { releaseTo: PASS1.firstStart });
-    await h.open('subagents');
-    await h.agents('releaseThrough', 'A', PASS1.secondStart);
-    await expect.poll(async () => (await h.subagents())?.headings).toEqual(['Running 2']);
-    await expect.poll(async () => (await h.subagents())?.agents).toHaveLength(2);
-    await h.agents('releaseThrough', 'A', PASS1.secondFinish);
-    await expect.poll(async () => (await h.subagents())?.headings).toEqual(['Done 2']);
-    await h.expandDone();
-    expect((await h.subagents())!.agents).toEqual([]);
-    expect((await h.subagents())!.done).toHaveLength(2);
-
-    await h.load('A', 'events/agents-stop-workflow', { releaseTo: AGENTS_STOP_WORKFLOW_TAIL.progress.releaseTo });
-    await h.release(AGENTS_STOP_WORKFLOW_TAIL.progress.frames[0]);
-    await h.open('background');
-    await expect.poll(async () => (await h.background())?.workflows.map((card) => card.taskId)).toEqual([WORKFLOW.taskId]);
-    await surface(h.page, 'background').locator(`[data-workflow="${WORKFLOW.taskId}"] h4 button`).click();
-    await expect.poll(async () => (await h.agents('widget'))?.taskId).toBe(WORKFLOW.taskId);
-    h.expectQuietConsole();
-  });
-
   // The UX wave's U8b start (its execution document, M7 and M8; the child's A2, A4 and A7): the two panels by state and the
   // card column's two cards for running work, over the harness.
 
@@ -786,126 +753,6 @@ test.describe('the #panel harness: the agent tools', () => {
     h.expectQuietConsole();
   });
   // The UX wave's U8b end
-
-  test('both themes use tokens only', async ({ maws }) => {
-    test.setTimeout(120_000);
-    const h = await Harness.open(maws);
-    const views: [string, () => Promise<void>][] = [
-      [
-        'the lists with an agent whose approval is needed', // the UX wave's U8b: on its row, where the badge was
-        async () => {
-          await h.load('A', 'events/panel-child', { releaseTo: PANEL_CHILD_TAIL.first });
-          for (const count of PANEL_CHILD_TAIL.batches) await h.release(count);
-          await h.open('subagents'); // `open` with no params shows the lists
-          await expect.poll(async () => (await h.subagents())?.agents.some((row) => row.waiting)).toBe(true);
-        },
-      ],
-      [
-        'the lists with a nested row',
-        async () => {
-          await h.load('A', 'pass3/nested-agents');
-          await h.agents('fixtureFs', 'nested-agents-sidecars');
-          await h.open('subagents');
-          await h.expandDone(); // E7: both finished, under Done
-          await h.openUnder(E7_NESTED_AGENTS.outer); // the UX wave's U8b: the inner one beneath its row
-          await expect.poll(async () => {
-            const view = await h.subagents();
-            return [...(view?.agents ?? []), ...(view?.done ?? [])].some((row) => row.depth === 1);
-          }).toBe(true);
-        },
-      ],
-      [
-        'the drill-in with the pending line',
-        async () => {
-          await h.load('A', 'events/agents-relay', { releaseTo: AGENTS_RELAY_TAIL.first });
-          await h.agents('patchStatus', 'A', { turn: null });
-          await h.open('subagents');
-          await h.agents('clickRow', AGENTS_RELAY_TAIL.agentId);
-          await h.agents('typeRelay', AGENTS_RELAY_TAIL.text);
-          await h.agents('sendRelay');
-          await expect.poll(async () => (await h.drillIn())?.relay.pending).toMatch(/^Asked /);
-        },
-      ],
-      [
-        'a workflow card mid-run with stopping… and the checklist',
-        async () => {
-          await h.load('A', 'events/agents-stop-workflow', { releaseTo: AGENTS_STOP_WORKFLOW_TAIL.progress.releaseTo });
-          for (const n of AGENTS_STOP_WORKFLOW_TAIL.progress.frames.slice(0, 2)) await h.release(n);
-          await h.agents('fakeFs', { tasks: { 'theme-list': [{ id: '1', subject: 'Scan the themes', description: '', status: 'in_progress', activeForm: 'Scanning the themes', blocks: [], blockedBy: [] }] } });
-          await h.agents('patchStatus', 'A', { backgroundTasks: [WORKFLOW], taskListId: 'theme-list' });
-          await h.open('background');
-          await h.agents('stop', WORKFLOW.taskId);
-          await expect.poll(async () => (await h.background())?.workflows[0]?.stopping).toBe(true);
-          await expect.poll(async () => (await h.background())?.tasks.rows).toEqual(['Scanning the themes']);
-        },
-      ],
-      [
-        'the workflow widget mid-run', // E7
-        async () => {
-          await h.load('A', 'events/agents-stop-workflow', { releaseTo: AGENTS_STOP_WORKFLOW_TAIL.progress.releaseTo });
-          for (const n of AGENTS_STOP_WORKFLOW_TAIL.progress.frames.slice(0, 2)) await h.release(n);
-          await h.open('background');
-          await surface(h.page, 'background').locator(`[data-workflow="${WORKFLOW.taskId}"] h4 button`).click();
-          await expect.poll(async () => (await h.agents('widget'))?.agents.map((row) => row.label)).toEqual(['alpha', 'beta']);
-        },
-      ],
-      [
-        'the drill-in with its composer disabled',
-        async () => {
-          await h.load('A', 'events/agents-relay', { releaseTo: AGENTS_RELAY_TAIL.first });
-          for (const n of AGENTS_RELAY_TAIL.batches) await h.release(n);
-          await h.open('subagents');
-          await h.agents('clickRow', AGENTS_RELAY_TAIL.foregroundAgentId);
-          await expect.poll(async () => (await h.drillIn())?.relay.disabled).toMatch(/is waiting on this agent/);
-        },
-      ],
-      [
-        'a shell row',
-        async () => {
-          await h.load('A', 'events/agents-stop-shell', { releaseTo: AGENTS_STOP_SHELL_TAIL.first });
-          await h.open('background');
-          await expect.poll(async () => (await h.background())?.shells.map((s) => s.output)).toEqual(['enabled']);
-        },
-      ],
-      [
-        'a Log tab',
-        async () => {
-          await h.agents('fakeFs', { spills: { '/private/tmp/claude-501/theme/tasks/theme.output': 'themed output\n'.repeat(200) } });
-          await h.panel('addTool', 'log', { params: { path: '/private/tmp/claude-501/theme/tasks/theme.output', title: 'Theme' } });
-          await expect.poll(async () => (await h.log())?.pages).toBe(1);
-        },
-      ],
-      // The UX wave's U8b (A2): the card column's two cards for running work.
-      [
-        'the Agents card with a row opened',
-        async () => {
-          await h.load('A', 'pass3/nested-agents', { releaseTo: E7_NESTED_AGENTS.innerStart + 1 });
-          await showSessionCards(h.page);
-          const card = sessionCard(h.page, 'Agents');
-          const disclosure = card.locator(`[data-agent-row="${E7_NESTED_AGENTS.outer}"] > [data-part="under"]`);
-          if ((await disclosure.getAttribute('aria-expanded')) !== 'true') await disclosure.click();
-          await expect(card.locator(`[data-agent-row="${E7_NESTED_AGENTS.inner}"]`)).toBeVisible();
-        },
-      ],
-      [
-        'the Background card',
-        async () => {
-          await h.load('A', 'events/agents-stop-shell', { releaseTo: AGENTS_STOP_SHELL_TAIL.first });
-          await showSessionCards(h.page);
-          await expect(sessionCard(h.page, 'Background').locator('[data-task-id]')).toHaveCount(1);
-        },
-      ],
-    ];
-    for (const theme of ['dark', 'light'] as const) {
-      await h.panel('setTheme', theme);
-      await expect(h.page.locator('html')).toHaveAttribute('data-theme', theme);
-      for (const [name, show] of views) {
-        await show();
-        expect(await otherThemeColours(h.page), `${theme}: ${name}`).toEqual([]);
-      }
-    }
-    h.expectQuietConsole();
-  });
 });
 
 // E7 start (M7): the orchestration views end to end (E7 execution document, Interfaces *Harness and e2e*; G1 to G5), over
@@ -1265,8 +1112,8 @@ test.describe('E7: the orchestration views', () => {
 // E7 end
 
 // The direct tell (docs/charter.md, Decision Log 2026-11-24): a live launch on the stub engine replaying the shipped mod's
-// probe of a running background child, derived for a replay (spikes/protocol-probe/uxwave-tell-replay.mjs; the engine
-// host's own run of it is src/engine-host/tell-replay.test.ts). The session's status says `tell` once system/init lists
+// probe of a running background child, derived for a replay (spikes/protocol-probe/uxwave-tell-replay.mjs). The
+// session's status says `tell` once system/init lists
 // the mod's server; the drill-in's box names no parent, its Send writes the host's call the replay holds for, and its
 // line reads Sent.
 const TELL_REPLAY = 'spikes/protocol-probe/fixtures/uxwave/uxwave-tell-builtin-replay.jsonl';

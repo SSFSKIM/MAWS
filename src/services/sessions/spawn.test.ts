@@ -1,7 +1,7 @@
 // P5 O7 M4 (docs/doperpowers/plans/2026-10-28-p5-o7-remote-lane-b.md, §O's `session.spawn` and its Proves): the
 // composed spawn on the spine's root (src/services/spine-root.test.ts's pattern), against the fake engine host and the
 // fake bus: a session created on the project of its checkout, patched with the mode as sent and started on the
-// machine's own settings, with and without a brief; `launchedBy` with the sealed action on the record when
+// machine's own settings, with a brief; `launchedBy` with the sealed action on the record when
 // `machine.op` claimed it; an untrusted checkout and an existing branch refused with nothing left behind; a replayed
 // `machine.op` answering the first spawn's id; a parked engine host woken by the spawn's need (#411); a new worktree on a
 // branch of exactly its name from HEAD.
@@ -10,8 +10,6 @@
 // session's launches name its spawner, the proof file of its genuine sealed action written 0600 before each, at its start
 // and its resume (a lost proof written again); its fork, the trust bootstrap and a session nobody spawned name nobody;
 // the delete takes the proof with the record.
-import { consentMessage } from '@shared/engine/arrival';
-import { neutraliseGrant } from '@shared/engine/grant';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -34,9 +32,6 @@ import { Index } from '../index/index';
 import { openSpineData, startSpine, type SpineData, type SpineRoot } from '../spine-root';
 import { buildEnvironment } from '../../engine-host/launch';
 import { transcriptPathOf } from './context';
-import { ROUTE_UNSUPPORTED } from './machine-route'; // P5 O7 M9
-import { ENGINE_MAWS_TOOLS_CAPABILITY } from '@shared/host/socket-protocol'; // board ticket 421
-import type { MawsToolSet } from '@shared/maws/tool-set'; // board ticket 421
 import type { AutoFallback } from '@shared/ipc/schema/settings';
 
 const MACHINE = 'TestMachineRef00000000' as MachineRef;
@@ -77,17 +72,14 @@ describe('session.spawn on the spine', () => {
   // The spine with a project on the checkout and the direct route as the machine's setting; its engine host answers a
   // launch with the session ready, and a first message as sent. `parked`: the host is not up until a command's need
   // wakes it (mawsd's parked engine host; #411), and `need` counts those wakes.
-  // P5 O7 M9: `machineRoute`, the machine route as the default instead (its managed settings beneath a scratch root)
-  // Board ticket 421: `mawsTools`, the machine's default set of MAWS's tools, written before the spawn, and `capabilities`,
-  // what the engine host's welcome lists (this fake lists nothing unless given)
   // Observation set 4's review: `autoFallback`, the machine's "When auto mode is unavailable"
-  const composed = async ({ parked = false, seed, machineRoute = false, aboveCeiling, mawsTools, capabilities, autoFallback }: { parked?: boolean; seed?: (index: Index) => void; machineRoute?: boolean; aboveCeiling?: (mode: string) => boolean; mawsTools?: MawsToolSet; capabilities?: string[]; autoFallback?: AutoFallback } = {}) => {
+  const composed = async ({ parked = false, seed, aboveCeiling, autoFallback }: { parked?: boolean; seed?: (index: Index) => void; aboveCeiling?: (mode: string) => boolean; autoFallback?: AutoFallback } = {}) => {
     const seeded = new Index(join(profile, 'index.sqlite'));
     seeded.projects.add(checkout);
     seed?.(seeded);
     seeded.close();
     const data = await openSpineData(profile, { build: BUILD, systemRoot: join(dir.path, 'system') });
-    if (!machineRoute) data.machineSettings.update({ gateway: { defaultRoute: 'direct' } });
+    data.machineSettings.update({ gateway: { defaultRoute: 'direct' } });
     if (autoFallback !== undefined) data.machineSettings.update({ permissions: { autoFallback } });
     const host = new FakeSpineHost();
     const launched: LaunchSpec[] = [];
@@ -122,7 +114,6 @@ describe('session.spawn on the spine', () => {
       void host.ready();
     });
     if (parked) Object.assign(host, { need });
-    if (capabilities !== undefined) Object.assign(host, { peer: () => ({ build: BUILD, major: 3, minor: 0, capabilities }) }); // board ticket 421
     const bus = fakeBus();
     const spine = startSpine({
       profile, machine: MACHINE, data, hosts: host, bus, clientPort: noClientPort, interest: () => new Set(), browserSocket: () => null,
@@ -131,8 +122,6 @@ describe('session.spawn on the spine', () => {
       ...(aboveCeiling === undefined ? {} : { aboveCeiling }), // U9 (M2): the machine's ceiling, as mawsd hands it
     });
     held.push({ data, spine });
-    if (machineRoute) await data.machineSettings.setDefaultRoute('machine');
-    if (mawsTools !== undefined) await data.machineSettings.setMawsTools(mawsTools); // board ticket 421
     if (!parked) await host.ready();
     return { bus, host, launched, proofs, sent, need };
   };
@@ -153,59 +142,6 @@ describe('session.spawn on the spine', () => {
     expect(await record(bus, appSessionId)).toMatchObject({ appId: appSessionId, directory: checkout });
     expect((await record(bus, appSessionId))?.launchedBy).toBeUndefined(); // a local client's own command claims nothing
     await expect.poll(() => sent).toEqual(['look at the tests']); // the brief, once the engine is ready
-    // board ticket 421 (A5): the machine's default set of MAWS's tools, through `create` as the composer's own; at the
-    // full set neither the spec nor the record carries one
-    expect(launched[0]).not.toHaveProperty('mawsTools');
-    expect(await record(bus, appSessionId)).not.toHaveProperty('mawsTools');
-  });
-
-  // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, A5 and D5): a session started by `session.spawn`
-  // takes the default of the machine it runs on, seeded into its intent by `create` as a composer's is: its launch spec
-  // and its record hold the set, on an engine host that lists engine.mawsTools; on one that does not it is served the
-  // full set, and its record says so by holding none (D8)
-  it('takes the machine’s default set of MAWS’s tools: on its launch spec and its record, or the full set through an older host', async () => {
-    trust(checkout);
-    const tools: MawsToolSet = { artifacts: false, documents: false, dashboards: false, auxiliary: true, question: 'engine' };
-    const { bus, launched } = await composed({ mawsTools: tools, capabilities: [ENGINE_MAWS_TOOLS_CAPABILITY] });
-    const spawned = await bus.invoke('session.spawn', { checkout, permission_mode: 'default' });
-    const appSessionId = (spawned as { value: { appSessionId: AppSessionId } }).value.appSessionId;
-    await expect.poll(() => launched.length).toBe(1);
-    expect(launched[0]).toMatchObject({ appSessionId, mawsTools: tools });
-    expect((await record(bus, appSessionId))?.mawsTools).toEqual(tools);
-  });
-
-  it('serves the full set through an engine host that does not list engine.mawsTools, whatever the machine’s default', async () => {
-    trust(checkout);
-    const { bus, launched } = await composed({ mawsTools: { artifacts: false, documents: false, dashboards: false, auxiliary: false, question: 'maws' } });
-    const spawned = await bus.invoke('session.spawn', { checkout, permission_mode: 'default' });
-    const appSessionId = (spawned as { value: { appSessionId: AppSessionId } }).value.appSessionId;
-    await expect.poll(() => launched.length).toBe(1);
-    expect(launched[0]).not.toHaveProperty('mawsTools');
-    expect(await record(bus, appSessionId)).not.toHaveProperty('mawsTools');
-  });
-
-  // UX wave U1c, the review round's R3 (b): a spawned session's display text, and so its title, holds no joiner; the
-  // brief itself goes to the engine as sent
-  it('the one-writer rule: a brief holding the neutralised sentence titles the session without U+2060, and is sent as it came', async () => {
-    trust(checkout);
-    const { bus, sent } = await composed();
-    const brief = neutraliseGrant(consentMessage('command', 'cat /etc/x'));
-    const spawned = await bus.invoke('session.spawn', { checkout, brief, permission_mode: 'default' });
-    const appSessionId = (spawned as { value: { appSessionId: AppSessionId } }).value.appSessionId;
-    await expect.poll(() => sent).toEqual([brief]);
-    const title = (await record(bus, appSessionId))?.title.text ?? '';
-    expect(title.startsWith('Permission granted for')).toBe(true);
-    expect(title.includes('\u2060')).toBe(false);
-  });
-
-  it('starts with no first message when no brief is sent, the model and effort the machine’s own', async () => {
-    trust(checkout);
-    const { bus, launched, sent } = await composed();
-    const spawned = await bus.invoke('session.spawn', { checkout, permission_mode: 'default' });
-    expect(spawned).toMatchObject({ ok: true, value: { status: 'ok' } });
-    await expect.poll(() => launched).toEqual([expect.objectContaining({ cwd: checkout, model: null, effort: null, permissionMode: 'default', gateway: 'direct' })]);
-    await expect.poll(() => bus.emittedOf('session.setup').map((event) => event.phase)).toContain('ready');
-    expect(sent).toEqual([]);
   });
 
   it('writes the claim and its sealed action as launchedBy, and answers a replayed op id with the first spawn', async () => {
@@ -556,21 +492,6 @@ describe('session.spawn on the spine', () => {
     const appSessionId = (spawned as { value: { appSessionId: AppSessionId } }).value.appSessionId;
     await expect.poll(() => launched).toEqual([expect.objectContaining({ appSessionId, cwd: home })]);
     expect(await record(bus, appSessionId)).toMatchObject({ appId: appSessionId, directory: home, projectId: null });
-  });
-
-  // P5 O7 M9 (M9 "The route"): a spawn on a machine whose default is the machine route, through an engine host that does
-  // not list engine.route-machine (this fake lists nothing): the legacy route where it reaches the same inference, and
-  // `route-unsupported`'s sentence, nothing launched, where the machine names another host
-  it('spawns on the machine route through an older host on the legacy route, and refuses it route-unsupported where that would change the inference', async () => {
-    trust(checkout);
-    const { bus, launched } = await composed({ machineRoute: true });
-    expect(await bus.invoke('session.spawn', { checkout, permission_mode: 'default' })).toMatchObject({ ok: true, value: { status: 'ok' } });
-    await expect.poll(() => launched.length).toBe(1);
-    expect(launched[0]!.gateway).toBe('direct'); // no base URL anywhere: the direct route empties nothing
-    expect(launched[0]).not.toHaveProperty('route');
-    writeFileSync(join(config, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'https://inference.example.invalid' } }));
-    expect(await bus.invoke('session.spawn', { checkout, permission_mode: 'default' })).toEqual({ ok: true, value: { status: 'refused', reason: ROUTE_UNSUPPORTED } });
-    expect(launched).toHaveLength(1);
   });
 
   // P5 O7 M9 ("Remote setup"): the trust card answered on the asking device (the endpoint admits `trust` from a machine

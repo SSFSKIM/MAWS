@@ -227,7 +227,7 @@ function tokenize(css: string): Tok[] {
 // ---------------------------------------------------------------- serialization (CSSOM §2.1)
 
 /** An identifier as CSS reads it back (CSSOM's "serialize an identifier"). */
-export function cssIdent(name: string): string {
+function cssIdent(name: string): string {
   let out = '';
   const cps = [...name];
   cps.forEach((c, k) => {

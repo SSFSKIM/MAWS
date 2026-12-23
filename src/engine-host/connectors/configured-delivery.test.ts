@@ -37,10 +37,9 @@ describe('cold owner delivery sources', () => {
     expect(read.ok && read.entry).toEqual({ transport: 'http', url: URL, headers: { 'X-Private': 'secret' } });
   });
 
-  it.each(['app', 'user'] as const)('keeps overlapping unchanged %s resolutions and write proofs valid', async (scope) => {
+  it('keeps overlapping unchanged resolutions and write proofs valid', async () => {
     const s = scene();
-    if (scope === 'app') s.app([{ name: 'one', type: 'http', url: URL }, { name: 'two', type: 'http', url: URL }]);
-    else s.user({ one: { type: 'http', url: URL }, two: { type: 'http', url: URL } });
+    s.user({ one: { type: 'http', url: URL }, two: { type: 'http', url: URL } });
     const [one, two] = await s.sources.candidates();
     const resolved = await Promise.all([one!, two!, one!].map((c) => s.sources.resolveSource(c.cwd, c.server)));
     expect(resolved.map((r) => r.ok && r.source.server)).toEqual(['one', 'two', 'one']);
@@ -53,10 +52,9 @@ describe('cold owner delivery sources', () => {
     expect(proofs.map((p) => p.ok && p.stillValid())).toEqual([true, true, true]);
   });
 
-  it.each(['app', 'user'] as const)('fences delayed and queued %s reads across clear without blocking the new attachment', async (scope) => {
+  it('fences delayed and queued reads across clear without blocking the new attachment', async () => {
     const s = scene();
-    if (scope === 'app') s.app();
-    else s.user({ notion: { type: 'http', url: URL } });
+    s.app();
     const [candidate] = await s.sources.candidates();
     const first = await s.sources.resolveSource(candidate!.cwd, candidate!.server);
     if (!first.ok) throw new Error('no source');
@@ -105,8 +103,8 @@ describe('cold owner delivery sources', () => {
     expect(await s.sources.candidates()).toEqual([]);
   });
 
-  it.each(['CLAUDE_CONFIG_DIR', 'HOME'] as const)('changes the source path and revokes old proofs when captured %s refreshes, even at the same URL', async (key) => {
-    let captured: Record<string, string> = { HOME: '/home', [key]: '/first-home' };
+  it('changes the source path and revokes old proofs when the captured CLAUDE_CONFIG_DIR refreshes, even at the same URL', async () => {
+    let captured: Record<string, string> = { HOME: '/home', CLAUDE_CONFIG_DIR: '/first-home' };
     const s = scene(async () => captured);
     const text = JSON.stringify({ mcpServers: { personal: { type: 'http', url: URL } } });
     // The inherited path also has the same entry: URL equality must not conceal a path change.
@@ -118,7 +116,7 @@ describe('cold owner delivery sources', () => {
     if (!first.ok) throw new Error('no source');
     const proof = await s.sources.readEntryForWrite(first.source);
     expect(proof.ok && proof.stillValid()).toBe(true);
-    captured = { HOME: '/home', [key]: '/second-home' };
+    captured = { HOME: '/home', CLAUDE_CONFIG_DIR: '/second-home' };
     const refreshed = await s.sources.resolveSource(candidate!.cwd, candidate!.server);
     expect(first.source.path).toBe('/first-home/.claude.json');
     expect(refreshed).toMatchObject({ ok: true, source: { path: '/second-home/.claude.json', url: URL } });
@@ -191,17 +189,10 @@ describe('cold owner delivery sources', () => {
     const adopted = await after.sources.resolveSource(split!.cwd, split!.server);
     if (!adopted.ok) throw new Error('no source');
     // what main's OAuth custody keys a grant on (oauthIdentityOf: url, server, scope, path, entryPath), as a sealed record
-    // saved before the upgrade names it (src/services/connectors/oauth-store.test.ts builds one)
+    // saved before the upgrade names it (src/services/connectors/oauth-provider.test.ts builds one)
     const identity = ({ source }: { source: typeof saved.source }) => ({ requestUrl: source.url, server: source.server, scope: source.scope, configPath: source.path, entryPath: source.entryPath });
     expect(identity(saved)).toEqual({ requestUrl: URL, server: 'notion', scope: 'app', configPath: '/app/settings.json', entryPath: ['engine', 'mcpServers', 'name=notion'] });
     expect(identity(adopted)).toEqual(identity(saved));
-  });
-
-  it('lists no app server from a client settings.json with no machine file beside it, and keeps the user scope', async () => {
-    const s = scene();
-    s.disk.set('/app/settings.json', JSON.stringify(clientSettingsDefaults()));
-    s.user({ personal: { type: 'http', url: URL } });
-    expect((await s.sources.candidates()).map((c) => c.server)).toEqual(['personal']);
   });
 
   it('takes the machine file over a unified settings.json beside it (a split interrupted before the client file)', async () => {

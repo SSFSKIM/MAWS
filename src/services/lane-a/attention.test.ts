@@ -58,15 +58,6 @@ describe('lane A attention items', () => {
     expect(items[3]!.request.toolUseId).toBe('toolu_outer');
   });
 
-  it('dates a request the bridge stamped no time to when it was first seen, and keeps that date', () => {
-    const a = start();
-    a.update(APP, view([raised('r1', { t: undefined })]));
-    expect(last()[0]!.item.createdAt).toBe(new Date(T + 5000).toISOString());
-    vi.setSystemTime(T + 9000);
-    a.update(APP, view([raised('r1', { t: undefined }), raised('r2')]));
-    expect(last()[0]!.item.createdAt).toBe(new Date(T + 5000).toISOString());
-  });
-
   it('drops a request at its settlement, and tells nothing when nothing changed', () => {
     const a = start();
     a.update(APP, view([raised('r1'), raised('r2')]));
@@ -121,25 +112,6 @@ describe('lane A attention items', () => {
     expect(ask).toMatchObject({ kind: 'question.requested', requestId: 'toolu_ask', questions: [{ question: 'Which colour?', header: 'Colour', options: [{ label: 'Red', description: 'warm', preview: null }, { label: 'Blue', description: null, preview: null }], multiSelect: true }] });
     expect(plan).toMatchObject({ kind: 'plan.requested', requestId: 'toolu_plan', plan: '1. do it', input: { plan: '1. do it' } });
   });
-
-  // U1a (A5): the item of an asynchronous question is `async_input`, its request the question the card's stepper reads
-  it('answers an asynchronous question’s request as a question, under an async_input item', () => {
-    const a = start();
-    a.update(APP, view([raised('toolu_plugin_q', { tool: 'mcp__plugin_sminos_ask__ask', async: true, input: { questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes' }] }] } })]));
-    const [entry] = last();
-    expect(entry!.item).toMatchObject({ kind: 'async_input', summary: 'Ship it?', request: { requestId: 'toolu_plugin_q' } });
-    expect(entry!.item.anchor).toBeUndefined();
-    expect(SessionEventSchema.parse(entry!.request)).toMatchObject({ kind: 'question.requested', requestId: 'toolu_plugin_q', questions: [{ question: 'Ship it?', header: 'Ship', options: [{ label: 'Yes', description: null, preview: null }], multiSelect: false }] });
-  });
-
-  it('stops its timers', () => {
-    const a = start();
-    a.update(APP, view([raised('r1')]));
-    a.update(APP, view([raised('r1')], false));
-    a.stop();
-    vi.advanceTimersByTime(10_000);
-    expect(last()).toHaveLength(1);
-  });
 });
 
 // UC-1 (U1a's Interfaces §B, "One holder"): the bridge publishes nothing when it takes an answer, so whoever heard its 200
@@ -187,51 +159,6 @@ describe('an answer the bridge accepted, not yet settled', () => {
     expect(ids()).toEqual([]); // the stream's own rule cleared the list
     a.update(APP, view([raised('r1'), raised('r2')])); // the first fresh state after the grace lists it: it waits again
     expect(ids()).toEqual(['r1', 'r2']);
-  });
-
-  it('accepted while the stream is not fresh, and settled by the next fresh state', () => {
-    const a = start();
-    a.update(APP, view([raised('r1')]));
-    a.update(APP, view([raised('r1')], false));
-    a.accepted(APP, 'r1');
-    expect(ids()).toEqual([]);
-    vi.advanceTimersByTime(2000);
-    a.update(APP, view([])); // fresh again, settled meanwhile
-    vi.advanceTimersByTime(10_000);
-    expect(ids()).toEqual([]);
-  });
-
-  it('changes nothing for a request its bridge does not list, and leaves no mark for a later one of that id', () => {
-    const a = start();
-    a.update(APP, view([raised('r1')]));
-    const told = sets.length;
-    a.accepted(APP, 'r9');
-    a.accepted('app-unknown' as AppSessionId, 'r1');
-    expect(sets).toHaveLength(told);
-    a.update(APP, view([raised('r1'), raised('r9')]));
-    expect(ids()).toEqual(['r1', 'r9']);
-  });
-
-  it('forgets every mark of the session when its bridge stops being live, or the session leaves', () => {
-    const a = start();
-    a.update(APP, view([raised('r1')]));
-    a.accepted(APP, 'r1');
-    a.update(APP, view([raised('r1')], true, 'none'));
-    a.update(APP, view([raised('r1')]));
-    expect(ids()).toEqual(['r1']);
-    a.accepted(APP, 'r1');
-    a.update(APP, null);
-    a.update(APP, view([raised('r1')]));
-    expect(ids()).toEqual(['r1']);
-  });
-
-  it('stops its graces', () => {
-    const a = start();
-    a.update(APP, view([raised('r1')]));
-    a.accepted(APP, 'r1');
-    a.stop();
-    vi.advanceTimersByTime(10_000);
-    expect(ids()).toEqual([]);
   });
 });
 

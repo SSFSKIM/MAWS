@@ -38,7 +38,7 @@ function structs(doc: DeckProvisional['scratch']): number {
 
 for (const kind of ['presentation', 'design'] as const) {
   describe(`${kind} provisional ownership`, () => {
-    it.each(['committed', 'dropped'] as const)('releases payloads, scratch content and canvases after 100 %s calls', async (terminal) => {
+    it.each(['committed', 'dropped'] as const)('releases payloads, scratch content and canvases after every %s call', async (terminal) => {
       const w = deckWorld({ s1: '<section id="s1"><h1 id="title">Initial</h1></section>' });
       const provider = new PortProvider(w.doc);
       const port = new InputPort();
@@ -59,7 +59,8 @@ for (const kind of ['presentation', 'design'] as const) {
       const baselineNodes = root.querySelectorAll('*').length;
       const residuals: { calls: number; nodes: number; scratchStructs: number; scratchBytes: number; endedIds: number; heapMiB?: number }[] = [];
       try {
-        for (let i = 1; i <= 100; i++) {
+        // each call must end at exactly nothing, so ten show a leak as surely as a hundred
+        for (let i = 1; i <= 10; i++) {
           const call = `memory-${i}`;
           const file = `<section id="s1"><h1 id="title">Publish ${i}</h1></section>`;
           const path = kind === 'design' ? 'project/boards/s1.html' : slidePath('s1');
@@ -88,7 +89,7 @@ for (const kind of ['presentation', 'design'] as const) {
           expect(replayed, 'late subscribers receive no ended call').toBe(0);
           expect(root.querySelectorAll('*')).toHaveLength(baselineNodes);
           expect(root.querySelectorAll('[data-provisional-writing], [data-provisional-veiled], [data-provisional-ghost]')).toHaveLength(0);
-          if ([1, 10, 100].includes(i)) {
+          if (i === 1 || i === 10) {
             // A diagnostic run may expose GC; not a heap bound (happy-dom has no Chromium compositor).
             await new Promise((resolve) => setTimeout(resolve, 0));
             const heapMiB = collectedHeapMiB?.();

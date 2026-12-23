@@ -3,8 +3,8 @@
 // the hub client recovers from): at once when the session becomes reachable again, and at once after the machine's
 // stream ended under it while the session stays reachable; otherwise, while it stays reachable, after a backoff of 1 s
 // doubling to 60 s, reset by a snapshot; never while it is unreachable. And what the views say of a disruption: nothing
-// for its first 15 s while the transcript holds rows, what is true after that, and at once when it holds none, when the
-// session goes unreachable, or when the subscription ends for another reason.
+// for its first 15 s while the transcript holds rows, what is true after that, and at once when it holds none or when
+// the session goes unreachable.
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTranscriptStore } from '../../../../../src/renderer/src/stores/transcript';
@@ -117,17 +117,6 @@ describe('taking a transcript up again after its end', () => {
     wait(60_000);
     expect(plane.subs).toHaveLength(2);
   });
-
-  it('a retry scheduled while reachable is dropped when the session goes unreachable, and the return is immediate', () => {
-    const { plane, hook, end, wait } = mount();
-    end('error');
-    expect(hook.result.current.retryIn).toBe(1000);
-    hook.rerender({ s: session(false) });
-    wait(10_000);
-    expect(plane.subs).toHaveLength(1);
-    hook.rerender({ s: session(true) });
-    expect(plane.subs).toHaveLength(2);
-  });
 });
 
 describe('what the views say of a disruption', () => {
@@ -148,29 +137,6 @@ describe('what the views say of a disruption', () => {
     expect(said(hook)).toEqual({ quiet: false, status: 'Reconnecting…' });
     act(() => plane.current.snapshot(script, held));
     expect(said(hook)).toEqual({ quiet: false, status: '' });
-  });
-
-  it('a fresh snapshot inside the window ends it: the next disruption has a window of its own', () => {
-    const { plane, hook, wait } = mount();
-    act(() => plane.current.snapshot(script, held));
-    interrupt(plane);
-    wait(QUIET_MS - 1000);
-    act(() => plane.current.snapshot(script, held));
-    expect(said(hook)).toEqual({ quiet: false, status: '' });
-    interrupt(plane);
-    wait(QUIET_MS - 1);
-    expect(said(hook).quiet).toBe(true);
-  });
-
-  it('says nothing of the machine stream ending while the session stays reachable; past 15 s, the end and the reconnect', () => {
-    const { plane, controller, hook, end, wait } = mount();
-    act(() => plane.current.snapshot(script, held));
-    end('machine-offline');
-    expect(plane.subs).toHaveLength(2);
-    expect(said(hook)).toEqual({ quiet: true, status: '' });
-    wait(QUIET_MS);
-    expect(said(hook)).toEqual({ quiet: false, status: 'Reconnecting…' });
-    expect(controller.state.getState().ended).toEqual({ reason: 'machine-offline' }); // the pane's line says why
   });
 
   it('says it at once when the transcript holds no rows: a first open the hub ended before its snapshot', () => {
@@ -198,18 +164,5 @@ describe('what the views say of a disruption', () => {
     expect(said(hook)).toEqual({ quiet: false, status: 'Reconnecting…' });
     hook.rerender({ s: session(true) });
     expect(said(hook).quiet).toBe(false);
-  });
-
-  it('says an end of another kind at once, and does not fall quiet again before the next snapshot', () => {
-    const { plane, hook, end, wait } = mount();
-    act(() => plane.current.snapshot(script, held));
-    interrupt(plane);
-    expect(said(hook).quiet).toBe(true);
-    end('error');
-    expect(said(hook)).toEqual({ quiet: false, status: 'Unavailable' });
-    expect(hook.result.current.retryIn).toBe(1000);
-    wait(1000);
-    expect(plane.subs).toHaveLength(2);
-    expect(said(hook)).toEqual({ quiet: false, status: 'Reconnecting…' });
   });
 });

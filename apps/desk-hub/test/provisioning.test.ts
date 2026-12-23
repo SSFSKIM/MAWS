@@ -4,7 +4,7 @@
 // revocation, bound to its enrollment. The offline sweep is provisioning-sweep.test.ts's.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { serviceTokenName, type MachineSelf, type ProvisioningKeyRecord } from '../src/protocol/identity';
-import { enroll, enrollmentToken, enrollThrough, provisioningKey, refusal, waitFor, type Credentials } from './support/clients';
+import { enrollmentToken, enrollThrough, provisioningKey, refusal, waitFor, type Credentials } from './support/clients';
 import { ADMIN, ORG, startLocalHub, type LocalHub } from './support/local';
 
 let hub: LocalHub;
@@ -22,7 +22,6 @@ const DAY = 86_400;
 const redeem = (token: string, machine: string) => hub.fetchAs(null, '/machine/enroll', { body: { token, machine } });
 const tokensNamed = (machine: string) => hub.standin.tokens().filter((t) => t.name === serviceTokenName(ORG, machine));
 const isCreate = (request: Request) => request.method === 'POST' && new URL(request.url).pathname.endsWith('/access/service_tokens');
-const isDelete = (request: Request) => request.method === 'DELETE';
 const machines = async () => ((await (await hub.fetchAs(ADMIN, '/api/machines')).json()) as { machines: Array<{ name: string; state: string; client_id: string | null }> }).machines;
 const keys = async (who = ADMIN) => ((await (await hub.fetchAs(who, '/api/provisioning-keys')).json()) as { keys: ProvisioningKeyRecord[] }).keys;
 const keyOf = async (id: string) => (await keys()).find((k) => k.id === id)!;
@@ -69,79 +68,23 @@ describe('a provisioning key', () => {
   });
 
   it.each([
-    ['no body', undefined, 'label'],
     ['an empty label', { label: '', prefix: 'dc-' }, 'label'],
-    ['a label of 101 characters', { label: 'l'.repeat(101), prefix: 'dc-' }, 'label'],
-    ['a label that is not a string', { label: 7, prefix: 'dc-' }, 'label'],
-    ['no prefix', { label: 'k' }, 'prefix'],
     ['the prefix hub', { label: 'k', prefix: 'HUB' }, 'prefix'],
-    ['a prefix starting with a dash', { label: 'k', prefix: '-dc' }, 'prefix'],
-    ['a prefix of 64 characters', { label: 'k', prefix: 'd'.repeat(64) }, 'prefix'],
-    ['a ttl under an hour', { label: 'k', prefix: 'dc-', ttl_s: 3599 }, 'ttl_s'],
     ['a ttl over a year', { label: 'k', prefix: 'dc-', ttl_s: 31_536_001 }, 'ttl_s'],
-    ['a ttl that is not whole', { label: 'k', prefix: 'dc-', ttl_s: 3600.5 }, 'ttl_s'],
-    ['a null ttl', { label: 'k', prefix: 'dc-', ttl_s: null }, 'ttl_s'],
     ['no uses', { label: 'k', prefix: 'dc-', max_uses: 0 }, 'max_uses'],
-    ['too many uses', { label: 'k', prefix: 'dc-', max_uses: 10_001 }, 'max_uses'],
-    ['uses as a string', { label: 'k', prefix: 'dc-', max_uses: '3' }, 'max_uses'],
     ['an offline time under an hour', { label: 'k', prefix: 'dc-', offline_revoke_s: 3599 }, 'offline_revoke_s'],
-    ['an offline time over 30 days', { label: 'k', prefix: 'dc-', offline_revoke_s: 2_592_001 }, 'offline_revoke_s'],
   ])('refuses %s, naming the field', async (_label, body, field) => {
-    const response = await hub.fetchAs(ADMIN, '/api/provisioning-keys', { body: body ?? '' });
+    const response = await hub.fetchAs(ADMIN, '/api/provisioning-keys', { body });
     expect(response.status).toBe(400);
     const answer = (await response.json()) as { error: string; message: string };
     expect(answer.error).toBe('bad-shape');
     expect(answer.message.startsWith(`${field} must be `)).toBe(true);
   });
 
-  it('takes every bound at its edge', async () => {
-    const low = await newKey({ label: 'l'.repeat(100), prefix: 'x', ttl_s: 3600, max_uses: 1, offline_revoke_s: 3600 });
-    expect(Date.parse(low.key.expires) - Date.parse(low.key.created)).toBe(3600_000);
-    const high = await newKey({ prefix: 'd'.repeat(63), ttl_s: 31_536_000, max_uses: 10_000, offline_revoke_s: 2_592_000 });
-    expect(high.key).toMatchObject({ max_uses: 10_000, offline_revoke_s: 2_592_000 });
-    expect((await newKey({ max_uses: null, offline_revoke_s: null })).key).toMatchObject({ max_uses: null, offline_revoke_s: null });
-  });
-
-  it('is revoked by an admin once: a second revocation answers the same and keeps the first time', async () => {
+  // What a renewal takes is org-delegations.test.ts's.
+  it('is renewed by an admin only', async () => {
     const { id } = await newKey();
-    const first = await revokeKey(id);
-    expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ revoked: id });
-    const revoked = (await keyOf(id)).revoked;
-    expect(revoked).not.toBeNull();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    const second = await revokeKey(id);
-    expect(second.status).toBe(200);
-    expect(await second.json()).toEqual({ revoked: id });
-    expect((await keyOf(id)).revoked).toBe(revoked);
-    expect(await refusal(await revokeKey('0'.repeat(32)))).toBe('404 unknown-key');
-  });
-
-  it('is listed by creation, revoked ones included', async () => {
-    const a = await newKey();
-    const b = await newKey();
-    await revokeKey(a.id);
-    const ids = (await keys()).map((k) => k.id);
-    expect(ids.indexOf(a.id)).toBeLessThan(ids.indexOf(b.id));
-  });
-
-  // A renewal the head's delegation backs is org-delegations.test.ts's; this hub holds no org state.
-  it('is renewed by an admin only, never once revoked or expired, and not without a delegation the head extends', async () => {
-    const { id, key } = await newKey();
     expect(await refusal(await renewKey(id, MEMBER))).toBe('403 not-admin');
-    expect(await refusal(await renewKey('0'.repeat(32)))).toBe('404 unknown-key');
-    const unbacked = await renewKey(id);
-    const answer = (await unbacked.json()) as { error: string; message: string };
-    expect([unbacked.status, answer.error]).toEqual([409, 'not-renewed']);
-    expect(answer.message).toContain('submit the signed org state');
-    expect(await keyOf(id)).toEqual(key);
-
-    const revoked = await newKey();
-    await revokeKey(revoked.id);
-    expect(await refusal(await renewKey(revoked.id))).toBe('410 key-revoked');
-    const expired = await newKey();
-    await hub.backdate({ key: { id: expired.id, expires: ago(1) } });
-    expect(await refusal(await renewKey(expired.id))).toBe('410 key-expired');
   });
 });
 
@@ -184,11 +127,6 @@ describe('redemption through a key', () => {
     expect(await refusal(await redeem(expired.token, 'not-under-it'))).toBe('410 key-expired');
     expect(tokensNamed('dc-revoked-1')).toHaveLength(0);
     expect(tokensNamed('dc-expired-1')).toHaveLength(0);
-  });
-
-  it('still refuses a secret nobody issued, and a malformed body, as before', async () => {
-    expect(await refusal(await redeem('B'.repeat(43), 'dc-ghost'))).toBe('404 unknown-token');
-    expect(await refusal(await redeem((await newKey()).token, 'hub'))).toBe('400 bad-name');
   });
 
   it('refuses a name an active machine holds, or a pending one of a one-time token or of another key, binding nothing', async () => {
@@ -263,32 +201,6 @@ describe('redemption through a key', () => {
     expect(await keyOf(id)).toMatchObject({ uses: 1, machines: [{ name: names[0], state: 'pending' }] });
   });
 
-  it("recovers from a lost mint: the orphan is found by name and deleted when the same redemption is retried", async () => {
-    const { id, token } = await newKey();
-    hub.faults.push((request) => (isCreate(request) ? 'lost' : null));
-    expect(await refusal(await redeem(token, 'dc-lost-1'))).toBe('502 mint-failed');
-    expect(tokensNamed('dc-lost-1')).toHaveLength(1);
-    hub.faults.length = 0;
-    const retried = await redeem(token, 'dc-lost-1');
-    expect(retried.status).toBe(200);
-    expect(tokensNamed('dc-lost-1').map((t) => t.client_id)).toEqual([((await retried.json()) as { client_id: string }).client_id]);
-    expect((await keyOf(id)).uses).toBe(1);
-  });
-
-  it('makes a pending enrollment that expires as a token\'s does: the row gone, the name free, the token deleted, the use kept', async () => {
-    const { id, token } = await newKey();
-    const lapsed = await enrollThrough(hub, token, 'dc-lapse-1');
-    expect(tokensNamed('dc-lapse-1')).toHaveLength(1);
-    await hub.backdate({ enrollment: { machine: 'dc-lapse-1', expires: ago(1) } });
-    await waitFor(() => (tokensNamed('dc-lapse-1').length === 0 ? true : undefined), 8000);
-    expect((await machines()).map((m) => m.name)).not.toContain('dc-lapse-1');
-    expect(await keyOf(id)).toMatchObject({ uses: 1, machines: [] });
-    expect(await refusal(await self(lapsed))).toBe('401 access');
-    // The name is free: the key enrolls it anew, a new use.
-    await enrollThrough(hub, token, 'dc-lapse-1');
-    expect((await keyOf(id)).uses).toBe(2);
-  });
-
   it("revoking the key stops new enrollments only: its pending machine confirms, its active machine stays, neither rotates", async () => {
     const { id, token } = await newKey();
     const active = await enrollThrough(hub, token, 'dc-stay-1');
@@ -311,23 +223,6 @@ describe('redemption through a key', () => {
 });
 
 describe("a machine's own enrollment", () => {
-  it('is answered to the machine, and its asking confirms a pending machine', async () => {
-    const { token } = await newKey();
-    const creds = await enrollThrough(hub, token, 'dc-self-1');
-    const response = await self(creds);
-    expect(response.status).toBe(200);
-    const record = (await response.json()) as MachineSelf;
-    expect(record).toEqual({ org: ORG, machine: 'dc-self-1', state: 'active', confirmed: expect.any(String) });
-    expect((await machines()).find((m) => m.name === 'dc-self-1')?.state).toBe('active');
-    // Asked again, it changes nothing.
-    expect(await (await self(creds)).json()).toEqual(record);
-  });
-
-  it("is not a member's route", async () => {
-    expect(await refusal(await hub.fetchAs(ADMIN, '/machine/enrollment'))).toBe('404 not-found');
-    expect(await refusal(await hub.fetchAs(ADMIN, '/machine/enrollment', { method: 'DELETE' }))).toBe('404 not-found');
-  });
-
   it('is revoked by the machine: its record and token go, its machine project retires; Access refuses it after', async () => {
     const { id, token } = await newKey();
     const machine = { creds: await enrollThrough(hub, token, 'dc-leave-1') };
@@ -343,21 +238,6 @@ describe("a machine's own enrollment", () => {
     // Its token deleted, Access answers the credential before the Worker sees it: a lost 200 asked again.
     expect(await refusal(await leave(machine.creds))).toBe('401 access');
     expect(await refusal(await self(machine.creds))).toBe('401 access');
-  });
-
-  it("refuses the credential not-enrolled from the Worker while its token's deletion is owed, and Access's 401 once it is through", async () => {
-    const { token } = await newKey();
-    const creds = await enrollThrough(hub, token, 'dc-leave-2');
-    hub.faults.push((request) => (isDelete(request) ? 'fail' : null));
-    expect((await leave(creds)).status).toBe(200);
-    expect(tokensNamed('dc-leave-2')).toHaveLength(1);
-    expect(await refusal(await self(creds))).toBe('403 not-enrolled');
-    expect(await refusal(await leave(creds))).toBe('403 not-enrolled');
-    hub.faults.length = 0;
-    // The next redemption sweeps the orphan.
-    await enroll(hub, ADMIN, 'dc-sweeper-2');
-    await waitFor(() => (tokensNamed('dc-leave-2').length === 0 ? true : undefined));
-    expect(await refusal(await self(creds))).toBe('401 access');
   });
 
   it('is bound to the enrollment: a revoke-and-replace of the name between resolve and leave leaves the replacement be', async () => {

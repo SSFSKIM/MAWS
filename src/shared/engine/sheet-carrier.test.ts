@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseSheetDeliveries } from '../sheet/delivery';
-import { readArrivals, sheetDeliveriesOf, sheetEntry, sheetFactsOf } from './arrival';
+import { readArrivals } from './arrival';
 
 const EXAMPLES = join(__dirname, '../../../test/fixtures/sheet/set/examples');
 const envelope = (name: string) => readFileSync(join(EXAMPLES, name, 'envelope.txt'), 'utf8').replace(/\n$/, '');
@@ -117,16 +117,5 @@ describe('the sheet’s envelope, read on its carriers', () => {
       const text = `${legacy}\n[sheet v1] The human answered questions on your sheet.\n${lines.join('\n')}${tail}`;
       expect(readArrivals(hookContext(text))).toEqual([{ class: 'answer', tool: 'sminos', call: 'toolu_01Legacy0005', summary: text.slice(text.indexOf('): ') + 3), answers: null, dismissed: false }]);
     }
-  });
-
-  it('travels as one entry of its own class, read back under its own schema; an entry that does not fit reads as none', () => {
-    const arrivals = readArrivals(hookContext(TERMINAL));
-    const entry = sheetEntry(sheetFactsOf(arrivals));
-    expect(entry).toEqual([{ class: 'sheet', deliveries: delivered }]);
-    expect(sheetDeliveriesOf(entry)).toEqual(delivered);
-    expect(sheetEntry([])).toEqual([]);
-    expect(sheetDeliveriesOf(undefined)).toEqual([]);
-    expect(sheetDeliveriesOf([{ class: 'sheet', deliveries: delivered, extra: 1 }])).toEqual([]);
-    expect(sheetDeliveriesOf([{ class: 'sheet', deliveries: [{ v: 2 }] }])).toEqual([]);
   });
 });

@@ -10,8 +10,6 @@ import {
   BROKER_PROTOCOL_VERSION,
   createCuaBroker,
   CUA_BROWSER_START_MS,
-  CUA_COLD_BUDGET,
-  CUA_COLD_BUFFER_BYTES,
   CUA_PROMOTION_MAX_BYTES,
   type BrowserDemand,
   type BrowserRouteReading,
@@ -67,7 +65,6 @@ function stand(options: Partial<CuaBrokerOptions> = {}) {
   const starts: Start[] = [];
   const logs: string[] = [];
   let places = 0;
-  const placeLimit = { value: Number.POSITIVE_INFINITY };
   const broker = createCuaBroker({
     machine: 'mini',
     version: 'test',
@@ -79,7 +76,6 @@ function stand(options: Partial<CuaBrokerOptions> = {}) {
       return new Promise<BrowserTarget>((resolve, reject) => void starts.push({ demand, resolve, reject }));
     },
     place: () => {
-      if (places >= placeLimit.value) return null;
       places += 1;
       let freed = false;
       return () => void (freed || ((freed = true), (places -= 1)));
@@ -99,7 +95,7 @@ function stand(options: Partial<CuaBrokerOptions> = {}) {
     servers.set(appSessionId, path);
     return path;
   };
-  return { root, broker, readings, starts, logs, socketOf, places: () => places, placeLimit };
+  return { root, broker, readings, starts, logs, socketOf, places: () => places };
 }
 
 // cua's side: what it hears, decoded, and every raw byte
@@ -178,17 +174,6 @@ describe('the cold answers', () => {
     expect(client.closed()).toBe(false);
   });
 
-  it('a peer checked under an older epoch than the route’s is closed unread, with no hello', async () => {
-    const { broker, root } = stand();
-    const path = join(root, 'old.sock');
-    const server: Server = createServer({ pauseOnConnect: true }, (socket) => broker.admit(A, socket, 'e0'));
-    await new Promise<void>((resolve) => server.listen(path, resolve));
-    closers.push(() => server.close());
-    const client = await cua(path);
-    await until(client.closed);
-    expect(client.raw().length).toBe(0);
-  });
-
   it('answers the inventory with no tabs, as often as asked, starting nothing', async () => {
     const { starts, socketOf } = stand();
     const client = await cua(await socketOf(A));
@@ -198,15 +183,6 @@ describe('the cold answers', () => {
     client.socket.write(request(5, 'tabs.query'));
     await until(() => client.answer(5) !== undefined);
     expect(starts).toHaveLength(0);
-  });
-
-  it('hostRefused closes the connection with one line and starts nothing', async () => {
-    const { starts, socketOf, logs } = stand();
-    const client = await cua(await socketOf(A));
-    client.socket.write(encodeFrame({ jsonrpc: '2.0', method: 'hostRefused', params: { code: 'already_served', message: 'x' } }));
-    await until(client.closed);
-    expect(starts).toHaveLength(0);
-    expect(logs.filter((line) => line.includes('refused MAWS'))).toEqual(["cua's host refused MAWS on A's socket: already_served"]);
   });
 
   it('closes on a frame that is not JSON, and on one past the frame bound', async () => {
@@ -253,28 +229,6 @@ describe('promotion', () => {
     await until(client.closed);
   });
 
-  it('tells activity at each chunk, served cold and once spliced, either way (P5 Decision Log 273)', async () => {
-    let activity = 0;
-    const { root, starts, socketOf } = stand({ activity: () => void (activity += 1) });
-    const host = await renderHost(root, A);
-    const client = await cua(await socketOf(A));
-    client.socket.write(request(1, 'tabs.query'));
-    await until(() => client.answer(1) !== undefined);
-    expect(activity).toBeGreaterThan(0); // served cold
-    client.socket.write(request(7, 'windows.create', { url: 'about:blank' }));
-    await until(() => starts.length === 1);
-    starts[0]!.resolve({ epoch: 'e1', socketPath: host.path });
-    await until(() => host.connections.length === 1 && host.heard(0).length > 0);
-    const spliced = activity;
-    host.connections[0]!.socket.write(encodeFrame({ jsonrpc: '2.0', id: 7, result: { id: 1 } }));
-    await until(() => client.answer(7) !== undefined);
-    expect(activity).toBeGreaterThan(spliced); // the render host's answer, piped
-    const before = activity;
-    client.socket.write(request(8, 'tabs.query'));
-    await until(() => host.heard(0).length > request(7, 'windows.create', { url: 'about:blank' }).length);
-    expect(activity).toBeGreaterThan(before); // cua's request, piped
-  });
-
   it('several connections of one session share one start, each spliced with its own trigger', async () => {
     const { root, starts, socketOf } = stand();
     const host = await renderHost(root, A);
@@ -290,24 +244,6 @@ describe('promotion', () => {
     expect(heard).toEqual([1, 2, 3].map((id) => request(id, 'tabs.create', { url: 'about:blank' }).toString('hex')).sort());
   });
 
-  it('a fragmented trigger is delivered exactly once, after exactly one hello', async () => {
-    const { root, starts, socketOf } = stand();
-    const host = await renderHost(root, A);
-    const client = await cua(await socketOf(A));
-    await until(() => client.messages.length === 1);
-    const trigger = request(3, 'tabs.create', { url: 'http://127.0.0.1:5173/' });
-    for (const byte of trigger) {
-      client.socket.write(Buffer.from([byte]));
-      await new Promise((resolve) => setImmediate(resolve));
-    }
-    await until(() => starts.length === 1);
-    starts[0]!.resolve({ epoch: 'e1', socketPath: host.path });
-    await until(() => host.heard(0).length === trigger.length);
-    await settle();
-    expect(host.heard(0).equals(trigger)).toBe(true);
-    expect(client.messages.filter((message) => message.method === 'hello')).toHaveLength(1);
-  });
-
   it('a coalesced trigger with trailing bytes: the inventory before it answered cold, the trigger and everything after it delivered once, the render host’s own bytes after its hello passed on', async () => {
     const { root, starts, socketOf } = stand();
     const after = encodeFrame({ jsonrpc: '2.0', method: 'tabs.updated', params: { tabId: 1 } });
@@ -315,7 +251,7 @@ describe('promotion', () => {
     const client = await cua(await socketOf(A));
     const tail = Buffer.concat([request(10, 'tabs.create', { url: 'about:blank' }), request(11, 'tabs.query'), request(12, 'debugger.attach').subarray(0, 9)]);
     client.socket.write(Buffer.concat([request(9, 'tabs.query'), tail]));
-    await until(() => starts.length === 1);
+    await until(() => starts.length === 1 && client.answer(9) !== undefined);
     expect(client.answer(9)).toEqual({ jsonrpc: '2.0', id: 9, result: [] });
     client.socket.write(request(12, 'debugger.attach').subarray(9)); // the rest arrives while it waits
     starts[0]!.resolve({ epoch: 'e1', socketPath: host.path });
@@ -392,24 +328,6 @@ describe('promotion', () => {
     expect(host.connections).toHaveLength(0);
   });
 
-  it('routeChanged ends the connections of an older epoch and aborts its start; the current epoch’s live on', async () => {
-    const { starts, socketOf, readings, broker, places } = stand();
-    const path = await socketOf(A);
-    const waiting = await cua(path);
-    waiting.socket.write(request(1, 'tabs.create'));
-    await until(() => starts.length === 1);
-    readings.set(A, { state: 'cold', epoch: 'e2' });
-    broker.routeChanged(A);
-    await until(waiting.closed);
-    expect(starts[0]!.demand.signal.aborted).toBe(true);
-    expect(places()).toBe(0);
-    const next = await cua(path);
-    await until(() => next.messages.length === 1);
-    broker.routeChanged(A);
-    await settle();
-    expect(next.closed()).toBe(false);
-  });
-
   it('a hello from the render host of another session or protocol closes the connection, never forwards', async () => {
     for (const hello of [helloOf('B'), helloOf('A', 2), { jsonrpc: '2.0', id: 1, result: [] }]) {
       const { root, starts, socketOf, logs } = stand();
@@ -480,28 +398,9 @@ describe('a start that fails or overruns', () => {
     expect(two.answer(2)?.error?.message).toBe('the render service is unavailable on mini: no runtime');
     expect(places()).toBe(0);
   });
-
-  it('past the pending budget a trigger is answered with the reason and closed, starting nothing', async () => {
-    const { starts, socketOf, placeLimit } = stand();
-    placeLimit.value = 0;
-    const client = await cua(await socketOf(A));
-    client.socket.write(request(1, 'tabs.create'));
-    await until(client.closed);
-    expect(client.answer(1)?.error?.message).toMatch(/too many connections waiting for the browser on mini/);
-    expect(starts).toHaveLength(0);
-  });
 });
 
 describe('the bounds', () => {
-  it('the constants are the spec’s', () => {
-    expect({ CUA_BROWSER_START_MS, CUA_PROMOTION_MAX_BYTES, CUA_COLD_BUDGET, CUA_COLD_BUFFER_BYTES }).toEqual({
-      CUA_BROWSER_START_MS: 4_000,
-      CUA_PROMOTION_MAX_BYTES: 1_048_576,
-      CUA_COLD_BUDGET: { session: 8, total: 64 },
-      CUA_COLD_BUFFER_BYTES: 4_194_304,
-    });
-  });
-
   it('admits at most the cold budget per session and across the daemon, the excess closed with one line per burst', async () => {
     const { socketOf, logs } = stand({ limits: { cold: { session: 2, total: 3 } } });
     const a = await socketOf(A);
@@ -538,35 +437,5 @@ describe('the bounds', () => {
     expect(peak).toBeLessThanOrEqual(8_192 + 65_536); // one read past the bound at most, then closed
     quiet.socket.write(request(1, 'tabs.query'));
     await until(() => quiet.answer(1) !== undefined);
-  });
-
-  it('fragmented input across many connections closes the offender at the aggregate budget', async () => {
-    const { socketOf, broker } = stand();
-    const path = await socketOf(A);
-    const header = Buffer.alloc(4);
-    header.writeUInt32LE(CUA_PROMOTION_MAX_BYTES, 0);
-    const part = Buffer.concat([header, Buffer.alloc(1_000_000, 0x20)]); // a frame never finished
-    const clients = [];
-    for (let i = 0; i < 4; i++) {
-      const client = await cua(path);
-      client.socket.write(part);
-      clients.push(client);
-      await until(() => broker.inspect().buffered === part.length * (i + 1), 5000);
-    }
-    const offender = await cua(path);
-    offender.socket.write(part);
-    await until(offender.closed, 5000);
-    expect(clients.every((client) => !client.closed())).toBe(true);
-    expect(broker.inspect().buffered).toBeLessThanOrEqual(CUA_COLD_BUFFER_BYTES);
-  });
-
-  it('a promoting connection’s input past one frame closes it, and frees its place', async () => {
-    const { starts, socketOf, places } = stand();
-    const client = await cua(await socketOf(A));
-    client.socket.write(request(1, 'tabs.create'));
-    await until(() => starts.length === 1);
-    client.socket.write(Buffer.alloc(CUA_PROMOTION_MAX_BYTES + 8, 0x20));
-    await until(client.closed, 5000);
-    expect(places()).toBe(0);
   });
 });

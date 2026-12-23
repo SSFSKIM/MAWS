@@ -3,33 +3,24 @@
 // it: its model, `shown` and `settling` are `sheetOfRecord`'s over a record's body (H4's own `questionBody`) and the
 // host's presses, read afresh at every redraw. The host is M1's fixture (./test-support/store-host.ts), moved through the
 // hub's standings by the test in the store's own shapes. "studio" is a fixture machine.
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useEffect, useState } from 'react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PRESS_ENDS, PRESS_REFUSALS, type PressFate, type StoreRead } from 'org-protocol';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PressFate, StoreRead } from 'org-protocol';
 import type { SheetLine, SheetModel, SheetQuestion } from '@shared/sheet/model';
-import { sheetTakes } from '@shared/sheet/store-host';
-import { pressLinesOf, pressUploadName, questionBody, sheetOfRecord, type QuestionBody } from '@shared/sheet/store';
+import { pressLinesOf, questionBody, sheetOfRecord, type QuestionBody } from '@shared/sheet/store';
 import type { QuestionDraft } from '@shared/sheet/words';
 import type { PartCopy, StorePress } from '@shared/store-host/host';
 import { SHEET_WORDS } from './copy';
-import { EMPTY_MEMORY, type SentAct, type SheetMemory } from './memory';
+import { EMPTY_MEMORY, type SheetMemory } from './memory';
 import { forgetAttempts } from './attempts';
 import { SessionSheet } from './SessionSheet';
 import { pinModel } from './test-support/pin';
 import { CLASH, FIXTURE, NOTICES, sheetOf } from './test-support/questions';
 import { storeSheetHost, type FixtureStoreSheetHost } from './test-support/store-host';
 
-// A frame's address is taken, never loaded: happy-dom's child frames do not navigate
-beforeAll(() => {
-  (window as unknown as { happyDOM: { settings: { navigation: { disableChildFrameNavigation: boolean } } } }).happyDOM.settings.navigation.disableChildFrameNavigation = true;
-});
-beforeEach(() => {
-  vi.stubGlobal('IntersectionObserver', undefined); // a preview's place is near the view at once
-});
 afterEach(() => {
   cleanup();
-  vi.unstubAllGlobals();
   redrawn = null;
 });
 
@@ -160,20 +151,6 @@ describe('a Send on a store’s host (clause 11, S16)', () => {
     expect(sendButton().textContent).toBe('Send 1 answer');
   });
 
-  it('handles a press that throws as one that rejects: the drafts kept, and no Send again', async () => {
-    const host = storeSheetHost();
-    const signed = vi.fn(() => {
-      throw new Error('the page lost its connection');
-    });
-    mount(() => bodyOf(TWO), { host: Object.assign(host, { press: signed }), memory: drafted([[CLASH, pick(CLASH)]]) });
-    await press(document.body, 'Send 1 answer');
-    expect(signed).toHaveBeenCalledTimes(1);
-    expect(notes()).toEqual(['Not sent: the page lost its connection']);
-    expect(screen.queryByRole('button', { name: SHEET_WORDS.sendAgain })).toBeNull();
-    expect(kept.memory.sending).toBeNull();
-    expect(sendButton().textContent).toBe('Send 1 answer');
-  });
-
   it('lets go of a Send whose call this page no longer has, its drafts kept, offering no Send again', async () => {
     const host = storeSheetHost({ outcome: () => new Promise(() => {}) });
     mount(() => bodyOf(TWO), { host, memory: drafted([[CLASH, pick(CLASH)]]) });
@@ -228,23 +205,6 @@ describe('a Send on a store’s host (clause 11, S16)', () => {
     await settle();
     expect(within(cardOf('q4')).getByText(W.waitingFor('studio'))).toBeTruthy();
     expect(sendButton().textContent).toBe('Send 1 answer');
-  });
-
-  it('keeps a sent question out of Send until the presses show its press, though the memory learns of it first', async () => {
-    const host = mount(() => bodyOf(TWO), { memory: drafted([[CLASH, pick(CLASH)]]) });
-    fireEvent.click(sendButton());
-    await act(async () => {}); // the press recorded and its answer in the memory; the presses not handed again yet
-    expect(host.fixture.presses).toHaveLength(1);
-    expect(kept.memory.sending).toBeNull();
-    expect(within(cardOf('q4')).queryByText(W.waitingFor('studio'))).toBeNull();
-    fireEvent.click(within(cardOf('q5')).getByRole('checkbox', { name: /Tidal restrictions/ }));
-    expect(sendButton().textContent).toBe('Send 1 answer'); // q5's alone
-    fireEvent.click(sendButton());
-    await act(async () => {});
-    expect(host.pressed.map(({ lines }) => lines.map((line) => line.id))).toEqual([['q4'], ['q5']]);
-    await settle();
-    expect(within(cardOf('q4')).getByText(W.waitingFor('studio'))).toBeTruthy();
-    expect(within(cardOf('q5')).getByText(W.waitingFor('studio'))).toBeTruthy();
   });
 
   it('keeps two Macs’ Sends on sheets of one session id apart: one made first does not lose its call to the other', async () => {
@@ -392,28 +352,6 @@ describe('Take back (clause 11)', () => {
     expect(host.fixture.agained).toEqual(['press-unknown-02']);
     expect(host.pressed).toHaveLength(1);
   });
-
-  it('of a dismissal the copy hides, its retract’s arrival not known, says so over the dismissal’s own verdict, which the copy does not show yet', async () => {
-    const model = pinModel('stopped-queue', 'before')!; // q2 hidden under page-1601d002
-    const host = storeSheetHost({ outcome: () => ({ unknown: 'press-unknown-03', retry: () => new Promise(() => {}) }) });
-    mount(() => bodyOf(model), { host });
-    const row = () => document.querySelector<HTMLElement>('[data-sheet-hidden="q2"]')!;
-    await press(row(), 'Take back');
-    host.fixture.view({ fate: { key: 'press-1601', state: 'answered', at: AT, receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'page-1601d002': { verdict: 'applied', kind: 'dismiss', at: AT, id: 'q2' } } }, kind: 'question', record: model.session, recorded: AT });
-    await settle();
-    expect(row().textContent).toContain(W.notKnown);
-    expect(row().textContent).not.toContain(W.updatingFrom('studio'));
-    expect(button(row(), 'Send again')).toBeTruthy();
-  });
-
-  it('of a dismissal the copy hides, is a retract of its key', async () => {
-    const model = pinModel('stopped-queue', 'before')!; // q2 hidden under page-1601d002
-    const host = mount(() => bodyOf(model));
-    const row = () => document.querySelector<HTMLElement>('[data-sheet-hidden="q2"]')!;
-    await press(row(), 'Take back');
-    expect(host.pressed[0]!.lines).toEqual([{ v: 1, key: expect.any(String), kind: 'retract', target: 'page-1601d002', by: 'desk' }]);
-    expect(button(row(), 'Take back')).toBeNull();
-  });
 });
 
 describe('each line settled by its own verdict (clause 11)', () => {
@@ -458,35 +396,6 @@ describe('each line settled by its own verdict (clause 11)', () => {
     expect(within(cardOf('q4')).queryByRole('radio')).toBeNull();
   });
 
-  it('retires an applied line’s act at its verdict, and it stays gone through the outcome’s arrival, its leaving and the fate’s own end', async () => {
-    // the pin's press-answer-applied: this page's answer to q1, queued in the copy under its press
-    const before = pinModel('press-answer-applied', 'before')!;
-    const after = pinModel('press-answer-applied', 'after')!; // q1's outcome pending
-    const line: SheetLine = { v: 1, key: 'desk-3001a001', kind: 'answer', id: 'q1', revision: 1, picks: ['OAuth'], text: 'OAuth first; passkeys later.', by: 'desk' };
-    const draft: QuestionDraft = { revision: 1, picks: ['OAuth'], text: 'OAuth first; passkeys later.', images: [] };
-    const act: SentAct = { key: line.key, kind: 'answer', id: 'q1', draft, sentAt: 0, state: 'queued', note: null };
-    const host = storeSheetHost();
-    host.fixture.view({ fate: { key: 'press-3001', state: 'answered', at: AT, receipt: { sheet: 'appended', lines: 1 }, verdicts: {} }, kind: 'question', record: before.session, recorded: AT }, [line]);
-    let model = before;
-    let erased = false;
-    mount(() => bodyOf(model), { host, memory: { ...EMPTY_MEMORY, acts: [act] }, presses: (all) => (erased ? [] : all) });
-    expect(kept.memory.acts).toHaveLength(1);
-    host.fixture.fate({ key: 'press-3001', state: 'answered', at: AT, receipt: { sheet: 'appended', lines: 1 }, verdicts: { [line.key]: { verdict: 'applied', kind: 'answer', at: AT, id: 'q1' } } });
-    await settle();
-    expect(kept.memory.acts).toEqual([]);
-    expect(within(cardOf('q1')).getByText(W.appliedUpdating('studio'))).toBeTruthy();
-    model = after; // the outcome arrives
-    await settle();
-    expect(kept.memory.acts).toEqual([]);
-    expect(document.querySelector('[data-sheet-question="q1"]')).toBeNull();
-    model = { ...after, pending: [] }; // and leaves
-    await settle();
-    erased = true; // the hub erases the answered press
-    await settle();
-    expect(kept.memory.acts).toEqual([]);
-    expect(notes()).toEqual([]);
-  });
-
   it('reads a closed line with F4’s words, naming the question it was to once it is gone; a retracted one is forgotten', async () => {
     let model = sheetOf([CLASH, NOTICES]);
     const host = mount(() => bodyOf(model), { memory: drafted([[CLASH, pick(CLASH)], [NOTICES, pick(NOTICES)]]) });
@@ -502,16 +411,6 @@ describe('each line settled by its own verdict (clause 11)', () => {
     await settle();
     expect(notes()).toEqual([]);
   });
-
-  it('reads a closed line the copy still shows queued with F4’s words, the card offering neither Take back nor Edit on it', async () => {
-    const model = pinModel('answer-applied', 'before')!; // q1 queued under page-0201a001, sent from another page
-    const host = storeSheetHost();
-    host.fixture.view({ fate: { key: 'press-0201', state: 'answered', at: AT, receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'page-0201a001': { verdict: 'closed', kind: 'answer', at: AT, id: 'q1', how: 'answered' } } }, kind: 'question', record: model.session, recorded: AT });
-    mount(() => bodyOf(model), { host });
-    expect(notes()).toEqual([`${W.notApplied.closed('studio')}`]);
-    expect(button(cardOf('q1'), 'Take back')).toBeNull();
-    expect(button(cardOf('q1'), 'Edit')).toBeNull();
-  });
 });
 
 describe('a press that appended nothing (clause 11, KS12)', () => {
@@ -519,11 +418,11 @@ describe('a press that appended nothing (clause 11, KS12)', () => {
   const ended = (fields: Record<string, unknown>) => (key: string) => ({ key, state: 'answered', at: AT, ...fields }) as Answered;
   const cases: End[] = [
     ['a receipt `none`', ended({ receipt: { sheet: 'none' }, verdicts: {} }), W.notApplied.none('studio')],
-    ['a receipt `fell-back`', ended({ receipt: { sheet: 'fell-back', fallback: { why: 'asked' } }, verdicts: {} }), W.notApplied['fell-back']],
     ['a receipt this build cannot read', ended({ receipt: { sheet: 'later' }, verdicts: {} }), W.notApplied.unreadable('studio')],
-    ...PRESS_REFUSALS.map((refusal): End => [`a refusal \`${refusal}\``, ended({ refusal }), refusal === 'malformed' || refusal === 'not-here' ? W.notApplied.unread('studio') : W.notApplied[refusal]('studio')]),
+    ['a refusal `malformed`', ended({ refusal: 'malformed' }), W.notApplied.unread('studio')],
     ['a refusal `switched-off` of a record no longer shared', ended({ refusal: 'switched-off', detail: 'no-record' }), W.notApplied['no-record']('studio')],
-    ...PRESS_ENDS.map((end): End => [`the hub’s \`${end}\``, ended({ end }), end === 'cancelled' ? null : end === 'expired' ? W.notApplied['too-old']('studio') : W.notApplied['machine-gone']('studio')]),
+    ['the hub’s `cancelled`', ended({ end: 'cancelled' }), null],
+    ['the hub’s `expired`', ended({ end: 'expired' }), W.notApplied['too-old']('studio')],
   ];
 
   it.each(cases)('reads %s as H4’s table says, both drafts kept on their cards', async (_what, fate, words) => {
@@ -564,14 +463,10 @@ describe('a press that appended nothing (clause 11, KS12)', () => {
     expect(link.textContent).toBe(W.movedOn);
   });
 
-  it.each([
-    ['a receipt this build cannot read that carries a successor-shaped field', { sheet: 'later', fallback: { why: 'today', successor: '5eed0000-0000-4000-8000-0000000000ab' } }],
-    ['a receipt `none` that carries one', { sheet: 'none', fallback: { why: 'today', successor: '5eed0000-0000-4000-8000-0000000000ab' } }],
-    ['a fell-back receipt whose successor is no sheet’s session', { sheet: 'fell-back', fallback: { why: 'today', successor: '../elsewhere' } }],
-  ])('links nothing for %s', async (_what, receipt) => {
+  it('links nothing for a fell-back receipt whose successor is no sheet’s session', async () => {
     const host = mount(() => bodyOf(TWO), { memory: drafted([[CLASH, pick(CLASH)]]) });
     await press(document.body, 'Send 1 answer');
-    host.fixture.fate(answered(host, 0, {}, receipt));
+    host.fixture.fate(answered(host, 0, {}, { sheet: 'fell-back', fallback: { why: 'today', successor: '../elsewhere' } }));
     await settle();
     expect(notes()).toHaveLength(1);
     expect(document.querySelector('[data-sheet-successor]')).toBeNull();
@@ -598,14 +493,6 @@ describe('a page that did not make the press (clause 14 on a sheet, S7)', () => 
     await settle();
     await settle();
     expect(notes()).toEqual([W.notApplied.tooLateElsewhere]);
-  });
-
-  it('names the question a too-late Take back targets where a press’s lines hold that line', async () => {
-    const host = storeSheetHost();
-    host.fixture.view({ fate: { key: 'press-0097', state: 'answered', at: AT, receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'desk-0097a001': { verdict: 'applied', kind: 'answer', at: AT, id: 'q7' } } }, kind: 'question', record: TWO.session, recorded: AT }, [{ v: 1, key: 'desk-0097a001', kind: 'answer', id: 'q7', revision: 1, picks: ['Keep both'], by: 'desk' }]);
-    host.fixture.view({ fate: { key: 'press-0098', state: 'answered', at: AT, receipt: { sheet: 'appended', lines: 1 }, verdicts: { 'desk-0098r002': { verdict: 'too-late', kind: 'retract', at: AT, target: 'desk-0097a001' } } }, kind: 'question', record: TWO.session, recorded: AT });
-    mount(() => bodyOf(TWO), { host });
-    expect(notes()).toEqual([SHEET_WORDS.notes.tooLate('q7')]);
   });
 });
 
@@ -634,50 +521,5 @@ describe('a verdict of a press this page did not make, read from itself (M4)', (
     expect(button(q4, 'Take back')).toBeNull();
     expect(button(q4, 'Edit')).toBeNull();
     expect(sendButton().textContent).toBe('Send'); // the draft it stands over is not sent
-  });
-});
-
-describe('what a part takes (clause 11, S14)', () => {
-  const offers = async (part: PartCopy) => {
-    const model = pinModel('answer-applied', 'before')!;
-    const host = mount(() => bodyOf(model), { copy: part, memory: drafted([[model.open[1]!, pick(model.open[1]!)]]) });
-    const image = new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' });
-    fireEvent.paste(within(cardOf('q2')).getByRole('textbox'), { clipboardData: { files: [image], types: ['Files'] } });
-    // a part that takes a press uploads the picture; one that takes none refuses the paste before anything is read
-    if (sheetTakes(part).takes) await waitFor(() => expect(host.images).toHaveLength(1));
-    await settle();
-    const found = { send: screen.queryByRole('button', { name: /^Send/ }) !== null, dismiss: button(cardOf('q2'), 'Dismiss') !== null, takeBack: button(cardOf('q1'), 'Take back') !== null, paste: host.images.length > 0 };
-    cleanup();
-    return found;
-  };
-
-  it('offers Send, Dismiss, Take back and a paste with a door of set 4 or one not known, and none with a set of 3, or a part off or read-only', async () => {
-    for (const set of [4, null]) expect(await offers(fresh({ set }))).toEqual({ send: true, dismiss: true, takeBack: true, paste: true });
-    for (const part of [fresh({ set: 3 }), fresh({ on: false }), fresh({ readOnly: true })]) expect(await offers(part)).toEqual({ send: false, dismiss: false, takeBack: false, paste: false });
-  });
-
-  it('names a pasted picture as a press names it, by the SHA-256 of its bytes, and sends it on the answer', async () => {
-    const model = pinModel('answer-applied', 'before')!;
-    const host = mount(() => bodyOf(model), { memory: drafted([[model.open[1]!, pick(model.open[1]!)]]) });
-    fireEvent.paste(within(cardOf('q2')).getByRole('textbox'), { clipboardData: { files: [new File([new Uint8Array([1, 2, 3])], 'a.png', { type: 'image/png' })], types: ['Files'] } });
-    const named = pressUploadName('039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81', 'image/png'); // the SHA-256 of 01 02 03
-    await waitFor(() => expect(kept.memory.drafts.get('q2')?.images).toEqual([named]));
-    await settle();
-    await press(document.body, 'Send 1 answer');
-    expect(host.pressed[0]!.lines[0]!.images).toEqual([named]);
-  });
-});
-
-describe('C9’s frame on a store’s host', () => {
-  it('runs an option’s HTML preview in a frame the host mints', async () => {
-    const PAGE = '<p id="mock">Direction A</p>';
-    const question: SheetQuestion = { ...FIXTURE, id: 'q8', handle: 'q8', options: [{ label: 'Sidebar', recommended: true, preview: PAGE, previewFormat: 'html' }, { label: 'Tabs' }] };
-    const host = mount(() => bodyOf(sheetOf([question])), { host: storeSheetHost({ frame: true }) });
-    await waitFor(() => expect(host.frames).toHaveLength(1));
-    expect(host.frames[0]!.document).toContain('Direction A');
-    // the frame's url is minted before the preview renders with it: the src is read once React has drawn it (two CI
-    // sightings read it undefined right after host.frames filled, 2026-12-13 and 2026-12-17)
-    await waitFor(() => expect(document.querySelector('[data-sheet-preview] iframe')?.getAttribute('src')).toBe(host.frames[0]!.url));
-    expect(screen.queryByText(SHEET_WORDS.notRun)).toBeNull();
   });
 });

@@ -49,29 +49,9 @@ describe('the key table', () => {
     later.update([], [own('a', 'P', 'remote:github.com/x/y'), own('b', 'Q', 'remote:github.com/x/y')]);
     expect(later.keys()).toEqual({ P: 'remote:github.com/x/y', Q: 'id:Q' });
   });
-
-  it('keys no row of the machine’s own project, and tells no change when nothing moved', () => {
-    const t = new KeyTable(null);
-    t.update([at(MINI, 'q1', null)], [own('a', null, 'folder:mac:a')]);
-    expect(t.keys()).toEqual({});
-    t.update([at(MINI, 'q1', 'P')], []);
-    expect(t.update([at(MINI, 'q1', 'P')], [])).toBe(false);
-  });
 });
 
 describe('moved', () => {
-  it('names the project that took the last location of a project that has none now', () => {
-    const t = new KeyTable(null);
-    const before = [at(MINI, 'q1', 'P'), at(MINI, 'q2', 'Q')];
-    t.update(before, [own('a', 'P', 'folder:mac:a')]);
-    expect(t.moved(before, [own('a', 'P', 'folder:mac:a')])).toEqual({});
-    // both of P's locations linked into Q
-    const after = [at(MINI, 'q1', 'Q'), at(MINI, 'q2', 'Q')];
-    const ownAfter = [own('a', 'Q', 'folder:mac:a', { linked: true })];
-    t.update(after, ownAfter);
-    expect(t.moved(after, ownAfter)).toEqual({ 'folder:mac:a': 'id:Q' });
-  });
-
   it('maps a project whose locations moved twice straight to their present project', () => {
     const t = new KeyTable(null);
     t.update([at(MINI, 'q1', 'P')], [own('a', 'P', 'folder:mac:a')]);

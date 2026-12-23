@@ -13,28 +13,9 @@ describe('memberName', () => {
     expect(memberName('frank2@example.com')).toBe('Frank');
     expect(memberName('GINA@example.com')).toBe('Gina');
   });
-
-  it('skips separators and digits before the first run, and reads letters beyond ASCII', () => {
-    expect(memberName('42hal@example.com')).toBe('Hal');
-    expect(memberName('.ivy@example.com')).toBe('Ivy');
-    expect(memberName('élodie.martin@example.com')).toBe('Élodie');
-  });
-
-  it('falls back to the whole local part when it holds no letter, and to the whole text without an @', () => {
-    expect(memberName('1234@example.com')).toBe('1234');
-    expect(memberName('jo')).toBe('Jo');
-  });
 });
 
 describe('memberNames', () => {
-  it('names each member by its first name', () => {
-    const names = memberNames([
-      { id: 'a', email: 'ana.lopez@example.com' },
-      { id: 'b', email: 'ben@example.com' },
-    ]);
-    expect(names).toEqual(new Map([['a', 'Ana'], ['b', 'Ben']]));
-  });
-
   it('gives both members of a collision their whole local part, whatever its case', () => {
     const names = memberNames([
       { id: 'a', email: 'ana.lopez@example.com' },

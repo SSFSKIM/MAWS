@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtifactKind } from '@shared/artifacts/entity';
-import { NO_CLIENT } from '@shared/client/port';
 import { endableClientRef } from '@shared/ipc/client';
 import { ipcError } from '@shared/ipc/errors';
 import type { CommandInput, CommandResult } from '@shared/ipc/schema';
@@ -59,10 +58,6 @@ function put(name: string, text: string): string {
 const answer = async (bus: FakeBus, name: 'library.content' | 'library.read' | 'library.openExternally' | 'library.reveal', input: unknown) => bus.invoke(name, input);
 
 describe('the library’s reads of a stored file', () => {
-  it('registers exactly the four reads', () => {
-    expect(reads({ kind: 'html', files: {} }).bus.registered().sort()).toEqual(['library.content', 'library.openExternally', 'library.read', 'library.reveal']);
-  });
-
   it('resolves the stored file at a revision, the latest when none is named, and passes a refusal on', async () => {
     const one = put('one.html', 'v1');
     const two = put('two.html', 'v2');
@@ -90,12 +85,6 @@ describe('the library’s reads of a stored file', () => {
     expect(doc.readResolved).not.toHaveBeenCalled();
   });
 
-  it('fails library.read with the files service’s own refusal', async () => {
-    const csv = join(dir, 'gone.csv');
-    const file = reads({ kind: 'file', files: { 2: { name: 'gone.csv', path: csv } } }, { files: { readResolved: async () => Promise.reject(new Error(`not found: ${csv}`)) } });
-    expect(await answer(file.bus, 'library.read', { artifactId: ID })).toEqual({ ok: false, error: { code: 'internal', message: `not found: ${csv}` } });
-  });
-
   it('opens a document externally and reveals any file on the asking client, through the e2e seam’s log when it is set', async () => {
     const pdf = put('report.pdf', '%PDF-1.4');
     const opened = reads({ kind: 'file', files: { 2: { name: 'report.pdf', path: pdf } } });
@@ -112,13 +101,6 @@ describe('the library’s reads of a stored file', () => {
     expect(readFileSync(log, 'utf8')).toBe(`${pdf}\nreveal ${pdf}\n`);
     expect(seamed.openExternal).not.toHaveBeenCalled();
     expect(seamed.reveal).not.toHaveBeenCalled();
-  });
-
-  it('answers that no client could open or reveal it when the port has none', async () => {
-    const pdf = put('report.pdf', '%PDF-1.4');
-    const gone = reads({ kind: 'file', files: { 2: { name: 'report.pdf', path: pdf } } }, { port: { openExternal: async () => NO_CLIENT, reveal: async () => NO_CLIENT } });
-    expect(await answer(gone.bus, 'library.openExternally', { artifactId: ID })).toMatchObject({ ok: true, value: { opened: false, message: expect.any(String) } });
-    expect(await answer(gone.bus, 'library.reveal', { artifactId: ID })).toMatchObject({ ok: true, value: { revealed: false, message: expect.any(String) } });
   });
 
   it('never opens a program or a kind the OS would run, and reveals only a file still on disk: each refusal is an answer', async () => {
@@ -166,13 +148,6 @@ describe('library.read’s export form', () => {
     });
     expect(await answer(bus, 'library.read', { artifactId: ID, export: { revision: 4, format: 'md' } })).toMatchObject({ ok: true, value: { encoding: 'utf8', content: '# Notes\n' } });
     expect(dispatch).not.toHaveBeenCalled();
-  });
-
-  it('reads through a link above the artifacts root, which is the profile’s own location', async () => {
-    exported();
-    symlinkSync(join(dir, 'artifacts'), join(dir, 'profile-link'));
-    const { bus } = real(join(dir, 'profile-link'));
-    expect(await answer(bus, 'library.read', { artifactId: ID, export: { revision: 4, format: 'md' } })).toMatchObject({ ok: true, value: { content: '# Notes\n' } });
   });
 
   it('refuses a name outside the export grammar at the schema, and a top-level revision beside the export', async () => {

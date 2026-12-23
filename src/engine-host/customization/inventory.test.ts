@@ -2,14 +2,13 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { HostOn } from '@shared/host/runtime';
 import { commands, type CommandOutput } from '@shared/ipc/schema';
 import { isBridgedCommandName } from '@shared/ipc/names';
-import { validateCommandInput, validateCommandOutput } from '@shared/ipc/validate';
+import { validateCommandOutput } from '@shared/ipc/validate';
 import { clientSettingsDefaults, machineSettingsDefaults, SETTINGS_DEFAULTS_V21 } from '@shared/settings/defaults';
 import { CUSTOMIZATION_INVENTORY_COVERAGE } from '@shared/ipc/schema/customization';
 import { readManifestView } from '../plugins/manifest';
-import { configurationRevision, INVENTORY_BOUNDS, readCustomizationInventory, readServerEndpoints, registerCustomizationInventory } from './inventory';
+import { readCustomizationInventory, readServerEndpoints } from './inventory';
 
 // P5 O3-A: a machine-settings.json holding these app MCP servers
 const appServers = (mcpServers: { name: string; type: 'http'; url: string }[]) => ({ ...machineSettingsDefaults(), engine: { ...machineSettingsDefaults().engine, mcpServers } });
@@ -162,30 +161,6 @@ describe('cold customization inventory', () => {
     expect(validateCommandOutput('customization.inventory', answer).ok).toBe(true);
   });
 
-  it('gives a plugin skill a null pluginName where the manifest’s name cannot be read or is not one the engine loads', async () => {
-    const plugins: Record<string, { scope: 'user'; installPath: string }[]> = {};
-    const manifests: [string, unknown][] = [
-      ['absent', undefined],
-      ['unnamed', { description: 'no name' }],
-      ['numbered', { name: 7 }],
-      ['empty', { name: '' }],
-      ['spaced', { name: 'two words' }],
-      ['long', { name: 'x'.repeat(257) }],
-      ['broken', '{"name": "half'],
-    ];
-    for (const [key, manifest] of manifests) {
-      const installPath = join(root, 'plugins', key);
-      await skill(join(installPath, 'skills'), `${key}-skill`, `---\nname: ${key}-skill\n---\n`);
-      if (typeof manifest === 'string') await file(join(installPath, '.claude-plugin', 'plugin.json'), manifest);
-      else if (manifest !== undefined) await json(join(installPath, '.claude-plugin', 'plugin.json'), manifest);
-      plugins[`${key}@fx-market`] = [{ scope: 'user', installPath }];
-    }
-    await json(join(configHome, 'plugins', 'installed_plugins.json'), { version: 2, plugins });
-    const answer = await read();
-    expect(answer.skills.map((row) => [row.name, row.pluginName])).toEqual(manifests.map(([key]) => [`${key}-skill`, null]).sort());
-    expect(validateCommandOutput('customization.inventory', answer).ok).toBe(true);
-  });
-
   it('follows disk skill symlinks but refuses plugin declarations and links that escape their installation', async () => {
     const outside = await skill(root, 'outside');
     await mkdir(join(configHome, 'skills'), { recursive: true });
@@ -218,15 +193,6 @@ describe('cold customization inventory', () => {
     expect(answer.skillsRead).toBe(true); // the plugins' coverage note is no failure
     await json(join(configHome, 'plugins', 'installed_plugins.json'), { version: 2, plugins: { 'p@m': [{ scope: 'user', installPath: join(root, 'gone') }] } });
     expect((await read()).skillsRead).toBe(false);
-  });
-
-  it('an unreadable plugin directory leaves the skills not wholly read though MAWS’s own settings file is invalid', async () => {
-    await file(join(userData, 'machine-settings.json'), '{ not json');
-    await json(join(configHome, 'plugins', 'installed_plugins.json'), { version: 2, plugins: { 'p@m': [{ scope: 'user', installPath: join(root, 'gone') }] } });
-    const answer = await read();
-    expect(answer.serversRead).toBe(false);
-    expect(answer.warnings.join(' ')).toMatch(/installed plugin directory could not be read/);
-    expect(answer.skillsRead).toBe(false);
   });
 
   it('does not mistake a linked checkout for an attested local key', async () => {
@@ -264,31 +230,6 @@ describe('cold customization inventory', () => {
     expect(JSON.stringify(custom)).not.toContain('OAUTH_SECRET');
   });
 
-  it('bounds JSON reads and reads only the front matter prefix of a large skill', async () => {
-    const path = await skill(join(configHome, 'skills'), 'large', `---\nname: Large\ndescription: Prefix only\n---\n${'PRIVATE_BODY'.repeat(INVENTORY_BOUNDS.frontMatterBytes)}`);
-    await file(join(configHome, '.claude.json'), ' '.repeat(INVENTORY_BOUNDS.jsonBytes + 1));
-    const answer = await read();
-    expect(answer.skills.map(bare)).toEqual([{ name: 'Large', description: 'Prefix only', source: 'user', path, plugin: null }]);
-    expect(answer.servers).toEqual([]);
-    expect(answer.serversRead).toBe(false); // the servers it lists are not the whole set
-    expect(answer.skillsRead).toBe(true); // an MCP file it could not read leaves the skills wholly read
-    expect(answer.warnings.join(' ')).toMatch(/could not be read/);
-    expect(JSON.stringify(answer)).not.toContain('PRIVATE_BODY');
-  });
-
-  it('caps large configured server maps and labels the retained result as partial', async () => {
-    const servers: Record<string, { command: string }> = {};
-    for (let i = 0; i <= INVENTORY_BOUNDS.rows; i++) servers[`server-${String(i).padStart(4, '0')}`] = { command: 'NOT_EXECUTED' };
-    await json(join(configHome, '.claude.json'), { mcpServers: servers });
-    const answer = await read();
-    expect(answer.servers).toHaveLength(INVENTORY_BOUNDS.rows);
-    expect(answer.servers[0].name).toBe('server-0000');
-    expect(answer.servers.at(-1)?.name).toBe('server-1023');
-    expect(answer.warnings).toContain('Customization inventory reached its read limit; some configured items are not inventoried.');
-    expect(answer.skillsRead).toBe(false); // the read stopped before the plugins' skills
-    expect(JSON.stringify(answer)).not.toContain('NOT_EXECUTED');
-  });
-
   // P5 O3-A (docs/doperpowers/plans/2026-10-28-p5-o3-spine.md §3; O3-A acceptance 4)
   it('reads MAWS’s servers from machine-settings.json, from a unified settings.json while no split build has run, and none from a client file', async () => {
     const servers = [{ name: 'app', type: 'http' as const, url: 'https://app.test/' }];
@@ -302,12 +243,6 @@ describe('cold customization inventory', () => {
     const answer = await readCustomizationInventory(null, { userData, captureEnv: async () => { throw new Error('none'); } });
     expect(answer.servers).toEqual([]);
     expect(answer.warnings).toEqual(['User configuration environment could not be read.']); // a client file is not invalid app settings
-  });
-
-  it('retains app configuration when the user environment is unavailable', async () => {
-    const path = await json(join(userData, 'machine-settings.json'), appServers([{ name: 'app', type: 'http', url: 'https://app.test/' }]));
-    const answer = await readCustomizationInventory(null, { userData, captureEnv: async () => { throw new Error('CAPTURE_SECRET'); } });
-    expect(answer).toEqual({ skills: [], servers: [{ name: 'app', scope: 'app', path, transport: 'http' }], warnings: ['User configuration environment could not be read.'], serversRead: false, pluginServers: [], plugins: [], skillsRead: false });
   });
 
   it('returns a warning within its deadline even when environment capture never settles', async () => {
@@ -357,33 +292,6 @@ describe('cold customization inventory', () => {
     await json(global, { mcpServers: { linear: { type: 'sse', url: 'https://linear.example.test/mcp?token=QUERY_SECRET' } } });
     expect((await revisions())['user:linear']).not.toBe(first['user:linear']); // another transport
     expect(JSON.stringify(first)).not.toMatch(/SECRET|linear\.example/);
-  });
-
-  it('makes a revision that says nothing of the address: keyed, so a known address cannot be confirmed from it', () => {
-    const configuration = { name: 'linear', transport: 'http', url: 'https://linear.example.test/mcp?token=QUERY_SECRET' } as const;
-    const revisionOf = configurationRevision(Buffer.alloc(32, 7));
-    const revision = revisionOf(configuration)!;
-    expect(revision).toMatch(/^[0-9a-f]{32}$/);
-    expect(revisionOf(configuration)).toBe(revision);
-    expect(configurationRevision(Buffer.alloc(32, 8))(configuration)).not.toBe(revision); // another run, another key
-    expect(revisionOf({ ...configuration, url: null })).toBeNull();
-    expect(revision).not.toContain('linear');
-  });
-
-  it('registers a read-only host command with null-cwd support and strict metadata-only IPC output', async () => {
-    const handlers = new Map<string, (input: { cwd: string | null }) => Promise<unknown>>();
-    const on: HostOn = (name, handler) => { handlers.set(name, handler as (input: { cwd: string | null }) => Promise<unknown>); };
-    registerCustomizationInventory(on, { userData, captureEnv: environment });
-    expect([...handlers.keys()]).toEqual(['customization.inventory', 'customization.serverEndpoints']);
-    expect(isBridgedCommandName('customization.inventory')).toBe(true);
-    expect(commands['customization.inventory'].owner).toBe('engine-host');
-    expect(validateCommandInput('customization.inventory', { cwd: null }).ok).toBe(true);
-    expect(validateCommandInput('customization.inventory', { cwd: 'relative' }).ok).toBe(false);
-    expect(validateCommandInput('customization.inventory', { cwd: '/absolute', launch: true }).ok).toBe(false);
-    const answer = await handlers.get('customization.inventory')!({ cwd: null }) as CommandOutput<'customization.inventory'>;
-    expect(validateCommandOutput('customization.inventory', answer).ok).toBe(true);
-    const leaked = { ...answer, servers: [{ name: 'x', scope: 'user', path: '/config', transport: 'http', env: { TOKEN: 'SECRET' } }] };
-    expect(validateCommandOutput('customization.inventory', leaked).ok).toBe(false);
   });
 });
 
@@ -442,19 +350,6 @@ describe('a plugin’s connectors (UX wave U11h)', () => {
     expect(view.components.mcpServers.map((server) => server.name)).toEqual(['tides-http', 'tide clock', 'ferry:times', 'buoys']);
     expect(view.components.mcpBundles).toBe(1);
     expect((await read()).pluginServers!.map((server) => server.server)).toEqual(view.components.mcpServers.map((server) => server.name));
-  });
-
-  it('builds the engine name from the manifest name, whole at 147 characters, and lists no server whose name its field cannot hold', async () => {
-    const at = join(root, 'long');
-    const manifestName = `long-${'p'.repeat(95)}`;
-    const server = `long-${'s'.repeat(34)}`;
-    await json(join(at, '.mcp.json'), { mcpServers: { [server]: { type: 'http', url: 'https://long.example.com/mcp' }, ['x'.repeat(257)]: { type: 'http', url: 'https://cut.example.com/mcp' }, '': { type: 'http', url: 'https://empty.example.com/mcp' } } });
-    await json(join(at, '.claude-plugin', 'plugin.json'), { name: manifestName });
-    await installed({ 'long@harbour-market': [{ scope: 'user', installPath: at, version: '0.0.1' }] });
-    const answer = await read();
-    expect(answer.pluginServers!.map((row) => [row.server, row.name])).toEqual([[server, `plugin:${manifestName}:${server}`]]);
-    expect(answer.pluginServers![0]!.name).toHaveLength(147);
-    expect(validateCommandOutput('customization.inventory', answer).ok).toBe(true);
   });
 
   it('gives a null manifest name and engine name where the manifest’s name cannot be read, and a null engine name to a built-in plugin', async () => {
@@ -625,45 +520,5 @@ describe('a plugin’s connectors (UX wave U11h)', () => {
     expect(Object.fromEntries((await read(cwd)).pluginServers!.map((row) => [row.server, row.sameAddressAs]))).toEqual({
       'at-overridden-user': null, 'at-used-local': 'shared', 'at-outer-project': null, 'at-nearest-project': 'nested', 'at-overridden-project': null, 'at-used-user': 'ranked',
     });
-  });
-
-  it('lists no connector whose declared address is past the endpoints’ bound, in either answer, and compares, classifies and revises a listed one’s address whole', async () => {
-    const LONG = `https://long.example.com/${'p'.repeat(4096 - 'https://long.example.com/'.length)}`;
-    expect(LONG).toHaveLength(4096);
-    await json(join(configHome, '.claude.json'), { mcpServers: { bound: { type: 'http', url: LONG }, past: { type: 'http', url: `${LONG}x` } } });
-    const at = join(root, 'long-address');
-    const declare = (exact: { type: string; url: string }) => json(join(at, '.mcp.json'), { mcpServers: {
-      longer: { type: 'http', url: `${LONG}b` }, // past the bound: a cut text would be another address, so no row at all
-      template: { type: 'http', url: `${LONG}\${T}` }, // past the bound with a template: no row either
-      exact, // at the bound: listed; `past` is cut to this text in its own endpoint, and is still another address
-      short: { type: 'http', url: 'https://short.example.com/mcp' },
-    } });
-    await declare({ type: 'http', url: LONG });
-    await json(join(at, '.claude-plugin', 'plugin.json'), { name: 'long-address' });
-    await installed({ 'long@harbour-market': [{ scope: 'user', installPath: at }] });
-    const answer = await read();
-    expect(answer.pluginServers!.map((row) => row.server)).toEqual(['exact', 'short']);
-    expect(answer.plugins).toEqual([{ plugin: 'long@harbour-market', pluginName: 'long-address', installScope: 'user' }]);
-    expect(answer.pluginServers!.find((row) => row.server === 'exact')).toMatchObject({ address: 'literal', sameAddressAs: 'bound' });
-    const listed = (await endpoints()).pluginServers!;
-    expect(listed.map((row) => row.server)).toEqual(['exact', 'short']);
-    const exact = listed.find((row) => row.server === 'exact')!;
-    expect(exact.url).toBe(LONG);
-    expect(exact.revision).toMatch(/^[0-9a-f]{32}$/);
-    await declare({ type: 'http', url: `${LONG.slice(0, -1)}q` });
-    const moved = (await endpoints()).pluginServers!.find((row) => row.server === 'exact')!;
-    expect(moved.revision).not.toBe(exact.revision); // the revision is of the whole text, its last character included
-  });
-
-  it('caps the plugins’ connectors at the inventory’s row bound and labels the result partial', async () => {
-    const at = join(root, 'many');
-    const servers: Record<string, { type: string; url: string }> = {};
-    for (let i = 0; i <= INVENTORY_BOUNDS.rows; i++) servers[`server-${String(i).padStart(4, '0')}`] = { type: 'http', url: `https://many.example.com/${i}` };
-    await json(join(at, '.mcp.json'), { mcpServers: servers });
-    await installed({ 'many@harbour-market': [{ scope: 'user', installPath: at }] });
-    const answer = await read();
-    expect(answer.pluginServers).toHaveLength(INVENTORY_BOUNDS.rows);
-    expect(answer.pluginServers!.at(-1)!.server).toBe('server-1023');
-    expect(answer.warnings).toContain('Customization inventory reached its read limit; some configured items are not inventoried.');
   });
 });

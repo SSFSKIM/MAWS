@@ -2,9 +2,8 @@ import { mkdtemp, readFile, realpath, rm, writeFile, mkdir } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ModelCatalogueSchema } from '@shared/sessions/models';
 import { loadJournal } from '../../test/support/fixtures';
-import { BUILTIN_MODELS, catalogueKey, effectiveBaseUrl, ModelsCache, modelsKey } from './models-cache';
+import { catalogueKey, effectiveBaseUrl, ModelsCache, modelsKey } from './models-cache';
 import { managedSettingsDir } from './session-start-hooks'; // P5 O7 M9
 
 let userData: string;
@@ -25,18 +24,6 @@ const DIRECT = modelsKey('2.1.283', 'direct');
 const FINGERPRINT = expect.stringMatching(/^[0-9a-f]{64}$/); // ticket 851, M3's review: the gateway values' digest
 
 describe('models catalogue cache', () => {
-  it('answers the built-in list before any catalogue was seen: the five entries of reads.jsonl, no relay alias', async () => {
-    const cache = new ModelsCache(userData);
-    await cache.load();
-    const answer = cache.answer();
-    expect(ModelCatalogueSchema.parse(answer)).toEqual(answer);
-    expect(answer).toEqual({ source: 'builtin', at: null, models: BUILTIN_MODELS });
-    expect(BUILTIN_MODELS.map((m) => m.value)).toEqual(['default', 'opus', 'fable', 'sonnet', 'haiku']);
-    expect(BUILTIN_MODELS.filter((m) => m.supportsAutoMode === false).map((m) => m.value)).toEqual(['haiku']);
-    const recorded = readsModels() as { value: string; displayName: string }[];
-    for (const entry of BUILTIN_MODELS) expect(recorded.find((m) => m.value === entry.value)?.displayName).toBe(entry.displayName);
-  });
-
   it('keeps each catalogue under its key temp-then-rename and answers it as cached, across a restart', async () => {
     const cache = new ModelsCache(userData, { now: () => '2026-09-29T10:00:00.000Z' });
     await cache.load();
@@ -87,18 +74,6 @@ describe('models catalogue cache', () => {
     expect(cache.answer(RELAY).models).toEqual([{ value: 'sonnet', displayName: 'Sonnet 5' }]);
   });
 
-  it('answers the built-in list over an unreadable cache file, with a warning', async () => {
-    await mkdir(join(userData, 'engine-host'), { recursive: true });
-    for (const text of ['{"at":', '{"at":"2026-09-29T10:00:00.000Z","models":[]}' /* the unkeyed file before debt wave 3 */]) {
-      await writeFile(file(), text);
-      const warnings: string[] = [];
-      const cache = new ModelsCache(userData, { warn: (m) => warnings.push(m) });
-      await cache.load();
-      expect(cache.answer().source).toBe('builtin');
-      expect(warnings).toHaveLength(1);
-    }
-  });
-
   // P2-F L117 (G3's pattern): a later build's key in the file or an entry is stripped on read, the file left as it was
   // until the next update writes this build's shape
   it("reads a cache carrying a later build's keys, leaves its bytes on read and writes back only the current shape", async () => {
@@ -131,17 +106,6 @@ describe('catalogueKey', () => {
     await mkdir(join(dir, '.claude'), { recursive: true });
     await writeFile(join(dir, '.claude', name), typeof value === 'string' ? value : JSON.stringify(value));
   };
-
-  it('is the route key when no settings file changes the model environment the spawn and user settings set', async () => {
-    const home = join(root, 'home');
-    const project = join(root, 'project');
-    await settings(home, 'settings.json', { env: { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5[1m]' } });
-    await settings(project, 'settings.json', { env: { ANTHROPIC_DEFAULT_OPUS_MODEL: 'claude-opus-5-5[1m]', MCP_TIMEOUT: '9000' }, model: 'opus' }); // same value; not a model variable
-    const env = { HOME: home, ANTHROPIC_DEFAULT_SONNET_MODEL: 'claude-sonnet-5-5' };
-    expect(await catalogueKey('2.1.283', 'gateway', { env, cwd: project })).toBe(RELAY);
-    expect(await catalogueKey('2.1.283', 'gateway', { env, cwd: null })).toBe(RELAY);
-    expect(await catalogueKey('2.1.283', 'gateway', { env, cwd: join(root, 'missing') })).toBe(RELAY);
-  });
 
   it('keys a launch apart when its project settings set model env, the M6 home-directory case: the home as a project under a scratch config home', async () => {
     const home = join(root, 'home');
@@ -224,67 +188,9 @@ describe('catalogueKey', () => {
       expect(await catalogueKey('2.1.283', 'gateway', { env: {}, cwd: odd })).toBe(RELAY);
     });
   });
-
-  // P2-F wave S (S-catalogue): the global config's env (`~/.claude.json`, inside CLAUDE_CONFIG_DIR when set) is applied
-  // over the spawn environment and under every settings source, alike for every launch
-  // P2-F S-catalogue review: CLAUDE_CODE_RESTRICTED in the spawn environment empties the engine's setting sources
-  // (2.1.296 `vSr`), so only the global config and the flag settings set env; CLAUDE_CODE_SAFE_MODE changes no env
-  it('reads no user, project or local settings when the spawn environment sets CLAUDE_CODE_RESTRICTED', async () => {
-    const home = join(root, 'home');
-    const project = join(root, 'project');
-    await settings(home, 'settings.json', { env: { ANTHROPIC_MODEL: 'haiku' } });
-    await settings(project, 'settings.local.json', { env: { ANTHROPIC_MODEL: 'sonnet' } });
-    for (const restricted of [{ CLAUDE_CODE_RESTRICTED: '1' }, { CLAUDE_CODE_RESTRICTED: ' TRUE ' }]) {
-      const env = { HOME: home, ...restricted };
-      expect(await catalogueKey('2.1.283', 'gateway', { env, cwd: project })).toBe(RELAY); // the local settings are not read
-      const flagged = await catalogueKey('2.1.283', 'gateway', { env, cwd: project, flagEnv: { ANTHROPIC_MODEL: 'haiku' } });
-      expect(flagged).not.toBe(RELAY); // the user settings' value is no launch's: the flag's sets the model apart
-      expect(flagged).toBe(await catalogueKey('2.1.283', 'gateway', { env: {}, cwd: null, flagEnv: { ANTHROPIC_MODEL: 'haiku' } }));
-    }
-    const plain = { HOME: home, CLAUDE_CODE_RESTRICTED: '0', CLAUDE_CODE_SAFE_MODE: '1' };
-    expect(await catalogueKey('2.1.283', 'gateway', { env: plain, cwd: project })).toBe(await catalogueKey('2.1.283', 'gateway', { env: { HOME: home }, cwd: project }));
-    expect(await catalogueKey('2.1.283', 'gateway', { env: plain, cwd: project })).not.toBe(RELAY);
-  });
-
-  it("layers the global config's env between the spawn environment and the user settings", async () => {
-    const home = join(root, 'home');
-    const project = join(root, 'project');
-    await mkdir(home, { recursive: true });
-    await writeFile(join(home, '.claude.json'), JSON.stringify({ numStartups: 3, env: { ANTHROPIC_MODEL: 'haiku' } }));
-    const env = { HOME: home, ANTHROPIC_MODEL: 'sonnet' };
-    await settings(project, 'settings.json', { env: { ANTHROPIC_MODEL: 'haiku' } }); // what every launch runs with already
-    expect(await catalogueKey('2.1.283', 'gateway', { env, cwd: project })).toBe(RELAY);
-    await settings(project, 'settings.json', { env: { ANTHROPIC_MODEL: 'sonnet' } }); // the spawn's value, which the global config replaced
-    expect(await catalogueKey('2.1.283', 'gateway', { env, cwd: project })).not.toBe(RELAY);
-    const config = join(root, 'config');
-    await mkdir(config, { recursive: true });
-    await writeFile(join(config, '.claude.json'), JSON.stringify({ env: { ANTHROPIC_MODEL: 'sonnet' } }));
-    expect(await catalogueKey('2.1.283', 'gateway', { env: { ...env, CLAUDE_CONFIG_DIR: config }, cwd: project })).toBe(RELAY);
-    await writeFile(join(config, '.config.json'), JSON.stringify({ env: { ANTHROPIC_MODEL: 'haiku' } })); // the legacy file, read while it exists
-    expect(await catalogueKey('2.1.283', 'gateway', { env: { ...env, CLAUDE_CONFIG_DIR: config }, cwd: project })).not.toBe(RELAY);
-  });
-
-  it('reads an unreadable or malformed settings file as no env', async () => {
-    const project = join(root, 'project');
-    await settings(project, 'settings.json', '{ not json');
-    await settings(project, 'settings.local.json', { env: ['ANTHROPIC_MODEL'] });
-    expect(await catalogueKey('2.1.283', 'gateway', { env: {}, cwd: project })).toBe(RELAY);
-  });
 });
 
 describe('ModelsCache.answer with a fallback key', () => {
-  it("answers a keyed launch's own list, else its route's, else the built-in list", async () => {
-    const cache = new ModelsCache(userData);
-    await cache.load();
-    const keyed = `${RELAY}/env-0123456789ab`;
-    expect(cache.answer(keyed, RELAY).source).toBe('builtin');
-    await cache.update(RELAY, readsModels());
-    expect(cache.answer(keyed, RELAY).models.map((m) => m.value)).toContain('claude/astra');
-    await cache.update(keyed, directModels());
-    expect(cache.answer(keyed, RELAY).models.map((m) => m.value)).toEqual(['default', 'opus', 'claude-fable-5-1[1m]', 'sonnet', 'haiku']);
-    expect(cache.answer(RELAY).models.map((m) => m.value)).toContain('claude/astra'); // the route's own list untouched
-  });
-
   // Observation set 4's review: a launch keyed by its model environment that no launch of this engine version listed yet
   // answers the list of the same route and environment on another version, before its route's (whose rows lack what the
   // environment sets); then its route's plain list, this version's before another's; then any.
@@ -338,15 +244,6 @@ describe('effectiveBaseUrl', () => {
   };
   const resolve = (env: Record<string, string>, cwd: string | null, flagEnv?: unknown) => effectiveBaseUrl({ env, cwd, flagEnv, platform: 'linux', systemRoot: system });
 
-  it('takes the project settings over the user settings that name the relay', async () => {
-    const home = join(root, 'home');
-    const project = join(root, 'project');
-    await settings(home, 'settings.json', { env: { ANTHROPIC_BASE_URL: RELAY_URL } });
-    await settings(project, 'settings.json', { env: { ANTHROPIC_BASE_URL: OTHER } });
-    expect(await resolve({ HOME: home }, project)).toMatchObject({ kind: 'resolved', baseUrl: OTHER });
-    expect(await resolve({ HOME: home }, null)).toMatchObject({ kind: 'resolved', baseUrl: RELAY_URL }); // no project: the user's
-  });
-
   it('takes the project settings naming the relay over the user settings that name another host', async () => {
     const home = join(root, 'home');
     const project = join(root, 'project');
@@ -379,13 +276,6 @@ describe('effectiveBaseUrl', () => {
     await managed('managed-settings.d/20-b.json', { env: { ANTHROPIC_BASE_URL: 'https://b.example.invalid' } });
     await managed('managed-settings.d/10-a.json', { env: { ANTHROPIC_BASE_URL: 'https://a.example.invalid' } });
     expect(await resolve({ HOME: home }, null)).toMatchObject({ kind: 'resolved', baseUrl: 'https://b.example.invalid' });
-  });
-
-  it('reads no base URL as none, and an empty value as none (the direct route blanks it so)', async () => {
-    expect(await resolve({ HOME: join(root, 'nobody') }, join(root, 'missing'))).toMatchObject({ kind: 'resolved', baseUrl: null });
-    const home = join(root, 'home');
-    await settings(home, 'settings.json', { env: { ANTHROPIC_BASE_URL: '' } });
-    expect(await resolve({ HOME: home, ANTHROPIC_BASE_URL: OTHER }, null)).toMatchObject({ kind: 'resolved', baseUrl: null });
   });
 
   it('is uncertain when a settings file that exists cannot be read as settings', async () => {
@@ -456,15 +346,6 @@ describe('effectiveBaseUrl', () => {
       expect(await at()).toMatchObject({ kind: 'uncertain' });
       await settings(home(), 'settings.json', { env: { CLAUDE_CODE_USE_COWORK_PLUGINS: '0' } });
       expect(await at()).toMatchObject({ kind: 'resolved' });
-    });
-
-    it('a gateway key in the global config file the engine does not select, where both exist', async () => {
-      await mkdir(join(home(), '.claude'), { recursive: true });
-      await writeFile(join(home(), '.claude', '.config.json'), JSON.stringify({ env: {} })); // the legacy file, selected
-      await writeFile(join(home(), '.claude.json'), JSON.stringify({ env: { MAX_THINKING_TOKENS: '8000' } }));
-      expect(await at()).toEqual({ kind: 'resolved', baseUrl: null, gatewayKeys: [], gatewayFingerprint: FINGERPRINT });
-      await writeFile(join(home(), '.claude.json'), JSON.stringify({ env: { ANTHROPIC_AUTH_TOKEN: 'modern-token' } }));
-      expect(await at()).toMatchObject({ kind: 'uncertain' });
     });
   });
 

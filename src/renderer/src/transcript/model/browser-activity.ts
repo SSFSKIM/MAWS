@@ -2,8 +2,8 @@
 // attached to the session's `js` call it happened under. The agent's browser work arrives as `js` calls, opaque to MAWS;
 // main synthesizes the activity from the CDP stream (`browser.agent.activity`) and the window keeps it as live state
 // (tools/browser/agent/activity.ts). It is never an X1 event and never enters TranscriptState or the per-turn derive:
-// the transcript view places its rows among the derived ones (`withBrowserActivityRows`), so the derive memo and the
-// snapshot suite are untouched, and old journals render exactly as before.
+// the transcript view places its rows among the derived ones (`withBrowserActivityRows`), so the derive memo is
+// untouched, and old journals render exactly as before.
 //
 // The rule: an activity goes to the session's `js` call in flight at its time (started at or before it, with no result
 // yet or a result at or after it), else to the latest `js` call of the turn it fell in that started before it, else it

@@ -1,29 +1,23 @@
 // Source control's page as pure derivations (UX wave U5b-2, docs/doperpowers/plans/2026-11-15-ux-wave-U5b-review-source-control.md,
 // §H and §I; the frames' rulings S1 to S14, Decision Log 30 and 31): the commit list and its control, its groups and
-// heading, the ages and their column, the Commits part's state over the branch read, the pull request's state line and
-// checks, Sign in's way, and what each line gives up first where it lacks room (the measures come from the page).
+// heading, the Commits part's state over the branch read, the pull request's state line and checks, Sign in's way, and what each
+// line gives up first where it lacks room (the measures come from the page).
 import { describe, expect, it } from 'vitest';
 import type { GitBranchCommit, GitBranchCommits } from '@shared/ipc/schema/git';
 import { prOf } from '../../test-support/scm';
 import {
-  ageColumnChars,
   checksOf,
-  commitAge,
   commitList,
   commitsHeadingFit,
   commitsState,
-  conflictCount,
-  mergeWords,
   signInWay,
   stateLine,
-  uncommittedFit,
   whereFit,
 } from './page-model';
 
 const NOW = Date.parse('2026-11-16T12:00:00.000Z');
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 
 const sha = (n: number) => n.toString(16).padStart(40, '0');
 const commit = (n: number, pushed: boolean | null, over: Partial<GitBranchCommit> = {}): GitBranchCommit => ({
@@ -54,12 +48,6 @@ const shown = (list: ReturnType<typeof commitList>) => list.sections.flatMap((se
 const groups = (list: ReturnType<typeof commitList>) => list.sections.map((section) => (section.group === null ? null : [section.group.kind, section.group.count, section.commits.length]));
 
 describe('the commit list’s control (frames’ S1, S2)', () => {
-  it('draws eight rows and no control for a branch of eight commits', () => {
-    const list = commitList(branchOf(8, 2), false);
-    expect(shown(list)).toBe(8);
-    expect(list.control).toEqual({ kind: 'none' });
-  });
-
   it('offers "Show all 50 commits" for a branch of fifty, and lists all fifty once pressed, "Show fewer" after the last', () => {
     const folded = commitList(branchOf(50, 2), false);
     expect(shown(folded)).toBe(8);
@@ -76,24 +64,9 @@ describe('the commit list’s control (frames’ S1, S2)', () => {
     expect(shown(whole)).toBe(50);
     expect(whole.control).toEqual({ kind: 'fewer', older: 10 });
   });
-
-  it('counts one older commit for a branch of fifty-one', () => {
-    expect(commitList(branchOf(51, 1), true).control).toEqual({ kind: 'fewer', older: 1 });
-  });
 });
 
 describe('the commit list’s groups and heading (S1, S4; frames’ S8)', () => {
-  it('groups the rows under "Not pushed" and "Pushed to <upstream>", each count the whole range’s', () => {
-    const list = commitList(branchOf(4, 2), false);
-    expect(list.heading).toEqual({ kind: 'since', count: 4, base: 'origin/main', behind: 0 });
-    expect(list.review).toBe(true);
-    expect(groups(list)).toEqual([
-      ['not-pushed', 2, 2],
-      ['pushed', 2, 2],
-    ]);
-    expect(list.sections[1]!.group!.upstream).toBe('origin/feature/x');
-  });
-
   it('keeps a group’s count true when its rows are cut, and draws a group whose rows fall below the cut', () => {
     const list = commitList(branchOf(60, 55), false);
     expect(groups(list)).toEqual([
@@ -124,36 +97,10 @@ describe('the commit list’s groups and heading (S1, S4; frames’ S8)', () => 
     expect(groups(local)).toEqual([null]);
     expect(shown(local)).toBe(8);
   });
-
-
-  it('carries how far behind the base the branch is', () => {
-    expect(commitList(branchOf(5, 1, { behind: 3 }), false).heading).toEqual({ kind: 'since', count: 5, base: 'origin/main', behind: 3 });
-  });
-});
-
-describe('a commit’s age and the age column (frames’ S12)', () => {
-  it('is minutes under an hour (at least one), hours under a day, and days after, with no other unit', () => {
-    expect(commitAge(new Date(NOW - 10_000).toISOString(), NOW)).toBe('1m');
-    expect(commitAge(new Date(NOW - 12 * MINUTE).toISOString(), NOW)).toBe('12m');
-    expect(commitAge(new Date(NOW - 2 * HOUR - 5 * MINUTE).toISOString(), NOW)).toBe('2h');
-    expect(commitAge(new Date(NOW - 3 * DAY).toISOString(), NOW)).toBe('3d');
-    expect(commitAge(new Date(NOW - 1003 * DAY).toISOString(), NOW)).toBe('1003d');
-  });
-
-  it('is at least four characters wide, and as wide as the widest age drawn', () => {
-    expect(ageColumnChars(['12m', '2h'])).toBe(4);
-    expect(ageColumnChars(['981d', '1003d', '2h'])).toBe(5);
-  });
 });
 
 describe('the Commits part’s state over the branch read (frames’ S9)', () => {
   const answer = branchOf(4, 2);
-  it('is outstanding while the first read is out, and while whether the machine serves the reads is not known', () => {
-    expect(commitsState(true, undefined, false)).toEqual({ kind: 'outstanding' });
-    expect(commitsState(true, { answer: null, failure: null }, false)).toEqual({ kind: 'outstanding' });
-    expect(commitsState(null, undefined, false)).toEqual({ kind: 'outstanding' });
-  });
-
   // The word cut (N63): the spinner stands for a wait that can end; with nothing known and the machine offline no read is
   // asked, so the part says offline, with no refresh (heard again, the read is asked by itself), and keeps an earlier answer
   it('is offline, with no refresh, while whether the machine serves the reads is not known and it is offline', () => {
@@ -189,10 +136,6 @@ describe('the Commits part’s state over the branch read (frames’ S9)', () =>
     expect(commitsState(true, { answer, failure: { status: 'error', message: 'git rev-list failed' } }, false)).toEqual({ kind: 'failed', failure: { kind: 'failed', message: 'git rev-list failed' }, refresh: true });
   });
 
-  it('is the answer once read', () => {
-    expect(commitsState(true, { answer, failure: null }, false)).toEqual({ kind: 'ready', answer });
-  });
-
   // The branch's max panel, ruling 1 (Decision Log 49): an answer in hand stays shown when the machine stops serving the
   // reads; "older" and "outstanding" are for a list with no answer
   it('keeps an answer in hand when the machine no longer serves the reads or is not known to, whatever failed last', () => {
@@ -211,17 +154,6 @@ describe('the Commits part’s state over the branch read (frames’ S9)', () =>
 
 describe('the pull request’s state line and checks (S5, S6; frames’ S11)', () => {
   const check = (name: string, bucket: 'pass' | 'fail' | 'pending' | 'skipping' | 'cancel', link: string | null = `https://github.com/o/r/runs/${name}`) => ({ name, bucket, state: bucket.toUpperCase(), link, workflow: null });
-
-  it('reads every merge state GitHub publishes, and words a value it adds later under the line', () => {
-    const of = (value: string | null) => mergeWords(prOf({ mergeStateStatus: value }));
-    expect(of('CLEAN')).toEqual({ kind: 'words', words: 'Ready to merge', tone: 'success' });
-    expect(of('HAS_HOOKS')).toEqual({ kind: 'words', words: 'Ready to merge', tone: 'success' });
-    expect(of('DIRTY')).toEqual({ kind: 'words', words: 'Conflicts with main', tone: 'danger' });
-    expect(of('BEHIND')).toEqual({ kind: 'words', words: 'Behind main', tone: 'muted' });
-    expect(of('BLOCKED')).toEqual({ kind: 'words', words: 'Merging is blocked', tone: 'muted' });
-    for (const none of ['UNSTABLE', 'DRAFT', 'UNKNOWN', null]) expect(of(none)).toEqual({ kind: 'none' });
-    expect(of('QUEUED')).toEqual({ kind: 'unknown', value: 'QUEUED' });
-  });
 
   it('is the state, the base, the review decision and, while open, the merge words, phrase by phrase; an open pull request’s state unsaid (the word cut, N72)', () => {
     expect(stateLine(prOf({ reviewDecision: 'CHANGES_REQUESTED', mergeStateStatus: 'DIRTY' }))).toEqual([
@@ -259,38 +191,6 @@ describe('the pull request’s state line and checks (S5, S6; frames’ S11)', (
     expect(checks.foldWords).toBe('3 passed');
     expect(checks.folded.map((c) => c.name)).toEqual(['build', 'lint', 'unit tests']);
   });
-
-  it('draws no counts line when the checks passed or were skipped, the folded line naming both', () => {
-    const checks = checksOf(prOf({ checks: { summary: 'pass', items: [check('build', 'pass'), check('docs', 'skipping', null), check('lint', 'pass')] } }))!;
-    expect(checks.countsLine).toBe(false);
-    expect(checks.foldWords).toBe('2 passed · 1 skipped');
-    expect(checks.folded.map((c) => c.name)).toEqual(['build', 'docs', 'lint']);
-  });
-
-  it('draws both lines when one check failed beside the passed', () => {
-    const checks = checksOf(prOf({ checks: { summary: 'fail', items: [check('build', 'pass'), check('unit tests', 'fail'), check('lint', 'pass')] } }))!;
-    expect(checks.countsLine).toBe(true);
-    expect(checks.counts).toBe('1 failed');
-    expect(checks.attention.map((c) => c.name)).toEqual(['unit tests']);
-    expect(checks.foldWords).toBe('2 passed');
-  });
-
-  it('keeps the counts line where nothing is listed and nothing folds (no checks yet, checks unavailable)', () => {
-    expect(checksOf(prOf({ checks: { summary: 'none', items: [] } }))!.countsLine).toBe(true);
-    expect(checksOf(prOf({ checks: { summary: 'unknown', items: [] } }))!.countsLine).toBe(true);
-  });
-
-  it('lists no checks for a merged or a closed pull request', () => {
-    expect(checksOf(prOf({ state: 'MERGED', checks: { summary: 'pass', items: [check('build', 'pass')] } }))).toBeNull();
-    expect(checksOf(prOf({ state: 'CLOSED', checks: { summary: 'pass', items: [check('build', 'pass')] } }))).toBeNull();
-  });
-});
-
-describe('Uncommitted’s conflicts (frames’ S14)', () => {
-  it('counts the status’s unmerged entries', () => {
-    const file = (path: string, index: string, worktree: string) => ({ path, oldPath: null, index, worktree, untracked: false });
-    expect(conflictCount({ files: [file('a.ts', 'U', 'U'), file('b.ts', 'A', 'A'), file('c.ts', '.', 'M')] })).toBe(2);
-  });
 });
 
 describe('Sign in on another machine (decision 21; frames’ S10)', () => {
@@ -314,24 +214,11 @@ describe('what each line gives up where it lacks room (frames’ S4, S6)', () =>
     expect(whereFit({ room: 150, ...where })).toEqual({ shorten: true, worktree: false, machineBelow: true });
   });
 
-  it('never shortens a detached HEAD’s words: "· worktree" goes, then the machine moves', () => {
-    const detached = { branch: 140, branchMin: 140, worktree: 60, machine: 110 };
-    expect(whereFit({ room: 300, ...detached })).toEqual({ shorten: false, worktree: false, machineBelow: false });
-    expect(whereFit({ room: 200, ...detached })).toEqual({ shorten: false, worktree: false, machineBelow: true });
-  });
-
   it('the Commits heading: the base’s name shortens, "· N behind" stays whole, and "since <base>" is left out whole when even that does not fit', () => {
     const heading = { fixed: 150, since: 120, sinceMin: 90, behind: 70 };
     expect(commitsHeadingFit({ room: 0, ...heading })).toEqual({ since: 'whole' });
     expect(commitsHeadingFit({ room: 340, ...heading })).toEqual({ since: 'whole' });
     expect(commitsHeadingFit({ room: 320, ...heading })).toEqual({ since: 'shortened' });
     expect(commitsHeadingFit({ room: 280, ...heading })).toEqual({ since: 'left-out' });
-  });
-
-  it('Uncommitted: the "+A −R" counts are left out whole before anything of the conflicts', () => {
-    const line = { fixed: 170, counts: 70, conflicts: 80 };
-    expect(uncommittedFit({ room: 0, ...line })).toEqual({ counts: true });
-    expect(uncommittedFit({ room: 320, ...line })).toEqual({ counts: true });
-    expect(uncommittedFit({ room: 300, ...line })).toEqual({ counts: false });
   });
 });

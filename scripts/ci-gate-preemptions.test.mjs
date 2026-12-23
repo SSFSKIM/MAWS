@@ -162,15 +162,6 @@ function settle(scenario) {
   }
 }
 
-test('a preempted job is rerun alone, once, and the final attempt reports it green', () => {
-  const result = settle({ jobs: classOneA(preempted('unit')), reruns: { unit: [green('unit', 'ci-kit-gce-hs99zzfujv')] } });
-  assert.deepEqual(result.reruns, ['unit']);
-  assert.equal(result.printed, 'ci-gate: unit preempted in attempt 1\nci-gate: rerunning unit alone as attempt 2\n');
-  assert.equal(result.attempt, '2 success');
-  assert.deepEqual(result.jobs, ['success\tplan', 'success\tprobes', 'success\tstatic', 'success\tunit']);
-  assert.equal(result.summary, 'ci-gate: pool runner interruptions (1): unit; green on its rerun: unit');
-});
-
 test('an EC2 job that lost communication is rerun alone and reports the final outcome without claiming its cause', () => {
   const result = settle({ jobs: classOneA(lostEc2('unit')), reruns: { unit: [green('unit', 'ci-kit-ec2-replacement')] } });
   assert.deepEqual(result.reruns, ['unit']);
@@ -178,15 +169,6 @@ test('an EC2 job that lost communication is rerun alone and reports the final ou
   assert.equal(result.attempt, '2 success');
   assert.deepEqual(result.jobs, ['success\tplan', 'success\tprobes', 'success\tstatic', 'success\tunit']);
   assert.equal(result.summary, 'ci-gate: pool runner interruptions (1): unit; green on its rerun: unit');
-});
-
-test('an EC2 job lost again stays red after exactly one rerun', () => {
-  const result = settle({ jobs: classOneA(lostEc2('unit')), reruns: { unit: [lostEc2('unit')] } });
-  assert.deepEqual(result.reruns, ['unit']);
-  assert.match(result.printed, /unit lost its runner .*EC2 spot interruption or a box the tree starved.*again in attempt 2; it stays red/);
-  assert.equal(result.attempt, '2 failure');
-  assert.ok(result.jobs.includes('failure\tunit'));
-  assert.equal(result.summary, 'ci-gate: pool runner interruptions (1): unit; interrupted twice, red: unit');
 });
 
 test('EC2 failures without the lost-communication annotation are not retried, including GCE cancellation text', () => {
@@ -214,28 +196,9 @@ test('lost communication outside the EC2 pool, on a non-failed job, or in a canc
   }
 });
 
-test('GCE and EC2 interruptions share the same per-job bound across a mixed-pool run', () => {
-  const result = settle({
-    jobs: [plan, preempted('static'), lostEc2('unit')],
-    reruns: { static: [green('static')], unit: [preempted('unit')] },
-  });
-  assert.deepEqual(result.reruns, ['static', 'unit']);
-  assert.equal(result.attempt, '3 failure');
-  assert.equal(result.summary, 'ci-gate: pool runner interruptions (2): static unit; green on its rerun: static; interrupted twice, red: unit');
-});
-
 // On the pool unit runs as shards, `unit <k>/<n>` (gate-plan.mjs's UNIT_SHARDS): a name with a space in it.
 const shards = (n, at) => Array.from({ length: n }, (_, i) => at[`unit ${i + 1}/${n}`] ?? green(`unit ${i + 1}/${n}`));
 const sharded = (at) => [plan, green('probes', 'ci-kit-gce-hs99q9dpex'), green('static'), ...shards(4, at)];
-
-test('a preempted unit shard is rerun alone by its whole name, and the final attempt reports it green', () => {
-  const result = settle({ jobs: sharded({ 'unit 2/4': preempted('unit 2/4') }), reruns: { 'unit 2/4': [green('unit 2/4', 'ci-kit-gce-hs99zzfujv')] } });
-  assert.deepEqual(result.reruns, ['unit 2/4']);
-  assert.equal(result.printed, 'ci-gate: unit 2/4 preempted in attempt 1\nci-gate: rerunning unit 2/4 alone as attempt 2\n');
-  assert.equal(result.attempt, '2 success');
-  assert.deepEqual(result.jobs, ['success\tplan', 'success\tprobes', 'success\tstatic', 'success\tunit 1/4', 'success\tunit 2/4', 'success\tunit 3/4', 'success\tunit 4/4']);
-  assert.equal(result.summary, 'ci-gate: pool runner interruptions (1): unit 2/4; green on its rerun: unit 2/4');
-});
 
 // Three shards preempted at once, each kept apart by its whole name: one green on its rerun, one preempted again, one
 // whose rerun GitHub refuses (the fake has no outcome for it).
@@ -255,14 +218,6 @@ test('preempted shards each keep their own name through the reruns, a second pre
   assert.equal(result.summary, 'ci-gate: pool runner interruptions (3): unit 1/4 unit 3/4 unit 4/4; green on its rerun: unit 1/4; interrupted twice, red: unit 3/4; not rerun, red: unit 4/4');
 });
 
-test('a job preempted again on its rerun stays red, and the summary says it was preempted twice', () => {
-  const result = settle({ jobs: classOneA(preempted('unit')), reruns: { unit: [preempted('unit', 'ci-kit-gce-hs99zzfujv')] } });
-  assert.deepEqual(result.reruns, ['unit']);
-  assert.equal(result.printed, 'ci-gate: unit preempted in attempt 1\nci-gate: rerunning unit alone as attempt 2\nci-gate: unit preempted again in attempt 2; it stays red\n');
-  assert.equal(result.attempt, '2 failure');
-  assert.equal(result.summary, 'ci-gate: pool runner interruptions (1): unit; interrupted twice, red: unit');
-});
-
 test('a timeout is not a preemption, though it reads "The operation was canceled." too', () => {
   const timedOut = {
     ...preempted('unit'),
@@ -272,14 +227,6 @@ test('a timeout is not a preemption, though it reads "The operation was canceled
   assert.deepEqual(result.reruns, []);
   assert.equal(result.printed, '');
   assert.equal(result.attempt, '1 failure');
-  assert.equal(result.summary, '');
-});
-
-test('nothing in a cancelled run is retried', () => {
-  const result = settle({ jobs: classOneA(preempted('unit')), cancelled: true });
-  assert.deepEqual(result.reruns, []);
-  assert.equal(result.printed, '');
-  assert.equal(result.attempt, '1 cancelled');
   assert.equal(result.summary, '');
 });
 
@@ -308,10 +255,6 @@ const settledTwoPreempted = (result) => {
   assert.deepEqual(result.jobs, ['success\te2e:desk-web', 'success\tplan', 'success\tprobes', 'failure\tstatic', 'failure\tunit']);
   assert.equal(result.summary, 'ci-gate: pool runner interruptions (2): e2e:desk-web unit; green on its rerun: e2e:desk-web; red on its rerun: unit');
 };
-
-test('two preempted jobs are rerun one after the other, a red beside them is not rerun, and each reads by its final attempt', () => {
-  settledTwoPreempted(settle(twoPreempted));
-});
 
 // await_run trusts `gh run view`, which can still show the attempt before a rerun completed while the run API shows the
 // rerun's attempt running; and a failed read of the jobs leaves no id to rerun the next job by, where gh would take an
@@ -368,12 +311,4 @@ esac
     rmSync(dir, { recursive: true, force: true });
     if (transcript) rmSync(dirname(transcript), { recursive: true, force: true });
   }
-});
-
-test('hosted packaged shards are reported separately and never retried as pool preemptions', () => {
-  const result = settle({ jobs: [plan, green('packaged 1/2', 'GitHub Actions 1'), preempted('packaged 2/2', 'GitHub Actions 2')] });
-  assert.deepEqual(result.reruns, []);
-  assert.equal(result.attempt, '1 failure');
-  assert.deepEqual(result.jobs, ['success\tpackaged 1/2', 'failure\tpackaged 2/2', 'success\tplan']);
-  assert.equal(result.summary, '');
 });

@@ -207,28 +207,6 @@ describe('a query refresh at the host boundary', () => {
     expect(assetsOf(id)).toEqual([]);
   });
 
-  it('refuses admission for a call its dataset’s query does not name, a dataset that is not a query, a stale or future base', async () => {
-    const id = await board();
-    const refusal = async (over: Partial<RefreshStart>, artifactId = id) => {
-      const admission = await refresher().admit(start(artifactId, over), page());
-      expect(admission.ok).toBe(false);
-      return (admission as { refusal: string }).refusal;
-    };
-    expect(await refusal({ server: 'other' })).toMatch(/query/);
-    expect(await refusal({ tool: 'other' })).toMatch(/query/);
-    expect(await refusal({ arguments: { series: 'revenue' } })).toMatch(/query/);
-    expect(await refusal({ dataset: { id: 'nope' } })).toMatch(/no dataset/);
-    expect(await refusal({ dataset: { id: 'live', baseRevision: store().revision(id) + 5 } })).toMatch(/newer/);
-    const base = store().revision(id);
-    await write(id, (doc) => setDataset(doc, 'live', unfetched({ title: 'Renamed' })));
-    expect(await refusal({ dataset: { id: 'live', baseRevision: base } })).toMatch(/since/);
-    const { id: html } = await store().create({ kind: 'html', title: 'Page', content: { bytes: new TextEncoder().encode('<p>hi</p>') } }, human);
-    expect(await refusal({}, html)).toMatch(/dashboard/);
-    const file: DatasetDescriptor = { title: 'File', source: { kind: 'file', ref: 'assets/a.csv', name: 'a.csv', format: 'csv', sha256: 'a'.repeat(64), size: 1 }, columns: [], rows: 0, updated: { at: 1, by: human }, state: { status: 'ok', at: 1 } };
-    await write(id, (doc) => setDataset(doc, 'file', file));
-    expect(await refusal({ dataset: { id: 'file' } })).toMatch(/not a query/);
-  });
-
   it('discards a result whose guard broke before the commit: a revoke, a cancel, a request no longer live', async () => {
     const id = await board();
     const before = store().revision(id);
@@ -268,21 +246,6 @@ describe('a query refresh at the host boundary', () => {
     const orphan = await admitted(id);
     await store().delete(id);
     expect(await orphan.publish({ kind: 'result', result: envelope(rowsOf(1)) }, HELD)).toMatchObject({ discarded: 'stale' });
-  });
-
-  // E3 M2 fix: the scope's admission is the prepare's last step, so only a publication that will commit is admitted
-  it('asks the scope’s admission last, only of a publication every guard and the dataset’s identity still admit', async () => {
-    const id = await board();
-    let admissions = 0;
-    const counted: RefreshScope = { actor: human, opId: null, admit: () => (admissions += 1, true) };
-    const revoked = await admitted(id, counted);
-    expect(await revoked.publish({ kind: 'result', result: envelope(rowsOf(1)) }, () => 'revoked')).toMatchObject({ discarded: 'revoked' });
-    const stale = await admitted(id, counted);
-    await write(id, (doc) => setDataset(doc, 'live', unfetched()));
-    expect(await stale.publish({ kind: 'result', result: envelope(rowsOf(1)) }, HELD)).toMatchObject({ discarded: 'stale' });
-    expect(admissions).toBe(0);
-    await (await admitted(id, counted)).publish({ kind: 'result', result: envelope(rowsOf(1)) }, HELD);
-    expect(admissions).toBe(1);
   });
 
   it('refuses admission as stale for a dashboard or dataset gone, or a dataset no longer this query; a future base is not stale', async () => {

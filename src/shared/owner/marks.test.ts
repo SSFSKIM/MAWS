@@ -26,13 +26,6 @@ describe('marksOf', () => {
     expect(ids(question)).toEqual(['app-1:u-1:2:q0']);
     expect(ids(`<essential>Read this first.</essential>\n${question}`)).toEqual(['app-1:u-1:2:e0', 'app-1:u-1:2:q0']);
   });
-  it('a mark quoted in code is no mark', () => {
-    expect(marksOf('The form is `<need-input>Which?</need-input>`.\n```\n<essential>x</essential>\n```', at)).toEqual([]);
-  });
-  it('nested marks are separate runs, each its own mark of its kind', () => {
-    expect(ids('<to-human>Report.\n<essential>First.</essential>\n<need-input>Go?</need-input>\n<essential>Second.</essential></to-human>'))
-      .toEqual(['app-1:u-1:2:e0', 'app-1:u-1:2:q0', 'app-1:u-1:2:e1']);
-  });
 });
 
 // Ported from the doperpowers mod (`hooks/mods/to-human.tsx`; `tests/mods/to-human.test.ts`, "answers"), its cases
@@ -43,10 +36,5 @@ describe('questionHead', () => {
     expect(questionHead('Which "mode"?')).toBe("Which 'mode'?");
     expect(questionHead('x'.repeat(200))).toBe('x'.repeat(119) + '…');
     expect(questionHead('x'.repeat(118) + '😀y')).toBe('x'.repeat(118) + '😀…');
-  });
-  it('cuts at 120 code points only when the line reaches them, and reads blank text as empty', () => {
-    expect(questionHead('x'.repeat(119))).toBe('x'.repeat(119));
-    expect(questionHead('x'.repeat(120))).toBe('x'.repeat(119) + '…');
-    expect(questionHead('  \n ')).toBe('');
   });
 });

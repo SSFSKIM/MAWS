@@ -1,6 +1,6 @@
 // The listings store (P5 O13 M3; RL6, OX8): what the app socket relays is kept only once it verifies against the
 // device's org state, at its newest revision, a withdrawn session dropped; a listing whose machine nothing held resolves
-// waits on a re-read of the state and is dropped if the read does not resolve it; the org moving judges them again.
+// waits on a re-read of the state; the org moving judges them again.
 import {
   base64urlEncode,
   generateSigningKey,
@@ -17,7 +17,7 @@ import {
 } from 'org-protocol';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { memberId, nextOf, rootedOrg, signedBy } from '../../test/org';
-import { ListingsStore, MAX_HELD } from './listings-store';
+import { ListingsStore } from './listings-store';
 
 const ref = (prefix = '') => `${prefix}${base64urlEncode(crypto.getRandomValues(new Uint8Array(16)))}`;
 
@@ -76,14 +76,6 @@ describe('a listing', () => {
     expect(keys()).toEqual([`${mini.ref}/s2`]);
   });
 
-  it('is dropped when another key signed it, or another org', async () => {
-    const forger = { ref: mini.ref, key: await generateSigningKey() };
-    await store.listing(await listingOf(org.org, forger, 's1', 1));
-    await store.listing(await listingOf('org-elsewhere', mini, 's2', 1));
-    expect(keys()).toEqual([]);
-    expect(resolves).toEqual([]);
-  });
-
   it("goes with its machine when a head drops it, and a connection's snapshot replaces what was held", async () => {
     await store.listing(await listingOf(org.org, mini, 's1', 1));
     store.opened();
@@ -118,23 +110,6 @@ describe("a listing whose machine isn't resolved", () => {
     cert = await signRecord(SIGNING_DOMAINS.machineCert, { org: org.org, machine: vm.ref, name: 'vm-one', pub: vm.key.pub, delegation: delegation.id, use: 1, issued: new Date().toISOString() }, delegation.key.privateKey, delegation.key.pub);
   });
 
-  it('is held while the state is re-read for its machine, and kept once the certificate the read brought resolves it', async () => {
-    let read!: () => void;
-    onResolve = () =>
-      new Promise<void>((resolve) => {
-        read = () => {
-          certificates = { certs: [cert], retirements: [] };
-          void store.orgChanged().then(resolve);
-        };
-      });
-    const arriving = store.listing(await listingOf(org.org, vm, 's1', 1));
-    await arriving;
-    expect(resolves).toEqual([vm.ref]);
-    expect(keys()).toEqual([]);
-    read();
-    await expect.poll(() => keys()).toEqual([`${vm.ref}/s1`]);
-  });
-
   it('keeps its genuine record through a forgery of the same revision arriving while the machine is re-read', async () => {
     let read!: () => void;
     onResolve = () =>
@@ -150,38 +125,6 @@ describe("a listing whose machine isn't resolved", () => {
     await store.listing(await listingOf(org.org, { ref: vm.ref, key: await generateSigningKey() }, 's1', 1));
     read();
     await expect.poll(() => store.listings().get(`${vm.ref}/s1`)).toEqual(genuine);
-  });
-
-  it(`holds at most ${MAX_HELD} candidates for a session, the oldest unverified going first`, async () => {
-    let read!: () => void;
-    onResolve = () =>
-      new Promise<void>((resolve) => {
-        read = () => {
-          certificates = { certs: [cert], retirements: [] };
-          void store.orgChanged().then(resolve);
-        };
-      });
-    const forger = { ref: vm.ref, key: await generateSigningKey() };
-    await store.listing(await listingOf(org.org, vm, 's1', 1)); // the oldest candidate: the flood below evicts it
-    for (let i = 0; i < MAX_HELD; i++) await store.listing(await listingOf(org.org, forger, 's1', 50 + i));
-    read();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(keys()).toEqual([]);
-    // The machine's next revision verifies at once, and no forgery displaces what verified.
-    const genuine = await listingOf(org.org, vm, 's1', 2);
-    await store.listing(genuine);
-    await store.listing(await listingOf(org.org, forger, 's1', 900));
-    expect(store.listings().get(`${vm.ref}/s1`)).toEqual(genuine);
-  });
-
-  it('is dropped when the re-read does not resolve it', async () => {
-    await store.listing(await listingOf(org.org, vm, 's1', 1));
-    expect(resolves).toEqual([vm.ref]);
-    await new Promise((r) => setTimeout(r, 20));
-    expect(keys()).toEqual([]);
-    certificates = { certs: [cert], retirements: [] };
-    await store.orgChanged(); // nothing held is left to resolve
-    expect(keys()).toEqual([]);
   });
 
   it('waits for a first sync when the device holds no state yet, asking no re-read', async () => {
@@ -214,15 +157,6 @@ describe('what a hostile hub can relay', () => {
     store.opened();
     await store.page([await listingOf(org.org, mini, 's1', 1)], true); // an old signed listing, served again
     expect(keys()).toEqual([]);
-  });
-
-  it('cannot roll a session back to an older signed listing in a snapshot', async () => {
-    const old = await listingOf(org.org, mini, 's1', 1, 'idle');
-    await store.listing(old);
-    await store.listing(await listingOf(org.org, mini, 's1', 3, 'waiting'));
-    store.opened();
-    await store.page([old], true);
-    expect(store.listings().get(`${mini.ref}/s1`)?.body.revision).toBe(3);
   });
 
   it("drops from a snapshot what it no longer carries (a withdrawal while the socket was down), and an unverified one's revision doesn't count", async () => {

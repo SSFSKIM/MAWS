@@ -1,5 +1,5 @@
-// Static runtime edges only, adapted from .github/scripts/poppler-dependencies.test.mjs. This sees what specs
-// import, NOT what an Electron group's build puts in out/: choosing groups for that boundary remains the lander's rule.
+// Static runtime edges only. This sees what specs import, NOT what an Electron group's build puts in out/: choosing
+// groups for that boundary remains the lander's rule.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 

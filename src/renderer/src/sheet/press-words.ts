@@ -50,7 +50,7 @@ export interface SheetPresses {
 
 /** A queued line's words by the receipt's evidence (H4's table): stopped; running on a step that cannot apply a
  *  press's line; else as the sheet says a queued line today. */
-export function queuedWords(receipt: Record<string, unknown>, mac: string, live: boolean | null): string {
+function queuedWords(receipt: Record<string, unknown>, mac: string, live: boolean | null): string {
   if (receipt.running === false) return SHEET_WORDS.queuedStopped;
   if (receipt.running === true && (receipt.startSet === null || (typeof receipt.startSet === 'number' && receipt.startSet < QUESTION_DOOR_SET))) return W.startWait(mac);
   return live === false ? SHEET_WORDS.queuedStopped : SHEET_WORDS.queued;

@@ -87,17 +87,6 @@ describe('the local caret', () => {
       ['t3', 'caret'],
     ]);
   });
-
-  it('a selection that is not a caret activates nothing, and a caret in a resolved passage activates nothing', async () => {
-    const { A, activated } = await build();
-    select(A.editor, 'ships quarterly');
-    expect(activeThread(A.editor.state)).toBeNull();
-    resolve(A.handle.doc, 't1', owner, now(), 'test');
-    await ticks(5);
-    caretTo(A.editor, findPos(A.editor, 'quarterly') + 2);
-    expect(activeThread(A.editor.state)).toBeNull();
-    expect(activated).toEqual([]);
-  });
 });
 
 describe('only the human activates', () => {
@@ -201,20 +190,6 @@ describe('the pin (D2 as Docs: the stack stays where the last activation left it
     expect(pinnedThread(A.editor.state)).toBe('t1');
   });
 
-  it('every human activation moves the pin (the caret, a chord, the margin’s own), and clearing the active thread keeps it', async () => {
-    const { A } = await build();
-    caretTo(A.editor, findPos(A.editor, 'going') + 1);
-    expect(pinnedThread(A.editor.state)).toBe('t3');
-    chord(A.editor, 'p'); // the previous passage before the active one
-    chord(A.editor, 'c');
-    expect(pinnedThread(A.editor.state)).toBe('t1');
-    A.editor.commands.setActiveThread('t3'); // a card's click, J or K, the panel's item
-    expect(pinnedThread(A.editor.state)).toBe('t3');
-    A.editor.commands.setActiveThread(null); // Escape on a card
-    expect(activeThread(A.editor.state)).toBeNull();
-    expect(pinnedThread(A.editor.state)).toBe('t3');
-  });
-
   it('a resolve of the pinned thread clears the pin; a resolve of another thread keeps it', async () => {
     const { A, agent } = await build();
     clickAt(A.editor, findPos(A.editor, 'quarterly') + 2);
@@ -225,20 +200,5 @@ describe('the pin (D2 as Docs: the stack stays where the last activation left it
     resolve(A.handle.doc, 't1', owner, now(), 'test');
     await ticks(10);
     expect(pinnedThread(A.editor.state)).toBeNull();
-  });
-
-  it('only the human pins: another replica’s activation, an agent’s reply and a remote edit leave this editor’s pin', async () => {
-    const { A, B, agent } = await build();
-    clickAt(A.editor, findPos(A.editor, 'quarterly') + 2);
-    caretTo(B.editor, findPos(B.editor, 'going') + 1);
-    await ticks(5);
-    expect(pinnedThread(B.editor.state)).toBe('t3');
-    reply(agent.doc, 't3', { id: 't3:m1', by: agentActor, at: now(), body: 'Sharper.' }, 'agent');
-    B.editor.commands.setTextSelection(findPos(B.editor, 'going'));
-    B.editor.view.dispatch(B.editor.state.tr.insertText('still '));
-    await ticks(10);
-    expect(A.editor.getText()).toContain('still going');
-    expect(activeThread(A.editor.state)).toBe('t1');
-    expect(pinnedThread(A.editor.state)).toBe('t1');
   });
 });

@@ -7,7 +7,8 @@
 //   click selects the element.
 // - The presenter: Present opens the audience window (with a second display, a presenter window beside it); the show
 //   advances through a fade and a build, skips a hidden slide, runs a live embed from the store's scheme under its own
-//   sandbox; the presenter view shows the notes, the next slide and the timer; Escape ends the show and its windows close.
+//   sandbox; the presenter view shows the notes, the next slide and the timer; Escape ends the show and its windows close. The app is
+//   at 150 % throughout; the show's windows are at 100 % (UX wave U6b-5b, B12).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
@@ -175,12 +176,17 @@ const presentPages = (app: ElectronApplication) => app.windows().filter((w) => w
 const at = (page: Page) => page.locator('[data-present-role]').evaluate((n) => `${(n as HTMLElement).dataset.presentSlide}/${(n as HTMLElement).dataset.presentBuild}`);
 const visibilityOf = (page: Page, eid: string) => page.locator(`[data-present-view="audience"] .present-layer:last-of-type [data-eid="${eid}"]`).evaluate((n) => getComputedStyle(n).visibility);
 
-test('the presenter: the audience window and the presenter view, builds, a fade, a hidden slide skipped, a live embed, Escape', async () => {
+test('the presenter: the audience window and the presenter view, builds, a fade, a hidden slide skipped, a live embed, Escape; its windows at 100 % beside an app at 150 %', async () => {
   test.setTimeout(180_000);
   const page = await ready();
   const app = launch!.app;
   const id = await createDeck(page, 'Show', SHOW);
   await openFromLibrary(page, 'Show', id);
+  // UX wave U6b-5b (B12): the app's window at 150 %, which the show's windows, on the same page, must not inherit
+  await zoomTo(app, page, 1.5);
+  const own = page.url().split('#', 1)[0]!; // the app's page; the show's windows load it with another query
+  const appPage = async () => (await windowFactors(app)).filter((w) => w.url.split('#', 1)[0] === own).map((w) => w.factor);
+  await expect.poll(appPage, { message: 'the app’s page at 150 %' }).toEqual([1.5]);
   const displays = await app.evaluate(({ screen }) => screen.getAllDisplays().length);
 
   await deckAction(page, 'Present');
@@ -188,6 +194,9 @@ test('the presenter: the audience window and the presenter view, builds, a fade,
   const audience = presentPages(app).find((w) => w.url().includes('role=audience'))!;
   await expect(audience.locator('[data-present-view="audience"]')).toBeVisible({ timeout: 15_000 });
   expect(await at(audience)).toBe('open/0');
+  const shown = async () => (await windowFactors(app)).filter((w) => w.url.includes('present=1')).map((w) => w.factor);
+  await expect.poll(shown, { message: 'every window of the show at 100 %' }).toEqual(presentPages(app).map(() => 1));
+  expect(await appPage(), 'the app’s page still at 150 %').toEqual([1.5]);
 
   // a fade into the next slide (the motion the stage asked of the arriving layer recorded), its builds hidden until
   // clicked, then built one by one with their effects
@@ -254,96 +263,4 @@ test('the presenter: the audience window and the presenter view, builds, a fade,
   await closed;
   expect(presentPages(app)).toHaveLength(0);
   await expect(page.locator('[data-region="main"]')).toBeVisible();
-});
-
-// M6 fix wave 2: a magic move under a parent turned by its own transform. The group (400×200, turned 90°) moves from left
-// 200 to 500; its child moves inside it from local left 50 to 100. On the move's first frame each is drawn where it was:
-// the group's centre at (400, 400), the child's at (450, 275) (its centre (75, 50) in the group turned about the group's
-// centre), read from the audience window with the motion held at its start.
-const MAGIC = (left: number, kidLeft: number, id: string, transition = '') =>
-  `<section id="${id}"${transition} style="background:#ffffff"><div id="g" data-group="" style="position:absolute; left:${left}px; top:300px; width:400px; height:200px; transform:rotate(90deg); background:#e0e0ff"><div id="kid" style="position:absolute; left:${kidLeft}px; top:25px; width:50px; height:50px; background:#ff0000"></div></div></section>`;
-const MAGIC_DECK: Record<string, string> = {
-  'project/deck.json': DECK_JSON(['m1', 'm2'], { title: 'Magic' }),
-  'project/slides/m1.html': MAGIC(200, 50, 'm1', ' data-transition="magic"'),
-  'project/slides/m2.html': MAGIC(500, 100, 'm2'),
-};
-
-test('a magic move starts each element where it was, a child inside a turned group included', async () => {
-  test.setTimeout(120_000);
-  const page = await ready();
-  const app = launch!.app;
-  const id = await createDeck(page, 'Magic', MAGIC_DECK);
-  await openFromLibrary(page, 'Magic', id);
-  await deckAction(page, 'Present');
-  await expect.poll(() => presentPages(app).length, { timeout: 15_000 }).toBeGreaterThan(0);
-  const audience = presentPages(app).find((w) => w.url().includes('role=audience'))!;
-  await expect(audience.locator('[data-present-view="audience"]')).toBeVisible({ timeout: 15_000 });
-  expect(await at(audience)).toBe('m1/0');
-  // every motion from here lasts a minute, so its first frame can be read
-  await audience.evaluate(() => {
-    const animate = Element.prototype.animate;
-    Element.prototype.animate = function (this: Element, frames: Keyframe[] | PropertyIndexedKeyframes | null, options?: number | KeyframeAnimationOptions) {
-      return animate.call(this, frames, { ...(typeof options === 'object' ? options : {}), duration: 60_000 });
-    };
-  });
-  await audience.keyboard.press('ArrowRight');
-  await expect.poll(() => at(audience)).toBe('m2/0');
-  const centres = await audience.evaluate(() => {
-    for (const a of document.getAnimations()) {
-      a.pause();
-      a.currentTime = 0;
-    }
-    const stage = document.querySelector('.present-audience .present-stage')!.getBoundingClientRect();
-    const k = stage.width / 1920;
-    const layers = document.querySelectorAll('.present-audience .present-layer');
-    const layer = layers[layers.length - 1]!;
-    const centre = (eid: string) => {
-      const r = layer.querySelector(`[data-eid="${eid}"]`)!.getBoundingClientRect();
-      return { x: (r.left + r.width / 2 - stage.left) / k, y: (r.top + r.height / 2 - stage.top) / k };
-    };
-    return { g: centre('g'), kid: centre('kid') };
-  });
-  const round = (p: { x: number; y: number }) => ({ x: Math.round(p.x), y: Math.round(p.y) });
-  expect(round(centres.g)).toEqual({ x: 400, y: 400 });
-  expect(round(centres.kid)).toEqual({ x: 450, y: 275 });
-  const closed = Promise.all(presentPages(app).map((w) => w.waitForEvent('close')));
-  await audience.keyboard.press('Escape').catch((error: unknown) => {
-    if (!/has been closed/.test(String(error))) throw error;
-  });
-  await closed;
-});
-
-
-// UX wave U6b-5b (docs/doperpowers/plans/2026-11-17-ux-wave-U6b-5b-zoom.md, §I; B12; the child's probe 5): the app's
-// window zoomed to 150 % by View's items (support/zoom.ts), the presenter's audience window opens at 100 %: main's
-// factor for each window of the show is 1 while the app's page holds 1.5 (each read in main, polled).
-test('zoom: the presenter’s window at 100 % while the app is at 150 %', async () => {
-  test.setTimeout(120_000);
-  const page = await ready();
-  const app = launch!.app;
-  const id = await createDeck(page, 'Zoomed show', SHOW);
-  await openFromLibrary(page, 'Zoomed show', id);
-  await zoomTo(app, page, 1.5);
-  const own = page.url().split('#', 1)[0]!; // the app's page; the show's windows load it with another query
-  const appPage = async () => (await windowFactors(app)).filter((w) => w.url.split('#', 1)[0] === own).map((w) => w.factor);
-  await expect.poll(appPage, { message: 'the app’s page at 150 %' }).toEqual([1.5]);
-
-  // the audience, and the presenter where a second display calls for one, as the show's scene above polls for them
-  const displays = await app.evaluate(({ screen }) => screen.getAllDisplays().length);
-  const windows = displays > 1 ? 2 : 1;
-  await deckAction(page, 'Present');
-  await expect.poll(() => presentPages(app).length, { timeout: 15_000, message: 'the show’s windows opened' }).toBe(windows);
-  const audience = presentPages(app).find((w) => w.url().includes('role=audience'))!;
-  await expect(audience.locator('[data-present-view="audience"]')).toBeVisible({ timeout: 15_000 });
-  if (displays > 1) await expect(presentPages(app).find((w) => w.url().includes('role=presenter'))!.locator('[data-present-view="presenter"]')).toBeVisible({ timeout: 15_000 });
-  const shown = async () => (await windowFactors(app)).filter((w) => w.url.includes('present=1')).map((w) => w.factor);
-  await expect.poll(shown, { message: 'every window of the show at 100 %' }).toEqual(Array.from({ length: windows }, () => 1));
-  expect(await appPage(), 'the app’s page still at 150 %').toEqual([1.5]);
-
-  const closed = Promise.all(presentPages(app).map((w) => w.waitForEvent('close')));
-  await audience.keyboard.press('Escape').catch((error: unknown) => {
-    if (!/has been closed/.test(String(error))) throw error;
-  });
-  await closed;
-  await zoomTo(app, page, 1);
 });

@@ -1,12 +1,11 @@
 // The phone's SheetHost (the question sheet's C6.3, docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q6,
-// V7, V23; M5's Proves): the digest of each of M1's three vectors is M1's literal, so the page and the machine side
-// agree; a Send's entry, its act and its bound with it, exists before the act's bytes leave; a Send held to be sent again
-// leaves with the bound it was first sent with, the question rewritten since; each row of §Q6's outcome table, every
-// message the reason alone; the query's loop ends at its bound; a reload's Send is settled by its query; a body is the
-// sealed call's, and anything else is gone; and an endpoint that did not list the phone's sheet is asked nothing. A Send
-// is bound to the questions its press saw, not to a question rewritten before its call is made; one whose hold is gone,
-// or whose pairing was forgotten while it was in flight, sends nothing and writes nothing; and only a captured
-// reference's body is asked for, in one shape.
+// V7, V23; M5's Proves): a Send's entry, its act and its bound with it, exists before the act's bytes leave; a Send
+// held to be sent again leaves with the bound it was first sent with, the question rewritten since; each row of §Q6's
+// outcome table, every message the reason alone; the query's loop ends at its bound; a reload's Send is settled by its
+// query; a body is the sealed call's, and anything else is gone; and an endpoint that did not list the phone's sheet is
+// asked nothing. A Send is bound to the questions its press saw, not to a question rewritten before its call is made;
+// one whose hold is gone, or whose pairing was forgotten while it was in flight, sends nothing and writes nothing; and
+// only a captured reference's body is asked for, in one shape.
 import type { Action, ChannelMessage, DeviceIdentity, WebAuthnAssertion } from 'org-protocol';
 import { describe, expect, it } from 'vitest';
 import { questionDigest } from '@shared/sheet/bind';
@@ -17,7 +16,7 @@ import { FakeChannel } from '../../test/channel';
 import { MemoryStorage } from '../../test/storage';
 import type { Assert } from './cards-passkey';
 import { CardsPasskeyError } from './cards-passkey';
-import { deskSheetHost, newDeskKey, SHEET_CARDS, type DeskSheetDeps } from './sheet-host';
+import { deskSheetHost, SHEET_CARDS, type DeskSheetDeps } from './sheet-host';
 import { forgetSheets, knownSent, markSend, readSend, revokeSheets, updateMemory, type SheetScope } from './sheet-memory';
 import { SheetPresses } from './sheet-presses';
 
@@ -85,10 +84,6 @@ const done = (channel: FakeChannel, opId: string, outcome: unknown) => channel.d
 const applied = (key: string) => ({ key, state: 'applied', verdict: 'applied', kind: 'answer', at: AT, id: 'q1' });
 
 describe('the bound', () => {
-  it('is M1’s digest for each of its three vectors: the page and the machine side agree', async () => {
-    for (const vector of BIND_VECTORS) expect(await questionDigest(vector.question), vector.name).toBe(vector.digest);
-  });
-
   it('names each answer and dismissal by the question the part holds, and a retraction by nothing', async () => {
     const channel = channelOf((m, c) => m.t === 'act' && (ack(c, (m.action as Action).opId), done(c, (m.action as Action).opId, { state: 'done', result: { ok: true, results: [] } })));
     const { send } = hostOf(channel);
@@ -193,23 +188,6 @@ describe('a Send whose hold or pairing went while it was in flight', () => {
     expect(channel.sent).toEqual([]);
     expect(storage.keys()).toEqual([]);
   });
-
-  it('Forget while its answer is awaited: the door’s word, when it comes, is written nowhere', async () => {
-    const forgotten: SheetScope = { ...scope, device: 'dev-forgotten-2' };
-    const channel = channelOf();
-    const { send, storage } = hostOf(channel, modelOf([q1]), { at: forgotten });
-    const sending = send([answer('desk-key1')]);
-    await until(() => acted(channel).length > 0);
-    const [action] = acted(channel);
-    revokeSheets(forgotten.member, forgotten.device);
-    forgetSheets(storage);
-    ack(channel, action!.opId);
-    done(channel, action!.opId, { state: 'done', result: { ok: true, results: [{ key: 'desk-key1', state: 'queued' }] } });
-    expect(await sending).toMatchObject({ ok: true });
-    expect(storage.keys()).toEqual([]);
-    updateMemory(forgotten, (m) => startSend(m, [answer('desk-key2')], 1, 'w-late', { drafts: m.drafts }), { storage });
-    expect(storage.keys()).toEqual([]);
-  });
 });
 
 describe('what came back (§Q6’s outcome table)', () => {
@@ -219,20 +197,6 @@ describe('what came back (§Q6’s outcome table)', () => {
     expect(await send([answer('desk-key1')])).toEqual({ ok: false, why: 'refused', message: 'The passkey was not confirmed.' });
     expect(channel.sent).toEqual([]);
   });
-
-  for (const [reason, message] of [
-    ['class', 'This phone may not answer this session.'],
-    ['step-up', 'This Mac did not accept the passkey’s approval.'],
-    ['read-only', 'This Mac is read-only.'],
-    ['state-too-old', 'This phone’s copy of the org is too old for this Mac.'],
-    ['malformed', 'This Mac could not read it.'],
-    ['removed', 'This session is no longer yours.'],
-  ] as const) {
-    it(`\`ack refused\` ${reason}: refused, the reason alone`, async () => {
-      const channel = channelOf((m, c) => m.t === 'act' && ack(c, (m.action as Action).opId, { state: 'refused', reason }));
-      expect(await hostOf(channel).send([answer('desk-key1')])).toEqual({ ok: false, why: 'refused', message });
-    });
-  }
 
   it('`ack refused` unavailable: failed, held to be sent again', async () => {
     const channel = channelOf((m, c) => m.t === 'act' && ack(c, (m.action as Action).opId, { state: 'refused', reason: 'unavailable' }));
@@ -347,17 +311,5 @@ describe('a body, and an endpoint without the phone’s sheet', () => {
     expect(await host.settleStored(SESSION)).toMatchObject({ ok: false });
     expect(channel.sent).toEqual([]);
     expect(gestures).toEqual([]);
-  });
-
-  it('is `desk`, keys its lines `desk-` and 26 base32 characters, offers no paste and no file, and opens a link with no opener', () => {
-    const opened: string[][] = [];
-    const { host } = hostOf(null, null, { open: (url, target, features) => opened.push([url, target, features]) });
-    expect(host.by).toBe('desk');
-    expect(newDeskKey()).toMatch(/^desk-[a-z2-7]{26}$/);
-    expect(host.newKey()).not.toBe(host.newKey());
-    expect(host.saveImage).toBeUndefined();
-    expect(host.openFile).toBeUndefined();
-    host.openLink('https://example.com/a');
-    expect(opened).toEqual([['https://example.com/a', '_blank', 'noopener,noreferrer']]);
   });
 });

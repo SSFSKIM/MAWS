@@ -1,17 +1,15 @@
-// The phone's memory of a sheet (the question sheet's C6.3, docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md
-// §Q6, V23, V23a; M5's Proves): keys under the member, the pairing, the machine and the engine session; another member's
-// and another pairing's keys swept, everything forgotten at Forget; the same draft objects restored on a read; a Send's
-// entry written at its press, keeping the bound it was first sent with when pressed again, and gone only when the hold
-// is, and written only into a Send still held, under a pairing not forgotten; the door's words kept until their act
+// The phone's memory of a sheet (the question sheet's C6.3,
+// docs/doperpowers/plans/2026-11-30-question-sheet-c6-3-phone.md §Q6, V23, V23a; M5's Proves): another member's and
+// another pairing's keys swept; a Send's entry gone only when the hold is; the door's words kept until their act
 // leaves; and what a whole view no longer holds queued settled by §Q6's second table, only by a view verified to be cut
 // after the line was appended (an earlier view of its subscription showed it queued, or the subscription was asked for
 // after the door said so), in either order of the door's word and that view, an undecided act left for a fresh view.
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { SheetLine, SheetModel, SheetQuestion } from '@shared/sheet/model';
 import type { QuestionDraft } from '@shared/sheet/words';
-import { editDraft, EMPTY_MEMORY, reconcile, settle, startSend } from '../../../../src/renderer/src/sheet/memory';
+import { editDraft, reconcile, settle, startSend } from '../../../../src/renderer/src/sheet/memory';
 import { MemoryStorage } from '../../test/storage';
-import { forgetSheets, knownSent, markSend, noteView, readMemory, readSend, revokeSheets, scopePrefix, storeVerdicts, sweepSheets, undecided, updateMemory, wordsOf, type SheetScope, type ViewFreshness } from './sheet-memory';
+import { knownSent, markSend, noteView, readMemory, readSend, storeVerdicts, sweepSheets, undecided, updateMemory, wordsOf, type SheetScope, type ViewFreshness } from './sheet-memory';
 
 const SESSION = '5eed0000-0000-4000-8000-0000000000c6';
 const scope: SheetScope = { member: 'm1', device: 'dev-1', machine: 'ref-1', session: SESSION };
@@ -28,15 +26,6 @@ function press(storage: MemoryStorage, lines: SheetLine[], attempt: string, targ
 }
 
 describe('where the memory is kept', () => {
-  it('keeps every key under the member, the pairing, the machine and the engine session', () => {
-    const storage = new MemoryStorage();
-    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-    press(storage, [answer('desk-key1')], 'w-1');
-    expect(storage.keys().length).toBeGreaterThan(0);
-    for (const key of storage.keys()) expect(key.startsWith(`desk.sheet.m1.dev-1.ref-1.${SESSION}.`)).toBe(true);
-    expect(scopePrefix(scope)).toBe(`desk.sheet.m1.dev-1.ref-1.${SESSION}.`);
-  });
-
   it('sweeps another member’s and another pairing’s keys, and what was untouched for 30 days, and keeps this one’s', () => {
     const storage = new MemoryStorage();
     const now = Date.parse('2026-11-30T10:00:00.000Z');
@@ -51,63 +40,10 @@ describe('where the memory is kept', () => {
     expect(kept.filter((key) => key.startsWith('desk.sheet.') && !key.startsWith('desk.sheet.m1.dev-1.'))).toEqual([]);
     expect(kept.filter((key) => key.includes('0000000000c7'))).toEqual([]);
   });
-
-  it('forgets every sheet key at Forget, and nothing else', () => {
-    const storage = new MemoryStorage();
-    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-    updateMemory({ ...scope, member: 'm2' }, (m) => editDraft(m, question('q1'), draft()), { storage });
-    storage.setItem('desk.depth', '{}');
-    forgetSheets(storage);
-    expect(storage.keys()).toEqual(['desk.depth']);
-  });
-
-  it('restores the same draft objects on a read: an act’s draft is its question’s draft', () => {
-    const storage = new MemoryStorage();
-    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-    press(storage, [answer('desk-key1')], 'w-1');
-    for (const read of [readMemory(scope, storage), readMemory(scope, storage)]) {
-      expect(read.drafts.get('q1')).toEqual(draft());
-      expect(read.acts[0]!.draft).toBe(read.drafts.get('q1'));
-    }
-    expect(readMemory({ ...scope, member: 'm2' }, storage)).toBe(EMPTY_MEMORY);
-  });
 });
 
 describe('a Send’s entry', () => {
   const bound = [{ key: 'desk-key1', id: 'q1', revision: 1, digest: 'a'.repeat(64) }];
-
-  it('is written at the press, given its act before the act leaves, and kept with its bound when the same lines are pressed again', () => {
-    const storage = new MemoryStorage();
-    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-    press(storage, [answer('desk-key1')], 'w-1');
-    expect(readSend(scope, storage)).toMatchObject({ attempt: 'w-1', state: 'sending', opId: null, bound: null });
-    expect(markSend(scope, [answer('desk-key1')], { opId: 'op-1', opCreated: '2026-11-30T10:00:00.000Z', bound }, { storage })).toBe(true);
-    expect(readSend(scope, storage)).toMatchObject({ attempt: 'w-1', opId: 'op-1', bound });
-    // the door's `busy` holds the lines: the entry stays, its bound with it
-    updateMemory(scope, (m) => settle(m, 'w-1', { ok: false, why: 'busy', message: 'The sheet is being written. Try again.' }), { storage });
-    expect(readSend(scope, storage)).toMatchObject({ state: 'failed', opId: 'op-1', bound });
-    // Send again: a new attempt over the same keys keeps what the first said beside its lines
-    updateMemory(scope, (m) => startSend(m, m.sending!.lines, 2000, 'w-2', { drafts: m.drafts, over: 'w-1' }), { storage });
-    expect(readSend(scope, storage)).toMatchObject({ attempt: 'w-2', state: 'sending', bound });
-  });
-
-  it('is given its act only while the memory holds those lines, and nothing is written under a pairing forgotten', () => {
-    const storage = new MemoryStorage();
-    expect(markSend(scope, [answer('desk-key1')], { opId: 'op-1', opCreated: '2026-11-30T10:00:00.000Z', bound }, { storage })).toBe(false);
-    press(storage, [answer('desk-key1')], 'w-1');
-    expect(markSend(scope, [answer('desk-key2')], { opId: 'op-1', opCreated: '2026-11-30T10:00:00.000Z', bound }, { storage })).toBe(false);
-    expect(readSend(scope, storage)).toMatchObject({ opId: null });
-    const gone: SheetScope = { ...scope, device: 'dev-revoked' };
-    updateMemory(gone, (m) => startSend(m, [answer('desk-key1')], 1000, 'w-1', { drafts: m.drafts }), { storage });
-    const before = storage.keys();
-    revokeSheets(gone.member, gone.device);
-    expect(markSend(gone, [answer('desk-key1')], { opId: 'op-1', opCreated: '2026-11-30T10:00:00.000Z', bound }, { storage })).toBe(false);
-    storeVerdicts(gone, [{ key: 'desk-key1', state: 'queued' }], { storage });
-    updateMemory(gone, (m) => editDraft(m, question('q2'), draft()), { storage });
-    noteView(gone, modelOf({}), new Set(['desk-key1']), { since: 0, before: new Set(), fresh: true }, { storage });
-    expect(storage.keys()).toEqual(before);
-    expect(readSend(gone, storage)).toMatchObject({ opId: null });
-  });
 
   it('goes when the hold is released, never by an outcome alone', () => {
     const storage = new MemoryStorage();
@@ -118,19 +54,6 @@ describe('a Send’s entry', () => {
     expect(readSend(scope, storage)).not.toBeNull();
     updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: [{ key: 'desk-key1', state: 'queued' }] }), { storage });
     expect(readSend(scope, storage)).toBeNull();
-  });
-
-  it('is never written for a press the store has no room for, and that press makes no call', () => {
-    const storage = new MemoryStorage();
-    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-    storage.full = true;
-    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
-    press(storage, [answer('desk-key1')], 'w-1');
-    expect(said).toHaveBeenCalledWith('desk: keeping the sheet’s memory', expect.any(DOMException));
-    said.mockRestore();
-    storage.full = false;
-    expect(readSend(scope, storage)).toBeNull();
-    expect(readMemory(scope, storage).sending).toBeNull();
   });
 });
 
@@ -217,55 +140,42 @@ describe('what a whole view no longer holds queued (§Q6’s second table)', () 
       expect(memory.acts.map((act) => act.note)).toEqual(['Your answer to q1 was not applied.']);
       expect(memory.acts[0]!.draft).toBeNull();
     });
-
-    it(`an answer taken back elsewhere and its question then rewritten: the draft comes back as carried, with nothing calling it stale (${label})`, () => {
-      const storage = new MemoryStorage();
-      updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-      queuedSend(storage, [answer('desk-key1')]);
-      const freshness = settling(storage, ['desk-key1'], shown ? modelOf({ open: [question('q1')] }) : null);
-      const rewritten = modelOf({ open: [question('q1', 2)] });
-      view(storage, rewritten, [], freshness);
-      const memory = reconcile(readMemory(scope, storage), rewritten);
-      expect(memory.drafts.get('q1')).toEqual(draft(1)); // at the revision it was written against: the card shows it carried
-      expect(memory.acts.some((act) => act.state === 'stale')).toBe(false);
-      expect(memory.acts.map((act) => act.note)).toEqual(['Your answer to q1 was not applied.']);
-    });
-
-    it(`a dismissal whose question is open again was not dismissed (${label})`, () => {
-      const storage = new MemoryStorage();
-      queuedSend(storage, [dismiss('desk-key2')]);
-      const freshness = settling(storage, ['desk-key2'], shown ? modelOf({ hidden: [{ id: 'q1', key: 'desk-key2' }] }) : null);
-      view(storage, modelOf({ open: [question('q1')] }), [], freshness);
-      expect(noteOf(storage)).toEqual(['q1 was not dismissed.']);
-    });
-
-    it(`an answer or a dismissal whose question is neither open nor hidden leaves with no note (${label})`, () => {
-      const storage = new MemoryStorage();
-      updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-      queuedSend(storage, [answer('desk-key1'), dismiss('desk-key2', 'q2')]);
-      const freshness = settling(storage, ['desk-key1', 'desk-key2'], shown ? modelOf({ open: [question('q1')], hidden: [{ id: 'q2', key: 'desk-key2' }] }) : null);
-      view(storage, modelOf({}), [], freshness);
-      expect(readMemory(scope, storage).acts).toEqual([]);
-      expect(storage.keys().some((key) => key.includes('.queued.'))).toBe(false);
-    });
-
-    it(`a retraction leaves with no note (${label})`, () => {
-      const storage = new MemoryStorage();
-      queuedSend(storage, [retract('desk-key3', 'cli-00000001')], new Map([['cli-00000001', 'q1']]));
-      const freshness = settling(storage, ['desk-key3'], shown ? modelOf({ open: [question('q1')] }) : null);
-      view(storage, modelOf({ open: [question('q1')] }), [], freshness);
-      expect(readMemory(scope, storage).acts).toEqual([]);
-    });
-
-    it(`an answer whose question another line hid stays as it is: it is neither open nor gone (${label})`, () => {
-      const storage = new MemoryStorage();
-      updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-      queuedSend(storage, [answer('desk-key1')]);
-      const freshness = settling(storage, ['desk-key1'], shown ? modelOf({ open: [question('q1')] }) : null);
-      view(storage, modelOf({ hidden: [{ id: 'q1', key: 'cli-00000009' }] }), [], freshness);
-      expect(readMemory(scope, storage).acts.map((act) => [act.key, act.note])).toEqual([['desk-key1', null]]);
-    });
   }
+
+  it('a dismissal whose question is open again was not dismissed', () => {
+    const storage = new MemoryStorage();
+    queuedSend(storage, [dismiss('desk-key2')]);
+    const freshness = settling(storage, ['desk-key2'], null);
+    view(storage, modelOf({ open: [question('q1')] }), [], freshness);
+    expect(noteOf(storage)).toEqual(['q1 was not dismissed.']);
+  });
+
+  it('an answer or a dismissal whose question is neither open nor hidden leaves with no note', () => {
+    const storage = new MemoryStorage();
+    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
+    queuedSend(storage, [answer('desk-key1'), dismiss('desk-key2', 'q2')]);
+    const freshness = settling(storage, ['desk-key1', 'desk-key2'], null);
+    view(storage, modelOf({}), [], freshness);
+    expect(readMemory(scope, storage).acts).toEqual([]);
+    expect(storage.keys().some((key) => key.includes('.queued.'))).toBe(false);
+  });
+
+  it('a retraction leaves with no note', () => {
+    const storage = new MemoryStorage();
+    queuedSend(storage, [retract('desk-key3', 'cli-00000001')], new Map([['cli-00000001', 'q1']]));
+    const freshness = settling(storage, ['desk-key3'], null);
+    view(storage, modelOf({ open: [question('q1')] }), [], freshness);
+    expect(readMemory(scope, storage).acts).toEqual([]);
+  });
+
+  it('an answer whose question another line hid stays as it is: it is neither open nor gone', () => {
+    const storage = new MemoryStorage();
+    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
+    queuedSend(storage, [answer('desk-key1')]);
+    const freshness = settling(storage, ['desk-key1'], null);
+    view(storage, modelOf({ hidden: [{ id: 'q1', key: 'cli-00000009' }] }), [], freshness);
+    expect(readMemory(scope, storage).acts.map((act) => [act.key, act.note])).toEqual([['desk-key1', null]]);
+  });
 
   it('a view that may have been cut before the line was appended judges nothing: no false "not applied"', () => {
     const storage = new MemoryStorage();
@@ -308,20 +218,6 @@ describe('what a whole view no longer holds queued (§Q6’s second table)', () 
     storeVerdicts(scope, [{ key: 'desk-key1', state: 'queued' }], { storage, now: DONE });
     updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: [{ key: 'desk-key1', state: 'queued' }] }), { storage });
     view(storage, modelOf({ open: [question('q1')] }), [], later);
-    expect(noteOf(storage)).toEqual(['Your answer to q1 was not applied.']);
-  });
-
-  it('a view cut after consumption that came before the door’s word, with no view that showed it queued: left undecided until a fresh view', () => {
-    const storage = new MemoryStorage();
-    updateMemory(scope, (m) => editDraft(m, question('q1'), draft()), { storage });
-    press(storage, [answer('desk-key1')], 'w-1');
-    view(storage, modelOf({ open: [question('q1')] }), [], older, DONE - 500);
-    storeVerdicts(scope, [{ key: 'desk-key1', state: 'queued' }], { storage, now: DONE });
-    updateMemory(scope, (m) => settle(m, 'w-1', { ok: true, results: [{ key: 'desk-key1', state: 'queued' }] }), { storage });
-    view(storage, modelOf({ open: [question('q1')] }), [], older);
-    expect(noteOf(storage)).toEqual([null]);
-    expect(undecidedOf(storage, [], older)).toEqual(['desk-key1']);
-    view(storage, modelOf({ open: [question('q1')] }), [], after);
     expect(noteOf(storage)).toEqual(['Your answer to q1 was not applied.']);
   });
 

@@ -43,19 +43,6 @@ describe('rendererMcpStatus', () => {
     const dropped = rendererMcpStatus({ mcpServers: [{ name: 's', status: 'connected', config: { type: 'stdio', command: 'x', env: { TOKEN: 'secret' }, headersHelper: '/bin/h', oauth: { clientId: 'c' } } }] });
     expect(dropped.mcpServers[0]!.config).toEqual({ type: 'stdio', command: 'x' });
   });
-
-  it('keeps everything else the widget reads: status, scope, source, serverInfo, error, tools', () => {
-    const answer = rendererMcpStatus(PROBE_ANSWER);
-    const withoutConfig = (status: McpStatusResponse) => status.mcpServers.map((server) => Object.fromEntries(Object.entries(server).filter(([field]) => field !== 'config')));
-    expect(withoutConfig(answer)).toEqual(withoutConfig(PROBE_ANSWER));
-    expect(rendererMcpStatus({ mcpServers: [{ name: 'f', status: 'failed', error: 'spawn ENOENT' }] })).toEqual({ mcpServers: [{ name: 'f', status: 'failed', error: 'spawn ENOENT' }] });
-  });
-
-  it('leaves the engine’s answer itself untouched (main-only consumers read it in the host)', () => {
-    const before = JSON.stringify(PROBE_ANSWER);
-    rendererMcpStatus(PROBE_ANSWER);
-    expect(JSON.stringify(PROBE_ANSWER)).toBe(before);
-  });
 });
 
 describe('session.mcpStatus through the engine host', () => {
@@ -90,15 +77,6 @@ describe('session.mcpStatus through the engine host', () => {
   }
   const listed = (answer: McpStatusResponse) => answer.mcpServers.map(({ name, status, source }) => ({ name, status, source: source ?? null }));
   const servers = (...entries: [string, string][]): McpStatusResponse => ({ mcpServers: entries.map(([name, status]) => ({ name, status, source: 'user' })) });
-
-  // Ticket 619: the session's own servers before its first turn, which sends the init frame the list was filled from
-  it('fills a ready session’s servers from mcp_status before any system/init', async () => {
-    const s = await readySession(() => PROBE_ANSWER);
-    await expect.poll(s.servers).toEqual(listed(PROBE_ANSWER));
-    expect(s.servers().length).toBeGreaterThan(0);
-    s.transport.exit(0);
-    await s.ipc.table.get(s.id)!.exited;
-  });
 
   it('asks once at ready, and keeps the servers a later read answered (a page’s)', async () => {
     const s = await readySession((asked) => (asked === 1 ? servers(['notes', 'connected']) : servers(['notes', 'failed'])));

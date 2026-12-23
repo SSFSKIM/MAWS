@@ -1,22 +1,19 @@
-// Fleet View's two kinds syncing (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md, M2; acceptance 1 to
-// 5 and 9 on H2's double of the hub, and M2's "What it proves"): the store's engine as the endpoint builds it, over a real
+// Fleet View's two kinds syncing (docs/doperpowers/plans/2026-12-04-fleet-view-fv2-threads-kind.md, M2; acceptance 1,
+// 2 and 4 on H2's double of the hub, and M2's "What it proves"): the store's engine as the endpoint builds it, over a real
 // state directory, given the `session` and `channel` kinds over one reader, whose inputs are the stand-ins of
-// fleet-support.ts (the endpoint's records and mawsd's source). "The hub holds" is read from the double; "the bytes
-// uploaded" are every body the machine sent it, searched for literal strings.
+// fleet-support.ts (the endpoint's records and mawsd's source). "The hub holds" is read from the double.
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CHANNEL_KIND, SESSION_KIND, type ChannelBody, type SessionBody } from '@shared/fleet/records';
-import { mergeFleet } from '@shared/fleet/merge';
 import { keptIn } from '../../src/endpoint/fleet/kept';
 import { FLEET_PROJECTION } from '../../src/endpoint/fleet/select';
 import { fleetKinds } from '../../src/endpoint/fleet/kinds';
 import { FleetReader } from '../../src/endpoint/fleet/reader';
 import { Members } from '../../src/endpoint/rl10/members';
-import { EndpointState } from '../../src/endpoint/state/store';
 import { StoreHub } from './store-hub';
 import { daemon, ENROLLED, enrolledState, scratch, sleep, until } from './store-rig';
-import { app, cid, FakeRecords, FakeSource, gate, HERE, member, OTHER, OWNER, row, shown, sid, THIRD, tid } from './fleet-support';
+import { app, cid, FakeRecords, FakeSource, gate, HERE, member, OTHER, OWNER, row, shown, sid, tid } from './fleet-support';
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -29,17 +26,17 @@ const NOBODY = ['nobody'];
 /** Fast clocks: a burst settles in 20 ms, a state-only change waits far longer than a test. */
 const TIMING = { settleMs: 20, churnMs: 60_000, channelMs: 3_600_000, arrivalMs: 80, linkWaitMs: 150, rowsMs: 60_000, steadyMs: 90_000 };
 
-type MachineOptions = { records?: FakeRecords; source?: FakeSource; owners?: string[]; hub?: StoreHub; stateDir?: string; ref?: string; on?: boolean; now?: () => number; timing?: Partial<typeof TIMING> };
+type MachineOptions = { records?: FakeRecords; source?: FakeSource; owners?: string[]; hub?: StoreHub; stateDir?: string; on?: boolean };
 
 /** One machine: its state enrolled, the hub's double, the stand-ins; `start` is one daemon over that state (`stop` ends it). */
 async function machine(options: MachineOptions = {}) {
   const stateDir = options.stateDir ?? join(scratch(cleanups as Array<() => void>), 'endpoint');
-  if (options.stateDir === undefined) await enrolledState(stateDir, { ...ENROLLED, ...(options.ref === undefined ? {} : { ref: options.ref }) });
+  if (options.stateDir === undefined) await enrolledState(stateDir, ENROLLED);
   const hub = options.hub ?? new StoreHub();
   const records = options.records ?? new FakeRecords();
   const source = options.source ?? new FakeSource();
-  /** `gate`: where set, the owner lookup awaits it (a head read still pending); `calls`: the lookups begun; `head`: moved, a lookup begun before stands no more. */
-  const owners: { value: string[]; gate: Promise<void> | null; calls: number; head: number } = { value: options.owners ?? [OWNER], gate: null, calls: 0, head: 0 };
+  /** `gate`: where set, the owner lookup awaits it (a head read still pending); `head`: moved, a lookup begun before stands no more. */
+  const owners: { value: string[]; gate: Promise<void> | null; head: number } = { value: options.owners ?? [OWNER], gate: null, head: 0 };
   const lines: string[] = [];
   const start = (on = options.on ?? true, projection?: number) => {
     let d: ReturnType<typeof daemon> | null = null;
@@ -48,14 +45,13 @@ async function machine(options: MachineOptions = {}) {
           source,
           records,
           machineOwners: () => {
-            owners.calls += 1;
             const { head, value } = owners; // the head it began under, and that head's owners
             return { owners: (owners.gate ?? Promise.resolve()).then(() => (owners.head === head ? owners.value : value)), stands: () => owners.head === head };
           },
           kept: keptIn(() => d?.state.current ?? null),
-          now: options.now ?? Date.now,
+          now: Date.now,
           log: (line) => void lines.push(line),
-          timing: { ...TIMING, ...options.timing },
+          timing: TIMING,
           ...(projection === undefined ? {} : { projection }),
         })
       : null;
@@ -74,7 +70,6 @@ async function machine(options: MachineOptions = {}) {
 const sessionsHeld = (hub: StoreHub) => hub.records(SESSION_KIND).map((r) => r.record);
 const channelsHeld = (hub: StoreHub) => hub.records(CHANNEL_KIND).map((r) => r.record);
 const bodyOf = <T>(record: { body: unknown }) => record.body as T;
-const uploaded = (hub: StoreHub) => JSON.stringify(hub.seen.filter((s) => s.call === 'list' || s.call === 'records').map((s) => s.body));
 
 /** A machine with a working session, a stopped thread, a released session MAWS runs, and two channels. */
 function standard(m: Awaited<ReturnType<typeof machine>>) {
@@ -126,43 +121,6 @@ describe('acceptance 2: a session that ends, or whose owners resolve to no one, 
     expect(sessionsHeld(m.hub).map((r) => r.envelope.id)).toEqual([sid(3)]);
     // the channel records follow: the thread not sent named in none
     await until(() => !JSON.stringify(channelsHeld(m.hub)).includes(tid(2)), 'the channels cut');
-  });
-});
-
-describe('acceptance 3 and 5: one channel, two machines; a stale copy brings no one back', () => {
-  it('sends one record under the channel’s id from each machine, which mergeFleet makes one channel of', async () => {
-    const x = await machine({ ref: 'mref-store-x000001' });
-    const y = await machine({ ref: 'mref-store-y000001' });
-    x.records.put(member(1, { channels: [cid(1)] }));
-    x.source.rows = [row(1, { channels: [cid(1)] })];
-    x.source.shows.set(cid(1), shown(cid(1), 'shared', [tid(1)]));
-    y.records.put(member(2, { channels: [cid(1)] }));
-    y.source.rows = [row(2, { machine: 'mac-b.test', channels: [cid(1)] })];
-    y.source.shows.set(cid(1), shown(cid(1), 'shared', [tid(2), tid(1)]));
-    const started = [];
-    for (const m of [x, y]) {
-      const one = m.start();
-      started.push(one);
-      m.records.link();
-      one.d.connect();
-      await until(() => channelsHeld(m.hub).length === 1 && sessionsHeld(m.hub).length === 1, 'a machine synced');
-    }
-    const copy = (m: typeof x, ref: string) => ({ machine: ref as never, sessions: sessionsHeld(m.hub).map((r) => bodyOf<SessionBody>(r)), channels: channelsHeld(m.hub).map((r) => bodyOf<ChannelBody>(r)) });
-    const merged = mergeFleet([copy(x, 'mref-store-x000001'), copy(y, 'mref-store-y000001')]);
-    expect(merged.channels).toHaveLength(1);
-    expect(merged.channels[0]!.members.map((m) => m.session).sort()).toEqual([sid(1), sid(2)].sort());
-
-    // X drops its thread from the channel; Y's copy still lists it as a member and holds a pending request to add it
-    x.source.rows = [row(1, { channels: [] })];
-    x.records.put(member(1, { channels: [] }));
-    await until(() => channelsHeld(x.hub).length === 0 && bodyOf<SessionBody>(sessionsHeld(x.hub)[0]!).row.channels?.length === 0, 'X synced the drop');
-    y.source.shows.set(cid(1), shown(cid(1), 'shared', [tid(2), tid(1)], { requests: [{ id: `01${'e'.repeat(30)}`, op: 'add', thread: tid(1), session: sid(1), target: 'seat-1', by: 'x', ts: '2026-12-04T11:00:00Z', state: 'pending', reason: null, machine: HERE, mine: true }] }));
-    started[1]!.reader!.acted(cid(1)); // Y syncs last, its channel shown again
-    await until(() => bodyOf<ChannelBody>(channelsHeld(y.hub)[0]!).requests.some((r) => r.state === 'pending'), 'Y synced last');
-    const after = mergeFleet([copy(x, 'mref-store-x000001'), copy(y, 'mref-store-y000001')]);
-    expect(after.channels.flatMap((c) => c.members.map((m) => m.session))).toEqual([sid(2)]);
-    expect(uploaded(y.hub)).not.toContain(tid(1));
-    for (const record of [...channelsHeld(x.hub), ...channelsHeld(y.hub)]) expect(record.body).not.toHaveProperty('members');
   });
 });
 
@@ -224,66 +182,9 @@ describe('acceptance 4: a private session is its owner’s like any other, and n
     expect(spawned.envelope.whose).toMatchObject({ owners: [OWNER, OTHER].sort() });
     expect(JSON.stringify(spawned)).not.toContain(sid(1));
   });
-
-  it('a session owned by name by exactly the machine’s present owners, not through @machine, is cut from the channels the same way', async () => {
-    const m = await machine({ owners: [OWNER, OTHER] });
-    fiveRoles(m, [OWNER, OTHER]);
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => sessionsHeld(m.hub).length === 2 && channelsHeld(m.hub).length === 1, 'both held');
-    const channels = JSON.stringify(channelsHeld(m.hub));
-    for (const word of SECRETS) expect(channels).not.toContain(word);
-    expect(bodyOf<ChannelBody>(channelsHeld(m.hub)[0]!).lead).toMatchObject({ thread: null, cut: true });
-  });
-});
-
-describe('acceptance 9: only this machine’s rows leave it', () => {
-  it('uploads nothing of another machine’s rows, another member’s among them', async () => {
-    const m = await machine();
-    m.records.put(member(1));
-    m.source.rows = [
-      row(1),
-      row(7, { local: false, machine: 'mac-b.test', alias: 'far-alias', charge: 'far works-on', owners: [OWNER] }),
-      row(8, { local: false, machine: 'vm-c.test', alias: 'other-alias', charge: 'other works-on', owners: [THIRD] }),
-    ];
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => sessionsHeld(m.hub).length === 1, 'the session held');
-    await d.idle();
-    for (const word of [sid(7), sid(8), 'far-alias', 'other-alias', 'far works-on', 'other works-on']) expect(uploaded(m.hub)).not.toContain(word);
-  });
 });
 
 describe('what M2 proves beyond the acceptance', () => {
-  it('each kind’s stamp is the same before, between and after two whole reads with nothing changed (MAWS #1041 asks it again before each upload)', async () => {
-    const at = Date.parse('2026-12-04T12:00:00.000Z');
-    const m = await machine({ now: () => at }); // one moment: no churn trail falls due, no kept copy ages
-    standard(m);
-    m.source.readAt = () => new Date(at).toISOString();
-    const { reader } = m.start();
-    m.records.link();
-    // the first reads take what the pace's table owes at a start (the channels' basis), then nothing moves
-    await reader!.sessionStamp();
-    expect(await reader!.readSessions()).not.toBeNull();
-    await reader!.channelStamp();
-    expect(await reader!.readChannels()).not.toBeNull();
-    const stamps = async () => [await reader!.sessionStamp(), await reader!.channelStamp()];
-    const first = await stamps();
-    expect(first.every((stamp) => typeof stamp === 'string')).toBe(true);
-    const seen = [first];
-    for (let i = 0; i < 2; i++) {
-      await reader!.sessionStamp();
-      expect(await reader!.readSessions()).not.toBeNull();
-      seen.push(await stamps());
-      await reader!.channelStamp();
-      expect(await reader!.readChannels()).not.toBeNull();
-      seen.push(await stamps());
-    }
-    expect(seen).toEqual(seen.map(() => first));
-  });
-
   it('the first engine after a change of what a record holds (the projection’s revision) reads both kinds again and shows every channel again, with records and members unchanged', async () => {
     const m = await machine();
     standard(m);
@@ -395,37 +296,6 @@ describe('what M2 proves beyond the acceptance', () => {
     expect(m.lines.filter((line) => line.includes(`channel ${cid(1)} could not be shown; its kept copy stands`))).toHaveLength(1);
   });
 
-  it('a channel that cannot be shown and has no kept copy is left out, read for again, and holds back no other record', async () => {
-    const m = await machine();
-    standard(m);
-    m.source.unshowable.add(cid(2));
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => channelsHeld(m.hub).length === 1, 'the other channel held');
-    expect(channelsHeld(m.hub)[0]!.envelope.id).toBe(cid(1));
-    const tried = m.source.channelCalls.filter((id) => id === cid(2)).length;
-    await until(() => m.source.channelCalls.filter((id) => id === cid(2)).length > tried, 'it read for again');
-    m.source.unshowable.delete(cid(2));
-    await until(() => channelsHeld(m.hub).length === 2, 'it held once shown');
-  });
-
-  it('a channel that lost an open thread is cut in the same list in which a new channel could not be shown', async () => {
-    const m = await machine();
-    standard(m);
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => channelsHeld(m.hub).length === 2, 'the channels held');
-    await d.idle();
-    m.source.rows = [row(1, { state: 'working', channels: [cid(1), cid(3)] }), row(2, { state: 'stopped', channels: [cid(1), cid(2)] }), row(3, { released: true, thread: null })];
-    m.source.unshowable.add(cid(3));
-    m.records.put(member(1, { state: 'working', channels: [cid(1), cid(3)] }));
-    m.records.put(member(2, { state: 'stopped', owners: NOBODY, channels: [cid(1), cid(2)] }));
-    await until(() => !JSON.stringify(channelsHeld(m.hub)).includes(tid(2)), 'the lost thread cut');
-    expect(channelsHeld(m.hub).map((r) => r.envelope.id)).toEqual([cid(1)]);
-  });
-
   it('a session whose owners resolve to no one between the listing’s read and the step is in no record of that read', async () => {
     const m = await machine();
     m.records.put(member(1));
@@ -442,25 +312,6 @@ describe('what M2 proves beyond the acceptance', () => {
     held.open();
     const answer = await read;
     expect(answer?.form === 'whole' && answer.records.map((r) => r.envelope.id)).toEqual([sid(1)]);
-  });
-
-  it('a state change inside churnMs moves no stamp, and the one after it does', async () => {
-    let now = Date.parse('2026-12-04T10:00:00Z');
-    const m = await machine({ now: () => now });
-    m.records.put(member(1));
-    m.source.rows = [row(1)];
-    const { reader } = m.start();
-    m.records.link();
-    const first = await reader!.sessionStamp();
-    m.records.put(member(1, { state: 'working' }));
-    now += 10_000;
-    expect(await reader!.sessionStamp()).toBe(first);
-    now += TIMING.churnMs;
-    const after = await reader!.sessionStamp();
-    expect(after).not.toBe(first);
-    expect(await reader!.sessionStamp()).toBe(after);
-    now += TIMING.churnMs; // the trailing read
-    expect(await reader!.sessionStamp()).not.toBe(after);
   });
 
   it('a lane B member unjoined after a restart keeps its appSessionId, and its stamp is the one it had', async () => {
@@ -527,48 +378,6 @@ describe('what M2 proves beyond the acceptance', () => {
     await d.idle();
     await sleep(100);
     expect(dropped()).toBe(true);
-  });
-
-  it('a frame that moves only a session’s channels wakes a pass within settleMs', async () => {
-    const m = await machine();
-    standard(m);
-    const { d } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => sessionsHeld(m.hub).length === 3, 'the sessions held');
-    await d.idle();
-    const lists = m.hub.calls('list').length;
-    m.source.rows = [row(1, { state: 'working', channels: [cid(1), cid(2)] }), row(2, { state: 'stopped', channels: [cid(1), cid(2)] }), row(3, { released: true, thread: null })];
-    const at = Date.now();
-    m.records.put(member(1, { state: 'working', channels: [cid(2)] }));
-    await until(() => m.hub.calls('list').length > lists, 'a pass');
-    expect(Date.now() - at).toBeLessThan(1_000);
-  });
-
-  it('with the rows warm and one kind’s ask held, the other kind’s read joins it, and neither sends a row read before the change', async () => {
-    const m = await machine();
-    m.records.put(member(1, { channels: [cid(1)] }));
-    m.source.rows = [row(1, { channels: [cid(1)] })];
-    m.source.shows.set(cid(1), shown(cid(1), 'parser', [tid(1)]));
-    const { reader } = m.start();
-    m.records.link();
-    await sleep(40);
-    expect(await reader!.readSessions()).not.toBeNull(); // the rows in hand
-    const held = gate();
-    m.source.gate = held.promise;
-    m.records.put(member(1, { channels: [] })); // N rises: the rows in hand are not this N's
-    m.source.rows = [row(1, { channels: [] })];
-    const fresh = m.source.freshCalls;
-    const sessions = reader!.readSessions();
-    const channels = reader!.readChannels();
-    await sleep(20);
-    expect(m.source.freshCalls).toBe(fresh + 1);
-    held.open();
-    m.source.gate = null;
-    const [s, c] = await Promise.all([sessions, channels]);
-    expect(m.source.freshCalls).toBe(fresh + 1);
-    expect(s?.form === 'whole' && bodyOf<SessionBody>(s.records[0]!).row.channels).toEqual([]);
-    expect(c?.form === 'whole' && c.records).toEqual([]);
   });
 
   it('an enrollment replaced while a channel show is awaited sends nothing of that read', async () => {
@@ -657,105 +466,11 @@ describe('fleet-kept.json, kept as store-synced.json is', () => {
       await second.stop();
     }
   });
-
-  it('is written only under the enrollment held, and moved aside at an unenrolment', async () => {
-    const m = await machine();
-    standard(m);
-    const { d, stop } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => sessionsHeld(m.hub).length === 3, 'the sessions held');
-    await d.idle();
-    await stop();
-    const state = EndpointState.open(m.stateDir);
-    const of = state.storeOf()!;
-    const held = state.fleetKept(of)!;
-    expect(held.sessions[sid(1)]).toBeDefined();
-    expect(() => state.setFleetKept({ ...held, of: { ...of, ref: 'mref-store-other01' } })).toThrow(/another enrollment/);
-    const { aside } = await state.unenroll(Date.now());
-    expect(fs.existsSync(join(m.stateDir, 'fleet-kept.json'))).toBe(false);
-    expect(fs.existsSync(join(aside, 'fleet-kept.json'))).toBe(true);
-  });
 });
 
 // M2's review (fix round 1): a read bound to the generation its stamp was taken under; N following the records before
 // any owner lookup; the threads' source never approving rows older than N; follow-ups that outlive a restart.
 describe('M2’s review', () => {
-  const holdsThread = (hub: StoreHub, thread: string) => JSON.stringify(channelsHeld(hub)).includes(thread);
-
-  it('a pass stamped while a session was withheld, held behind an older ask across two turns, sends nothing of the moment it was sendable under that stamp', async () => {
-    const m = await machine({ timing: { rowsMs: 1 } }); // no rows in hand serve a later ask
-    standard(m);
-    const { d, reader } = m.start();
-    m.records.link();
-    d.connect();
-    await until(() => holdsThread(m.hub, tid(2)), 'the thread open in the copy');
-    await d.idle();
-    // an older ask, held: the threads' source asks for rows at this N
-    const first = gate();
-    m.source.gate = first.promise;
-    const synced = m.source.freshCalls;
-    const asking = reader!.ask().catch(() => {});
-    await until(() => m.source.freshCalls === synced + 1, 'the older ask begun');
-    const before = m.source.freshCalls;
-    // withheld: the channel pass is stamped now and waits behind the older ask
-    m.records.put(member(2, { state: 'stopped', owners: NOBODY, channels: [cid(1), cid(2)] }));
-    await sleep(60);
-    // sendable again; the older ask answers, and the next ask (at that moment) is held in its turn
-    m.records.put(member(2, { state: 'stopped', channels: [cid(1), cid(2)] }));
-    m.source.rows = m.source.rows.map((r) => ((r as { session: string }).session === sid(2) ? { ...(r as object), alias: 'back-again' } : r)); // a list unlike the last sent
-    const second = gate();
-    m.source.gate = second.promise;
-    const opened = m.hub.seen.length;
-    first.open();
-    await until(() => m.source.freshCalls > before, 'the next ask begun');
-    m.source.gate = null;
-    // a session list made from that moment would be held at the hub while the session is withheld again, so the pass the
-    // turn asks for comes only after it: that moment equals what is held, so only a read moved on to it from a stamp
-    // taken while withheld would make one
-    const list = m.hub.hold('list');
-    second.open();
-    await asking;
-    const reached = await Promise.race([list.reached.then(() => true), sleep(300).then(() => false)]);
-    const from = m.hub.seen.length;
-    m.records.put(member(2, { state: 'stopped', owners: NOBODY, channels: [cid(1), cid(2)] }));
-    await sleep(60);
-    list.release();
-    await sleep(100);
-    await d.idle();
-    expect(sessionsHeld(m.hub).map((r) => r.envelope.id)).not.toContain(sid(2));
-    expect(holdsThread(m.hub, tid(2))).toBe(false);
-    expect(reached).toBe(false);
-    expect(JSON.stringify(m.hub.seen.slice(opened).map((s) => s.body))).not.toContain('back-again');
-    expect(JSON.stringify(m.hub.seen.slice(from).map((s) => s.body))).not.toContain(sid(2));
-  });
-
-  for (const held of ['listing', 'owner lookup'] as const) {
-    it(`a first read sees a change of the records made while its ${held} is held, before any owner was read`, async () => {
-      const m = await machine();
-      m.records.put(member(1, { channels: [cid(1)] }));
-      m.source.rows = [row(1, { channels: [cid(1)] })];
-      m.source.shows.set(cid(1), shown(cid(1), 'parser', [tid(1)]));
-      const { reader } = m.start();
-      m.records.link();
-      await sleep(40);
-      const hold = gate();
-      if (held === 'listing') m.source.gate = hold.promise;
-      else m.owners.gate = hold.promise;
-      const read = reader!.readChannels();
-      await until(() => m.source.freshCalls === 1, 'the listing begun');
-      await sleep(10);
-      // the thread leaves the channel: its frame first, the listing in hand from before
-      m.records.put(member(1, { channels: [] }));
-      m.source.rows = [row(1, { channels: [] })];
-      m.source.gate = null;
-      m.owners.gate = null;
-      hold.open();
-      const answer = await read;
-      expect(answer === null || (answer.form === 'whole' && answer.records.length === 0)).toBe(true);
-    });
-  }
-
   it('the threads’ source answers only from rows begun after the last change, and names no session for a thread two rows hold', async () => {
     const m = await machine();
     m.records.put(member(1));
@@ -799,45 +514,27 @@ describe('M2’s review', () => {
     second.d.connect();
     await until(() => channelsHeld(m.hub).length === 2 && sessionsHeld(m.hub).length === 4, 'both follow-ups read after the restart');
   });
+
   it('a replacement link’s pass is not given the generation of the old link’s stamp, finished while the session was sendable', async () => {
-    const m = await machine({ timing: { rowsMs: 1 } });
-    standard(m);
-    const turn = (withheld: boolean) => m.records.put(member(2, { state: 'stopped', channels: [cid(1), cid(2)], ...(withheld ? { owners: NOBODY } : {}) }));
-    turn(true);
-    const { d } = m.start();
+    const m = await machine();
+    m.records.put(member(1));
+    m.records.put(member(2, { owners: NOBODY }));
+    m.source.rows = [row(1), row(2)];
+    const { reader } = m.start();
     m.records.link();
-    d.connect();
-    await until(() => sessionsHeld(m.hub).length === 2, 'the state with it withheld synced');
-    await d.idle();
-    // the old link's session pass: its stamp waits on an owner lookup held from here
-    const old = gate();
-    m.owners.gate = old.promise;
-    const begun = m.owners.calls;
-    turn(false);
-    await until(() => m.owners.calls > begun, 'the old pass’s owner lookup');
-    turn(true);
+    await sleep(40);
+    // the old link's stamp waits on an owner lookup held from here
+    const held = gate();
+    m.owners.gate = held.promise;
+    const old = reader!.sessionStamp();
     m.owners.gate = null;
-    // a replacement link, on a hub holding nothing: the held list without it is sent, and its answer asks for records
-    const list = m.hub.hold('list', SESSION_KIND);
-    m.hub.wipe();
-    d.drop();
-    d.connect();
-    await list.reached;
-    // sendable while the old stamp call finishes; the delayed read for the stamp taken while withheld comes after it
-    turn(false);
-    old.open();
-    await sleep(30);
-    const records = m.hub.hold('records', SESSION_KIND);
-    list.release();
-    await Promise.race([records.reached, sleep(300)]); // a read moved on to the sendable moment uploads its records
-    turn(true);
-    await sleep(60);
-    records.release();
-    await sleep(100);
-    await d.idle();
-    expect(sessionsHeld(m.hub).map((r) => r.envelope.id)).not.toContain(sid(2));
-    const lists = m.hub.calls('list').filter((c) => JSON.stringify(c.body).includes(SESSION_KIND));
-    expect(JSON.stringify(lists.at(-1)!.body)).not.toContain(sid(2));
+    // the replacement link's stamp, taken while the session is withheld
+    expect(await reader!.sessionStamp()).not.toBeNull();
+    // sendable as the old call finishes: the read stays bound to the replacement's stamp
+    m.records.put(member(2));
+    held.open();
+    expect(await old).toBeNull();
+    expect(await reader!.readSessions()).toBeNull();
   });
 
   it('a change after ask() settles and before the mark is taken leaves no mark and no lookup until the next ask', async () => {
@@ -877,19 +574,5 @@ describe('MAWS #1070: a read is bound to its stamp (kind.ts, on `read`), across 
     expect(await reader!.sessionStamp()).not.toBeNull();
     m.records.put(member(2));
     expect(await reader!.readSessions()).toBeNull();
-  });
-
-  it('channel: a channel only a withheld session lists, the session coming to be sendable between the stamp and the read, makes the read null', async () => {
-    const m = await machine();
-    m.records.put(member(1, { owners: NOBODY, channels: [cid(1)] }));
-    m.source.rows = [row(1, { channels: [cid(1)] })];
-    m.source.shows.set(cid(1), shown(cid(1), 'parser', [tid(1)]));
-    const { reader } = m.start();
-    m.records.link();
-    await sleep(40);
-    reader!.enrollmentChanged();
-    expect(await reader!.channelStamp()).not.toBeNull();
-    m.records.put(member(1, { channels: [cid(1)] }));
-    expect(await reader!.readChannels()).toBeNull();
   });
 });

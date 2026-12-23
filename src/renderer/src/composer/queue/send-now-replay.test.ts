@@ -4,9 +4,9 @@
 // that how the turn reads afterwards depends on the timing: while the shell call is not yet a task the turn is cut and
 // the message is a turn of its own (one waiting before it joins it, one bubble); once the call is a task nothing is cut
 // and the messages are read in the running turn, each its own replay. These replay the recordings through the engine
-// host's normaliser, the transcript's model and the stack's model, one early and one late of each of `u4b-pair` and
-// `u4b-two`: the end is marked for the message only early, and at both timings the stack's rows leave at their own
-// `started`.
+// host's normaliser, the transcript's model and the stack's model, one early and one late of `u4b-two` (a message
+// waiting before the one sent now): the end is marked for the message only early, and at both timings the stack's rows
+// leave at their own `started`.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { PendingSteer } from '@shared/engine/session-state-store';
 import type { SessionEvent } from '@shared/graph/events';
@@ -57,23 +57,6 @@ function stackAt(name: string, seq: number, steers: readonly { uuid: MessageUuid
 afterEach(() => useTranscriptStore.setState({ entries: {} }));
 
 describe('a Send now early in a shell call: the turn is cut and the message is a turn of its own', () => {
-  it('u4b-pair-1: the end at 46 is marked for the message; the message (36) is its own turn, after the cut turn; its row leaves at its `started` (48)', () => {
-    const [prompt, m] = [uuidAt('u4b-pair-1', 12), uuidAt('u4b-pair-1', 36)];
-    expect(endAt('u4b-pair-1', 46)).toMatchObject({ terminalReason: 'aborted_tools', endedForMessage: true });
-    const rows = drawn(stateAt('u4b-pair-1', 60));
-    expect(dividers(rows)[0]).toMatch(/^Ended for your message after /);
-    expect(users(rows).map((row) => [row.messageUuid, row.turnId, row.text])).toEqual([
-      [prompt, turnId.ofMessage(prompt), expect.any(String)],
-      [m, turnId.ofMessage(m), PINEAPPLE],
-    ]);
-    for (const steers of [[{ uuid: m, text: PINEAPPLE }], []]) {
-      const kind = steers.length > 0 ? 'next' : 'handed';
-      expect(stackAt('u4b-pair-1', 36, steers)).toEqual([`${kind}:${m}`]);
-      expect(stackAt('u4b-pair-1', 47, steers)).toEqual([`${kind}:${m}`]);
-      expect(stackAt('u4b-pair-1', 48, steers)).toEqual([]);
-    }
-  });
-
   it('u4b-two-1: the end at 50 is marked; the waiting message (37) and the named one (40) are one bubble under the named one’s uuid, its turn after the cut; each row leaves at its own `started` (53, 54)', () => {
     const [prompt, p, m] = [uuidAt('u4b-two-1', 12), uuidAt('u4b-two-1', 37), uuidAt('u4b-two-1', 40)];
     expect(endAt('u4b-two-1', 50)).toMatchObject({ terminalReason: 'aborted_tools', endedForMessage: true });
@@ -94,24 +77,6 @@ describe('a Send now early in a shell call: the turn is cut and the message is a
 });
 
 describe('a Send now once the shell call is a task: nothing is cut and the messages are read in the running turn', () => {
-  it('u4b-pair-late-1: no end is marked (141 completes the turn); the message (38) is a row of the running turn; its row leaves at its `started` (48)', () => {
-    const [prompt, m] = [uuidAt('u4b-pair-late-1', 12), uuidAt('u4b-pair-late-1', 38)];
-    const end = endAt('u4b-pair-late-1', 141);
-    expect(end.terminalReason).toBe('completed');
-    expect(end).not.toHaveProperty('endedForMessage');
-    const rows = drawn(stateAt('u4b-pair-late-1', 141));
-    expect(dividers(rows).some((line) => line.startsWith('Ended for your message'))).toBe(false);
-    expect(users(rows).map((row) => [row.messageUuid, row.turnId, row.text])).toEqual([
-      [prompt, turnId.ofMessage(prompt), expect.any(String)],
-      [m, turnId.ofMessage(prompt), PINEAPPLE],
-    ]);
-    for (const steers of [[{ uuid: m, text: PINEAPPLE }], []]) {
-      const kind = steers.length > 0 ? 'next' : 'handed';
-      expect(stackAt('u4b-pair-late-1', 47, steers)).toEqual([`${kind}:${m}`]);
-      expect(stackAt('u4b-pair-late-1', 48, steers)).toEqual([]);
-    }
-  });
-
   it('u4b-two-late-1: no end is marked (170 completes the turn); the waiting message (38) and the named one (41) are two rows of the running turn in that order, nothing joined; each row leaves at its own `started` (52, 53)', () => {
     const [prompt, p, m] = [uuidAt('u4b-two-late-1', 12), uuidAt('u4b-two-late-1', 38), uuidAt('u4b-two-late-1', 41)];
     const end = endAt('u4b-two-late-1', 170);

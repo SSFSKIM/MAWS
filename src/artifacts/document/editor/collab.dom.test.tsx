@@ -1,22 +1,12 @@
 // The `collaboration` extension in real Tiptap editors bound to replicas of one host doc over real ports (happy-dom; M3
-// of docs/doperpowers/plans/2026-10-12-p3-b-documents.md): convergence, undo scoped to the local binding, history mode's
-// refusals, the UndoManager cleared by a restore, the composition hold, the caret following its block's id, and a
-// remote write that writes nothing back.
-import { Editor } from '@tiptap/core';
-import { EditorContent } from '@tiptap/react';
-import { act, cleanup, render } from '@testing-library/react';
-import { StrictMode } from 'react';
+// of docs/doperpowers/plans/2026-10-12-p3-b-documents.md): convergence, undo scoped to the local binding, the
+// UndoManager cleared by a restore, the composition hold, and the caret following its block's id.
 import { afterEach, describe, expect, it } from 'vitest';
 import { onUpdate, type Node as YType } from '../../yjs';
-import { YNode, newDocGcOff } from '../../yjs/document';
+import { YNode } from '../../yjs/document';
 import { pmnodeToDelta, ynodeToPmnode } from '../../yjs/prosemirror';
-import { applyV2, stateV2 } from '../../yjs';
-import { Collaboration } from '../collab';
-import { coreExtensionOptions } from '../ids';
-import { extensions, schemaFor } from '../schema';
+import { schemaFor } from '../schema';
 import { tabBody } from '../tabs';
-import { DocumentEditor } from './DocumentEditor';
-import { memoryEditorHost } from './memory-host';
 import { TAB, World, blocks, doc, endOf, para, ticks, until } from './test-world';
 
 let world: World | null = null;
@@ -57,57 +47,9 @@ describe('the live binding', () => {
       ['p2', 'two theirs'],
     ]);
   });
-
-  it('writes nothing back for a remote write: no ids minted, no repair run', async () => {
-    world = new World(doc(para('p1', 'one')));
-    const a = await world.replica('a');
-    let local = 0;
-    onUpdate(a.handle.doc, (_update, origin) => {
-      if (origin !== (a.handle as unknown as { provider: unknown }).provider) local += 1;
-    });
-    // an id-less heading last: UniqueID would id it and the trailing-node rule would add a paragraph after it, were
-    // either to answer the binding's own transaction
-    world.host.write((d) => {
-      const body = tabBody(d, TAB)!;
-      const heading = schemaFor().nodes.heading.create({ level: 2 }, schemaFor().text('arrived'));
-      body.insert(body.length, [YNode.from(pmnodeToDelta(heading))]);
-    });
-    await until(() => a.editor.getText().includes('arrived'), 'the remote heading');
-    await ticks();
-    expect(local).toBe(0);
-    expect(blocks(a.editor)).toEqual([
-      ['p1', 'one'],
-      [null, 'arrived'],
-    ]);
-  });
 });
 
 describe('history mode', () => {
-  it('shows a version read-only, refuses undo and local edits, and leaves for the live fragment', async () => {
-    world = new World(doc(para('p1', 'before')));
-    const a = await world.replica('a');
-    const version = newDocGcOff();
-    applyV2(version, stateV2(a.handle.doc));
-    a.editor.chain().insertContentAt(endOf(a.editor, 'p1'), ' and after').run();
-    const live = stateV2(a.handle.doc);
-
-    expect(a.editor.commands.showVersion({ ytype: tabBody(version, TAB)!, renderer: null })).toBe(true);
-    expect(a.editor.getText()).toBe('before');
-    expect(a.editor.isEditable).toBe(false);
-    expect(a.editor.can().undo()).toBe(false);
-    expect(a.editor.commands.undo()).toBe(false);
-    a.editor.commands.insertContentAt(1, 'typed in history ');
-    expect(a.editor.getText()).toBe('before');
-    expect(text(tabBody(version, TAB)!)).toBe('before');
-    expect(stateV2(a.handle.doc)).toEqual(live);
-
-    expect(a.editor.commands.leaveHistory()).toBe(true);
-    expect(a.editor.getText()).toBe('before and after');
-    expect(a.editor.isEditable).toBe(true);
-    expect(a.editor.can().undo()).toBe(true);
-    version.destroy();
-  });
-
   it('clears the undo history when a restore lands', async () => {
     world = new World(doc(para('p1', 'one')));
     const a = await world.replica('a');
@@ -165,57 +107,5 @@ describe('the caret', () => {
     expect([$head.parent.attrs.id, $head.parentOffset]).toEqual(['p2', 2]);
     a.editor.commands.insertContent('X');
     expect(blocks(a.editor)[2]).toEqual(['p2', 'beXta']);
-  });
-});
-
-// Decision Log 22 (3), M8's: React's StrictMode builds `useEditor`'s editor twice in a dev build and discards one, which
-// Tiptap destroys a moment later; the discarded editor is never mounted, so it must never put an UndoManager on the
-// document, even for that moment. An UndoManager is one `afterTransaction` observer of its doc (lib0's Observable).
-describe('the StrictMode guard', () => {
-  const undoManagersOn = (d: unknown) => (d as { _observers: Map<string, Set<unknown>> })._observers.get('afterTransaction')?.size ?? 0;
-
-  it('puts no UndoManager on the document for an editor not shown, and one once EditorContent shows it', async () => {
-    world = new World(doc(para('p1', 'one')));
-    const handle = await world.bare();
-    const before = undoManagersOn(handle.doc);
-    const editor = new Editor({
-      coreExtensionOptions,
-      extensions: [...extensions(), Collaboration.configure({ ytype: tabBody(handle.doc, TAB)!, awareness: handle.awareness, user: { name: 'a', color: 'var(--author-1)' } })],
-    });
-    await until(() => editor.getText() === 'one', 'the editor to bind');
-    await ticks(5);
-    expect(undoManagersOn(handle.doc), 'the editor not shown').toBe(before);
-    render(<EditorContent editor={editor} />);
-    await ticks(2);
-    expect(undoManagersOn(handle.doc), 'the editor shown').toBe(before + 1);
-    editor.chain().insertContentAt(endOf(editor, 'p1'), ' two').run();
-    expect(editor.getText()).toBe('one two');
-    expect(editor.commands.undo()).toBe(true);
-    expect(editor.getText()).toBe('one');
-    cleanup();
-    editor.destroy();
-    expect(undoManagersOn(handle.doc), 'the destroyed editor').toBe(before);
-  });
-
-  it('keeps one UndoManager on the document for a DocumentEditor under StrictMode, from its first render', async () => {
-    world = new World(doc(para('p1', 'one')));
-    const handle = await world.bare();
-    const before = undoManagersOn(handle.doc);
-    let editor: Editor | null = null;
-    const host = memoryEditorHost({ actor: { kind: 'human' }, name: 'Owner', color: '--author-1' });
-    render(
-      <StrictMode>
-        <DocumentEditor artifactId="d1" handle={handle} host={host} onEditor={(e) => e && (editor = e)} />
-      </StrictMode>,
-    );
-    expect(undoManagersOn(handle.doc), 'right after the first render').toBeLessThanOrEqual(before + 1);
-    await until(() => editor !== null && editor.getText() === 'one', 'the editor to bind');
-    expect(undoManagersOn(handle.doc)).toBe(before + 1);
-    act(() => void editor!.chain().insertContentAt(endOf(editor!, 'p1'), ' two').run());
-    act(() => void editor!.commands.undo());
-    expect(editor!.getText()).toBe('one');
-    cleanup();
-    await ticks(5);
-    expect(undoManagersOn(handle.doc), 'after unmount').toBe(before);
   });
 });

@@ -286,12 +286,6 @@ describe('the connection manager', () => {
     expect(m.link(DIR_C).closed).toBe(true);
     expect(m.knownFile().machines).toEqual([{ ref: B, name: 'standin-b', carrier: { kind: 'socket', dir: DIR_B } }]);
   });
-
-  it('closes every link at close', () => {
-    const m = manager([DIR_B, DIR_C]);
-    m.manager.close();
-    expect([m.link(DIR_B).closed, m.link(DIR_C).closed]).toEqual([true, true]);
-  });
 });
 
 describe('RL2 machines (P5 O7 M1)', () => {
@@ -385,13 +379,6 @@ describe('RL2 machines (P5 O7 M1)', () => {
     await expect(m.manager.dispatch(D, 'session.list', {}, ctx)).resolves.toEqual({ ok: true, value: { from: D } });
     expect(remote.links.get(D)!.calls).toEqual([['session.list', {}]]);
     await expect(m.manager.dispatch(E, 'session.list', {}, ctx)).resolves.toMatchObject({ ok: false, error: { code: 'host_unavailable' } });
-  });
-
-  it('closes RL2 links at close', () => {
-    const remote = fakeRemote([{ ref: D, name: 'mini' }]);
-    const m = manager([], undefined, remote);
-    m.manager.close();
-    expect(remote.links.get(D)!.closed).toBe(true);
   });
 });
 

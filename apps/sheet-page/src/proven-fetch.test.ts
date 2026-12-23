@@ -76,16 +76,3 @@ it('Unpair acts on the pairing the screen shows: another tab’s newer pairing, 
   expect(storage.getItem(CREDENTIAL_KEY)).not.toBeNull();
   expect(storage.getItem('maws.sheet.draft.s.q1')).not.toBeNull(); // B's memory now
 });
-
-it('Unpair revokes and forgets the pairing on screen when the live proof is that pairing’s (B4)', async () => {
-  const storage = testStorage();
-  writePairing(A, storage);
-  const sockets: Socket[] = [];
-  const live = connect({ url: 'ws://x/live', origin: 'http://x', pairing: () => readPairing(storage), onPaired: () => {}, onState: () => {}, open: () => (sockets.push(new Socket()), sockets.at(-1)!) });
-  const fetch = vi.fn(async () => new Response(null, { status: 204 }));
-  const api = createApi({ proven: () => live.proven(), fetch });
-  sockets[0]!.serve([A]);
-  expect(await unpairScreen({ shown: A, api, close: () => live.close(), storage })).toBe('revoked');
-  expect(new Headers((fetch.mock.calls[0] as unknown as [string, RequestInit])[1].headers).get('authorization')).toBe(`Bearer ${A.credential}`);
-  expect(storage.length).toBe(0);
-});

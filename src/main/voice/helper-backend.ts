@@ -30,7 +30,7 @@ export function helperPath({ env, packaged, resourcesPath, appRoot }: { env: Nod
   return join(appRoot, 'build', 'voice-helper', 'maws-voice-helper');
 }
 
-export function isExecutableFile(path: string): boolean {
+function isExecutableFile(path: string): boolean {
   try {
     if (!statSync(path).isFile()) return false;
     accessSync(path, constants.X_OK);
