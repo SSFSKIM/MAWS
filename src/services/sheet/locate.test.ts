@@ -158,4 +158,14 @@ describe('locateSminos: the probe', () => {
     expect(await locateSminos(m.deps({ env: { MAWS_SMINOS_CLI: join(m.root, 'missing', 'sminos') } }))).toMatchObject({ ok: false, reason: 'not-runnable' });
     expect(await locateSminos(m.deps({ env: { MAWS_SMINOS_CLI: 'relative/sminos' } }))).toMatchObject({ ok: false, reason: 'not-runnable' });
   });
+
+  it('takes a command killed by a signal as one that could not be started, never as a sminos too old for the sheet', async () => {
+    const m = machine();
+    const killed = join(m.root, 'k', 'sminos');
+    mkdirSync(join(killed, '..'));
+    writeFileSync(killed, '#!/bin/sh\necho "$0" >> "$FAKE_SMINOS_RAN"\nkill -KILL $$\n');
+    chmodSync(killed, 0o755);
+    expect(await locateSminos(m.deps({ env: { MAWS_SMINOS_CLI: killed } }))).toEqual({ ok: false, reason: 'not-runnable', detail: 'The sminos command could not be started.' });
+    expect(m.ran()).toEqual([killed]); // it did start, and ended itself
+  });
 });
