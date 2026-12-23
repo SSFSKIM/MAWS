@@ -183,7 +183,7 @@ export function useCarried(key: string | null, memory: SheetMemory): { carried?:
   return useMemo(() => {
     const lines = new Set(memory.acts.map((act) => act.key));
     const names = new Set(memory.acts.map((act) => act.press));
-    const presses = all === null ? [] : all.presses.filter((press) => memory.over?.has(press.key) !== true && (press.mine === true || names.has(press.key) || press.lines?.some((line) => lines.has(line.key)) === true));
+    const presses = all === null ? [] : all.presses.filter((press) => press.mine === true || names.has(press.key) || press.lines?.some((line) => lines.has(line.key)) === true);
     return { ...(presses.length > 0 && { carried: { presses, mac: all!.name } }), ...(copied !== null && { elsewhere: new Set(copied.sheet.model.open.map((question) => question.id)) }) };
   }, [copied, all, memory]);
 }

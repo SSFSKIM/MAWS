@@ -496,10 +496,11 @@ export function reconcileLink(memory: SheetMemory, model: SheetModel, presses: r
   const judged = new Set([...model.sent.flatMap((entry) => (entry.state === 'queued' ? [] : [entry.key])), ...model.pending.map((outcome) => outcome.key)]);
   const mine = presses.filter((press) => press.record === model.session && press.lines !== null && memory.over?.has(press.key) !== true);
   const over = mine.filter((press) => press.lines!.some((line) => judged.has(line.key)));
-  const held = mine.filter((press) => !over.includes(press) && (isOut(press) || endWords(press.standing as Answered | { state: 'lost' }, mac) === undefined));
+  const under = mine.filter((press) => !over.includes(press));
+  const held = under.filter((press) => isOut(press) || endWords(press.standing as Answered | { state: 'lost' }, mac) === undefined);
   const recalled = held.reduce((current, press) => recallSend(current, press.lines!, press.recorded === null ? Date.now() : Date.parse(press.recorded)), memory);
   const known = over.length === 0 ? recalled : { ...recalled, over: new Set([...(memory.over ?? []), ...over.map((press) => press.key)]) };
-  const carried = presses.length === 0 ? seenPresses(known, model, presses) : endPresses(seenPresses(withHeaders(known), model, presses), model, presses, mac);
+  const carried = under.length === 0 ? seenPresses(known, model, presses) : endPresses(seenPresses(withHeaders(known), model, presses), model, under, mac);
   return reconcile(carryHold(carried, model, null), model, undefined, elsewhere);
 }
 

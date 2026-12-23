@@ -211,6 +211,12 @@ describe('the sheet once its Mac is back', () => {
     expect(within(card('q1')!).getByText(W.handedTo('studio'))).toBeTruthy();
     expect(within(card('q1')!).getByRole('button', { name: SHEET_WORDS.sendAgain })).toBeTruthy();
     expect(within(card('q2')!).queryByText(W.handedTo('studio'))).toBeNull();
+    // the Mac is asked what became of its line, and its word frees the card
+    await act(() => fake.reply('sheet.view', view('q1', 'q2')));
+    expect(fake.invoked('sheet.lookup')).toEqual([{ session: S, keys: ['line-q1-0001'] }]);
+    await act(() => fake.reply('sheet.lookup', { sent: [{ key: 'line-q1-0001', state: 'retracted', verdict: 'retracted', kind: 'answer', id: 'q1', at: ago(0) }], closed: {}, tooLarge: { keys: [], ids: [] } }));
+    expect(within(card('q1')!).queryByText(W.handedTo('studio'))).toBeNull();
+    expect(memoryOf().over).toEqual(new Set(['press-0001']));
   });
 
   it('sends an answer with a picture pasted while the Mac was offline through the hub, which alone has it', async () => {

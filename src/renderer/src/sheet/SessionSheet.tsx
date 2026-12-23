@@ -126,7 +126,7 @@ export function SessionSheet(props: SessionSheetProps) {
   const takes = copy === undefined ? ({ takes: true } as const) : sheetTakes(copy);
   const now = useMinute(copy !== undefined);
   const behind = copy === undefined ? null : behindLine(copy, mac, now);
-  const pressed = door === null ? cardPresses(model, { presses, settling, mac, live }) : under.length > 0 ? carriedCards(model, under, carried!.mac, live) : null;
+  const pressed = door === null ? cardPresses(model, { presses, settling, mac, live }) : under.length > 0 ? carriedCards(model, under.filter((press) => memory.over?.has(press.key) !== true), carried!.mac, live) : null;
   const hiddenWords = door === null ? hiddenSettling(model, settling, mac) : null;
   const retracting = door === null ? retractsOut(model.session, presses) : null;
   // a retract of a hidden dismissal whose arrival is not known: the press Send again sends (KS6), else null

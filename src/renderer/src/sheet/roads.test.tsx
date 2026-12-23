@@ -115,7 +115,8 @@ describe('a Send the link never confirmed, met by the store', () => {
   });
 
   it('waits for the link where the copy holds another revision, leaving the sheet’s other question to answer', async () => {
-    const at = mount(both, { memory: drafted(CLASH), send: LOST });
+    const host = { ...storeSheetHost({ by: 'maws' }), newKey: () => 'store-fixture-0001' }; // the two fixtures count alike
+    const at = mount(both, { memory: drafted(CLASH), send: LOST, host });
     await at.press(document.body, 'Send 1 answer');
     const { lines } = at.door.sent[0]!;
     await at.to({ road: 'store', copy: sheetOf([CLASH_REVISED, NOTICES]) });
