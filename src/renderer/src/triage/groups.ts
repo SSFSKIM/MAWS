@@ -13,7 +13,7 @@ export const placementOf = ({ placed }: Listing): PlacementKey | null => (placed
 
 export const isBlocked = ({ placed }: Listing): boolean => placed.why === 'blocked' || placed.why === 'error';
 /** What runs, the one last asked first; then the rest, the latest first. */
-export function atWork(a: Listing, b: Listing): number {
+function atWork(a: Listing, b: Listing): number {
   return Number(b.running) - Number(a.running) || (a.running ? b.askedAt - a.askedAt : b.activeAt - a.activeAt);
 }
 const LAST = Number.POSITIVE_INFINITY;

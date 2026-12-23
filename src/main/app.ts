@@ -711,8 +711,9 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   shutdown.add('file frames', fileFrames.stop);
   // E2's frame policies on the window's session and the capture partition, before any window loads (P3-L M6b: the
   // artifact scheme's, `installStorePolicies`; the deliverable store's reader, scheme and IPC are gone). UX wave U6b-2:
-  // with the file frames' owner's check first. The Task Board's B7 (§34, J6): and their sealed tokens' passage to the web
-  installStorePolicies(process.env, appUrl, fileFrames.tokens.ownerOf, fileFrames.tokens.sealedOf);
+  // with the file frames' owner's check first. The Task Board's B7 (§34, J6): and their sealed tokens' passage to the web.
+  // The mod client repair's U5: and the scripts a code frame's worker imports
+  installStorePolicies(process.env, appUrl, fileFrames.tokens.ownerOf, fileFrames.tokens.sealedOf, fileFrames.tokens.codeScriptAt);
 
   // P5 O8 M2: the roster of other machines (declared above), for the org rows composed over the spine's view below
   machines.onRemote((refs) => {

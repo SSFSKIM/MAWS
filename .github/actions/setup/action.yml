@@ -101,6 +101,18 @@ runs:
       with:
         node-version: 22
         cache: ${{ runner.environment == 'github-hosted' && runner.os == 'Linux' && 'pnpm' || '' }}
+    # The app runs commands with the login shell's PATH, where macOS's path_helper puts /opt/homebrew/bin ahead of the
+    # job's node. The guest image's Homebrew node there cannot start (dyld: libsimdjson.33.dylib is gone), so every
+    # `#!/usr/bin/env node` stand-in an e2e hands the app died of SIGABRT, and the app read lane-a's sminos as too old
+    # (runs 50917768895, 51186538219, 51196723069). In the guest's disposable clone that name is the job's node; the
+    # host's login shell finds its own in /usr/local/bin.
+    - if: runner.environment == 'self-hosted' && runner.os == 'macOS'
+      shell: bash
+      run: |
+        if [[ ${CI_KIT_VM_GUEST:-} == 1 ]]; then
+          ln -sfn "$(command -v node)" /opt/homebrew/bin/node
+          ZDOTDIR=$(mktemp -d) /bin/zsh -lc 'echo "login shell node: $(command -v node) $(node -v)"; node -e 0'
+        fi
     # On a self-hosted runner (ci-kit's pool, Decision Log 35; the macOS runner, Decision Log 42) pnpm comes through
     # corepack at packageManager's version, so no job switches versions: on a pool box, whose pnpm store is shared
     # between jobs, pnpm/action-setup's self-update breaks from the box's second job on; on the Mac the switch (11.19.0
