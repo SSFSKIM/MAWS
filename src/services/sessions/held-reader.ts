@@ -23,7 +23,8 @@
 //
 // How often. A held event (`heldKey`: its session, its project and its key there) brings one process, and one more if the
 // process ended before sminos delivered it (a crash at start, the plugin gone) and the event is still listed; never a
-// third, so a session that always crashes does not loop. What is counted is the processes launched (`onLaunched`): a
+// third, so a session that always crashes does not loop. MAWS's own idle release does not end a process sminos still
+// lists an event for (engine-host/release-gate.ts), so it uses up none of the two; the memory budget's stop can. What is counted is the processes launched (`onLaunched`): a
 // start that joined another or found the session up launched none, a start's own no-output retry is a second, and a
 // start that failed after it launched one counts it. What it took is kept (`taken`, the profile's HELD_TAKEN_FILE: the
 // processes per event, and the events judged nothing to start for), so a later load goes on from it and mawsd's watch
