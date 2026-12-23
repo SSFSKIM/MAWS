@@ -145,6 +145,20 @@ test('the report gives median and near-worst p95, and keeps every failure and ti
   expect(report.cells[0]).toMatchObject({measured:0,metrics:{}});
 });
 
+test('a switch\'s cell counts how many found their reader still open, and how many had to open one', () => {
+  const dir=staged(isolated);
+  const [a,b]=['A/switch:macos/relay/quick','B/switch:macos/relay/quick'];
+  for (const [key,ordinal,reader] of [[a,0,'detached'],[a,1,'detached'],[a,2,'attached'],[b,0,'attached']] as const)
+    record(dir,key,ordinal,{more:{started:true,facts:[{normalized:0},{reader}]}},undefined,isolated);
+  record(dir,a,3,{valid:false,load:{...quiet,valid:false},more:{started:true,facts:[{reader:'attached'}]}},undefined,isolated);
+  record(dir,b,1,{},undefined,isolated); // no word of it
+  record(dir,'A/send:macos/relay/quick',0,{},undefined,isolated);
+  const cells=smallReport(dir,isolated).cells;
+  expect(cells.find(c=>c.key===a)).toMatchObject({reader:{attached:1,detached:2}});
+  expect(cells.find(c=>c.key===b)).toMatchObject({reader:{attached:1,unknown:1}});
+  expect(cells.find(c=>c.key==='A/send:macos/relay/quick')).not.toHaveProperty('reader');
+});
+
 test('void attempts are listed apart with what they saw, and never enter a percentile', () => {
   const dir=staged(), key='A/cold-long:macos/direct/quick';
   record(dir,key,0);

@@ -78,7 +78,7 @@ test('local wire witness counts both sides of a real profile socket and survives
   }
 });
 
-import { attachControl, endpointOf, fixture, billFinal } from './x2';
+import { attachControl, endpointOf, fixture, billFinal, sameSide } from './x2';
 import { roster } from './scenarios';
 import { Observation } from './observation';
 import example from './example.json';
@@ -179,4 +179,26 @@ test('a failed paint preserves the sender prefix, always drains the host and nev
   await expect(observeWitness(new Observation(collection,o.cell,0),finish,async()=>{throw new Error('setup');}))
     .rejects.toThrow('setup');
   expect(drains).toBe(2);
+});
+
+test('a switch is attached or detached by both sides\' word, never by one alone or by its name',async()=>{
+  const barrier='1'.repeat(32)+':A/switch:macos/direct/quick#0';
+  const armed=async(sub:string|undefined,reader:string|undefined)=>{
+    const p=await attachControl({ask:async op=>({id:1,ok:true as const,
+      ...(op==='start' ? {version:fixture,generation:1,cwd:'/w',project:'p'} : {reader})}),close:async()=>{}},
+      {sminosHome:'/s',userData:'/u',claudeConfigDir:'/u/claude-config',machine:'B',rl10Path:'/u/rl10',member:'m',endpoint:{pid:2,build:'1'.repeat(16)}});
+    return (await p.arm(barrier,'engine',null,sub)).reader;
+  };
+  expect(await armed('old','attached')).toBe('attached');
+  expect(await armed(undefined,'detached')).toBe('detached');
+  for (const [sub,reader] of [['old','detached'],[undefined,'attached'],['old',undefined],[undefined,undefined]] as const)
+    await expect(armed(sub,reader)).rejects.toThrow(/disagree/);
+});
+
+test('a switch\'s page ends on the reader it was armed for: the kept one, or another',()=>{
+  expect(()=>sameSide('attached','old','old')).not.toThrow();
+  expect(()=>sameSide('detached','old','new')).not.toThrow();
+  expect(()=>sameSide('attached','old',null)).not.toThrow(); // no reader yet: the page's own failure, judged elsewhere
+  expect(()=>sameSide('attached','old','new')).toThrow(/reader/);
+  expect(()=>sameSide('detached','old','old')).toThrow(/reader/);
 });

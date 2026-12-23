@@ -291,6 +291,8 @@ pnpm exec playwright test -c e2e/rw.config.ts -g 'RW1 stale'
 
 Use a producer with both peer extensions for the full `X2:` selection
 (doperpowers `e4de082a880dcc083e0e3b1c68f1e676842af115` includes both).
+`A/switch` needs `853e8de58f031b92c214d2fa215dae664156a416` or later, which
+says whether the switch found its reader open.
 These are opt-in and fail if the other source is missing. X2 first reconnects
 the supervised producer on an empty and a populated endpoint; the latter must
 deliver a **new** ordinary request on that engine's authorized watch, not
@@ -462,6 +464,9 @@ node --experimental-strip-types test/support/rw/collect.ts small-report "$RW_OUT
   `started` and, where an attempt was recorded, its outcome, route and violations. Read them, since a void can
   otherwise hide a failure. A cell with a void that started (or whose runner died before it could say) and left no
   outcome shows no figures at all: `withheld` lists those ordinals.
+- A switch's cell counts in `reader` how many attempts found the session still subscribed when switched back to
+  (`attached`) and how many had to subscribe again (`detached`). The app decides, not the scene. For A the page and the
+  host both have to say so, and a switch on which they differ is void; for B the page's own stream says it.
 - An invalid window voids its own slot: nothing in this run is matched against another cell of it. A
   claimed slot is still never repeated, so a void leaves its cell short and the run `incomplete`.
 - Exit 1 and `incomplete` while any slot is missing or void; exit 2 for evidence that does not belong.

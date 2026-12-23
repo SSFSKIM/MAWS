@@ -95,7 +95,7 @@ async function current(page: Page, s: Subject) {
   }
 }
 
-interface Reader {seq:number; answer:number; cut:boolean; missing:boolean; snapshot:boolean}
+interface Reader {seq:number; answer:number; cut:boolean; missing:boolean; snapshot:boolean; reopened:boolean}
 type ReaderWindow = {__rwReader:Reader};
 const reader = (page:Page) => page.evaluate(()=>(window as unknown as ReaderWindow).__rwReader);
 
@@ -103,7 +103,7 @@ const reader = (page:Page) => page.evaluate(()=>(window as unknown as ReaderWind
 // replay hit. 'missing' followed by the replacement state must be new.
 async function watchReader(page:Page,s:Subject) {
   await page.evaluate(address=>{
-    const r:Reader = {seq:0,answer:0,cut:false,missing:false,snapshot:false};
+    const r:Reader = {seq:0,answer:0,cut:false,missing:false,snapshot:false,reopened:false};
     (window as unknown as ReaderWindow).__rwReader = r;
     const same = (id:string,machine?:string)=>(machine??window.maws.localMachine)+'/'+id===address;
     window.maws.on('session.eventBatch',(batch,machine)=>{
@@ -111,8 +111,9 @@ async function watchReader(page:Page,s:Subject) {
     });
     window.maws.on('remote.session',(event,machine)=>{
       if (!same(event.address,machine) || !event.answer) return;
-      if (!r.cut) r.answer = event.answer.n;
-      else if (event.answer.n>r.answer && event.answer.mode==='missing') {
+      if (!r.cut) { r.answer = event.answer.n; return; }
+      if (event.answer.n>r.answer) r.reopened = true;
+      if (event.answer.n>r.answer && event.answer.mode==='missing') {
         if (r.missing && event.stream==='live') r.snapshot = true;
         r.missing = true;
       }
@@ -150,7 +151,8 @@ export async function views(n: Native, kind: string, s: Subject) {
   const long = kind==='long-drop';
   let cursor:number|undefined;
   let replaced = false;
-  if (long) await watchReader(page,s);
+  const returning = kind==='switch' && !!n.scene;
+  if (long || returning) await watchReader(page,s);
   let saved: Awaited<ReturnType<typeof place>> | undefined;
   const start = async () => { await arm(n, s); o.start(); };
   if (cold) {
@@ -174,6 +176,11 @@ export async function views(n: Native, kind: string, s: Subject) {
       await tabs.and(page.locator('[aria-selected=false]')).first().click();
       if (await tabs.count()!==10) throw new Error('switch lost the warm tab roster');
       const target = tab(page, s);
+      if (returning) {
+        // A stream answered after this is one the page had to open again.
+        await until(async()=>(await reader(page)).answer>0);
+        await page.evaluate(()=>{ (window as unknown as ReaderWindow).__rwReader.cut=true; });
+      }
       await start();
       await target.click();
     } else if (kind === 'reattach') {
@@ -318,6 +325,7 @@ export async function views(n: Native, kind: string, s: Subject) {
     if (!proof.length || !await auditWindow(page,s.ordinal,olderEnd)) o.unproven('page');
   }
   if (updated && !await updated) throw new Error('freshness input failed');
+  if (returning) n.diagnostics?.({reader:(await reader(page)).reopened ? 'detached' : 'attached'});
   const witness = long && n.scene ? await reader(page) : {seq:cursor??0,missing:replaced,snapshot:replaced};
   if (kind!=='older') o.effect('observed',n.cell.scene.bytes);
   return synchronized(n,s,index,events=>{

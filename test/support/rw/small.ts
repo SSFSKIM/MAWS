@@ -25,7 +25,7 @@ export const unclaimed=(dir:string,collection:string)=>
 
 const interventions=['retries','stalls','flaps','disruptions','retypes','clicks'] as const;
 const read=(file:string):unknown=>JSON.parse(readFileSync(file,'utf8'));
-type Sidecar={valid?:boolean;window?:unknown;load?:{valid?:boolean};started?:boolean;quiet?:false;route?:string;cleanup?:string};
+type Sidecar={valid?:boolean;window?:unknown;load?:{valid?:boolean};started?:boolean;quiet?:false;route?:string;cleanup?:string;facts?:{reader?:string}[]};
 
 // The writer's half, which X1's slots do not use. A finished attempt is on disk before the checks and the teardown after
 // it can throw. One that did not succeed is the measurement: only its load window can still void it, and a paired
@@ -87,7 +87,7 @@ export function smallReport(dir:string,raw:unknown) {
   const cells=smallRoster.map(cell=>{
     const run:Attempt[]=[], failed:{ordinal:number;outcome:string;route?:string;cleanup?:string}[]=[], missing:number[]=[];
     const invalid:{ordinal:number;reason:string;started:boolean|null;outcome:string|null;route?:string;violations:Record<string,number>}[]=[];
-    const withheld:number[]=[];
+    const withheld:number[]=[], readers:string[]=[];
     for (let ordinal=0;ordinal<cell.count;ordinal++) {
       const s=slot(header.collection,cell.key,ordinal);
       const metadata=sidecar(dir,s);
@@ -115,6 +115,7 @@ export function smallReport(dir:string,raw:unknown) {
       attest(s,header,rig,record,host);
       requireEvidence(attempt,'valid claim without its attempt');
       run.push(attempt);
+      readers.push(record.facts?.find(f=>f.reader)?.reader ?? 'unknown');
       if (attempt.outcome!=='ok') failed.push({ordinal,outcome:attempt.outcome,...(route && {route}),...(cleanup && {cleanup})});
     }
     pings.set(cell.path,[...pings.get(cell.path) ?? [],...run.map(t=>t.rtt)]);
@@ -125,6 +126,8 @@ export function smallReport(dir:string,raw:unknown) {
         const {n,p50,p95,worst}=stats(run.map(t=>t.elapsed[name]));
         return [name,{n,p50,p95NearWorst:p95,worst}];
       })),
+      // Whether the app still held the session it was switched back to, or had to subscribe again.
+      ...(cell.scene.id.endsWith('/switch') && {reader:totals(readers)}),
       violations:totals(run.flatMap(t=>t.violations)),
       interventions:Object.fromEntries(interventions.map(name=>[name,run.reduce((sum,t)=>sum+t.interventions[name],0)])),
       ...(shown && {host:diagnostics(run,'host'),rtt:stats(run.map(t=>t.rtt)),wireBytes:stats(run.map(t=>t.wireBytes))}),

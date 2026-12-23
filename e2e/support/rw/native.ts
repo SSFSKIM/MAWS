@@ -32,7 +32,7 @@ export interface Native {
   appHost?: AppHost;
   depth?(op:DepthRequest): Promise<DepthReply>;
   defer?(step:()=>Promise<unknown>):void;
-  diagnostics?(summary:{lagMs?:(number|null)[];normalized?:number;wire?:{audit:number;drain:number;allPipes:number};automaticWake?:boolean;entered?:number}):void;
+  diagnostics?(summary:{lagMs?:(number|null)[];normalized?:number;wire?:{audit:number;drain:number;allPipes:number};automaticWake?:boolean;reader?:'attached'|'detached';entered?:number}):void;
   localScene?: RemoteScene;
   localHost?: ProfileDaemon;
   host: Pick<ProfileDaemon,'request' | 'claudeConfigDir'>;
