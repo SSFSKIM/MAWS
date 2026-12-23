@@ -59,7 +59,7 @@ describe('UsageWidget', () => {
     });
     mount();
     expect(screen.queryByText(USAGE.direct)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Load now' })).toBeTruthy(); // the word cut (P519): Load now alone
+    expect(screen.getByRole('button', { name: 'Start the session to read this' })).toBeTruthy(); // the word cut (P519): Load now alone
   });
 });
 

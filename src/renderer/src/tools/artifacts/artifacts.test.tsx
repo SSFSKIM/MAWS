@@ -245,13 +245,10 @@ describe('the list', () => {
     expect(screen.getByText('Nothing made yet')).toBeTruthy(); // the word cut (T546)
   });
 
-  // the word cut (T548): a quiet spinner while the list is first read, nothing for its first half second
-  it('shows nothing, then a quiet spinner named by the wait, while the list is first read', async () => {
+  it('says it is reading while the list is first read', async () => {
     main = installFakeMain((name) => (name === 'library.list' ? new Promise<never>(() => {}) : fail(`unexpected ${name}`)));
     await mount();
-    expect(screen.queryByText('Reading…')).toBeNull();
-    expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(await screen.findByRole('progressbar', { name: 'Reading…' }, { timeout: 2000 })).toBeTruthy();
+    expect(document.querySelector('[data-standing="reading"]')!.textContent).toBe('Reading the artifacts');
   });
 
   // the word cut (T556): the record bar's Back is a chevron, "Back to list" its name and tooltip
@@ -316,7 +313,6 @@ describe('the list', () => {
     expect(list().scrollTop, 'Back returns to where the list was').toBe(120);
     fireEvent.click(button('All')!); // a scope the library has not read yet: its lines wait for the reading
     expect(listed()).not.toContain(OTHER.id);
-    expect(screen.queryByText('Reading…')).toBeNull(); // the word cut (T548): the wait is a quiet spinner
     await settle();
     expect(listed()).toContain(OTHER.id);
     expect(list().scrollTop).toBe(0);

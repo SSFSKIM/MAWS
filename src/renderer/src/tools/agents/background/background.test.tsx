@@ -578,7 +578,7 @@ describe('background work', () => {
       render(<Mounted state={create(undefined)} />);
       await watched();
       expect(bridge.invoked('laneA.watch')).toEqual([{ appSessionId: 'A' }]);
-      expect(screen.queryByText('Shells and monitors are known only while the session runs here')).toBeNull();
+      expect(screen.queryByText('Commands and monitors are known only while this session runs')).toBeNull();
       plane('snapshot', [job('bsleep01'), job('bbuild02', { status: 'failed', endedAt: T }), job('bmon0003', { kind: 'monitor', command: undefined, outputFile: null, description: 'watch the log' })]);
       expect(heading('running')).toBe('Running 2');
       expect(heading('done')).toBe('Done 1 · 1 shell');
@@ -638,7 +638,7 @@ describe('background work', () => {
       toggleSection('done');
       expect(row('bsleep01')!.textContent).toBe('run bsleep01 · ended with the session'); // exited
       expect(within(row('bsleep01')!).queryByRole('button')).toBeNull();
-      expect(screen.queryByText('Shells and monitors are known only while the session runs here')).toBeNull();
+      expect(screen.queryByText('Commands and monitors are known only while this session runs')).toBeNull();
 
       const opened = bridge.invoked('laneA.watch').length;
       act(() => {
@@ -653,7 +653,7 @@ describe('background work', () => {
         holder({ kind: 'none' });
       });
       expect(row('bsleep01')).toBeNull();
-      expect(screen.getByText('Shells and monitors are known only while the session runs here')).toBeTruthy();
+      expect(screen.getByText('Commands and monitors are known only while this session runs')).toBeTruthy();
     });
 
     // A session once run in MAWS keeps its exited engine status after a terminal resumes it: who holds it now decides.
@@ -740,13 +740,13 @@ describe('background work', () => {
       await watched();
       plane('snapshot', [job('bsleep01'), job('bmon0003', { kind: 'monitor' }), job('bbuild02', { status: 'completed', endedAt: T })]);
       expect(document.querySelector('[data-summary="background"]')!.textContent).toContain('1 shell · 1 monitor');
-      expect(screen.queryByText('Shells and monitors are known only while the session runs here')).toBeNull();
+      expect(screen.queryByText('Commands and monitors are known only while this session runs')).toBeNull();
     });
   });
 
   it('a disk-only session reads the shells sentence, Nothing running, and lists the runs on disk with their state and summary', async () => {
     await mount({ status: null, sidecars: sidecarsOf('pass2/workflow-disk', 'wf_7cacbb2d-902'), runs: workflowRunsOf() });
-    expect(screen.getByText('Shells and monitors are known only while the session runs here')).toBeTruthy();
+    expect(screen.getByText('Commands and monitors are known only while this session runs')).toBeTruthy();
     expect(section('running')).toBeNull(); // its past runs are in Done
     expect(screen.getByText('Nothing running').compareDocumentPosition(section('done')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(heading('done')).toBe('Done 1 · 1 workflow');
@@ -1174,7 +1174,7 @@ describe('background work', () => {
       await fake.answer('workflows', workflowRunsOf());
     });
     expect(summary().textContent).toContain('1 workflow run on disk');
-    expect(summary().textContent).toContain('Shells and monitors are known only while the session runs here');
+    expect(summary().textContent).toContain('Commands and monitors are known only while this session runs');
   });
 
   // P2-A (2026-10-09; the execution document §5.6): an exited status is not live; the summary acquires nothing
@@ -1182,7 +1182,7 @@ describe('background work', () => {
     seedSessions(live({ process: 'exited' }));
     render(<BackgroundSummary appSessionId={A} open={vi.fn()} />);
     const text = () => document.querySelector<HTMLElement>('[data-summary="background"]')!.textContent;
-    expect(text()).toContain('Shells and monitors are known only while the session runs here');
+    expect(text()).toContain('Commands and monitors are known only while this session runs');
     expect(text()).not.toContain('Nothing running');
   });
 
@@ -1239,7 +1239,7 @@ describe('background work', () => {
     });
     const text = document.querySelector<HTMLElement>('[data-summary="background"]')!.textContent;
     expect(text).toContain('Workflow runs unavailable: unknown app session');
-    expect(text).toContain('Shells and monitors are known only while the session runs here');
+    expect(text).toContain('Commands and monitors are known only while this session runs');
   });
 });
 

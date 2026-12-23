@@ -3,7 +3,7 @@
 // scratch root under /tmp (E8's live form, `e2e/plugins-live.spec.ts`): a scratch `CLAUDE_CONFIG_DIR` the engine reads
 // and writes, a scratch profile (`userData`) kept across one relaunch, the runner's CLAUDE* variables dropped by
 // `launchMaws`, the relay reached only by the engine (and `GET /api/hello` at the gate). Two terminal-style sessions are
-// discovered from transcripts seeded in the scratch home: the first is opened (nothing launches; its model "—", unknown),
+// discovered from transcripts seeded in the scratch home: the first is opened (nothing launches; its model named as not known),
 // then sent "Reply with OK" (Starting…, then the one-line Haiku reply in the same conversation) and stopped; the second
 // is started once with no prompt from Session info's Refresh and stopped, so it is an exited MAWS-run session, and its
 // `/skills` offers Load now alone, which starts it under a quiet spinner and then shows the scratch home's skill. MAWS then
@@ -206,9 +206,9 @@ test('P2-A live: discovered sessions open with nothing started; Send, Load now a
     await step('open', 'a discovered terminal session opened: nothing launches; Session info reads its model as unknown', async () => {
       await open(page, sendId);
       const info = await sessionInfo(page);
-      await unfoldInfoGroup(info, 'Model'); // the word cut: the Model group starts folded
-      await expect(infoValue(info, 'Main')).toHaveText('—'); // the word cut (P174): an unknown value is a dash
-      const main = (await infoValue(info, 'Main').innerText()).trim();
+      const unknown = info.locator('[data-info-unknown="neverRun"]'); // one line names every value not known
+      await expect(unknown).toContainText('model');
+      const main = (await unknown.innerText()).trim();
       expect(spawns(sendId), 'no session.launch for it').toHaveLength(0);
       expect((await engineSessions(page)).filter((s) => s.appSessionId === sendId)).toEqual([]);
       log(`Session info Main: ${main} · journal directory: ${existsSync(join(userData, 'engine-host', 'journal', sendId)) ? 'present' : 'absent'}`);
@@ -246,7 +246,7 @@ test('P2-A live: discovered sessions open with nothing started; Send, Load now a
     await step('skills-prepare', 'the other session started once with no prompt (Session info’s Refresh) and stopped: an exited MAWS-run session', async () => {
       await open(page, skillsId);
       const info = await sessionInfo(page);
-      await info.getByRole('button', { name: 'Refresh' }).click();
+      await info.getByRole('button', { name: 'Start the session to refresh this' }).click();
       await expect.poll(async () => (await status(page, skillsId).catch(() => null))?.process ?? null, { timeout: 120_000 }).toBe('ready');
       expect(userFrames(skillsId), 'no prompt').toHaveLength(0);
       await stop(page, skillsId);
@@ -260,9 +260,9 @@ test('P2-A live: discovered sessions open with nothing started; Send, Load now a
       await page.keyboard.press('Enter');
       const frame = page.locator('[data-widget="skills"]');
       // the word cut (P519): Load now alone, with no "Not read yet."
-      await expect(frame.locator('[data-dormant-gesture]')).toHaveText('Load now');
+      await expect(frame.locator('[data-dormant-gesture] button')).toHaveText('Start the session to read this');
       const before = spawns(skillsId).length;
-      await frame.getByRole('button', { name: 'Load now' }).click();
+      await frame.getByRole('button', { name: 'Start the session to read this' }).click();
       // P523: the start's wait is the quiet spinner in Load now's place, never words. It is drawn once the start outlasts
       // its half second; a start quicker than that goes straight to its result, asserted next (the paced replay in
       // sessions-available proves the spinner)

@@ -675,7 +675,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const running = agents.locator('section[data-section="running"]');
     await expect(running, 'the agent the transcript launched runs').toHaveAttribute('aria-label', 'Running 1', { timeout: 15_000 });
     await expect(agents.locator('section[data-section="disk"]'), 'nothing is left under Earlier').toHaveCount(0);
-    await expect(agents.getByText('Status is known only while the session runs here'), 'its status is reported: the sentence is not drawn').toHaveCount(0);
+    await expect(agents.getByText('What each agent is doing is known only while this session runs'), 'its status is reported: the sentence is not drawn').toHaveCount(0);
     await running.locator(`[data-agent-row="${agent.agentId}"]`).click();
     const relay = page.locator('[data-region="panel"] [data-key-sink="composer"]'); // the drill-in's box, not the pane's composer
     await relay.getByRole('textbox', { name: /^Message / }).fill('wrap up');

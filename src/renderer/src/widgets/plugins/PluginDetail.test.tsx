@@ -104,7 +104,7 @@ describe('the detail: enabled for this project and loaded in this session', () =
     expect(screen.queryByText('Enabled for this project')).toBeNull(); // the word cut (G235)
     expect(within(fact('loaded')).getByText('Not loaded yet')).toBeTruthy(); // the word cut (P710)
     expect(refresh).not.toHaveBeenCalled();
-    fireEvent.click(within(fact('loaded')).getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(within(fact('loaded')).getByRole('button', { name: 'Start the session to refresh this' }));
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(await within(fact('loaded')).findByRole('progressbar', { name: 'Starting…' })).toBeTruthy(); // the word cut (P523)
     await act(async () => settle({ status: 'refused', appSessionId: SESSION_ID, reason: 'busy', message: 'The session is busy elsewhere' } as AcquireOutcome));
@@ -126,7 +126,7 @@ describe('the detail: enabled for this project and loaded in this session', () =
     show(identityOf(p, viewOf(p)), { availability: 'foreign_held', loaded: loadedWith(['other@x'], { kind: 'last', at: new Date().toISOString() }), loadedIds: new Set(['other@x']) });
     expect(within(fact('loaded')).getByText('Held by terminal · 4711')).toBeTruthy();
     expect(within(fact('loaded')).getByRole('button', { name: 'Take over here' })).toBeTruthy();
-    expect(within(fact('loaded')).queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(within(fact('loaded')).queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
   });
 
   it('a ready session offers Reload instead; a disabled plugin is offered neither; no list is a dash (the word cut, P174, P710)', () => {

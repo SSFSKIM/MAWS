@@ -110,9 +110,8 @@ test.describe('sessions available on demand (P2-A)', () => {
     const { maws, page, appId } = await launchWith(SKILLS_SESSION, (journal) => journal.read({ subtype: 'get_skills_dialog' }, { skills: [SKILL] }), pace);
     await open(page, appId);
     const info = await sessionInfo(page);
-    await unfoldInfoGroup(info, 'Model'); // the word cut: only Permissions and Usage start open
-    await expect(valueOf(info, 'Main')).toHaveText('—'); // the word cut (P174): a fact not observed yet is a dash
-    await expect(info.getByRole('button', { name: 'Refresh' })).toBeVisible();
+    await expect(info.locator('[data-info-unknown="neverRun"]')).toContainText('model'); // a fact not observed yet: one line names them all
+    await expect(info.getByRole('button', { name: 'Start the session to refresh this' })).toBeVisible();
     expect(existsSync(journalDir(maws, appId)), 'nothing launched on open').toBe(false);
 
     const composer = mainRegion(page).getByRole('textbox', { name: 'Message' });
@@ -121,15 +120,15 @@ test.describe('sessions available on demand (P2-A)', () => {
     await page.keyboard.press('Enter');
     const frame = page.locator('[data-widget="skills"]');
     // the word cut (P519): a dormant dialog with no earlier answer draws Load now alone, with no "Not read yet."
-    await expect(frame.locator('[data-dormant-gesture]')).toHaveText('Load now');
+    await expect(frame.locator('[data-dormant-gesture] button')).toHaveText('Start the session to read this');
     expect(existsSync(journalDir(maws, appId)), 'nothing launched on opening the widget').toBe(false);
     const gesture = frame.locator('[data-dormant-gesture]');
     const lineHeight = () => gesture.evaluate((line) => line.getBoundingClientRect().height);
     const atRest = await lineHeight();
-    await frame.getByRole('button', { name: 'Load now' }).click();
+    await frame.getByRole('button', { name: 'Start the session to read this' }).click();
     // P523: the start's wait is the quiet spinner in Load now's place, never words
     const row = frame.locator('[data-skill-row="e8-probe:e8-hello"]'); // P2-B's skills library row
-    await expect(frame.getByRole('button', { name: 'Load now' })).toHaveCount(0);
+    await expect(frame.getByRole('button', { name: 'Start the session to read this' })).toHaveCount(0);
     if (slow) {
       await expect(frame.getByRole('progressbar', { name: 'Starting…' })).toBeVisible();
       // the M4 picture review: the wait keeps the line's height, so nothing below it moves while the start runs

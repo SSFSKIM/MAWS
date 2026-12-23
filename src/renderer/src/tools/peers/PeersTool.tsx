@@ -17,6 +17,7 @@ import type { SessionDigest } from '@shared/ipc/schema';
 import { useShown } from '../../app/shown';
 import type { AppSessionId } from '@shared/graph/ids';
 import type { PanelTool, PanelToolContext } from '../../panel/tool';
+import { Standing } from '../../ui/standing';
 import type { DeliveryKey } from '@shared/ipc/schema/lane-a';
 import type { PeersRead } from '@shared/peers/model';
 import { sameKey, type PendingSend } from '../../stores/lane-a';
@@ -232,7 +233,7 @@ function PeersBody({ state, ctx }: { state: PeersHandle; ctx: PanelToolContext }
   useEffect(() => (appSessionId !== null && visible ? showPeers(appSessionId) : undefined), [appSessionId, visible]);
   useTurnEnds(appSessionId, visible);
   if (appSessionId === null) {
-    return <p className="flex h-full items-center justify-center p-4 text-center text-ui text-fg-muted">{PEERS_COPY.noSession}</p>;
+    return <Standing state={{ kind: 'nothing', title: PEERS_COPY.noSession }} />;
   }
   const own = snapshot.appSessionId === appSessionId; // until the follow lands, another session's view state is not shown
   const view = own ? snapshot : { ...AT_FIRST };

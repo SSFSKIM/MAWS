@@ -361,14 +361,20 @@ describe('session info of a session with no live process', () => {
     expect(backend.calls.filter((c) => c.command !== 'session.observedFacts' && c.command.startsWith('session.get'))).toEqual([]);
   });
 
-  it('reads a dash where a fact would be for a session MAWS never ran, never the record’s defaults', async () => {
+  // The right sidebar's design (2026-12-23): what is not known leaves its rows for one line that says why, by session
+  const notKnown = () => document.querySelector<HTMLElement>('[data-info-unknown]');
+  const dashes = () => screen.queryAllByRole('definition').filter((value) => value.textContent?.startsWith('—'));
+
+  it('names in one line what a session MAWS never ran has not told, never a dash nor the record’s defaults', async () => {
     offline();
     backend.script('session.observedFacts', () => null);
     mount(ctxOf(READY));
     unfold();
-    await waitFor(() => expect(backend.calls.some((c) => c.command === 'session.observedFacts')).toBe(true));
-    for (const label of ['Main', 'Effort', 'Output style', 'Plugins', 'Mode', 'Account', 'MCP']) expect(valueOf(label)).toBe('—'); // the word cut (P174)
-    expect(valueOf('Rules')).toMatch(/^—/); // then its action
+    await waitFor(() => expect(notKnown()?.dataset.infoUnknown).toBe('neverRun'));
+    for (const name of ['model', 'effort', 'output style', 'plugins', 'permission mode', 'MCP servers']) expect(notKnown()!.textContent).toContain(name);
+    for (const label of ['Main', 'Effort', 'Output style', 'Plugins', 'Mode', 'MCP']) expect(screen.queryByText(label, { selector: 'dt' })).toBeNull();
+    expect(dashes()).toEqual([]);
+    expect(valueOf('Rules')).toMatch(/^not read yet/); // its action opens the rules, so the row stays
     expect(screen.queryByText('Not observed yet')).toBeNull();
   });
 
@@ -385,6 +391,24 @@ describe('session info of a session with no live process', () => {
     expect(tipOf('Version')).toBe(`Last observed ${REL.ago(3, 'hour')}`);
     expect(screen.queryAllByText('—')).toEqual([]);
     expect(screen.queryByText('Process tree', { selector: 'dt' })).toBeNull();
+  });
+
+  it('says that the terminal running a session does not tell them, and that a failed read could not be read', async () => {
+    offline();
+    useSessions.setState({ records: new Map([[READY, { ...record, holder: { kind: 'terminal', pid: 4711 } }]]) });
+    backend.script('session.observedFacts', () => null);
+    mount(ctxOf(READY));
+    unfold();
+    await waitFor(() => expect(notKnown()?.dataset.infoUnknown).toBe('terminal'));
+    expect(notKnown()!.textContent).toContain('permission rules');
+    expect(dashes()).toEqual([]);
+    cleanup();
+    useSessions.setState({ records: new Map([[READY, record]]) });
+    backend.script('session.observedFacts', () => {
+      throw new Error('unreadable');
+    });
+    mount(ctxOf(READY));
+    await waitFor(() => expect(notKnown()?.dataset.infoUnknown).toBe('failed'));
   });
 
   it('names the model and effort a terminal session reports, over what MAWS last observed', async () => {
@@ -406,7 +430,7 @@ describe('session info of a session with no live process', () => {
     await waitFor(() => expect(backend.calls.some((c) => c.command === 'session.observedFacts')).toBe(true));
     const acquires = () => backend.calls.filter((c) => c.command === 'session.acquire').map((c) => c.input);
     expect(acquires()).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start the session to refresh this' }));
     await waitFor(() => expect(acquires()).toEqual([{ appSessionId: READY_BARE, reason: 'read' }]));
   });
 
@@ -420,7 +444,7 @@ describe('session info of a session with no live process', () => {
     expect(screen.getByText('Held by terminal · 4711')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Take over here' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Fork a copy' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Start the session to refresh this' })).toBeNull();
     expect(backend.calls.filter((c) => c.command === 'session.acquire')).toEqual([]);
   });
 });
@@ -574,6 +598,13 @@ describe('session info for another machine’s terminal session', () => {
     const terms = within(screen.getByRole('region', { name: 'Not available here' })).getAllByRole('term').map((term) => term.textContent);
     expect(terms).not.toContain('Subagent rows');
     expect(terms).toContain('Take over in MAWS');
+  });
+
+  it('says its machine is away while it is, in place of what only that machine knows', () => {
+    useMachines.getState().applyRoster([{ ref: OTHER_MACHINE, name: 'mini', local: false, state: 'down', since: '2026-11-06T00:00:00Z', generation: 1, carrier: 'relay', capabilities: [] }]);
+    useSessions.setState({ listed: new Map([[REMOTE, { ...remoteRow(OTHER_MACHINE, 'eng-r', { lane: 'A', availability: 'foreign_held' }), appId: REMOTE }]]) });
+    mount({ ...ctxOf(REMOTE), session: null });
+    expect(document.querySelector('[data-standing="away"]')?.textContent).toContain('mini is offline');
   });
 
   // sminos 1.27.14: its bridge's status read says the mode the session last reported

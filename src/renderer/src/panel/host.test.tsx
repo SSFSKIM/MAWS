@@ -110,7 +110,7 @@ describe('panel host registry and instances', () => {
   it('renders a tab whose tool is not registered as a placeholder naming it, and closes it', async () => {
     useLayout.setState({ panelBySession: new Map([[A, { tabs: [ref('terminal:aaaaaaaa')], activeTabId: 'terminal:aaaaaaaa' }]]) });
     render(<TestHost />);
-    expect(screen.getByRole('tabpanel').textContent).toBe('terminal is not available');
+    expect(screen.getByRole('tabpanel').textContent).toContain('terminal is not available');
     expect(screen.getByRole('tab', { name: 'terminal' })).toBeTruthy(); // the strip names it (UX wave U8b: no header row)
     await act(async () => void expect(await panelHost.closeTab('terminal:aaaaaaaa')).toBe(true));
     expect(panelOf(A)).toEqual({ tabs: [], activeTabId: null });

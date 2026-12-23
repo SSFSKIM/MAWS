@@ -24,6 +24,7 @@ export interface Checklist {
   answer: ListIdAnswer;
   list: ReturnType<typeof checklistOf> | null; // null until the first read answers, or while it cannot be read
   error: Error | null;
+  retry(): void;
 }
 
 export function useChecklist(status: EngineSessionStatus | null, session: SessionRecord | null): Checklist {
@@ -34,7 +35,7 @@ export function useChecklist(status: EngineSessionStatus | null, session: Sessio
   // P5 O7 M8: the read names its session, so another machine admits it as that session's own list
   const tasks = useQuery({ queryKey: ['fs.tasks', listId, machine], queryFn: () => agentWorkClient().tasks(machine, listId!, appSessionId), enabled: listId !== null });
   const list = listId !== null && tasks.data ? checklistOf(tasks.data) : null;
-  return { answer, list, error: tasks.error };
+  return { answer, list, error: tasks.error, retry: () => void tasks.refetch() };
 }
 
 interface Props {

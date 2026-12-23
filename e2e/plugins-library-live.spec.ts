@@ -330,8 +330,8 @@ test('P2-B acceptance: the plugin and skills libraries on the installed engine, 
       scratch.observe('loadedLine', text);
       expect(text).toMatch(/^[1-9]\d* plugins? loaded in this session·as of \S/); // the word cut (P664)
       // the word cut (P522): the line's Refresh is the circular arrow, the word its name
-      await expect(line.getByRole('button', { name: 'Refresh' })).toBeVisible();
-      await expect(line.getByRole('button', { name: 'Refresh' })).toHaveText('');
+      await expect(line.getByRole('button', { name: 'Start the session to refresh this' })).toBeVisible();
+      await expect(line.getByRole('button', { name: 'Start the session to refresh this' })).toHaveText('');
       expect(await starts()).toBe(launched); // nothing since the stop: /plugins, the detail and the line started no engine
       expect((await status(page, id)).process).not.toBe('ready');
     });
@@ -340,12 +340,12 @@ test('P2-B acceptance: the plugin and skills libraries on the installed engine, 
       const sent = await invokes(['session.send', 'session.steer']);
       const w = await openWidget(page, 'skills');
       // the word cut (P519): a dormant dialog with no earlier answer draws Load now alone, no "Not read yet."
-      await expect(w.getByRole('button', { name: 'Load now' })).toBeVisible();
-      await expect(w.locator('[data-dormant-gesture]')).toHaveText('Load now');
+      await expect(w.getByRole('button', { name: 'Start the session to read this' })).toBeVisible();
+      await expect(w.locator('[data-dormant-gesture] button')).toHaveText('Start the session to read this');
       await page.waitForTimeout(1_000);
       expect(await starts()).toBe(launched); // opening /skills started nothing
       await shot('skills-dormant');
-      await w.getByRole('button', { name: 'Load now' }).click();
+      await w.getByRole('button', { name: 'Start the session to read this' }).click();
       // the word cut (P523): the start's wait is the quiet spinner, drawn once the start outlasts its half second; a start
       // quicker than that goes straight to its result, asserted next (the paced replay in sessions-available proves the spinner)
       const skillRow = w.locator('[data-skill-row="p2b-project"]');
@@ -378,7 +378,7 @@ test('P2-B acceptance: the plugin and skills libraries on the installed engine, 
       const line = plugins.locator('[data-plugins-loaded]');
       await expect(line).toHaveAttribute('data-loaded-freshness', 'last');
       expect(await starts()).toBe(launched);
-      await line.getByRole('button', { name: 'Refresh' }).click();
+      await line.getByRole('button', { name: 'Start the session to refresh this' }).click();
       // the word cut (P523): the quiet spinner while the start outlasts its half second, else straight to the result below
       await expect.poll(async () => (await line.getByRole('progressbar', { name: 'Starting…' }).isVisible()) || (await line.getAttribute('data-loaded-freshness')) === 'now', { timeout: 10_000, message: 'the start’s spinner, or its result' }).toBe(true);
       scratch.log(`after the click: ${(await line.textContent()) ?? ''}`);

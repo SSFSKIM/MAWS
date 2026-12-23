@@ -23,7 +23,7 @@ export const LANE = {
 
 export const INFO = {
   title: 'Session info',
-  noSession: 'Open a session to see its details',
+  standing: { subject: 'Session info', open: 'Open a session to see its details', none: '', unsent: 'details' }, // StandingWords
   sections: { engine: 'Engine', model: 'Model', gateway: 'Gateway', permissions: 'Permissions', usage: 'Usage' /* T249 */, hooks: 'Hooks and MCP' },
   // Engine
   version: 'Version',
@@ -128,6 +128,20 @@ export const INFO = {
   mcp: 'MCP',
   mcpConnected: (n: number) => `${n} connected`,
   failed: (name: string, error: string | null) => (error ? `${name} failed · ${error}` : `${name} failed`),
-  unread: 'not read',
-  none: '—',
+  unread: 'not read yet',
+  none: '—', // a row's value while it is not known: never drawn, its name goes into the line below (`unknown.ts`)
+  // the right sidebar's design: what is not known, said once, by why
+  unknown: {
+    terminal: (names: string) => `A terminal runs this session, and it does not tell MAWS these: ${names}.`,
+    job: (names: string) => `A background job runs this session, and it does not tell MAWS these: ${names}.`,
+    neverRun: (names: string) => `MAWS has not seen this session run, so it does not know these: ${names}.`,
+    failed: (names: string) => `MAWS could not read what this session last reported, so it does not know these: ${names}.`,
+    resting: (names: string) => `This session is not running, and these were not reported when it last ran: ${names}.`,
+    waiting: (names: string) => `Not reported yet: ${names}.`,
+  },
+  // a row's name in that line, where its label needs its group beside it; the rest are their labels
+  unknownNames: { Version: 'Claude Code version', Main: 'model', Subagents: 'subagents’ model', Mode: 'permission mode', Rules: 'permission rules', MCP: 'MCP servers' } as Readonly<Record<string, string>>,
+  reading: 'reading…', // such a row's value while a running session's first answers are out, so no row jumps
+  remoteRest: (machine: string) => `MAWS on ${machine} sends no more about this session, because a terminal runs it.`,
+  budgetScope: 'counts the sessions MAWS runs on this Mac', // the memory budget's, which a session a terminal runs is not in
 };
