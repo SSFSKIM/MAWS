@@ -8,7 +8,8 @@
 // given its document by `srcdoc`, a `blob:` or a `data:` address: those inherit the parent's policy and, without a
 // sandbox, its origin.
 // - Its size: as wide as its place, and as tall as its document reports, held to 16 to 1,200 px (past which it scrolls
-//   inside); 16 px until it reports (K35). A height is taken only from the frame's own window, and only in its shape.
+//   inside); 16 px until it reports (K35). A height is taken only from the frame's own window, and only in its shape;
+//   a frame not laid out yet reports 0, which counts as a report and leaves its place as it is.
 // - Its life: an address is minted at every mount and for every new document (a theme changed makes the document
 //   again), and released when the frame unmounts or its document changes; none is reused. An address is framed only
 //   where its scheme is `http:`, `https:` or `maws-artifact:`, whatever the host gave. A mint that is not answered with
@@ -184,7 +185,7 @@ function useFrameMessages(element: RefObject<HTMLIFrameElement | null>, reported
       if (message === null) return;
       if ('height' in message) {
         reported.current = true;
-        latest.current(message.height);
+        if (message.height > 0) latest.current(message.height); // 0: it runs and is not laid out yet, so its place keeps its height
       } else open(message.open);
     };
     const focusedElsewhere = (event: FocusEvent) => {
