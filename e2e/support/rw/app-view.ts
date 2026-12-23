@@ -180,11 +180,15 @@ export async function views(n: Native, kind: string, s: Subject) {
         // A stream answered after this is one the page had to open again.
         await until(async()=>(await reader(page)).answer>0);
         await page.evaluate(()=>{ (window as unknown as ReaderWindow).__rwReader.cut=true; });
-        // Read before the app closes, so a switch that failed says it too.
-        n.defer?.(async()=>{
-          const seen=await reader(page).catch(()=>null);
-          if (seen) n.diagnostics?.({reader:seen.reopened ? 'detached' : 'attached'});
-        });
+        // Read before the app closes, so a switch that failed says it too; the one-Mac rig asks sooner, to judge the route.
+        let said=false;
+        n.saySide=async()=>{
+          const seen=said ? null : await reader(page).catch(()=>null);
+          if (!seen) return;
+          said=true;
+          n.diagnostics?.({reader:seen.reopened ? 'detached' : 'attached'});
+        };
+        n.defer?.(n.saySide);
       }
       await start();
       await target.click();

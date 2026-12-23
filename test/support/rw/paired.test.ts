@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { canonicalize } from 'org-protocol';
 import { NativeRoute } from './route';
-import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, routeFailure, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, producerPython, readManifest, readPrivate, serialControl, stagedHub, verifyAttempt, withCleanup } from './paired';
+import { approvedSsh, checkProfile, issueSeat, acceptSeat, hardware, pairedEndpoint, verifySettle, pairedAdmission, requireCoverage, routeFailure, downOnly, endpointEnv, ownedDepth, checkPeer, fixtureRequest, matchPair, outputDigest, peerBinding, producerPython, readManifest, readPrivate, serialControl, stagedHub, verifyAttempt, withCleanup } from './paired';
 import { pressureHost, uploadBytes, uploadFile } from './route-transfer';
 
 const roots: string[] = [];
@@ -287,6 +287,21 @@ test('what a route did after the action is named: down, switched, redialed, sile
   expect(routeFailure(path,{before,after:redialed,link,recovered:false})).toBe('recovery unconfirmed');
   expect(routeFailure(path,{before,after,link,recovered:true})).toBe('no traffic');
   expect(routeFailure(path,{before,after:redialed,link:null,recovered:false})).toBe('link down');
+});
+
+test('only a switch back to a reader the app kept may finish with nothing sent up, and it still needs its update down', () => {
+  const path='macos/direct/quick';
+  const before={revision:3,up:10,down:20};
+  const link={carrier:'direct' as string|null,stable:true,switched:false};
+  const down={revision:3,up:10,down:28}, up={revision:3,up:11,down:20};
+  expect(downOnly('A/switch','attached')).toBe(true);
+  expect(downOnly('B/switch','attached')).toBe(true);
+  for (const [scene,reader] of [['A/switch','detached'],['A/switch',undefined],['A/short-drop','attached'],['B/send','attached']] as const)
+    expect(downOnly(scene,reader)).toBe(false);
+  expect(routeFailure(path,{before,after:down,link})).toBe('no traffic');
+  expect(routeFailure(path,{before,after:down,link,downOnly:true})).toBeNull();
+  expect(routeFailure(path,{before,after:up,link,downOnly:true})).toBe('no traffic');
+  expect(routeFailure(path,{before,after:{...down,revision:4},link,downOnly:true})).toBe('redialed');
 });
 
 test('an unsuccessful launch still closes all owned resources in reverse acquisition order', async () => {

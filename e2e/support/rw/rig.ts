@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { Observation, type Executor, type Trial } from '../../../test/support/rw/observation';
 import { NativeRoute, transitionRoots, wireWindows } from '../../../test/support/rw/route';
-import { endpointEnv, hardware, outputDigest, preflight, routeFailure, type Client, type Hardware } from '../../../test/support/rw/paired';
+import { endpointEnv, hardware, outputDigest, preflight, routeFailure, downOnly, type Client, type Hardware } from '../../../test/support/rw/paired';
 import { streamMarkers, type Cell } from '../../../test/support/rw/scenarios';
 import { launchMaws, REPO_ROOT, type MawsLaunch } from '../launch';
 import { startProfileDaemon } from '../profile-daemon';
@@ -158,9 +158,10 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       let cut = false;
       let restored:ReturnType<NativeRoute['afterCut']> | undefined;
       let confirmed:Promise<boolean> | undefined;
+      let reader:'attached'|'detached'|undefined;
       const n:Native = {
         cell,ordinal,barrier,scratch,cwd,project,session:'',scene,route,producer,host,localHost:host,localScene:scene ?? undefined,
-        diagnostics,
+        diagnostics(d){ reader ??= d.reader; diagnostics?.(d); },
         defer(step){ clean.push(step); },
         get app(){ return app; },
         async second(){
@@ -301,8 +302,9 @@ export async function runNative(slot:Slot, driver:Driver, diagnostic?:(n:Native)
       } finally { if (bulk) await bulk(); }
       const recovered = restored && await confirmed === true;
       if (cut || (!subject && recovered === false)) throw new Error('unverified post-cut subject');
+      if (subject) await n.saySide?.();
       const failure = subject ? routeFailure(cell.path,{before:origin!,after:final!,link:await endLink ?? null,
-        ...(recovered !== undefined && {recovered})}) : null;
+        downOnly:downOnly(cell.scene.id,reader),...(recovered !== undefined && {recovered})}) : null;
       if (died && !failure) throw died.error;
       if (cell.scene.quiet && !bulk) throw new Error('missing concurrent pressure');
       const reports = died ? stream.map(item => item.lost()) : Array.isArray(returned) ? returned : [returned!];

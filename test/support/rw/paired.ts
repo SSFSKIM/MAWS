@@ -283,16 +283,19 @@ export function verifyAttempt(path:string,before:Meter,after:Leg,direction:'up'|
 
 // What the subject's route did between the action and its last observation, or null. `recovered` is given only after a
 // deliberate cut or relaunch, where a new generation is the expected recovery and `false` an unconfirmed one.
-export function routeFailure(path:string,{before,after,link,recovered}:{
-  before:Meter;after:Meter;link:{carrier:string|null;stable:boolean;switched:boolean}|null;recovered?:boolean;
+export function routeFailure(path:string,{before,after,link,recovered,downOnly=false}:{
+  before:Meter;after:Meter;link:{carrier:string|null;stable:boolean;switched:boolean}|null;recovered?:boolean;downOnly?:boolean;
 }) {
   if (!link) return 'link down';
   if (link.switched || link.carrier !== path.split('/')[1]) return 'carrier switched';
   if (recovered === false) return 'recovery unconfirmed';
   if (recovered === undefined && (!link.stable || after.revision !== before.revision)) return 'redialed';
-  const carried = after.up > before.up && after.down > before.down && (!recovered || after.revision > before.revision);
+  const carried = (downOnly || after.up > before.up) && after.down > before.down && (!recovered || after.revision > before.revision);
   return carried ? null : 'no traffic';
 }
+
+// A switch back to a reader the app kept open sends nothing: it only has its update come down, as settle's observer does.
+export const downOnly = (scene:string,reader?:'attached'|'detached') => scene.endsWith('/switch') && reader === 'attached';
 
 export function verifySettle(path:string,observer:Meter,paint:Leg,responder:Meter,answer:Leg) {
   return verifyAttempt(path,observer,paint,'down') + verifyAttempt(path,responder,answer,'up');
