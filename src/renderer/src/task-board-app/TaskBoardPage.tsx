@@ -5,16 +5,32 @@
 // own press (B2's P13), so arriving at a task writes nothing. No `hrefOf`, the app having no address for a task, and no
 // `pairing`: what a lost link moves is the store's generation (Q5). While the board's switch is off the page says so.
 // The list's view is the store's, kept across launches under the layout key `taskBoard.view` (B6's W17).
-import { useCallback, useEffect, useMemo } from 'react';
+//
+// The hosted store's H8 (docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, sections 3 to 5): where another Mac
+// has a part (./other-macs.ts), the board is handed its parts, this Mac's as ever and one for each other Mac, whose
+// tasks are read from the copy at the hub and pressed through it. Whether such a Mac can be reached is this app's own
+// link's word, with when that link dropped as how old its tasks are. With no other Mac's part the board is this Mac's
+// alone, as before there were others, but for one line where the hub cannot be used and other Macs send their tasks.
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { formatClock, formatDayTime } from '@shared/app/date-format';
+import type { MachineState } from '@shared/ipc/schema/machines';
+import { phaseOf, showsOffline } from '@shared/machine/link-phase';
+import type { MachineRef } from '@shared/machine/ref';
+import type { StoreConnection } from '@shared/store-client/window';
+import { usePhaseClock } from '../app/machine-mark';
 import { usePlaced } from '../app/shown';
 import { ipc } from '../ipc/client';
 import { usePagePlace } from '../pages/place';
+import { useMachines } from '../stores/machines';
+import { machineName } from '../stores/org-projects';
 import { useSessions } from '../stores/sessions';
 import { cardOf, chosenOf, takesDeferOf, takesDismissOf, takesFilesOf, takesReopenOf, taskBoard, useTaskBoard, wakesMawsOf } from '../stores/task-board';
-import { TaskBoard, type TaskBoardHost } from '../task-board';
+import { BOARD_WORDS, TaskBoard, type BoardPart, type BoardPartsProps, type OneBoardProps, type PartCopy, type TaskBoardHost, type TaskRef } from '../task-board';
 import { TASKS } from './copy';
 import { sessionOfEngine, windowTaskBoardHost } from './host';
+import { otherMacs, TASK, useOtherMacs, type OtherMac } from './other-macs';
+import { shownHost } from './other-macs-host';
 import { ANEW, useListLeftHere, useTabView, useTabViewHere } from './tab-view';
 
 // The window's host, answering what the board draws from the store with what the page read and subscribed to: whether
@@ -47,7 +63,31 @@ function withRead(base: TaskBoardHost, task: string | null, current: boolean, wa
   };
 }
 
-export function TaskBoardPage({ task }: { task: string | null }) {
+/** Whether a Mac can be reached, by this app's link to it; absent where it has none, and the copy's own time decides.
+ *  Offline since its link dropped, or, where no link has stood since the app began, since the Mac last called the hub. */
+function reachableOf(entry: MachineState | undefined, now: number, heard: string | null): Pick<PartCopy, 'reachable'> {
+  if (entry === undefined) return {};
+  return { reachable: showsOffline(phaseOf(entry, now)) ? { since: entry.generation > 0 ? entry.since : heard } : true };
+}
+
+const asOf = (since: string, now: number) => (new Date(since).toDateString() === new Date(now).toDateString() ? formatClock(Date.parse(since)) : formatDayTime(Date.parse(since)));
+
+/** What the page says while the hub cannot be used: how old other Macs' tasks are, or, where none is shown and some Mac
+ *  sends its tasks, that they are missing. */
+function hubOf(connection: StoreConnection, others: boolean): BoardPartsProps['hub'] {
+  if (connection.state !== 'down') return null;
+  const W = BOARD_WORDS;
+  const why = W.hubWhy[connection.cause];
+  const acts = W.hubDownActs[connection.cause];
+  if (!others) return connection.kinds?.includes(TASK) === true ? { list: W.hubDownAtStart(why), card: why, acts } : null;
+  if (connection.since === null) return { list: why, card: why, acts };
+  const at = asOf(connection.since, Date.now());
+  return { list: W.hubDown(why, at), card: W.hubDownCard(why, at), acts };
+}
+
+export function TaskBoardPage({ task: named, machine: ref }: { task: string | null; machine?: MachineRef }) {
+  const elsewhere = ref !== undefined && ref !== ipc.localMachine;
+  const task = elsewhere ? null : named; // this Mac's task: its board is never asked for another's
   // perf-under-load M7 (board 951): each value the page draws, apart, so a read that changes none of them (the read
   // marks move with every read) commits nothing; the chosen task's card by its parts, which an equal board keeps
   const on = useTaskBoard((s) => s.state?.on);
@@ -82,30 +122,84 @@ export function TaskBoardPage({ task }: { task: string | null }) {
   useEffect(() => taskBoard.show(placed ? { task } : null), [task, placed]);
   useEffect(() => () => taskBoard.show(null), []);
 
-  if (on === false) {
+  const connection = useOtherMacs((s) => s.connection);
+  const macs = useOtherMacs((s) => s.macs);
+  const machines = useMachines((s) => s.machines);
+  const phaseAt = usePhaseClock();
+  const hub = useMemo(() => hubOf(connection, macs.length > 0), [connection, macs]);
+  const others = useMemo(
+    () =>
+      macs.map((mac): BoardPart => {
+        const entry = machines.get(mac.ref as MachineRef);
+        const here = (session: string) => sessionOfEngine(session, records, mac.ref as MachineRef) !== null;
+        return otherPart(mac, entry, phaseAt, here);
+      }),
+    [macs, machines, phaseAt, records],
+  );
+  const [filter, setFilter] = useState<string | null>(null);
+  // the card this page shows of another Mac's task, whose refused act needs no notice while it stands
+  const shownCard = elsewhere && named !== null ? macs.find((mac) => mac.ref === ref)?.read.card(named) : undefined;
+  const shownRef = elsewhere && shownCard !== undefined && shownCard !== 'none' && 'task' in shownCard ? ref : null;
+  useEffect(() => {
+    if (shownRef === null || named === null || !placed) return;
+    otherMacs.shown({ machine: shownRef, task: named });
+    return () => otherMacs.shown(null);
+  }, [shownRef, named, placed]);
+
+  if (on === false && others.length === 0) {
     return (
       <div data-task-board-off="" className="flex min-h-0 flex-1 items-center justify-center p-6 text-center text-ui text-fg-muted">
         <p className="m-0">{TASKS.off}</p>
       </div>
     );
   }
+  const own: Pick<OneBoardProps, 'board' | 'trouble' | 'closed' | 'closedTrouble' | 'card' | 'host'> = {
+    board,
+    trouble,
+    closed,
+    closedTrouble,
+    card: (id) => (id === task ? chosenCard : chosenOf(useTaskBoard.getState(), id)),
+    host,
+  };
+  const kept = { view: tab === null ? view : tabView, onView: tab === null ? taskBoard.setView : ownView.setState, left, memory, onMemory: taskBoard.remember, onClosedShown: taskBoard.showClosed };
+  if (others.length === 0 && hub === null) return <TaskBoard {...own} {...kept} chosen={task} onChoose={(chosen) => place.go({ kind: 'taskBoard', task: chosen })} onActed={taskBoard.acted} />;
+
+  const local = ipc.localMachine;
+  // a board switched off has no part, beside others as alone
+  const parts: BoardPart[] = on === false ? others : [{ machine: { ref: local, name: machineName(machines, local, local) }, home: true, ...own, stubs: [], presses: [], copy: null }, ...others];
+  // an address whose Mac has no part opens the list
+  const at: TaskRef | null = named === null ? null : { machine: elsewhere ? ref : local, task: named };
   return (
     <TaskBoard
-      board={board}
-      trouble={trouble}
-      closed={closed}
-      closedTrouble={closedTrouble}
-      card={(id) => (id === task ? chosenCard : chosenOf(useTaskBoard.getState(), id))}
-      chosen={task}
-      onChoose={(chosen) => place.go({ kind: 'taskBoard', task: chosen })}
-      view={place.tab === null ? view : tabView}
-      onView={place.tab === null ? taskBoard.setView : ownView.setState}
-      left={left}
-      host={host}
-      memory={memory}
-      onMemory={taskBoard.remember}
-      onClosedShown={taskBoard.showClosed}
-      onActed={taskBoard.acted}
+      parts={parts}
+      hub={hub}
+      {...kept}
+      chosen={at !== null && parts.some((part) => part.machine.ref === at.machine) ? at : null}
+      onChoose={(chosen) => place.go(chosen === null || chosen.machine === local ? { kind: 'taskBoard', task: chosen?.task ?? null } : { kind: 'taskBoard', task: chosen.task, machine: chosen.machine as MachineRef })}
+      machine={parts.length > 1 && parts.some((part) => part.machine.ref === filter) ? filter : null}
+      onMachine={setFilter}
+      onActed={(acted) => acted.machine === local && taskBoard.acted(acted.task)}
     />
   );
+}
+
+/** Another Mac's part. While its records are being read it has no board, and a task it does not hold yet is not said to
+ *  be gone. */
+function otherPart(mac: OtherMac, entry: MachineState | undefined, now: number, writerHere: (session: string) => boolean): BoardPart {
+  const { read, loading } = mac;
+  return {
+    machine: { ref: mac.ref, name: mac.name },
+    board: loading ? null : read.board,
+    closed: loading ? null : read.closed,
+    card: (id) => {
+      const card = read.card(id);
+      return card === 'none' && loading ? null : card;
+    },
+    stubs: loading ? [] : read.stubs,
+    unread: loading ? 0 : read.unread,
+    host: shownHost(mac, entry?.state === 'up', writerHere),
+    presses: mac.presses,
+    copy: { ...mac.copy, ...reachableOf(entry, now, mac.copy.heard) },
+    pairing: otherMacs.generation,
+  };
 }

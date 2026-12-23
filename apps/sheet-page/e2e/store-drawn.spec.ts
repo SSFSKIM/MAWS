@@ -188,6 +188,7 @@ const DONE_NOTE = 'Signed in and the dashboard loads.';
 const CHANGED_BODY = 'then confirm the second factor on your phone';
 const STALE_DONE = 'Not applied: the task changed before your Done arrived. Your note is kept. Read the task again, then choose Done.';
 const WAITING = 'Sent · waiting for studio';
+const WAITING_ROW = 'Sent · waiting'; // the row names its Mac already, so its words do not (H8)
 const HANDED = 'Sent · studio has it';
 
 /** Every part of the rows' second lines that stands whole or not at all (the age, the session's state word, a waiting
@@ -263,13 +264,13 @@ for (const width of ['wide', 'narrow'] as const) {
         const within = (rect: DOMRect) => rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5;
         const room = element.querySelector('[data-task-line]')!.getBoundingClientRect();
         const lead = element.querySelector('[data-task-awaiting-lead]')!;
-        const mac = element.querySelector('[data-task-awaiting-mac]')!.getBoundingClientRect();
+        const mac = element.querySelector('[data-task-awaiting-mac]')?.getBoundingClientRect() ?? null;
         const due = element.querySelector('[data-task-due]');
         return {
           lead: within(lead.getBoundingClientRect()) && lead.getBoundingClientRect().top < room.bottom - 0.5 && lead.getBoundingClientRect().right <= room.right + 0.5,
           due: due === null || within(due.getBoundingClientRect()),
-          macShown: mac.top < room.bottom - 0.5,
-          macWhole: mac.top >= room.bottom - 0.5 || (mac.right <= room.right + 0.5 && within(mac)),
+          macShown: mac !== null && mac.top < room.bottom - 0.5,
+          macWhole: mac === null || mac.top >= room.bottom - 0.5 || (mac.right <= room.right + 0.5 && within(mac)),
         };
       });
       expect(drawn.lead, '"Sent · waiting" stands whole inside the row').toBe(true);
@@ -280,7 +281,7 @@ for (const width of ['wide', 'narrow'] as const) {
     /** 3, 4: studio's t1 drawn waiting (or handed) in its row, out of its tab's and its heading's count. */
     const waitingRow = async (page: Page, words: string) => {
       await expect(row(page, 't1', STUDIO)).toHaveAttribute('data-task-waiting', /.*/);
-      expect(await standsWhole(row(page, 't1', STUDIO), words), 'with room for it, the words name the Mac').toBe(true);
+      expect(await standsWhole(row(page, 't1', STUDIO), words), 'the words name the Mac where they say something of it, and there is room').toBe(words === HANDED);
       await wholes(page);
       await expect(openTab(page)).toHaveText('Open4');
       await expect(page.locator('[data-task-group="blocking"] h3')).toHaveText(/Blocking1$/);
@@ -307,14 +308,14 @@ for (const width of ['wide', 'narrow'] as const) {
         await pressAct(page, 'Done', DONE_NOTE);
         await waitingCard(page, false);
         if (wide) {
-          await waitingRow(page, WAITING);
+          await waitingRow(page, WAITING_ROW);
           await shotAtRest(page, width, look, 3, 'waiting-done');
           continue;
         }
         await shotAtRest(page, width, look, 3, 'waiting-done-card');
         if (look === 'dark') continue;
         await toList(page);
-        await waitingRow(page, WAITING);
+        await waitingRow(page, WAITING_ROW);
         await shotAtRest(page, width, 'light', 3, 'waiting-done-row');
       }
     });
@@ -335,8 +336,7 @@ for (const width of ['wide', 'narrow'] as const) {
       await expect(waiting).toHaveAttribute('data-task-waiting', /.*/);
       await expect(waiting.locator('[data-task-mac]')).toHaveText('work-macbook-pro · ');
       await expect(waiting.locator('[data-task-due]')).toHaveText(/^due Jan 5/);
-      const named = await standsWhole(waiting, 'Sent · waiting for work-macbook-pro');
-      if (wide) expect(named, 'in the 340 px list the words’ Mac part gives way').toBe(false);
+      await standsWhole(waiting, WAITING_ROW);
       await wholes(page);
       await shot(page, width, 'light', 3, 'waiting-done-due-long-mac-name');
 

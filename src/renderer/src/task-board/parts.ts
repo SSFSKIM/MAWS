@@ -15,6 +15,9 @@ export type TaskRef = { machine: string; task: string };
 /** A record too large to send (`@shared/task-board/presses`' own, which a host's reading of a copy names too). */
 export type { BoardStub };
 
+/** The machine a part's tasks are keyed under (S3); null: by their ids alone, on a board of one and the surface's own. */
+export const keyRef = (part: { machine: StoreMachine | null; home?: true }): string | null => (part.home === true ? null : (part.machine?.ref ?? null));
+
 /** One machine's board among several (S2). The first five members are `OneBoardProps`' own, for this machine. */
 export interface BoardPart {
   machine: StoreMachine;
@@ -28,6 +31,9 @@ export interface BoardPart {
   host: TaskBoardHost | StoreBoardHost;
   presses: readonly StorePress<BoardActLine>[]; // none for a door's host
   copy: PartCopy | null; // null: this machine's own board, read from its own services
+  /** H8: the surface's own board, whose tasks keep the keys a board of one gives them (their ids alone), so a draft, an act
+   *  under way and an open card stand while another Mac's part comes or goes. At most one part's. */
+  home?: true;
   pairing?(): number; // as `OneBoardProps.pairing`
 }
 
@@ -50,4 +56,8 @@ export interface BoardPartsProps {
   onClosedShown?(shown: boolean): void;
   onActed?(task: TaskRef): void;
   left?: LeftStore; // how the list was left, where the surface keeps it
+  /** H8, section 5: the hub cannot be used, so nothing of another Mac's part can be sent or grow newer. `list`: the list's
+   *  one line, which stands for each part's own of its age; `card`: under the head of another Mac's card; `acts`: beside its
+   *  acts, which are disabled meanwhile. */
+  hub?: { list: string; card: string; acts: string } | null;
 }

@@ -30,6 +30,7 @@ export type DrawnPress =
 export function notAppliedWhy(press: StorePress<BoardActLine>, mac: string, now: number = Date.now()): string | 'applied' | null {
   const words = W.notApplied;
   const { standing } = press;
+  if (standing.state === 'lost') return words.neverArrived(mac); // H8: an act this surface kept, which the hub never took
   if (standing.state !== 'answered') return null;
   const line = press.lines?.[0] ?? null;
   if ('end' in standing) {

@@ -37,7 +37,7 @@ export function copiedBoard(records: readonly StoreRead[], status: Pick<PartCopy
 export type BoardHostDeps = {
   machine: string; // the machine's ref
   copy: Pick<StoreCopy, 'records' | 'presses'> & { machines(): readonly MachineStanding[] };
-  acts: Pick<Pressing, 'press' | 'again' | 'cancelPress' | 'upload'>;
+  acts: Pick<Pressing, 'press' | 'again' | 'upload'> & { cancelPress(machine: string, key: string): Promise<unknown> };
   frames: SealedFrameHost;
   openLink: (url: string) => void;
   /** Whether a closed `mermaid` fence of an agent's text draws as a diagram on this surface (S19). */
