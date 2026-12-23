@@ -590,8 +590,11 @@ describe('when its Mac goes with its chat on screen', () => {
     expect(cards('q1')).toHaveLength(1);
     expect(here()!.dataset.whatWaits).toBe('page');
   });
+});
 
-  it('a field typed in beside a session whose chat was never read goes on in the page, at the same place', async () => {
+describe('when its Mac goes with a side sheet open and no chat ever read', () => {
+  /** The session opened from its row while its Mac is awake: its sheet beside it, read over the link. */
+  async function beside() {
     listed(ROW);
     await held([questionRead(S, { open: ['q1'] })]);
     await back([asked('q1')]);
@@ -601,17 +604,98 @@ describe('when its Mac goes with its chat on screen', () => {
     act(() => listSheets(OTHER_MACHINE));
     await act(() => fake.reply('sheet.list', { sessions: [{ session: S, appSessionId: null, title: null, live: true, seq: 4, open: 1, queued: 0, pending: 0, hidden: 0, oldestAskedAt: ago(MIN), unreadable: false }], door: NEUTRAL_DOOR }));
     await act(() => fake.reply('sheet.view', { v: 1, page: 0, pages: 1, session: S, exists: true, seq: 4, cut: '0'.repeat(31) + '1', items: [{ part: 'open', question: askedQuestion('q1') }], door: NEUTRAL_DOOR } satisfies SheetViewPage));
-    const typing = field('q1');
-    act(() => typing.focus());
-    fireEvent.change(typing, { target: { value: 'Tokyo, but' } });
-    typing.setSelectionRange(5, 5);
-    await main([asked('q1')], { roster: studio({ generation: 2 }) });
+    expect(sideTools(ROW)).toEqual(['sheet']);
+  }
+  const goes = async () => {
+    await roster({ generation: 2 });
+    await word([asked('q1')], true);
     await settle();
+  };
+  const front = () => useLayout.getState().main.panes[0]!.activeTabId;
+  const leave = () => act(() => (document.activeElement as HTMLElement).blur());
+  const paged = () => {
     expect(sideTools(ROW)).toEqual([]);
     expect(cards('q1')).toHaveLength(1);
+    expect(here()!.contains(card('q1'))).toBe(true);
+  };
+
+  it('a field typed in stays where it is, the page saying where the question is, until it is done with', async () => {
+    await beside();
+    const typing = field('q1');
+    act(() => typing.focus());
+    await goes();
+    expect(field('q1')).toBe(typing);
+    expect(document.activeElement).toBe(typing);
+    expect(cards('q1')).toHaveLength(1);
+    expect(here()!.contains(typing)).toBe(false);
     expect(here()!.dataset.whatWaits).toBe('page');
-    expect(document.activeElement).toBe(field('q1'));
-    expect([field('q1').value, field('q1').selectionStart]).toEqual(['Tokyo, but', 5]);
+    expect(within(here()!).getByText(OFFLINE.beside(1))).toBeTruthy();
+    fireEvent.change(typing, { target: { value: 'Tokyo, but' } });
+    leave();
+    expect(field('q1')).toBe(typing); // an answer begun is in use still
+    act(() => openSheet(ROW, 'q1', S)); // and an open goes there
+    await settle();
+    expect(sideTools(ROW)).toEqual(['sheet']);
+    fireEvent.change(typing, { target: { value: '' } });
+    leave();
+    await settle();
+    paged();
+    expect(within(here()!).queryByText(OFFLINE.beside(1))).toBeNull();
+  });
+
+  it('closed with an answer begun, it goes on in the page', async () => {
+    await beside();
+    fireEvent.change(field('q1'), { target: { value: 'Tokyo, but' } });
+    await goes();
+    await act(() => panelHost.closeTab(useLayout.getState().panelBySession.get(ROW)!.tabs[0]!.id));
+    paged();
+    expect(field('q1').value).toBe('Tokyo, but');
+  });
+
+  it('one nobody is at gives way to the page on screen, and moves no keyboard', async () => {
+    await beside();
+    leave();
+    await goes();
+    paged();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('with another tab in front, the main area stays as it is and the side sheet with it, until the session is shown there', async () => {
+    await beside();
+    act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
+    const shown = front();
+    fireEvent.change(field('q1'), { target: { value: 'Tokyo, but' } });
+    const typing = field('q1');
+    leave();
+    await goes();
+    expect(front()).toBe(shown);
+    expect(field('q1')).toBe(typing);
+    expect(here()).toBeNull();
+    act(() => useLayout.getState().activateTab(chatId(ROW)));
+    await settle();
+    paged();
+    expect(field('q1').value).toBe('Tokyo, but');
+  });
+
+  it('with another tab in front, its own key opens it beside that tab, and an open of the question shows the page', async () => {
+    listed(ROW);
+    await held([questionRead(S, { open: ['q1'] })]);
+    await main([asked('q1')]);
+    act(() => useLayout.getState().goToChat(ROW));
+    act(() => useLayout.getState().openTab({ kind: 'diagnostics' }));
+    const shown = front();
+    render(<Shell />);
+    await act(async () => toggleSurface('sheet'));
+    await settle();
+    expect(front()).toBe(shown);
+    expect(sideTools(ROW)).toEqual(['sheet']);
+    expect(cards('q1')).toHaveLength(1);
+    await act(async () => toggleSurface('sheet')); // hidden again
+    act(() => openSheet(ROW, 'q1', S));
+    await settle();
+    expect(front()).toBe(chatId(ROW));
+    expect(cards('q1')).toHaveLength(1);
+    expect(document.activeElement).toBe(card('q1'));
   });
 });
 

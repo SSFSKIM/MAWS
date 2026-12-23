@@ -16,12 +16,14 @@ import { isBoardItem } from '@shared/attention/board-item';
 import { isActionable } from '@shared/attention/kinds';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { addressOf, isAddress, machineOf } from '@shared/machine/address';
+import { useWindowWidth } from '../../app/regions';
 import { selectPendingOf, useAttention } from '../../stores/attention';
+import { useLayout } from '../../stores/layout';
 import { useSessions } from '../../stores/sessions';
 import { selectSheetMemory, useSheets } from '../../stores/sheet';
 import { useTranscriptStore } from '../../stores/transcript';
 import { otherMacs } from '../../task-board-app/other-macs';
-import { chatRead, noted, ownerOf, useDrawnInMain, useHasBeside } from '../../tools/sheet/owner';
+import { chatRead, noted, onScreen, ownerOf, useBesideOf, useDrawnInMain } from '../../tools/sheet/owner';
 import { storedOn, underWay } from '../../tools/sheet/stored';
 
 export interface WhatWaits {
@@ -29,6 +31,7 @@ export interface WhatWaits {
   full: boolean; // its sheets are drawn in full, as they were when it began
   offline: boolean;
   sheets: readonly string[]; // by sheet key
+  elsewhere: number; // the questions of a page whose sheet stands beside it
   tasks: readonly AttentionItem[];
   others: readonly AttentionItem[]; // only its Mac can take these
   unseen: boolean; // the session says that it waits, and nothing here says for what
@@ -57,12 +60,17 @@ export function useWhatWaits(appSessionId: AppSessionId, offline: boolean): { wa
   const kept = new Set(lines(useSheets((s) => keys.filter((key) => noted(s, key)).join('\n'))));
   const typed = new Set(lines(useSheets((s) => keys.filter((key) => selectSheetMemory(s, key).drafts.size > 0).join('\n'))));
   const told = useAttention((s) => s.offline.has(machineOf(appSessionId)));
-  const beside = useHasBeside(appSessionId);
+  const beside = useBesideOf(appSessionId);
+  useWindowWidth(); // what covers the main area turns with it
+  const seen = useLayout((s) => onScreen(s, appSessionId));
   const stays = (key: string) => under.has(key) || kept.has(key);
 
   // The roster and main's word of a Mac come in no fixed order: until both say the same, what was drawn stays
   const away = offline && told;
-  const owner = ownerOf({ held: begun === null || begun.sheets === '' ? null : begun.full ? 'page' : 'strip', away, chat, beside });
+  const [stood, setStood] = useState(seen && !away); // on screen as its Mac went, and since
+  const stands = seen && (!away || stood);
+  if (stands !== stood) setStood(stands);
+  const owner = ownerOf({ held: begun === null || begun.sheets === '' ? null : begun.full ? 'page' : 'strip', away, chat, main: !seen ? 'no' : stands ? 'stood' : 'came', beside: beside === null ? null : beside.used ? 'used' : 'idle' });
   const stand = away
     ? lines(stored).filter((key) => waiting.has(key) || stays(key))
     : lines(begun?.sheets ?? '').filter((key) => stays(key) || (waiting.has(key) && (offline || begun?.full || at || typed.has(key))));
@@ -72,12 +80,13 @@ export function useWhatWaits(appSessionId: AppSessionId, offline: boolean): { wa
   if (offline) {
     const tasks = pending.filter((item) => isBoardItem(item.id));
     // over a chat, a request is drawn in it, where it was asked, and a question of a sheet is not
-    const others = pending.filter((item) => isActionable(item) && !isBoardItem(item.id) && (sheetOf(item) === null ? !chat : away && !stand.includes(sheetOf(item)!)));
+    const others = pending.filter((item) => isActionable(item) && !isBoardItem(item.id) && (sheetOf(item) === null ? !chat : away && !stand.includes(sheetOf(item)!) && !(owner === 'beside' && beside?.key === sheetOf(item))));
+    const elsewhere = !chat && owner === 'beside' ? pending.filter((item) => sheetOf(item) !== null).length : 0;
     const unseen = !chat && saysWaiting && pending.length === 0 && sheets.length === 0;
-    if (sheets.length + tasks.length + others.length > 0 || unseen) waits = { page: !chat, full: begun?.full ?? !chat, offline, sheets, tasks, others, unseen };
-  } else if (sheets.length > 0) waits = { page: false, full: begun!.full, offline, sheets, tasks: [], others: [], unseen: false };
+    if (sheets.length + tasks.length + others.length + elsewhere > 0 || unseen) waits = { page: !chat, full: begun?.full ?? !chat, offline, sheets, elsewhere, tasks, others, unseen };
+  } else if (sheets.length > 0) waits = { page: false, full: begun!.full, offline, sheets, elsewhere: 0, tasks: [], others: [], unseen: false };
   const joined = waits?.sheets.join('\n') ?? '';
   if (waits === null ? begun !== null : begun === null || begun.sheets !== joined) setBegun(waits === null ? null : { sheets: joined, full: waits.full });
-  useDrawnInMain(appSessionId, { chat, sheets: joined, page: waits?.full === true });
+  useDrawnInMain(appSessionId, { chat, sheets: joined, page: waits?.full === true, stood: stands });
   return { waits, onAt };
 }

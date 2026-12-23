@@ -33,7 +33,7 @@ const BARE = '-mx-3 [&_[data-sheet-foot]]:sticky [&_[data-sheet-foot]]:bottom-0 
 const FRAME = 'min-w-0 rounded-md border border-border bg-bg-raised p-3';
 
 export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: AppSessionId; waits: WhatWaits; onAt(at: boolean): void }) {
-  const { page, full, offline, sheets, tasks, others, unseen } = waits;
+  const { page, full, offline, sheets, elsewhere, tasks, others, unseen } = waits;
   const { name } = useMachineMark(appSessionId);
   const actions = useRegisteredActions();
   const ask = useSheetAsks((s) => s.asks.get(appSessionId) ?? null);
@@ -43,15 +43,8 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
     const at = here.current?.contains(document.activeElement) === true ? document.activeElement : null;
     if (!page) at?.scrollIntoView?.({ block: 'nearest' });
   }, [page]);
-  // An open brings the keyboard: to its question's card, in the field it came from, or where there is no card, here
-  const onFocused = useCallback(() => {
-    const landed = useSheetAsks.getState().asks.get(appSessionId);
-    dropAsk(appSessionId);
-    if (landed?.caret == null) return;
-    const field = here.current?.querySelector<HTMLTextAreaElement>(`[data-sheet-question="${landed.id}"] textarea`);
-    field?.focus({ preventScroll: true });
-    field?.setSelectionRange(landed.caret.start, landed.caret.end);
-  }, [appSessionId]);
+  // An open brings the keyboard: to its question's card, or where there is none, here
+  const onFocused = useCallback(() => dropAsk(appSessionId), [appSessionId]);
   const bare = ask !== null && ask.id === null;
   useEffect(() => {
     if (!bare) return;
@@ -92,6 +85,7 @@ export function WhatWaitsHere({ appSessionId, waits, onAt }: { appSessionId: App
             keep
           />
         ))}
+        {elsewhere > 0 && <p className="m-0 text-ui text-fg-muted">{OFFLINE.beside(elsewhere)}</p>}
         {tasks.length > 0 && (
           <div className="flex min-w-0 flex-col gap-1.5">
             {page && <h3 className="m-0 text-ui-sm font-normal text-fg-muted">{TASKS.sessionCard}</h3>}

@@ -4,19 +4,16 @@ import { create } from 'zustand';
 import type { AppSessionId } from '@shared/graph/ids';
 import { questionOfItem } from '@shared/attention/sheet-item';
 import { bareOf } from '@shared/machine/address';
-import { conversationsDrawn } from '../../session/in-view';
 import { cardSession, splitFloat } from '../../shell/floating';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useLayout } from '../../stores/layout';
 import { markTranscriptCarry } from '../../transcript/view/scroll-carry';
-import { isAway, sheetOwner, sheetsInMain } from './owner';
+import { isAway, onScreen, sheetOwner, sheetsInMain } from './owner';
 import { copiedOf } from './stored';
 
-/** Where the keyboard was in a field that moves with its question. */
-export interface Caret { start: number; end: number }
-/** An open of a session's sheet in the main area, until the keyboard is there: on the question's card, in its field where
- * `caret` says so; `id` null, on what waits as a whole. */
-export interface Ask { key: string | null; id: string | null; caret: Caret | null; request: number }
+/** An open of a session's sheet in the main area, until the keyboard is there: on the question's card, or, `id` null, on
+ * what waits as a whole. */
+export interface Ask { key: string | null; id: string | null; request: number }
 let requests = 0;
 export const useSheetAsks = create<{ asks: ReadonlyMap<AppSessionId, Ask> }>(() => ({ asks: new Map() }));
 export function dropAsk(appSessionId: AppSessionId): void {
@@ -31,9 +28,8 @@ export function dropAsk(appSessionId: AppSessionId): void {
  * give way to it, since only the tab draws the sheet. */
 function reveal(appSessionId: AppSessionId): void {
   const layout = useLayout.getState();
-  const carded = cardSession(layout) === appSessionId; // drawn by the floating chat, or closed to its bar
-  if (!carded && conversationsDrawn(layout).some(({ session, covered }) => session === appSessionId && !covered)) return;
-  if (carded) markTranscriptCarry(appSessionId);
+  if (onScreen(layout, appSessionId)) return;
+  if (cardSession(layout) === appSessionId) markTranscriptCarry(appSessionId); // drawn by the floating chat, or closed to its bar
   layout.goToChat(appSessionId);
   if (splitFloat(useLayout.getState().main)?.appSessionId === appSessionId) layout.dockSplit();
 }
@@ -52,16 +48,14 @@ function questionFor(appSessionId: AppSessionId, key: string, named: string | nu
 
 /**
  * Shows a session's sheet, at `questionId` when one is named, in the main area where that owns it; false where the side
- * sheet does. `key`: the sheet the opener names; none, any of the session's. `keyboard`: false leaves it where it is.
+ * sheet does. `key`: the sheet the opener names; none, any of the session's.
  */
-export function showInMain(appSessionId: AppSessionId, questionId: string | null, key: string | null, { keyboard = true, caret = null }: { keyboard?: boolean; caret?: Caret | null } = {}): boolean {
+export function showInMain(appSessionId: AppSessionId, questionId: string | null, key: string | null): boolean {
   if (sheetOwner(appSessionId) === 'beside') return false;
   const sheets = sheetsInMain(appSessionId);
   const sheet = key === null ? (sheets[0] ?? null) : (sheets.find((entry) => entry === key) ?? null);
   reveal(appSessionId);
-  if (keyboard) {
-    const id = sheet === null ? null : questionFor(appSessionId, sheet, questionId);
-    useSheetAsks.setState(({ asks }) => ({ asks: new Map(asks).set(appSessionId, { key: sheet, id, caret, request: (requests += 1) }) }));
-  }
+  const id = sheet === null ? null : questionFor(appSessionId, sheet, questionId);
+  useSheetAsks.setState(({ asks }) => ({ asks: new Map(asks).set(appSessionId, { key: sheet, id, request: (requests += 1) }) }));
   return true;
 }

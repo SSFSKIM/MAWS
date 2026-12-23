@@ -21,7 +21,7 @@
 // and the successor's is the one shown; no call of the successor names the other, and the reader's entries name no call.
 // So the side sheet lists the session's other records on this Mac, each an entry keyed by its storage session with the
 // overview's counts, by the overview's rule, and an entry shows its record.
-import { useCallback, useEffect, useLayoutEffect, useRef, type FocusEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AppSessionId } from '@shared/graph/ids';
@@ -39,7 +39,7 @@ import { countsOf, listed, SessionSheet, SHEET_WORDS } from '../../sheet';
 import { useMachines } from '../../stores/machines';
 import { selectPendingOf, useAttention } from '../../stores/attention';
 import { useSessions } from '../../stores/sessions';
-import { selectSheetSessions, selectSheetSummary, useSheets } from '../../stores/sheet';
+import { selectSheetMemory, selectSheetSessions, selectSheetSummary, useSheets } from '../../stores/sheet';
 import { SHEET_CAPABILITY } from '@shared/ipc/remote-unavailable';
 import { sheetKnownOf, useSheetKnown } from './known';
 import { showInMain } from './in-main';
@@ -162,7 +162,8 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
   // Space), which the panel's `visible` does not see
   const inView = useShown() && visible;
   const waits = useAttention((s) => isAddress(appSessionId) && selectPendingOf(s, appSessionId).some((item) => questionOfItem(item.id) !== null)); // H8
-  const { yields, onFocus, onBlur } = useGivesWay(appSessionId, tabId, state, visible); // H8
+  const [at, onAt] = useState(false); // H8: the keyboard is in the sheet
+  const yields = useGivesWay(appSessionId, tabId, state, visible, at); // H8
   const focus = useStore(state.focus);
   // An ask is handed to the sheet while the tab shows, and the sheet puts the keyboard on its card once the card is
   // listed. It is used for the tab's lifetime when the tab goes out of view, whether the body goes with it (another tab
@@ -199,15 +200,12 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
     <KeptSheet sheet={sheet} keep={waits} inView={inView}>
       {(drawn) => (
         <>
-          <DrawnBeside appSessionId={appSessionId} inView={visible} draws={drawn !== null || sheet.shown === 'reading'} />
           {(drawn !== null || sheet.shown !== 'reading') && others}
-          {drawn !== null && (
-            <div className="contents" onFocus={onFocus} onBlur={onBlur}>
-              {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
-                  running preview are the record's they were drawn on (C9's branch review) */}
-              <SessionSheet pinNotes key={drawn.session} {...drawn.mount} focus={pending} inView={inView} />
-            </div>
-          )}
+          <DrawnBeside appSessionId={appSessionId} inView={visible} sheet={drawn?.session ?? (sheet.shown === 'reading' ? sheet.session : null)} at={at} onAt={onAt}>
+            {/* one sheet a record, as the page's: question ids restart in each record, so a card, its acts in flight and a
+                running preview are the record's they were drawn on (C9's branch review) */}
+            {drawn !== null && <SessionSheet pinNotes key={drawn.session} {...drawn.mount} focus={pending} inView={inView} />}
+          </DrawnBeside>
           {drawn === null && sheet.shown !== 'reading' && <Centered words={sheet.shown === 'unreadable' ? SHEET_WORDS.unreadable : SHEET_WORDS.empty} />}
         </>
       )}
@@ -215,37 +213,45 @@ function SheetBody({ appSessionId, tabId, state, visible }: { appSessionId: AppS
   );
 }
 
-function DrawnBeside({ appSessionId, inView, draws }: { appSessionId: AppSessionId; inView: boolean; draws: boolean }) {
-  useDrawnBeside(appSessionId, inView, draws);
-  return null;
+/** H8: the side sheet's own drawing, which says what it draws and whether the person is at it: the keyboard in it, or an
+ * answer begun. */
+function DrawnBeside({ appSessionId, inView, sheet, at, onAt, children }: { appSessionId: AppSessionId; inView: boolean; sheet: string | null; at: boolean; onAt(at: boolean): void; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const begun = useSheets((s) => sheet !== null && selectSheetMemory(s, sheet).drafts.size > 0);
+  useDrawnBeside(appSessionId, inView, sheet, at || begun);
+  const follow = () => onAt(root.current?.contains(document.activeElement) === true);
+  useEffect(follow); // an element that goes takes the keyboard with it and says nothing
+  return (
+    <div
+      ref={root}
+      className="contents"
+      onFocus={follow}
+      // a window that loses the keyboard keeps its place
+      onBlur={(event) => document.hasFocus() && !event.currentTarget.contains(event.relatedTarget) && onAt(false)}
+    >
+      {children}
+    </div>
+  );
 }
 
 /**
- * H8: a side sheet in view of a session whose page draws its sheet (./owner.ts) draws nothing, goes there and closes,
- * whatever brought it into view. One that comes into view takes the keyboard along, to the question it was opened for;
- * one that stood there as its Mac went, only where it had it, in the same field at the same place.
+ * H8: a side sheet in view of a session whose page has its sheet (./owner.ts) draws nothing and closes, whatever brought it
+ * into view. One that has just come takes the keyboard to the page, at the question it was opened for, so that no press is
+ * dead; one that was there moves it only where it had it.
  */
-function useGivesWay(appSessionId: AppSessionId, tabId: string, state: SheetToolState, visible: boolean) {
-  const yields = useSheetOwner(appSessionId) === 'page' && visible;
-  const stood = useRef(false);
-  const at = useRef<Element | null>(null); // where the keyboard is in the sheet
+function useGivesWay(appSessionId: AppSessionId, tabId: string, state: SheetToolState, visible: boolean, at: boolean): boolean {
+  const yields = useSheetOwner(appSessionId, visible) === 'page' && visible;
+  const was = useRef({ there: false, at: false });
   useLayoutEffect(() => {
     if (!yields) return;
-    const field = at.current;
-    const had = field !== null && !field.isConnected && (document.activeElement === null || document.activeElement === document.body); // it left with the sheet
     const asked = state.focus.getState();
-    const id = (had ? field.closest<HTMLElement>('[data-sheet-question]')?.dataset.sheetQuestion : undefined) ?? (asked?.used === false ? asked.id : null);
-    const caret = had && field instanceof HTMLTextAreaElement ? { start: field.selectionStart, end: field.selectionEnd } : null;
-    showInMain(appSessionId, id, state.sheet.getState(), { keyboard: !stood.current || had, caret });
+    if (!was.current.there || was.current.at) showInMain(appSessionId, asked?.used === false ? asked.id : null, state.sheet.getState());
     void panelHost.closeTab(tabId);
   }, [yields, appSessionId, tabId, state]);
   useEffect(() => {
-    stood.current = visible && !yields;
-  }, [visible, yields]);
-  const onFocus = useCallback((event: FocusEvent) => void (at.current = event.target), []);
-  // a window that loses the keyboard keeps its place
-  const onBlur = useCallback(() => void (document.hasFocus() && (at.current = null)), []);
-  return { yields, onFocus, onBlur };
+    was.current = { there: visible && !yields, at };
+  }, [visible, yields, at]);
+  return yields;
 }
 
 function SheetToolBody({ state, ctx }: { state: SheetToolState; ctx: PanelToolContext }) {

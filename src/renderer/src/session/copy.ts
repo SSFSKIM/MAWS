@@ -15,5 +15,6 @@ export const OFFLINE = {
   request: (mac: string) => `It can be answered once ${mac} is back.`,
   other: (mac: string) => `It can go on once ${mac} is back.`, // an error, an interrupted turn
   task: (mac: string) => `It can be opened once ${mac} is back.`,
+  beside: (n: number) => (n === 1 ? 'Its question is open beside this.' : 'Its questions are open beside this.'),
   unseen: (mac: string) => `It waits for you. What it asks shows once ${mac} is back.`,
 } as const;
