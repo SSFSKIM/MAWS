@@ -126,7 +126,7 @@ describe('the shell row', () => {
     expect(await lineOf({ command: 'cd /repo && pnpm test --watch' }, 'none')).toMatchObject({ code: 'pnpm test…' });
     expect((await lineOf({ command: 'pnpm test' }, 'none')).label.textContent).toBe('Running pnpm test');
     expect((await lineOf({ command: 'pnpm test' }, 'done')).label.textContent).toBe('Ran pnpm test');
-    expect((await lineOf({ command: 'make build' }, 'error')).label.textContent).toBe('Run make build ended with code 2');
+    expect((await lineOf({ command: 'make build' }, 'error')).label.textContent).toBe('Run make build no rule to make target');
   });
 
   it('where the rule refuses the command: the verb and `a command`, with no code', async () => {
@@ -135,8 +135,8 @@ describe('the shell row', () => {
       expect([label.textContent, code]).toEqual([words, null]);
     }
     const failed = await lineOf({ command: 'export TOKEN=abc' }, 'error');
-    expect(failed.label.querySelector('.transcript-reason')?.textContent).toBe('ended with code 2');
-    expect(failed.label.textContent).toBe('A command ended with code 2');
+    expect(failed.label.querySelector('.transcript-reason')?.textContent).toBe('no rule to make target');
+    expect(failed.label.textContent).toBe('Run a command no rule to make target');
   });
 
   it('with a description: the description, always, whatever the command, in the past once it is done', async () => {

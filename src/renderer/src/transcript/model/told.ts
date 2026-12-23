@@ -169,7 +169,7 @@ function shellPieces(cell: Cell, command: string, description: string | null, fo
   const native = nativePieces(cell, {}, form);
   if (shell === null) return native ?? [plain(`${inForm('Run', form)} ${cell.toolName}`)];
   const short = shortCommand(command, shell);
-  if (short === null && form === 'base') return [plain('A command')]; // its reason follows: "A command ended with code 2"
+  if (short === null && form === 'base' && /^(?:ended|failed) /.test(cell.error ?? '')) return [plain('A command')]; // its reason follows: "A command ended with code 2"
   return [plain(inForm('Run', form)), SPACE, ...(short === null ? [plain('a command')] : [{ text: short, as: 'code' as const }]), ...away];
 }
 

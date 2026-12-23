@@ -55,7 +55,7 @@ function gutterOf(cell: Cell): GutterName | null {
 }
 
 // UX wave U1b (Interfaces §D "A call that waits"; the architect's ruling A3): a call the session's list names with a
-// permission prompt, whose delivery is not closed as answered elsewhere (decision 8a), reads "Waiting for approval: …"
+// permission prompt, whose delivery is not closed as answered elsewhere (decision 8a), reads "Waiting for your approval: …"
 // as its run's line does, its glyph and label in the warning tone (transcript.css, `data-waiting`), with no line counts.
 // The session is the row's (a subagent's transcript reads its parent's list); a transcript with no session reads none.
 // UX wave U3b, landing 2 (decision 27): the reading itself, which find asks with the stores' state of the moment.

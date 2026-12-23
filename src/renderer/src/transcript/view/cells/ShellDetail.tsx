@@ -12,7 +12,7 @@ import type { Cell, CellDetail } from '../../model/rows';
 import { duration } from '../../model/time';
 import { useActions, useDisclosure, useTranscriptContext } from '../context';
 import { CopyGlyph } from '../rows/parts';
-import { spilledOr, SpillLoader } from './Spill';
+import { isRead, spilledOr, SpillLoader } from './Spill';
 import { Truncated } from './Truncated';
 
 type Shell = Extract<CellDetail, { kind: 'shell' }>;
@@ -74,7 +74,8 @@ export function ShellDetail({ cell, detail }: { cell: Cell; detail: Shell }) {
   const stdout = spilledOr(detail.spill, detail.stdout); // the whole result once the reader loaded the spill
   const output = [stdout, detail.stderr].filter((part) => part.length > 0).join('\n');
   // What a command printed last is what came of it: its last lines first, the whole one press further
-  const [allLines, toggleLines] = useDisclosure(`lines:${cell.id}`);
+  const [flipped, toggleLines] = useDisclosure(`lines:${cell.id}`);
+  const allLines = isRead(detail.spill) !== flipped; // who loaded the whole result asked for all of it
   const lines = linesIn(output);
   const long = lines > TAIL + 2;
   const folded = long && !allLines;
