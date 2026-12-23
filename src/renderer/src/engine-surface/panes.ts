@@ -20,6 +20,7 @@ import { mainInView, sessionOfSpace, sideInView, spaceKeys, toolRefs } from '../
 import { shortNames } from './pane-names';
 import { connectPanePlaces, takePlace, rememberPlace, resetPanePlaces, type PaneName } from './pane-places';
 import { panesClient, setPanesClient, usePaneRosters } from './pane-roster';
+import { useWaking } from './wake';
 import { markDropped, PLUGIN_PANE_TOOL, pluginPaneTool, type PluginPaneParams, type PluginPaneState } from './PaneTool';
 
 export { usePaneRoster, usePanes } from './pane-roster';
@@ -59,7 +60,7 @@ function nameTabs(appSessionId: AppSessionId): void {
 const nameAll = () => spaceKeys(useLayout.getState()).forEach((key) => { const session = sessionOfSpace(key); if (session !== null) nameTabs(session); });
 
 // A new tab for a pane, where the person had the pane's last one. `returned`: it had one that went with its engine, and
-// whether that one is in front again; null for a pane opened anew.
+// whether that one was in front; null for a pane opened anew.
 function addPane(appSessionId: AppSessionId, { plugin, id }: PaneName, opts: { activate: boolean; asked?: 'agent' }): { tab: string; returned: boolean | null } {
   const back = takePlace(appSessionId, { plugin, id });
   const pane = { plugin, id };
@@ -128,12 +129,16 @@ function reconcile(appSessionId: AppSessionId): void {
     if (shownSession() === appSessionId) void requestCloseTab(tab.id); // the keyboard, if it was in there, goes where a close puts it
     else void panelHost.closeTab(tab.id);
   }
-  const shown = shownSession() === appSessionId && !pageOpen(useLayout.getState()); // UX wave U7b (§N): not behind a page
+  // UX wave U7b (§N): not behind a page. Nor while a press at rest waits for its mod's place: the person is there, and the
+  // panes other mods open as they start stay behind it
+  const shown = shownSession() === appSessionId && !pageOpen(useLayout.getState());
+  const selects = shown && ![...useWaking.getState()].some((place) => place.startsWith(`${appSessionId}\u0000`));
   for (const pane of roster.panes) {
     if (kept.has(pane.id)) continue;
     const { tab, returned } = addPane(appSessionId, pane, { activate: false, asked: 'agent' });
-    // one that comes back with its engine is in front only if it was; a new one when it is the pane the engine shows
-    if (returned ?? (shown && pane.id === roster.shownId)) panelHost.selectTab(tab, { focus: false });
+    // in front where it was before its engine went; else, as a new one, when it is the pane the engine shows: one opened
+    // this long after the start was asked for, or its tab would still be there (`stillOpening`)
+    if (returned === true || (selects && pane.id === roster.shownId)) panelHost.selectTab(tab, { focus: false });
   }
   nameTabs(appSessionId);
   // the engine moved the shown pane (a plugin's open or show of one that already has a tab): on screen, its tab is
@@ -141,7 +146,7 @@ function reconcile(appSessionId: AppSessionId): void {
   // unchanged roster never overrides the person's own selection
   const previous = shownSeen.get(appSessionId);
   shownSeen.set(appSessionId, roster.shownId);
-  if (shown && roster.shownId !== null && previous !== undefined && previous !== roster.shownId && kept.has(roster.shownId)) {
+  if (selects && roster.shownId !== null && previous !== undefined && previous !== roster.shownId && kept.has(roster.shownId)) {
     const tab = paneTab(appSessionId, roster.shownId);
     const layout = useLayout.getState();
     if (tab !== null && ![...mainInView(layout), ...sideInView(layout)].some((ref) => ref.id === tab)) panelHost.selectTab(tab, { focus: false });

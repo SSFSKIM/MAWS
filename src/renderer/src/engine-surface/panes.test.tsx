@@ -24,7 +24,8 @@ import { connectPluginPanes, PANES_BACK_MS, resetPaneRosters } from './panes';
 import { PANE_COPY } from './copy';
 import { pluginPaneTool } from './PaneTool';
 import { requestCloseTab } from '../keymap/actions-runtime';
-import { isResting, resetSurfaceRegistry, restSession } from './registry';
+import { isResting, resetSurfaceRegistry, restSession, siteKey } from './registry';
+import { useWaking } from './wake';
 import { usePaneRosters } from './pane-roster';
 import { OTHER_MACHINE, TEST_MACHINE } from '../../../../test/support/machine';
 import { remoteRow } from '../../../../test/support/builders';
@@ -525,6 +526,27 @@ describe('a pane’s tab while its session rests', () => {
     expect([mainIds()[0], paneTabs().map((tab) => tab.id)], 'the same tabs').toEqual([one, [two]]);
     expect(useLayout.getState().main.panes[0].activeTabId).toBe(one);
   });
+
+  it('keeps in front the pane pressed at rest, whatever the starting mods show; one opened later comes to the front', async () => {
+    held = roster([pane('two', 'Two'), pane('one', 'One')], 'one');
+    connect({ 'session.ui.panes': () => held, 'session.ui.render': PANE_ANSWER, 'session.acquire': { status: 'ready' } });
+    render(<TestHost />);
+    attach();
+    await waitFor(() => expect(tabs()).toEqual([['Two', false], ['One', true]]));
+    stop();
+    act(() => useWaking.setState(new Set([siteKey({ appSessionId: A, component: 'Pane', instanceId: 'one' })]), true)); // pressed
+    start();
+    push(fake, roster([], null), 5);
+    held = roster([pane('two', 'Two')], 'two');
+    push(fake, held, 6);
+    attach();
+    await quiet();
+    expect(tabs()).toEqual([['Two', false], ['One', true]]);
+    act(() => useWaking.setState(new Set(), true));
+    await waitFor(() => expect(tabs()).toEqual([['Two', true]]), { timeout: PANES_BACK_MS + 2_000 }); // its mod did not open it again
+    push(fake, roster([pane('two', 'Two'), pane('one', 'One')], 'one'), 7);
+    await waitFor(() => expect(tabs().find(([title]) => title === 'One')).toEqual(['One', true]));
+  }, 15_000);
 
   it('closes at the person’s word, asking no engine', async () => {
     const [one, two] = await inBothPlaces();
