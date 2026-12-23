@@ -60,10 +60,15 @@ const label=({pid,text,cwd}:Running,named=shared)=>
 
 export const startOf=(pid:number)=>table().get(pid)?.started;
 
+const note='beside ';
+/** The other runs' processes there when the slot began. In its environment, their roots would make it look like theirs. */
+export const beside=(ledger=process.env.RW_LEDGER):string[]=>
+  ledger ? JSON.parse(readFileSync(ledger,'utf8').split('\n').find(line=>line.startsWith(note))!.slice(note.length)) : [];
+
 /** Opens the ledger of the slot about to start. It has to be the only one: `clear` removes the last slot's. */
-export function begin(ledger:string) {
+export function begin(ledger:string,others:string[]=[]) {
   const self=read('ps',['-o','lstart=','-p',String(process.pid)]).trim();
-  writeFileSync(ledger,'runner '+process.pid+' '+self+'\n',{flag:'wx',mode:0o600});
+  writeFileSync(ledger,'runner '+process.pid+' '+self+'\n'+note+JSON.stringify(others)+'\n',{flag:'wx',mode:0o600});
 }
 
 /**
@@ -79,7 +84,7 @@ export async function clear(ledger:string,{graceMs=5_000,killMs=20_000,kill=(pid
   const from=performance.now();
   for (;;) {
     // Read again each time: a slot that outlived its runner may still be making scratch.
-    const roots=readFileSync(ledger,'utf8').split('\n').slice(1).filter(Boolean);
+    const roots=readFileSync(ledger,'utf8').split('\n').slice(1).filter(line=>line && !line.startsWith(note));
     requireEvidence(roots.every(path=>root.test(path)),'the ledger names something other than a scratch root');
     const named=roots.length ? new RegExp('(?:'+roots.join('|')+')(?![A-Za-z0-9])') : /(?!)/;
     const mine=processes().filter(p=>named.test(p.text) || named.test(p.cwd) || (p.text+' ').includes(' RW_LEDGER='+ledger+' '));

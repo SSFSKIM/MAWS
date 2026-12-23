@@ -112,15 +112,14 @@ const root=fileURLToPath(new URL('../../..',import.meta.url));
 async function runSlot(dir:string,ledger:string,collection:string,{key,ordinal}:Work):Promise<End> {
   const s=slot(collection,key,ordinal);
   const beside=strangers();
-  begin(ledger);
+  begin(ledger,beside);
   const log=openSync(join(dir,'logs',key.replace(/[/:]/g,'-')+'-'+ordinal+'.log'),'w',0o600);
   const start=performance.now();
   try {
     spawnSync(join(root,'node_modules/.bin/playwright'),['test','-c','e2e/rw.config.ts','-g','native slot'],{
       // Past its limit it is killed outright, since this waits for it to go; `clear` then ends what it leaves.
       cwd:root,stdio:['ignore',log,log],timeout:(slotMinutes-1)*60_000,killSignal:'SIGKILL',
-      env:{...process.env,RW_LEDGER:ledger,RW_BESIDE:JSON.stringify(beside),
-        RW_MODE:'isolated',RW_OUTPUT:dir,RW_COLLECTION:collection,RW_KEY:key,RW_ORDINAL:String(ordinal)},
+      env:{...process.env,RW_LEDGER:ledger,RW_MODE:'isolated',RW_OUTPUT:dir,RW_COLLECTION:collection,RW_KEY:key,RW_ORDINAL:String(ordinal)},
     });
   } finally { closeSync(log); }
   const {end,...rest}=slotEnd(dir,s);

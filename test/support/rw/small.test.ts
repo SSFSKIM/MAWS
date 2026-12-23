@@ -471,8 +471,8 @@ test('no slot starts beside what another left running, and a failed cleanup ends
 
 test('a slot measured beside another run\'s processes says so', () => {
   const dir=staged(isolated), key='A/stop:macos/relay/quick';
-  const facts=smallWitness(dir,slot(collection,key,0),'["41 MAWS /tmp/mws-abc123"]').facts();
-  expect(smallWitness(dir,slot(collection,key,0),'[]').facts()).toEqual({started:false});
+  const facts=smallWitness(dir,slot(collection,key,0),['41 MAWS /tmp/mws-abc123']).facts();
+  expect(smallWitness(dir,slot(collection,key,0),[]).facts()).toEqual({started:false});
   record(dir,key,0,{more:{...facts,started:true}},undefined,isolated);
   record(dir,key,1,{},undefined,isolated);
   record(dir,key,2,{valid:false,more:{...facts,window}},undefined,isolated);

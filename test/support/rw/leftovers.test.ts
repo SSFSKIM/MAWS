@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFil
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { begin, clear, own, startOf, strangers } from './leftovers';
+import { begin, beside, clear, own, startOf, strangers } from './leftovers';
 
 const dirs:string[]=[], children:ChildProcess[]=[];
 afterEach(()=>{
@@ -50,6 +50,21 @@ test('everything a slot started is ended by its own roots and ledger, and a look
   expect(strangers().filter(line=>line.includes(foreign))).toEqual([expect.stringMatching(new RegExp('^'+other.pid+' '))]);
   // Its scratch went with it, and only its own.
   expect([root,home,ledger,foreign].map(path=>existsSync(path))).toEqual([false,false,false,true]);
+},60_000);
+
+test('what a slot runs beside is told through its ledger, never its environment, where it would name others\' roots', async () => {
+  const ledger=ledgerIn();
+  expect(beside(undefined)).toEqual([]);
+  begin(ledger,[]);
+  expect(beside(ledger)).toEqual([]);
+  await clear(ledger,quick);
+  const theirs=scratch('/tmp/mrb-');
+  const other=await sleeper({args:[theirs]});
+  begin(ledger,[other.pid+' node '+theirs]);
+  expect(beside(ledger)).toEqual([other.pid+' node '+theirs]);
+  // Listed there, it is still not the slot's.
+  expect(await clear(ledger,quick)).toEqual({ended:[],left:[]});
+  expect([other.exitCode,other.signalCode,existsSync(theirs)]).toEqual([null,null,true]);
 },60_000);
 
 test('what exits by itself in the grace is not killed, and what cannot be ended stays on record', async () => {

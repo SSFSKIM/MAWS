@@ -11,6 +11,7 @@ import { machine, runMachine } from './support/rw/machine';
 import { runLocalPeer } from './support/rw/peer-local';
 import { isPeerRpcSlot } from '../test/support/rw/peer-rpc-actor';
 import { runPaired, runPairedRpc } from './support/rw/paired';
+import { beside } from '../test/support/rw/leftovers';
 import { beginLoad, NotQuiet } from './support/rw/route';
 import { smallWitness } from '../test/support/rw/small';
 import { smallVersion } from '../test/support/rw/scenarios';
@@ -43,7 +44,7 @@ test('RW1 native slot',async () => {
   const watch = loadWindow(()=>beginLoad(peers));
   const timing = phases();
   let verified = false;
-  const small = header.version===smallVersion ? smallWitness(RW_OUTPUT,reserved,process.env.RW_BESIDE) : undefined;
+  const small = header.version===smallVersion ? smallWitness(RW_OUTPUT,reserved,beside()) : undefined;
   const entry = {
     ...reserved,timing,diagnostics:(d:typeof facts[number])=>{facts.push(d);},
     hardware(observed:unknown) {

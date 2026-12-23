@@ -31,9 +31,8 @@ type Sidecar={valid?:boolean;window?:unknown;load?:{valid?:boolean};started?:boo
 // it can throw. One that did not succeed is the measurement: only its load window can still void it, and a paired
 // window's host samples arrive only while the fixture channel is alive, so a lost channel stays a void. `beside` is the
 // one-Mac runner's list of other runs' processes that were there when the slot began.
-export function smallWitness(dir:string,s:ReturnType<typeof slot>,beside='[]') {
-  const others=JSON.parse(beside) as string[];
-  const facts:{started:boolean;quiet?:false;route?:string;cleanup?:'failed';beside?:string[]}={started:false,...(others.length>0 && {beside:others})};
+export function smallWitness(dir:string,s:ReturnType<typeof slot>,beside:string[]=[]) {
+  const facts:{started:boolean;quiet?:false;route?:string;cleanup?:'failed';beside?:string[]}={started:false,...(beside.length>0 && {beside})};
   let failed=false;
   return {
     slot:{
