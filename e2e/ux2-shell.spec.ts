@@ -1,13 +1,13 @@
 // UX2-L acceptance in the real, quiet Electron app: the scenario supplies sessions, not replacement UI.
 // launchMaws owns an isolated profile/config/shell home per case. Screenshots are report attachments, not baselines.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import type { CommandInput, CommandName, CommandResult } from '../src/shared/ipc/schema';
 import { AppSessionIdSchema } from '../src/shared/graph/ids';
 import { addressed, localRef } from './support/address';
-import { launchMaws, test, type MawsLaunch } from './support/launch';
+import { launchMaws, REPO_ROOT, test, type MawsLaunch } from './support/launch';
 import { menu } from './support/menu';
 import { goToFileRow } from './support/go-to-file'; // UX wave U6b-3b
 import { expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)

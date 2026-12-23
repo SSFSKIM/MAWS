@@ -1,6 +1,7 @@
 // The link surface (P5 O6 M3, "The link surface"): what one machine's services answer for another app, the same for the
 // stand-in, O3's mawsd and O7's channels.
 import { describe, expect, it } from 'vitest';
+import { gradeOf } from '@shared/ipc/grades';
 import { REGISTRY } from '@shared/ipc/registry';
 import { routeOf } from '@shared/ipc/routes';
 import { commands as triage } from '@shared/ipc/names/triage';

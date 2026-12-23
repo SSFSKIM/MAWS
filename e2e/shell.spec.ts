@@ -6,7 +6,8 @@
 // quit guard by its stderr line, whose count is the one the driven engine state implies. Never `setViewportSize`: the
 // window's own bounds are what the test drives (it shifted hover coordinates in M3's live check). This spec is the
 // template for C7's and C8's end-to-end tests.
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { ACTIONS, type ActionId, type ActionTable } from '../src/shared/keymap/actions';

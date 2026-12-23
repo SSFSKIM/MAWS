@@ -47,7 +47,6 @@ import { mainTabById, openAppDestination, pageRegion } from './support/shell';
 import { addressed } from './support/address';
 import { engineKeychainCustody, readOAuthLog, startOAuthFixture, summarizeOAuthLog, type OAuthFixture } from './support/connector-oauth';
 import { assertEngineProcessKeychainEnv, guardKeychain, killTree } from './support/keychain-guard';
-import { realEngine } from './support/real-engine';
 import { showProjectList } from './support/sidebar';
 
 test.skip(process.env.MAWS_DISCOVER_E2E !== '1', 'the Discover e2e runs under pnpm e2e:discover (MAWS_DISCOVER_E2E=1)');

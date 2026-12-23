@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { placesRefused, type RenderSiteOnly } from '@shared/engine/surface';
 import { validateCommandInput } from '@shared/ipc/validate';
-import { registerEngineIpc } from './ipc';
+import { registerEngineIpc, RENDER_SITE_COMPONENTS } from './ipc';
 import { handshakeResponder, INIT_RESPONSE, scriptedSession } from './conformance/session-harness';
 
 const props = { word: 'Worked', durationMs: 72_000, isExpanded: true };

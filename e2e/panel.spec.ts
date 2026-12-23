@@ -114,6 +114,9 @@ class PanelPage {
   get region() {
     return this.page.locator('[data-region="panel"]');
   }
+  get stubLine() {
+    return this.region.getByTestId('stub-line'); // the selected stub tab's body line
+  }
 
   // The window opens on the harness entry's default page; `#panel` is a hash route whose page assigns
   // `window.__maws_harness.panel` on mount. `ready()` resolves once the layout store has read layout.json.
