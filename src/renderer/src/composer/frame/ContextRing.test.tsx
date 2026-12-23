@@ -70,6 +70,7 @@ describe('the context ring', () => {
     expect(contextRingOf(null)).toEqual({ percent: null, near: false, label: 'Context window · no reading yet' });
     expect(contextRingOf({ percent: 41.4, maxTokens: 200_000, autoCompactThreshold: 167_000 })).toEqual({ percent: 41, near: false, label: 'Context window 41% full of 200k' });
     expect(contextRingOf({ percent: 91, maxTokens: 1_000_000, autoCompactThreshold: 900_000 })).toEqual({ percent: 91, near: true, label: 'Context window 91% full of 1M · autocompacts soon' });
+    expect(contextRingOf(null, 304_854)).toEqual({ percent: null, near: false, label: 'Context window · 305k tokens used' }); // its window not known
     expect(contextRingOf({ percent: 95, maxTokens: 200_000, autoCompactThreshold: null }).near).toBe(false);
   });
 

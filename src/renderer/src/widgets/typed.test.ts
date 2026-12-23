@@ -50,7 +50,7 @@ const setStatus = (patch: Partial<EngineSessionStatus>) => useSessions.setState(
 describe('model', () => {
   it('/model opus applies set_model and toasts the widget’s words', async () => {
     expect(await TYPED_APPLY.model!(READY, 'opus')).toBe(true);
-    await toastSoon().toEqual([['info', 'Model · Opus 5.5 (1M context)']]);
+    await toastSoon().toEqual([['info', 'Model · Opus 5.5']]);
     expect(controls('session.setModel')).toEqual([{ appSessionId: READY_ID, model: 'opus' }]);
   });
 
@@ -66,11 +66,11 @@ describe('model', () => {
   it('/model haiku in auto appends the widget’s Cannot hold auto mode caption to its toast', async () => {
     setStatus({ permissionMode: { requested: 'auto', effective: 'auto', refusal: null } });
     expect(await TYPED_APPLY.model!(READY, 'haiku')).toBe(true);
-    await toastSoon().toEqual([['info', 'Model · Haiku · Cannot hold auto mode']]);
+    await toastSoon().toEqual([['info', 'Model · Haiku 4.5 · Cannot hold auto mode']]);
     useNotices.setState({ notices: [] });
     setStatus({ permissionMode: { requested: 'default', effective: 'default', refusal: null } });
     expect(await TYPED_APPLY.model!(READY, 'haiku')).toBe(true);
-    await toastSoon().toEqual([['info', 'Model · Haiku']]);
+    await toastSoon().toEqual([['info', 'Model · Haiku 4.5']]);
   });
 
   // M4 fix wave re-review, carried Minor: the editor stops waiting after a short bound and opens the widget, so a

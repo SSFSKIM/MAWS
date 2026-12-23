@@ -6,12 +6,18 @@
 // Copy (G107, G108); the relay row reads the address, when it was checked its tooltip (G109).
 import { useEffect, useState } from 'react';
 import type { Route } from '@shared/engine/route';
+import type { EngineSessionStatus } from '@shared/engine/status';
+import type { AppSessionId } from '@shared/graph/ids';
 import type { Settings } from '@shared/ipc/schema';
+import { machineOf } from '@shared/machine/address';
 import { relayAddress } from '../accounts/model';
 import { useGateway } from '../gateway/store';
+import { ipc } from '../ipc/client';
+import { useCommand } from '../ipc/query';
 import { runAction } from '../keymap/actions-runtime';
 import { POPOVER_TICK_MS, useNow } from '../statusline/use-now';
 import { toast } from '../stores/notices';
+import { useSessions } from '../stores/sessions';
 import { GATEWAY } from './copy';
 import { chooseDefaultRoute, readDefaultRoute } from './default-route';
 import { INPUT, Segment, Setting, Switch, TEXT_ACTION, TipWord, WORD_OWNER, writeSettings } from './parts';
@@ -75,7 +81,14 @@ function useMachineDefaultRoute(settings: Settings): { value: Route | null; choo
   return { value, choose };
 }
 
+// A running Direct session of this Mac's, whose engine says the login; none: nothing can be asked.
+const directSession = (s: { engine: ReadonlyMap<AppSessionId, EngineSessionStatus> }): AppSessionId | null =>
+  [...s.engine].findLast(([id, status]) => status.process === 'ready' && status.gateway.verified === 'direct' && machineOf(id) === ipc.localMachine)?.[0] ?? null;
+
 function DirectLogin() {
+  // asked as the page opens; its answer reaches the store as every `get_status` does (gateway/direct-login.ts)
+  const asked = useSessions(directSession);
+  useCommand('session.getStatus', { appSessionId: asked ?? ('' as AppSessionId) }, { enabled: asked !== null });
   // A Direct session's login as its get_status last reported it (the gateway store keeps one per session). Every Direct
   // session runs on the same engine login, so any entry names it; the Map keeps first-insertion order (a re-read does not
   // move a session), so the last entry is the session first read most recently, not necessarily the freshest reading.

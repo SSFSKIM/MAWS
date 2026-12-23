@@ -14,6 +14,8 @@ import { branchLabel } from '../sessions/branch-label';
 import { workingBranch } from '@shared/sessions/working-folder'; // UX wave U8c-2
 import { selectPendingOf, useAttention } from '../stores/attention';
 import { useSessions } from '../stores/sessions';
+import { CHATS } from '../triage/places';
+import { useGroupNames, useListing } from '../triage/use-places';
 import { cardActivity, cardFacts } from './derive';
 import { ReleasedMark } from '../budget/ReleasedMark'; // C12
 import { BUDGET } from '../budget/copy';
@@ -121,9 +123,14 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
   const appSessionId = target.id;
   const session = useOverviewSession(appSessionId);
   const controlled = useSessionControls(appSessionId) !== null;
+  const listing = useListing(appSessionId);
+  const nameOf = useGroupNames();
   const actions = useRegisteredActions();
   if (!session) return null;
   const { record, digest, project, held, heldKey, machine, pending, request, glyph, activity, title, summary, facts } = session;
+  // another machine's session has no project of this Mac's: the one the lists hold it under, by its name there
+  const elsewhere = machine.local || listing === undefined || listing.group === CHATS ? null : nameOf(listing.group);
+  const place = project ?? (elsewhere === machine.name ? null : elsewhere);
   const tasks = pending.filter((item) => isBoardItem(item.id));
   const branch = record ? branchLabel(workingBranch(record)) : null;
   const link = phaseWords(machine.phase, machine.name);
@@ -147,7 +154,7 @@ export function SessionCard({ target, paneIndex, onOpen }: SessionCardProps) {
         <div className="min-w-0 flex-1">
           <h3 className="m-0 text-prose font-semibold text-fg [overflow-wrap:anywhere]">{title}</h3>
           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-sm text-fg-muted [overflow-wrap:anywhere]">
-            {project && <span>{project}</span>}
+            {place && <span>{place}</span>}
             <span className={link ? 'text-warning' : ''}>{link ?? machine.name}</span>
             {branch && <span>⎇ {branch}</span>}
           </div>

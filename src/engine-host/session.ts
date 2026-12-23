@@ -1043,7 +1043,10 @@ export class EngineSession {
   // it as requested; the resolved model and the effective mode still come from the frames.
   noteRequested(patch: { permissionMode?: { mode: PermissionMode; refusal: AutoModeRefusalCode | null; effective: string | null }; model?: string | null; effort?: Effort | null }): void {
     if (patch.permissionMode) this.tracker.requestMode(patch.permissionMode.mode, patch.permissionMode.refusal, patch.permissionMode.effective);
-    if (patch.model !== undefined) this.requestedModel = patch.model;
+    if (patch.model !== undefined) {
+      this.requestedModel = patch.model;
+      if (this.processState === 'ready') void this.sampleContext(); // another model's window: the last sample is not this one's
+    }
     if (patch.effort !== undefined) this.requestedEffort = patch.effort;
     this.touch();
   }
@@ -2165,7 +2168,9 @@ export class EngineSession {
       if (offLine) this.log(`live checkpoints off for launch ${this.plan.launchId} at seq ${row.seq}: an engine line holds a number the journal writes otherwise`);
       const frame = item.frame as Frame;
       if (!this.handshakeDone) this.hookBeforeAnswer(frame);
+      const ran = this.tracker.resolvedModel;
       this.tracker.observe(frame, typeof frame.timestamp === 'string' ? frame.timestamp : row.at);
+      if (ran !== null && this.tracker.resolvedModel !== ran && this.processState === 'ready') void this.sampleContext(); // a fallback's, or a command's: no request of MAWS's named it
       if (frame.type === 'system') this.publishCatalog(); // C7: only system/init and system/commands_changed move the catalogue
       // R2: an init that advertises the surface after an initialize answer that did not
       if (this.handshakeDone && this.client && frame.type === 'system' && frame.subtype === 'init' && Array.isArray(frame.capabilities)) {
@@ -2490,9 +2495,9 @@ export class EngineSession {
     this.touch();
   }
 
-  // The status line's `ctx` once ready and after every turn (debt wave 3): the engine's context read, whose answer the normaliser turns
-  // into `context.sample` from its journal row; a failed read samples nothing and the last sample stands. E11: a read a
-  // replay never recorded is logged by nothing but its journal row.
+  // The status line's `ctx` once ready, after every turn (debt wave 3) and when the model changes: the engine's context
+  // read, whose answer the normaliser turns into `context.sample` from its journal row; a failed read samples nothing and
+  // the last sample stands. E11: a read a replay never recorded is logged by nothing but its journal row.
   // Ticket 619: the servers once the session is ready, before any system/init (which the engine sends with the first
   // turn): mcp_status asked once at ready. A server still pending then is said by the next init frame, reload or read
   // (a page's, the dialog's), which the status keeps too.

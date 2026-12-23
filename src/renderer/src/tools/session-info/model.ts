@@ -22,6 +22,7 @@ import { paceLine, type DirectLogin, type RoutingFacts } from '../../gateway/rou
 import { present as presentMcp } from '../../widgets/McpWidget';
 import { MODEL } from '../../widgets/copy';
 import type { ModelRow } from '../../widgets/model';
+import type { TerminalFacts } from '../../lane-a/bridge-facts';
 import { DEFAULT_ROW, EFFORT_WORDS, modelAsk, modelName, type HeldAsk } from '@shared/sessions/model-label';
 import { INFO, LANE } from './copy';
 import { contestLine, holderLine } from '../../attention/derive'; // W7
@@ -36,7 +37,7 @@ import { BROWSER_COPY } from '../browser/copy'; // E4a
 import { FULL_MAWS_TOOL_SET } from '@shared/maws/tool-set'; // board ticket 421
 import { MAWS_TOOLS } from '../../settings-tab/copy'; // board ticket 421
 // P2-A start (2026-10-09; X17)
-import type { Fact, ObservedFactsAnswer } from '@shared/engine/observed-facts';
+import { TRANSCRIPT_LAUNCH, type Fact, type ObservedFactsAnswer } from '@shared/engine/observed-facts';
 import { FRESHNESS } from '../../sessions/observed';
 // P2-A end
 
@@ -68,6 +69,7 @@ export interface SessionInfoInput {
   // none), which the model, effort, mode, output style, plugin count and context rows show labelled with when
   observed?: { facts: ObservedFactsAnswer | null; loading: boolean };
   driven?: Pick<SessionControls, 'capability' | 'bindings'> | null; // P5 O9 M5: the port of a session driven through its terminal's bridge
+  terminal?: TerminalFacts | null; // what that session's own process says through the bridge (lane-a/bridge-facts.ts)
   reads: {
     status: GetStatusResponse | null;
     rules: ListPermissionRulesResponse | null;
@@ -131,6 +133,17 @@ function observedRow<T>(label: string, observed: NonNullable<SessionInfoInput['o
   if (known) return { label, value: value(known.value), tip: FRESHNESS.lastObserved(known.at, now) };
   return { label, value: NONE };
 }
+// A session MAWS never ran, at rest: what is known of it is its transcript's. The rows of a process, a gateway, rules and
+// tools name what no terminal reports, so they are left out rather than drawn as dashes.
+const neverRunHere = ({ status, observed }: SessionInfoInput): boolean => status === null && !!observed?.facts && observed.facts.launches.length === 0;
+const known = (section: InfoSection): InfoSection => ({ ...section, rows: section.rows.filter((row) => row.value !== NONE) });
+
+// The row of what a driven session's bridge has not said yet, from its transcript; null where that says nothing. An
+// earlier MAWS run's facts never stand in for a terminal's.
+type Observed = SessionInfoInput['observed'];
+function transcriptRow<T>(label: string, observed: Observed, fact: (facts: ObservedFactsAnswer) => Fact<T>, value: (v: T) => string, now: number): InfoRow | null {
+  return observed?.facts && fact(observed.facts)?.launchId === TRANSCRIPT_LAUNCH ? observedRow(label, observed, fact, value, now) : null;
+}
 // P2-A end
 
 // Board ticket 421 (docs/doperpowers/plans/2026-11-23-tool-choice.md, A4 and §H): the set of MAWS's tools a session MAWS
@@ -150,8 +163,16 @@ export function mawsToolsRows(record: SessionRecord, status: EngineSessionStatus
   ];
 }
 
-function engineSection({ record, status, digest, budget, browserTabs, observed, now, driven }: SessionInfoInput): InfoSection { // C12: digest, budget; E4a: browserTabs; P2-A: observed, now
+function engineSection(input: SessionInfoInput): InfoSection {
+  const { record, status, digest, budget, browserTabs, observed, now, driven } = input; // C12: digest, budget; E4a: browserTabs; P2-A: observed, now
   const version = status?.engineVersion ?? record.engineVersion;
+  const written = transcriptRow(INFO.version, observed, (f) => f.engineVersion, (v) => v, now); // later than any the record holds
+  // a terminal's process is none of MAWS's: no binary it spawned, no memory it measures or budgets, no plugins it loaded
+  if (driven || neverRunHere(input))
+    return {
+      title: INFO.sections.engine,
+      rows: [...(written ? [written] : version ? [{ label: INFO.version, value: version }] : []), { label: INFO.sessionId, value: record.engineSessionId ?? NONE }, heldByRow(record, { bridged: !!driven })],
+    };
   const tree = status?.memory.treeRssKiB ?? null;
   const tabs = browserTabsRow(browserTabs); // E4a
   return {
@@ -159,12 +180,12 @@ function engineSection({ record, status, digest, budget, browserTabs, observed, 
     rows: [
       // W13: the session's own version (its init frame's, else the probe's at spawn, else the record's) and the binary it
       // was spawned from (the spawn row's), never today's setting
-      { label: INFO.version, value: version ?? NONE },
+      written ?? { label: INFO.version, value: version ?? NONE },
       ...(observed ? [observedRow(INFO.plugins, observed, (f) => f.plugins, (p) => INFO.pluginsLoaded(p.plugins.length), now)] : []), // P2-A
       { label: INFO.binary, value: status ? homeAbbreviated(status.bin) : NONE },
       ...mawsToolsRows(record, status), // board ticket 421
       { label: INFO.sessionId, value: record.engineSessionId ?? NONE },
-      heldByRow(record, { bridged: driven != null }), // W7; P5 O9 M5
+      heldByRow(record), // W7
       { label: INFO.processTree, value: tree === null ? NONE : INFO.tree(mb(tree), status?.memory.rssKiB == null ? null : mb(status.memory.rssKiB)) },
       ...budgetRows(budget, digest), // C12
       ...(tabs ? [tabs] : []), // E4a
@@ -204,18 +225,40 @@ const subagentsRow = (status: EngineSessionStatus | null): InfoRow =>
 
 const effortWords = (effort: string): string => (EFFORT_WORDS as Record<string, string>)[effort] ?? effort;
 
-// A session driven through its terminal's bridge: the model and effort its chip names, never an earlier MAWS run's.
-function drivenModelRows(driven: Pick<SessionControls, 'bindings'>): InfoRow[] {
+// A session driven through its terminal's bridge: the model and effort its chip names, never an earlier MAWS run's; until
+// the bridge has said a model, the transcript's last.
+function drivenModelRows(driven: Pick<SessionControls, 'bindings'>, observed: Observed, now: number): InfoRow[] {
   const { name } = driven.bindings().model;
+  if (name) return [{ label: INFO.main, value: name.name }, ...given(INFO.effort, name.effort ?? null)];
+  const main = transcriptRow(INFO.main, observed, (f) => f.model, (id) => modelName(id, [])?.name ?? id, now);
+  const effort = transcriptRow(INFO.effort, observed, (f) => f.effort, effortWords, now);
+  return [main, effort].filter((row) => row !== null);
+}
+
+const given = (label: string, value: string | null): InfoRow[] => (value === null ? [] : [{ label, value }]);
+const recordedCostRow = (totalUsd: number | null): InfoRow[] => (totalUsd === null ? [] : [{ label: INFO.cost, value: usd(totalUsd), tip: INFO.costRecorded }]);
+
+// The sections of a session driven through its terminal's bridge, from what that session says of itself: the model and
+// effort its chip names, the mode it reported, and the facts its bridge reads. A row whose fact the bridge did not give is
+// left out; nothing an earlier MAWS run of the session left behind stands in for it, only its transcript (`observed`, and
+// `recordedUsd`, its last total).
+export function terminalSections(driven: Pick<SessionControls, 'bindings'>, now: number, facts: TerminalFacts | null, observed?: Observed, recordedUsd: number | null = null): InfoSection[] {
+  const { rules, hooks, servers, costUsd, outputStyle } = facts ?? { rules: null, hooks: null, servers: null, costUsd: null, outputStyle: null };
+  const connected = servers?.filter((s) => s.status === 'connected').map((s) => s.name) ?? [];
   return [
-    { label: INFO.main, value: name?.name ?? NONE },
-    { label: INFO.effort, value: name?.effort ?? NONE },
-  ];
+    { title: INFO.sections.model, rows: [...drivenModelRows(driven, observed, now), ...given(INFO.outputStyle, outputStyle)] },
+    { title: INFO.sections.permissions, rows: [drivenModeRow(driven, now, observed), ...given(INFO.rules, rules && INFO.settingsRules(rules.allow, rules.ask, rules.deny))] },
+    { title: INFO.sections.usage, rows: costUsd === null ? recordedCostRow(recordedUsd) : given(INFO.cost, usd(costUsd)) },
+    {
+      title: INFO.sections.hooks,
+      rows: [...given(INFO.hooks, hooks === null ? null : INFO.settingsHooks(hooks)), ...given(INFO.mcp, servers && [INFO.mcpConnected(connected.length), connected.join(', ')].filter(Boolean).join(' · '))],
+    },
+  ].filter((section) => section.rows.length > 0);
 }
 
 // P2-A (X17): with no live process, the model, the effort and the output style the engine last reported, each with its
 // own age (they are reported at different moments)
-function observedModelSection({ status, now, driven, models, modelNames }: SessionInfoInput, observed: NonNullable<SessionInfoInput['observed']>): InfoSection {
+function observedModelSection({ status, now, models, modelNames }: SessionInfoInput, observed: NonNullable<SessionInfoInput['observed']>): InfoSection {
   const id = observed.facts?.model?.value ?? null;
   const named = modelName(id, models && models.length > 0 ? models : (modelNames ?? []));
   const row = observedRow(INFO.main, observed, (f) => f.model, (model) => named?.name ?? model, now);
@@ -223,7 +266,8 @@ function observedModelSection({ status, now, driven, models, modelNames }: Sessi
   return {
     title: INFO.sections.model,
     rows: [
-      ...(driven ? drivenModelRows(driven) : [main, observedRow(INFO.effort, observed, (f) => f.effort, effortWords, now)]),
+      main,
+      observedRow(INFO.effort, observed, (f) => f.effort, effortWords, now),
       subagentsRow(status),
       observedRow(INFO.outputStyle, observed, (f) => f.outputStyle, (style) => style, now),
     ],
@@ -264,15 +308,18 @@ function gatewaySection({ status, facts, directLogin, reads }: SessionInfoInput)
 // (sminos 1.27.14), as its chip does, and none while it has reported none; an observation from an earlier MAWS run, or
 // the record's default, would be a guess.
 export function modeRow({ record, status, observed, now, driven }: Pick<SessionInfoInput, 'record' | 'status' | 'observed' | 'now' | 'driven'>): InfoRow {
-  if (driven) return drivenModeRow(driven, now);
+  if (driven) return drivenModeRow(driven, now, observed);
   if (observed) return observedRow(INFO.mode, observed, (f) => f.mode, (m) => PERMISSION_MODE_LABELS[m], now);
   const mode = status?.permissionMode ?? record.permissionMode;
   return { label: INFO.mode, value: PERMISSION_MODE_LABELS[mode.effective], tip: INFO.effectiveNote, ...(mode.refusal && { note: MODE_REFUSAL_WORDS[mode.refusal] }) }; // a refusal stays at rest
 }
 
-// A driven session's Mode row, from its chip's binding: the mode as the session reported it, with how long ago.
-export function drivenModeRow(driven: Pick<SessionControls, 'bindings'>, now: number): InfoRow {
+// A driven session's Mode row, from its chip's binding: the mode as the session reported it, with how long ago; while it
+// has reported none, the last its transcript holds.
+export function drivenModeRow(driven: Pick<SessionControls, 'bindings'>, now: number, observed?: Observed): InfoRow {
   const { value, reportedAt } = driven.bindings().mode;
+  const written = value === null || reportedAt === undefined ? transcriptRow(INFO.mode, observed, (f) => f.mode, (m) => PERMISSION_MODE_LABELS[m], now) : null;
+  if (written) return written;
   if (value === null || reportedAt === undefined) return { label: INFO.mode, value: LANE_A_WORDS.modeNotReported, note: LANE_A_WORDS.mode };
   return { label: INFO.mode, value: PERMISSION_MODE_LABELS[value], note: modeReported(reportedAt, now) };
 }
@@ -296,14 +343,14 @@ function permissionsSection(input: SessionInfoInput): InfoSection {
 // The word cut (P176): the context and the usage windows are the context ring's and the usage displays' (the status
 // line's popover's figures), not repeated here; the pace, which only this panel shows since the status line went, and
 // the cost stay.
-function usageSection({ digest, windows, now }: SessionInfoInput): InfoSection {
+function usageSection({ status, digest, windows, now }: SessionInfoInput): InfoSection {
   // W2: the pace the usage popover's footer gave a routed session, when a window runs out before it resets
   const pace = windows.source === 'direct' || !windows.windows ? [] : [paceLine(windows.windows.sevenDay, 'weekly', now), paceLine(windows.windows.fiveHour, 'fiveHour', now)].filter((l) => l !== null);
   return {
     title: INFO.sections.usage,
     rows: [
       ...(pace.length > 0 ? [{ label: INFO.pace, value: pace.join(' · ') }] : []),
-      { label: INFO.cost, value: digest?.cost ? INFO.costLine(usd(digest.cost.totalUsd), usd(digest.cost.sinceSeenUsd)) : NONE },
+      ...(status === null && digest?.cost ? recordedCostRow(digest.cost.totalUsd) : [{ label: INFO.cost, value: digest?.cost ? INFO.costLine(usd(digest.cost.totalUsd), usd(digest.cost.sinceSeenUsd)) : NONE }]),
     ],
   };
 }
@@ -331,6 +378,12 @@ function hooksSection({ status, reads }: SessionInfoInput): InfoSection {
 }
 
 export function sessionInfoSections(input: SessionInfoInput): InfoSection[] {
-  const unavailable = input.driven ? drivenSection((key) => input.driven!.capability(key)) : null; // P5 O9 M5
-  return [engineSection(input), ...(unavailable ? [unavailable] : []), modelSection(input), gatewaySection(input), permissionsSection(input), usageSection(input), hooksSection(input)];
+  if (input.driven) {
+    const { driven } = input;
+    const unavailable = drivenSection((key) => driven.capability(key)); // P5 O9 M5
+    const [model, ...rest] = terminalSections(driven, input.now, input.terminal ?? null, input.observed, input.digest?.cost?.totalUsd ?? null);
+    return [engineSection(input), ...(unavailable ? [unavailable] : []), model!, known(gatewaySection(input)), ...rest];
+  }
+  const sections = [engineSection(input), modelSection(input), gatewaySection(input), permissionsSection(input), usageSection(input), hooksSection(input)];
+  return neverRunHere(input) ? sections.map(known).filter((section) => section.rows.length > 0) : sections;
 }

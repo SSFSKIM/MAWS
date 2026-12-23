@@ -50,6 +50,9 @@ const tasks = async (count = 5) => {
   for (let i = 0; i < count; i += 1) await vi.advanceTimersByTimeAsync(0);
 };
 
+// The reads of older rows: the watch also asks the engine's context reading after a snapshot (lane-a/watches.ts).
+const rowReads = (fake: ReturnType<typeof fakeClient>) => fake.invoked('laneA.read').filter((input) => (input as { kind: string }).kind === 'rows');
+
 // A session whose prompt and two answers match, older rows on the machine, and find over it
 async function opened(read: unknown) {
   const c = new Chain('c4a1f000', 'sminos');
@@ -93,7 +96,7 @@ describe('find over another machine’s session (decision 33; acceptance 21)', (
     controller.searchEarlier();
     expect(controller.state().phase).toBe('walking');
     await tasks(); // the read's answer, then the pager's failure: no look of find's waits for it
-    expect(fake.invoked('laneA.read')).toHaveLength(1);
+    expect(rowReads(fake)).toHaveLength(1);
     expect(transcript.state.getState().olderFailed).toBe('mini isn’t reachable');
     expect(controller.state()).toMatchObject({ phase: 'ready', total: 3, current: 2, earlier: true });
     close();
@@ -103,7 +106,7 @@ describe('find over another machine’s session (decision 33; acceptance 21)', (
     const { c, fake, plane, controller, close } = await opened({ ok: true, result: { requested: true } });
     controller.searchEarlier();
     await tasks();
-    expect(fake.invoked('laneA.read')).toHaveLength(1);
+    expect(rowReads(fake)).toHaveLength(1);
     plane([envelope('rows', { rows: [], before: c.rows[0].uuid, more: false })]);
     await tasks();
     expect(controller.state()).toMatchObject({ phase: 'ready', total: 3, current: 1, earlier: false });

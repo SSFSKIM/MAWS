@@ -31,7 +31,7 @@ import { captureMainLog } from './log-file'; // P5 O15 M2b §H: main's log file
 import { describeMainBuild, loadedBundlePath, mainBuildOf, olderInstanceNotice, staleBuildCheck, type MainBuild } from './build-identity'; // E11 §2.7; F2b 2.7b
 import { builtAtLabel } from '@shared/app/build-time'; // E11 §2.7
 import { registerPtyOpenLink } from './pty-links'; // C9
-import { applyLookGround, appUrl, createWindow, installContentSecurityPolicy, prepareHarness } from './window'; // C9: prepareHarness
+import { applyLookGround, appUrl, createWindow, installContentSecurityPolicy, isDeveloperApp, prepareHarness } from './window'; // C9: prepareHarness
 // C3 start (the attention service is the spine's: src/services/spine-root.ts)
 import { emit, emitFrom, emitTo } from './ipc/events'; // P5 O9 M9: emitFrom, remote lane A's events; P5 O17 M9b: emitTo, the remote view's
 import { registerMachineHandler, registerMainHandler } from './ipc/router'; // P5 O6 M1: registerMachineHandler
@@ -879,7 +879,7 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
   const interest = appInterest(layout, view, local); // P5 O6: the local machine's
 
   // The application menu from the action table, rebuilt on settings and on the page's registered handlers.
-  registerMenuHandlers(startMenu({ settings: () => settings.state().settings, emit }));
+  registerMenuHandlers(startMenu({ settings: () => settings.state().settings, emit, developer: isDeveloperApp() }));
   // Window bounds persist under `window.main`; a window opens where the last one was left, if that is still on screen.
   const placement = () =>
     restoreWindowState(layout.get('window.main'), screen.getAllDisplays().map((d) => d.workArea), screen.getPrimaryDisplay().workArea);

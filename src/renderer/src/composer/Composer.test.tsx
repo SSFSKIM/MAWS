@@ -660,11 +660,11 @@ describe("composer DOM under C5's dispatcher", () => {
     live(A, { status: { model: { requested: 'haiku', resolved: 'claude-sonnet' }, gateway: direct } });
     mount([{ index: 0, id: A }]);
     const chip = () => within(composerOf(0)).getByRole('button', { name: /^Model / });
-    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
-    expect(chip().textContent).toBe('Haikusetting…');
+    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
+    expect(chip().textContent).toBe('Haiku 5.5setting…');
     live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the next turn's init frame
-    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
-    expect(chip().textContent).toBe('Haiku');
+    await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
+    expect(chip().textContent).toBe('Haiku 5.5');
   });
 
   // The review of S-chip: the chip and the selector hold one rule on every path, through the request the selector holds
@@ -695,7 +695,7 @@ describe("composer DOM under C5's dispatcher", () => {
       await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Sonnet'));
       await choose(/^Haiku/);
       await waitFor(() => expect(fake.pending('session.acquire')).toBe(1)); // the start is held
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
       await act(() => fake.reply('session.acquire', { status: 'failed', appSessionId: A_ID, message: 'The session did not become ready.', resources: { worktree: null, record: 'kept', transcript: 'kept' } }));
       await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Sonnet')); // nothing applied: the request is gone
     });
@@ -704,17 +704,17 @@ describe("composer DOM under C5's dispatcher", () => {
     it('choosing the model the session last reported is marked while the session starts for it, until set_model is accepted', async () => {
       live(A, { status: { process: 'exited', model: { requested: null, resolved: 'claude-haiku-5-5' }, gateway: direct } });
       mount([{ index: 0, id: A }]);
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
       await choose(/^Haiku/);
       await waitFor(() => expect(fake.pending('session.acquire')).toBe(1)); // the start is held
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
       live(A, { status: { process: 'ready', model: { requested: null, resolved: 'claude-haiku-5-5' }, gateway: direct } });
       await act(() => fake.reply('session.acquire', { status: 'ready', appSessionId: A_ID, launched: true, joined: false }));
       await waitFor(() => expect(fake.pending('session.setModel')).toBe(1));
-      expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'); // acquired, set_model in flight
+      expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'); // acquired, set_model in flight
       live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the host's status after the answer
       await act(() => fake.reply('session.setModel', SET));
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
     });
 
     it('a model chosen before the engine has reported any is marked until it does', async () => {
@@ -724,9 +724,9 @@ describe("composer DOM under C5's dispatcher", () => {
       await waitFor(() => expect(fake.pending('session.setModel')).toBe(1));
       await act(() => fake.reply('session.setModel', SET));
       live(A, { status: { model: { requested: 'haiku', resolved: null }, gateway: direct } }); // the host's status after the answer
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku, setting…'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5, setting…'));
       live(A, { status: { model: { requested: 'haiku', resolved: 'claude-haiku-5-5' }, gateway: direct } }); // the first init frame
-      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku'));
+      await waitFor(() => expect(chip().getAttribute('aria-label')).toBe('Model Haiku 5.5'));
     });
   });
 
