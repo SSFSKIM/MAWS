@@ -487,6 +487,24 @@ describe('a deferral and a Move to Open (B8)', () => {
     expect(taskMemory(memory, 't1').pending).toEqual({ key: KEY, line, state: 'sending' });
   });
 
+  it('told to, a Defer and a Move to Open name the deferral the task shows, null for none (H8’s T7); no other act does', () => {
+    const named = (task: BoardTask, act: 'defer' | 'undefer' | 'done') => press(withNote(''), task, act, KEY, null, null, 't1', true).line;
+    expect(named(OPEN, 'defer')).toEqual({ v: 1, key: KEY, act: 'defer', task: 't1', revision: 2, text: '', until: null, wake: null, deferral: null });
+    expect(named(DEFERRED, 'defer')).toMatchObject({ act: 'defer', deferral: 't1.1' });
+    expect(named(DEFERRED, 'undefer')).toEqual({ v: 1, key: KEY, act: 'undefer', task: 't1', deferral: 't1.1' });
+    expect(named(DEFERRED, 'done')).not.toHaveProperty('deferral');
+    for (const act of ['defer', 'undefer'] as const) expect(readLine(lineText(named(DEFERRED, act)))).toEqual(named(DEFERRED, act));
+  });
+
+  it('a Move to Open answered `stale`, in the answer’s `undeferStale` (H8’s T7): the pending line goes, the note stays, and the verdict is the card’s to say', () => {
+    const { memory } = press(drafted('a note kept'), DEFERRED, 'undefer', KEY, null, null, 't1', true);
+    const verdict = { v: 1 as const, key: KEY, act: 'undefer' as const, verdict: 'stale' as const, task: 't1', revision: 2, state: 'open' as const };
+    const kept = answered(memory, KEY, { ok: true, verdicts: [], undeferStale: [verdict] });
+    expect(taskMemory(kept, 't1')).toMatchObject({ note: 'a note kept', pending: null, verdict });
+    expect(taskMemory(kept, 't1').files.map((file) => file.name)).toEqual(['shot.png']);
+    expect(kept.second).toEqual([]);
+  });
+
   it('a press while a deferral is pending answers that line, a Move to Open pressed meanwhile among them', () => {
     const first = press(withNote('x'), OPEN, 'defer', KEY, null, '2099-12-10');
     expect(press(first.memory, DEFERRED, 'undefer', NEXT, null).line).toBe(first.line);

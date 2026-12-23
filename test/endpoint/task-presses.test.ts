@@ -12,6 +12,7 @@ import type { TaskHanded } from '@shared/task-store/source';
 import type { DoorAnswer, KindAdmit, StoreKind } from '../../src/endpoint/store/kind';
 import { TASK_KIND } from '@shared/task-store/records';
 import { doorText, taskKind, type TaskKind } from '../../src/endpoint/tasks/kind';
+import { boardStep, doorSteps } from '../support/task-board-records';
 import { FakeRecords, member, OWNER, sid } from './fleet-support';
 import { answered, pressWorld, SIGNER_OWNER } from './store-press-rig';
 import { scratch, until } from './store-rig';
@@ -101,17 +102,18 @@ describe('admit (T7)', () => {
     expect(w.source.calls.doorSet).toBe(0);
   });
 
-  it('takes each act from the version of the door that first takes it: a reopen at 5 and a defer at 7 are old-door, a done there is taken', async () => {
+  it('takes each act from the version of the door that first takes it: a reopen at 5 and a defer at 11 are old-door, a done there is taken', async () => {
     const w = kindWorld();
     w.source.door = 5;
     expect(await w.kind.admit(pressOf(lineOf('reopen')))).toEqual({ ok: false, refusal: 'old-door', detail: 'set-6' });
     await admitted(w, pressOf(lineOf('done')));
-    w.source.door = 7;
-    expect(await w.kind.admit(pressOf(lineOf('defer', 't1', { until: '2027-01-05' })))).toEqual({ ok: false, refusal: 'old-door', detail: 'set-8' });
+    w.source.door = 11; // it takes a defer, and none that names its deferral (H8)
+    expect(await w.kind.admit(pressOf(lineOf('defer', 't1', { until: '2027-01-05', deferral: null })))).toEqual({ ok: false, refusal: 'old-door', detail: 'set-12' });
     await admitted(w, pressOf(lineOf('reopen')));
-    w.source.door = 8;
-    await admitted(w, pressOf(lineOf('defer', 't1', { until: '2027-01-05' })));
-    await admitted(w, pressOf(lineOf('undefer')));
+    w.source.door = 12;
+    await admitted(w, pressOf(lineOf('defer', 't1', { until: '2027-01-05', deferral: null })));
+    await admitted(w, pressOf(lineOf('undefer', 't1', { deferral: 't1.2' })));
+    expect(await w.kind.admit(pressOf(lineOf('undefer')))).toEqual({ ok: false, refusal: 'malformed' });
   });
 
   it('refuses a line that names files old-door (files) at every version of the door', async () => {
@@ -362,11 +364,21 @@ describe('what the door’s run comes to (T9)', () => {
 });
 
 describe('doorText (T7)', () => {
-  it('is the line as JSON, one line, whatever it carries; the recorded time and the door’s version are not used before M7', () => {
+  it('is the line as JSON, one line, whatever it carries; to a door of before the set’s version 12, nothing beside it', () => {
     const line = lineOf('comment', 't1', { text: 'two\nlines\r ', wake: false });
-    expect(doorText(line, RECORDED, 7)).toBe(JSON.stringify(line));
-    expect(doorText(line, '2027-01-01T00:00:00.000Z', 99)).toBe(doorText(line, RECORDED, 1));
-    expect(doorText(line, RECORDED, 7)).not.toMatch(/[\r\n]/);
+    for (const set of [1, 7, 11]) expect(doorText(line, RECORDED, set)).toBe(JSON.stringify(line));
+    expect(doorText(line, RECORDED, 12)).not.toMatch(/[\r\n]/);
+  });
+
+  // H8's T7: the pin's own pressed lines, byte for byte, from the line a page signed and the hub's time
+  it('says from the set’s version 12 when the act was pressed, last, as the pin writes it', () => {
+    const pressed = doorSteps().flatMap((name) => boardStep(name).stdin!.split('\n').filter((text) => text.includes('"press":')));
+    expect(pressed.length).toBeGreaterThan(8);
+    for (const text of pressed) {
+      const { press, ...line } = JSON.parse(text) as { press: { at: string }; [field: string]: unknown };
+      expect(doorText(line as Line, press.at, 12)).toBe(text);
+      expect(doorText(line as Line, press.at, 13)).toBe(text);
+    }
   });
 });
 
@@ -464,17 +476,19 @@ describe('through the engine: clauses 4 to 7', () => {
     expect(w.source.handed).toEqual([JSON.stringify(line)]);
   });
 
-  it('answers a defer whose day is past with the door’s refused until-past, as the receipt it is (13, the kind’s side)', async () => {
-    // the line and the refusal as the board's door at version 8 writes them (the Task Board's B8, §38)
+  it('answers a defer whose day is past with the door’s refused until-past, as the receipt it is (13, the kind’s side), the line given the time the hub recorded it', async () => {
+    // the line and the refusal as the board's door at version 12 writes them (the Task Board's B8, §38; H8's T7)
     const w = await taskWorld();
-    w.source.door = 8;
-    const line = lineOf('defer', 't1', { text: 'after the release', until: '2026-12-01', wake: null });
+    w.source.door = 12;
+    const line = lineOf('defer', 't1', { text: 'after the release', until: '2026-12-01', wake: null, deferral: null });
     const refused = { v: 1, key: line.key, act: 'defer', verdict: 'refused', reason: 'until-past' };
     w.source.handAnswer = { ran: true, code: 0, printed: [refused] };
     const { key } = await w.pressLine(line);
     w.start().connect();
     await until(() => answered(w.fate(key)), 'the press answered');
-    expect(w.source.handed).toEqual([`{"v":1,"key":"${line.key}","act":"defer","task":"t1","revision":1,"text":"after the release","until":"2026-12-01","wake":null}`]);
+    const [handed] = w.source.handed.map((text) => JSON.parse(text) as { press: { at: string } });
+    expect(w.source.handed).toEqual([`{"v":1,"key":"${line.key}","act":"defer","task":"t1","revision":1,"text":"after the release","until":"2026-12-01","wake":null,"deferral":null,"press":{"at":"${handed!.press.at}"}}`]);
+    expect(new Date(handed!.press.at).toISOString()).toBe(handed!.press.at);
     expect(receipt(w.fate(key))).toEqual(refused);
   });
 });

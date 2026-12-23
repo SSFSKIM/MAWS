@@ -78,7 +78,7 @@ describe('the taskBoard namespace at the set’s version 6', () => {
     const list = example('list.json') as { set: number; seq: number; tasks: unknown[] };
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list }).ok).toBe(true);
     const { set: pinned, ...five } = list;
-    expect(pinned).toBe(11); // the pin's example is of version 11 since B10's M2
+    expect(pinned).toBe(12); // the pin's example is of version 12 since H8's T7
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: { ...five, set: 6 } }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.closed', { ok: true, board: five }).ok).toBe(true);
     const shown = example('show.json') as { set: number; seq: number; task: unknown };
@@ -239,7 +239,7 @@ describe('the taskBoard namespace at the set’s version 7', () => {
 describe('the taskBoard namespace at the set’s version 8', () => {
   it('answers a reader of version 8 with `defers: true`, a task’s and an outcome’s `deferred`, and `deferred` beside the verdicts', () => {
     const list = example('list.json') as { set: number; tasks: { deferred: unknown }[] };
-    expect([list.set, list.tasks.some((task) => task.deferred !== null)]).toEqual([11, true]);
+    expect([list.set, list.tasks.some((task) => task.deferred !== null)]).toEqual([12, true]);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, wakesMaws: false, files: true, defers: true }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, defers: false }).ok, '`defers` is said only as true').toBe(false);
     const shown = example('show.json') as { set: number; seq: number; task: unknown };
@@ -291,7 +291,7 @@ describe('the taskBoard namespace at the set’s version 8', () => {
 describe('the taskBoard namespace at the set’s version 9', () => {
   it('answers a reader of version 9 with `dismisses: true`, who closed each task, and `dismissed` beside the verdicts', () => {
     const list = example('list.json') as { set: number; tasks: { closings: unknown[] }[] };
-    expect([list.set, list.tasks.every((task) => Array.isArray(task.closings))]).toEqual([11, true]);
+    expect([list.set, list.tasks.every((task) => Array.isArray(task.closings))]).toEqual([12, true]);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, wakesMaws: false, files: true, defers: true, dismisses: true }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: list, dismisses: false }).ok, '`dismisses` is said only as true').toBe(false);
     const closings = JSON.parse((JSON.parse(readFileSync(join(FIXTURES, 'list-closings', 'case.json'), 'utf8')) as { stdout: string }).stdout) as unknown;
@@ -351,7 +351,7 @@ describe('the taskBoard namespace at the set’s version 9', () => {
 describe('the taskBoard namespace at the set’s version 10', () => {
   it('answers a reader of version 10 or more: the pin’s `show-delivery`, each outcome with its delivery or null', () => {
     const shown = JSON.parse((JSON.parse(readFileSync(join(FIXTURES, 'show-delivery', 'case.json'), 'utf8')) as { stdout: string }).stdout) as { set: number; seq: number; task: { outcomes: { delivery: unknown }[] } };
-    expect([shown.set, shown.task.outcomes.every((outcome) => 'delivery' in outcome)]).toEqual([11, true]);
+    expect([shown.set, shown.task.outcomes.every((outcome) => 'delivery' in outcome)]).toEqual([12, true]);
     expect(validateCommandOutput('taskBoard.task', { ok: true, seq: shown.seq, set: shown.set, task: shown.task, files: true, defers: true, dismisses: true }).ok).toBe(true);
     expect(validateCommandOutput('taskBoard.board', { ok: true, board: example('list.json') }).ok).toBe(true);
   });
@@ -446,5 +446,38 @@ describe('the taskBoard namespace at the set’s version 11', () => {
       ].sort(),
       breaking: [],
     });
+  });
+});
+
+// The hosted store's H8 (T7; docs/doperpowers/plans/2026-12-22-hosted-store-h8-app.md, section 4)
+describe('the taskBoard namespace at the set’s version 12', () => {
+  type Props = { properties: Record<string, Props & { items: Props }> };
+
+  it('answers a reader of version 12 with `namesDeferral: true` and each record’s `press`, and an undefer’s `stale` in `undeferStale` alone', () => {
+    const shown = (stepOut('show-press') as { set: number; seq: number; task: unknown }[])[0]!;
+    expect(validateCommandOutput('taskBoard.task', { ok: true, ...shown, v: undefined, files: true, defers: true, dismisses: true, links: true, namesDeferral: true }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.board', { ok: true, board: example('list.json'), namesDeferral: false }).ok, 'said only as true').toBe(false);
+    const stale = stepOut('undefer-another-deferral');
+    expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: [], undeferStale: stale }).ok).toBe(true);
+    expect(validateCommandOutput('taskBoard.act', { ok: true, verdicts: [], deferred: stale }).ok).toBe(false);
+  });
+
+  // As the earlier children's cases above: only T7's own fields, `previous` built from `current` by removing them
+  it('adds `press` to each record of an act, `namesDeferral: true` and act’s `undeferStale`, none of them required', () => {
+    const current = JSON.parse(readFileSync(join(__dirname, '../wire-manifest.json'), 'utf8')) as WireManifest;
+    const previous = JSON.parse(JSON.stringify(current), (name, value: unknown) => {
+      if (name === 'properties' && typeof value === 'object' && value !== null) {
+        const kept = value as Record<string, unknown>;
+        for (const added of ['namesDeferral', 'undeferStale', ...('at' in kept && 'seq' in kept ? ['press'] : [])]) delete kept[added];
+      }
+      return value;
+    }) as WireManifest;
+    previous.minor = current.minor - 1;
+    const change = classifyWireChange(previous, current);
+    expect(change.breaking).toEqual([]);
+    const answered = (current.entries['commands.taskBoard.task'] as { output: { anyOf: Props[] } }).output.anyOf[0]!.properties;
+    expect(Object.keys(answered)).toContain('namesDeferral');
+    expect(change.additive.filter((at) => at.endsWith('.press') && at.startsWith('commands.taskBoard.task.')).length).toBeGreaterThanOrEqual(7); // an outcome, a comment, a closing, the two entries of `closings`, a reopen, a deferral
+    expect(change.additive.every((at) => /^commands\.taskBoard\.(board|closed|task|act)\./.test(at))).toBe(true);
   });
 });

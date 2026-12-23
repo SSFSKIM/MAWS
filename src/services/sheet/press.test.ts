@@ -293,20 +293,20 @@ describe('keysOf: what one verified read holds of a press’s keys', () => {
 
   it('lists a line the step has not judged as queued, and a judged one as the record’s verdict less its key and state', () => {
     const before = model('press-answer-applied', 'before');
-    expect(keysOf({ fresh: true, is: 'model', model: before }, ['desk-3001a001', 'desk-unknown1'])).toEqual({ is: 'read', keeper: before.session, empty: false, keys: { 'desk-3001a001': 'queued' } });
+    expect(keysOf({ fresh: true, is: 'model', model: before, mark: null }, ['desk-3001a001', 'desk-unknown1'])).toEqual({ is: 'read', keeper: before.session, empty: false, keys: { 'desk-3001a001': 'queued' } });
     const after = model('press-answer-applied', 'after');
-    expect(keysOf({ fresh: true, is: 'model', model: after }, ['desk-3001a001'])).toEqual({ is: 'read', keeper: after.session, empty: false, keys: { 'desk-3001a001': { at: '2026-11-23T10:00:00.000Z', id: 'q1', kind: 'answer', verdict: 'applied' } } });
+    expect(keysOf({ fresh: true, is: 'model', model: after, mark: null }, ['desk-3001a001'])).toEqual({ is: 'read', keeper: after.session, empty: false, keys: { 'desk-3001a001': { at: '2026-11-23T10:00:00.000Z', id: 'q1', kind: 'answer', verdict: 'applied' } } });
   });
 
   it('reads a dismissal’s stale from laterVerdicts, which the wire leaves out', () => {
     const after = model('press-stale', 'after');
-    const read = keysOf({ fresh: true, is: 'model', model: after }, ['desk-3201d002']);
+    const read = keysOf({ fresh: true, is: 'model', model: after, mark: null }, ['desk-3201d002']);
     expect(read).toEqual({ is: 'read', keeper: after.session, empty: false, keys: { 'desk-3201d002': { at: '2026-11-23T10:00:00.000Z', current: 2, id: 'q1', kind: 'dismiss', verdict: 'stale' } } });
   });
 
   it('says a record that holds nothing a press can land on is empty, and passes the other reads on', () => {
     const empty = model('empty', 'after');
-    expect(keysOf({ fresh: true, is: 'model', model: empty }, [])).toEqual({ is: 'read', keeper: empty.session, empty: true, keys: {} });
+    expect(keysOf({ fresh: true, is: 'model', model: empty, mark: null }, [])).toEqual({ is: 'read', keeper: empty.session, empty: true, keys: {} });
     expect(keysOf({ fresh: true, is: 'none' }, ['desk-3001a001'])).toEqual({ is: 'none' });
     expect(keysOf({ fresh: true, is: 'unreadable', kept: null }, ['desk-3001a001'])).toEqual({ is: 'unreadable' });
     expect(keysOf({ fresh: false }, ['desk-3001a001'])).toEqual({ is: 'busy' });
@@ -315,7 +315,7 @@ describe('keysOf: what one verified read holds of a press’s keys', () => {
   it('keeps a key named like an object’s own property as an entry of its own', () => {
     const before = model('press-answer-applied', 'before');
     const odd = { ...before, sent: [...before.sent, { key: '__proto__', state: 'queued' as const, kind: 'answer' as const, id: 'q1' }] };
-    const read = keysOf({ fresh: true, is: 'model', model: odd }, ['__proto__']);
+    const read = keysOf({ fresh: true, is: 'model', model: odd, mark: null }, ['__proto__']);
     expect(read.is === 'read' && Object.hasOwn(read.keys, '__proto__')).toBe(true);
   });
 });

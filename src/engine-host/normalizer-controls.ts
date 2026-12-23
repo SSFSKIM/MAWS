@@ -18,7 +18,6 @@ import { ArtifactUpdateInputSchema, HISTORICAL_ARTIFACT_UPDATE } from '@shared/m
 // E4c start (frozen since the browser tools left the server, P1 A-54)
 import { browserCallOf, browserToolResultSchemaOf, isBrowserToolName, parseBrowserToolArguments, type BrowserToolName, type BrowserWaitReason } from '@shared/maws/browser';
 // E4c end
-import { isDeepStrictEqual } from 'node:util'; // RL2's request-bound answer (sameRequest)
 import type { ControlRequestFrame, ControlResponseFrame } from '@shared/wire/frames';
 import { compact, stringOrNull, type Attribution, type EventSink } from './normalizer-support';
 import { isStopCallbackId } from './host-hooks'; // P5 O2 M2
@@ -59,9 +58,18 @@ export interface McpCall {
 export type InboundTable = Map<RequestId, InboundEntry>;
 
 // RL2's request-bound answer: whether the engine, sending a request id again, asked the same thing. The broker (is the item
-// it holds still the request?) and the normaliser (does the redelivery need an event of its own?) must agree on it.
+// it holds still the request?) and the normaliser (does the redelivery need an event of its own?) must agree on it. Both are
+// parsed JSON. Not `node:util`'s comparison: the harness page bundles the normaliser for the browser, which has none.
 export function sameRequest(a: ControlRequestFrame['request'], b: ControlRequestFrame['request']): boolean {
-  return isDeepStrictEqual(a, b);
+  return sameJsonValue(a, b);
+}
+function sameJsonValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJsonValue(left[key], right[key]));
 }
 // E1 M2: the asks whose `maws.ask.opened` was emitted and that are not yet answered or cancelled; an answer or a
 // cancellation yields its event only for one of them.

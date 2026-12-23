@@ -747,8 +747,8 @@ describe('mawsd render', () => {
     const dist = join(scene.root, 'checkout', 'dist', 'mawsd');
     const root = fakePack(dist, 'a1b2c3d4');
     mkdirSync(join(root, 'packaging', 'mawsd'), { recursive: true });
-    writeFileSync(join(root, 'packaging', 'mawsd', 'electron.json'), JSON.stringify({ version: '44.4.5', sha256: { [`linux-${process.arch}`]: sha } }));
-    writeFileSync(join(dist, `electron-v44.4.5-linux-${process.arch}.zip`), zip);
+    writeFileSync(join(root, 'packaging', 'mawsd', 'electron.json'), JSON.stringify({ version: '44.13.3', sha256: { [`linux-${process.arch}`]: sha } }));
+    writeFileSync(join(dist, `electron-v44.13.3-linux-${process.arch}.zip`), zip);
     return packProgram(root);
   };
   const ran: string[] = [];
@@ -765,7 +765,7 @@ describe('mawsd render', () => {
     }
     return managers.run(command, args);
   };
-  const entryName = `44.4.5-${sha.slice(0, 12)}`;
+  const entryName = `44.13.3-${sha.slice(0, 12)}`;
   const renderLock: CliDeps['renderLock'] = async () => () => {}; // a Mac has no flock; the lock's own cases are render-install.test.ts's
   const cacheRoot = () => join(scene.root, 'home', '.local', 'share', 'maws', 'mawsd', 'render');
 
@@ -778,8 +778,8 @@ describe('mawsd render', () => {
   it('status on a machine without the runtime says so, and how to install it', async () => {
     const { code, out } = await cli(['render', 'status'], { platform: 'linux', self: pack(), run });
     expect(code).toBe(0);
-    expect(out).toContain(`render runtime 44.4.5 (linux-${process.arch}) · not installed`);
-    expect(out).toMatch(/the render service: unavailable: the render runtime 44\.4\.5 is not installed on .*: run mawsd render install/);
+    expect(out).toContain(`render runtime 44.13.3 (linux-${process.arch}) · not installed`);
+    expect(out).toMatch(/the render service: unavailable: the render runtime 44\.13\.3 is not installed on .*: run mawsd render install/);
   });
 
   it('install from the pack’s zip unpacks it without a download; with the helper not root-owned it publishes nothing and says so (exit 1)', async () => {

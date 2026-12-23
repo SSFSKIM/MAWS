@@ -37,11 +37,12 @@ describe('boardOfCopy (M3)', () => {
 
   it('says what the part’s set prints: Later and dismissals from their versions, and neither below', () => {
     const copied = boardOfCopy(LIST.tasks.map((task) => recordOf(task)), on(LIST.set));
-    expect(copied.board).toMatchObject({ ok: true, defers: true, dismisses: true });
+    expect(copied.board).toMatchObject({ ok: true, defers: true, dismisses: true, namesDeferral: true });
     expect(showsLater(copied.board)).toBe(true);
     const old = boardOfCopy(LIST.tasks.map((task) => recordOf(task, 7)), on(7));
     expect(old.board.ok && 'defers' in old.board).toBe(false);
     expect(old.board.ok && 'dismisses' in old.board).toBe(false);
+    expect(old.board.ok && 'namesDeferral' in old.board).toBe(false);
     expect(showsLater(old.board)).toBe(false);
     expect(boardOfCopy([], on(null)).board).toEqual({ ok: true, board: { v: 1, seq: 0, tasks: [] } });
   });

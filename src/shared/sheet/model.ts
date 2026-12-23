@@ -340,6 +340,14 @@ export type SheetWireModel = z.infer<typeof SheetWireModelSchema>;
 export const SheetModelSchema = SheetWireModelSchema.extend({ sent: z.array(SheetSentSchema) });
 export type SheetModel = z.infer<typeof SheetModelSchema>;
 
+/**
+ * The questions of a record that wait on the person: listed, with no queued answer (a queued dismissal's is in `hidden`,
+ * not in `open`). The one meaning of "open" wherever a question is an item, is counted or is named as open: the
+ * attention items (`sheetItemsOf`), the summary's `open` and `openIds`, the counts and notices (`waitingIds`), and the
+ * hosted store's body, whose open items are judged by it (H8, section 6).
+ */
+export const waitingQuestions = <Q extends { queued?: unknown }>(sheet: { open: readonly Q[] }): Q[] => sheet.open.filter((question) => question.queued === undefined);
+
 /** The session that keeps a record (C8, §T7): its `keeper`, else its storage session, which keeps a record no move touched. */
 export const keeperOf = (sheet: Pick<SheetModel, 'session' | 'keeper'> | Pick<SheetSummary, 'session' | 'keeper'>): string => sheet.keeper ?? sheet.session;
 
@@ -404,6 +412,21 @@ export const SheetLineSchema = z.strictObject({
 });
 export type SheetLine = z.infer<typeof SheetLineSchema>;
 
+/**
+ * How far a record had come at one read of it (the hosted store's H8, section 6; docs/doperpowers/plans/
+ * 2026-12-22-hosted-store-h8-app.md): the record's nonce (sminos's `.incarnation`), its `seq`, and the bytes of its inbox
+ * and its press file together, all of the read the questions beside it came from. A line put to a stopped session grows
+ * one of the two files and leaves `seq`, which a step alone raises. Within one nonce the later of two marks is the one of
+ * the higher `seq`, then of more bytes; equal marks are of one state; marks of two nonces have no order. A record with
+ * no nonce that can be read has no mark: sminos mints one at the record's first projection to the project log, just after
+ * its first ask, and two records made at one path cannot be told apart without it.
+ *
+ * Accepted limit: sminos rewrites neither file and only appends, but a put whose write failed (a full disk) is cut back,
+ * and a power loss can take appends not yet synced. Until the next line or step the earlier mark can then be the greater.
+ */
+export const SheetMarkSchema = z.object({ nonce: z.string().regex(/^[0-9a-f]{32}$/), seq: Int0, bytes: Int0 });
+export type SheetMark = z.infer<typeof SheetMarkSchema>;
+
 /** A machine's summary of one record: small enough to announce on every change (S7). */
 export const SheetSummarySchema = z.object({
   session: SheetSessionIdSchema,
@@ -425,6 +448,11 @@ export const SheetSummarySchema = z.object({
   // C8 (M4): in place of `movedTo` for a remote caller whose standing does not admit the successor's sheet: the
   // conversation moved, and nobody is named
   moved: z.literal(true).optional(),
+  // The hosted store's H8 (section 6): the record's word on its questions, from the one read the counts are of. `openIds`:
+  // the questions counted in `open` (`waitingQuestions`), absent only from an unreadable record and an older build;
+  // `mark`, absent there too and where the record has no nonce
+  mark: SheetMarkSchema.optional(),
+  openIds: z.array(QuestionId).optional(),
 });
 export type SheetSummary = z.infer<typeof SheetSummarySchema>;
 

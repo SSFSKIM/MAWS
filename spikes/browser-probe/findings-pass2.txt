@@ -169,6 +169,19 @@ before-input-event (keys) and the kFromDebugger bit on input-event (keys and whe
 takeover, not a contradiction. `_modifiers` is undocumented and the bit is slated for removal; E4c pins a unit test on
 it against the Electron version and carries the fallbacks above.
 
+Re-run, 2026-12-22, on Electron 44.13.3 (Chromium 152.0.7977.169, Node 24.24.0; MAWS #1021): the verdict stands. input.json
+and input2.json are now that run's, scenarios input and input2 with --front=1 on a GitHub-hosted macos-26 runner with a 1x
+display set to 1920x1080 (Actions run 50989953579, the 44.13.3 leg); the figures quoted above are the October recordings',
+in git at 84aa651e83. The modifier bits, isTrusted and the other trust fields, the event types and counts, and the order of
+events, sends and replies in all 19 phases are the same; coordinates and timings differ with the display, the window's
+place and the host. The enum in web_input_event.h is unchanged (results/pass2/web_input_event-modifiers-152.0.7977.169.txt).
+before-mouse-event now comes from RenderWidgetHost's mouse event callbacks (electron/electron#55824), at the same point.
+  One label pair differs, in the interleaved phase at another pixel: the stand-in's mouseUp reads human where October's
+  read agent, and the agent's own mouseUp the reverse; the totals agree (6 agent, 2 human, one human press). It is the
+  classifier's 0.05 ms tolerance, not the version: the stand-in's mouseUp came 0.04 ms before mouseReleased was sent in
+  October, 0.08 ms here. The control, six more runs of each version on the same kind of runner (Actions run 50997409704),
+  gives the new label 6 of 6 on 44.4.5 and 6 of 6 on 44.13.3. input.test.ts compares counts for this reason.
+
 ======================================================================================================================
 (2) A WebContentsView LAYERED OVER A BrowserWindow RENDERER
 ======================================================================================================================
@@ -490,5 +503,6 @@ ARTIFACTS
                                    youtube-front.html, wikipedia-main.html, hn-front.html (curl, logged out) and
                                    snapshot-<page>.txt; shots/ (per-layer PNG series);
                                    web_input_event-modifiers-152.0.7977.130.txt
+                                   web_input_event-modifiers-152.0.7977.169.txt (the re-run's)
   Scratch, deleted at hand-back: /tmp/maws-e4-0 (userData, the pack builds and asars, the fetched sources) and the
   node_modules symlink.
