@@ -6,7 +6,7 @@
 import { constants, statSync } from 'node:fs';
 import { lstat, open, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { SheetStateSchema, StoredVideoSchema, isSheetSession, type SheetModel, type SheetState, type StoredReference, type StoredVideo } from '@shared/sheet/model';
+import { SheetStateSchema, StoredVideoSchema, isSheetSession, type SheetMark, type SheetModel, type SheetState, type StoredReference, type StoredVideo } from '@shared/sheet/model';
 import { modelOf } from '@shared/sheet/read';
 
 export const sheetRoot = (home: string): string => join(home, 'sheet');
@@ -81,15 +81,16 @@ export async function recordsListed(home: string): Promise<string[]> {
  */
 export const pruneSheetDirectory = (dir: string): boolean => dir.includes('/') || !isSheetSession(dir);
 
-// The files a record's stamp is made of: its state, its inbox and (the set's version 4) its press file, which a press's
-// line grows with nothing else of the record moving.
-const STAMPED = ['state.json', 'inbox.jsonl', PRESS_FILE] as const;
+// The files a record's stamp is made of: its state, its inbox, (the set's version 4) its press file, which a press's
+// line grows with nothing else of the record moving, and (the hosted store's H8) its nonce, minted once and alone, which
+// the mark of a read names.
+const STAMPED = ['state.json', 'inbox.jsonl', PRESS_FILE, INCARNATION] as const;
 
 /**
- * A record's stamp: `state.json`, the inbox and the press file, each by size and modification time (`-` for one that is
+ * A record's stamp: `state.json`, the inbox, the press file and the nonce's file, each by size and modification time (`-` for one that is
  * not there). It says a record changed and nothing of what it holds. What the service's poll compares, and (C6.3, V18)
- * what the watch outside the spine compares with the stamp the notifier kept. A stamp kept under the two-part form of
- * before H4 differs once from this one, which costs one read and tells nothing fresh.
+ * what the watch outside the spine compares with the stamp the notifier kept. A stamp kept under a form of fewer
+ * parts (before H4, before H8) differs once from this one, which costs one read and tells nothing fresh.
  */
 export async function recordStamp(home: string, session: string): Promise<string> {
   const record = join(sheetRoot(home), session);
@@ -103,7 +104,7 @@ export async function recordStamp(home: string, session: string): Promise<string
 }
 
 /**
- * C8 (M4's fix round 2): `recordStamp`, read synchronously: two `stat` calls, for a message's condition at its take,
+ * C8 (M4's fix round 2): `recordStamp`, read synchronously: a `stat` of each file, for a message's condition at its take,
  * which cannot wait (src/endpoint/sheet-cards.ts, sheet-feed.ts).
  */
 export function recordStampSync(home: string, session: string): string {
@@ -323,9 +324,11 @@ export async function keptOnDisk(record: string, io: RecordIo = recordIo): Promi
  * again at the path, whose `seq` and inbox size can be the old one's, from being paired with it. A record with no press
  * file takes no second look at its inbox. Null when the session has no record here, and for a name that is not a
  * session id, before any path is made from it; a record that is there and cannot be read is `unreadable`, with one of
- * `UNREADABLE`'s sentences, never gone, and the keeper its state still names where it names one (`kept`).
+ * `UNREADABLE`'s sentences, never gone, and the keeper its state still names where it names one (`kept`). `mark` (the
+ * hosted store's H8) is this snapshot's own: the nonce its identity held at both looks, the state's `seq`, and how far
+ * the two files were read, never their size at another moment; null where the record has no nonce.
  */
-export async function readRecord(home: string, session: string, io: RecordIo = recordIo): Promise<{ model: SheetModel } | Unreadable | { busy: true } | null> {
+export async function readRecord(home: string, session: string, io: RecordIo = recordIo): Promise<{ model: SheetModel; mark: SheetMark | null } | Unreadable | { busy: true } | null> {
   if (!isSheetSession(session)) return null;
   const record = join(sheetRoot(home), session);
   let kind;
@@ -350,10 +353,10 @@ export async function readRecord(home: string, session: string, io: RecordIo = r
     }
     // a press file that cannot be looked at is there: reading it then says the record is unreadable
     const pressed = (await io.entry(pressPath).catch(() => 'other' as const)) !== null;
-    let press: Uint8Array = new Uint8Array();
+    let press: { tail: Uint8Array; size: number } = { tail: new Uint8Array(), size: 0 };
     if (pressed) {
       try {
-        press = (await io.readTail(pressPath, first.state.press?.offset ?? 0)).tail;
+        press = await io.readTail(pressPath, first.state.press?.offset ?? 0);
       } catch (error) {
         return unreadable(reasonOf(error, UNREADABLE.press), first.state, session);
       }
@@ -362,11 +365,18 @@ export async function readRecord(home: string, session: string, io: RecordIo = r
     const second = await readState(io, statePath, session);
     if (second === null || 'unreadable' in second) return second;
     if (second.state.seq === first.state.seq && held && (await io.identity(record)) === identity) {
-      return { model: modelOf(second.state, inbox.tail, await changesOf(io, second.state), press) };
+      const nonce = nonceOf(identity);
+      const bytes = readTo(inbox, first.state.inbox.offset) + readTo(press, first.state.press?.offset ?? 0);
+      return { model: modelOf(second.state, inbox.tail, await changesOf(io, second.state), press.tail), mark: nonce === null ? null : { nonce, seq: second.state.seq, bytes } };
     }
   }
   return { busy: true };
 }
+
+// The nonce an identity names; null where the record has none, or one that cannot be read.
+const nonceOf = (identity: string | null): string | null => /:([0-9a-f]{32})$/.exec(identity ?? '')?.[1] ?? null;
+// How many bytes of a file a read of its tail stood on: its size, less what was cut away while it was read.
+const readTo = ({ tail, size }: { tail: Uint8Array; size: number }, offset: number): number => Math.min(size, offset + tail.length);
 
 // Whether each reference's or video's file differs from the one captured, by its size and modification time; a missing
 // file has. A video is one this build knows (C9, Track V): any other entry of `videos` is given no `changed` (read.ts).

@@ -282,6 +282,7 @@ describe('summaryOf', () => {
       queued: model.open.filter((question) => question.queued !== undefined).length,
       pending: model.pending.length,
       hidden: model.hidden.length,
+      openIds: model.open.filter((question) => question.queued === undefined).map((question) => question.id),
       oldestAskedAt: model.open.filter((question) => question.queued === undefined).map((question) => question.askedAt).sort()[0] ?? null,
       unreadable: false,
     });

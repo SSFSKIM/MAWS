@@ -5,8 +5,8 @@
 // machine's owners by the head.
 //
 // **The stamp** reads no record and loads no spine: the sheet's root as listed with each record's files' stamp, whether
-// the kind is on, and the membership part (every session the endpoint holds, its lane, resolved owners and
-// project, with the machine's owners). It is null while sminos's link is not whole (`linked()`): the records then are
+// the kind is on, the membership part (every session the endpoint holds, its lane, resolved owners, project and the MAWS
+// session it is joined to, with the machine's owners), and the sheets whose session is archived (archived.ts). It is null while sminos's link is not whole (`linked()`): the records then are
 // what a link left behind and prove nothing of whose a session is now.
 // Nor is it made from owners whose head no longer stands at its last step: the engine asks the stamp again before each
 // upload, and one that matched an old read's would send that read's records to an audience the head has since narrowed.
@@ -14,7 +14,9 @@
 // **A read** is bound to a stamp call of its own (QS4): before its first await it takes the binding of the latest stamp
 // call begun (the membership part and the root's listing with each record's files' stamp, as that call made them); it
 // then awaits the owners, the source's read, each open question's digest and the root listed and stamped again, and
-// makes its records in one synchronous step. It answers null where the root cannot be listed now or its listing and
+// makes its records in one synchronous step. H8: each record says the mark of the very read its questions came from, the
+// MAWS session its keeper runs as (the join in the membership part) and whether its session is archived; a read that finds
+// an archived word other than its stamp's keeps it, tells the watch and answers null, so the next stamp carries it. It answers null where the root cannot be listed now or its listing and
 // stamps are not the ones that call took (the composite's section 3: nothing is sent from a read its source has moved
 // on from, and the engine sends a list before it asks the stamp again), or, in the step, where the link is not whole,
 // the head moved, or the membership part computed now is not the one that call took. The change that moved it has
@@ -42,6 +44,7 @@ import { waitingIds } from '@shared/sheet/cards';
 import { keeperOf } from '@shared/sheet/model';
 import { QUESTION_KIND, QUESTION_PROJECTION, questionBody, questionBytes, questionLine, questionNotice, type QuestionBody } from '@shared/sheet/store';
 import type { QuestionSheetRead, QuestionSource } from '@shared/sheet/store-source';
+import { SheetSessionWords, type SheetSessionsKept } from './archived';
 import { resolveOwners } from '../fleet/select';
 import type { Member, SeenWhat } from '../rl10/members';
 import type { SessionRecord } from '../sources';
@@ -56,6 +59,8 @@ export type QuestionRecords = {
   get(session: string): Member | null;
   recordOf(session: string): SessionRecord | null;
   linked(): boolean;
+  /** H8: the MAWS session a session MAWS runs is joined to; null: none. */
+  appSessionId(session: string): string | null;
   onSeen(listener: (what: SeenWhat) => void): () => void;
 };
 
@@ -70,6 +75,8 @@ export type QuestionKindDeps = {
   bindings: Pick<SheetBindingSource, 'ready' | 'record'>;
   /** M4: the class the head lists for a member's device now, which a press's lines are stamped by; null: none. */
   deviceClass(member: string, device: string): DeviceClass | null;
+  /** H8: what is kept of each sheet's session across a restart (`EndpointState.sheetSessions`). */
+  kept: SheetSessionsKept;
   log(line: string): void;
   /** H5 (MS1, MS14): whether the hub on the present link reads a status's `waits`, asked with no await; `hubMoved` tells of a change. */
   hubReads(): boolean;
@@ -81,16 +88,17 @@ const OFF_READ: KindRead = { form: 'whole', status: { on: false, set: null }, re
 
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 /**
- * What a stamp call took: its membership part, its root's listing with the stamps, and whether the hub read `waits`; null
- * while that call has not made them (or could not).
+ * What a stamp call took: its membership part, its root's listing with the stamps, the archived sheets, and whether the hub read
+ * `waits`; null while that call has not made them (or could not).
  */
-type Binding = { membership: string | null; listed: string | null; waits: boolean | null };
+type Binding = { membership: string | null; listed: string | null; archived: string | null; waits: boolean | null };
 
 export class QuestionKind {
   readonly kind: StoreKind;
   readonly #deps: QuestionKindDeps;
   readonly #projection: number;
   readonly #presses: QuestionPresses;
+  readonly #words: SheetSessionWords;
   /** The latest stamp call's binding: a read takes it before its first await. */
   #bound: Binding | null = null;
   #calls = 0;
@@ -102,6 +110,7 @@ export class QuestionKind {
   constructor(deps: QuestionKindDeps) {
     this.#deps = deps;
     this.#projection = deps.projection ?? QUESTION_PROJECTION;
+    this.#words = new SheetSessionWords(deps.kept, (line) => deps.log(line));
     const presses = (this.#presses = new QuestionPresses(deps));
     this.kind = {
       name: QUESTION_KIND,
@@ -130,6 +139,11 @@ export class QuestionKind {
     this.#tell();
   }
 
+  /** H8: the index said a session's record changed (`session.changed`): whether a sheet's session is archived may have moved. */
+  sessionChanged(record: unknown): void {
+    if (this.#deps.on && this.#words.changed(record)) this.#tell();
+  }
+
   #tell(): void {
     for (const changed of [...this.#watchers]) changed();
   }
@@ -138,7 +152,7 @@ export class QuestionKind {
   async stamp(): Promise<string | null> {
     if (!this.#deps.on) return 'off';
     const call = ++this.#calls;
-    const bound: Binding = { membership: null, listed: null, waits: null };
+    const bound: Binding = { membership: null, listed: null, archived: null, waits: null };
     this.#bound = bound; // a read begun now is bound to this call, whatever it finds
     if (!this.#deps.records.linked()) return null;
     const ownersRead = this.#deps.machineOwners();
@@ -148,8 +162,9 @@ export class QuestionKind {
     if (call !== this.#calls || owners === null || listed === null || !this.#deps.records.linked() || !ownersRead.stands()) return null;
     bound.membership = this.#membership(owners);
     bound.listed = JSON.stringify(listed);
+    bound.archived = JSON.stringify(this.#words.archived());
     bound.waits = this.#deps.hubReads();
-    return digest([QUESTION_KIND, this.#projection, true, listed, bound.membership, bound.waits]);
+    return digest([QUESTION_KIND, this.#projection, true, listed, bound.membership, bound.archived, bound.waits]);
   }
 
   /** The source's watch of the sheet's root, every change of what sminos reported, and a change of the org's head. */
@@ -173,6 +188,7 @@ export class QuestionKind {
     const ownersRead = this.#deps.machineOwners();
     const owners = await ownersRead.owners.catch(() => null);
     if (owners === null) return null;
+    const since = this.#words.now();
     const sheets = await this.#deps.source.read();
     if (sheets === null) return null;
     const digests = new Map<string, Record<string, string>>();
@@ -191,6 +207,11 @@ export class QuestionKind {
     // the synchronous step
     if (!this.#deps.records.linked() || !ownersRead.stands() || bound.membership === null || bound.membership !== this.#membership(owners)) return null;
     if (bound.waits === null || bound.waits !== this.#deps.hubReads()) return null;
+    this.#words.learn(sheets.flatMap((sheet) => (sheet.is === 'model' ? [{ storage: sheet.storage, keeper: keeperOf(sheet.model), indexed: sheet.indexed }] : [])), since);
+    if (bound.archived === null || bound.archived !== JSON.stringify(this.#words.archived())) {
+      this.#tell(); // the word this read found is kept, and no telling of its own says it: the next stamp carries it
+      return null;
+    }
     return this.#records(sheets, digests, [...owners].sort(), set, bound.waits);
   }
 
@@ -204,6 +225,7 @@ export class QuestionKind {
     // MS14: each record's waiting questions, once, under its keeper's owners; none told at all where any sheet could not
     // be read, before anything filters it: whom it would be counted for is not known, and a tally the hub holds is a number
     const waiting: Array<{ owners: string[]; count: number }> = [];
+    const archived = new Set(this.#words.archived());
     const whole = sheets.every((sheet) => sheet.is === 'model');
     for (const sheet of sheets) {
       const keeper = sheet.is === 'model' ? keeperOf(sheet.model) : sheet.keeper;
@@ -222,7 +244,7 @@ export class QuestionKind {
       }
       waiting.push({ owners, count: waitingIds(sheet.model).length });
       const notice = questionNotice(sheet.model);
-      const body = questionBody(sheet.model, keeper, digests.get(sheet.storage) ?? {});
+      const body = questionBody(sheet.model, keeper, digests.get(sheet.storage) ?? {}, { mark: sheet.mark, appSessionId: held.appSessionId(keeper), archived: archived.has(sheet.storage) });
       sent.push({ envelope: { v: 1, kind: QUESTION_KIND, id: sheet.storage, whose, lapses: null, bytes: questionBytes(sheet.model), ...(notice === undefined ? {} : { notice }) }, body: body as Record<string, unknown> });
     }
     // M3: the sheets whose notice exists first, then the rest, each by storage session
@@ -238,7 +260,7 @@ export class QuestionKind {
     return { form: 'whole', status: { on: true, set, ...(told === undefined ? {} : { waits: told }) }, records: ordered };
   }
 
-  /** QS9's membership part: every session held, its lane, resolved owners and project, with the machine's owners. */
+  /** QS9's membership part: every session held, its lane, resolved owners, project and (H8) MAWS session, with the machine's owners. */
   #membership(owners: readonly string[]): string {
     const machine = [...owners].sort();
     const { records } = this.#deps;
@@ -247,7 +269,7 @@ export class QuestionKind {
       .sort()
       .map((session) => {
         const record = records.recordOf(session);
-        return record === null ? [session, null] : [session, record.lane, resolveOwners(record.owners, machine), records.get(session)?.project ?? null];
+        return record === null ? [session, null] : [session, record.lane, resolveOwners(record.owners, machine), records.get(session)?.project ?? null, records.appSessionId(session)];
       });
     return digest([sessions, machine]);
   }

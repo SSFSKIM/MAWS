@@ -40,8 +40,8 @@ beforeEach(() => {
   bin = join(dir, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'xvfb-run'), '');
-  zipBytes = Buffer.from('a zip of electron 44.4.5 for linux-x64');
-  pin = { version: '44.4.5', sha256: createHash('sha256').update(zipBytes).digest('hex'), target: 'linux-x64' };
+  zipBytes = Buffer.from('a zip of electron 44.13.3 for linux-x64');
+  pin = { version: '44.13.3', sha256: createHash('sha256').update(zipBytes).digest('hex'), target: 'linux-x64' };
   downloads = [];
   calls = [];
   privileged = true;
@@ -179,10 +179,10 @@ describe('an install', () => {
   it('downloads the pinned zip, verifies it, unpacks it, sets the sandbox helper with sudo -n and publishes the entry with its manifest', async () => {
     const outcome = await installRenderRuntime(deps());
     expect(outcome).toEqual({ state: 'installed', entry: entry(), source: 'download', pruned: [] });
-    expect(downloads).toEqual(['https://github.com/electron/electron/releases/download/v44.4.5/electron-v44.4.5-linux-x64.zip']);
+    expect(downloads).toEqual(['https://github.com/electron/electron/releases/download/v44.13.3/electron-v44.13.3-linux-x64.zip']);
     expect(sudoCalls()).toEqual([`sudo -n chown root:root ${join(staging(), 'chrome-sandbox')}`, `sudo -n chmod 4755 ${join(staging(), 'chrome-sandbox')}`]);
     expect(listing()).toEqual([runtimeName(pin)]); // no staging, no download left
-    expect(JSON.parse(readFileSync(join(entry(), 'manifest.json'), 'utf8'))).toEqual({ version: '44.4.5', sha256: pin.sha256, sandbox: 'suid', installedAt: '2026-10-31T12:00:00.000Z' });
+    expect(JSON.parse(readFileSync(join(entry(), 'manifest.json'), 'utf8'))).toEqual({ version: '44.13.3', sha256: pin.sha256, sandbox: 'suid', installedAt: '2026-10-31T12:00:00.000Z' });
     configured.add(join(entry(), 'chrome-sandbox')); // the helper moved with its directory
     expect(reading()).toMatchObject({ available: true, electron: join(entry(), 'electron') });
   });
@@ -239,7 +239,7 @@ describe('an install', () => {
   it.runIf(process.platform === 'linux')('two processes at once leave one entry and nothing else', async () => {
     const bundle = join(dir, 'racer.mjs');
     buildSync({ entryPoints: [join(__dirname, 'render-install-racer.fixture.ts')], bundle: true, platform: 'node', format: 'esm', outfile: bundle, logLevel: 'silent' });
-    const zip = join(dir, 'electron-v44.4.5-linux-x64.zip');
+    const zip = join(dir, 'electron-v44.13.3-linux-x64.zip');
     writeFileSync(zip, zipBytes);
     const racers = [0, 1].map(() => fork(bundle, [home, zip, JSON.stringify(pin)], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] }));
     const results: unknown[] = [undefined, undefined];
@@ -409,7 +409,7 @@ describe('an install', () => {
   });
 
   it('copies from the zip a pack carries beside it (--render) rather than downloading, after verifying it', async () => {
-    const packZip = join(dir, 'dist', 'electron-v44.4.5-linux-x64.zip');
+    const packZip = join(dir, 'dist', 'electron-v44.13.3-linux-x64.zip');
     mkdirSync(join(dir, 'dist'));
     writeFileSync(packZip, zipBytes);
     expect(await installRenderRuntime(deps({ packZip }))).toMatchObject({ state: 'installed', source: 'pack' });
@@ -418,7 +418,7 @@ describe('an install', () => {
 
     rmSync(root(), { recursive: true });
     writeFileSync(packZip, 'damaged');
-    await expect(installRenderRuntime(deps({ packZip }))).rejects.toThrow(/electron-v44\.4\.5-linux-x64\.zip has sha256 [0-9a-f]{64}, not the pinned/);
+    await expect(installRenderRuntime(deps({ packZip }))).rejects.toThrow(/electron-v44\.13\.3-linux-x64\.zip has sha256 [0-9a-f]{64}, not the pinned/);
   });
 
   it('prunes an entry nothing pins and nothing runs from; keeps one an installed release pins and one a render host runs from', async () => {
@@ -452,7 +452,7 @@ describe('an uninstall', () => {
     running = [];
     expect(await uninstallRenderRuntime(deps())).toEqual({ removed: [runtimeName(pin)] });
     expect(listing()).toEqual([]);
-    expect(reading()).toEqual({ available: false, reason: 'the render runtime 44.4.5 is not installed on vm-1: run mawsd render install' });
+    expect(reading()).toEqual({ available: false, reason: 'the render runtime 44.13.3 is not installed on vm-1: run mawsd render install' });
   });
 
   it('removes a staging that waits for privilege, and with nothing installed removes nothing', async () => {

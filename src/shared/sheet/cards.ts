@@ -4,7 +4,7 @@
 // phone may fetch a body for; the ids the notifier counts; a door's word as the model's `sent` would hold it; and one
 // message of the part on a `cards` subscription. C6.1's `cutPages` cuts the items (src/shared/sheet/view.ts). Pure.
 import * as z from 'zod';
-import { SheetSentSchema, type SheetModel, type SheetOutcome, type SheetPutEntry, type SheetSent } from './model';
+import { SheetSentSchema, waitingQuestions, type SheetModel, type SheetOutcome, type SheetPutEntry, type SheetSent } from './model';
 import { SheetViewPageSchema, viewItems, type SheetViewItem, type SheetViewPage } from './view';
 import { outcomeReceiptCut, receiptOf } from './words';
 
@@ -45,7 +45,7 @@ export function cardsReferences(model: SheetModel): ReadonlySet<string> {
 
 /** The ids the count counts: every question of model.open with no `queued` on it, in the model's order. */
 export function waitingIds(model: SheetModel): string[] {
-  return model.open.filter((question) => question.queued === undefined).map((question) => question.id);
+  return waitingQuestions(model).map((question) => question.id);
 }
 
 /** The ids of every question not closed: model.open's and model.hidden's. A counted question stays counted while it is here (V16). */

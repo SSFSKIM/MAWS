@@ -47,7 +47,7 @@ beforeEach(() => {
   pkg('node_modules/node-addon-api', { name: 'node-addon-api' });
   pkg('node_modules/react', { name: 'react' }); // the app's, not mawsd's
   pkg('node_modules/vitest', { name: 'vitest' });
-  write(join(root, 'packaging/mawsd/electron.json'), JSON.stringify({ version: '44.4.5', sha256: { 'linux-x64': '0'.repeat(64) } })); // P5 O5 M6
+  write(join(root, 'packaging/mawsd/electron.json'), JSON.stringify({ version: '44.13.3', sha256: { 'linux-x64': '0'.repeat(64) } })); // P5 O5 M6
   write(join(root, 'node_modules/.bin/vitest'), '#!/bin/sh\n');
   // P5 O16: each prebuild a script answering `--version` as the binary does, with the version the engine host expects
   write(join(root, 'src/engine-host/holder/protocol.ts'), "export const SESSION_HOST_PROTOCOL = 1;\nexport const SESSION_HOST_VERSION = '1.0.0'; // a comment\n");
@@ -219,14 +219,14 @@ function manifest(version, sha) {
 }
 const GOOD_NODE = `#!/bin/sh
 case "$*" in
-  *process.versions.node*) echo 24.21.0 ;;
+  *process.versions.node*) echo 24.24.0 ;;
   *.ts) echo 1 ;;
 esac
 exit 0
 `;
 
 test('the runtime is refused on a wrong sha256, before it is unpacked, and no pack is left', async () => {
-  const archive = fixtureArchive('24.21.0', GOOD_NODE);
+  const archive = fixtureArchive('24.24.0', GOOD_NODE);
   const fetched = [];
   const download = async (url, to) => {
     fetched.push(url);
@@ -234,70 +234,70 @@ test('the runtime is refused on a wrong sha256, before it is unpacked, and no pa
   };
   const out = join(dir, 'dist');
   await assert.rejects(
-    pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', 'f'.repeat(64)), download, ...quiet }),
-    new RegExp(`node-v24.21.0-linux-x64.tar.gz has sha256 ${sha256(archive)}, not the pinned ${'f'.repeat(64)}`),
+    pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', 'f'.repeat(64)), download, ...quiet }),
+    new RegExp(`node-v24.24.0-linux-x64.tar.gz has sha256 ${sha256(archive)}, not the pinned ${'f'.repeat(64)}`),
   );
-  assert.deepEqual(fetched, ['https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.gz']);
+  assert.deepEqual(fetched, ['https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-x64.tar.gz']);
   assert.deepEqual(packs(out), []);
-  assert.ok(!existsSync(join(out, '.downloads', 'node-v24.21.0-linux-x64.tar.gz')), 'the refused archive is not kept');
+  assert.ok(!existsSync(join(out, '.downloads', 'node-v24.24.0-linux-x64.tar.gz')), 'the refused archive is not kept');
 });
 
 test('a runtime matching its sha256 is unpacked as runtime/bin/node and passes the smoke checks; a cached archive is reused', async () => {
-  const archive = fixtureArchive('24.21.0', GOOD_NODE);
+  const archive = fixtureArchive('24.24.0', GOOD_NODE);
   let downloads = 0;
   const download = async (_url, to) => {
     downloads += 1;
     cpSync(archive, to);
   };
   const out = join(dir, 'dist');
-  const options = { root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), download, ...quiet };
+  const options = { root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download, ...quiet };
   const at = await pack(options);
   assert.deepEqual(listing(join(at, 'runtime')), ['LICENSE', 'bin', 'bin/node']); // npm, the headers and the docs left out
   assert.equal(readFileSync(join(at, 'bin/maws-session-host'), 'utf8'), hostScript('linux host')); // P5 O16 M1
-  assert.equal(JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')).mawsd.node, '24.21.0');
+  assert.equal(JSON.parse(readFileSync(join(at, 'package.json'), 'utf8')).mawsd.node, '24.24.0');
   await pack(options);
   assert.equal(downloads, 1);
 });
 
 test('a runtime failing a smoke check refuses the pack, naming the check', async () => {
-  const archive = fixtureArchive('24.21.0', '#!/bin/sh\ncase "$*" in *process.versions.node*) echo 24.21.0 ;; *node:sqlite*) echo "No such built-in module: node:sqlite" >&2; exit 1 ;; *.ts) echo 1 ;; esac\nexit 0\n');
+  const archive = fixtureArchive('24.24.0', '#!/bin/sh\ncase "$*" in *process.versions.node*) echo 24.24.0 ;; *node:sqlite*) echo "No such built-in module: node:sqlite" >&2; exit 1 ;; *.ts) echo 1 ;; esac\nexit 0\n');
   const download = async (_url, to) => cpSync(archive, to);
   const out = join(dir, 'dist');
-  await assert.rejects(pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), download, ...quiet }), /smoke check node:sqlite failed .*No such built-in module/);
+  await assert.rejects(pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download, ...quiet }), /smoke check node:sqlite failed .*No such built-in module/);
   assert.deepEqual(packs(out), []);
 });
 
 test('a runtime of another version than the pin refuses the pack', async () => {
-  const archive = fixtureArchive('24.21.0', GOOD_NODE.replace('echo 24.21.0', 'echo 24.20.0'));
+  const archive = fixtureArchive('24.24.0', GOOD_NODE.replace('echo 24.24.0', 'echo 24.20.0'));
   const download = async (_url, to) => cpSync(archive, to);
-  await assert.rejects(pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), download, ...quiet }), /the runtime is Node 24.20.0, not the pinned 24.21.0/);
+  await assert.rejects(pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download, ...quiet }), /the runtime is Node 24.20.0, not the pinned 24.24.0/);
 });
 
 test('an architecture with no pinned runtime refuses the pack', async () => {
-  await assert.rejects(pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'ppc64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', '0'.repeat(64)), download: async () => {}, ...quiet }), /no pinned Node runtime for linux-ppc64/);
+  await assert.rejects(pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'ppc64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', '0'.repeat(64)), download: async () => {}, ...quiet }), /no pinned Node runtime for linux-ppc64/);
 });
 
-test('the pinned runtime is Electron 44.4.5’s Node, 24.21.0, with a sha256 per Linux architecture', () => {
+test('the pinned runtime is Electron 44.13.3’s Node, 24.24.0, with a sha256 per Linux architecture', () => {
   const pinned = JSON.parse(readFileSync(new URL('../packaging/mawsd/node.json', import.meta.url), 'utf8'));
-  assert.equal(pinned.version, '24.21.0');
+  assert.equal(pinned.version, '24.24.0');
   assert.deepEqual(Object.keys(pinned.sha256).sort(), ['linux-arm64', 'linux-x64']);
   for (const sum of Object.values(pinned.sha256)) assert.match(sum, /^[0-9a-f]{64}$/);
 });
 
 test('a Linux pack without a session host prebuild for its architecture is refused, and no pack is left (P5 O16 M1)', async () => {
   rmSync(join(root, 'native/session-host/prebuilds/linux-x64'), { recursive: true });
-  const archive = fixtureArchive('24.21.0', GOOD_NODE);
+  const archive = fixtureArchive('24.24.0', GOOD_NODE);
   const out = join(dir, 'dist');
   await assert.rejects(
-    pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet }),
+    pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet }),
     /no session host prebuild for linux-x64/,
   );
   assert.deepEqual(packs(out), []);
 });
 
 test('the session host is put through a smoke check: `--version` must print the version the engine host expects (P5 O16 M4)', async () => {
-  const archive = fixtureArchive('24.21.0', GOOD_NODE);
-  const options = { root, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet };
+  const archive = fixtureArchive('24.24.0', GOOD_NODE);
+  const options = { root, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet };
   write(join(root, 'native/session-host/prebuilds/linux-x64/maws-session-host'), hostScript('linux host', 'maws-session-host 0.9.0 protocol 1'));
   const out = join(dir, 'dist');
   await assert.rejects(pack({ ...options, out }), /smoke check session host printed "maws-session-host 0\.9\.0 protocol 1", not "maws-session-host 1\.0\.0 protocol 1"/);
@@ -310,9 +310,9 @@ test('the session host is put through a smoke check: `--version` must print the 
 // ---- the render runtime beside the pack (P5 O5 M6, --render) ------------------------------------------------------------
 
 test('--render leaves the pinned Electron zip, checked, beside the pack and never in it; a cached zip is reused', async () => {
-  const archive = fixtureArchive('24.21.0', GOOD_NODE);
-  const zip = Buffer.from('electron-v44.4.5-linux-x64.zip, standing in');
-  write(join(root, 'packaging/mawsd/electron.json'), JSON.stringify({ version: '44.4.5', sha256: { 'linux-x64': createHash('sha256').update(zip).digest('hex') } }));
+  const archive = fixtureArchive('24.24.0', GOOD_NODE);
+  const zip = Buffer.from('electron-v44.13.3-linux-x64.zip, standing in');
+  write(join(root, 'packaging/mawsd/electron.json'), JSON.stringify({ version: '44.13.3', sha256: { 'linux-x64': createHash('sha256').update(zip).digest('hex') } }));
   const fetched = [];
   const download = async (url, to) => {
     fetched.push(url);
@@ -320,21 +320,21 @@ test('--render leaves the pinned Electron zip, checked, beside the pack and neve
     else cpSync(archive, to);
   };
   const out = join(dir, 'dist');
-  const options = { root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), render: true, download, ...quiet };
+  const options = { root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), render: true, download, ...quiet };
   const at = await pack(options);
-  assert.deepEqual(packs(out).sort(), [basename(at), 'electron-v44.4.5-linux-x64.zip'].sort());
-  assert.deepEqual(readFileSync(join(out, 'electron-v44.4.5-linux-x64.zip')), zip);
+  assert.deepEqual(packs(out).sort(), [basename(at), 'electron-v44.13.3-linux-x64.zip'].sort());
+  assert.deepEqual(readFileSync(join(out, 'electron-v44.13.3-linux-x64.zip')), zip);
   assert.ok(!listing(at).some((path) => path.endsWith('.zip')), 'the release carries no zip');
   assert.equal(basename(await pack({ ...options, render: false })), basename(at), 'the zip beside it changes nothing of the release');
   await pack(options);
-  assert.deepEqual(fetched.filter((url) => url.endsWith('.zip')), ['https://github.com/electron/electron/releases/download/v44.4.5/electron-v44.4.5-linux-x64.zip']);
+  assert.deepEqual(fetched.filter((url) => url.endsWith('.zip')), ['https://github.com/electron/electron/releases/download/v44.13.3/electron-v44.13.3-linux-x64.zip']);
 });
 
 test('--render refuses a zip that is not the pin’s, leaving no pack, and refuses off Linux', async () => {
-  const archive = fixtureArchive('24.21.0', GOOD_NODE);
+  const archive = fixtureArchive('24.24.0', GOOD_NODE);
   const download = async (url, to) => (url.endsWith('.zip') ? writeFileSync(to, 'tampered') : cpSync(archive, to));
   const out = join(dir, 'dist');
-  await assert.rejects(pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), render: true, download, ...quiet }), /electron-v44\.4\.5-linux-x64\.zip has sha256 [0-9a-f]{64}, not the pinned 0{64}/);
+  await assert.rejects(pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), render: true, download, ...quiet }), /electron-v44\.13\.3-linux-x64\.zip has sha256 [0-9a-f]{64}, not the pinned 0{64}/);
   assert.deepEqual(packs(out), []);
   await assert.rejects(pack({ root, out, platform: 'darwin', arch: 'arm64', commit: 'a1b2c3d4', build: false, render: true, ...quiet }), /--render packs the Linux render runtime/);
 });
@@ -351,14 +351,14 @@ test('the pack downloader uses the API release asset when GitHub web fails', asy
 set -eu
 out=; prev=; for arg in "$@"; do if [[ $prev == -o ]]; then out=$arg; fi; prev=$arg; done
 case "\${!#}" in
-  https://github.com/electron/electron/releases/download/v44.4.5/electron-v44.4.5-linux-x64.zip) exit 22 ;;
-  https://api.github.com/repos/electron/electron/releases/tags/v44.4.5) printf '%s' '{"assets":[{"id":42,"name":"electron-v44.4.5-linux-x64.zip"}]}' >"$out" ;;
+  https://github.com/electron/electron/releases/download/v44.13.3/electron-v44.13.3-linux-x64.zip) exit 22 ;;
+  https://api.github.com/repos/electron/electron/releases/tags/v44.13.3) printf '%s' '{"assets":[{"id":42,"name":"electron-v44.13.3-linux-x64.zip"}]}' >"$out" ;;
   https://api.github.com/repos/electron/electron/releases/assets/42) printf 'pack zip bytes' >"$out" ;;
   *) exit 77 ;;
 esac
 `, 0o755);
   const dest = join(dir, 'render.zip');
-  await fetchTo('https://github.com/electron/electron/releases/download/v44.4.5/electron-v44.4.5-linux-x64.zip', dest);
+  await fetchTo('https://github.com/electron/electron/releases/download/v44.13.3/electron-v44.13.3-linux-x64.zip', dest);
   assert.equal(readFileSync(dest, 'utf8'), 'pack zip bytes');
 });
 
@@ -390,8 +390,8 @@ const KEPT_LIB = ['lib', 'lib/index.js', 'lib/shared', 'lib/shared/conout.js', '
 
 test('a Linux pack’s node-pty is its own build’s addon and the code that loads it: no darwin or win32 prebuild, no source, no intermediate', async () => {
   nodePtyAsInstalled({ built: true });
-  const archive = fixtureArchive('24.21.0', GOOD_NODE);
-  const at = await pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet });
+  const archive = fixtureArchive('24.24.0', GOOD_NODE);
+  const at = await pack({ root, out: join(dir, 'dist'), platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet });
   const pty = join(at, 'node_modules/node-pty');
   assert.deepEqual(listing(pty), ['LICENSE', 'build', 'build/Release', 'build/Release/pty.node', ...KEPT_LIB, 'package.json'].sort());
   assert.equal(readFileSync(join(pty, 'build/Release/pty.node'), 'utf8'), 'linux addon');
@@ -408,10 +408,10 @@ test('a Mac pack keeps node-pty whole, as installed: its loader falls back from 
 
 test('a node-pty with no addon the pack’s platform loads refuses the pack, and no pack is left', async () => {
   nodePtyAsInstalled({ built: false });
-  const archive = fixtureArchive('24.21.0', GOOD_NODE);
+  const archive = fixtureArchive('24.24.0', GOOD_NODE);
   const out = join(dir, 'dist');
   await assert.rejects(
-    pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.21.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet }),
+    pack({ root, out, platform: 'linux', arch: 'x64', commit: 'a1b2c3d4', build: false, manifest: manifest('24.24.0', sha256(archive)), download: async (_url, to) => cpSync(archive, to), ...quiet }),
     /node-pty has no addon for linux-x64/,
   );
   assert.deepEqual(packs(out), []);

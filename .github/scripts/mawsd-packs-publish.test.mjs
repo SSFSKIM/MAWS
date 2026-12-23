@@ -185,7 +185,7 @@ function packDir(t, { identity = IDENTITY, arch = 'x64' } = {}) {
   writeFileSync(join(pack, 'node_modules', 'node-pty', 'build', 'Release', 'pty.o'), elf(1)); // relocatable: not loaded, not read
   writeFileSync(join(pack, 'bin', 'maws-session-host'), elf(2));
   writeFileSync(join(pack, 'main.js'), 'console.log(1)\n');
-  const pkg = { mawsd: { release, commit: 'cccccccc', platform: 'linux', arch, node: '24.21.0', sha: identity?.sha ?? null, committedAt: identity?.committedAt ?? null, order: identity?.order ?? null } };
+  const pkg = { mawsd: { release, commit: 'cccccccc', platform: 'linux', arch, node: '24.24.0', sha: identity?.sha ?? null, committedAt: identity?.committedAt ?? null, order: identity?.order ?? null } };
   writeFileSync(join(pack, 'package.json'), JSON.stringify(pkg));
   return { root, pack, release };
 }

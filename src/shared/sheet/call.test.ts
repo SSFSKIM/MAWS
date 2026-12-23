@@ -118,6 +118,24 @@ describe('callEntries', () => {
     expect(one.notDone).not.toBe(two.notDone);
   });
 
+  it('pairs a call of today’s form that the sheet answered by the same rules: its `questions` are its entries, and none revises', () => {
+    const questions = [
+      { question: 'Keep the export?', header: '', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }], multiSelect: false, id: 'q1' },
+      { question: 'Which log level?', header: 'Logs', options: [{ label: 'info', description: '' }, { label: 'warn', description: '' }], multiSelect: true },
+    ];
+    expect(callEntries({ questions, async: true }, 'Added q4, q5.\nThis session’s questions now go on the question sheet.')).toMatchObject({
+      entries: [
+        { entry: 1, id: 'q4', outcome: 'added', header: null, question: 'Keep the export?', options: ['Yes', 'No'], multiSelect: false },
+        { entry: 2, id: 'q5', outcome: 'added', header: 'Logs', question: 'Which log level?', options: ['info', 'warn'], multiSelect: true },
+      ],
+      withdrew: [],
+      notDone: null,
+    });
+    const partly = callEntries({ questions }, 'Added q4 (entry 2).\nNot done: entry 1, the sheet holds 500 open questions.\nThis session’s questions now go on the question sheet.');
+    expect(partly.entries.map(({ id, outcome }) => [id, outcome])).toEqual([[null, 'refused'], ['q4', 'added']]);
+    expect(partly.notDone).toBe('Not done: entry 1, the sheet holds 500 open questions.');
+  });
+
   it('reads a result that is not of the grammar as no result: a denial', () => {
     const read = callEntries({ ask: [{ question: 'Ship?' }] }, 'InputValidationError: AskUserQuestion failed due to the following issue:\nask: too many');
     expect(read.result).toBeNull();

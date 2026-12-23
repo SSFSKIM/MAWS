@@ -195,6 +195,16 @@ interface CommentTab {
   page: Page;
 }
 
+// The view on the panel's pane after a session's turn ended there. A quiet launch is natively unfocused and a Mac that
+// refuses OS notifications says "finished" in a toast instead, which covers the page at a moment of its own: it is
+// dismissed through its UI until the page shows. Anything else over the page stays, and fails this.
+async function expectOnPaneAfterTurn(s: BrowserScene, tabId: string, pane: Locator, surface: 'panel'): Promise<void> {
+  await expect(async () => {
+    await clearToasts(s.page);
+    await expectOnPane(s, tabId, pane, surface);
+  }).toPass({ timeout: 15_000 });
+}
+
 // The session shown, its optional Browser surface opened, the comment page loaded and on the pane.
 async function openCommentPage(s: BrowserScene, id: AppSessionId): Promise<CommentTab> {
   await show(s, id);
@@ -657,7 +667,7 @@ test('2. a pick sent to main writes [image, anchored text] whose tag round-trips
 
       // ---- a Side thread (the composer's default): the fork's first prompt carries the anchor and the picture; the card
       // becomes the thread, still docked under the page (P2-E2), with no Side tab opened
-      await expectOnPane(s, t.tabId, paneIn(t.panel), 'panel');
+      await expectOnPaneAfterTurn(s, t.tabId, paneIn(t.panel), 'panel');
       await arm(s, t);
       await clickAt(t.page, centre(await rectOf(t.page.locator('#increment'))));
       card = cardOf(s, INCREMENT_LABEL);
@@ -693,7 +703,7 @@ test('2. a pick sent to main writes [image, anchored text] whose tag round-trips
       await expect(card.locator('[data-needs-you]'), 'the thread’s request, said in the card').toContainText('Waiting for your permission', { timeout: 20_000 });
       // the word cut (P440): what is drawn is the waiting disc and its noun; the sentence is heard
       await expect(card.locator('[data-needs-you] [data-needs-noun]')).toHaveText('Permission');
-      await expectOnPane(s, t.tabId, paneIn(t.panel), 'panel');
+      await expectOnPaneAfterTurn(s, t.tabId, paneIn(t.panel), 'panel');
       const [threadView, threadCard] = [(await viewOf(s, t.tabId))!, (await card.boundingBox())!];
       expect(threadView.visible && !(await tabState(s, t.tabId)).tab?.covered, 'the page stays up beside the thread').toBe(true);
       expect(threadCard.y, 'the thread card under the view').toBeGreaterThanOrEqual(threadView.bounds!.y + threadView.bounds!.height);
@@ -720,7 +730,7 @@ test('2. a pick sent to main writes [image, anchored text] whose tag round-trips
       expect((await tabsOf(s, parent)).tabs).toHaveLength(1);
       await pane.locator('header').getByRole('button', { name: t.url }).click();
       await expect(browserIn(s, 'panel')).toBeVisible();
-      await expectOnPane(s, t.tabId, paneIn(browserIn(s, 'panel')), 'panel');
+      await expectOnPaneAfterTurn(s, t.tabId, paneIn(browserIn(s, 'panel')), 'panel');
       expect((await tabsOf(s, parent)).tabs.map((tab) => tab.tabId), 'the same tab, no second one').toEqual([t.tabId]);
       expect((await tabsOf(s, child as AppSessionId)).tabs, 'the thread’s own session opened no tab').toEqual([]);
     },
