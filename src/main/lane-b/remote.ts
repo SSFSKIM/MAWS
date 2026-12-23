@@ -142,7 +142,7 @@ import { createRemoteAttention, type RemoteAttention } from './remote-attention'
 import { closeLease, createRemoteConnectors, MACHINE_CALLS, reportWindow, type MachineActOptions } from './remote-connectors';
 import { createRemotePort, type CallbackServer, type CallbackHandler, type RemotePortTiming } from './remote-port';
 import { createRemoteWindows } from './remote-windows';
-import { createRemoteCheckout, FEED_EVENTS, WATCH_COMMANDS, type RemoteCheckoutTiming } from './remote-checkout';
+import { createRemoteCheckout, FEED_EVENTS, WATCH_COMMANDS, type RemoteCheckout, type RemoteCheckoutTiming } from './remote-checkout';
 import { readEventsInPages } from './remote-history';
 import { createRemoteInterest } from './remote-interest';
 import { createRemoteTerminals, type RemoteTerminals } from './remote-terminal';
@@ -518,18 +518,45 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
     remote: deps.remote,
     emit: deps.emit,
     timing,
-    recordChanged: (machine, app, record) => terminals.recordChanged(machine, app, record) || sessionOf(machine, app)?.recordChanged(record),
-    following: (machine, app) => terminals.following(machine, app) || sessionOf(machine, app)?.kick(),
+    recordChanged(machine, app, record) {
+      terminals.recordChanged(machine, app, record);
+      sessionOf(machine, app)?.recordChanged(record);
+    },
+    following(machine, app) {
+      terminals.following(machine, app);
+      sessionOf(machine, app)?.kick();
+    },
     stopped: (machine, app) => void terminals.stopped(machine, app),
     unfollowed: (machine, app) => sessionOf(machine, app)?.unfollowed(),
     log: deps.log,
   });
+  /**
+   * 2026-12-23: one feed of a session has two holders where a terminal took it over from MAWS and a tab stands on each of
+   * its names: its stream's and its record's. It closes with the last.
+   */
+  const feedHolders = new Map<string, Set<'stream' | 'record'>>();
+  const feedFor = (holder: 'stream' | 'record'): Pick<RemoteCheckout, 'open' | 'close'> => ({
+    open(link, app) {
+      const key = `${link.machine}\n${app}`;
+      feedHolders.set(key, (feedHolders.get(key) ?? new Set()).add(holder));
+      checkout.open(link, app);
+    },
+    close(machine, app) {
+      const key = `${machine}\n${app}`;
+      const holders = feedHolders.get(key);
+      holders?.delete(holder);
+      if (holders !== undefined && holders.size > 0) return;
+      feedHolders.delete(key);
+      checkout.close(machine, app);
+    },
+  });
+  const streamFeed = feedFor('stream');
   const terminals: RemoteTerminals = createRemoteTerminals({
     local: deps.local,
     layout: deps.layout,
     remote: deps.remote,
     laneOf: (machine, session) => deps.laneOf?.(machine, session) ?? null,
-    checkout,
+    checkout: feedFor('record'),
     emit: (machine, name, payload) => given.emit(machine, name, payload),
     lingerMs: timing.unsubscribeLingerMs,
     log: deps.log,
@@ -720,7 +747,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
         },
         timing,
         revision: () => (revision = Math.max(revision + 1, now())),
-        subscribed: () => checkout.open(link, app), // P5 O7 M4: the checkout feed beside the stream
+        subscribed: () => streamFeed.open(link, app), // P5 O7 M4: the checkout feed beside the stream
         followed: () => checkout.follows(machine, app), // its record, which an idle stream waits for
         attentionFed: () => attention.fed(machine), // fix waves 1, 5: the feed's items are the session's attention once fed
         attentionChanged: () => attention.streamsChanged(machine, app), // fix wave 4: the badge and the notifier hear them
@@ -741,7 +768,7 @@ export function createRemoteLaneB(given: RemoteLaneBDeps): RemoteLaneB {
   /** A lane's stream and feed closed, said as `ended` when given. */
   function end(machine: MachineRef, app: string, lane: Lane, ended?: string): void {
     lane.session.stop(ended);
-    checkout.close(machine, app);
+    streamFeed.close(machine, app);
   }
 
   function close(machine: MachineRef, app: string): void {

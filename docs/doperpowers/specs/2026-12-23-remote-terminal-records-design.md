@@ -18,7 +18,7 @@ What U9 built on the decision stands: a pane that has been drawn stays mounted t
 2. **One predicate decides that a request about `P` is about a terminal session**, and only for the rows listed in `TERMINAL_ROWS` (`src/endpoint/offers.ts`) and the `checkout` feed: `P`'s record names `E`, sminos holds a terminal session's record of `E`, and the caller holds `view` on that. Then the request is placed on `E`'s record and every later step (the grade the command takes, the checkout's bounds, the task list's owner, the policy, step-up) runs as for a session MAWS runs. Otherwise nothing changes: the request goes the way it went before this work, to the same refusal by the same reads, so a caller below `view` learns nothing, not even that the session exists.
 3. **A row not in the list is refused as before.** In particular everything that would start, steer, answer, rename, archive or drive a terminal session through MAWS's own host, and every read of a live engine process MAWS does not run.
 4. **An artifact is ranked on a linked terminal session by that session's own record**, as on a linked session MAWS runs, and an answer that names a linked terminal session names it only to those who view it.
-5. **The feed follows the session it was granted on.** A `checkout` feed opened on a terminal session is checked again at every change of that session's record or of who holds it, and ends rather than telling a record that has moved to another engine session. It also carries the changes of that session's own task list, which a session MAWS runs hears on its stream.
+5. **The feed follows the session it was granted on.** A `checkout` feed opened on a terminal session is checked again at every change of that session's record or of who holds it, and ends rather than telling a record that has moved to another engine session. It also carries the changes of that session's own task list, which a session MAWS runs hears on its stream. A feed open while a terminal takes the session over from MAWS, or MAWS from a terminal, goes on from the record it is granted on then, so what is taken back there ends it.
 6. **A capability, not a number, decides what an older machine is asked:** `rl2.terminal-records`. Without it the device asks nothing and says that machine's MAWS is too old. The wire's minor is 102 (100 and 101 are taken by other work).
 7. **The window's store of records keeps its meaning.** Many places read "listed as a terminal session, and no record" as "a terminal session on another machine" and choose its sends, its controls and its agents by it. The record that arrives here is kept beside that store, read only by the sidebar and the surfaces it opens.
 8. **A typed reason, never a guess.** For every remote terminal session with a tab, the window knows one of: being read; held; not offered by that machine's version; no access; not known there (yet); machine away, with the last record kept. The surfaces draw from that.
@@ -69,7 +69,7 @@ The machine has nothing to answer these from, on its own window either: the agen
 
 ## Progress
 
-- [ ] The machine's side: record, placement, feed, artifacts, refusals.
-- [ ] The device's side: following tabs, the two ids, the typed reason.
-- [ ] The window's side: the sidebar's surfaces read the record.
+- [x] The machine's side: record, placement, feed, artifacts, refusals.
+- [x] The device's side: following tabs, the two ids, the typed reason.
+- [x] The window's side: the sidebar's surfaces read the record.
 - [ ] Review, gates, Outcomes.

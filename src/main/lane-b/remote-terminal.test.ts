@@ -238,6 +238,18 @@ describe('the two names of the session', () => {
     }
   });
 
+  it('keeps its feed while a tab of the record’s own name, from before a terminal took the session over, closes', async () => {
+    const l = lab({ tabs: [E, P] });
+    await held(l);
+    expect(l.feeds()).toHaveLength(1);
+    l.setTabs(E);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(l.feeds()).toHaveLength(1);
+    l.setTabs();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(l.feeds()).toEqual([]);
+  });
+
   it('is the machine’s own again once its MAWS runs the session: what it says of the record’s id is left as it is', async () => {
     const l = lab();
     await held(l);
