@@ -717,7 +717,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const row = randomUUID();
     bridge.emit({ type: 'block-row', ...step, uuid: row, index: 0 });
     await c.store.appendLines(c.transcript, [JSON.stringify(assistantRecord(c.sid, c.repo.root, row, randomUUID(), 'Once upon a time, the end.', '2026-10-28T10:01:00.000Z'))]);
-    await expect(main(page).getByText('Once upon a time, the end.')).toBeVisible({ timeout: 10_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('Once upon a time, the end.')).toBeVisible({ timeout: 10_000 });
     await expect(main(page).getByText('Once upon a time', { exact: true }), 'the streamed text left with its row').toHaveCount(0);
     bridge.emit({ type: 'step', phase: 'end', ...step });
     bridge.emit({ type: 'turn', phase: 'complete', turnId: 'turn-s' });
@@ -765,7 +765,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const { page } = c;
     await drive(c);
     const row = main(page).locator('.transcript-subagent', { hasText: 'Sleep a while' });
-    await expect(main(page).getByText('It is working in the background.')).toBeVisible({ timeout: 15_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('It is working in the background.')).toBeVisible({ timeout: 15_000 });
     await expect(row, 'the turn ended while its agent works: the call stays in view').toBeVisible();
     // the word cut (T86): a working agent's line is the running ring, named Working, and the description its parent gave
     await expect(row.getByRole('img', { name: 'Working', exact: true })).toBeVisible();
@@ -778,9 +778,9 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // UX wave U8b (A2; M5 decision 5, M8) and U8d (M4 decision 1; acceptance 2, 3 and 4): the card column of a terminal
   // session this Mac drives. Main derives its shells and its agents from its transcript, its sidecars and its bridge, and
   // its watch carries them, so a running shell gives the Background card and a running agent the Agents card,
-  // with the nested agent under its parent's "(+1)". The cards for running work are the column's last, so their going
-  // moves no card above them.
-  test('the card column of a terminal session this Mac drives: the Agents and Background cards while its agent and its shell run, a nested agent under its parent’s (+1); each card leaves with the last of its kind and moves no card above it', async () => {
+  // with the nested agent under its parent's "+1". What ends keeps its row and its place while the card's work goes on;
+  // the last of a kind folds its card to a count, and the cards keep their order throughout.
+  test('the card column of a terminal session this Mac drives: the Agents and Background cards while its agent and its shell run, a nested agent under its parent’s +1; one that ends keeps its row, each card folds to its count with the last of its kind, and none changes places', async () => {
     test.setTimeout(120_000);
     const agent = { agentId: 'a1e2e000000000003', description: 'Index the notes', prompt: 'Index notes.md.', at: '2026-10-28T10:00:04.000Z' };
     const nested = { agentId: 'a1e2e000000000006', description: 'Index the headings', prompt: 'Index the headings of notes.md.', at: '2026-10-28T10:00:06.000Z' };
@@ -806,10 +806,14 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const parentRow = subagents.locator(`[data-agent-row="${agent.agentId}"]`);
     await expect(parentRow, 'the agent, as the session’s watch carries its status').toContainText(agent.description, { timeout: 15_000 });
     await expect(subagents.getByRole('button', { name: 'Agents 1 running', exact: true })).toBeVisible();
-    await expect(background.locator(`[data-task-id="${job.taskId}"]`), 'the shell, as the session’s watch carries it').toContainText(job.description, { timeout: 15_000 });
+    await expect(background.locator(`[data-background-row="${job.taskId}"]`), 'the shell, as the session’s watch carries it').toContainText(job.description, { timeout: 15_000 });
     await expect(background.getByRole('button', { name: 'Background 1 running', exact: true })).toBeVisible();
-    const [agentsBox, tasksBox] = [await subagents.boundingBox(), await background.boundingBox()];
-    expect(agentsBox !== null && tasksBox !== null && agentsBox.y < tasksBox.y, 'Agents above Background').toBe(true);
+    // where the cards stand, by their tops: what someone reads is where they left it
+    const order = async () => {
+      const tops = await Promise.all((['Now', 'Agents', 'Background', 'Environment'] as const).map(async (name) => ({ name, top: (await sessionCard(page, name).boundingBox())?.y ?? Infinity })));
+      return tops.sort((a, b) => a.top - b.top).map(({ name }) => name);
+    };
+    expect(await order(), 'what runs, right under what it does').toEqual(['Now', 'Agents', 'Background', 'Environment']);
     // The same counts at the right end of the row under the composer. In a row with no room for a marker the markers go
     // and the folder keeps its width; the row is one line tall throughout.
     const place = main(page).getByRole('group', { name: 'Session location' });
@@ -831,18 +835,6 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       return { roomy, narrow };
     });
     expect(squeezed).toEqual({ roomy: { chip: squeezed.roomy.chip, height: placeHeight, seen: 2 }, narrow: { chip: squeezed.roomy.chip, height: placeHeight, seen: 0 } });
-    const above = sessionCard(page, 'Connectors');
-    // Read once the Environment card's own reads have answered, since each that lands grows it, which is no move the
-    // card's leaving made: git's (its branch and push rows), then the pull request's, whose row is drawn only once
-    // `scm.status` answers. That answer waits for gh's probe (`gh auth status`, which may ask GitHub) even for a folder not
-    // trusted, so it can land well after the rest; this checkout is not trusted, so the row then says so and nothing more
-    // is asked.
-    await expect(sessionCard(page, 'Environment').getByTestId('pr-line'), 'the Environment card’s last read has answered').toHaveText(
-      'Trust this folder to see PR state',
-      { timeout: 40_000 },
-    );
-    const before = await above.boundingBox();
-    expect(before, 'the card above it is drawn').not.toBeNull();
 
     // the agent dispatches its own in the background: its sidecars, its call in the agent's own file, the bridge's spawn
     await backgroundAgentSidecars(c.store, c.sid, c.repo.root, nested, agent.agentId);
@@ -852,9 +844,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(subagents.getByRole('button', { name: 'Agents 2 running', exact: true }), 'every running agent, the nested one too').toBeVisible({ timeout: 15_000 });
     await expect(subagents.locator('[data-agent-row]'), 'first-level agents only').toHaveCount(1);
     const under = parentRow.locator('[data-part="under"]');
-    await expect(under).toHaveText('(+1)');
+    await expect(parentRow.locator('[data-part="under-count"]')).toHaveText('+1');
     await under.click();
-    await expect(subagents.locator(`[data-agent-row="${nested.agentId}"]`), 'the nested agent beneath its parent').toHaveAttribute('data-depth', '1');
+    const nestedRow = subagents.locator(`[data-agent-row="${nested.agentId}"]`);
+    await expect(nestedRow, 'the nested agent beneath its parent').toHaveAttribute('data-level', '1');
+    await expect(nestedRow).toHaveAttribute('data-state', 'running');
 
     // the nested agent ends (its notification in its parent's file), then the agent (in the main transcript). The bridge
     // still holds the nested agent running, so only the parent's file, read by its follower, can end it here; the bridge's
@@ -862,19 +856,25 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await c.store.appendLines(parentFile.transcript, [JSON.stringify(agentNotificationRecord(c.sid, c.repo.root, agent.agentId, nestedCall.at(-1)!.uuid as string, {
       taskIds: [nested.agentId], toolUseId: `toolu_${nested.agentId}`, outputFile: `/tmp/claude/tasks/${nested.agentId}.output`, status: 'completed', summary: `Agent "${nested.description}" finished`, at: '2026-10-28T10:00:08.000Z',
     }))]);
-    await expect(subagents.getByRole('button', { name: 'Agents 1 running', exact: true }), 'the nested agent ended, from its parent’s file alone').toBeVisible({ timeout: 15_000 });
-    await expect(subagents.locator(`[data-agent-row="${nested.agentId}"]`)).toHaveCount(0);
-    await expect(under, 'no agent runs under it: neither count nor arrow').toHaveCount(0);
+    await expect(subagents.getByRole('button', { name: 'Agents 1 running · 1 done', exact: true }), 'the nested agent ended, from its parent’s file alone').toBeVisible({ timeout: 15_000 });
+    await expect(nestedRow, 'its row stays where it is, its mark changed').toHaveAttribute('data-state', 'done');
+    await expect(parentRow).toHaveAttribute('data-state', 'running');
+    await under.click();
+    await expect(nestedRow, 'the branch closes').toHaveCount(0);
+    await expect(parentRow.locator('[data-part="under-count"]'), 'and counts nothing, since nothing runs under it').toHaveCount(0);
+    await page.mouse.move(700, 20); // out of the card, which keeps still under the pointer
     bridge.agentStopped(nested.agentId);
     const agentEnd = taskNotificationRecord(c.sid, c.repo.root, last, { taskId: agent.agentId, toolUseId: `toolu_${agent.agentId}`, status: 'completed', summary: 'Indexed.', at: '2026-10-28T10:00:09.000Z' });
     await c.store.appendLines(c.transcript, [JSON.stringify(agentEnd)]);
-    await expect(subagents, 'its last running agent ended: the card leaves').toHaveCount(0, { timeout: 15_000 });
-    expect(await above.boundingBox(), 'and the card above it has not moved').toEqual(before);
-    await expect(background, 'the shell still runs').toBeVisible();
+    await expect(subagents.getByRole('button', { name: 'Agents 2 done', exact: true }), 'its last running agent ended: the card folds to its count').toHaveAttribute('aria-expanded', 'false', { timeout: 15_000 });
+    await expect(subagents.locator('[data-agent-row]')).toHaveCount(0);
+    expect(await order(), 'and no card has changed places').toEqual(['Now', 'Agents', 'Background', 'Environment']);
+    await expect(background.getByRole('button', { name: 'Background 1 running', exact: true }), 'the shell still runs').toBeVisible();
 
     await c.store.appendLines(c.transcript, [JSON.stringify(taskNotificationRecord(c.sid, c.repo.root, agentEnd.uuid as string, { taskId: job.taskId, status: 'completed', summary: 'Background command "Watch the build" completed (exit code 0)', at: '2026-10-28T10:00:10.000Z' }))]);
-    await expect(background, 'its last running task ended: the card leaves').toHaveCount(0, { timeout: 10_000 });
-    expect(await above.boundingBox(), 'and the card above it has not moved').toEqual(before);
+    await expect(background.getByRole('button', { name: 'Background 1 finished', exact: true }), 'its last running task ended: the card folds to its count').toHaveAttribute('aria-expanded', 'false', { timeout: 10_000 });
+    await expect(background.locator('[data-background-row]')).toHaveCount(0);
+    expect(await order(), 'and no card has changed places').toEqual(['Now', 'Agents', 'Background', 'Environment']);
     await expect(place.locator('[data-running-markers]'), 'nothing runs: no marker').toHaveCount(0);
     expect((await place.boundingBox())!.height, 'and the row under the composer kept its height').toBe(placeHeight);
     expect(c.maws.consoleErrors()).toEqual([]);
@@ -883,10 +883,11 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
   // UX wave U8b (A7, M6; X-168) and U8d (M4 decision 1; acceptance 8): a terminal session's engine runs an agent in the
   // background, so its turn ends while the agent works, and the transcript never says the agent ended when the terminal
   // closes (P3: nothing that names it reaches the main transcript). The terminal going (its registry record and its bridge
-  // gone) ends the agents it left running: their row folds with the turn, the Agents card leaves, and the panel's Done
+  // gone) ends the agents it left running: their row folds with the turn, the Agents card folds to its count, and the panel's Done
   // reads "session ended" (the word cut, T164). A resume in a terminal ends the orphan with the engine's `stopped` block before any
-  // prompt (P1, u8d-p1-one-r1), so the agent it then starts is alone on the card; that terminal going ends it as well.
-  test('X-168: an agent started in the background whose terminal goes: its row folds with the ended turn, the Agents card leaves and Done reads session ended; resumed in a terminal, the orphan reads stopped and the next agent is alone on the card, then ends the same way once that terminal goes too', async () => {
+  // prompt (P1, u8d-p1-one-r1), so the agent it then starts runs alone on the card, the orphan behind the count of those
+  // done before; that terminal going ends it as well.
+  test('X-168: an agent started in the background whose terminal goes: its row folds with the ended turn, the Agents card folds to its count and Done reads session ended; resumed in a terminal, the orphan reads stopped and the next agent runs alone on the card, then ends the same way once that terminal goes too', async () => {
     test.setTimeout(120_000);
     const first: BackgroundAgent = { agentId: 'a1e2e000000000004', description: 'Sort the notes', prompt: 'Sort notes.md.', at: '2026-10-28T10:00:03.000Z' };
     const second: BackgroundAgent = { agentId: 'a1e2e000000000005', description: 'Tidy the notes', prompt: 'Tidy notes.md.', at: '2026-10-28T10:01:03.000Z' };
@@ -927,7 +928,8 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     c.terminal = null;
     await expect.poll(holder, { timeout: 10_000 }).toBe('none');
     await expect(rowOf(first), 'its terminal went: the agent ended with it, and its row folds with the turn').toHaveCount(0, { timeout: 15_000 });
-    await expect(card, 'nothing of the session runs: the Agents card leaves').toHaveCount(0, { timeout: 15_000 });
+    await expect(card.getByRole('button', { name: 'Agents 1 done', exact: true }), 'nothing of the session runs: the Agents card folds to its count').toHaveAttribute('aria-expanded', 'false', { timeout: 15_000 });
+    await expect(card.locator('[data-agent-row]')).toHaveCount(0);
     await expect((await doneReads('Done 1')).locator(`[data-agent-row="${first.agentId}"]`)).toContainText('session ended');
 
     // resumed in a terminal: the engine ends the orphan first (one block, its output file, `stopped`: a queue record, a
@@ -946,14 +948,15 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(rowOf(first), 'the first stays ended').toHaveCount(0);
     await showSessionCards(page);
     await expect(onCard(second), 'the second agent on the card').toContainText(second.description, { timeout: 15_000 });
-    await expect(card.getByRole('button', { name: 'Agents 1 running', exact: true }), 'the orphan ended at the resume: the second agent alone').toBeVisible();
-    await expect(onCard(first)).toHaveCount(0);
+    await expect(card.getByRole('button', { name: 'Agents 1 running · 1 done', exact: true }), 'the orphan ended at the resume: the second agent runs alone').toBeVisible();
+    await expect(onCard(first), 'the first, of before what was asked last, is behind the count').toHaveCount(0);
+    await expect(card.getByRole('button', { name: '1 more done', exact: true })).toBeVisible();
 
     await c.terminal!.close();
     c.terminal = null;
     await expect.poll(holder, { timeout: 10_000 }).toBe('none');
     await expect(rowOf(second), 'that terminal went too: the second agent ended with it').toHaveCount(0, { timeout: 15_000 });
-    await expect(card, 'the Agents card leaves again').toHaveCount(0, { timeout: 15_000 });
+    await expect(card.getByRole('button', { name: 'Agents 2 done', exact: true }), 'the Agents card folds again').toHaveAttribute('aria-expanded', 'false', { timeout: 15_000 });
     const done = await doneReads('Done 2 · 1 stopped');
     await expect(done.locator(`[data-agent-row="${second.agentId}"]`)).toContainText('session ended');
     await expect(done.locator(`[data-agent-row="${first.agentId}"]`), 'the orphan keeps the word its resume gave it').toContainText('stopped');
@@ -983,7 +986,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     const running = async () => {
       await showSessionCards(page);
       await expect(subagents.locator(`[data-agent-row="${agent.agentId}"]`), 'the agent on the Agents card').toContainText(agent.description, { timeout: 15_000 });
-      await expect(background.locator(`[data-task-id="${job.taskId}"]`), 'the shell on the Background card').toContainText(job.description, { timeout: 15_000 });
+      await expect(background.locator(`[data-background-row="${job.taskId}"]`), 'the shell on the Background card').toContainText(job.description, { timeout: 15_000 });
     };
     // the panel's section `name`, unfolded, once its heading reads `heading`
     const section = async (name: string, heading: string): Promise<Locator> => {
@@ -1019,7 +1022,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await c.terminal.close();
     c.terminal = null;
     await expect.poll(holder, { timeout: 10_000 }).toBe('none');
-    await expect(subagents, 'nothing of the session runs').toHaveCount(0, { timeout: 15_000 });
+    await expect(subagents.getByRole('button', { name: 'Agents 1 done', exact: true }), 'nothing of the session runs').toHaveAttribute('aria-expanded', 'false', { timeout: 15_000 });
     await expect((await section('done', 'Done 1')).locator(`[data-agent-row="${agent.agentId}"]`)).toContainText('session ended');
     expect(c.maws.consoleErrors()).toEqual([]);
   });
@@ -3894,12 +3897,15 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
     await expect(taskCard(page, 't1'), 'the board at t1').toBeVisible({ timeout: 15_000 });
     await backToTabs(page);
 
-    // The session's other open task, needed, stands on its Tasks for you card, which does not repeat t1; a press shows the board
+    // The session's other open task, needed, stands on its Tasks for you card, which does not repeat t1, with Open and Done
+    // under it; a press shows the board
     // at it beside the chat, as a tab of the session at the right
     const own = cards.getByRole('region', { name: 'Tasks for you', exact: true }).getByRole('button');
-    await expect(own).toHaveCount(1);
-    await expect(own).toHaveAccessibleName(/^t2 .* Needed$/);
-    await own.click();
+    await expect(own, 'one task: its line, then Open and Done').toHaveCount(3);
+    await expect(own.nth(0)).toHaveAccessibleName(/^t2 .* Needed$/);
+    await expect(own.nth(1)).toHaveAccessibleName('Open');
+    await expect(own.nth(2)).toHaveAccessibleName('Done');
+    await own.nth(0).click();
     await expect(sideColumn(page).locator('[data-page-tab="taskBoard"] [data-task-card="t2"]'), 'the board at t2').toBeVisible({ timeout: 15_000 });
     await expect(boardPage(page)).toHaveCount(0);
 
@@ -5430,7 +5436,7 @@ test.describe('lane A: a terminal session driven through its bridge', () => {
       userRecord(move.y, c.repo.root, prompt, leaf, 'Where is the harbourmaster?', '2026-10-28T10:01:00.000Z'),
       assistantRecord(move.y, c.repo.root, reply, prompt, 'The harbourmaster is on the breakwater.', '2026-10-28T10:01:02.000Z'),
     ]));
-    await expect(main(page).getByText('The harbourmaster is on the breakwater.'), 'the successor’s reply').toBeVisible({ timeout: 20_000 });
+    await expect(main(page).locator('[data-transcript-scroller]').getByText('The harbourmaster is on the breakwater.'), 'the successor’s reply').toBeVisible({ timeout: 20_000 });
     await expect(rows.filter({ hasText: 'Where is the harbourmaster?' }), 'its prompt').toHaveCount(1);
     await expect(rows.filter({ hasText: 'Tell me a story.' }), 'no row from before drawn twice').toHaveCount(1);
     await expect(rows.filter({ hasText: 'Keep going while it charts.' })).toHaveCount(1);

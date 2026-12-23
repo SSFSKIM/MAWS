@@ -17,7 +17,7 @@ import { goToFileRow } from './support/go-to-file'; // UX wave U6b-3b
 import { expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
 import { expectDrawn } from './support/screen-reader-only';
 import { sidebarRow } from './support/sidebar';
-import { activeMainTab, backToTabs, hideSurface, mountedTab, mountedTabs, moveSideTab, openAppDestination, openSurface, pageRegion, pageTitle, sessionCard, settingsDialog, sideColumn, sideGroup, sideTab, sideTabNames, unfoldSessionCard } from './support/shell';
+import { activeMainTab, backToTabs, cardFold, cardHeading, cardsLine, cardTitles, hideSurface, hideSurfaces, mountedTab, mountedTabs, moveSideTab, openAppDestination, openSurface, pageRegion, pageTitle, sessionCard, sessionCards, settingsDialog, sideColumn, sideGroup, sideTab, sideTabNames, unfoldSessionCard } from './support/shell';
 import { formatChord } from '../src/shared/keymap/chord'; // UX wave U6b-5a
 import { pointerOffToasts, zoomAct, zoomItemEnabled, zoomLineOf, zoomLines, zoomOfPage, zoomTo, type ZoomItem } from './support/zoom'; // UX wave U6b-5b
 
@@ -73,7 +73,7 @@ async function box(locator: Locator) {
   return rect!;
 }
 async function noReservedPanel(page: Page): Promise<void> {
-  // Owner ruling: a surface is optional. Neither an empty main nor a non-session tab earns a right column.
+  // Owner ruling: a surface is optional. No tool in view, and no session whose cards stand, reserves a right column.
   await expect(panel(page)).toHaveJSProperty('inert', true);
   await expect.poll(async () => (await box(panel(page))).width).toBe(0);
   await expect(main(page).getByRole('complementary', { name: 'Session cards' })).toHaveCount(0);
@@ -114,12 +114,7 @@ async function openSession(page: Page): Promise<void> {
   await expect(page.locator('[data-chrome-tabs]').getByRole('tab', { name: 'Harness A', exact: true })).toHaveAttribute('aria-selected', 'true');
 }
 
-// UX wave U8b (its execution document, Interfaces §C.3 and §D): the card column's cards by title, in order, and a card's
-// fold (its heading's button); a group's tab titles in strip order without a tool's suffix (a terminal names its shell's
-// title after its own).
-const cardTitles = (page: Page) =>
-  main(page).getByRole('complementary', { name: 'Session cards' }).locator('div[aria-label="Session cards"] > section').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label')));
-const cardFold = (page: Page, title: 'Environment' | 'Context' | 'Connectors') => sessionCard(page, title).locator(':scope > h3 > button');
+// A group's tab titles in strip order without a tool's suffix (a terminal names its shell's title after its own).
 const tabTitles = async (page: Page, group: 'upper' | 'lower') => (await sideTabNames(page, group)).map((name) => name.split(' · ')[0]!.trim());
 
 // A resizer dragged along x by `dx` pixels (as shell.spec.ts drags one).
@@ -355,17 +350,25 @@ test('UX2: one chrome row and no reserved column for empty main or a tab of no s
 });
 
 // UX wave U8b (A1, A3, A11; its execution document, docs/doperpowers/plans/2026-11-12-ux-wave-U8b-column-and-tabs.md,
-// M2 to M4 and "Proof that an executor does not run", the `layout` row): the session's card column holds three cards,
-// Environment open; Artifacts is an entry of "More surfaces", no card. Every tool opened beside the chat is a tab of one
+// M2 to M4 and "Proof that an executor does not run", the `layout` row), its cards as the right sidebar's design of
+// 2026-12-23 has them: a session at rest that made nothing has Now, Environment and, its context reported, Context, the
+// last two folded and each saying its fact in its heading; Artifacts is an entry of "More surfaces". Beside a tool that
+// leaves the chat no room for them the cards are one line over it. Every tool opened beside the chat is a tab of one
 // strip, one tab in view, the others kept as they were left; "Move below" in a tab's menu makes a second group under a
 // bar; a relaunch brings back the same tabs, the two groups with the tab in view of each, the bar's share and the cards'
-// folds, and hiding the column then showing it again restores both groups. Two launches over one profile.
+// folds, and hiding the column then showing it again restores both groups. Two launches over one profile, over the
+// scenario with A's context reported.
 // eslint-disable-next-line no-empty-pattern -- this case owns its two launches over one profile
-test('U8b: three cards, Artifacts in More surfaces; tools are tabs with one in view; Move below makes two groups; a relaunch restores tabs, groups, share and folds', async ({}, info) => {
+test('U8b: the cards of a session at rest, Artifacts in More surfaces; tools are tabs with one in view; Move below makes two groups; a relaunch restores tabs, groups, share and folds', async ({}, info) => {
   test.setTimeout(180_000);
   const root = mkdtempSync(join(tmpdir(), 'maws-ux2-tabs-'));
+  const scenario = JSON.parse(readFileSync(join(REPO_ROOT, 'test/fixtures/panel/harness-sessions.json'), 'utf8')) as { digests: { appSessionId: string; context: unknown }[] };
+  scenario.digests.find((digest) => digest.appSessionId === 'A')!.context = { totalTokens: 70_000, maxTokens: 200_000, percent: 35, autoCompactThreshold: null };
+  const source = join(root, 'scenario.json');
+  writeFileSync(source, JSON.stringify(scenario));
+  const env = { ...ENV, MAWS_SESSION_SOURCE: `stub:${source}` };
   try {
-    const first = await launchMaws({ userData: root, env: ENV });
+    const first = await launchMaws({ userData: root, env });
     let before = { upper: [] as string[], lower: [] as string[], groups: null as unknown, share: '' };
     try {
       const maws = first;
@@ -374,11 +377,12 @@ test('U8b: three cards, Artifacts in More surfaces; tools are tabs with one in v
       await openSession(page);
       const cards = main(page).getByRole('complementary', { name: 'Session cards' });
       await expect(cards).toBeVisible();
-      // A1: the three cards a record feeds, in order, Environment open and the other two folded; nothing runs, so neither
-      // card for running work is drawn
-      await expect.poll(() => cardTitles(page), { message: 'three cards, no Artifacts card' }).toEqual(['Environment', 'Context', 'Connectors']);
-      for (const [title, open] of [['Environment', 'true'], ['Context', 'false'], ['Connectors', 'false']] as const) {
-        await expect(cardFold(page, title), `${title} ${open === 'true' ? 'open' : 'folded'} at first`).toHaveAttribute('aria-expanded', open);
+      // A1: what the session has, in order; nothing runs, waits or is broken and nothing was made, so none of those cards
+      // is drawn. Folded, each says its fact in its heading
+      await expect.poll(() => cardTitles(sessionCards(page)), { message: 'a card for what there is, and no other' }).toEqual(['Now', 'Environment', 'Context']);
+      for (const [title, says] of [['Environment', 'This Mac · Not a git repository'], ['Context', '35% of 200k · last']] as const) {
+        await expect(cardFold(sessionCard(page, title)), `${title} folded at first`).toHaveAttribute('aria-expanded', 'false');
+        await expect(cardHeading(sessionCard(page, title)), `${title} says its fact folded`).toHaveText(says);
       }
       // A3: Artifacts is an entry of the title bar's "More surfaces"
       await surfaces(page).getByRole('button', { name: 'More surfaces', exact: true }).click();
@@ -389,28 +393,30 @@ test('U8b: three cards, Artifacts in More surfaces; tools are tabs with one in v
         await size(maws, width, height);
         await shot(maws, info, 'session-cards');
       }
-      // The approved expanded state uses the real session/git/connector reads, not screenshot-only data.
+      // The approved expanded state uses the real session and git reads, not screenshot-only data.
       await expect.poll(async () => value(await invoke(page, 'engine.hostState', undefined)).state, { timeout: 20_000 }).toBe('ready');
-      const environment = sessionCard(page, 'Environment');
-      const connectors = await unfoldSessionCard(page, 'Connectors');
+      const environment = await unfoldSessionCard(page, 'Environment');
+      const context = await unfoldSessionCard(page, 'Context');
       await expect(environment).toContainText('/tmp/maws-harness/a');
       await expect(environment.getByText('…', { exact: true })).toHaveCount(0); // git watch has answered
-      // the word cut (P52, P62, P63): a session that reported nothing lists nothing and says nothing more; its ways in stay
-      await expect(connectors.getByRole('list')).toHaveCount(0);
-      await expect(connectors.getByRole('button', { name: 'Manage connectors…', exact: true })).toBeVisible();
+      await expect(context).toContainText('70,000 of 200,000 tokens');
+      await expect(context.getByRole('button', { name: 'Details…', exact: true })).toBeVisible();
       for (const { width, height } of SIZES) {
         await size(maws, width, height);
         await shot(maws, info, 'session-cards-expanded');
       }
-      // the folds the relaunch must bring back: Environment folded, Connectors open (`cards.open`)
-      await cardFold(page, 'Environment').click();
-      await expect(cardFold(page, 'Environment')).toHaveAttribute('aria-expanded', 'false');
-      await expect.poll(() => layout(page, 'cards.open'), { message: 'the folds are stored' }).toEqual({ version: 1, open: ['connectors'] });
+      // the folds the relaunch must bring back: Environment folded, Context open (`cards.open`)
+      await cardFold(sessionCard(page, 'Environment')).click();
+      await expect(cardFold(sessionCard(page, 'Environment'))).toHaveAttribute('aria-expanded', 'false');
+      await expect.poll(() => layout(page, 'cards.open'), { message: 'the folds are stored' }).toEqual({ version: 1, open: ['context'] });
 
       // A11's first half: Review, a terminal and Session info are three tabs of one strip, one tool in view at a time
       await size(maws, 1280, 820);
       await openSurface(page, 'Review');
       await expect.poll(() => stack(page)).toEqual(['review']);
+      // the cards do not go: with no room for a chat, the cards and Review, one line over Review stands for them
+      await expect(cardsLine(page)).toHaveCount(1);
+      await expect(sessionCards(page)).toHaveCount(0);
       const wide = (await box(panel(page))).width;
       await openSurface(page, 'Terminal');
       await expect.poll(() => stack(page), { message: 'the terminal in place of Review, which stays a tab' }).toEqual(['terminal']);
@@ -477,7 +483,7 @@ test('U8b: three cards, Artifacts in More surfaces; tools are tabs with one in v
       await first.cleanup(); // the quit
     }
 
-    const second = await launchMaws({ userData: root, env: ENV });
+    const second = await launchMaws({ userData: root, env });
     try {
       const maws = second;
       const { page } = maws;
@@ -492,8 +498,8 @@ test('U8b: three cards, Artifacts in More surfaces; tools are tabs with one in v
       await hideSurface(page, 'Terminal');
       await expect.poll(() => stack(page)).toEqual([]);
       await expect(main(page).getByRole('complementary', { name: 'Session cards' })).toBeVisible();
-      for (const [title, open] of [['Environment', 'false'], ['Context', 'false'], ['Connectors', 'true']] as const) {
-        await expect(cardFold(page, title), `${title} as it was left`).toHaveAttribute('aria-expanded', open);
+      for (const [title, open] of [['Environment', 'false'], ['Context', 'true']] as const) {
+        await expect(cardFold(sessionCard(page, title)), `${title} as it was left`).toHaveAttribute('aria-expanded', open);
       }
       // and the terminal's icon shows the column again with both groups and both tabs in view
       await openSurface(page, 'Terminal');
@@ -658,7 +664,7 @@ test('UX2 → U8b: an overflow tool’s icon pins to the toolbar; the icon of th
   await page.getByRole('menuitem', { name: 'Pin to toolbar', exact: true }).click();
   await infoIcon.click(); // the icon of the tool in view: the column hides, the tab stays
   await expect.poll(() => stack(page)).toEqual([]);
-  await expect(main(page).getByRole('complementary', { name: 'Session cards' }), 'the cards where the column was').toBeVisible();
+  await expect(main(page).getByRole('complementary', { name: 'Session cards' }), 'the cards stand with the column hidden').toBeVisible();
   await expect(infoIcon).toBeVisible();
   await expect(infoIcon).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => layout(page, 'panelTools.surfaces')).toMatchObject({ pinnedTools: ['session-info'], stacks: { [scope]: [] } });
@@ -839,6 +845,10 @@ test('UX2: real Library document and deck editors use main without an empty pane
     const live = (el as HTMLElement & { editor?: { extensionManager: { extensions: Array<{ name: string; options: { hold?: { base: { state(): { unsaved: number } } } } }> } } }).editor;
     return live?.extensionManager.extensions.find((extension) => extension.name === 'collaboration')?.options.hold?.base.state().unsaved ?? -1;
   }), { message: 'the host acknowledged the document fixture' }).toBe(0);
+  // Opened in the session's space, the document has the session's cards at its side, as the chat does. The person closes
+  // the right side by the cards' own icon, and the editors below have the whole main area.
+  await expect(sessionCards(page), 'the session’s cards stand beside its document').toBeVisible();
+  await hideSurfaces(page);
   for (const { width, height } of SIZES) {
     await size(maws, width, height);
     const documentTab = await openArtifact(page, 'UX2 working notes', document.id);

@@ -23,7 +23,7 @@ import { slashPaletteMovesNothing } from './support/palette-geometry';
 import { END_ROW } from './support/request-keys'; // UX wave U1b
 import { drag } from './support/drag';
 import { closeProject, listHeading, needsRow, openProject, projectLine, projectRow, showProjectList, showView, sidebarRow } from './support/sidebar';
-import { activeMainTab, backToTabs, closeSideTab, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, settingsDialog, sideColumn, sidebarFooter, sideTab, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
+import { activeMainTab, backToTabs, closeSideTab, hideSurface, mainTabById, mainTabs, openAppDestination, openSettings, openSurface, pageRegion, pageTitle, sessionCards, settingsDialog, sideColumn, sidebarFooter, sideTab, surfaceRow as shellSurfaceRow, usageRing } from './support/shell';
 import { emptyPaneOverview, expectEmptyPane } from './support/empty-pane'; // the word cut (W22, W23)
 import { expectDrawn } from './support/screen-reader-only';
 
@@ -1602,7 +1602,8 @@ async function firstInstance(maws: MawsLaunch, testInfo: TestInfo): Promise<Save
     await dragBy(page, panelResizer, panelWidth - 320);
     await expect(panelResizer).toHaveAttribute('aria-valuenow', '320');
     await expect.poll(() => layoutGet(page, 'panelTools.widths'), { message: 'the drag wrote the wide width alone' }).toEqual({ version: 1, wide: 320, narrow: null });
-    await menu(app, 'panel.toggle'); // the column hides (Files stays a tab) and the session cards show
+    await hideSurface(page, 'Files'); // the column hides (Files stays a tab), the session cards have its place
+    await expect(sessionCards(page)).toBeVisible();
     await menu(app, 'panel.toggle'); // hide the cards
     await expect(panelResizer).toHaveCount(0);
     await expect.poll(async () => (await page.locator('[data-region="panel"]').boundingBox())?.width ?? 0).toBe(0);

@@ -1529,7 +1529,7 @@ test('scenario: sidebar, Overview, waiting sessions, pages, Customize, Settings,
       await openSession(page, SID.terminal);
       await sideSurface(app, page, 'session-info');
     });
-    await shot(page, { id: 'session-running-cards', title: 'A running session with the right column’s cards', how: 'Click a running session', state: 'Working; the right column shows the session cards: Environment open, Context and Connectors folded', folders: ['panel', 'panel/summary', 'session', 'composer', 'statusline'] }, async () => {
+    await shot(page, { id: 'session-running-cards', title: 'A running session with the right column’s cards', how: 'Click a running session', state: 'Working; the right column shows the session cards: Now with what it does, then the quiet lines, folded', folders: ['panel', 'panel/summary', 'session', 'composer', 'statusline'] }, async () => {
       if (await surface(page, 'session-info').isVisible().catch(() => false)) await menu(app, 'surface.session-info'); // back to the cards
       await openSession(page, SID.running, SID.idle);
       await soft(cards(page), 'the card column');
@@ -3155,7 +3155,7 @@ test('round 2: recorded transcripts, menus and popovers around a session', async
 
     // the press-to-open places around a session, on the agents session
     const toolbar = () => pane(page).locator('[data-composer] [role="toolbar"]').first();
-    await shot(page, r2({ id: 'r2-cards-unfolded', title: 'Session cards, every card unfolded', how: 'Open each card in the right column', state: 'Environment, Context and Connectors open on a finished session', folders: ['panel', 'panel/summary'] }), async () => {
+    await shot(page, r2({ id: 'r2-cards-unfolded', title: 'Session cards, every card unfolded', how: 'Open each card in the right column', state: 'Now, the agents it used, what it made, and Environment and Context open on a finished session; its plugins at the end of Environment', folders: ['panel', 'panel/summary'] }), async () => {
       for (const id of ['subagents', 'background', 'tasks']) if (await surface(page, id).isVisible().catch(() => false)) await menu(app, `surface.${id}`).catch(() => undefined);
       await openSession(page, ids.subagents!);
       await unfoldCards(page);
@@ -4613,14 +4613,15 @@ test('the word cut’s M3: Review, Source control, Files, the browser and its im
     ];
     const meta = (id: string, rows: string, title: string, how: string, state: string) => m3({ id, title, how, state: `${state} (${rows})`, folders: FOLDERS.find(([prefix]) => id.startsWith(prefix))![1] });
 
-    // ---- the session cards of a session never started (P52, P62): nothing reported, each card open
-    await shot(page, meta('m3-cards-not-reported', 'P52, P62', 'Session cards of a session that has reported nothing', 'Open a session the engine store lists and nothing has started, then each card', 'Environment, Context and Connectors open, Context and Connectors with nothing reported'), async () => {
+    // ---- the session cards of a session never started (P52, P62): nothing reported, so no Context and no connector
+    await shot(page, meta('m3-cards-not-reported', 'P52, P62', 'Session cards of a session that has reported nothing', 'Open a session the engine store lists and nothing has started, then each card', 'Now and Environment open; no Context and no Connectors, neither having anything to say'), async () => {
       await opened('quiet');
       await unfoldCards(page);
     }, {
       check: async () => {
         await inView(cards(page), 'the session cards');
         await expect(cards(page).locator('section > h3 > button[aria-expanded="false"]'), 'every card open').toHaveCount(0, { timeout: 3_000 });
+        for (const name of ['Context', 'Connectors']) await expect(cards(page).getByRole('region', { name, exact: true }), `no ${name} card with nothing in it`).toHaveCount(0);
       },
     });
 
@@ -8423,8 +8424,8 @@ test('board 815: tooltips the keyboard reaches', async () => {
     });
     await reset(page);
 
-    // A deck with no slides: Present greyed with why (tools/presentation/header.ts); with the deck in front no session's
-    // tab is, so Session cards is greyed too (panel/SurfaceRow.tsx)
+    // A deck with no slides: Present greyed with why (tools/presentation/header.ts). Session cards is
+    // greyed where no session is shown (panel/SurfaceRow.tsx): a new chat, nothing of which has started
     let deck: string | null = null;
     const deckTab = async () => {
       if (deck === null) {
@@ -8449,8 +8450,9 @@ test('board 815: tooltips the keyboard reaches', async () => {
       await deckTab();
       await focused(present());
     }, { check: checks(greyedGlyph(present, 'Present'), tipOpen(page, present, 'Present', T815_WORDS.nothingToPresent)) });
-    await shot(page, meta('t815-cards-greyed', 'The toolbar’s Session cards greyed, holding the keyboard', 'A deck in front; Tab to Session cards in the toolbar’s row of surfaces', 'Session cards greyed and focused: its word and shortcut, and under them why it is greyed', ['app', 'panel', 'ui']), async () => {
-      await deckTab();
+    await shot(page, meta('t815-cards-greyed', 'The toolbar’s Session cards greyed, holding the keyboard', 'A new chat; Tab to Session cards in the toolbar’s row of surfaces', 'Session cards greyed and focused: its word and shortcut, and under them why it is greyed', ['app', 'panel', 'ui']), async () => {
+      await menu(app, 'session.new');
+      await expect(box(page)).toBeVisible({ timeout: 10_000 });
       await focused(cardsGlyph());
     }, { check: checks(greyedGlyph(cardsGlyph, 'Session cards'), tipOpen(page, cardsGlyph, 'Session cards', 'Session cards')) });
     await reset(page);

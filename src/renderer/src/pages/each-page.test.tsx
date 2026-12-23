@@ -98,6 +98,7 @@ describe('Pull requests', () => {
     ...Object.fromEntries(pullCommands.map((name) => [name, null])),
     'pulls.tells': { tells: [] },
     'pulls.projects': { projects: [] },
+    'pulls.account': { account: null, writing: null, failed: null, missing: null },
     'pulls.list': pullData.read(pullData.list([pullData.row(7, { title: 'Draw the map tiles' })])),
   }));
 

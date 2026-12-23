@@ -3188,8 +3188,8 @@ test('a mod’s toast, log lines and status line show in the session (R1, pass3/
     expect(order.slice(start, start + 2).map((row) => row.kind)).toEqual(['error', 'user']);
     expect(order[start + 1].text).toContain('Reply with exactly MODS_PROBE_OK');
     expect(order.at(-1)?.text).toContain('mods-probe: MODS_PROBE_LOG turn');
-    // The latest pinned plugin status line lives inside the floating Connectors card.
-    const plugins = await unfoldSessionCard(page, 'Connectors');
+    // The latest pinned plugin status line stands at the end of the Environment card.
+    const plugins = await unfoldSessionCard(page, 'Environment');
     await expect(plugins).toContainText('mods-probe · MODS_PROBE_STATUS turn');
     await expect(plugins).not.toContainText('MODS_PROBE_STATUS start');
     expect(maws.consoleErrors()).toEqual([]);

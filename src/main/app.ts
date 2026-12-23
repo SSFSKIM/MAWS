@@ -1183,6 +1183,8 @@ function startMain(launch: LaunchShape, { local, localName }: { local: MachineRe
       // the engine host owns the queue a message waits in while a turn runs, as for a notification's reply
       send: async (appSessionId, text) => (await hosts.dispatch('engine-host', 'session.send', { appSessionId, content: text })).ok,
       file: join(app.getPath('userData'), 'pull-request-tells.json'),
+      accounts: join(app.getPath('userData'), 'pull-request-accounts.json'),
+      hosts: (host, name, input) => hosts.dispatch(host, name, input) as never,
       captured: () => captureShellEnvironment(),
       env: process.env,
     }).stop,

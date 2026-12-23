@@ -30,7 +30,7 @@ const widen = (width: number) => act(() => (window as unknown as { happyDOM: { s
 function mount(toolId = 'files') {
   for (const id of ['files', 'background']) offs.push(registerPanelTool(probeTool(id).tool));
   registerSlot('panelHost', PanelHost);
-  useLayout.setState({ ...showing(mainShowing(A, B), A), panelBySession: new Map([[A, { tabs: [ref(`${toolId}:aaaaaaaa`)], activeTabId: `${toolId}:aaaaaaaa` }]]) });
+  useLayout.setState({ ...showing(mainShowing(A), A), panelBySession: new Map([[A, { tabs: [ref(`${toolId}:aaaaaaaa`)], activeTabId: `${toolId}:aaaaaaaa` }]]) });
   return render(<QueryClientProvider client={queryClient}><Shell /></QueryClientProvider>);
 }
 
@@ -127,7 +127,7 @@ describe('the line over a tab', () => {
     expect(useShellView.getState().cardsOver).toBeNull();
     act(() => void panelHost.addTool('files', { appSessionId: A }));
     act(() => useShellView.setState({ cardsOver: A }));
-    act(() => useLayout.setState(showing(mainShowing(B, A), B)));
+    act(() => useLayout.setState(showing(mainShowing(B), B)));
     expect(useShellView.getState().cardsOver).toBeNull();
   });
 

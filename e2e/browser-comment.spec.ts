@@ -658,7 +658,7 @@ test('2. a pick sent to main writes [image, anchored text] whose tag round-trips
       expect(sent).toContain('a11y="main &gt; region “A form” &gt; button “Increment”"');
       // the transcript draws the prompt with its chip and its picture
       const main = s.page.locator('[data-region="main"]');
-      await expect(main.getByText(MAIN_REPLY)).toBeVisible({ timeout: 20_000 });
+      await expect(main.locator('[data-transcript-scroller]').getByText(MAIN_REPLY)).toBeVisible({ timeout: 20_000 });
       const bubble = main.locator('[data-bubble]').filter({ hasText: MAIN_COMMENT });
       const chip = bubble.locator('[data-chip="anchor"][data-anchor-kind="browser-element"]');
       await expect(chip).toHaveText(INCREMENT_LABEL);
@@ -994,7 +994,7 @@ test('2d. a pass on a page (A4): Escape keeps the text in the card; a second pic
       expect(sent, 'the writer’s text of the two, to the byte').toBe(commentsMessage(read!.comments, 'main'));
       // the agent runs one turn for it
       const main = s.page.locator('[data-region="main"]');
-      await expect(main.getByText(PASS_REPLY)).toBeVisible({ timeout: 20_000 });
+      await expect(main.locator('[data-transcript-scroller]').getByText(PASS_REPLY)).toBeVisible({ timeout: 20_000 });
       expect(writtenUsers(s, parent), 'one message for the two comments').toHaveLength(1);
 
       // UX wave U5a (M5, decision 13): the transcript draws the message as one bubble of two comments, each its own chip

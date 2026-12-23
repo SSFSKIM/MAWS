@@ -7,6 +7,8 @@ import type { AppSessionId } from '@shared/graph/ids';
 import { pullOfUrl, type PullRef } from '@shared/graph/pull-request';
 import type { CommandInput, CommandName, CommandOutput, CommandResult } from '@shared/ipc/schema';
 import { CommandFailure } from '../ipc/router';
+import { findEngine, missingEngine, type HostCall } from './account-engine';
+import { PullAccounts } from './accounts';
 import { PullActs, QuestionGone } from './acts';
 import { Gh } from './gh';
 import { LocalGit } from './git';
@@ -24,12 +26,14 @@ export interface PullsDeps {
   invoke<N extends 'git.worktree.add' | 'session.acquire'>(name: N, input: CommandInput<N>): Promise<CommandResult<N>>; // the machine's own
   send(appSessionId: AppSessionId, text: string): Promise<boolean>; // a message to a session that is ready; false: whether it arrived is not known
   file: string; // which sessions are told of which pull requests
+  accounts: string; // the accounts of what pull requests change
+  hosts: HostCall; // this Mac's: which engine its sessions run, and by which route
   captured(): Promise<Record<string, string>>;
   env: NodeJS.ProcessEnv;
   spawn?: SpawnFn;
 }
 
-export function startPulls({ register, emit, view, invoke, send, file, captured, env, spawn }: PullsDeps): { stop(): Promise<void> } {
+export function startPulls({ register, emit, view, invoke, send, file, accounts: accountsFile, hosts, captured, env, spawn }: PullsDeps): { stop(): Promise<void> } {
   const git = new LocalGit({ captured, env });
   const gh = new Gh({ captured, env, ...(spawn !== undefined && { spawn }) });
   const folders = projectFolders({ projects: () => view.projects(), git: git.read });
@@ -63,6 +67,7 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
     ended: changed,
   });
   const pictures = new PullPictures(env);
+  const accounts = new PullAccounts({ file: accountsFile, reads, engine: () => findEngine(hosts), missing: () => missingEngine(hosts), captured, changed: (pull) => emit('pulls.accountChanged', pull), ...(spawn !== undefined && { spawn }) });
 
   register('pulls.list', ({ finished, also, again }) => reads.list(finished, also, again));
   register('pulls.projects', async () => ({ projects: [...(await repositories()).projects] }));
@@ -88,6 +93,9 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
   register('pulls.act', (act) => acts.act(act));
   register('pulls.tells', async () => ({ tells: await tells.list() }));
   register('pulls.tell', async ({ pull, appSessionId }) => ({ tells: await tells.set(pull, appSessionId as AppSessionId | null) })); // parsed by the router; the input type has no brand
+  register('pulls.account', (pull) => accounts.read(pull));
+  register('pulls.writeAccount', (shown) => accounts.write(shown));
+  register('pulls.stopAccount', (pull) => accounts.stop(pull));
   register('pulls.worktree', (input) =>
     openWorktree(
       {
@@ -107,6 +115,7 @@ export function startPulls({ register, emit, view, invoke, send, file, captured,
   return {
     stop: async () => {
       off();
+      await accounts.close();
       gh.close();
       git.close();
       await tells.close();

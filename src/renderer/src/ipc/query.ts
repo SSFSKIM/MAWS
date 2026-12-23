@@ -80,6 +80,7 @@ export const QUERY_COMMANDS = [
   'pulls.picture',
   'pulls.choices',
   'pulls.tells',
+  'pulls.account',
 ] as const satisfies readonly ValueCommand[];
 export type QueryCommand = (typeof QUERY_COMMANDS)[number];
 

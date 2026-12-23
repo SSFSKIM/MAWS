@@ -18,7 +18,6 @@ import { useEffect, useState } from 'react';
 import type { AppSessionId } from '@shared/graph/ids';
 import { isAddress, machineOf } from '@shared/machine/address';
 import { ipc } from '../../ipc/client';
-import { useRemoteLaneA } from '../../lane-a/remote-session';
 import { AgentBrowserNotice } from './agent/capability'; // P5 O5 M5
 import { Chrome } from './chrome/Chrome';
 import { useForwards } from './forward';

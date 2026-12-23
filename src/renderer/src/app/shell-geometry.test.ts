@@ -94,7 +94,7 @@ describe('the optional surface geometry', () => {
 
 // UX wave U8b (UC-9; its execution document, Interfaces §C.2): the card column's one predicate, a pure function of its facts.
 describe('where a session’s cards are', () => {
-  const base: CardsFacts = { speaks: true, tabsInView: 0, collapsed: false, room: 960, panel: 0, mainOnScreen: true, opened: false, folded: false };
+  const base: CardsFacts = { speaks: true, tabsInView: 0, collapsed: false, room: 960, panel: 0, panes: 1, mainOnScreen: true, opened: false, folded: false };
   const beside: CardsFacts = { ...base, tabsInView: 1, room: 1200, panel: 1200 - CARD_COLUMN_WIDTH - CHAT_BESIDE_CARDS };
 
   it('a column of their own with no tab in view and room for it, else over the chat once the person opens them', () => {
@@ -106,6 +106,8 @@ describe('where a session’s cards are', () => {
   it('a tab never takes them away: a column beside it while the chat keeps 540 px, else a line over it', () => {
     expect(cardsPlace(beside)).toBe('column');
     expect(cardsPlace({ ...beside, panel: beside.panel + 1 })).toBe('line');
+    expect(cardsPlace({ ...beside, panes: 2 }), 'a split: each pane is a chat').toBe('line');
+    expect(cardsPlace({ ...beside, panes: 2, room: beside.room + CHAT_BESIDE_CARDS })).toBe('column');
     expect(cardsPlace({ ...beside, folded: true })).toBe('line');
     expect(cardsPlace({ ...beside, mainOnScreen: false })).toBe('line');
     expect(cardsPlace({ ...base, tabsInView: 2, room: 400, panel: 400, opened: true })).toBe('line');
