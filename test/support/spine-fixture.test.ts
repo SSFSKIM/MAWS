@@ -2,9 +2,11 @@
 // through the index's own API and the prompt history's file, it holds exactly the counts it is asked for, and the same
 // seed writes the same records twice.
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '@shared/artifacts/actor';
+import { PersonFactsReader } from '../../src/engine-host/fs/person-facts';
 import { Index } from '../../src/services/index/index';
 import { tempDir } from './index-fixture';
 import { PROFILE_SIZED, writeSpineFixture, type SpineFixtureCounts } from './spine-fixture';
@@ -87,12 +89,18 @@ describe('the spine fixture', () => {
     try {
       const bindings = index.sessions.bindings();
       expect(bindings).toHaveLength(SMALL.sessions);
+      expect(bindings.filter((each) => !each.facts), 'the person’s facts read: no transcript read again').toEqual([]);
+      const reader = new PersonFactsReader();
       for (const { sessionId, appSessionId, size, mtimeMs } of bindings) {
         const transcriptPath = index.sessions.summaryOf(appSessionId)!.transcriptPath;
         expect(transcriptPath.startsWith(join(config, 'projects'))).toBe(true);
         const stat = statSync(transcriptPath);
         expect({ size, mtimeMs }, transcriptPath).toEqual({ size: stat.size, mtimeMs: stat.mtimeMs });
         expect(index.sessionSearch.current(appSessionId, sessionId, stat.size, stat.mtimeMs), 'its text indexed: no re-index').toBe(true);
+        const file = await open(transcriptPath);
+        const whole = await file.readFile();
+        const read = await reader.read(file, { path: transcriptPath, size: stat.size, mtimeMs: stat.mtimeMs, dev: stat.dev, ino: stat.ino, entrypoint: null, root: null }, whole, whole).finally(() => file.close());
+        expect(index.sessions.get(appSessionId)!.person, 'the facts the engine host reads in it').toEqual(read);
       }
     } finally {
       index.close();
